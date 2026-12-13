@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  REQUEST_APPEAL_TTL_MS,
+  verifyRequestAppealToken,
+} from "./request-appeal-token";
 import { requestNoticeEmailCopy as buildRequestNotice } from "./request-notice-copy";
 import { renderEmail } from "./template";
 
@@ -164,5 +168,63 @@ describe.each(["en", "zh"] as const)(
       expect(copy.text).not.toContain("November 8");
       expect(copy.text).not.toContain("2026年11月8日");
     });
+
+    it.each(["application", "signup"] as const)(
+      "degrades %s invalid-flag copy to unavailable contact guidance once the 90-day appeal window expires (#1017)",
+      (kind) => {
+        const createdAt = new Date("2026-01-15T10:00:00.500Z");
+        const exactCutoffMs =
+          Math.floor((createdAt.getTime() + REQUEST_APPEAL_TTL_MS) / 1000) *
+          1000;
+        const row = { ...notice, requestKind: kind, createdAt };
+
+        // 1ms before cutoff -> signs a verifiable appeal link
+        const open = buildRequestNotice(
+          row,
+          false,
+          undefined,
+          locale,
+          exactCutoffMs - 1,
+        );
+        expect(open.presentation.action.url).toContain("/request-appeal?token=");
+        const token = new URL(open.presentation.action.url).searchParams.get(
+          "token",
+        )!;
+        expect(verifyRequestAppealToken(token, exactCutoffMs - 1)).toBe(row.id);
+
+        // At or after exact cutoff -> degrades gracefully without signing an expired token
+        for (const expiredNow of [exactCutoffMs, exactCutoffMs + 86_400_000]) {
+          const expired = buildRequestNotice(
+            row,
+            false,
+            undefined,
+            locale,
+            expiredNow,
+          );
+          expect(expired.presentation.action.url).toBe(
+            "https://school.example.test/privacy#contact",
+          );
+          expect(expired.text).not.toContain("/request-appeal");
+          expect(expired.text).not.toContain("?token=");
+          expect(expired.text).toContain(
+            locale === "en"
+              ? "This appeal link is unavailable"
+              : "此申诉链接不可用",
+          );
+          expect(expired.text).not.toContain(
+            locale === "en"
+              ? "You can appeal this decision using the button below"
+              : "你可以点击下方按钮对此决定提出申诉",
+          );
+        }
+
+        // Explicit null appealUrl from admission also degrades gracefully
+        const explicitNull = buildRequestNotice(row, false, null, locale);
+        expect(explicitNull.presentation.action.url).toBe(
+          "https://school.example.test/privacy#contact",
+        );
+        expect(explicitNull.text).not.toContain("/request-appeal");
+      },
+    );
   },
 );

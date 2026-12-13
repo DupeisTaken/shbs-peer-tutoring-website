@@ -445,4 +445,69 @@ describe("causal delivery consequence policy", () => {
       ),
     ).rejects.toThrow("INVALID_RECOVERY_DELIVERY_SOURCE");
   });
+
+  it("classifies expired leaseUntil timestamps as PENDING rather than LEASED across inspect and cancel (#1011)", async () => {
+    const now = new Date("2026-11-10T12:00:00.000Z");
+    const { db, tx, effect } = fixture();
+
+    // Expired strictly before now -> PENDING
+    effect.leaseUntil = new Date(now.getTime() - 1);
+    const expiredInspect = await inspectRecoveryDeliveryEffects(
+      db,
+      { actionId: "action" },
+      now,
+    );
+    expect(expiredInspect.effects[0]?.disposition).toBe("PENDING");
+
+    // Expired exactly at now (<= now) -> PENDING
+    effect.leaseUntil = new Date(now.getTime());
+    const boundaryInspect = await inspectRecoveryDeliveryEffects(
+      db,
+      { actionId: "action" },
+      now,
+    );
+    expect(boundaryInspect.effects[0]?.disposition).toBe("PENDING");
+
+    const cancelExpired = await cancelRecoveryDeliveryEffects(
+      db,
+      { actionId: "action" },
+      "cancel-expired-lease",
+      now,
+    );
+    expect(cancelExpired.effects[0]?.disposition).toBe("PENDING");
+    const insertCall = tx.$executeRaw.mock.calls.find(([sql]) =>
+      sql.join("").includes('"RecoveryDeliveryCancellation"'),
+    );
+    expect(insertCall?.slice(1)).toEqual([
+      "effect",
+      "cancel-expired-lease",
+      "PENDING",
+    ]);
+
+    // Active future lease (> now) -> LEASED
+    tx.$executeRaw.mockClear();
+    effect.leaseUntil = new Date(now.getTime() + 1);
+    const activeInspect = await inspectRecoveryDeliveryEffects(
+      db,
+      { actionId: "action" },
+      now,
+    );
+    expect(activeInspect.effects[0]?.disposition).toBe("LEASED");
+
+    const cancelActive = await cancelRecoveryDeliveryEffects(
+      db,
+      { actionId: "action" },
+      "cancel-active-lease",
+      now,
+    );
+    expect(cancelActive.effects[0]?.disposition).toBe("LEASED");
+    const activeInsertCall = tx.$executeRaw.mock.calls.find(([sql]) =>
+      sql.join("").includes('"RecoveryDeliveryCancellation"'),
+    );
+    expect(activeInsertCall?.slice(1)).toEqual([
+      "effect",
+      "cancel-active-lease",
+      "LEASED",
+    ]);
+  });
 });

@@ -2,6 +2,7 @@ import { notificationOwnershipWhere } from "../history-row-ownership";
 import type { EmailDelivery } from "../../../generated/prisma";
 import { inTransaction, type DomainDb } from "../transactions";
 import { validateEventReminder } from "./event-reminders";
+import { isTutorInterviewEvent } from "./notification-policy";
 import {
   isReminderSourceBusy,
   lockEventReminderSource,
@@ -24,13 +25,15 @@ const identityGuard: RecoveryGenericDeliveryGuard = {
         mergedIntoId: true,
         recoveryVoidedAt: true,
         suspendedAt: true,
+        tutorAccessRevoked: true,
       },
     });
     if (
       !account ||
       account.mergedIntoId ||
       account.recoveryVoidedAt ||
-      account.suspendedAt
+      account.suspendedAt ||
+      (account.tutorAccessRevoked && isTutorInterviewEvent(row.event))
     )
       return true;
     const decision = await tx.historyRowOwnership.findUnique({

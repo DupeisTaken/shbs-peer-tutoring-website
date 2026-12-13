@@ -3333,7 +3333,8 @@ describe("Cluster 6: Audit evidence, diffing, observer privacy, management read 
         fc.integer({ min: 0, max: 5 }),
         fc.option(boundedDateArb, { nil: null }),
         fc.option(boundedDateArb, { nil: null }),
-        (status, attempts, attemptStartedAt, leaseUntil) => {
+        boundedDateArb,
+        (status, attempts, attemptStartedAt, leaseUntil, now) => {
           const effect: EffectRow = {
             id: "eff-1",
             actionId: "act-1",
@@ -3351,7 +3352,7 @@ describe("Cluster 6: Audit evidence, diffing, observer privacy, management read 
             withdrawnAt: null,
             cancellation: null,
           };
-          const disp = recoveryDeliveryDisposition(effect);
+          const disp = recoveryDeliveryDisposition(effect, now);
           if (status === "SENT") {
             expect(disp).toBe("SENT");
           } else if (
@@ -3373,7 +3374,7 @@ describe("Cluster 6: Audit evidence, diffing, observer privacy, management read 
             expect(disp).toBe(
               attempts > 0
                 ? "PRIOR_ATTEMPT_UNKNOWN"
-                : leaseUntil !== null
+                : leaseUntil !== null && leaseUntil.getTime() > now.getTime()
                   ? "LEASED"
                   : "PENDING",
             );
@@ -3383,6 +3384,47 @@ describe("Cluster 6: Audit evidence, diffing, observer privacy, management read 
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1011: Exact lease-expiry boundary (<= now is PENDING, > now is LEASED)
+    fc.assert(
+      fc.property(
+        fc.constantFrom("PENDING", "FAILED"),
+        boundedDateArb,
+        fc.integer({ min: -60_000, max: 60_000 }),
+        (status, now, deltaMs) => {
+          const base: EffectRow = {
+            id: "eff-lease",
+            actionId: "act-1",
+            eventId: "evt-1",
+            notificationId: null,
+            deliveryId: "del-1",
+            status,
+            category: "info",
+            attempts: 0,
+            leaseUntil: new Date(now.getTime() + deltaMs),
+            attemptId: null,
+            attemptStartedAt: null,
+            readAt: null,
+            notificationExists: false,
+            withdrawnAt: null,
+            cancellation: null,
+          };
+          expect(recoveryDeliveryDisposition(base, now)).toBe(
+            deltaMs > 0 ? "LEASED" : "PENDING",
+          );
+          expect(
+            recoveryDeliveryDisposition({ ...base, leaseUntil: now }, now),
+          ).toBe("PENDING");
+          expect(
+            recoveryDeliveryDisposition(
+              { ...base, leaseUntil: new Date(now.getTime() + 1) },
+              now,
+            ),
+          ).toBe("LEASED");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
 
     // Notification-only branch

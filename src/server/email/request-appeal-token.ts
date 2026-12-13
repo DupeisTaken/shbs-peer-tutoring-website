@@ -34,6 +34,22 @@ export function verifyRequestAppealToken(token: string, now = Date.now()) {
     return null;
   return match[2]!;
 }
+/** Matches `verifyRequestAppealToken`'s exact whole-second expiry cutoff so
+ * retries never sign or advertise an already-expired appeal capability. */
+export function isRequestAppealWindowOpen(
+  createdAt: Date,
+  now = Date.now(),
+): boolean {
+  const expiresAtSec = Math.floor(
+    (createdAt.getTime() + REQUEST_APPEAL_TTL_MS) / 1000,
+  );
+  return (
+    Number.isFinite(expiresAtSec) &&
+    expiresAtSec >= 0 &&
+    expiresAtSec <= 999_999_999_999 &&
+    expiresAtSec * 1000 > now
+  );
+}
 export function requestAppealUrl(id: string, createdAt: Date) {
   return `${emailOrigin()}/request-appeal?token=${encodeURIComponent(requestAppealToken(id, createdAt))}`;
 }

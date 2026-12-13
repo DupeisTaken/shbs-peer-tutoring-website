@@ -70,6 +70,39 @@ function deliveryTopics(delivery: {
           : informationCategories;
 }
 
+/** Resolve legacy boolean and null-topic stop flags from the unlocked target
+ * topics. Single-topic categories (messages, reviews, reminders) align across
+ * category, selected, and all scopes; legacy emailInfo stays gated so opting
+ * out of one info sub-topic never disables unrelated legacy info mail. */
+export function resolveLegacyUnsubscribeStops(input: {
+  scope: UnsubscribeScope;
+  deliveryTopic: NotificationCategory | null;
+  deliveryCategory: UnsubscribeCategory;
+  topics: readonly NotificationCategory[];
+  locked: ReadonlySet<NotificationCategory>;
+}) {
+  const topicSet = new Set(input.topics);
+  const unlockedInfo = informationCategories.filter(
+    (topic) => !input.locked.has(topic),
+  );
+  const allUnlockedInfoSelected =
+    unlockedInfo.length > 0 &&
+    unlockedInfo.every((topic) => topicSet.has(topic));
+  return {
+    stopMessages: !input.locked.has("messages") && topicSet.has("messages"),
+    stopInfo:
+      (input.scope === "all" && unlockedInfo.length > 0) ||
+      (input.scope === "category" &&
+        !input.deliveryTopic &&
+        input.deliveryCategory === "info" &&
+        unlockedInfo.length > 0) ||
+      (input.scope === "selected" && allUnlockedInfoSelected),
+    stopReview: !input.locked.has("reviews") && topicSet.has("reviews"),
+    stopReminders:
+      !input.locked.has("reminders") && topicSet.has("reminders"),
+  };
+}
+
 function buildCategoryStates(
   delivery: {
     row: {
@@ -283,40 +316,14 @@ export async function unsubscribeFromEmail(
         categories: buildCategoryStates(delivery, locked),
         ...(locked.size ? { requiredRemaining: true } : {}),
       };
-    const topicSet = new Set(topics);
-    const unlockedInfo = informationCategories.filter(
-      (topic) => !locked.has(topic),
-    );
-    const allUnlockedInfoSelected =
-      unlockedInfo.length > 0 &&
-      unlockedInfo.every((topic) => topicSet.has(topic));
-    const stopMessages =
-      !locked.has("messages") &&
-      (scope === "all" ||
-        (scope === "category" &&
-          !delivery.topic &&
-          delivery.category === "messages") ||
-        (scope === "selected" && topicSet.has("messages")));
-    const stopInfo =
-      (scope === "all" && unlockedInfo.length > 0) ||
-      (scope === "category" &&
-        !delivery.topic &&
-        delivery.category === "info") ||
-      (scope === "selected" && allUnlockedInfoSelected);
-    const stopReview =
-      !locked.has("reviews") &&
-      (scope === "all" ||
-        (scope === "category" &&
-          !delivery.topic &&
-          delivery.category === "review") ||
-        (scope === "selected" && topicSet.has("reviews")));
-    const stopReminders =
-      !locked.has("reminders") &&
-      (scope === "all" ||
-        (scope === "category" &&
-          !delivery.topic &&
-          delivery.category === "reminder") ||
-        (scope === "selected" && topicSet.has("reminders")));
+    const { stopMessages, stopInfo, stopReview, stopReminders } =
+      resolveLegacyUnsubscribeStops({
+        scope,
+        deliveryTopic: delivery.topic,
+        deliveryCategory: delivery.category,
+        topics,
+        locked,
+      });
     const hasLegacyStop =
       stopMessages || stopInfo || stopReview || stopReminders;
     // Freeze required topics before changing a broad legacy fallback. Other legacy

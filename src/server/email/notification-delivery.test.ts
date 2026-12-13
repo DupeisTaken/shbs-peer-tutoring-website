@@ -758,3 +758,51 @@ it.each([false, true])(
     expect(rows.every((row) => row.leaseUntil === null)).toBe(true);
   },
 );
+
+it.each(["interview_scheduled", "interview_panel_assigned"] as const)(
+  "skips %s email delivery when tutorAccessRevoked is true while still delivering ordinary info mail (#1016)",
+  async (event) => {
+    await db.user.update({
+      where: { id: uid },
+      data: { tutorAccessRevoked: true, emailSecondaryRecipients: false },
+    });
+    // Updating tutorAccessRevoked fires the account-change mail trigger; clear
+    // that unrelated notice so only the two synthetic deliveries are tested.
+    await db.emailDelivery.deleteMany({ where: { userId: uid } });
+    const interviewRow = await db.emailDelivery.create({
+      data: {
+        userId: uid,
+        category: "info",
+        recipient: "email192@example.test",
+        event,
+      },
+    });
+    const ordinaryRow = await db.emailDelivery.create({
+      data: {
+        userId: uid,
+        category: "info",
+        recipient: "email192@example.test",
+        event: "program_update",
+      },
+    });
+    await deliverNotifications();
+    expect(mail.send).toHaveBeenCalledTimes(1);
+    expect(mail.send.mock.calls[0]?.[0].messageId).toBe(
+      `<account-notice-${ordinaryRow.id}@shbs-notifications>`,
+    );
+    expect(
+      (
+        await db.emailDelivery.findUniqueOrThrow({
+          where: { id: interviewRow.id },
+        })
+      ).status,
+    ).toBe("SKIPPED");
+    expect(
+      (
+        await db.emailDelivery.findUniqueOrThrow({
+          where: { id: ordinaryRow.id },
+        })
+      ).status,
+    ).toBe("SENT");
+  },
+);

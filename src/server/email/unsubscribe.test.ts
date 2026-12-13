@@ -153,4 +153,99 @@ describe("email unsubscribe guards (#1034)", () => {
     expect(spies.preferenceUpsert).not.toHaveBeenCalled();
     expect(spies.deliveryUpdateMany).not.toHaveBeenCalled();
   });
+
+  it.each([
+    {
+      deliveryCategory: "messages",
+      preferenceTopic: "messages" as const,
+      expectedFlag: { emailMessages: false },
+      legacyCategory: "messages",
+    },
+    {
+      deliveryCategory: "review",
+      preferenceTopic: "reviews" as const,
+      expectedFlag: { emailReviewRequests: false },
+      legacyCategory: "review",
+    },
+    {
+      deliveryCategory: "reminder",
+      preferenceTopic: "reminders" as const,
+      expectedFlag: { emailEventReminders: false },
+      legacyCategory: "reminder",
+    },
+  ])(
+    "category unsubscribe on topic-tagged $preferenceTopic also disables legacy flag and skips legacy null-topic rows (#1015)",
+    async ({ deliveryCategory, preferenceTopic, expectedFlag, legacyCategory }) => {
+      const { db, token, spies } = createMockDb({
+        deliveryCategory,
+        preferenceTopic,
+      });
+
+      const result = await unsubscribeFromEmail(token, "category", db);
+
+      expect(result).toEqual({
+        status: "unsubscribed",
+        category: preferenceTopic,
+        unsubscribedCategories: [preferenceTopic],
+      });
+      expect(spies.userUpdate).toHaveBeenCalledWith({
+        where: { id: "user-1" },
+        data: expectedFlag,
+      });
+      expect(spies.preferenceUpsert).toHaveBeenCalledWith({
+        where: {
+          userId_category: { userId: "user-1", category: preferenceTopic },
+        },
+        create: {
+          userId: "user-1",
+          category: preferenceTopic,
+          emailEnabled: false,
+        },
+        update: { emailEnabled: false },
+      });
+      expect(spies.deliveryUpdateMany).toHaveBeenCalledWith({
+        where: {
+          userId: "user-1",
+          status: "PENDING",
+          OR: [
+            { preferenceTopic: { in: [preferenceTopic] } },
+            { preferenceTopic: null, category: { in: [legacyCategory] } },
+          ],
+        },
+        data: {
+          status: "SKIPPED",
+          completedAt: expect.any(Date) as Date,
+          leaseUntil: null,
+        },
+      });
+    },
+  );
+
+  it("category unsubscribe on a topic-tagged info sub-topic keeps legacy emailInfo enabled and legacy info rows pending (#1015)", async () => {
+    const { db, token, spies } = createMockDb({
+      deliveryCategory: "info",
+      preferenceTopic: "announcements",
+    });
+
+    const result = await unsubscribeFromEmail(token, "category", db);
+
+    expect(result).toEqual({
+      status: "unsubscribed",
+      category: "announcements",
+      unsubscribedCategories: ["announcements"],
+    });
+    expect(spies.userUpdate).not.toHaveBeenCalled();
+    expect(spies.deliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        userId: "user-1",
+        status: "PENDING",
+        OR: [{ preferenceTopic: { in: ["announcements"] } }],
+      },
+      data: {
+        status: "SKIPPED",
+        completedAt: expect.any(Date) as Date,
+        leaseUntil: null,
+      },
+    });
+  });
 });

@@ -105,6 +105,15 @@ export function managementReviewSourceLink(source: DomainReviewSource, id: strin
 export async function notifyTutors(tutorIds: readonly string[], data: NotificationInput, client: TransactionDb): Promise<void> {
   const ids = [...new Set(tutorIds)].filter(Boolean);
   if (!ids.length) return;
-  const users = await client.user.findMany({ where: { tutorId: { in: ids } }, select: { id: true } });
+  const users = await client.user.findMany({
+    where: {
+      tutorId: { in: ids },
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    },
+    select: { id: true },
+  });
   await notifyUsers(users.map((user) => user.id), data, client);
 }
