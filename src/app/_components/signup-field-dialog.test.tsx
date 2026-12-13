@@ -245,4 +245,39 @@ describe("FieldDialog NativeDialog safeguards (#1026)", () => {
     fireEvent(dialog!, new Event("cancel", { cancelable: true }));
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it("blocks duplicate submits across microtasks before pending flips to true for void onSave (#1218)", async () => {
+    const onSave = vi.fn();
+    const view = render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} pending={false} onSave={onSave} />
+      </NextIntlClientProvider>,
+    );
+
+    const saveButton = screen.getByRole("button", {
+      name: en.signupFields.save,
+    });
+    fireEvent.click(saveButton);
+    // Flush microtasks before React commits `pending={true}` — must stay locked!
+    await Promise.resolve();
+    await Promise.resolve();
+    fireEvent.click(saveButton);
+    expect(onSave).toHaveBeenCalledTimes(1);
+
+    // Once pending transitions true -> false, the lock releases cleanly.
+    view.rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} pending={true} onSave={onSave} />
+      </NextIntlClientProvider>,
+    );
+    view.rerender(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <FieldDialog {...defaultProps} pending={false} onSave={onSave} />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: en.signupFields.save }),
+    );
+    expect(onSave).toHaveBeenCalledTimes(2);
+  });
 });

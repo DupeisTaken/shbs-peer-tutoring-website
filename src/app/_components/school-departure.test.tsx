@@ -35,14 +35,24 @@ const advanceReviewDelay = () => {
   });
 };
 
-const fixture = vi.hoisted(() => ({
-  data: {
-    retired: false,
-    departure: { reason: "TRANSFERRED", revision: 2, observerRevoked: false },
-    access: { canReadManagement: true },
-    role: "STUDENT",
-    events: [] as Array<{ id: string; action: string; explanation: string }>,
-  },
+const fixture = vi.hoisted(() => {
+  const departure: {
+    reason: string | null;
+    revision: number;
+    observerRevoked: boolean;
+  } = {
+    reason: "TRANSFERRED",
+    revision: 2,
+    observerRevoked: false,
+  };
+  return {
+    data: {
+      retired: false,
+      departure,
+      access: { canReadManagement: true },
+      role: "STUDENT",
+      events: [] as Array<{ id: string; action: string; explanation: string }>,
+    },
   save: vi.fn(),
   request: vi.fn(),
   saveReset: vi.fn(),
@@ -71,7 +81,8 @@ const fixture = vi.hoisted(() => ({
         onSuccess: () => Promise<void>;
         onSettled: () => void;
       },
-}));
+  };
+});
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("./management-actions", () => ({
   ManagementActions: (props: { reviewer: boolean; embedded?: boolean }) => {
@@ -792,4 +803,51 @@ it("embeds ManagementActions with embedded=true inside SchoolDeparturePanel requ
     reviewer: false,
     embedded: true,
   });
+});
+
+it("resets selectedAction away from disabled RETURN when clean revision adoption moves to enrolled (#1218)", () => {
+  fixture.data = {
+    role: "STUDENT",
+    retired: false,
+    departure: {
+      reason: "TRANSFERRED",
+      revision: 2,
+      observerRevoked: false,
+    },
+    access: { canReadManagement: false },
+    events: [],
+  };
+  const ui = () => (
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <SchoolDeparturePanel initialAction="RETURN" />
+    </NextIntlClientProvider>
+  );
+  const view = render(ui());
+  const select = () => screen.getByRole<HTMLSelectElement>("combobox");
+  expect(select().value).toBe("RETURN");
+
+  // Remote admin completes the student's return (revision 2 -> 3, departed -> false) while form is clean.
+  fixture.data = {
+    role: "STUDENT",
+    retired: false,
+    departure: {
+      reason: null,
+      revision: 3,
+      observerRevoked: false,
+    },
+    access: { canReadManagement: false },
+    events: [],
+  };
+  view.rerender(ui());
+
+  // Select must not stay locked on disabled RETURN; it resets to enabled TRANSFERRED.
+  expect(select().value).toBe("TRANSFERRED");
+  const reason = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: messages.schoolDeparture.reason,
+  });
+  expect(reason.disabled).toBe(false);
+  const reviewButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: messages.schoolDeparture.request,
+  });
+  expect(reviewButton.disabled).toBe(false);
 });

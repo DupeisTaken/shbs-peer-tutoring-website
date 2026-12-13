@@ -24,6 +24,23 @@ const mock = vi.hoisted(() => ({
   mutate: vi.fn(),
   pending: false,
   invalidate: vi.fn(),
+  invalidateTargets: {
+    profilePolicy: vi.fn(),
+    profilePolicySettings: vi.fn(),
+    accountMe: vi.fn(),
+    adminAccounts: vi.fn(),
+    adminTutors: vi.fn(),
+    adminTutees: vi.fn(),
+    adminAccountAcademics: vi.fn(),
+    tutorMe: vi.fn(),
+    studentMe: vi.fn(),
+    sessionPlanning: vi.fn(),
+    tuteeSignupOptions: vi.fn(),
+    applicationOptions: vi.fn(),
+  },
+  setProfilePolicyOnSuccess: undefined as
+    | undefined
+    | ((result: ProfilePolicy) => Promise<void>),
   requireLatinNames: false,
   requireLatinLegalNames: false,
   error: null as null | {
@@ -39,8 +56,30 @@ vi.mock("~/trpc/react", () => ({
     useUtils: () => ({
       invalidate: mock.invalidate,
       program: {
-        profilePolicy: { invalidate: mock.invalidate },
-        profilePolicySettings: { invalidate: mock.invalidate },
+        profilePolicy: { invalidate: mock.invalidateTargets.profilePolicy },
+        profilePolicySettings: {
+          invalidate: mock.invalidateTargets.profilePolicySettings,
+        },
+      },
+      account: { me: { invalidate: mock.invalidateTargets.accountMe } },
+      admin: {
+        accounts: { invalidate: mock.invalidateTargets.adminAccounts },
+        tutors: { invalidate: mock.invalidateTargets.adminTutors },
+        tutees: { invalidate: mock.invalidateTargets.adminTutees },
+        accountAcademics: {
+          invalidate: mock.invalidateTargets.adminAccountAcademics,
+        },
+      },
+      tutor: { me: { invalidate: mock.invalidateTargets.tutorMe } },
+      student: { me: { invalidate: mock.invalidateTargets.studentMe } },
+      sessionPlanning: {
+        invalidate: mock.invalidateTargets.sessionPlanning,
+      },
+      tutee: {
+        signupOptions: { invalidate: mock.invalidateTargets.tuteeSignupOptions },
+      },
+      application: {
+        options: { invalidate: mock.invalidateTargets.applicationOptions },
       },
     }),
     program: {
@@ -62,11 +101,16 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       setProfilePolicy: {
-        useMutation: () => ({
-          mutate: mock.mutate,
-          isPending: mock.pending,
-          error: mock.error,
-        }),
+        useMutation: (opts?: {
+          onSuccess?: (result: ProfilePolicy) => Promise<void>;
+        }) => {
+          mock.setProfilePolicyOnSuccess = opts?.onSuccess;
+          return {
+            mutate: mock.mutate,
+            isPending: mock.pending,
+            error: mock.error,
+          };
+        },
       },
     },
   },
@@ -498,3 +542,18 @@ it.each(
     expect(mock.mutate).not.toHaveBeenCalled();
   },
 );
+
+it("invalidates roster, workspace, and sessionPlanning caches after saving profile policy (#1218)", async () => {
+  render(
+    wrap(<ProfilePolicyEditor policy={policy} canEdit onReload={vi.fn()} />),
+  );
+  await act(async () => {
+    await mock.setProfilePolicyOnSuccess?.({
+      ...policy,
+      usePreferredNames: true,
+    });
+  });
+  for (const spy of Object.values(mock.invalidateTargets)) {
+    expect(spy).toHaveBeenCalledTimes(1);
+  }
+});

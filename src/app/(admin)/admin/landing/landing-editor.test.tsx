@@ -46,6 +46,14 @@ const state = vi.hoisted(() => ({
     },
   },
   setAboutMode: vi.fn(),
+  images: [] as Array<{
+    id: string;
+    url: string;
+    alt: string | null;
+    byteSize: number;
+    createdByName: string | null;
+  }>,
+  setImageAlt: vi.fn(),
 }));
 vi.mock("~/trpc/react", async () => {
   const { useQuery } = await import("@tanstack/react-query");
@@ -93,7 +101,22 @@ vi.mock("~/trpc/react", async () => {
         },
         images: {
           _def: () => ({ path: ["home", "images"] }),
-          useQuery: () => ({ data: [], isLoading: false, isSuccess: true }),
+          useQuery: () => ({ data: state.images, isLoading: false, isSuccess: true }),
+        },
+        deleteImage: {
+          useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        },
+        setImageAlt: {
+          useMutation: () => ({
+            mutate: (
+              input: { id: string; alt: string },
+              opts?: { onSuccess?: () => void },
+            ) => {
+              state.setImageAlt(input, opts);
+            },
+            isPending: false,
+            error: null,
+          }),
         },
         news: { useQuery: () => ({ data: state.news, isLoading: false }) },
         createNews: {
@@ -391,4 +414,57 @@ it("gives News, Layout, and Pages controls persistent visible labels and uses >=
     screen.getByLabelText(en.admin.landing.layout.buttons.style).tagName,
   ).toBe("SELECT");
   expect(container.querySelector(".text-slate-400")).toBeNull();
+});
+
+it("ImageAltField keeps savedAlt instead of snapping back to stale serverAlt on Backspace while refetch is pending (#1218)", () => {
+  state.images = [
+    {
+      id: "img-1",
+      url: "/api/home-images/img-1",
+      alt: "Old alt",
+      byteSize: 2048,
+      createdByName: "Staff",
+    },
+  ];
+  state.setImageAlt.mockReset();
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <LandingAdminPage />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.landing.tabs.images }),
+  );
+  const altInputs = screen.getAllByLabelText<HTMLInputElement>(
+    en.admin.landing.images.upload.altLabel,
+    { exact: false },
+  );
+  const imageAltInput = altInputs[altInputs.length - 1]!;
+  expect(imageAltInput.value).toBe("Old alt");
+
+  // Edit to "New alt" and submit save; user types an extra char while save is in flight.
+  fireEvent.change(imageAltInput, { target: { value: "New alt" } });
+  fireEvent.submit(imageAltInput.closest("form")!);
+  expect(state.setImageAlt).toHaveBeenCalledTimes(1);
+  const [, callOpts] = state.setImageAlt.mock.calls[0]! as [
+    { id: string; alt: string },
+    { onSuccess?: () => void },
+  ];
+  fireEvent.change(imageAltInput, { target: { value: "New altx" } });
+
+  // Save succeeds while image list refetch is still pending (img.alt is still "Old alt").
+  act(() => {
+    callOpts?.onSuccess?.();
+  });
+  expect(imageAltInput.value).toBe("New altx");
+
+  // User presses Backspace back to "New alt" (= savedAlt): must NOT snap back to stale "Old alt"!
+  fireEvent.change(imageAltInput, { target: { value: "New alt" } });
+  expect(imageAltInput.value).toBe("New alt");
+
+  state.images = [];
 });

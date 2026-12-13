@@ -19,6 +19,9 @@ const USER_IDLE_THRESHOLD_MS = 120_000;
 const SCHEDULE_POLL_CHANNEL = "shbs-schedule-poll-v1";
 const SCHEDULE_SSE_LOCK = "shbs-schedule-sse-leader-v1";
 const SSE_RETRY_STEPS_MS = [30_000, 60_000, 120_000] as const;
+const SSE_POLL_RETRY_STEPS_MS = [5_000, 15_000, 30_000, 60_000] as const;
+/** Initial retry delay (ms) after a failed fingerprint poll while SSE is live. */
+export const SSE_POLL_RETRY_BASE_MS = SSE_POLL_RETRY_STEPS_MS[0];
 /**
  * Server emits named `event: heartbeat` frames every 50s. If no server frame
  * arrives within 2.5x that cadence, treat the SSE stream as half-open/dead,
@@ -195,7 +198,9 @@ export function useSchedulePollSync({
     let disposed = false;
     let inFlight = false;
     let pendingResync = false;
+    let needsCatchUpPoll = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let pollRetryTimer: ReturnType<typeof setTimeout> | undefined;
     let sseRetryTimer: ReturnType<typeof setTimeout> | undefined;
     let sseLivenessTimer: ReturnType<typeof setTimeout> | undefined;
     let followerLeaseTimer: ReturnType<typeof setTimeout> | undefined;
@@ -204,8 +209,15 @@ export function useSchedulePollSync({
     let leaderSseLive = false;
     let followerSseLive = false;
     let sseRetryStep = 0;
+    let pollRetryStep = 0;
     let controller: AbortController | undefined;
     let channel: BroadcastChannel | null = null;
+
+    const clearPollRetry = () => {
+      clearTimeout(pollRetryTimer);
+      pollRetryTimer = undefined;
+      pollRetryStep = 0;
+    };
 
     const isSseLive = () => leaderSseLive || followerSseLive;
 
@@ -311,11 +323,14 @@ export function useSchedulePollSync({
         if (nextDelay > 0) emitIdentityVerified(nextDelay);
         return;
       }
+      clearTimeout(pollRetryTimer);
+      pollRetryTimer = undefined;
       inFlight = true;
       const localController = new AbortController();
       controller = localController;
       let verifiedLive = false;
       let unauthorized = false;
+      let pollFailed = false;
       try {
         const response = await fetch(url, {
           cache: "no-store",
@@ -327,12 +342,16 @@ export function useSchedulePollSync({
         if (disposed || localController.signal.aborted) return;
         if (response.status === 401) {
           unauthorized = true;
+          needsCatchUpPoll = false;
+          clearPollRetry();
           window.dispatchEvent(new Event("session-identity-invalidated"));
           return;
         }
         if (response.status === 304) {
           lastPollAtRef.current = Date.now();
           verifiedLive = true;
+          needsCatchUpPoll = false;
+          clearPollRetry();
           if (channel && previousRef.current) {
             try {
               const payload: BroadcastPayload = {
@@ -349,13 +368,22 @@ export function useSchedulePollSync({
           }
           return;
         }
-        if (!response.ok) return;
+        if (!response.ok) {
+          pollFailed = true;
+          return;
+        }
         const parsed = parseCompactFingerprint(await response.json());
-        if (disposed || localController.signal.aborted || !parsed) return;
+        if (disposed || localController.signal.aborted) return;
+        if (!parsed) {
+          pollFailed = true;
+          return;
+        }
         const etag = response.headers?.get?.("etag") ?? null;
         if (etag) etagRef.current = etag;
         lastPollAtRef.current = Date.now();
         verifiedLive = true;
+        needsCatchUpPoll = false;
+        clearPollRetry();
         applyFingerprint(parsed);
         if (channel) {
           try {
@@ -372,11 +400,17 @@ export function useSchedulePollSync({
           }
         }
       } catch {
-        // Ignore transient network errors; next scheduled tick retries cleanly.
+        // Ignore transient network errors; retry cleanly on the next tick/backoff.
+        if (!disposed && !localController.signal.aborted) {
+          pollFailed = true;
+        }
       } finally {
         if (controller === localController) {
           inFlight = false;
           controller = undefined;
+        }
+        if (pollFailed && (force || needsCatchUpPoll)) {
+          needsCatchUpPoll = true;
         }
         const shouldResync = pendingResync;
         pendingResync = false;
@@ -391,6 +425,24 @@ export function useSchedulePollSync({
             );
           }
           void pollNow(true);
+        } else if (pollFailed && !unauthorized && !isHidden() && isSseLive()) {
+          // While SSE is live, scheduleNext() is intentionally suppressed, so a
+          // transient 5xx/network failure must schedule an explicit bounded retry.
+          const retryMs =
+            SSE_POLL_RETRY_STEPS_MS[
+              Math.min(pollRetryStep, SSE_POLL_RETRY_STEPS_MS.length - 1)
+            ]!;
+          pollRetryStep = Math.min(
+            pollRetryStep + 1,
+            SSE_POLL_RETRY_STEPS_MS.length - 1,
+          );
+          clearTimeout(pollRetryTimer);
+          pollRetryTimer = setTimeout(() => {
+            pollRetryTimer = undefined;
+            if (!disposed && document.visibilityState !== "hidden") {
+              void pollNow(true);
+            }
+          }, retryMs);
         } else {
           const nextDelay = scheduleNext();
           if (verifiedLive) {
@@ -496,11 +548,18 @@ export function useSchedulePollSync({
         }
       };
 
-      es.addEventListener("ready", onVerifiedServerFrame);
+      es.addEventListener("ready", () => {
+        if (disposed || eventSource !== es) return;
+        onVerifiedServerFrame();
+        if (needsCatchUpPoll && !inFlight && !pollRetryTimer) {
+          void pollNow(true);
+        }
+      });
       es.addEventListener("heartbeat", onVerifiedServerFrame);
       const onServerPush = () => {
         if (disposed || eventSource !== es) return;
         onVerifiedServerFrame();
+        needsCatchUpPoll = true;
         postChannel({ type: "sse-change", key: url });
         void pollNow(true);
       };
@@ -515,7 +574,11 @@ export function useSchedulePollSync({
       es.onerror = () => {
         if (disposed || eventSource !== es) return;
         stopSse();
-        scheduleNext();
+        if (needsCatchUpPoll && !inFlight && !pollRetryTimer) {
+          void pollNow(true);
+        } else {
+          scheduleNext();
+        }
         scheduleSseReconnect();
       };
     };
@@ -590,18 +653,27 @@ export function useSchedulePollSync({
               emitIdentityVerified(Math.max(leaseMs - 15_000, 0));
             } else {
               clearFollowerLease();
-              scheduleNext();
+              if (needsCatchUpPoll) {
+                // Leader closed/failed before broadcasting the changed fingerprint.
+                void pollNow(true);
+              } else {
+                scheduleNext();
+              }
               startSseIfLeader();
             }
             return;
           }
           if (msg.type === "sse-change") {
-            // Same-URL followers receive the leader's broadcast `fp` on poll completion.
+            // Mark catch-up pending so hidden tabs returning to foreground and
+            // same-URL followers whose leader closes mid-poll never drop updates.
+            needsCatchUpPoll = true;
             if (msg.key && msg.key === url) return;
             void pollNow(true);
             return;
           }
           if (msg.type !== "fp" || msg.key !== url || !msg.fp) return;
+          needsCatchUpPoll = false;
+          clearPollRetry();
           if (typeof msg.at === "number" && msg.at > lastPollAtRef.current) {
             lastPollAtRef.current = msg.at;
           }
@@ -634,6 +706,8 @@ export function useSchedulePollSync({
     const onVisible = () => {
       if (document.visibilityState === "hidden") {
         clearTimeout(timer);
+        clearTimeout(pollRetryTimer);
+        pollRetryTimer = undefined;
         clearFollowerLease();
         stopSse();
         return;
@@ -641,7 +715,10 @@ export function useSchedulePollSync({
       lastActivityAtRef.current = Date.now();
       idleStepRef.current = 0;
       startSseIfLeader();
-      if (Date.now() - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS) {
+      if (
+        needsCatchUpPoll ||
+        Date.now() - lastPollAtRef.current >= SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS
+      ) {
         void pollNow(true);
       } else {
         scheduleNext();
@@ -659,7 +736,9 @@ export function useSchedulePollSync({
     return () => {
       disposed = true;
       pendingResync = false;
+      needsCatchUpPoll = false;
       clearTimeout(timer);
+      clearPollRetry();
       clearFollowerLease();
       stopSse();
       controller?.abort();

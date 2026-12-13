@@ -1433,3 +1433,50 @@ it("preserves an unverified render choice through verification without persistin
   expect(screen.getByTestId("render-choice").textContent).toBe("history");
   expect(readViewState(sessionStorage, key)).toBe("history");
 });
+
+it("keeps synchronizing same-tab sibling useSessionViewState hooks after explicit setValue calls (#1218)", () => {
+  function Sibling({ label }: { label: string }) {
+    const [tab, setTab] = useSessionViewState<"current" | "history">({
+      id: "sibling-sync-v1",
+      scope: "period-1",
+      initialState: "current",
+      parse: (candidate) =>
+        candidate === "current" || candidate === "history"
+          ? candidate
+          : undefined,
+    });
+    return (
+      <div>
+        <span data-testid={`tab-${label}`}>{tab}</span>
+        <button type="button" onClick={() => setTab("history")}>
+          {label}:history
+        </button>
+        <button type="button" onClick={() => setTab("current")}>
+          {label}:current
+        </button>
+      </div>
+    );
+  }
+
+  render(
+    <SessionViewProvider identity="head" pathname="/admin/tutees" verified>
+      <Sibling label="A" />
+      <Sibling label="B" />
+    </SessionViewProvider>,
+  );
+
+  // Sibling A makes an explicit choice -> Sibling B follows.
+  fireEvent.click(screen.getByRole("button", { name: "A:history" }));
+  expect(screen.getByTestId("tab-A").textContent).toBe("history");
+  expect(screen.getByTestId("tab-B").textContent).toBe("history");
+
+  // Sibling B now makes an explicit choice -> Sibling A MUST also follow!
+  fireEvent.click(screen.getByRole("button", { name: "B:current" }));
+  expect(screen.getByTestId("tab-B").textContent).toBe("current");
+  expect(screen.getByTestId("tab-A").textContent).toBe("current");
+
+  // And back again from A -> B follows again.
+  fireEvent.click(screen.getByRole("button", { name: "A:history" }));
+  expect(screen.getByTestId("tab-A").textContent).toBe("history");
+  expect(screen.getByTestId("tab-B").textContent).toBe("history");
+});

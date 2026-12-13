@@ -260,4 +260,38 @@ describe("signedInAccountIdentityFields and resolveSignedInAccountPrefills", () 
       accountSlotIds: ["slot-1"],
     });
   });
+
+  it("does not short-circuit on whitespace-only tutor preferredContact and falls back to crew or null (#1218)", async () => {
+    const db = {
+      tutee: { findMany: vi.fn().mockResolvedValue([]) },
+      tutorApplication: {
+        findFirst: vi.fn().mockResolvedValue({ preferredContact: "   " }),
+      },
+      crewApplication: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValue({ preferredContact: "  Teams: alex  " }),
+      },
+      tutorAvailability: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof resolveSignedInAccountPrefills>[0];
+
+    const fromCrew = await resolveSignedInAccountPrefills(
+      db,
+      baseUser as unknown as SignedInSignupUser,
+      ["student@example.test"],
+      [],
+    );
+    expect(fromCrew.preferredContact).toBe("Teams: alex");
+
+    (
+      db.crewApplication.findFirst as ReturnType<typeof vi.fn>
+    ).mockResolvedValueOnce({ preferredContact: "   " });
+    const allBlank = await resolveSignedInAccountPrefills(
+      db,
+      baseUser as unknown as SignedInSignupUser,
+      ["student@example.test"],
+      [],
+    );
+    expect(allBlank.preferredContact).toBeNull();
+  });
 });

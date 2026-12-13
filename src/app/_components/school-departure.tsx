@@ -294,6 +294,10 @@ function SchoolDepartureEditor({
   );
   const conflict = error?.data?.code === "CONFLICT";
   const serverRevision = state.data?.departure?.revision ?? 0;
+  const departed = !!state.data?.departure?.reason;
+  const retired = !!state.data?.retired;
+  const isDepartedOnlyAction = (value: typeof selectedAction) =>
+    value === "RETURN" || value === "REVOKE" || value === "RESTORE";
   const dirty = actionEdited || explanation.length > 0 || confirming;
   // A background read never lends a new version to an edited reason/action or
   // conflict state. Wait for fresh data on mount, and auto-adopt only while clean.
@@ -306,8 +310,12 @@ function SchoolDepartureEditor({
     !conflict &&
     (expectedRevision === null ||
       (!dirty && expectedRevision !== serverRevision))
-  )
+  ) {
     setExpectedRevision(serverRevision);
+    if (!departed && !retired && isDepartedOnlyAction(selectedAction)) {
+      setAction("TRANSFERRED");
+    }
+  }
   const ownPending =
     save.isPending || request.isPending || writePending || readPending;
   const busy = useDialogPending(ownPending);
@@ -320,6 +328,9 @@ function SchoolDepartureEditor({
     if (completion.clearDraft) {
       setExplanation("");
       setActionEdited(false);
+      if (!departed && !retired && isDepartedOnlyAction(selectedAction)) {
+        setAction("TRANSFERRED");
+      }
     }
     setExpectedRevision(completion.revision);
     setOutcome(t(completion.requested ? "requested" : "saved"));
@@ -340,6 +351,14 @@ function SchoolDepartureEditor({
       if (reloadDraft) {
         setExpectedRevision(fresh.departure?.revision ?? 0);
         setConfirming(false);
+        if (
+          !fresh.departure?.reason &&
+          !fresh.retired &&
+          isDepartedOnlyAction(selectedAction)
+        ) {
+          setAction("TRANSFERRED");
+          setActionEdited(false);
+        }
       }
       setReadFailure(false);
       save.reset?.();
@@ -351,8 +370,6 @@ function SchoolDepartureEditor({
       setReadPending(false);
     }
   };
-  const departed = !!state.data?.departure?.reason;
-  const retired = !!state.data?.retired;
   const action = retired ? "RETURN" : selectedAction;
   const canReview = retired
     ? !!userId && departed && ["HEAD", "ADMIN"].includes(state.data?.role ?? "")
