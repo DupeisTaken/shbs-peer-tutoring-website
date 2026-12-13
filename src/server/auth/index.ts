@@ -12,7 +12,7 @@ import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { lockEntity } from "~/server/transactions";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
-import { rateLimit } from "~/server/rate-limit";
+import { peekRateLimit, rateLimit } from "~/server/rate-limit";
 import { authConfig } from "./config";
 import {
   SIGNIN_IDENTIFIER_MAX_LENGTH,
@@ -101,30 +101,30 @@ const {
             .safeParse(raw);
           if (!invitation.success) return null;
           const ip = clientIpFromRequest(request);
+          // Check per-IP, peek existing per-ID bucket, and charge global BEFORE DB verification
+          // so unverified/random invitationIds never allocate namespace entries or lock out victims.
           const ipOk = rateLimit(`signin-invitation:ip:${ip}`, {
-            max: 60,
+            max: 300,
             windowMs: SIGNIN_WINDOW_MS,
           }).ok;
-          const idOk = ipOk
-            ? rateLimit(
-                `signin-invitation:id:${invitation.data.invitationId}`,
-                {
-                  max: 10,
-                  windowMs: SIGNIN_WINDOW_MS,
-                },
-              ).ok
-            : false;
-          const globalOk = idOk
+          const idKey = `signin-invitation:id:${invitation.data.invitationId}`;
+          const idOpts = { max: 10, windowMs: SIGNIN_WINDOW_MS };
+          const idPeekOk = ipOk ? peekRateLimit(idKey, idOpts).ok : false;
+          const globalOk = idPeekOk
             ? rateLimit("signin-invitation:global", {
-                max: 300,
+                max: 600,
                 windowMs: SIGNIN_WINDOW_MS,
               }).ok
             : false;
           if (!globalOk) throw new RateLimitedSignin();
-          return consumeInvitationLogin(
+          const user = await consumeInvitationLogin(
             invitation.data.invitationId,
             invitation.data.proof,
           );
+          if (user && !rateLimit(idKey, idOpts).ok) {
+            throw new RateLimitedSignin();
+          }
+          return user;
         }
         const loginCode = loginCodeSchema.safeParse(raw);
         if (loginCode.success) {

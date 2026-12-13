@@ -110,10 +110,14 @@ scenes and managing provider billing are separate operator actions.
 The dynamically loaded V2 script is
 `https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js`. Do not mirror
 or self-host it. Next.js proxy enforces a per-request nonce Content Security Policy
-with `'strict-dynamic'` (so trusted application scripts dynamically loading the Aliyun
-CAPTCHA SDK and its secondary scripts work without enabling `'unsafe-inline'` or
-`'unsafe-eval'`), and Caddy enforces the matching fallback CSP and boundary headers;
+with `'strict-dynamic'` (propagating `script-src` to secondary scripts loaded by the
+trusted SDK without enabling `'unsafe-inline'` or `'unsafe-eval'`) and explicit
+Aliyun resource origins (`https://*.alicdn.com` and `https://*.aliyuncs.com`) for
+`style-src`, `img-src`, `font-src`, `connect-src`, and `frame-src`, while Caddy
+enforces the matching fallback CSP and boundary headers;
 see [browser response policy](../guides/deployment.md#browser-response-policy-and-rollout).
+During the bounded operator smoke check, verify in the browser console that no
+provider sub-resource host is blocked by CSP before leaving CAPTCHA enabled.
 The script processes device/network/interaction signals in mainland China; the localized
 public privacy notice describes it.
 

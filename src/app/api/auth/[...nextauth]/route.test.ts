@@ -194,12 +194,12 @@ it("reconstructs and forwards normal POST bodies to handlers.POST with zero ling
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and Retry-After without starving other IPs", async () => {
+it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and Retry-After while preserving school-NAT headroom", async () => {
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   handlersMock.POST.mockImplementation(async () => new Response("ok", { status: 200 }));
   handlersMock.GET.mockImplementation(async () => new Response("ok", { status: 200 }));
 
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 600; i++) {
     const res = await POST(
       new NextRequest("https://school.example.test/api/auth/callback/credentials", {
         method: "POST",
@@ -217,7 +217,7 @@ it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and 
   expect(blockedPost.status).toBe(429);
   expect(blockedPost.headers.get("retry-after")).toBeTruthy();
   expect(blockedPost.headers.get("cache-control")).toBe("no-store");
-  expect(handlersMock.POST).toHaveBeenCalledTimes(120);
+  expect(handlersMock.POST).toHaveBeenCalledTimes(600);
 
   // Another client IP remains unaffected.
   const otherIp = await POST(
@@ -228,7 +228,7 @@ it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and 
   );
   expect(otherIp.status).toBe(200);
 
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 600; i++) {
     const res = await GET(
       new NextRequest("https://school.example.test/api/auth/csrf", {
         headers: { "x-signup-client-ip": "192.0.2.60" },
@@ -243,5 +243,5 @@ it("rate-limits excessive GET and POST auth boundary floods per IP with 429 and 
   );
   expect(blockedGet.status).toBe(429);
   expect(blockedGet.headers.get("retry-after")).toBeTruthy();
-  expect(handlersMock.GET).toHaveBeenCalledTimes(300);
+  expect(handlersMock.GET).toHaveBeenCalledTimes(600);
 });

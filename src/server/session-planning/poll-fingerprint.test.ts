@@ -1,4 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  peekRateLimit,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
+import { sessionPlanningRouter } from "~/server/api/routers/session-planning";
 import { readSchedulePollFingerprint } from "./poll-fingerprint";
 
 function baseRow(overrides: Record<string, unknown> = {}) {
@@ -182,5 +187,62 @@ describe("readSchedulePollFingerprint", () => {
         { role: "tutee" },
       ),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+});
+
+describe("sessionPlanning.pollFingerprint live-poll rate-limit gating", () => {
+  beforeEach(() => {
+    resetRateLimitsForTest();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    resetRateLimitsForTest();
+  });
+
+  it("rejects unauthenticated pollFingerprint calls without consuming live-poll:fp:global", async () => {
+    vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const fakeDb = {
+      $queryRaw: vi.fn().mockResolvedValue([baseRow()]),
+    };
+
+    // 2,500 unauthenticated calls across 5 IPs (> 2,400 global cap) must NOT consume live-poll:fp:global.
+    for (let ip = 1; ip <= 5; ip++) {
+      const unauthCaller = sessionPlanningRouter.createCaller({
+        db: fakeDb as never,
+        session: null,
+        headers: new Headers({ "x-signup-client-ip": `198.51.100.${ip}` }),
+      });
+      for (let j = 0; j < 500; j++) {
+        await expect(
+          unauthCaller.pollFingerprint({ role: "tutor" }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      }
+    }
+    expect(fakeDb.$queryRaw).not.toHaveBeenCalled();
+    expect(
+      peekRateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 }),
+    ).toEqual({ ok: true, remaining: 2_400, retryAfterMs: 0 });
+
+    // An authenticated caller succeeds and consumes exactly 1 hit from live-poll:fp:global.
+    const authedCaller = sessionPlanningRouter.createCaller({
+      db: fakeDb as never,
+      session: {
+        user: { id: "user-1" },
+        tutorId: "tutor-1",
+        historyAccessRevision: 0,
+        expires: new Date(Date.now() + 60_000).toISOString(),
+      } as never,
+      headers: new Headers({ "x-signup-client-ip": "203.0.113.52" }),
+    });
+    const fp = await authedCaller.pollFingerprint({ role: "tutor" });
+    expect(fp.agenda).toMatch(/^[a-f0-9]{12}$/);
+    expect(fakeDb.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(
+      peekRateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 })
+        .remaining,
+    ).toBe(2_399);
   });
 });
