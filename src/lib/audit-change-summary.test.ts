@@ -32,17 +32,31 @@ it("summarizes canonical batches without confusing values with records", () => {
   expect(evidence).toEqual(original);
 });
 
-it("retains positional reorder semantics and excludes private undoData recursively", () => {
+it("matches reordered unique-ID records by identity without false diffs and excludes private undoData recursively", () => {
   const summary = auditChangeSummary({
-    before: [{ id: "a" }, { id: "b" }],
-    after: [{ id: "b" }, { id: "a" }],
+    before: [
+      { id: "a", active: true },
+      { id: "b", active: true },
+    ],
+    after: [
+      { id: "b", active: false },
+      { id: "a", active: true },
+    ],
   })!;
-  expect(summary.positional).toBe(true);
-  expect(summary.counts.changed).toBe(2);
+  expect(summary.positional).toBe(false);
+  expect(summary.counts).toEqual({ added: 0, removed: 0, changed: 1 });
+  expect(summary.comparisons).toHaveLength(1);
   expect(summary.comparisons[0]).toMatchObject({
-    beforeId: "a",
+    beforeId: "b",
     afterId: "b",
-    position: 1,
+    fields: [
+      {
+        path: "/active",
+        change: "changed",
+        before: { present: true, value: true },
+        after: { present: true, value: false },
+      },
+    ],
   });
   expect(
     auditChangeSummary({
@@ -50,6 +64,57 @@ it("retains positional reorder semantics and excludes private undoData recursive
       after: { a: { undoData: "changed" } },
     })?.counts.changed,
   ).toBe(0);
+});
+
+it("falls back to positional comparison when array entries have no unique identity key", () => {
+  const keyless = auditChangeSummary({
+    before: [{ value: 1 }, { value: 2 }],
+    after: [{ value: 2 }, { value: 1 }],
+  })!;
+  expect(keyless.positional).toBe(true);
+  expect(keyless.counts.changed).toBe(2);
+  expect(keyless.comparisons.map((c) => c.position)).toEqual([1, 2]);
+
+  const duplicateIds = auditChangeSummary({
+    before: [
+      { id: "dup", value: 1 },
+      { id: "dup", value: 2 },
+    ],
+    after: [
+      { id: "dup", value: 2 },
+      { id: "dup", value: 1 },
+    ],
+  })!;
+  expect(duplicateIds.positional).toBe(true);
+  expect(duplicateIds.counts.changed).toBe(2);
+});
+
+it("matches composite-key records across MVCC reordering without false diffs", () => {
+  const summary = auditChangeSummary({
+    evidenceVersion: 1,
+    changes: [
+      {
+        entity: "TutorSubjectWillingness",
+        write: "updateMany",
+        before: [
+          { tutorId: "t1", subjectId: "s1", willing: true },
+          { tutorId: "t2", subjectId: "s2", willing: true },
+        ],
+        after: [
+          { tutorId: "t2", subjectId: "s2", willing: true },
+          { tutorId: "t1", subjectId: "s1", willing: false },
+        ],
+      },
+    ],
+  })!;
+  expect(summary.positional).toBe(false);
+  expect(summary.counts).toEqual({ added: 0, removed: 0, changed: 1 });
+  expect(summary.comparisons).toHaveLength(1);
+  expect(summary.comparisons[0]?.fields[0]).toMatchObject({
+    path: "/willing",
+    before: { value: true },
+    after: { value: false },
+  });
 });
 
 it("supports missing sides, escaped paths, legacy roots and unknown fallback", () => {
@@ -84,7 +149,7 @@ it("retains all comparisons in large batches", () => {
   ).toBe(100);
 });
 
-it("counts the same values as the existing diff across reordered, added and removed positions", () => {
+it("matches reordered, added and removed unique-ID records cleanly without positional misalignment", () => {
   const before = [
     { id: "a", value: false },
     { id: "b", value: 0 },
@@ -95,33 +160,40 @@ it("counts the same values as the existing diff across reordered, added and remo
     { id: "a", value: false },
   ];
   const summary = auditChangeSummary({ before, after })!;
-  const expected = { added: 0, removed: 0, changed: 0 };
-  for (const change of recordedEvidenceDiff(before, after).values())
-    expected[change]++;
-  expect(summary.counts).toEqual(expected);
-  expect(
-    summary.comparisons.map(({ position, beforeId, afterId }) => ({
-      position,
-      beforeId,
-      afterId,
-    })),
-  ).toEqual([
-    { position: 1, beforeId: "a", afterId: "b" },
-    { position: 2, beforeId: "b", afterId: "a" },
-    { position: 3, beforeId: "c", afterId: undefined },
-  ]);
-  expect(summary.comparisons[2]?.fields).toEqual([
-    {
-      path: "",
-      change: "removed",
-      before: { present: true, value: before[2] },
-      after: { present: false, value: undefined },
-    },
-  ]);
+  expect(summary.positional).toBe(false);
+  expect(summary.counts).toEqual({ added: 0, removed: 1, changed: 0 });
+  expect(summary.comparisons).toHaveLength(1);
+  expect(summary.comparisons[0]).toMatchObject({
+    beforeId: "c",
+    fields: [
+      {
+        path: "",
+        change: "removed",
+        before: { present: true, value: before[2] },
+        after: { present: false, value: undefined },
+      },
+    ],
+  });
+  expect(summary.comparisons[0]).not.toHaveProperty("afterId");
   expect(
     auditChangeSummary({ before: [], after: [{ id: "new", flag: false }] })
       ?.counts,
   ).toEqual({ added: 1, removed: 0, changed: 0 });
+  // Non-ID primitives still match recordedEvidenceDiff positionally.
+  const primitiveBefore = [false, 0, null];
+  const primitiveAfter = [0, false];
+  const primitiveSummary = auditChangeSummary({
+    before: primitiveBefore,
+    after: primitiveAfter,
+  })!;
+  const expected = { added: 0, removed: 0, changed: 0 };
+  for (const change of recordedEvidenceDiff(
+    primitiveBefore,
+    primitiveAfter,
+  ).values())
+    expected[change]++;
+  expect(primitiveSummary.positional).toBe(true);
+  expect(primitiveSummary.counts).toEqual(expected);
 });
 
 it("preserves exact timestamp, type and presence distinctions in summary fields", () => {
