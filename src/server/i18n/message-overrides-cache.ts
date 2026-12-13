@@ -3,6 +3,7 @@ import { databaseScope } from "~/server/db-scope";
 export type MessageOverrideRow = { key: string; value: string };
 
 const MESSAGE_OVERRIDES_CACHE_TTL_MS = 30_000;
+export const MAX_CACHED_OVERRIDE_LOCALES = 64;
 const MAX_LOCALE_GEN_ENTRIES = 256;
 const MESSAGE_OVERRIDES_CACHE_STATE_KEY = Symbol.for(
   "shbs.server.messageOverridesCacheState",
@@ -86,6 +87,19 @@ export function setCachedMessageOverrides(
   const now = Date.now();
   const expiresAt = (startedAt ?? now) + MESSAGE_OVERRIDES_CACHE_TTL_MS;
   if (expiresAt <= now) return;
+  if (
+    !state.overridesByLocale.has(locale) &&
+    state.overridesByLocale.size >= MAX_CACHED_OVERRIDE_LOCALES
+  ) {
+    for (const [cachedLocale, entry] of state.overridesByLocale) {
+      if (entry.expiresAt <= now) state.overridesByLocale.delete(cachedLocale);
+    }
+    while (state.overridesByLocale.size >= MAX_CACHED_OVERRIDE_LOCALES) {
+      const oldestLocale = state.overridesByLocale.keys().next().value;
+      if (oldestLocale === undefined) break;
+      state.overridesByLocale.delete(oldestLocale);
+    }
+  }
   state.overridesByLocale.set(locale, {
     rows: rows.map((row) => ({ key: row.key, value: row.value })),
     expiresAt,
@@ -133,4 +147,9 @@ export function setMessageOverridesCacheEnabledForTest(enabled: boolean): void {
   const state = getMessageOverridesCacheState();
   state.enabled = enabled;
   invalidateMessageOverridesCache();
+}
+
+/** Return the active cached locale count (for isolated unit/property tests). */
+export function messageOverridesCacheSizeForTest(): number {
+  return getMessageOverridesCacheState().overridesByLocale.size;
 }

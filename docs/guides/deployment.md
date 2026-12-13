@@ -581,7 +581,17 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
     `.env` to require `Authorization: Bearer <token>` (constant-time SHA-256
     check; `401` on mismatch); leave unset when relying solely on internal
     network isolation.
-- **PostgreSQL diagnostics:** `docker-compose.yml` starts `db` with
+- **PostgreSQL diagnostics & 2 GiB RAM budget:** `docker-compose.yml` budgets
+  explicit container and runtime memory ceilings (`app: 1024m` with
+  `NODE_OPTIONS=--max-old-space-size=640`, `MALLOC_ARENA_MAX=2`,
+  `DATABASE_POOL_MAX=15`, Next.js `cacheMaxMemorySize=8 MiB`; `db: 512m` with
+  `shm_size=128m`, `max_connections=40`, `shared_buffers=128MB`,
+  `effective_cache_size=384MB`, `work_mem=4MB`, `maintenance_work_mem=64MB`,
+  `temp_buffers=8MB`, `wal_buffers=4MB`; `caddy: 192m` with
+  `GOMEMLIMIT=140MiB`, `GOGC=50`) — 1,728 MiB combined, preserving ~320 MiB for
+  the host kernel and Docker on a 2 GiB VPS (override via `APP_MEM_LIMIT`,
+  `DB_MEM_LIMIT`, `CADDY_MEM_LIMIT`, `APP_NODE_OPTIONS`, and `DATABASE_POOL_MAX`
+  in `.env`). It also starts `db` with
   `shared_preload_libraries=pg_stat_statements`,
   `log_min_duration_statement=500` (slow queries `>= 500 ms`),
   `log_lock_waits=on`, and `deadlock_timeout=1s` to surface slow statements and

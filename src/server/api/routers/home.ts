@@ -17,6 +17,7 @@ import {
   translationPublicationScope,
 } from "~/server/db-scope";
 import { invalidateHomeCache } from "~/server/home/cache";
+import { invalidateHomeImageCache } from "~/server/home/image-cache";
 
 const invalidateOnHomeMutation = async <T extends { ok: boolean }>({
   next,
@@ -424,6 +425,7 @@ export const homeRouter = createTRPCRouter({
         });
       }
       await ctx.db.homeImage.delete({ where: { id: input.id } });
+      invalidateHomeImageCache(input.id);
       return { ok: true };
     }),
 

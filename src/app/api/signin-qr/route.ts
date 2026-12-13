@@ -1,5 +1,6 @@
 import QRCode from "qrcode";
 import { trustedClientIp } from "~/server/auth/client-ip";
+import { toResponseBytes } from "~/server/binary-body";
 import {
   getCachedPublicQr,
   setCachedPublicQr,
@@ -71,7 +72,7 @@ function buildSigninQrResponse(
   if (etagMatches(request.headers.get("if-none-match"), entry.etag)) {
     return new Response(null, { status: 304, headers: cacheHeaders });
   }
-  return new Response(new Uint8Array(entry.png), {
+  return new Response(toResponseBytes(entry.png), {
     headers: {
       ...cacheHeaders,
       "Content-Type": "image/png",
@@ -98,7 +99,7 @@ function renderAndCacheSigninQr(
     );
   }
   return bufferPromise.then((buffer) =>
-    setCachedPublicQr(cacheKey, new Uint8Array(buffer)),
+    setCachedPublicQr(cacheKey, toResponseBytes(buffer)),
   );
 }
 

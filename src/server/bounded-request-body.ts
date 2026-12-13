@@ -85,6 +85,7 @@ export async function readBoundedRequestBody(
   }
 
   if (tooLarge) {
+    chunks.length = 0;
     try {
       void reader.cancel().catch(() => undefined);
     } catch {
@@ -94,6 +95,7 @@ export async function readBoundedRequestBody(
   }
 
   if (timedOut) {
+    chunks.length = 0;
     try {
       void reader.cancel().catch(() => undefined);
     } catch {
@@ -103,8 +105,22 @@ export async function readBoundedRequestBody(
   }
 
   if (streamFailed) {
+    chunks.length = 0;
     return { status: "invalid" };
   }
 
-  return { status: "ok", body: Buffer.concat(chunks) };
+  if (chunks.length === 0) {
+    return { status: "ok", body: Buffer.alloc(0) };
+  }
+  if (chunks.length === 1) {
+    const only = chunks[0]!;
+    chunks.length = 0;
+    return {
+      status: "ok",
+      body: Buffer.from(only.buffer, only.byteOffset, only.byteLength),
+    };
+  }
+  const body = Buffer.concat(chunks, totalBytes);
+  chunks.length = 0;
+  return { status: "ok", body };
 }

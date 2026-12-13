@@ -1,5 +1,6 @@
 import { getToken } from "next-auth/jwt";
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
+import { toResponseBytes } from "~/server/binary-body";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { isHealthProbeRequest } from "~/server/health-probe";
 import { logWarn } from "./observability/logger";
@@ -142,6 +143,7 @@ const MAX_SESSION_COOKIE_CHUNKS = 16;
 const MAX_SESSION_COOKIE_VALUE_BYTES = 16_384;
 const AUTH_IN_FLIGHT_MAX = 32;
 const PUBLIC_IN_FLIGHT_MAX = 32;
+export const LARGE_TRANSFER_IN_FLIGHT_MAX = 2;
 const SATURATION_WARN_INTERVAL_MS = 10_000;
 
 interface SessionCookieCandidate {
@@ -325,6 +327,7 @@ export interface IngressStats {
 type IngressState = typeof globalThis & {
   shbsIngressAuthInFlight?: number;
   shbsIngressPublicInFlight?: number;
+  shbsIngressLargeTransferInFlight?: number;
   shbsIngressAuthRejections?: number;
   shbsIngressPublicRejections?: number;
   shbsIngressOtherRejections?: number;
@@ -478,25 +481,52 @@ export async function signupIngress(
       const maxBytes = ingressMaxBodyBytes(paths, hasVerifiedSession);
       if (Number(req.headers.get("content-length")) > maxBytes)
         return reject(413, "Request too large", 60, pool);
-      let guarded = req;
-      if (req.body) {
-        const bodyResult = await readBoundedRequestBody(req, { maxBytes });
-        if (bodyResult.status === "too_large")
-          return reject(413, "Request too large", 60, pool);
-        if (bodyResult.status === "timeout")
-          return reject(408, "Request timed out", 60, pool);
-        if (bodyResult.status === "invalid")
-          return reject(400, "Invalid request body", 60, pool);
-        // Next can proxy its Request; Undici's copy constructor reads private state
-        // through that proxy and fails. Rebuild from the public HTTP properties.
-        guarded = new Request(req.url, {
-          method: req.method,
-          headers: req.headers,
-          signal: req.signal,
-          body: new Uint8Array(bodyResult.body),
-        });
+      const isLargeTransfer =
+        hasVerifiedSession &&
+        paths.length === 1 &&
+        paths[0] !== undefined &&
+        RECORD_TRANSFER_BODY_PATHS.has(paths[0]);
+      let acquiredLargeTransfer = false;
+      if (isLargeTransfer) {
+        if (
+          (s.shbsIngressLargeTransferInFlight ?? 0) >=
+          LARGE_TRANSFER_IN_FLIGHT_MAX
+        ) {
+          return reject(429, "SIGNUP_RETRY", 5, pool);
+        }
+        s.shbsIngressLargeTransferInFlight =
+          (s.shbsIngressLargeTransferInFlight ?? 0) + 1;
+        acquiredLargeTransfer = true;
       }
-      return await handle(guarded);
+      try {
+        let guarded = req;
+        if (req.body) {
+          const bodyResult = await readBoundedRequestBody(req, { maxBytes });
+          if (bodyResult.status === "too_large")
+            return reject(413, "Request too large", 60, pool);
+          if (bodyResult.status === "timeout")
+            return reject(408, "Request timed out", 60, pool);
+          if (bodyResult.status === "invalid")
+            return reject(400, "Invalid request body", 60, pool);
+          // Next can proxy its Request; Undici's copy constructor reads private state
+          // through that proxy and fails. Rebuild from the public HTTP properties
+          // without copying the underlying body buffer.
+          guarded = new Request(req.url, {
+            method: req.method,
+            headers: req.headers,
+            signal: req.signal,
+            body: toResponseBytes(bodyResult.body),
+          });
+        }
+        return await handle(guarded);
+      } finally {
+        if (acquiredLargeTransfer) {
+          s.shbsIngressLargeTransferInFlight = Math.max(
+            0,
+            (s.shbsIngressLargeTransferInFlight ?? 1) - 1,
+          );
+        }
+      }
     } catch (error) {
       const cause: unknown = error instanceof Error ? error.cause : null;
       if (cause instanceof SignupRetry)

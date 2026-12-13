@@ -11,13 +11,17 @@ import {
 import { db } from "~/server/db";
 import { rateLimit } from "~/server/rate-limit";
 import { isPgListenerConnected } from "~/server/realtime/notify-bus";
-import { admitSseClient } from "~/server/realtime/sse-hub";
+import {
+  SSE_READY_FRAME,
+  admitSseClient,
+} from "~/server/realtime/sse-hub";
 import { isShuttingDown, withInFlightRequest } from "~/server/shutdown";
 
 export const dynamic = "force-dynamic";
 
-const HEARTBEAT_INTERVAL_MS = 50_000;
-const SAFETY_AUTH_RECHECK_MS = 30 * 60_000;
+// Cap queued frames per stream (64 frames ≈ 2–4 KiB, comfortably covering a 30-minute
+// heartbeat window while ejecting stalled consumers under broadcast load).
+export const SSE_MAX_QUEUED_FRAMES = 64;
 const SSE_CONNECT_WINDOW_MS = 60_000;
 // A school shares one public IP; allow classroom reconnect bursts after deploys while
 // per-user and authenticated-global caps still bound individual and aggregate churn.
@@ -147,42 +151,68 @@ export async function GET(request: Request) {
   });
   if (!globalLimit.ok) return rateLimitedSseResponse(globalLimit.retryAfterMs);
 
-  const encoder = new TextEncoder();
   const streamAbort = new AbortController();
   let cleanup: (() => void) | null = null;
-  let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-  let authRecheckTimer: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+
+  const onAbort = () => closeStream();
 
   const closeStream = () => {
     if (closed) return;
     closed = true;
-    clearInterval(heartbeatTimer);
-    clearInterval(authRecheckTimer);
+    request.signal.removeEventListener("abort", onAbort);
+    streamAbort.signal.removeEventListener("abort", onAbort);
     cleanup?.();
     cleanup = null;
+    const ctrl = streamController;
+    streamController = null;
     try {
-      streamController?.close();
+      ctrl?.close();
     } catch {
       // Stream may already be closed by the client.
     }
   };
 
-  const sendChunk = (chunk: string) => {
+  const sendFrame = (frame: Uint8Array) => {
     if (closed || !streamController) return;
+    // Eject stalled clients whose downstream consumer is not draining frames so
+    // backlogged ReadableStream buffers cannot grow unboundedly in Node RAM.
+    if (
+      streamController.desiredSize !== null &&
+      streamController.desiredSize <= 0
+    ) {
+      closeStream();
+      return;
+    }
     try {
-      streamController.enqueue(encoder.encode(chunk));
+      streamController.enqueue(frame);
     } catch {
       closeStream();
     }
   };
 
+  const uid = userId;
+  const ver = sessionVersion;
+  const histRev = historyAccessRevision;
+  const requireVer = requireSessionVersion;
+
   cleanup = admitSseClient({
-    userId,
+    userId: uid,
     controller: streamAbort,
-    send: sendChunk,
+    send: sendFrame,
     close: closeStream,
+    recheckKey: `${uid}:${ver ?? ""}:${histRev ?? ""}:${requireVer ? 1 : 0}`,
+    recheckAuth: async () =>
+      (await checkScheduleEventsSession(
+        db,
+        {
+          sub: uid,
+          sessionVersion: ver,
+          historyAccessRevision: histRev,
+        },
+        { requireSessionVersion: requireVer },
+      )) === "ok",
   });
   if (!cleanup) {
     return new Response(null, {
@@ -194,53 +224,30 @@ export async function GET(request: Request) {
     });
   }
 
-  const onAbort = () => closeStream();
   request.signal.addEventListener("abort", onAbort, { once: true });
   streamAbort.signal.addEventListener("abort", onAbort, { once: true });
 
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      streamController = controller;
-      if (closed || request.signal.aborted || streamAbort.signal.aborted) {
+  const stream = new ReadableStream<Uint8Array>(
+    {
+      start(controller) {
+        streamController = controller;
+        if (closed || request.signal.aborted || streamAbort.signal.aborted) {
+          closeStream();
+          try {
+            controller.close();
+          } catch {
+            // Already closed.
+          }
+          return;
+        }
+        sendFrame(SSE_READY_FRAME);
+      },
+      cancel() {
         closeStream();
-        return;
-      }
-      sendChunk("event: ready\ndata: 1\n\n");
-      heartbeatTimer = setInterval(() => {
-        sendChunk("event: heartbeat\ndata: 1\n\n");
-      }, HEARTBEAT_INTERVAL_MS);
-      heartbeatTimer.unref?.();
-
-      const uid = userId;
-      const ver = sessionVersion;
-      const histRev = historyAccessRevision;
-      const requireVer = requireSessionVersion;
-      authRecheckTimer = setInterval(() => {
-        void checkScheduleEventsSession(
-          db,
-          {
-            sub: uid,
-            sessionVersion: ver,
-            historyAccessRevision: histRev,
-          },
-          { requireSessionVersion: requireVer },
-        )
-          .then((status) => {
-            if (status !== "ok") {
-              sendChunk("event: auth-revoked\ndata: 1\n\n");
-              closeStream();
-            }
-          })
-          .catch(() => {
-            // Transient DB error; next tick or client reconnect rechecks.
-          });
-      }, SAFETY_AUTH_RECHECK_MS);
-      authRecheckTimer.unref?.();
+      },
     },
-    cancel() {
-      closeStream();
-    },
-  });
+    new CountQueuingStrategy({ highWaterMark: SSE_MAX_QUEUED_FRAMES }),
+  );
 
   return new Response(stream, {
     status: 200,

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * Tiny in-memory sliding-window rate limiter with isolated namespaces and per-entry expiry.
  *
@@ -9,11 +11,23 @@
  * `account-emails:*`, `email-change:*`, etc.) from unauthenticated traffic so public endpoint
  * floods cannot starve signed-in users. Each entry tracks its own `expiresAt` so expired keys
  * are swept eagerly when approaching capacity rather than causing a 1-hour global lockout.
+ *
+ * Memory hardening for 2 GiB hosts:
+ * - Keys > 96 chars are folded to a detached 48-char prefix + 24-char SHA-256 digest so
+ *   attacker-controlled long keys cannot bloat Map strings or pin V8 SlicedString parents.
+ * - Single-hit entries store `firstHit` directly with `hits: null` (zero Array allocation
+ *   for rotating-identity floods).
+ * - Multi-hit entries advance a `head` cursor in-place instead of allocating `.filter()` arrays.
+ * - `soonestExpiresAt` is cached per namespace so capacity-full rejection stays O(1).
  */
 
 interface Entry {
-  /** Hit timestamps (ms) within the active window, oldest first. */
-  hits: number[];
+  /** Timestamp (ms) of the sole active hit when `hits` is null. */
+  firstHit: number;
+  /** Lazily allocated when a key records >= 2 hits in its active window. */
+  hits: number[] | null;
+  /** Oldest active index inside `hits` (avoids per-call array reallocation). */
+  head: number;
   /** Timestamp (ms) when the newest recorded hit ages out of its window. */
   expiresAt: number;
 }
@@ -34,6 +48,22 @@ export type RateLimitNamespace =
 interface NamespaceBucket {
   entries: Map<string, Entry>;
   lastSweep: number;
+  soonestExpiresAt: number;
+}
+
+export const RATE_LIMIT_MAX_KEY_LENGTH = 96;
+const KEY_PREFIX_LENGTH = 48;
+const COMPACT_HEAD_MIN = 16;
+
+function normalizeKey(key: string): string {
+  if (key.length <= RATE_LIMIT_MAX_KEY_LENGTH) return key;
+  // Detach prefix bytes via Buffer round-trip so V8 does not keep a SlicedString
+  // pointing at the caller's multi-kilobyte attacker-supplied string.
+  const prefix = Buffer.from(key.slice(0, KEY_PREFIX_LENGTH), "utf8").toString(
+    "utf8",
+  );
+  const digest = createHash("sha256").update(key).digest("hex").slice(0, 24);
+  return `${prefix}:#${digest}`;
 }
 
 const globalForRateLimit = globalThis as unknown as {
@@ -55,22 +85,28 @@ globalForRateLimit.rateLimitStore ??= {
     namespaces.clear();
   },
   delete(key: string) {
+    const normalized = normalizeKey(key);
     let deleted = false;
     for (const bucket of namespaces.values()) {
-      if (bucket.entries.delete(key)) deleted = true;
+      if (bucket.entries.delete(normalized)) {
+        deleted = true;
+        bucket.soonestExpiresAt = 0;
+      }
     }
     return deleted;
   },
   get(key: string) {
+    const normalized = normalizeKey(key);
     for (const bucket of namespaces.values()) {
-      const entry = bucket.entries.get(key);
+      const entry = bucket.entries.get(normalized);
       if (entry) return entry;
     }
     return undefined;
   },
   has(key: string) {
+    const normalized = normalizeKey(key);
     for (const bucket of namespaces.values()) {
-      if (bucket.entries.has(key)) return true;
+      if (bucket.entries.has(normalized)) return true;
     }
     return false;
   },
@@ -148,7 +184,11 @@ export function resolveRateLimitNamespace(key: string): RateLimitNamespace {
 function getBucket(namespace: RateLimitNamespace): NamespaceBucket {
   let bucket = namespaces.get(namespace);
   if (!bucket) {
-    bucket = { entries: new Map<string, Entry>(), lastSweep: 0 };
+    bucket = {
+      entries: new Map<string, Entry>(),
+      lastSweep: 0,
+      soonestExpiresAt: Number.POSITIVE_INFINITY,
+    };
     namespaces.set(namespace, bucket);
   }
   return bucket;
@@ -156,16 +196,66 @@ function getBucket(namespace: RateLimitNamespace): NamespaceBucket {
 
 function sweepExpired(bucket: NamespaceBucket, now: number): void {
   bucket.lastSweep = now;
+  let soonest = Number.POSITIVE_INFINITY;
   for (const [key, entry] of bucket.entries) {
-    if (entry.expiresAt <= now || entry.hits.length === 0) {
+    if (
+      entry.expiresAt <= now ||
+      (entry.hits !== null && entry.head >= entry.hits.length)
+    ) {
       bucket.entries.delete(key);
+    } else if (entry.expiresAt < soonest) {
+      soonest = entry.expiresAt;
     }
   }
+  bucket.soonestExpiresAt = soonest;
 }
 
 function maybeSweep(bucket: NamespaceBucket, now: number, force = false): void {
+  // `soonestExpiresAt` is a strict lower bound across live entries; when it is still
+  // in the future, zero entries can be expired, avoiding O(N) scans under floods.
+  if (bucket.soonestExpiresAt > now) return;
   if (!force && now - bucket.lastSweep < SWEEP_INTERVAL_MS) return;
   sweepExpired(bucket, now);
+}
+
+function advanceEntryHead(entry: Entry, windowStart: number): number {
+  const hits = entry.hits;
+  if (hits === null) {
+    return entry.firstHit > windowStart ? 1 : 0;
+  }
+  let head = entry.head;
+  const len = hits.length;
+  while (head < len && hits[head]! <= windowStart) {
+    head++;
+  }
+  entry.head = head;
+  const activeCount = len - head;
+  if (activeCount === 0) {
+    entry.hits = null;
+    entry.head = 0;
+    return 0;
+  }
+  if (activeCount === 1) {
+    entry.firstHit = hits[head]!;
+    entry.hits = null;
+    entry.head = 0;
+    return 1;
+  }
+  if (head >= COMPACT_HEAD_MIN && head * 2 >= len) {
+    hits.copyWithin(0, head);
+    hits.length = activeCount;
+    entry.head = 0;
+  }
+  return activeCount;
+}
+
+function oldestActiveHit(entry: Entry): number {
+  return entry.hits === null ? entry.firstHit : entry.hits[entry.head]!;
+}
+
+function newestActiveHit(entry: Entry, fallback: number): number {
+  if (entry.hits === null) return entry.firstHit;
+  return entry.hits[entry.hits.length - 1] ?? fallback;
 }
 
 export interface RateLimitOptions {
@@ -193,8 +283,10 @@ export interface RateLimitResult {
 export function rateLimit(key: string, opts: RateLimitOptions): RateLimitResult {
   const now = Date.now();
   const namespace = opts.namespace ?? resolveRateLimitNamespace(key);
+  const storeKey = normalizeKey(key);
   const bucket = getBucket(namespace);
-  const isNewKey = !bucket.entries.has(key);
+  const existing = bucket.entries.get(storeKey);
+  const isNewKey = existing === undefined;
 
   // Sweep periodically, and sweep eagerly when approaching or at capacity so expired
   // entries never lock out new identities.
@@ -206,31 +298,71 @@ export function rateLimit(key: string, opts: RateLimitOptions): RateLimitResult 
 
   // Never evict a live bucket to admit a rotating identity.
   if (isNewKey && bucket.entries.size >= MAX_ENTRIES_PER_NAMESPACE) {
-    let soonest = now + SWEEP_INTERVAL_MS;
-    for (const entry of bucket.entries.values()) {
-      if (entry.expiresAt < soonest) soonest = entry.expiresAt;
+    let soonest = bucket.soonestExpiresAt;
+    if (soonest <= now) {
+      sweepExpired(bucket, now);
+      soonest = bucket.soonestExpiresAt;
     }
-    const retryAfterMs = Math.max(
-      1_000,
-      Math.min(soonest - now, SWEEP_INTERVAL_MS),
-    );
-    return { ok: false, remaining: 0, retryAfterMs };
+    if (bucket.entries.size >= MAX_ENTRIES_PER_NAMESPACE) {
+      const target = Number.isFinite(soonest)
+        ? soonest
+        : now + SWEEP_INTERVAL_MS;
+      const retryAfterMs = Math.max(
+        1_000,
+        Math.min(target - now, SWEEP_INTERVAL_MS),
+      );
+      return { ok: false, remaining: 0, retryAfterMs };
+    }
   }
 
   const windowStart = now - opts.windowMs;
-  const entry = bucket.entries.get(key);
-  const hits = (entry?.hits ?? []).filter((t) => t > windowStart);
+  const entry = isNewKey ? undefined : bucket.entries.get(storeKey);
 
-  if (hits.length >= opts.max) {
-    const newest = hits[hits.length - 1] ?? now;
-    bucket.entries.set(key, { hits, expiresAt: newest + opts.windowMs });
-    const retryAfterMs = Math.max(0, hits[0]! + opts.windowMs - now);
+  if (!entry) {
+    if (opts.max <= 0) {
+      return { ok: false, remaining: 0, retryAfterMs: opts.windowMs };
+    }
+    const expiresAt = now + opts.windowMs;
+    bucket.entries.set(storeKey, {
+      firstHit: now,
+      hits: null,
+      head: 0,
+      expiresAt,
+    });
+    if (expiresAt < bucket.soonestExpiresAt) {
+      bucket.soonestExpiresAt = expiresAt;
+    }
+    return { ok: true, remaining: opts.max - 1, retryAfterMs: 0 };
+  }
+
+  const activeCount = advanceEntryHead(entry, windowStart);
+  if (activeCount >= opts.max) {
+    const oldest = activeCount > 0 ? oldestActiveHit(entry) : now;
+    const newest = activeCount > 0 ? newestActiveHit(entry, now) : now;
+    entry.expiresAt = newest + opts.windowMs;
+    if (entry.expiresAt < bucket.soonestExpiresAt) {
+      bucket.soonestExpiresAt = entry.expiresAt;
+    }
+    const retryAfterMs = Math.max(0, oldest + opts.windowMs - now);
     return { ok: false, remaining: 0, retryAfterMs };
   }
 
-  hits.push(now);
-  bucket.entries.set(key, { hits, expiresAt: now + opts.windowMs });
-  return { ok: true, remaining: opts.max - hits.length, retryAfterMs: 0 };
+  if (activeCount === 0) {
+    entry.firstHit = now;
+    entry.hits = null;
+    entry.head = 0;
+  } else if (entry.hits === null) {
+    entry.hits = [entry.firstHit, now];
+    entry.head = 0;
+  } else {
+    entry.hits.push(now);
+  }
+  const newCount = activeCount + 1;
+  entry.expiresAt = now + opts.windowMs;
+  if (entry.expiresAt < bucket.soonestExpiresAt) {
+    bucket.soonestExpiresAt = entry.expiresAt;
+  }
+  return { ok: true, remaining: opts.max - newCount, retryAfterMs: 0 };
 }
 
 /**
@@ -244,17 +376,18 @@ export function peekRateLimit(
   const now = Date.now();
   const namespace = opts.namespace ?? resolveRateLimitNamespace(key);
   const bucket = namespaces.get(namespace);
-  const entry = bucket?.entries.get(key);
+  const entry = bucket?.entries.get(normalizeKey(key));
   if (!entry) {
     return { ok: true, remaining: opts.max, retryAfterMs: 0 };
   }
   const windowStart = now - opts.windowMs;
-  const hits = entry.hits.filter((t) => t > windowStart);
-  if (hits.length >= opts.max) {
-    const retryAfterMs = Math.max(0, hits[0]! + opts.windowMs - now);
+  const activeCount = advanceEntryHead(entry, windowStart);
+  if (activeCount >= opts.max) {
+    const oldest = activeCount > 0 ? oldestActiveHit(entry) : now;
+    const retryAfterMs = Math.max(0, oldest + opts.windowMs - now);
     return { ok: false, remaining: 0, retryAfterMs };
   }
-  return { ok: true, remaining: opts.max - hits.length, retryAfterMs: 0 };
+  return { ok: true, remaining: opts.max - activeCount, retryAfterMs: 0 };
 }
 
 /** Clear all rate-limit buckets (for isolated unit tests). */
