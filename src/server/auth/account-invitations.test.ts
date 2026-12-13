@@ -2316,11 +2316,13 @@ it("#1014 refreshes an expired displayed survey invitation while the 24h survey 
   const first = await anonymous().accountInvitation.fromSurvey({ token });
   expect(first.code).toMatch(/^[0-9A-Z]{5}$/);
 
-  // Expire the 15-minute displayed AccountInvitation while the 24-hour StudentSurvey stays valid.
+  // Expire the 15-minute displayed AccountInvitation while the 24-hour StudentSurvey stays valid
+  // (also clear the 60s mail:cooldown SignupQuota to simulate >15 minutes elapsing).
   await db.accountInvitation.update({
     where: { id: first.invitationId },
     data: { expiresAt: new Date(Date.now() - 60_000) },
   });
+  await db.signupQuota.deleteMany();
 
   const refreshed = await anonymous().accountInvitation.fromSurvey({ token });
   expect(refreshed.invitationId).toBe(first.invitationId);
@@ -2353,6 +2355,7 @@ it("#1014 refreshes an expired displayed survey invitation while the 24h survey 
     where: { id: refreshed.invitationId },
     data: { expiresAt: new Date(Date.now() - 60_000) },
   });
+  await db.signupQuota.deleteMany();
   await expect(
     anonymous().accountInvitation.fromSurvey({ token }),
   ).rejects.toThrow("INVITATION_INVALID");
