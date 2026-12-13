@@ -313,7 +313,10 @@ export async function assertLinkedSlotScheduleAvailable(
   await lockPlannedRoomSchedule(db);
   const linked = await db.pairing.findMany({
     where: {
-        AND: [{ id: { notIn: await supersededPairingIds(db) } }], timeSlotId: slot.id },
+      AND: [{ id: { notIn: await supersededPairingIds(db) } }],
+      timeSlotId: slot.id,
+      scheduleConfirmed: true,
+    },
     select: { id: true, roomId: true, termId: true, groupId: true },
   });
   const linkedIds = linked.map((pairing) => pairing.id);

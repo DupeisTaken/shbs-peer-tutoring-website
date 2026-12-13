@@ -86,3 +86,61 @@ export function sessionRequestSourceSuppressed(
       sessionRefreshSuppressed(source, schedules.get(source.plan.termId), now))
   );
 }
+
+/**
+ * Effective cutoff for a pending offer: the earliest of its stored `cutoffAt`,
+ * its own `startsAt`, and its source cohort's current `startsAt`. Guards
+ * against an in-place earlier cohort move leaving a stale `offer.cutoffAt`.
+ */
+export function effectiveOfferCutoffAt(
+  offerCutoffAt: Date,
+  offerStartsAt: Date,
+  sourceStartsAt: Date,
+): Date {
+  return new Date(
+    Math.min(
+      offerCutoffAt.getTime(),
+      offerStartsAt.getTime(),
+      sourceStartsAt.getTime(),
+    ),
+  );
+}
+
+/**
+ * Determine whether a pending request's current offer still constitutes a live
+ * schedule/room hold. Excludes `CANCEL` requests, unswept expired offers
+ * (`cutoffAt <= now`, `offer.startsAt <= now`, `source.startsAt <= now`), and
+ * refresh-suppressed sources or post-refresh offers.
+ */
+export function isPendingOfferHoldLive(input: {
+  requestKind?: string;
+  offer: { cutoffAt: Date; startsAt: Date; endsAt: Date } | undefined;
+  source:
+    | {
+        startsAt: Date;
+        endsAt: Date;
+        refreshSuppressed: boolean;
+        plan: { termId: string };
+      }
+    | undefined;
+  termId: string;
+  schedules: ReadonlyMap<string, SessionRefreshSchedule>;
+  now: Date;
+}): boolean {
+  if (input.requestKind === "CANCEL") return false;
+  if (!input.offer) return false;
+  if (
+    input.offer.cutoffAt <= input.now ||
+    input.offer.startsAt <= input.now
+  ) {
+    return false;
+  }
+  if (input.source && input.source.startsAt <= input.now) return false;
+  if (sessionRequestSourceSuppressed(input.source, input.schedules, input.now)) {
+    return false;
+  }
+  if (sessionExceedsRefresh(input.offer, input.schedules.get(input.termId))) {
+    return false;
+  }
+  return true;
+}
