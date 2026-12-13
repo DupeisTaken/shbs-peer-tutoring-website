@@ -53,7 +53,7 @@ function load(locale: string): Record<string, string> {
 const en = load(DEFAULT_LOCALE);
 const enKeys = Object.keys(en);
 const parsedCache = new Map<string, MessageFormatElement[]>();
-const ICU_SYNTAX_RE = /[{<>'#]/;
+const ICU_SYNTAX_RE = /[{}<>'#]/;
 
 function parseCached(message: string): MessageFormatElement[] {
   let cached = parsedCache.get(message);
@@ -89,6 +89,12 @@ const enArgs = Object.fromEntries(
 );
 
 describe("locale parity", () => {
+  it("routes messages with closing braces and ICU punctuation through the ICU parser", () => {
+    expect(ICU_SYNTAX_RE.test("stray } brace")).toBe(true);
+    expect(() => parseCached("unclosed {brace")).toThrow();
+    expect(() => parseCached("bad <tag} close")).toThrow();
+  });
+
   it("every LOCALES entry has a label and a loader-able file", () => {
     for (const loc of LOCALES) {
       expect(LOCALE_LABELS[loc], `missing label for ${loc}`).toBeTruthy();

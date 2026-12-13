@@ -53,28 +53,29 @@ export const PROTECTED_EMAIL_DELIVERY_STATUSES = [
   "UNCERTAIN_RECOVERY",
 ] as const;
 
-const PROTECTED_CATEGORY_SET = new Set<string>(PROTECTED_EMAIL_DELIVERY_CATEGORIES);
-const PROTECTED_STATUS_SET = new Set<string>(PROTECTED_EMAIL_DELIVERY_STATUSES);
+/**
+ * Terminal delivery states eligible for bounded retention pruning once past their
+ * grace window and free of references/uncertainty markers.
+ */
+export const PRUNABLE_EMAIL_DELIVERY_STATUSES = [
+  "SKIPPED",
+  "SENT",
+  "CANCELLED",
+  "FAILED",
+] as const;
 
 export type RetentionPolicy = {
   readonly [K in keyof typeof STORAGE_RETENTION_POLICY]: number;
 };
 
-export type EmailDeliveryRetentionCandidate = {
-  status: string;
-  category: string;
-  createdAt: Date;
-  completedAt: Date | null;
-  schoolHoursReportId: string | null;
-  monthlyHoursReportId: string | null;
-  schoolHoursReminderSourceId: string | null;
-  requestKind: string | null;
-  requestId: string | null;
-  hasRequestAppeal: boolean;
-  hasChildReminder: boolean;
-  hasRecoveryEffect: boolean;
-  hasRecoveryTracking: boolean;
-  hasHistoryRowOwnership: boolean;
+export type RetentionCutoffs = {
+  authCutoff: Date;
+  usedConfirmationCutoff: Date;
+  stagingCutoff: Date;
+  revokedCalendarCutoff: Date;
+  skippedMailCutoff: Date;
+  securityMailCutoff: Date;
+  optionalMailCutoff: Date;
 };
 
 /**
@@ -96,51 +97,39 @@ export function isRetentionPolicySafe(policy: RetentionPolicy): boolean {
 }
 
 /**
- * Pure decision predicate matching the SQL retention guard on `EmailDelivery`.
- * Fail-closed: any protected category, active/uncertain status, report/request link,
- * or foreign/soft reference keeps the row intact indefinitely.
+ * Compute all SQL retention cutoff timestamps from `now` and a validated policy.
+ * Used directly by `runStorageRetentionSweep` as the single source of truth.
  */
-export function isEmailDeliveryEligibleForPruning(
-  row: EmailDeliveryRetentionCandidate,
+export function computeRetentionCutoffs(
   now: Date,
   policy: RetentionPolicy = STORAGE_RETENTION_POLICY,
-): boolean {
-  if (!isRetentionPolicySafe(policy)) return false;
-  if (PROTECTED_STATUS_SET.has(row.status)) return false;
-  if (PROTECTED_CATEGORY_SET.has(row.category)) return false;
-  if (
-    row.schoolHoursReportId !== null ||
-    row.monthlyHoursReportId !== null ||
-    row.schoolHoursReminderSourceId !== null ||
-    row.requestKind !== null ||
-    row.requestId !== null
-  ) {
-    return false;
+): RetentionCutoffs {
+  if (!Number.isFinite(now.getTime())) {
+    throw new Error("Invalid retention reference timestamp.");
   }
-  if (
-    row.hasRequestAppeal ||
-    row.hasChildReminder ||
-    row.hasRecoveryEffect ||
-    row.hasRecoveryTracking ||
-    row.hasHistoryRowOwnership
-  ) {
-    return false;
+  if (!isRetentionPolicySafe(policy)) {
+    throw new Error("Unsafe storage retention policy configuration.");
   }
-  if (!["SKIPPED", "SENT", "CANCELLED", "FAILED"].includes(row.status)) {
-    return false;
-  }
-
-  const effectiveTimestamp = row.completedAt ?? row.createdAt;
-  const ageMs = now.getTime() - effectiveTimestamp.getTime();
-  if (!Number.isFinite(ageMs) || ageMs < 0) return false;
-
-  if (row.status === "SKIPPED") {
-    return ageMs >= policy.emailDeliverySkippedGraceDays * DAY_MS;
-  }
-  if (row.category === "security") {
-    return ageMs >= policy.emailDeliverySecurityGraceDays * DAY_MS;
-  }
-  return ageMs >= policy.emailDeliveryOptionalGraceDays * DAY_MS;
+  const nowMs = now.getTime();
+  return {
+    authCutoff: new Date(nowMs - policy.authTokenGraceHours * HOUR_MS),
+    usedConfirmationCutoff: new Date(
+      nowMs - policy.usedConfirmationGraceHours * HOUR_MS,
+    ),
+    stagingCutoff: new Date(nowMs - policy.signupStagingGraceDays * DAY_MS),
+    revokedCalendarCutoff: new Date(
+      nowMs - policy.revokedCalendarTokenGraceDays * DAY_MS,
+    ),
+    skippedMailCutoff: new Date(
+      nowMs - policy.emailDeliverySkippedGraceDays * DAY_MS,
+    ),
+    securityMailCutoff: new Date(
+      nowMs - policy.emailDeliverySecurityGraceDays * DAY_MS,
+    ),
+    optionalMailCutoff: new Date(
+      nowMs - policy.emailDeliveryOptionalGraceDays * DAY_MS,
+    ),
+  };
 }
 
 export const RETENTION_TABLES = [
@@ -238,6 +227,15 @@ export async function runStorageRetentionSweep(
   }
 
   const now = options.now ?? new Date();
+  const {
+    authCutoff,
+    usedConfirmationCutoff,
+    stagingCutoff,
+    revokedCalendarCutoff,
+    skippedMailCutoff,
+    securityMailCutoff,
+    optionalMailCutoff,
+  } = computeRetentionCutoffs(now, STORAGE_RETENTION_POLICY);
   const batchSize = Math.max(
     1,
     Math.min(5_000, Math.floor(options.batchSize ?? STORAGE_RETENTION_BATCH_SIZE)),
@@ -250,28 +248,8 @@ export async function runStorageRetentionSweep(
     ),
   );
   const shouldStop = options.shouldStop ?? (() => false);
-
-  const authCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.authTokenGraceHours * HOUR_MS,
-  );
-  const usedConfirmationCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.usedConfirmationGraceHours * HOUR_MS,
-  );
-  const stagingCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.signupStagingGraceDays * DAY_MS,
-  );
-  const revokedCalendarCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.revokedCalendarTokenGraceDays * DAY_MS,
-  );
-  const skippedMailCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.emailDeliverySkippedGraceDays * DAY_MS,
-  );
-  const securityMailCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.emailDeliverySecurityGraceDays * DAY_MS,
-  );
-  const optionalMailCutoff = new Date(
-    now.getTime() - STORAGE_RETENTION_POLICY.emailDeliveryOptionalGraceDays * DAY_MS,
-  );
+  const prunableStatuses = [...PRUNABLE_EMAIL_DELIVERY_STATUSES];
+  const protectedCategories = [...PROTECTED_EMAIL_DELIVERY_CATEGORIES];
 
   const tableDeleters: readonly (readonly [
     RetentionTableName,
@@ -441,8 +419,12 @@ export async function runStorageRetentionSweep(
         DELETE FROM "EmailDelivery"
         WHERE id IN (
           SELECT d.id FROM "EmailDelivery" d
-          WHERE d.status IN ('SKIPPED', 'SENT', 'CANCELLED', 'FAILED')
-            AND d.category NOT IN ('request_service', 'school_hours', 'monthly_hours')
+          WHERE d.status = ANY(${prunableStatuses}::text[])
+            -- Any non-SENT row with a recorded transport admission timestamp represents an
+            -- uncertain/in-flight delivery (matching delivery-status.ts and delivery-effects.ts)
+            -- and must never be silently pruned. Confirmed SENT rows retain attemptStartedAt.
+            AND (d.status = 'SENT' OR d."attemptStartedAt" IS NULL)
+            AND d.category <> ALL(${protectedCategories}::text[])
             AND d."schoolHoursReportId" IS NULL
             AND d."monthlyHoursReportId" IS NULL
             AND d."schoolHoursReminderSourceId" IS NULL
