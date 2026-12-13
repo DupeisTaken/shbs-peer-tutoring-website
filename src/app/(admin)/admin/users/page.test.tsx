@@ -1357,7 +1357,7 @@ it.each(["en", "zh"] as const)(
 
 it.each(["HEAD", "ADMIN"])(
   "lets %s deliberately start accountless setup and retains the target beside a visible failure",
-  (role) => {
+  async (role) => {
     fixture.role = role;
     fixture.combinedUserId = null;
     fixture.combinedAccount = "none";
@@ -1371,6 +1371,7 @@ it.each(["HEAD", "ADMIN"])(
     const setupDialog = screen.getByRole("dialog", {
       name: messages.admin.interventions.confirmSendSetupTitle,
     });
+    fixture.sendSetupError = { message: "Synthetic setup delivery failed." };
     fireEvent.click(
       within(setupDialog).getByRole("button", {
         name: messages.admin.tutors.account.sendSetup,
@@ -1379,11 +1380,14 @@ it.each(["HEAD", "ADMIN"])(
     expect(fixture.sendSetup).toHaveBeenCalledExactlyOnceWith({
       tutorId: "synthetic-tutor",
     });
-    fixture.sendSetupError = { message: "Synthetic setup delivery failed." };
-    page.rerender(<UsersPage />);
-    expect(screen.getByRole("alert").textContent).toContain(
-      fixture.sendSetupError.message,
+    await waitFor(() =>
+      expect(within(setupDialog).getByRole("alert").textContent).toContain(
+        fixture.sendSetupError!.message,
+      ),
     );
+    page.rerender(<UsersPage />);
+    // While ActionReview alert is active, no duplicate page-level alert renders outside the modal.
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(document.getElementById("tutor-synthetic-tutor")).not.toBeNull();
   },
 );

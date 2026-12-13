@@ -244,18 +244,24 @@ export function RefreshScheduleOverview({
       {hasScheduleCard ? (
         <div className={`space-y-1.5 rounded-lg border px-4 py-3 text-sm ${statusTone}`}>
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-            <p className="font-semibold">
-              {conditions.schedulePhase === "scheduled"
-                ? t("statusReady")
-                : conditions.schedulePhase === "due"
+            {conditions.schedulePhase !== "scheduled" && (
+              <p className="font-semibold">
+                {conditions.schedulePhase === "due"
                   ? t("statusDue")
                   : conditions.schedulePhase === "retrying"
                     ? t("statusRetrying", {
                         attempts: liveSchedule.attempts ?? 1,
                       })
                     : `${t("statusPaused")} — ${t(`states.${liveSchedule.state}`)}`}
-            </p>
-            <p className="font-medium">
+              </p>
+            )}
+            <p
+              className={
+                conditions.schedulePhase === "scheduled"
+                  ? "font-semibold"
+                  : "font-medium"
+              }
+            >
               {t("summary", {
                 target: formatScheduleDestination(liveSchedule),
                 time: format(liveSchedule.executeAt, liveSchedule.timeZone),

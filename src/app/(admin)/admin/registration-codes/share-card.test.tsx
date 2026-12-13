@@ -139,4 +139,22 @@ describe("setup card image export", () => {
     expect(downloadCardImage).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toBeDefined();
   });
+
+  it("uses purpose-scoped code-border, code-label, and code-ink classes instead of hardcoded green utilities (#1220)", () => {
+    const { container } = show("en", false);
+    const surface = container.querySelector<HTMLElement>(
+      '[data-code-purpose="invitation"]',
+    )!;
+    expect(surface.className).toContain("code-surface");
+    expect(surface.className).toContain("code-border");
+    expect(surface.className).not.toContain("border-green-");
+    const label = within(surface).getByText(
+      en.admin.registrationCodes.codeLabel,
+    );
+    expect(label.className).toContain("code-label");
+    expect(label.className).not.toContain("text-green-");
+    const code = within(surface).getByText(props.code);
+    expect(code.className).toContain("code-ink");
+    expect(code.className).not.toContain("text-green-");
+  });
 });

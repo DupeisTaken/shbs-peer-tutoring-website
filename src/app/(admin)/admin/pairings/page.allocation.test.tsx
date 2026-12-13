@@ -43,6 +43,8 @@ const state = vi.hoisted(() => ({
   setRoom: vi.fn(async (_input: unknown) => ({ roomOutcome: "ASSIGNED" })),
   create: vi.fn(async (_input: unknown) => ({ roomOutcome: "ASSIGNED" })),
   update: vi.fn(async () => ({ roomOutcome: "MOVED" })),
+  cancelAssignment: vi.fn(),
+  confirmTicket: undefined as string | undefined,
   refresh: vi.fn(async () => undefined),
   reload: vi.fn(),
   retry: vi.fn(async () => ({ roomOutcome: "ASSIGNED" })),
@@ -83,12 +85,14 @@ vi.mock("~/app/_components/assignment-workload", () => ({
     onConfirm,
     busy,
   }: {
-    onConfirm: () => Promise<unknown>;
+    onConfirm: (ticket?: string) => Promise<unknown>;
     busy: boolean;
   }) => (
     <button
       disabled={busy}
-      onClick={() => void onConfirm().catch(() => undefined)}
+      onClick={() =>
+        void onConfirm(state.confirmTicket).catch(() => undefined)
+      }
     >
       Confirm assignment
     </button>
@@ -196,6 +200,9 @@ vi.mock("~/trpc/react", () => ({
       },
       deletePairing: { useMutation: () => ({ mutateAsync: vi.fn() }) },
     },
+    assignment: {
+      cancel: { useMutation: () => ({ mutate: state.cancelAssignment }) },
+    },
   },
 }));
 beforeAll(() => {
@@ -210,6 +217,7 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   state.mode = "FIXED";
+  state.confirmTicket = undefined;
   state.grouped = false;
   state.needsRoom = false;
   state.confirmed = true;
@@ -951,5 +959,65 @@ it("routes non-room pairing edits through a warning review with pause and requir
       }),
     ),
   );
+  vi.restoreAllMocks();
+});
+
+it("cancels live overrideTicket on pairing review cancel and blocks stale ticket replay on commit failure", async () => {
+  let now = 100;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  state.confirmTicket = "live-ticket-1";
+  render(element());
+  const editor = openEditor();
+  fireEvent.change(
+    editor.getByRole("combobox", { name: en.admin.pairings.timeSlot }),
+    { target: { value: "slot2" } },
+  );
+  fireEvent.click(
+    editor.getByRole("button", { name: en.admin.pairings.saveChanges }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+  const reviewDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmPairingOverrideTitle,
+  });
+  fireEvent.click(
+    within(reviewDialog).getByRole("button", { name: en.actionReview.cancel }),
+  );
+  expect(state.cancelAssignment).toHaveBeenCalledExactlyOnceWith({
+    ticket: "live-ticket-1",
+  });
+  expect(state.update).not.toHaveBeenCalled();
+
+  // Reopen with a fresh ticket whose commit fails: cancels ticket and removes retry button.
+  state.confirmTicket = "live-ticket-2";
+  state.update.mockRejectedValueOnce(new Error("Expired override ticket"));
+  fireEvent.click(
+    editor.getByRole("button", { name: en.admin.pairings.saveChanges }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Confirm assignment" }));
+  const secondDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmPairingOverrideTitle,
+  });
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
+  fireEvent.change(within(secondDialog).getByRole("textbox"), {
+    target: { value: "Override reason" },
+  });
+  fireEvent.click(
+    within(secondDialog).getByRole("button", {
+      name: en.admin.pairings.saveChanges,
+    }),
+  );
+  await waitFor(() =>
+    expect(state.cancelAssignment).toHaveBeenCalledWith({
+      ticket: "live-ticket-2",
+    }),
+  );
+  expect(
+    within(secondDialog).queryByRole("button", {
+      name: en.admin.pairings.saveChanges,
+    }),
+  ).toBeNull();
   vi.restoreAllMocks();
 });

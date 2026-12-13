@@ -1658,7 +1658,14 @@ export default function RoomsPage() {
       review={review}
       orderControls={orderControls}
       onChanged={invalidate}
-      onDeleted={() => invalidateAndReport(utils.admin.rooms)}
+      onDeleted={() =>
+        settleRefreshes([
+          () => invalidateAndReport(utils.admin.rooms),
+          ...(utils.admin.patrolOrder
+            ? [() => invalidateAndReport(utils.admin.patrolOrder)]
+            : []),
+        ])
+      }
     />
   );
 

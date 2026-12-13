@@ -845,16 +845,6 @@
         "normal": "Service hours normally come from recorded tutoring sessions, completed interviews, and Crew patrols.",
         "risk": "Manual adjustments are a last-resort exception and alter official reported service-hour totals. Always record a clear justification."
       },
-      "registrationCode": {
-        "title": "Before Issuing a Manual Invitation Code",
-        "normal": "Tutors and Crew members normally receive invitation codes automatically after their application or interview is accepted.",
-        "risk": "Manual code issuance bypasses normal application and interview screening and grants account or role access directly. Use only for bootstrapping management or documented exceptions."
-      },
-      "attendanceCorrection": {
-        "title": "Before Overriding Recorded Attendance",
-        "normal": "Tutors normally record session attendance directly after each tutoring session.",
-        "risk": "Direct attendance corrections are a last-resort override that recalculates service hours, absence cards, and related patrol flags."
-      },
       "patrolCorrection": {
         "title": "Before Overriding Recorded Patrol Observations",
         "normal": "Crew members normally log room observations directly during each patrol sweep.",
@@ -2583,7 +2573,6 @@
     },
     "interventions": {
       "staffProfileNotice": "Last-resort override: participants should normally update their own name, academics, and profile in Account Settings. Edit directly only when they cannot.",
-      "staffMembershipNotice": "Last-resort override: participants normally gain or leave Tutor and Crew roles through applications, interviews, and self-service requests. Change badges directly only for documented exceptions.",
       "staffPairingNotice": "Last-resort override: match verified requests on Signup Requests and let tutors coordinate schedules. Edit a pairing's tutor, subject, or tutees directly only when normal workflows cannot resolve the case.",
       "staffQualificationNotice": "Last-resort override: tutors normally apply for additional subjects or higher levels for panel review. Grant or remove qualifications directly only for documented exceptions.",
       "staffWillingnessNotice": "Tutors normally manage their own subject willingness in the Tutor workspace. Override directly only when a tutor cannot update it.",
@@ -2626,18 +2615,10 @@
       "confirmMessageModerateTitle": "Confirm Message Moderation?",
       "confirmMessageHide": "Hide this private message from participants? Record a specific safeguarding or policy reason.",
       "confirmMessageRestore": "Restore this hidden private message for participants? This reverses an earlier moderation decision.",
-      "confirmMessageReviewTitle": "Open Audited Private Message Review?",
-      "confirmMessageReview": "Inspect this private message's content? This access is permanently logged in the audit trail.",
       "confirmIssueCodeTitle": "Issue Manual Invitation Code?",
       "confirmIssueCode": "Issue a manual single-use invitation code outside the normal application and interview workflow?",
-      "confirmCreateAdjustmentTitle": "Add Manual Hour Adjustment?",
-      "confirmCreateAdjustment": "Apply this manual service-hour adjustment to the tutor's official monthly totals?",
       "confirmSaveProfileTitle": "Save Staff Profile Override?",
       "confirmSaveProfile": "Save direct staff edits to this participant's record? Participants should normally update their own details in Account Settings.",
-      "confirmSaveUsernameTitle": "Change Account Username?",
-      "confirmSaveUsername": "Change this account's permanent username? The old handle will stop signing in immediately.",
-      "confirmSaveMembershipsTitle": "Apply Direct Membership Changes?",
-      "confirmSaveMemberships": "Apply direct role or participation badge changes outside normal applications and self-service requests?",
       "confirmWillingnessSave": "Save Override",
       "confirmApproveOptOutTitle": "Approve Tutor Opt-Out?",
       "confirmApproveOptOut": "Approve this opt-out request? The tutor will become inactive and any active-term tutees will need reassignment.",
@@ -2645,8 +2626,7 @@
       "confirmApproveReentry": "Approve this reentry request and restore active tutoring participation?",
       "confirmDenyTutorReqTitle": "Decline Tutor Membership Request?",
       "confirmDenyTutorReq": "Decline this membership request and keep the tutor's current status unchanged?",
-      "confirmSessionFlagConsequence": "Applying a penalty deducts tutor service hours and notifies the tutor; escalating flags the case for removal review. Dismissing restores held session credit.",
-      "reviewAction": "Review"
+      "confirmSessionFlagConsequence": "Applying a penalty deducts tutor service hours and notifies the tutor; escalating flags the case for removal review. Dismissing restores held session credit."
     }
   },
   "tutor": {
@@ -9320,7 +9300,9 @@
     "enterAmount": "Enter a positive number of hours.",
     "invalidTimeRange": "End time must be after start time.",
     "selectDate": "Select a date.",
-    "enterId": "Enter a record ID."
+    "enterId": "Enter a record ID.",
+    "enterPastDate": "Enter a valid date and time in the past.",
+    "enterDurationRange": "Enter a whole number of minutes between {min} and {max}."
   },
   "disciplineIndicators": {
     "standingSummary": "Discipline standing: {red} red, {yellow} yellow ({filled} of {total} slots)",

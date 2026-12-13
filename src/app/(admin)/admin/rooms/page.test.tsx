@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   writeError: null as { message: string; data?: { approvalId: string } } | null,
   calls: [] as { operation: string; input: unknown }[],
   invalidate: vi.fn(async () => undefined),
+  invalidatePatrolOrder: vi.fn(async () => undefined),
   refetch: vi.fn(),
 }));
 
@@ -61,7 +62,7 @@ vi.mock("~/trpc/react", () => {
       useUtils: () => ({
         admin: {
           rooms: { invalidate: mocks.invalidate },
-          patrolOrder: { invalidate: async () => undefined },
+          patrolOrder: { invalidate: mocks.invalidatePatrolOrder },
         },
       }),
       program: {
@@ -848,4 +849,16 @@ it("shows Patrol Order inside Rooms only when the CREW module is enabled", () =>
     </NextIntlClientProvider>,
   );
   expect(screen.getByRole("region", { name: "Patrol Order" })).toBeTruthy();
+});
+
+it("invalidates admin.patrolOrder alongside admin.rooms when deleting a room (#1220)", async () => {
+  mocks.crewEnabled = true;
+  show();
+  expand();
+  screen.getByText("Room Settings").closest("details")!.open = true;
+  fireEvent.click(screen.getByRole("button", { name: "Delete Room" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Delete Room" }));
+  await waitFor(() => expect(mocks.invalidate).toHaveBeenCalledTimes(1));
+  expect(mocks.invalidatePatrolOrder).toHaveBeenCalledTimes(1);
 });

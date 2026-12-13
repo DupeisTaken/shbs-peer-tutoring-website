@@ -76,15 +76,15 @@ export function ShareCard({
          * green invitation purpose tint or offer instructions for redemption. */}
         <div
           data-code-purpose={inactive ? undefined : "invitation"}
-          className={`mt-3 inline-block max-w-full rounded-lg border-2 border-dashed px-6 py-3 text-center ${inactive ? "border-slate-300 bg-slate-100" : "code-surface border-green-300"}`}
+          className={`mt-3 inline-block max-w-full rounded-lg border-2 border-dashed px-6 py-3 text-center ${inactive ? "border-slate-300 bg-slate-100" : "code-surface code-border"}`}
         >
           <p
-            className={`text-xs font-semibold tracking-wide uppercase ${inactive ? "text-slate-600" : "text-green-700"}`}
+            className={`text-xs font-semibold tracking-wide uppercase ${inactive ? "text-slate-600" : "code-label"}`}
           >
             {t("admin.registrationCodes.codeLabel")}
           </p>
           <p
-            className={`font-mono text-3xl font-bold tracking-[0.3em] ${inactive ? "text-slate-600 line-through" : "text-green-800"}`}
+            className={`font-mono text-3xl font-bold tracking-[0.3em] ${inactive ? "text-slate-600 line-through" : "code-ink"}`}
           >
             {code}
           </p>

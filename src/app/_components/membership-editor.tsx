@@ -2,6 +2,7 @@
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { InlineNotice } from "./ui/patterns";
+import { FieldRequirement } from "./field-requirement";
 import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
@@ -33,8 +34,10 @@ export function MembershipEditor({
 }) {
   const t = useTranslations("membership");
   const labels = useTranslations("admin.users.roles");
+  const actionReview = useTranslations("actionReview");
   const [value, setValue] = useState(initial);
   const [password, setPassword] = useState("");
+  const [reason, setReason] = useState("");
   const [outcome, setOutcome] = useState<string | null>(null);
   const [transfer, setTransfer] = useState(false);
   // A click claims this editor before mutation.isPending reaches the next render.
@@ -50,6 +53,7 @@ export function MembershipEditor({
       utils.account.me.invalidate(),
     ]);
     setPassword("");
+    setReason("");
     setOutcome(t("saved"));
     router.refresh();
   };
@@ -151,6 +155,23 @@ export function MembershipEditor({
           {t("viewerExclusive")}
         </p>
       )}
+      {!selfService && (
+        <label className="block">
+          <span className="label">
+            {actionReview("reasonLabel")}
+            <FieldRequirement state="optional" />
+          </span>
+          <textarea
+            className="textarea w-full"
+            rows={2}
+            maxLength={1000}
+            placeholder={actionReview("reasonPlaceholder")}
+            disabled={pending}
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </label>
+      )}
       {canApply && !selfService && (
         <label className="block">
           <span className="label">{t("password")}</span>
@@ -182,12 +203,15 @@ export function MembershipEditor({
             submitting.current = true;
             setOutcome(null);
             if (selfService) request.mutate(value);
-            else
+            else {
+              const trimmedReason = reason.trim();
               save.mutate({
                 userId,
                 membership: value,
                 ...(canApply ? { confirmPassword: password } : {}),
+                ...(trimmedReason ? { reason: trimmedReason } : {}),
               });
+            }
           }}
         >
           {t(canApply && !selfService ? "save" : "request")}

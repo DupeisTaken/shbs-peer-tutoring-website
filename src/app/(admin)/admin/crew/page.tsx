@@ -58,10 +58,15 @@ export default function CrewPage() {
 
   // Preserve historical notification links pointing to /admin/crew#application-* or #request-*.
   useEffect(() => {
-    const hash = window.location.hash;
-    if (/^#(application|request)-[a-zA-Z0-9_-]{1,128}$/.test(hash)) {
-      window.location.replace(`/admin/crew-review${hash}`);
-    }
+    const forwardLegacyHash = () => {
+      const hash = window.location.hash;
+      if (/^#(application|request)-[a-zA-Z0-9_-]{1,128}$/.test(hash)) {
+        window.location.replace(`/admin/crew-review${hash}`);
+      }
+    };
+    forwardLegacyHash();
+    window.addEventListener("hashchange", forwardLegacyHash);
+    return () => window.removeEventListener("hashchange", forwardLegacyHash);
   }, []);
 
   const me = api.account.me.useQuery(undefined, {

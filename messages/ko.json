@@ -845,16 +845,6 @@
         "normal": "봉사 시간은 일반적으로 기록된 튜터링 수업, 완료된 면접 및 순찰조 순찰을 통해 산정됩니다.",
         "risk": "수동 조정은 최후의 수단인 예외 처리이며 공식 보고되는 봉사 시간 합계를 변경합니다. 항상 명확한 사유를 기록하세요."
       },
-      "registrationCode": {
-        "title": "수동 초대 코드를 발급하기 전에",
-        "normal": "튜터와 순찰조원은 일반적으로 지원서 또는 면접이 수락된 후 자동으로 초대 코드를 받습니다.",
-        "risk": "수동 코드 발급은 일반적인 지원 및 면접 심사를 건너뛰고 계정 또는 역할 접근 권한을 직접 부여합니다. 초기 운영 구성이나 문서화된 예외 상황에서만 사용하세요."
-      },
-      "attendanceCorrection": {
-        "title": "기록된 출석을 직접 수정하기 전에",
-        "normal": "튜터는 일반적으로 각 튜터링 수업 직후 출석을 직접 기록합니다.",
-        "risk": "직접 출석 정정은 최후의 수단이며 봉사 시간, 결석 카드 및 관련 순찰 플래그를 다시 계산합니다."
-      },
       "patrolCorrection": {
         "title": "기록된 순찰 관찰 내역을 직접 수정하기 전에",
         "normal": "순찰조원은 일반적으로 각 순찰 시 교실 관찰 내역을 직접 기록합니다.",
@@ -2583,7 +2573,6 @@
     },
     "interventions": {
       "staffProfileNotice": "최후의 수단 재정의: 참여자는 일반적으로 계정 설정에서 본인의 이름, 학적 정보 및 프로필을 직접 수정해야 합니다. 본인이 수정할 수 없는 경우에만 직접 편집하세요.",
-      "staffMembershipNotice": "최후의 수단 재정의: 참여자는 일반적으로 지원서, 면접 및 셀프 서비스 요청을 통해 튜터와 순찰조 역할을 얻거나 떠납니다. 문서화된 예외의 경우에만 배지를 직접 변경하세요.",
       "staffPairingNotice": "최후의 수단 재정의: 확인된 요청은 신청 요청에서 매칭하고 일정은 튜터가 조율하도록 하세요. 일반 워크플로로 해결할 수 없는 경우에만 매칭의 튜터, 과목 또는 학생을 직접 편집하세요.",
       "staffQualificationNotice": "최후의 수단 재정의: 튜터는 일반적으로 추가 과목이나 상위 레벨을 신청하여 패널 심사를 받습니다. 문서화된 예외의 경우에만 자격을 직접 부여하거나 제거하세요.",
       "staffWillingnessNotice": "튜터는 일반적으로 튜터 워크스페이스에서 본인의 과목 지도 의향을 직접 관리합니다. 튜터가 수정할 수 없는 경우에만 직접 재정의하세요.",
@@ -2626,18 +2615,10 @@
       "confirmMessageModerateTitle": "메시지 관리를 확정할까요?",
       "confirmMessageHide": "이 개인 메시지를 참여자에게서 숨길까요? 구체적인 안전 보호 또는 정책 사유를 기록하세요.",
       "confirmMessageRestore": "숨겨진 이 개인 메시지를 참여자에게 다시 표시할까요? 이전 관리 결정을 되돌리는 작업입니다.",
-      "confirmMessageReviewTitle": "감사 기록이 남는 개인 메시지 검토를 열까요?",
-      "confirmMessageReview": "이 개인 메시지의 내용을 열람할까요? 이 접근 내역은 감사 로그에 영구적으로 기록됩니다.",
       "confirmIssueCodeTitle": "수동 초대 코드를 발급할까요?",
       "confirmIssueCode": "일반 지원 및 면접 절차를 거치지 않고 수동 일회용 초대 코드를 발급할까요?",
-      "confirmCreateAdjustmentTitle": "수동 시간 조정을 추가할까요?",
-      "confirmCreateAdjustment": "이 수동 봉사 시간 조정을 튜터의 공식 월간 합계에 적용할까요?",
       "confirmSaveProfileTitle": "운영진 프로필 직접 수정을 저장할까요?",
       "confirmSaveProfile": "이 참여자 기록에 대한 운영진의 직접 수정 내용을 저장할까요? 참여자는 일반적으로 계정 설정에서 본인의 정보를 수정해야 합니다.",
-      "confirmSaveUsernameTitle": "계정 사용자명을 변경할까요?",
-      "confirmSaveUsername": "이 계정의 영구 사용자명을 변경할까요? 이전 사용자명으로는 즉시 로그인할 수 없게 됩니다.",
-      "confirmSaveMembershipsTitle": "멤버십 직접 변경을 적용할까요?",
-      "confirmSaveMemberships": "일반 지원서나 셀프 서비스 요청 없이 역할 또는 참여 배지를 직접 변경할까요?",
       "confirmWillingnessSave": "재정의 저장",
       "confirmApproveOptOutTitle": "튜터 탈퇴를 승인할까요?",
       "confirmApproveOptOut": "이 탈퇴 요청을 승인할까요? 튜터는 비활성 상태가 되며 현재 기간의 담당 학생은 재배정이 필요합니다.",
@@ -2645,8 +2626,7 @@
       "confirmApproveReentry": "이 재가입 요청을 승인하고 활성 튜터링 참여를 복원할까요?",
       "confirmDenyTutorReqTitle": "튜터 멤버십 요청을 거절할까요?",
       "confirmDenyTutorReq": "이 멤버십 요청을 거절하고 튜터의 현재 상태를 유지할까요?",
-      "confirmSessionFlagConsequence": "차감을 적용하면 튜터의 봉사 시간이 차감되고 튜터에게 알림이 전송됩니다. 상신하면 제명 검토 대상으로 표시되며, 기각하면 보류된 수업 시간이 복원됩니다.",
-      "reviewAction": "검토"
+      "confirmSessionFlagConsequence": "차감을 적용하면 튜터의 봉사 시간이 차감되고 튜터에게 알림이 전송됩니다. 상신하면 제명 검토 대상으로 표시되며, 기각하면 보류된 수업 시간이 복원됩니다."
     }
   },
   "tutor": {
@@ -9320,7 +9300,9 @@
     "enterAmount": "0보다 큰 시간을 입력해 주세요.",
     "invalidTimeRange": "종료 시간은 시작 시간보다 늦어야 합니다.",
     "selectDate": "날짜를 선택해 주세요.",
-    "enterId": "기록 ID를 입력해 주세요."
+    "enterId": "기록 ID를 입력해 주세요.",
+    "enterPastDate": "과거의 유효한 날짜와 시간을 입력하세요.",
+    "enterDurationRange": "{min}에서 {max} 사이의 정수 분을 입력하세요."
   },
   "disciplineIndicators": {
     "standingSummary": "징계 현황: 레드 {red}, 옐로 {yellow} ({total}칸 중 {filled}칸)",

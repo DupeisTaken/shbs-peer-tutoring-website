@@ -1347,3 +1347,15 @@ it("releases the real editor after accepted SMTP publication with a failed refre
   );
   expect(ui.close).toHaveBeenCalledOnce();
 });
+
+it("shows inline aria-invalid FieldError on invalid email instead of silent dead-click (#1220)", () => {
+  const ui = mount();
+  const emailInput = screen.getByLabelText<HTMLInputElement>(
+    en.profileCorrection.email,
+  );
+  fireEvent.change(emailInput, { target: { value: "not-an-email" } });
+  fireEvent.click(ui.save);
+  expect(mock.save).not.toHaveBeenCalled();
+  expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(en.formValidation.enterValidEmail)).toBeTruthy();
+});

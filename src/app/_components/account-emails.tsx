@@ -9,6 +9,7 @@ import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { QueryFeedback } from "./ui/query-feedback";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
@@ -310,68 +311,78 @@ export function AccountEmails() {
             {!data.deliveryAvailable && (
               <p className="text-sm text-amber-800">{t("unavailable")}</p>
             )}
-            {data.secondaryEmailBindingEnabled && (
-              <form
-                noValidate
-                className="space-y-1.5"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (busy || !data.deliveryAvailable || data.emails.length >= 6)
-                    return;
-                  const emailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
-                  if (!password || emailInvalid) {
-                    markAddAttempted();
-                    return;
-                  }
-                  clear();
-                  resetAddValidation();
-                  request.mutate({ email, currentPassword: password });
-                }}
-              >
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <label className="block min-w-0 flex-1 space-y-1 sm:max-w-sm">
-                    <span className="label">{t("addLabel")}</span>
-                    <input
-                      type="email"
-                      autoComplete="email"
-                      aria-invalid={
-                        addAttempted && !/^[^@\s]+@[^@\s]+$/.test(email.trim())
-                          ? true
-                          : undefined
+            {data.secondaryEmailBindingEnabled &&
+              (() => {
+                const emailInvalid = !isValidEmailAddress(email);
+                const showEmailError = addAttempted && emailInvalid;
+                return (
+                  <form
+                    noValidate
+                    className="space-y-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (
+                        busy ||
+                        !data.deliveryAvailable ||
+                        data.emails.length >= 6
+                      )
+                        return;
+                      if (!password || emailInvalid) {
+                        markAddAttempted();
+                        return;
                       }
-                      aria-describedby={
-                        addAttempted && !/^[^@\s]+@[^@\s]+$/.test(email.trim())
-                          ? "associated-email-add-limit associated-email-add-error"
-                          : "associated-email-add-limit"
-                      }
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      maxLength={254}
-                      required
-                      className="input min-h-11 lg:min-h-10"
-                    />
-                  </label>
-                  <button
-                    className="btn-primary min-h-11 shrink-0 lg:min-h-10"
-                    disabled={
-                      busy ||
-                      !data.deliveryAvailable ||
-                      data.emails.length >= 6
-                    }
+                      clear();
+                      resetAddValidation();
+                      request.mutate({
+                        email: email.trim(),
+                        currentPassword: password,
+                      });
+                    }}
                   >
-                    {t(busy ? "working" : "add")}
-                  </button>
-                </div>
-                <FieldError id="associated-email-add-error">
-                  {addAttempted && !/^[^@\s]+@[^@\s]+$/.test(email.trim())
-                    ? validationText("enterValidEmail")
-                    : null}
-                </FieldError>
-                <p id="associated-email-add-limit" className="muted text-xs">
-                  {t("limit")}
-                </p>
-              </form>
-            )}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                      <label className="block min-w-0 flex-1 space-y-1 sm:max-w-sm">
+                        <span className="label">{t("addLabel")}</span>
+                        <input
+                          type="email"
+                          autoComplete="email"
+                          aria-invalid={showEmailError ? true : undefined}
+                          aria-describedby={
+                            showEmailError
+                              ? "associated-email-add-limit associated-email-add-error"
+                              : "associated-email-add-limit"
+                          }
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          maxLength={254}
+                          required
+                          className="input min-h-11 lg:min-h-10"
+                        />
+                      </label>
+                      <button
+                        className="btn-primary min-h-11 shrink-0 lg:min-h-10"
+                        disabled={
+                          busy ||
+                          !data.deliveryAvailable ||
+                          data.emails.length >= 6
+                        }
+                      >
+                        {t(busy ? "working" : "add")}
+                      </button>
+                    </div>
+                    <FieldError id="associated-email-add-error">
+                      {showEmailError
+                        ? validationText("enterValidEmail")
+                        : null}
+                    </FieldError>
+                    <p
+                      id="associated-email-add-limit"
+                      className="muted text-xs"
+                    >
+                      {t("limit")}
+                    </p>
+                  </form>
+                );
+              })()}
             </div>
             {selected && data.secondaryEmailBindingEnabled && (
               <form

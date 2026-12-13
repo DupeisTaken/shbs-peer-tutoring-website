@@ -512,7 +512,9 @@ it("keeps Search and Preview enabled on incomplete input and shows inline FieldE
   const searchInput = screen.getByLabelText(copy.searchAccount);
   expect(searchInput.getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(searchInput);
-  expect(screen.getByRole("alert").textContent).toContain("2");
+  const searchErrorId = searchInput.getAttribute("aria-describedby");
+  expect(searchErrorId).toBeTruthy();
+  expect(document.getElementById(searchErrorId!)?.textContent).toContain("2");
 
   fireEvent.change(searchInput, { target: { value: "owner" } });
   fireEvent.click(searchBtn);

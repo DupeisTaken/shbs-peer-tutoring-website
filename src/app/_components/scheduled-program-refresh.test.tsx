@@ -358,9 +358,11 @@ it("clearly denotes scheduled readiness, due/retrying states, blocked reasons an
   const view = render(
     tree({ data: data(schedule()), next: withStaged }),
   );
-  expect(
-    screen.getByText(en.scheduledRefresh.statusReady, { selector: "p" }),
-  ).toBeTruthy();
+  // Only the header badge renders "Scheduled"; overview omits a duplicate heading.
+  expect(screen.getAllByText(en.scheduledRefresh.states.SCHEDULED)).toHaveLength(
+    1,
+  );
+  expect(screen.getByText(en.scheduledRefresh.statusReadyHelp)).toBeTruthy();
   expect(
     screen.getByText(
       `${en.admin.program.features.name.MEETINGS}: ${en.admin.program.features.off}`,

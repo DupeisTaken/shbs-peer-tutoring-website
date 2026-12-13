@@ -73,7 +73,10 @@ export function useFormValidation<T extends HTMLElement = HTMLFormElement>() {
   };
 }
 
-/** Consistent inline field-level error message associated via aria-describedby. */
+/** Consistent inline field-level error message associated via aria-describedby.
+ * Avoids `role="alert"` so multi-field submit attempts do not flood assistive
+ * technology with simultaneous live-region announcements; focus moves to the
+ * first invalid input, which announces its linked error via aria-describedby. */
 export function FieldError({
   id,
   children,
@@ -87,7 +90,6 @@ export function FieldError({
   return (
     <p
       id={id}
-      role="alert"
       className={`mt-1.5 flex items-start gap-1.5 text-xs leading-4.5 font-medium text-red-700 ${className}`.trim()}
     >
       <svg

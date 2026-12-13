@@ -14,6 +14,7 @@ import {
   FieldError,
   useFormValidation,
 } from "./ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueryFeedback } from "./ui/query-feedback";
@@ -213,7 +214,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                   !settings.data?.deliveryAvailable
                 )
                   return;
-                const emailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+                const emailInvalid = !isValidEmailAddress(email);
                 if (emailInvalid || !password) {
                   markRequestAttempted();
                   return;
@@ -243,14 +244,12 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                       maxLength={254}
                       required
                       aria-invalid={
-                        requestAttempted &&
-                        !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                        requestAttempted && !isValidEmailAddress(email)
                           ? true
                           : undefined
                       }
                       aria-describedby={
-                        requestAttempted &&
-                        !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                        requestAttempted && !isValidEmailAddress(email)
                           ? "email-change-email-error"
                           : undefined
                       }
@@ -259,8 +258,7 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
                     />
                   </label>
                   <FieldError id="email-change-email-error">
-                    {requestAttempted &&
-                    !/^[^@\s]+@[^@\s]+$/.test(email.trim())
+                    {requestAttempted && !isValidEmailAddress(email)
                       ? validationText("enterValidEmail")
                       : null}
                   </FieldError>

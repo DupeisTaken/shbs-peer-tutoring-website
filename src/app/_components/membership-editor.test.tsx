@@ -96,3 +96,23 @@ it("attaches optional anchor id and scroll-mt-24 when rendered self-service (#10
   show();
   expect(document.getElementById("account-roles")).toBeNull();
 });
+
+it("collects and sends trimmed optional reason on staff setMemberships saves (#1220)", () => {
+  show({ canApply: true, isHead: false, initial: { ...base, rank: "COORDINATOR" } });
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(`^${messages.actionReview.reasonLabel}`)),
+    { target: { value: "  Approved leadership role update  " } },
+  );
+  fireEvent.change(screen.getByLabelText("Confirm your password"), {
+    target: { value: "Synthetic-password" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Apply badge changes" }),
+  );
+  expect(mocks.save).toHaveBeenCalledWith({
+    userId: "account",
+    membership: { ...base, rank: "COORDINATOR" },
+    confirmPassword: "Synthetic-password",
+    reason: "Approved leadership role update",
+  });
+});

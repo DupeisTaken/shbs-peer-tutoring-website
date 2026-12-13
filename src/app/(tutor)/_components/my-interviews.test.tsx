@@ -388,7 +388,5 @@ it("keeps chair Approve/Reject enabled with empty comment, validates via FieldEr
   expect(state.decide).not.toHaveBeenCalled();
   expect(commentInput.getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(commentInput);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "formValidation.enterComment",
-  );
+  expect(screen.getByText("formValidation.enterComment")).toBeTruthy();
 });
