@@ -297,10 +297,12 @@ it("keeps in-flight backoff pinned across keystrokes/re-renders, steps only on c
         state: {
           data?: { status?: string };
           dataUpdatedAt?: number;
+          errorUpdatedAt?: number;
         };
       }) => number | false)
     | undefined;
   let currentDataUpdatedAt = 1_000;
+  let currentErrorUpdatedAt = 0;
 
   query.data = {
     ...receipt,
@@ -321,6 +323,7 @@ it("keeps in-flight backoff pinned across keystrokes/re-renders, steps only on c
         state: {
           data: query.data,
           dataUpdatedAt: currentDataUpdatedAt,
+          errorUpdatedAt: currentErrorUpdatedAt,
         },
       });
       return query;
@@ -348,23 +351,36 @@ it("keeps in-flight backoff pinned across keystrokes/re-renders, steps only on c
     }),
   ).toBe(15_000);
 
-  // Only completed polls with new dataUpdatedAt timestamps advance the backoff tiers.
+  // Only completed polls with new dataUpdatedAt or errorUpdatedAt timestamps advance the backoff tiers.
   currentDataUpdatedAt = 16_000;
   expect(
     lastRefetchInterval?.({
-      state: { data: { status: "PENDING" }, dataUpdatedAt: currentDataUpdatedAt },
+      state: {
+        data: { status: "PENDING" },
+        dataUpdatedAt: currentDataUpdatedAt,
+        errorUpdatedAt: currentErrorUpdatedAt,
+      },
     }),
   ).toBe(30_000);
-  currentDataUpdatedAt = 46_000;
+  // A failed poll attempt (errorUpdatedAt advances while data stays PENDING) also backs off.
+  currentErrorUpdatedAt = 46_000;
   expect(
     lastRefetchInterval?.({
-      state: { data: { status: "SENDING" }, dataUpdatedAt: currentDataUpdatedAt },
+      state: {
+        data: { status: "SENDING" },
+        dataUpdatedAt: currentDataUpdatedAt,
+        errorUpdatedAt: currentErrorUpdatedAt,
+      },
     }),
   ).toBe(60_000);
   currentDataUpdatedAt = 106_000;
   expect(
     lastRefetchInterval?.({
-      state: { data: { status: "SENDING" }, dataUpdatedAt: currentDataUpdatedAt },
+      state: {
+        data: { status: "SENDING" },
+        dataUpdatedAt: currentDataUpdatedAt,
+        errorUpdatedAt: currentErrorUpdatedAt,
+      },
     }),
   ).toBe(120_000);
 

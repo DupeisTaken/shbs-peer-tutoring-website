@@ -86,7 +86,8 @@ export function RequestEmailStatus({
   const status = api.notification.requestEmailStatus.useQuery(source, {
     retry: false,
     // Poll with exponential backoff only while delivery is actively in flight on an active tab.
-    // Backoff advances only when a new fetch completes (`dataUpdatedAt` changes), never on re-renders.
+    // Backoff advances only when a new fetch completes (`dataUpdatedAt` or `errorUpdatedAt` changes),
+    // never on component re-renders or keystrokes.
     refetchInterval: (current) => {
       const previous =
         backoffRef.current.sourceKey === sourceKey
@@ -95,7 +96,10 @@ export function RequestEmailStatus({
       const { next, delay } = stepInFlightDeliveryBackoff({
         previous,
         status: current.state.data?.status,
-        updatedAt: current.state.dataUpdatedAt ?? 0,
+        updatedAt: Math.max(
+          current.state.dataUpdatedAt ?? 0,
+          current.state.errorUpdatedAt ?? 0,
+        ),
         hidden,
         idle,
       });
