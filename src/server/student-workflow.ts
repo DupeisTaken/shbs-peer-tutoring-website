@@ -36,9 +36,11 @@ import { approvalScope } from "./db-scope";
 import { ownedStudentIds } from "./student-ownership";
 import type { DomainDb, TransactionDb } from "./transactions";
 import { inTransaction, lockEntity } from "./transactions";
+import { lockAccountProfile } from "./account-profile-lock";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import {
   currentPolicy,
+  lockPolicy,
   publishedPolicy,
   requirePolicy,
 } from "./policy-acceptance";
@@ -210,9 +212,9 @@ export async function acceptStudentPolicy(
   slug: PolicySlug = "tutee-policy",
 ) {
   return inTransaction(db, async (tx) => {
-    await lockUsernameNamespace(tx);
-    await lockEntity(tx, `policy:${slug}`);
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+    // Canonical order: username-namespace -> account-profile:<userId> -> User FOR UPDATE -> policy:<slug>.
+    await lockAccountProfile(tx, userId);
+    await lockPolicy(tx, slug);
     const policy = await currentPolicy(tx, slug);
     if (policy.revision !== revision)
       fail("The policy changed again. Reload and read the latest version.");
@@ -441,6 +443,7 @@ export async function editStudentAvailability(
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    await lockPolicy(tx, "tutee-policy");
     await lockCatalogue(tx);
     const row = await ownedRequest(tx, userId, id);
     await requireSchoolParticipation(tx, userId);
@@ -507,8 +510,22 @@ export async function recallStudentRequest(
 ) {
   await expireStudentRequests(db);
   return inTransaction(db, async (tx) => {
-    const { withAutomaticRecoveryCheckpoint } =
-      await import("~/server/recovery/checkpoint");
+    const {
+      withAutomaticRecoveryCheckpoint,
+      resolveCheckpointProfileLockIds,
+      lockCheckpointActorAndProfiles,
+    } = await import("~/server/recovery/checkpoint");
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    const targetOwnerIds = await resolveCheckpointProfileLockIds(
+      tx,
+      "STUDENT_WORKFLOW",
+      id,
+      undefined,
+      userId,
+    );
+    await lockCheckpointActorAndProfiles(tx, userId, targetOwnerIds);
+    await lockPolicy(tx, "tutee-policy");
     return withAutomaticRecoveryCheckpoint(
       tx,
       { adapter: "STUDENT_WORKFLOW", sourceId: id },
@@ -517,6 +534,7 @@ export async function recallStudentRequest(
         // studentWorkflowCheckpointAdapter.lock already acquires session-planning
         // before student-survey:<email> and signup-fields in canonical order.
         const row = await ownedRequest(tx, userId, id);
+        await requireSchoolParticipation(tx, userId);
         await consumeStudentAction(tx, ticket, userId, "RECALL", id);
         if ((await studentRequestExecutionAssignments(tx, row)).length)
           fail(
@@ -525,6 +543,7 @@ export async function recallStudentRequest(
         await closeStudentRequest(tx, row, "RECALLED");
         return { ok: true };
       },
+      { prelockedProfiles: true },
     );
   });
 }
@@ -544,6 +563,7 @@ export async function applyStudentAbort(
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    await lockPolicy(tx, "tutee-policy");
     await lockEntity(tx, `student-abort:${ticket}`);
     const receipt = await readStudentAbortReceipt(
       tx,
@@ -876,6 +896,7 @@ export async function applySubjectDrop(
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    await lockPolicy(tx, "tutee-policy");
     await lockCatalogue(tx);
     const row = await ownedRequest(tx, userId, id);
     await requireSchoolParticipation(tx, userId);
@@ -996,6 +1017,7 @@ export async function reopenDroppedSubject(
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${lockUserId} FOR SHARE`;
       }
     }
+    await lockPolicy(tx, "tutee-policy");
     return withAutomaticRecoveryCheckpoint(
       tx,
       { adapter: "STUDENT_WORKFLOW", sourceId: id },
@@ -1165,6 +1187,8 @@ export async function applyScheduleRejection(
       actor.tutor?.status !== "ACTIVE"
     )
       throw new TRPCError({ code: "FORBIDDEN" });
+    await lockPolicy(tx, "tutor-policy");
+    await requirePolicy(tx, userId, "tutor-policy");
     const choices = await studentScheduleRequestSources(tx, tutorId, tuteeId, pairingId);
     if (!surveyId && choices.sources.length > 1) fail("Select the original request for this shared assignment.");
     const selected = surveyId ? choices.sources.find((source) => source.surveyId === surveyId) : choices.sources[0];

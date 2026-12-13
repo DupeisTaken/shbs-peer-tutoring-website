@@ -1,7 +1,8 @@
 import { TRPCError } from "@trpc/server";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import { ownedStudentIds } from "./student-ownership";
-import { requirePolicy } from "./policy-acceptance";
+import { lockPolicy, requirePolicy } from "./policy-acceptance";
+import { requireSchoolParticipation } from "./school-departure";
 import {
   inTransaction,
   lockEntity,
@@ -22,10 +23,15 @@ export async function ownedLegacyParticipation(
   const user = await db.user.findUnique({ where: { id: userId } });
   if (
     !user ||
+    user.role === "VIEWER" ||
     user.suspendedAt ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
+    !user.tuteeMember ||
     !(await ownedStudentIds(db, userId)).includes(tuteeId)
   )
     throw new TRPCError({ code: "FORBIDDEN" });
+  await requireSchoolParticipation(db, userId);
   const [term, student, survey] = await Promise.all([
     db.term.findFirst({
       where: { active: true },
@@ -64,6 +70,8 @@ export async function applyLegacyStudentWithdrawal(
   return inTransaction(db, async (tx) => {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+    await lockPolicy(tx, "tutee-policy");
     await lockEntity(tx, `legacy-student:${tuteeId}`);
     const { term, student } = await ownedLegacyParticipation(
       tx,

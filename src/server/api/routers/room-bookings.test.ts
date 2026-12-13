@@ -12,6 +12,7 @@ import {
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { createCaller } from "~/server/api/root";
+import { currentPolicy } from "~/server/policy-acceptance";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 
@@ -74,6 +75,15 @@ const tutor = () =>
   });
 
 async function removeFixture() {
+  const fixtureUsers = await db.user.findMany({
+    where: { email: { contains: "booking-integrity-" } },
+    select: { id: true },
+  });
+  if (fixtureUsers.length) {
+    await db.policyAcceptance.deleteMany({
+      where: { userId: { in: fixtureUsers.map((u) => u.id) } },
+    });
+  }
   await db.user.deleteMany({
     where: { email: { contains: "booking-integrity-" } },
   });
@@ -227,6 +237,27 @@ beforeAll(async () => {
     },
   });
   tutorUserId = user.id;
+  await db.policyDocument.upsert({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    create: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Booking Integrity Tutor Policy",
+      body: "Booking Integrity Tutor Policy body",
+      version: "1",
+    },
+    update: {},
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: tutorUserId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: `${TUTOR_PREFIX} Tutor C`,
+    },
+  });
 });
 
 beforeEach(async () => {

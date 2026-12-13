@@ -21,7 +21,7 @@ import {
   assertSignupEditPeriod,
 } from "./student-signup-editor";
 import { ownedStudentIds } from "./student-ownership";
-import { currentPolicy } from "./policy-acceptance";
+import { currentPolicy, lockPolicy } from "./policy-acceptance";
 import { getSignupSettings } from "./program/signup-fields";
 import { normalizeTuteeFields, missingTuteeFields } from "~/lib/signup-fields";
 import { recruitmentStatus, recruitmentWindow } from "~/lib/recruitment";
@@ -127,8 +127,40 @@ export async function stageStudentSignupIntent(
       message: "Email delivery is unavailable. Contact the team.",
     });
   const result = await inTransaction(db, async (tx) => {
+    // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE
+    // -> policy:tutee-policy -> course-catalogue -> student-signup-intent / student-survey.
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
+    const existingIntent = await tx.studentSignupIntent.findUnique({
+      where: { keyHash: hashKey(clientKey) },
+      select: { id: true },
+    });
+    let term: Awaited<ReturnType<typeof tx.term.findFirst>> = null;
+    if (!existingIntent) {
+      term = await tx.term.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: "desc" },
+      });
+      // Recover an accepted intent above first. A new draft must never be silently
+      // enrolled into a different quarter after a manual or scheduled refresh.
+      if (term && posted.expectedTermId && term.id !== posted.expectedTermId)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "SIGNUP_PERIOD_CHANGED",
+        });
+      if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "Tutee recruitment is currently closed. You can still preview the form.",
+        });
+    }
+    let account = await emailOwner(tx, posted.email);
+    if (account) {
+      await lockAccountProfile(tx, account.id);
+      account = await tx.user.findUniqueOrThrow({ where: { id: account.id } });
+    }
+    await lockPolicy(tx, "tutee-policy");
     await lockCatalogue(tx);
     await lockEntity(tx, `student-signup-intent:${hashKey(clientKey)}`);
     const prior = await recoverStudentSignupIntent(
@@ -139,33 +171,26 @@ export async function stageStudentSignupIntent(
       true,
     );
     if (prior) return { prior, intent: null };
-    const term = await tx.term.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: "desc" },
-    });
-    // Recover an accepted intent above first. A new draft must never be silently
-    // enrolled into a different quarter after a manual or scheduled refresh.
-    if (term && posted.expectedTermId && term.id !== posted.expectedTermId)
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "SIGNUP_PERIOD_CHANGED",
+    if (!term) {
+      term = await tx.term.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: "desc" },
       });
-    if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
-      throw new TRPCError({
-        code: "PRECONDITION_FAILED",
-        message:
-          "Tutee recruitment is currently closed. You can still preview the form.",
-      });
-    let account = await emailOwner(tx, posted.email);
+      if (term && posted.expectedTermId && term.id !== posted.expectedTermId)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "SIGNUP_PERIOD_CHANGED",
+        });
+      if (!term || recruitmentStatus(recruitmentWindow(term, "tutee")) !== "open")
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "Tutee recruitment is currently closed. You can still preview the form.",
+        });
+    }
     if (account) {
-      await lockAccountProfile(tx, account.id);
-      account = await tx.user.findUniqueOrThrow({ where: { id: account.id } });
       await requireSchoolParticipation(tx, account.id);
-      if (
-        account.mergedIntoId ||
-        account.suspendedAt ||
-        account.recoveryVoidedAt
-      )
+      if (account.mergedIntoId || account.suspendedAt || account.recoveryVoidedAt)
         throw new TRPCError({ code: "FORBIDDEN" });
     }
     await lockEntity(tx, `student-survey:${posted.email}`);
@@ -464,14 +489,23 @@ export async function completeStudentSignupIntent(
   authenticatedUserId?: string,
   password?: string,
 ) {
+  await lockEntity(tx, "program:period");
+  await lockUsernameNamespace(tx);
+  const preflight = await tx.studentSignupIntent.findUnique({
+    where: { id },
+    select: { email: true },
+  });
+  let owner = preflight ? await emailOwner(tx, preflight.email) : null;
+  if (owner) {
+    await lockAccountProfile(tx, owner.id);
+    owner = await tx.user.findUnique({ where: { id: owner.id } });
+  }
   await lockCatalogue(tx);
   const initial = await validStudentSignupIntent(tx, id);
   await lockStudentRequestReview(tx, initial.row);
   const { intent, row } = await validStudentSignupIntent(tx, id);
   if (!intent.verifiedAt) throw invalid();
-  const owner = await emailOwner(tx, intent.email);
   if (owner) {
-    await lockAccountProfile(tx, owner.id);
     if (owner.id !== authenticatedUserId)
       throw new TRPCError({
         code: "UNAUTHORIZED",

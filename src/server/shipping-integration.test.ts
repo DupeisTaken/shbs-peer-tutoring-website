@@ -548,11 +548,15 @@ it("commits one withdrawal if Admin and Head concurrently approve the same appli
 
 it("does not let the legacy consent endpoint bypass the student policy timer", async () => {
   const { student, user } = await confirmed();
+  const existingPolicy = await db.policyDocument.findUniqueOrThrow({
+    where: { slug_locale: { slug: "tutee-policy", locale: "en" } },
+  });
   await head().admin.upsertPolicy({
     slug: "tutee-policy",
     locale: "en",
     title: "Updated policy",
     body: "Updated participation rules",
+    expectedUpdatedAt: existingPolicy.updatedAt,
   });
   const policy = await currentPolicy(db, "tutee-policy");
   await expect(

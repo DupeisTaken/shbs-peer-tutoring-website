@@ -1225,6 +1225,10 @@ describe("#1084: consolidated/transferred tutee split requests and transferredPl
           if (where.id === "user-peer") return userPeer;
           return null;
         }),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          mergedIntoId: null,
+        })),
         findFirst: vi.fn(async ({ where }: { where: { studentId?: string } }) => {
           if (where.studentId === "tutee-b") return userB;
           if (where.studentId === "tutee-peer") return userPeer;
@@ -1419,6 +1423,10 @@ describe("#1084: consolidated/transferred tutee split requests and transferredPl
           if (where.id === "user-other") return userOther;
           return null;
         }),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          mergedIntoId: null,
+        })),
         findFirst: vi.fn(async ({ where }: { where: { studentId?: string } }) => {
           if (where.studentId === "tutee-a") return userOther;
           if (where.studentId === "tutee-peer") return userB;
@@ -1580,6 +1588,10 @@ describe("#1084: consolidated/transferred tutee split requests and transferredPl
           if (where.id === "user-peer") return userPeer;
           return null;
         }),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          mergedIntoId: null,
+        })),
         findFirst: vi.fn(async ({ where }: { where: { studentId?: string } }) => {
           if (where.studentId === "tutee-b") return userB;
           if (where.studentId === "tutee-peer") return userPeer;

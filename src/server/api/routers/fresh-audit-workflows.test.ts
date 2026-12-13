@@ -112,6 +112,25 @@ beforeEach(async () => {
   historicalPairingId = (
     await db.pairing.create({ data: { ...pairing, termId: priorTermId } })
   ).id;
+  await db.policyDocument.create({
+    data: {
+      slug: "tutor-policy",
+      locale: "en",
+      title: "Audit tutor policy",
+      body: "Audit tutor policy body",
+      version: "1",
+    },
+  });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId,
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Audit tutor",
+    },
+  });
 });
 
 afterAll(async () => {
@@ -274,24 +293,34 @@ it("audit: valid due relay removes current participation once and retains histor
 });
 
 async function attendanceFixture() {
-  await db.policyDocument.create({
-    data: {
+  await db.policyDocument.upsert({
+    where: { slug_locale: { slug: "tutor-policy", locale: "en" } },
+    create: {
       slug: "tutor-policy",
       locale: "en",
       title: "Audit policy",
       body: "Audit consent",
       version: "1",
     },
+    update: {},
   });
   const policy = await currentPolicy(db, "tutor-policy");
-  await db.policyAcceptance.create({
-    data: {
+  await db.policyAcceptance.upsert({
+    where: {
+      userId_slug_revision: {
+        userId,
+        slug: "tutor-policy",
+        revision: policy.revision,
+      },
+    },
+    create: {
       userId,
       slug: "tutor-policy",
       revision: policy.revision,
       snapshot: policy.documents,
       signature: "Audit tutor",
     },
+    update: {},
   });
   const other = await db.pairing.create({
     data: {

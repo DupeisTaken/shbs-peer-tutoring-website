@@ -6,6 +6,8 @@ import type * as ParticipantExecutionModule from "~/server/participant-execution
 const mocks = vi.hoisted(() => ({
   ownedStudentIds: vi.fn(),
   findAccountPolicy: vi.fn(),
+  lockPolicy: vi.fn(),
+  requirePolicy: vi.fn(),
   requireSchoolParticipation: vi.fn(),
   executionPairingId: vi.fn(),
   executionParticipantId: vi.fn(),
@@ -21,7 +23,8 @@ vi.mock("~/server/student-ownership", () => ({
 
 vi.mock("~/server/policy-acceptance", () => ({
   findAccountPolicy: mocks.findAccountPolicy,
-  requirePolicy: vi.fn().mockResolvedValue(undefined),
+  lockPolicy: mocks.lockPolicy,
+  requirePolicy: mocks.requirePolicy,
 }));
 
 vi.mock("~/server/school-departure", () => ({
@@ -100,6 +103,8 @@ beforeEach(() => {
   vi.setSystemTime(now);
   mocks.ownedStudentIds.mockResolvedValue(["tutee-1"]);
   mocks.findAccountPolicy.mockResolvedValue({ id: "pa-1" });
+  mocks.lockPolicy.mockResolvedValue(undefined);
+  mocks.requirePolicy.mockResolvedValue(undefined);
   mocks.requireSchoolParticipation.mockResolvedValue(undefined);
   mocks.executionPairingId.mockImplementation(
     async (_tx: unknown, id: string) => id,

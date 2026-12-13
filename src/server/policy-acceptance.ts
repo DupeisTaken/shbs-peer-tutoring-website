@@ -1,7 +1,41 @@
 import { createHash } from "node:crypto";
-import { accountHistoryIds, accountRetirementChain } from "./account-history";
 import { TRPCError } from "@trpc/server";
-import type { TransactionDb } from "~/server/transactions";
+import { z } from "zod";
+import type { PolicySlug } from "~/lib/policy-evidence";
+import { accountHistoryIds, accountRetirementChain } from "./account-history";
+import { lockEntity, type TransactionDb } from "~/server/transactions";
+
+/** Canonical policy slugs supported by consent and handbook publication. */
+export const POLICY_SLUGS = [
+  "tutee-policy",
+  "tutor-policy",
+] as const satisfies readonly PolicySlug[];
+
+export const policySlugSchema = z.enum(POLICY_SLUGS);
+
+/** Bounded Markdown length: ~5x the bundled handbooks while rejecting unbounded payloads. */
+export const MAX_POLICY_BODY_LENGTH = 100_000;
+
+/** Reject empty or whitespace-only policy text without altering valid Markdown indentation/newlines. */
+export const policyBodySchema = z
+  .string()
+  .min(1)
+  .max(MAX_POLICY_BODY_LENGTH)
+  .refine((value) => value.trim().length > 0, {
+    message: "Policy body cannot be empty.",
+  });
+
+export function policyLockKey(slug: PolicySlug): `policy:${PolicySlug}` {
+  return `policy:${slug}`;
+}
+
+/** Serialize policy publication/deletion against consent checks and acceptances for one slug. */
+export async function lockPolicy(
+  tx: TransactionDb,
+  slug: PolicySlug,
+): Promise<void> {
+  await lockEntity(tx, policyLockKey(slug));
+}
 
 /** A revision hashes every published locale, so a changed translation also requires consent.
  * Acceptance stores the exact snapshot rather than relying on mutable editor rows. */
