@@ -13,6 +13,9 @@ x-app-slot: &app-slot
     - .env
   environment:
     NODE_ENV: production
+    NODE_OPTIONS: ${APP_NODE_OPTIONS:---max-old-space-size=640}
+    MALLOC_ARENA_MAX: "2"
+    DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-15}
     # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
     # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
     NEXT_MANUAL_SIG_HANDLE: "1"
@@ -24,6 +27,7 @@ x-app-slot: &app-slot
     AUTH_TRUST_HOST: "true"
     SIGNUP_TRUST_PROXY: "true"
     AUTH_URL: https://${DOMAIN}
+  mem_limit: ${APP_MEM_LIMIT:-1024m}
   expose:
     - "3000" # internal only — NOT published to the host
   healthcheck:

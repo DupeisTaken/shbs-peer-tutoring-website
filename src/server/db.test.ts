@@ -180,4 +180,21 @@ describe("db PrismaClient singleton caching", () => {
       vi.doUnmock("../../generated/prisma");
     }
   });
+
+  it("resolves DATABASE_POOL_MAX safely with [1, 50] clamping and default 20", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("SKIP_ENV_VALIDATION", "1");
+    vi.stubEnv("DATABASE_URL", ISOLATED_TEST_URL);
+    vi.stubEnv("DATABASE_POOL_MAX", "15");
+
+    const { resolveDatabasePoolMax } = await import("./db");
+    expect(resolveDatabasePoolMax(undefined)).toBe(20);
+    expect(resolveDatabasePoolMax("")).toBe(20);
+    expect(resolveDatabasePoolMax("abc")).toBe(20);
+    expect(resolveDatabasePoolMax("-5")).toBe(20);
+    expect(resolveDatabasePoolMax("0")).toBe(1);
+    expect(resolveDatabasePoolMax("15")).toBe(15);
+    expect(resolveDatabasePoolMax("999")).toBe(50);
+    expect(getDbPoolMetrics()?.max).toBe(15);
+  });
 });

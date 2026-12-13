@@ -68,6 +68,10 @@ export function signupKey(value: string) {
   return createHmac("sha256", secret).update(value).digest("hex");
 }
 
+const BURST_MAX_ENTRIES = 2048;
+const BURST_EAGER_SWEEP_THRESHOLD = 1536;
+const BURST_SWEEP_INTERVAL_MS = 10_000;
+
 /** Separate tiny fixed-window stores: new submissions cannot evict confirmation capacity.
  * Refuse unknown keys at the cap, rather than evicting live counters during an attack. */
 const bursts: Record<
@@ -78,10 +82,25 @@ const bursts: Record<
   complete: new Map(),
   read: new Map(),
 };
+const burstLastSweep: Record<SignupLane, number> = {
+  mail: 0,
+  complete: 0,
+  read: 0,
+};
 export function resetSignupBurstsForTest() {
   bursts.mail.clear();
   bursts.complete.clear();
   bursts.read.clear();
+  burstLastSweep.mail = 0;
+  burstLastSweep.complete = 0;
+  burstLastSweep.read = 0;
+}
+function sweepBurstStore(lane: SignupLane, now: number) {
+  const store = bursts[lane];
+  burstLastSweep[lane] = now;
+  for (const [key, value] of store) {
+    if (value.until <= now) store.delete(key);
+  }
 }
 export function signupBurst(
   lane: SignupLane,
@@ -89,7 +108,12 @@ export function signupBurst(
   now = Date.now(),
 ) {
   const store = bursts[lane];
-  for (const [key, value] of store) if (value.until <= now) store.delete(key);
+  if (
+    store.size >= BURST_EAGER_SWEEP_THRESHOLD ||
+    now - burstLastSweep[lane] >= BURST_SWEEP_INTERVAL_MS
+  ) {
+    sweepBurstStore(lane, now);
+  }
   // Check per-network before global and pre-validate capacity/counts for all keys
   // before mutating either counter so a blocked IP never consumes global budget.
   const checks = [
@@ -99,10 +123,15 @@ export function signupBurst(
   const entries: Array<[string, { count: number; until: number }]> = [];
   let newKeys = 0;
   for (const [key, max] of checks) {
-    const existing = store.get(key);
+    const raw = store.get(key);
+    const existing = raw && raw.until > now ? raw : undefined;
+    if (raw && !existing) store.delete(key);
     const entry = existing ?? { count: 0, until: now + 60_000 };
     if (!existing) newKeys++;
-    if ((!existing && store.size + newKeys > 2048) || entry.count >= max) {
+    if (!existing && store.size + newKeys > BURST_MAX_ENTRIES) {
+      sweepBurstStore(lane, now);
+    }
+    if ((!existing && store.size + newKeys > BURST_MAX_ENTRIES) || entry.count >= max) {
       signupMetric("throttled");
       signupRejected(Math.max(1, Math.ceil((entry.until - now) / 1000)));
     }

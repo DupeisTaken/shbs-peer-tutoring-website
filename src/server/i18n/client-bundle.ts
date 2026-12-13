@@ -7,8 +7,13 @@ import {
   setCachedMessageOverrides,
   type MessageOverrideRow,
 } from "~/server/i18n/message-overrides-cache";
-import { DEFAULT_LOCALE, isLocale, type Locale } from "~/i18n/config";
-import { getI18nBundleRegistry } from "~/i18n/apply-overrides";
+import {
+  DEFAULT_LOCALE,
+  isLocale,
+  isValidCustomLocaleCode,
+  type Locale,
+} from "~/i18n/config";
+import { registerI18nBundle } from "~/i18n/apply-overrides";
 import {
   PUBLIC_CLIENT_MESSAGE_NAMESPACES,
   pickAdminClientMessages,
@@ -125,7 +130,7 @@ type BundleCacheState = typeof globalThis & {
 };
 
 /** Hard cap on per-locale derived bundle wrappers (8 built-in locales * 3 tiers = 24, plus headroom for configured custom locales). */
-const MAX_COMPILED_LOCALE_CACHE_ENTRIES = 64;
+export const MAX_COMPILED_LOCALE_CACHE_ENTRIES = 64;
 
 function getBundleCacheState(): {
   baseCache: Map<string, BaseCompiledBundle>;
@@ -148,10 +153,12 @@ function getBundleCacheState(): {
 
 /**
  * Accept only built-in locales or languages currently enabled in the program catalog.
- * Prevents unauthenticated requests with arbitrary locale slugs from allocating cache entries.
+ * Fast-rejects syntactically invalid locale slugs without touching the DB, preventing
+ * unauthenticated requests with arbitrary slugs from allocating cache entries or querying Postgres.
  */
 export async function isKnownClientI18nLocale(locale: string): Promise<boolean> {
   if (isLocale(locale)) return true;
+  if (!isValidCustomLocaleCode(locale)) return false;
   const languages = await listLanguages();
   return languages.some((language) => language.code === locale);
 }
@@ -227,7 +234,7 @@ export async function getCompiledClientI18nBundle(
   const existing = localeCache.get(cacheKey);
   if (existing) {
     if (registerForSsr) {
-      getI18nBundleRegistry()[existing.bundleId] = existing.messages;
+      registerI18nBundle(existing.bundleId, existing.messages);
       if (existing.accountErrorLocale && existing.accountErrorsJson) {
         const registry = getAccountErrorRegistry();
         if (!Object.hasOwn(registry, existing.accountErrorLocale)) {
@@ -280,7 +287,7 @@ export async function getCompiledClientI18nBundle(
     localeCache.set(cacheKey, compiled);
   }
   if (registerForSsr) {
-    getI18nBundleRegistry()[bundleId] = baseCompiled.messages;
+    registerI18nBundle(bundleId, baseCompiled.messages);
     if (accountErrorLocale && accountErrors) {
       getAccountErrorRegistry()[accountErrorLocale] = accountErrors;
     }

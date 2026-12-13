@@ -21,7 +21,7 @@ vi.mock("~/server/help/pdf", async (importOriginal) => {
   const actual = await importOriginal<typeof PdfModule>();
   return {
     ...actual,
-    renderHelpPdf: mock.render,
+    renderHelpPdfToStream: mock.render,
   };
 });
 vi.mock("~/lib/help/catalogue", () => ({
@@ -55,6 +55,19 @@ const request = (audience: string, query = "", headers?: HeadersInit) =>
     { params: Promise.resolve({ audience }) },
   );
 const pdfBytes = Buffer.from("%PDF-1.7\nsynthetic test payload\n%%EOF\n");
+function pdfStreamResult(bytes: Buffer = pdfBytes): PdfModule.RenderedHelpPdfStream {
+  return {
+    stream: new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+        );
+        controller.close();
+      },
+    }),
+    byteLength: bytes.byteLength,
+  };
+}
 function expectPrivate(response: Response) {
   expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   expect(response.headers.get("Vary")).toBe("Cookie");
@@ -89,7 +102,7 @@ beforeEach(() => {
     canDownload: true,
     authenticated: true,
   });
-  mock.render.mockResolvedValue(pdfBytes);
+  mock.render.mockImplementation(async () => pdfStreamResult());
 });
 
 afterEach(() => {
@@ -160,6 +173,9 @@ it.each(["tutor", "crew", "student", "public"])(
     expect(response.status).toBe(200);
     expectPrivate(response);
     expect(response.headers.get("Content-Type")).toBe("application/pdf");
+    expect(response.headers.get("Content-Length")).toBe(
+      String(pdfBytes.byteLength),
+    );
     expect(response.headers.get("Content-Disposition")).toBe(
       `attachment; filename="shbs-help-${audience}-zh-2026-11-24-0905.pdf"`,
     );
@@ -305,8 +321,8 @@ it("bounds concurrent PDF renders globally and per identity with retryable 503",
   const resolvers: (() => void)[] = [];
   mock.render.mockImplementation(
     () =>
-      new Promise<Buffer>((resolve) => {
-        resolvers.push(() => resolve(pdfBytes));
+      new Promise<PdfModule.RenderedHelpPdfStream>((resolve) => {
+        resolvers.push(() => resolve(pdfStreamResult()));
       }),
   );
   mock.auth
@@ -343,7 +359,7 @@ it("bounds concurrent PDF renders globally and per identity with retryable 503",
     resolvers.splice(0).forEach((resolve) => resolve());
     expect((await first).status).toBe(200);
     expect((await second).status).toBe(200);
-    mock.render.mockResolvedValueOnce(pdfBytes);
+    mock.render.mockImplementationOnce(async () => pdfStreamResult());
     expect((await request("tutor")).status).toBe(200);
   } finally {
     resolvers.splice(0).forEach((resolve) => resolve());
@@ -482,8 +498,8 @@ it("reserves one concurrency slot for authenticated renders and releases the pub
   const rejecters: Array<(err: Error) => void> = [];
   mock.render.mockImplementation(
     () =>
-      new Promise<Buffer>((resolve, reject) => {
-        resolvers.push(() => resolve(pdfBytes));
+      new Promise<PdfModule.RenderedHelpPdfStream>((resolve, reject) => {
+        resolvers.push(() => resolve(pdfStreamResult()));
         rejecters.push(reject);
       }),
   );
@@ -521,7 +537,7 @@ it("reserves one concurrency slot for authenticated renders and releases the pub
     expect((await publicOne).status).toBe(503);
     expect((await authed).status).toBe(200);
 
-    mock.render.mockResolvedValueOnce(pdfBytes);
+    mock.render.mockImplementationOnce(async () => pdfStreamResult());
     const publicRetry = await request("public", "?locale=en", {
       "x-signup-client-ip": "198.51.100.2",
     });
@@ -613,8 +629,8 @@ it("bounds downgraded sessions to the single public PDF concurrency slot and pre
   const resolvers: Array<() => void> = [];
   mock.render.mockImplementation(
     () =>
-      new Promise<Buffer>((resolve) => {
-        resolvers.push(() => resolve(pdfBytes));
+      new Promise<PdfModule.RenderedHelpPdfStream>((resolve) => {
+        resolvers.push(() => resolve(pdfStreamResult()));
       }),
   );
   const pending: Promise<Response>[] = [];

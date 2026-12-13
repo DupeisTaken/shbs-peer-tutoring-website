@@ -1,6 +1,7 @@
 import type { HelpAccess } from "~/lib/help/access";
 import { auth } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
+import { toResponseBytes } from "~/server/binary-body";
 import { getHelpAccess } from "~/server/help/access";
 import {
   helpPrivateHeaders,
@@ -18,6 +19,24 @@ const HELP_IMAGES_MAX_PER_IP = 120;
 const HELP_IMAGES_MAX_GLOBAL = 600;
 const HELP_IMAGES_MAX_PER_USER = 120;
 const HELP_IMAGE_ID_PATTERN = /^[a-z0-9-]{1,80}$/;
+
+// Coalesce concurrent cold disk reads for identical screenshot files so bursts share
+// one Buffer in flight without retaining a permanent RAM cache.
+const inFlightScreenshotReads = new Map<string, Promise<Buffer>>();
+
+function readScreenshotCoalesced(
+  screenshot: NonNullable<ReturnType<typeof permittedScreenshot>>,
+): Promise<Buffer> {
+  const existing = inFlightScreenshotReads.get(screenshot.file);
+  if (existing) return existing;
+  const pending = readScreenshot(screenshot).finally(() => {
+    if (inFlightScreenshotReads.get(screenshot.file) === pending) {
+      inFlightScreenshotReads.delete(screenshot.file);
+    }
+  });
+  inFlightScreenshotReads.set(screenshot.file, pending);
+  return pending;
+}
 
 function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   if (!ifNoneMatch) return false;
@@ -119,7 +138,7 @@ export async function GET(
           headers: successHeaders,
         });
       }
-      const bytes = new Uint8Array(await readScreenshot(screenshot));
+      const bytes = toResponseBytes(await readScreenshotCoalesced(screenshot));
       return new Response(bytes, {
         headers: {
           ...successHeaders,
