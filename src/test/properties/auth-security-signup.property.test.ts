@@ -198,6 +198,7 @@ import {
   trustedClientIp,
 } from "~/server/auth/client-ip";
 import {
+  clearRateLimitKey,
   peekRateLimit,
   rateLimit,
   rateLimitEntryCountForTest,
@@ -4239,6 +4240,33 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
         },
       ),
       { numRuns: 20 },
+    );
+  });
+
+  it("#1014 clearRateLimitKey removes only the targeted cooldown key in its namespace without disturbing sibling keys", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(4, 20),
+        safeIdArb(4, 20),
+        (idA, idB) => {
+          fc.pre(idA !== idB);
+          resetRateLimitsForTest("registration");
+          const keyA = `history-setup-cooldown:${idA}`;
+          const keyB = `history-setup-cooldown:${idB}`;
+          const opts = { max: 1, windowMs: 60_000, namespace: "registration" as const };
+
+          expect(rateLimit(keyA, opts).ok).toBe(true);
+          expect(rateLimit(keyB, opts).ok).toBe(true);
+          expect(peekRateLimit(keyA, opts).ok).toBe(false);
+          expect(peekRateLimit(keyB, opts).ok).toBe(false);
+
+          clearRateLimitKey(keyA, "registration");
+          expect(peekRateLimit(keyA, opts).ok).toBe(true);
+          expect(peekRateLimit(keyB, opts).ok).toBe(false);
+          expect(rateLimit(keyA, opts).ok).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });
