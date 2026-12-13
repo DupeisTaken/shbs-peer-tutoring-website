@@ -910,7 +910,7 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
             historicalImportError("RoomUnavailability", row, now),
           ).not.toBeNull();
           expect(
-            historicalImportError("RoomAllowedSlot", row, now),
+            recordTransferImportError("RoomAllowedSlot", row, now),
           ).not.toBeNull();
           for (const catalogTable of [
             "TimeSlot",

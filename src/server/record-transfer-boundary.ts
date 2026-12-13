@@ -181,9 +181,6 @@ export function historicalImportError(
       timestamp(row.confirmedAt) > now.getTime())
   )
     return "Historical academic confirmations must have past confirmation timestamps. Use the academic workflow for current confirmation.";
-  if (table === "RoomAllowedSlot") {
-    return "Historical RoomAllowedSlot records must be managed in Rooms because allowed room slots govern live recurring scheduling.";
-  }
   if (table === "RoomUnavailability") {
     return "Historical RoomUnavailability records must be managed in Rooms because room blocks govern live recurring scheduling.";
   }
@@ -208,14 +205,17 @@ export function historicalImportError(
   return null;
 }
 
-/** Full CSV archive row boundary check, adding inactive-only guards on live reference
- * catalogs (`Term`, `TimeSlot`, `Subject`, `SubjectLevel`) without altering operator
- * provenance's `CURRENT_REFERENCE_CONFIGURATION` classification. */
+/** Full CSV archive row boundary check, adding live reference-configuration guards
+ * (`Term`, `TimeSlot`, `Subject`, `SubjectLevel`, `RoomAllowedSlot`) without altering
+ * operator provenance's `CURRENT_REFERENCE_CONFIGURATION` classification. */
 export function recordTransferImportError(
   table: string,
   row: Record<string, unknown>,
   now = new Date(),
 ): string | null {
+  if (table === "RoomAllowedSlot") {
+    return "Historical RoomAllowedSlot records must be managed in Rooms because allowed room slots govern live recurring scheduling.";
+  }
   if (table === "Term" && row.active === true)
     return "Imported terms must be inactive (active=false).";
   if (
