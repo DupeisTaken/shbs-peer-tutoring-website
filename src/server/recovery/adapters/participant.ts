@@ -739,10 +739,12 @@ function create(kind: "TUTOR" | "TUTEE"): CheckpointAdapter {
               now.pairingId === link.pairingId && now.tuteeId === link.tuteeId,
           )
         ) {
-          await assertStudentRequestAssignable(tx, link.tuteeId);
           const target = await tx.pairing.findUniqueOrThrow({
             where: { id: link.pairingId },
             include: { tutor: true, term: true },
+          });
+          await assertStudentRequestAssignable(tx, link.tuteeId, {
+            subject: target.subject,
           });
           const learner = await tx.tutee.findUniqueOrThrow({
             where: { id: link.tuteeId },

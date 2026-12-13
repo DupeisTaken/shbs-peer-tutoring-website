@@ -11,6 +11,7 @@ import {
   isActiveSubjectDrop,
   isSubjectDropLockedByCooldown,
   remainingActiveSubjectCount,
+  requiresQuarterWithdrawal,
 } from "./subject-drop";
 import { bySignupPriority, signupRequestGroup } from "./signup-request-groups";
 
@@ -105,6 +106,37 @@ describe("subject-drop domain rules", () => {
         droppedSubjects: [],
       }),
     ).toBe("matching");
+
+    // 0 active non-dropped subjects MUST NEVER be classified as assigned (#1219)
+    expect(
+      signupRequestGroup("OPEN", ["Math"], [], {
+        droppedSubjects: ["Math"],
+      }),
+    ).toBe("matching");
+
+    // requiresQuarterWithdrawal blocks recall after any assignment or approved SUBJECT_DROP (#1219)
+    expect(requiresQuarterWithdrawal({ pairings: [], firstAssignedAt: null, reviews: [] })).toBe(false);
+    expect(
+      requiresQuarterWithdrawal({
+        pairings: [],
+        firstAssignedAt: new Date("2026-09-02T00:00:00.000Z"),
+        reviews: [],
+      }),
+    ).toBe(true);
+    expect(
+      requiresQuarterWithdrawal({
+        pairings: [],
+        firstAssignedAt: null,
+        reviews: [{ kind: "SUBJECT_DROP", state: "APPROVED" }],
+      }),
+    ).toBe(true);
+    expect(
+      requiresQuarterWithdrawal({
+        pairings: [],
+        firstAssignedAt: null,
+        reviews: [{ kind: "SUBJECT_DROP", state: "DENIED" }],
+      }),
+    ).toBe(false);
 
     const t1 = new Date("2026-09-01T10:00:00.000Z");
     const t2 = new Date("2026-09-05T10:00:00.000Z");

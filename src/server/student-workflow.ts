@@ -9,7 +9,7 @@ import {
   requireSchoolParticipation,
   requireStudentSchoolParticipation,
 } from "./school-departure";
-import { executionParticipantId, executionPairingId, supersededPairingIds } from "./participant-execution";
+import { executionParticipantId, executionPairingId, pairingEvidenceIds, supersededPairingIds } from "./participant-execution";
 import {
   admitStudentRequestExecution,
   releaseStudentRequestExecution,
@@ -69,6 +69,8 @@ import {
   canRequestSubjectDrop,
   computeSubjectDropReopenEligibleAt,
   isActiveSubjectDrop,
+  remainingActiveSubjectCount,
+  requiresQuarterWithdrawal,
 } from "~/lib/subject-drop";
 
 function fail(message: string): never {
@@ -502,6 +504,25 @@ export async function editStudentAvailability(
   });
 }
 
+async function requestRequiresWithdrawal(
+  tx: TransactionDb,
+  row: {
+    id: string;
+    tuteeId: string | null;
+    intakeTermId: string;
+    firstAssignedAt: Date | null;
+  },
+) {
+  if (requiresQuarterWithdrawal({ firstAssignedAt: row.firstAssignedAt }))
+    return true;
+  if ((await studentRequestExecutionAssignments(tx, row)).length > 0)
+    return true;
+  const approvedDrops = await tx.studentRequestReview.count({
+    where: { surveyId: row.id, kind: "SUBJECT_DROP", state: "APPROVED" },
+  });
+  return approvedDrops > 0;
+}
+
 export async function recallStudentRequest(
   db: DomainDb,
   userId: string,
@@ -536,7 +557,7 @@ export async function recallStudentRequest(
         const row = await ownedRequest(tx, userId, id);
         await requireSchoolParticipation(tx, userId);
         await consumeStudentAction(tx, ticket, userId, "RECALL", id);
-        if ((await studentRequestExecutionAssignments(tx, row)).length)
+        if (await requestRequiresWithdrawal(tx, row))
           fail(
             "You have a tutor assignment. Apply to leave this quarter instead.",
           );
@@ -585,7 +606,7 @@ export async function applyStudentAbort(
       isReceiptBoundAbortTicket(ticket) ? "SURVEY_ABORT" : "ABORT",
       id,
     );
-    if (!(await studentRequestExecutionAssignments(tx, row)).length)
+    if (!(await requestRequiresWithdrawal(tx, row)))
       fail("This request is unassigned. Use recall instead.");
     if (
       await tx.studentRequestReview.count({
@@ -726,9 +747,20 @@ export async function batchStudentScheduleRequestSources(
   const keyOf = (pairingId: string, tuteeId: string) => `${pairingId}:${tuteeId}`;
   const pairingIds = [...new Set(members.map((m) => m.pairingId))];
   const tuteeIds = [...new Set(members.map((m) => m.tuteeId))];
-  const termIds = [...new Set(members.map((m) => m.termId))];
 
-  const [successors, maps, directSurveys, terms] = await Promise.all([
+  const [authorizedMembers, successors, maps, directSurveys] = await Promise.all([
+    db.pairingTutee.findMany({
+      where: {
+        OR: members.map((m) => ({ pairingId: m.pairingId, tuteeId: m.tuteeId })),
+        pairing: { tutorId, term: { active: true } },
+        tutee: { status: { not: "INACTIVE" } },
+      },
+      select: {
+        pairingId: true,
+        tuteeId: true,
+        pairing: { select: { termId: true, term: { select: { name: true } } } },
+      },
+    }),
     db.pairingExecutionSuccessor.findMany({
       select: { sourcePairingId: true, targetPairingId: true },
     }),
@@ -743,13 +775,31 @@ export async function batchStudentScheduleRequestSources(
       where: { tuteeId: { in: tuteeIds } },
       select: { id: true, tuteeId: true },
     }),
-    db.term.findMany({
-      where: { id: { in: termIds } },
-      select: { id: true, name: true },
-    }),
   ]);
 
   const supersededSet = new Set(successors.map((s) => s.sourcePairingId));
+  const authorizedByKey = new Map(
+    authorizedMembers.map((m) => [
+      keyOf(m.pairingId, m.tuteeId),
+      {
+        termId: m.pairing.termId,
+        termName: m.pairing.term?.name ?? "",
+      },
+    ]),
+  );
+  // Enforce exact parity with `studentScheduleRequestSources`: every requested
+  // member must belong to `tutorId` in an active term, be non-INACTIVE, and not
+  // be superseded.
+  for (const member of members) {
+    const k = keyOf(member.pairingId, member.tuteeId);
+    if (supersededSet.has(member.pairingId) || !authorizedByKey.has(k)) {
+      throw new TRPCError({ code: "FORBIDDEN" });
+    }
+  }
+  const verifiedTermIds = [
+    ...new Set([...authorizedByKey.values()].map((entry) => entry.termId)),
+  ];
+
   const successorBySource = new Map(
     successors.map((s) => [s.sourcePairingId, s.targetPairingId]),
   );
@@ -780,11 +830,9 @@ export async function batchStudentScheduleRequestSources(
   for (const survey of directSurveys) {
     if (survey.tuteeId) directByTutee.set(survey.tuteeId, survey.id);
   }
-  const termNameById = new Map(terms.map((t) => [t.id, t.name]));
 
   const candidateSurveyIds = new Set<string>();
   for (const member of members) {
-    if (supersededSet.has(member.pairingId)) continue;
     const mapped = mapsByKey.get(keyOf(member.pairingId, member.tuteeId)) ?? [];
     for (const id of mapped) candidateSurveyIds.add(id);
     const directId = directByTutee.get(member.tuteeId);
@@ -796,7 +844,7 @@ export async function batchStudentScheduleRequestSources(
         where: {
           id: { in: [...candidateSurveyIds] },
           state: "OPEN",
-          intakeTermId: { in: termIds },
+          intakeTermId: { in: verifiedTermIds },
         },
         include: {
           reviews: {
@@ -815,15 +863,9 @@ export async function batchStudentScheduleRequestSources(
   );
   const surveysById = new Map(possibleSurveys.map((s) => [s.id, s]));
 
-  // Suppress unused-param lint while keeping tutorId contract clear.
-  void tutorId;
-
   for (const member of members) {
     const k = keyOf(member.pairingId, member.tuteeId);
-    if (supersededSet.has(member.pairingId)) {
-      result.set(k, { sources: [], legacy: false });
-      continue;
-    }
+    const authorized = authorizedByKey.get(k)!;
     const mappedIds = mapsByKey.get(k) ?? [];
     const directId = directByTutee.get(member.tuteeId);
     const memberSurveyIds = new Set<string>([
@@ -834,14 +876,14 @@ export async function batchStudentScheduleRequestSources(
       .map((id) => surveysById.get(id))
       .filter(
         (s): s is (typeof possibleSurveys)[number] =>
-          s?.intakeTermId === member.termId,
+          s?.intakeTermId === authorized.termId,
       )
       .sort(
         (a, b) =>
           +a.submittedAt - +b.submittedAt ||
           (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
       );
-    const termName = termNameById.get(member.termId) ?? "";
+    const termName = authorized.termName;
     const sources = [];
     for (const row of memberSurveys) {
       const assignments = assignmentsBySurvey.get(row.id) ?? [];
@@ -938,21 +980,51 @@ export async function applySubjectDrop(
       })
     )
       fail("A whole-period withdrawal request is already awaiting review.");
-    if (
-      await tx.studentRequestReview.count({
-        where: {
-          surveyId: id,
-          kind: "SUBJECT_DROP",
-          state: "PENDING",
-          OR: [{ pairingId }, { subjectId: matchedSubject.id }],
-        },
-      })
-    )
-      fail("A drop request for this subject is already awaiting review.");
+    const pendingSubjectDrops = await tx.studentRequestReview.findMany({
+      where: {
+        surveyId: id,
+        kind: "SUBJECT_DROP",
+        state: "PENDING",
+      },
+      select: { id: true, pairingId: true, subjectId: true },
+    });
+    const pendingDropSubjectIds: string[] = [];
+    for (const pendingReview of pendingSubjectDrops) {
+      const pendingCurrentPairingId = pendingReview.pairingId
+        ? await executionPairingId(tx, pendingReview.pairingId)
+        : null;
+      if (
+        pendingReview.pairingId === pairingId ||
+        pendingCurrentPairingId === pairingId ||
+        pendingReview.subjectId === matchedSubject.id
+      )
+        fail("A drop request for this subject is already awaiting review.");
+      if (pendingReview.subjectId) {
+        pendingDropSubjectIds.push(pendingReview.subjectId);
+      } else if (pendingCurrentPairingId) {
+        const pendingPairing = await tx.pairing.findUnique({
+          where: { id: pendingCurrentPairingId },
+          select: { subject: true },
+        });
+        const pendingSubject = pendingPairing
+          ? choiceSubjects.find((s) => s.name === pendingPairing.subject)
+          : undefined;
+        if (pendingSubject) pendingDropSubjectIds.push(pendingSubject.id);
+      }
+    }
     const dropped = await droppedSignupSubjects(tx, row.id, choiceIds);
     if (!canRequestSubjectDrop(choiceIds, matchedSubject.id, dropped.subjectIds))
       fail(
         "This is your only remaining subject. Use whole-period withdrawal instead.",
+      );
+    if (
+      !canRequestSubjectDrop(choiceIds, matchedSubject.id, [
+        ...dropped.subjectIds,
+        ...pendingDropSubjectIds,
+      ])
+    )
+      fail(
+        "Another subject drop request is already awaiting review. Wait for a decision or apply to leave this quarter instead.",
       );
     const review = await tx.studentRequestReview.create({
       data: {
@@ -1018,6 +1090,29 @@ export async function reopenDroppedSubject(
       }
     }
     await lockPolicy(tx, "tutee-policy");
+    // Enforce actor eligibility and survey ownership BEFORE entering checkpoint
+    // capture so nonexistent or foreign survey IDs fail uniformly with FORBIDDEN
+    // instead of leaking existence via raw P2025.
+    const actor = await tx.user.findUnique({ where: { id: userId } });
+    if (
+      !actor ||
+      actor.role === "VIEWER" ||
+      actor.suspendedAt ||
+      actor.mergedIntoId ||
+      actor.recoveryVoidedAt ||
+      !actor.tuteeMember
+    )
+      throw new TRPCError({ code: "FORBIDDEN" });
+    const preflightSurvey = await tx.studentSurvey.findUnique({
+      where: { id },
+      select: { id: true, tuteeId: true, confirmedAt: true },
+    });
+    if (
+      !preflightSurvey?.confirmedAt ||
+      !preflightSurvey.tuteeId ||
+      !(await ownedStudentIds(tx, userId)).includes(preflightSurvey.tuteeId)
+    )
+      throw new TRPCError({ code: "FORBIDDEN" });
     return withAutomaticRecoveryCheckpoint(
       tx,
       { adapter: "STUDENT_WORKFLOW", sourceId: id },
@@ -1613,10 +1708,13 @@ export async function resolveStudentReview(
                 reopenEligibleAt,
               },
             });
+            const relatedPairingIds = await pairingEvidenceIds(tx, [
+              member.pairingId,
+            ]);
             await tx.studentRequestReview.updateMany({
               where: {
                 surveyId: row.id,
-                pairingId: member.pairingId,
+                pairingId: { in: relatedPairingIds },
                 kind: "SCHEDULE_CONFLICT",
                 state: "PENDING",
               },
@@ -1626,6 +1724,28 @@ export async function resolveStudentReview(
                 resolvedByUserId: userId,
               },
             });
+            // If approving this drop leaves only 1 active subject, any other
+            // pending SUBJECT_DROP on this survey can no longer be approved.
+            if (
+              remainingActiveSubjectCount(choiceIds, [
+                ...dropped.subjectIds,
+                subjectId,
+              ]) <= 1
+            ) {
+              await tx.studentRequestReview.updateMany({
+                where: {
+                  surveyId: row.id,
+                  id: { not: id },
+                  kind: "SUBJECT_DROP",
+                  state: "PENDING",
+                },
+                data: {
+                  state: "DENIED",
+                  resolvedAt: now,
+                  resolvedByUserId: userId,
+                },
+              });
+            }
             await notifyRequest(
               tx,
               row,
@@ -1651,9 +1771,12 @@ export async function resolveStudentReview(
                 resolvedByUserId: userId,
               },
             });
-            const pairing = review.pairingId
+            const currentPairingId = review.pairingId
+              ? await executionPairingId(tx, review.pairingId)
+              : null;
+            const pairing = currentPairingId
               ? await tx.pairing.findUnique({
-                  where: { id: review.pairingId },
+                  where: { id: currentPairingId },
                   select: {
                     subject: true,
                     tutor: { select: { englishName: true } },
@@ -1670,7 +1793,7 @@ export async function resolveStudentReview(
                     zh: `${name} 退出 ${pairing.subject}（辅导伙伴 ${pairing.tutor.englishName}）的申请未通过，分配保持不变。`,
                   }
                 : undefined,
-              review.pairingId,
+              currentPairingId,
               { entity: "StudentRequestReview", recordId: id },
             );
           }
@@ -1719,6 +1842,22 @@ export async function resolveStudentReview(
           );
           await preserveHistoricalAcademics(tx, "TUTEE", member.tuteeId);
           await releaseStudentRequestExecution(tx, row, { pairingId: member.pairingId, unassignedStatus: "PENDING" });
+          const relatedPairingIds = await pairingEvidenceIds(tx, [
+            member.pairingId,
+          ]);
+          await tx.studentRequestReview.updateMany({
+            where: {
+              surveyId: row.id,
+              pairingId: { in: relatedPairingIds },
+              kind: "SUBJECT_DROP",
+              state: "PENDING",
+            },
+            data: {
+              state: "DENIED",
+              resolvedAt: new Date(),
+              resolvedByUserId: userId,
+            },
+          });
         } else
           await notifyRequest(
             tx,

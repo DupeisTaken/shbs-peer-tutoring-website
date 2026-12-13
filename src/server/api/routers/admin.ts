@@ -1,4 +1,5 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
+import { bySignupPriority } from "~/lib/signup-request-groups";
 import { invalidateHomeCache } from "~/server/home/cache";
 import {
   consolidateSessionBlocks,
@@ -509,50 +510,29 @@ export const adminRouter = createTRPCRouter({
     const canSeeApprovals = ["HEAD", "ADMIN"].includes(ctx.session.role);
     const [signup, counts] = await Promise.all([
       getPendingSignupSummary(ctx.db, { includeIntakeRows: true }),
-      typeof ctx.db.$queryRaw === "function"
-        ? ctx.db
-            .$queryRaw<
-              {
-                studentAppeals: number;
-                accountAppeals: number;
-                translationDrafts: number;
-                approvalRequests: number;
-              }[]
-            >`
-              SELECT
-                (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') AS "studentAppeals",
-                (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
-                (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
-                (CASE WHEN ${canSeeApprovals} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvalRequests"
-            `
-            .then(([row]) => ({
-              studentAppeals: row?.studentAppeals ?? 0,
-              accountAppeals: row?.accountAppeals ?? 0,
-              translationDrafts: row?.translationDrafts ?? 0,
-              approvalRequests: canSeeApprovals
-                ? (row?.approvalRequests ?? 0)
-                : null,
-            }))
-        : Promise.all([
-            ctx.db.studentAppeal.count({ where: { state: "PENDING" } }),
-            ctx.db.accountAppeal.count({ where: { state: "PENDING" } }),
-            ctx.db.translationDraft.count({ where: { state: "PENDING" } }),
-            canSeeApprovals
-              ? ctx.db.approvalRequest.count({ where: { state: "PENDING" } })
-              : Promise.resolve(null),
-          ]).then(
-            ([
-              studentAppeals,
-              accountAppeals,
-              translationDrafts,
-              approvalRequests,
-            ]) => ({
-              studentAppeals,
-              accountAppeals,
-              translationDrafts,
-              approvalRequests,
-            }),
-          ),
+      ctx.db
+        .$queryRaw<
+          {
+            studentAppeals: number;
+            accountAppeals: number;
+            translationDrafts: number;
+            approvalRequests: number;
+          }[]
+        >`
+          SELECT
+            (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') AS "studentAppeals",
+            (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
+            (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
+            (CASE WHEN ${canSeeApprovals} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvalRequests"
+        `
+        .then(([row]) => ({
+          studentAppeals: row?.studentAppeals ?? 0,
+          accountAppeals: row?.accountAppeals ?? 0,
+          translationDrafts: row?.translationDrafts ?? 0,
+          approvalRequests: canSeeApprovals
+            ? (row?.approvalRequests ?? 0)
+            : null,
+        })),
     ]);
 
     return {
@@ -568,16 +548,15 @@ export const adminRouter = createTRPCRouter({
       approvalRequests: counts.approvalRequests,
       // Only verified signups awaiting matching appear in Activity's actionable queue;
       // unverified signups remain accessible via the Unverified / All filter on /admin/requests.
-      intakeRows: [...signup.matching]
-        .sort((a, b) => +a.submittedAt - +b.submittedAt)
-        .map((row) => ({
-          id: row.id,
-          name: row.name,
-          username: row.username,
-          submittedAt: row.submittedAt,
-          stage: "MATCHING" as const,
-          subjects: row.subjects.map((subject) => subject.name),
-        })),
+      intakeRows: bySignupPriority(signup.matching).map((row) => ({
+        id: row.id,
+        name: row.name,
+        username: row.username,
+        submittedAt: row.submittedAt,
+        priorityAt: row.priorityAt,
+        stage: "MATCHING" as const,
+        subjects: row.subjects.map((subject) => subject.name),
+      })),
     };
   }),
 
@@ -1322,7 +1301,10 @@ export const adminRouter = createTRPCRouter({
         );
         // Generic roster tools share the same request lock and first-assignment clock.
         for (const tuteeId of [...tuteeIds].sort())
-          await assertStudentRequestAssignable(tx, tuteeId);
+          await assertStudentRequestAssignable(tx, tuteeId, {
+            subject,
+            ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+          });
         const pairing = await tx.pairing.create({
           data: {
             ...data,
@@ -1496,7 +1478,10 @@ export const adminRouter = createTRPCRouter({
               current,
             );
         for (const tuteeId of [...tuteeIds].sort())
-          await assertStudentRequestAssignable(tx, tuteeId);
+          await assertStudentRequestAssignable(tx, tuteeId, {
+            subject,
+            ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+          });
         await tx.pairingTutee.deleteMany({ where: { pairingId: id } });
         const pairing = await tx.pairing.update({
           where: { id },
@@ -3677,7 +3662,7 @@ export const adminRouter = createTRPCRouter({
           "admin.assignTuteeToTutor",
           input,
         );
-        await assertStudentRequestAssignable(tx, input.tuteeId);
+        await assertStudentRequestAssignable(tx, input.tuteeId, { subject });
         await preserveHistoricalAcademics(tx, "TUTEE", input.tuteeId);
         if (input.expectedUpdatedAt !== undefined) {
           const currentTutee = await tx.tutee.findUnique({
@@ -3748,7 +3733,12 @@ export const adminRouter = createTRPCRouter({
           "admin.assignSignup",
           input,
         );
-        await assertStudentRequestAssignable(tx, input.tuteeId);
+        await assertStudentRequestAssignable(tx, input.tuteeId, {
+          subjects: input.assignments.map((a) => a.subject),
+          subjectIds: input.assignments.flatMap((a) =>
+            a.subjectId ? [a.subjectId] : [],
+          ),
+        });
         const tutee = await tx.tutee.findUnique({
           where: { id: input.tuteeId },
           select: {
