@@ -1,8 +1,11 @@
 import { TRPCError } from "@trpc/server";
 import { db } from "~/server/db";
+import { notifyAfterCommit, recordTxNotifications } from "~/server/db-scope";
+import type { NotifyEntry } from "~/server/realtime/model-channels";
 import { lockAccountProfile } from "~/server/account-profile";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import {
+  hasActiveTransactionScope,
   inTransaction,
   lockEntity,
   type DomainDb,
@@ -19,6 +22,9 @@ import { hashesEqual } from "~/server/auth/timing-safe";
 
 export const MAX_SECONDARY_EMAILS = 5;
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+const NOTIFICATION_WORKER_NOTIFY: readonly NotifyEntry[] = [
+  { channel: "shbs_workers", payload: "notifications" },
+];
 
 /** Share the administrator's lock so disabling cannot race a new binding or proof. */
 async function requireSecondaryEmailBinding(tx: TransactionDb) {
@@ -279,7 +285,11 @@ export async function confirmSecondaryEmail(
   database: DomainDb = db,
 ) {
   const email = normalizeEmail(inputEmail);
-  return inTransaction(database, async (tx) => {
+  let queuedSecurityNotice = false;
+  let notifyBuffered = false;
+  const confirmed = await inTransaction(database, async (tx) => {
+    queuedSecurityNotice = false;
+    notifyBuffered = false;
     await lockUsernameNamespace(tx);
     await requireSecondaryEmailBinding(tx);
     await lockAccountProfile(tx, userId);
@@ -336,6 +346,8 @@ export async function confirmSecondaryEmail(
       data: { consumedAt: new Date() },
     });
     await tx.$executeRaw`SELECT queue_account_email(${userId}, 'security', 'secondary_added')`;
+    queuedSecurityNotice = true;
+    notifyBuffered = recordTxNotifications(NOTIFICATION_WORKER_NOTIFY, database);
     await tx.auditLog.create({
       data: {
         userId,
@@ -348,6 +360,16 @@ export async function confirmSecondaryEmail(
     });
     return true;
   });
+  if (
+    confirmed &&
+    queuedSecurityNotice &&
+    !notifyBuffered &&
+    "$transaction" in database &&
+    !hasActiveTransactionScope()
+  ) {
+    notifyAfterCommit(database, NOTIFICATION_WORKER_NOTIFY);
+  }
+  return confirmed;
 }
 
 /** Changing the primary preserves ID/roles/history and only updates explicitly linked contact rows. */
@@ -406,7 +428,11 @@ export async function manageSecondaryEmail(
   database: DomainDb = db,
 ) {
   const email = normalizeEmail(inputEmail);
+  let queuedSecurityNotice = false;
+  let notifyBuffered = false;
   await inTransaction(database, async (tx) => {
+    queuedSecurityNotice = false;
+    notifyBuffered = false;
     await lockUsernameNamespace(tx);
     const user = await authenticateEmailAction(tx, userId, password);
     const address = await tx.accountEmail.findUnique({ where: { email } });
@@ -449,8 +475,14 @@ export async function manageSecondaryEmail(
       },
       data: { consumedAt: new Date() },
     });
-    if (address?.userId === userId && address.verifiedAt)
+    if (address?.userId === userId && address.verifiedAt) {
       await tx.$executeRaw`SELECT queue_account_email(${userId}, 'security', 'secondary_removed')`;
+      queuedSecurityNotice = true;
+      notifyBuffered = recordTxNotifications(
+        NOTIFICATION_WORKER_NOTIFY,
+        database,
+      );
+    }
     await tx.auditLog.create({
       data: {
         userId,
@@ -462,4 +494,12 @@ export async function manageSecondaryEmail(
       },
     });
   });
+  if (
+    queuedSecurityNotice &&
+    !notifyBuffered &&
+    "$transaction" in database &&
+    !hasActiveTransactionScope()
+  ) {
+    notifyAfterCommit(database, NOTIFICATION_WORKER_NOTIFY);
+  }
 }

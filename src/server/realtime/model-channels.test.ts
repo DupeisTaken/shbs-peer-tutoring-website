@@ -17,6 +17,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
       ).toEqual([
         { channel: "shbs_workers", payload: "session_planning" },
         { channel: "shbs_workers", payload: "scheduled_refresh" },
+        { channel: "shbs_workers", payload: "notifications" },
       ]);
     }
   });
@@ -32,6 +33,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
     ).toEqual([
       { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
     ]);
 
     expect(
@@ -44,6 +46,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
     ).toEqual([
       { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
     ]);
 
     expect(
@@ -53,6 +56,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
     ).toEqual([
       { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
     ]);
   });
 
@@ -82,6 +86,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
       ).toEqual([
         { channel: "shbs_workers", payload: "session_planning" },
         { channel: "shbs_workers", payload: "scheduled_refresh" },
+        { channel: "shbs_workers", payload: "notifications" },
         { channel: "shbs_auth_revoke", payload: "user-7" },
       ]);
     }
@@ -99,6 +104,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
     ).toEqual([
       { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
     ]);
 
     expect(
@@ -211,7 +217,7 @@ describe("WORKER_ROUTES scheduling_source_dirty parity (#1071)", () => {
       ["programSettings", ["session_planning", "notifications"]],
       ["scheduledProgramRefresh", ["session_planning", "scheduled_refresh"]],
       ["tutor", ["session_planning", "student_deadlines"]],
-      ["user", ["session_planning", "scheduled_refresh"]],
+      ["user", ["session_planning", "scheduled_refresh", "notifications"]],
       ["studentSurvey", ["session_planning", "student_deadlines"]],
       [
         "studentContinuationAssignment",
