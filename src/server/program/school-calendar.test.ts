@@ -19,7 +19,13 @@ import {
   schoolCalendarRangeDates,
 } from "~/lib/school-calendar";
 import { notifySchoolCalendarChange } from "~/server/school-calendar-notifications";
-import { saveSchoolCalendar } from "./school-calendar";
+import {
+  resetSchoolCalendar,
+  resetSchoolCalendarHoliday,
+  saveSchoolCalendar,
+  saveSchoolCalendarHoliday,
+  updateSchoolCalendarHoliday,
+} from "./school-calendar";
 import * as transactionHelpers from "~/server/transactions";
 import * as sessionPlanning from "~/server/session-planning";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -531,7 +537,7 @@ it.each(["HEAD", "ADMIN"] as const)(
     const originalPlanning = sessionPlanning.ensureSessionPlanningWindow;
     const planning = vi
       .spyOn(sessionPlanning, "ensureSessionPlanningWindow")
-      .mockImplementation(async (client, now) => {
+      .mockImplementation(async (client, now, options) => {
         const days = await client.schoolCalendarDay.findMany({
           orderBy: { date: "asc" },
         });
@@ -541,7 +547,8 @@ it.each(["HEAD", "ADMIN"] as const)(
           "2026-11-03",
         ]);
         expect(days.every((day) => !day.isSchoolDay)).toBe(true);
-        return originalPlanning(client, now);
+        expect(options).toEqual({ prelockedUsers: true });
+        return originalPlanning(client, now, options);
       });
     try {
       vi.mocked(notifySchoolCalendarChange).mockImplementation(async () => {
@@ -990,4 +997,123 @@ it("mass-resets a holiday atomically, refuses active school days, and queues Coo
       where: { active: true, isSchoolDay: false },
     }),
   ).toBe(0);
+});
+
+it("rejects demoted, suspended, merged, and recovery-voided actors post-lock across all five school-calendar mutations (#1139)", async () => {
+  const existing = await saveSchoolCalendar(
+    db,
+    {
+      date: "2026-11-10",
+      isSchoolDay: false,
+      timetableWeekday: null,
+      note: "Existing closure",
+      expectedVersion: 0,
+    },
+    "calendar-ADMIN",
+  );
+  expect(existing.version).toBe(1);
+
+  const invalidCases: Array<{
+    id: string;
+    patch: {
+      role?: "COORDINATOR" | "ADMIN";
+      suspendedAt?: Date | null;
+      mergedIntoId?: string | null;
+      recoveryVoidedAt?: Date | null;
+    };
+  }> = [
+    { id: "calendar-COORDINATOR", patch: { role: "COORDINATOR" } },
+    {
+      id: "calendar-suspended-admin",
+      patch: { role: "ADMIN", suspendedAt: new Date("2026-10-01T00:00:00Z") },
+    },
+    {
+      id: "calendar-merged-admin",
+      patch: { role: "ADMIN", mergedIntoId: "calendar-HEAD" },
+    },
+    {
+      id: "calendar-voided-admin",
+      patch: {
+        role: "ADMIN",
+        recoveryVoidedAt: new Date("2026-10-01T00:00:00Z"),
+      },
+    },
+  ];
+
+  for (const item of invalidCases) {
+    if (item.id !== "calendar-COORDINATOR") {
+      await db.user.create({
+        data: {
+          id: item.id,
+          role: item.patch.role ?? "ADMIN",
+          name: item.id,
+          email: `${item.id}@example.test`,
+          emailVerifiedAt: new Date(),
+          suspendedAt: item.patch.suspendedAt ?? null,
+          mergedIntoId: item.patch.mergedIntoId ?? null,
+          recoveryVoidedAt: item.patch.recoveryVoidedAt ?? null,
+        },
+      });
+    }
+    await expect(
+      saveSchoolCalendar(
+        db,
+        {
+          date: "2026-11-11",
+          isSchoolDay: false,
+          timetableWeekday: null,
+          note: "Blocked",
+          expectedVersion: 0,
+        },
+        item.id,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      saveSchoolCalendarHoliday(
+        db,
+        {
+          from: "2026-11-12",
+          to: "2026-11-12",
+          note: "Blocked",
+          expectedVersions: [{ date: "2026-11-12", version: 0 }],
+        },
+        item.id,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      updateSchoolCalendarHoliday(
+        db,
+        {
+          originalFrom: "2026-11-10",
+          originalTo: "2026-11-10",
+          from: "2026-11-11",
+          to: "2026-11-11",
+          note: "Blocked",
+          expectedVersions: [
+            { date: "2026-11-10", version: 1 },
+            { date: "2026-11-11", version: 0 },
+          ],
+        },
+        item.id,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      resetSchoolCalendarHoliday(
+        db,
+        {
+          from: "2026-11-10",
+          to: "2026-11-10",
+          expectedVersions: [{ date: "2026-11-10", version: 1 }],
+        },
+        item.id,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      resetSchoolCalendar(
+        db,
+        { date: "2026-11-10", expectedVersion: 1 },
+        item.id,
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  }
 });
