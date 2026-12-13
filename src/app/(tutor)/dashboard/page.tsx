@@ -72,7 +72,7 @@ export default async function TutorDashboard() {
     (isChairByRole || chairAssignmentCount > 0);
 
   return (
-    <main id="main-content" className="min-w-0">
+    <main id="main-content" tabIndex={-1} className="min-w-0">
       <SessionPagePosition
         id="tutor-dashboard-v1"
         scope={`${me.status}:${total.periodLabel ?? ""}`}

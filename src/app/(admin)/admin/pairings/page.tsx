@@ -958,7 +958,11 @@ export default function PairingsPage() {
             : t("admin.pairings.createPairing")}
         </button>
 
-        {error && <span className="text-sm text-red-600">{error}</span>}
+        {error && (
+          <span role="alert" className="text-sm text-red-600">
+            {error}
+          </span>
+        )}
       </div>
     </fieldset>
   );
