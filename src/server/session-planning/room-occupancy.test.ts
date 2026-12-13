@@ -482,6 +482,86 @@ describe("dated recurring room availability", () => {
     );
   });
 
+  it("excludes unswept expired offers (cutoffAt <= now, offer.startsAt <= now, source.startsAt <= now) and CANCEL requests from live room holds (#1009)", async () => {
+    const expiredCutoff = { ...offer("expired-cutoff"), cutoffAt: now };
+    const { db: dbExpiredCutoff } = fixture({
+      requests: [{ currentOfferId: "expired-cutoff", offers: [expiredCutoff] }],
+    });
+    expect(
+      await datedUnavailableRooms(dbExpiredCutoff, schedule, ["room"], now),
+    ).toEqual(new Set());
+    await expect(
+      assertDatedRoomBlackoutAvailable(
+        dbExpiredCutoff,
+        { roomId: "room", dayOfWeek: 1, startMin: 900, endMin: 945 },
+        now,
+      ),
+    ).resolves.toBeUndefined();
+
+    const expiredOfferStart = {
+      ...offer("expired-offer-start"),
+      startsAt: now,
+      cutoffAt: new Date("2026-11-02T07:00:00Z"),
+    };
+    const { db: dbExpiredStart } = fixture({
+      requests: [
+        { currentOfferId: "expired-offer-start", offers: [expiredOfferStart] },
+      ],
+    });
+    expect(
+      await datedUnavailableRooms(dbExpiredStart, schedule, ["room"], now),
+    ).toEqual(new Set());
+    await expect(
+      assertDatedRoomBlackoutAvailable(
+        dbExpiredStart,
+        { roomId: "room", dayOfWeek: 1, startMin: 900, endMin: 945 },
+        now,
+      ),
+    ).resolves.toBeUndefined();
+
+    const startedSource = {
+      ...booking("other-room", "2026-11-03"),
+      id: "source-cohort",
+      roomId: null as unknown as string,
+      startsAt: now,
+    };
+    const { db: dbStartedSource } = fixture({
+      cohorts: [startedSource],
+      requests: [{ currentOfferId: "live-offer", offers: [offer("live-offer")] }],
+    });
+    expect(
+      await datedUnavailableRooms(dbStartedSource, schedule, ["room"], now),
+    ).toEqual(new Set());
+    await expect(
+      assertDatedRoomBlackoutAvailable(
+        dbStartedSource,
+        { roomId: "room", dayOfWeek: 1, startMin: 900, endMin: 945 },
+        now,
+      ),
+    ).resolves.toBeUndefined();
+
+    const { db: dbCancel, raw: rawCancel } = fixture();
+    rawCancel.sessionPlanningRequest.findMany.mockResolvedValue([
+      {
+        cohortId: "source-cohort",
+        kind: "CANCEL",
+        plan: { termId: "term" },
+        currentOfferId: "cancel-offer",
+        offers: [offer("cancel-offer")],
+      },
+    ]);
+    expect(await datedUnavailableRooms(dbCancel, schedule, ["room"], now)).toEqual(
+      new Set(),
+    );
+    await expect(
+      assertDatedRoomBlackoutAvailable(
+        dbCancel,
+        { roomId: "room", dayOfWeek: 1, startMin: 900, endMin: 945 },
+        now,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
   it.each(["cohorts", "requests"] as const)(
     "keeps the 5001-row %s guard and exact query caps",
     async (collection) => {

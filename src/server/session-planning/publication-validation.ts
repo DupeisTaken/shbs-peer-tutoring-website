@@ -18,6 +18,7 @@ export type PublicationValidationInput = {
   roomId: string | null;
   /** Enumeration hint only: 0 means closed, 1..7 means a timetable weekday. */
   weekdayHint?: number;
+  now?: Date;
 };
 
 type Recurring = {
@@ -68,6 +69,7 @@ export async function readPublicationValidationSnapshot(
   input: PublicationValidationInput,
 ) {
   programCalendarDate.parse(input.date);
+  const now = input.now ?? new Date();
   const weekday = new Date(`${input.date}T00:00:00Z`).getUTCDay() || 7;
   const readRows = (weekdayHint: number | undefined) => tx.$queryRaw<
     SnapshotRow[]
@@ -95,7 +97,7 @@ export async function readPublicationValidationSnapshot(
           SELECT 1 FROM "ScheduledProgramRefresh" refresh
           WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
             AND c."endsAt">refresh."executeAt"
-            AND (c."startsAt">${new Date()} OR c."startsAt">refresh."updatedAt"))
+            AND (c."startsAt">${now} OR c."startsAt">refresh."updatedAt"))
         AND c."startsAt"<a."endsAt" AND c."endsAt">a."startsAt"
     ), overlapping_holds AS (
       SELECT r.id, r."currentOfferId", r.kind, r."parentRequestId", (SELECT COALESCE(jsonb_agg(COALESCE(e."tuteeId", original.value #>> '{}')), '[]'::jsonb)
@@ -109,15 +111,19 @@ export async function readPublicationValidationSnapshot(
       JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId" AND o."requestId"=r.id
       CROSS JOIN parameters a
       WHERE r.status='PENDING' AND r.kind<>'CANCEL'
+        AND o."cutoffAt">${now} AND o."startsAt">${now}
         AND NOT EXISTS (SELECT 1 FROM "ScheduledProgramRefresh" refresh
           WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
             AND o."endsAt">refresh."executeAt")
         AND NOT EXISTS (SELECT 1 FROM "SessionPlanCohort" source
-          WHERE source.id=r."cohortId" AND (source."refreshSuppressed" OR EXISTS (
-            SELECT 1 FROM "ScheduledProgramRefresh" refresh
-            WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
-              AND source."endsAt">refresh."executeAt"
-              AND (source."startsAt">${new Date()} OR source."startsAt">refresh."updatedAt"))))
+          WHERE source.id=r."cohortId" AND (
+            source."startsAt"<=${now}
+            OR source."refreshSuppressed"
+            OR EXISTS (
+              SELECT 1 FROM "ScheduledProgramRefresh" refresh
+              WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
+                AND source."endsAt">refresh."executeAt"
+                AND (source."startsAt">${now} OR source."startsAt">refresh."updatedAt"))))
         AND o."startsAt"<a."endsAt" AND o."endsAt">a."startsAt"
     ), potential_recurring AS (
       SELECT p.id, p."tutorId", p."roomId", p."startMin", p."dayOfWeek", ARRAY(

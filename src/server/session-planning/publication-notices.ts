@@ -1,6 +1,7 @@
 import type { Prisma, SessionPlanCohort } from "../../../generated/prisma";
 import type { TransactionDb } from "~/server/transactions";
 import { insertSessionNotices } from "./notice-inserts";
+import { sessionNoticePriority } from "./notice-priority";
 import { notificationTuteeRecipients } from "./notification-recipients";
 
 const READ_BATCH_SIZE = 500;
@@ -146,6 +147,7 @@ export async function queuePublicationNotices(
         recipientUserId: person.user.id,
         recipientEmail: person.user.email,
         event: notice.event,
+        priority: sessionNoticePriority(notice.event, { isActionable: false }),
         context:
           notice.event === "cancelled" && notice.tutoringPause
             ? {

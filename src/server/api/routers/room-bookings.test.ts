@@ -818,3 +818,51 @@ it("atomically creates and removes multi-room multi-day blocked periods and roll
     }),
   ).toBe(0);
 });
+
+it("assertLinkedSlotScheduleAvailable ignores unconfirmed pairings linked to the slot (#1009)", async () => {
+  const { assertLinkedSlotScheduleAvailable } = await import(
+    "~/server/room-bookings"
+  );
+  // Two unconfirmed placeholders linked to the same slot & room must not conflict
+  // when validating a prospective schedule change for that catalog slot.
+  const draftA = await db.pairing.create({
+    data: {
+      tutorId: tutorA,
+      termId,
+      roomId: roomC,
+      timeSlotId: slotWednesday,
+      subject: "Draft A",
+      dayOfWeek: 3,
+      startMin: 900,
+      endMin: 960,
+      scheduleConfirmed: false,
+    },
+  });
+  const draftB = await db.pairing.create({
+    data: {
+      tutorId: tutorB,
+      termId,
+      roomId: roomC,
+      timeSlotId: slotWednesday,
+      subject: "Draft B",
+      dayOfWeek: 3,
+      startMin: 900,
+      endMin: 960,
+      scheduleConfirmed: false,
+    },
+  });
+  try {
+    await expect(
+      db.$transaction((tx) =>
+        assertLinkedSlotScheduleAvailable(tx, {
+          id: slotWednesday,
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 960,
+        }),
+      ),
+    ).resolves.toBeUndefined();
+  } finally {
+    await db.pairing.deleteMany({ where: { id: { in: [draftA.id, draftB.id] } } });
+  }
+});

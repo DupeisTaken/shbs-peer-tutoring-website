@@ -319,6 +319,8 @@ export async function register() {
         subscribeNotifyChannel("shbs_workers", (target) => {
           if (target === "session_planning" || target === "*") {
             wakeSessionPlanning?.({ immediate: true });
+          } else if (target === "session_planning_delivery") {
+            wakeSessionPlanning?.({ immediate: true, prep: false });
           }
           if (target === "notifications" || target === "*") {
             wakeNotification?.({ immediate: true });

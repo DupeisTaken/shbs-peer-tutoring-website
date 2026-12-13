@@ -36,19 +36,32 @@ vi.mock("~/server/policy-acceptance", () => ({
 import {
   admitSessionNotice,
   deliverSessionNotices,
+  drainSessionNoticeQueue,
   finishSessionNotice,
   resolveSessionNoticeDestination,
   resolveSessionNoticeRecipientRole,
+  resolveSessionPlanningWakeAfterTick,
   retrySessionNotice,
   startSessionPlanningWorker,
   stopSessionPlanningWorker,
+  wakeSessionPlanningWorker,
 } from "./session-planning-delivery";
+import { db } from "~/server/db";
+import { setPgListenerConnectedForTest } from "./realtime/notify-bus";
 import { resetRateLimitsForTest } from "./rate-limit";
 
 const workerState = globalThis as typeof globalThis & {
   sessionPlanningWorker?: ReturnType<typeof setInterval>;
   sessionPlanningShutdown?: boolean;
   sessionPlanningActiveTick?: Promise<void>;
+  sessionPlanningRunning?: boolean;
+  sessionPlanningNextIdleProbeAt?: number;
+  sessionPlanningNextPrepAt?: number;
+  sessionPlanningWakeGeneration?: number;
+  sessionPlanningPrepWakeGeneration?: number;
+  sessionPlanningWakePending?: boolean;
+  sessionPlanningFollowUpTimer?: ReturnType<typeof setTimeout>;
+  sessionPlanningRunNow?: () => void;
 };
 
 const now = new Date("2026-10-29T04:00:00Z");
@@ -72,9 +85,22 @@ afterEach(async () => {
   if (workerState.sessionPlanningWorker) {
     clearInterval(workerState.sessionPlanningWorker);
   }
+  if (workerState.sessionPlanningFollowUpTimer) {
+    clearTimeout(workerState.sessionPlanningFollowUpTimer);
+  }
   delete workerState.sessionPlanningWorker;
   delete workerState.sessionPlanningShutdown;
   delete workerState.sessionPlanningActiveTick;
+  delete workerState.sessionPlanningRunning;
+  delete workerState.sessionPlanningNextIdleProbeAt;
+  delete workerState.sessionPlanningNextPrepAt;
+  delete workerState.sessionPlanningWakeGeneration;
+  delete workerState.sessionPlanningPrepWakeGeneration;
+  delete workerState.sessionPlanningWakePending;
+  delete workerState.sessionPlanningFollowUpTimer;
+  delete workerState.sessionPlanningRunNow;
+  delete (db.sessionNotice as unknown as { findFirst?: unknown }).findFirst;
+  setPgListenerConnectedForTest(false);
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -92,9 +118,22 @@ function fixture() {
   };
   const response = {
     id: "response-1", actorKey: "tutee:tutee-1", actorUserId: "user-1", state: "PENDING", offerId: "offer-1",
-    offer: { requestId: "request-1", date: "2026-11-02", endsAt: new Date("2026-11-02T04:45:00Z"), cutoffAt: new Date("2026-11-02T04:00:00Z"), request: { status: "PENDING", currentOfferId: "offer-1", cohortId: "source-1", plan: { termId: "term-1" } } },
+    offer: { requestId: "request-1", date: "2026-11-02", startsAt: new Date("2026-11-02T04:00:00Z"), endsAt: new Date("2026-11-02T04:45:00Z"), cutoffAt: new Date("2026-11-02T04:00:00Z"), request: { kind: "RESCHEDULE", status: "PENDING", currentOfferId: "offer-1", cohortId: "source-1", plan: { termId: "term-1" } } },
   };
-  const source = { startsAt: new Date("2026-11-02T04:00:00Z"), endsAt: new Date("2026-11-02T04:45:00Z"), refreshSuppressed: false };
+  const source = {
+    startsAt: new Date("2026-11-02T04:00:00Z"),
+    endsAt: new Date("2026-11-02T04:45:00Z"),
+    status: "SCHEDULED",
+    sourceInvalidated: false,
+    refreshSuppressed: false,
+    rescheduled: false,
+    plan: { kind: "REGULAR" },
+    participants: [] as {
+      id: string;
+      calendarSuppressed: boolean;
+      tutoringPauseSuppressed: boolean;
+    }[],
+  };
   const refreshSchedules: { sourceTermId: string; state: string; executeAt: Date; version: number; updatedAt: Date }[] = [];
   const user = {
     emailLocale: "en",
@@ -120,7 +159,12 @@ function fixture() {
     sessionNotice: {
       findUnique: vi.fn(async () => ({ ...notice })),
       update,
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      updateMany: vi.fn(async ({ where, data }: { where?: { id?: string }; data?: Partial<SessionNotice> }) => {
+        if (!where?.id || where.id === notice.id) {
+          if (data) Object.assign(notice, data);
+        }
+        return { count: 1 };
+      }),
       count: vi.fn(async () => 0),
     },
     sessionPlanningResponse: { findUnique: vi.fn(async () => response) },
@@ -242,10 +286,16 @@ it("keeps another already-admitted receipt's explicit-only guidance when composi
 
 it("queued, unconfigured and failed mail cannot start a response clock", async () => {
   const f = fixture();
+  f.notice.leaseUntil = null;
   transport.configured.mockReturnValue(false);
-  await deliverSessionNotices(10, f.database);
-  expect(f.notice).toMatchObject({ status: "PENDING", attempts: 0, acceptedAt: null });
+  const deferredCount = await deliverSessionNotices(10, f.database);
+  expect(deferredCount).toBe(0);
+  expect(f.notice).toMatchObject({ status: "PENDING", attempts: 0, acceptedAt: null, leaseUntil: null });
   expect(f.notice.lastError).toContain("unavailable");
+  expect(f.notice.availableAt.getTime()).toBe(now.getTime() + 60_000);
+  // Short-circuit must skip both FOR UPDATE SKIP LOCKED claim and global planning advisory locks (#1007).
+  expect(f.raw.$queryRaw).not.toHaveBeenCalled();
+  expect(transport.lock).not.toHaveBeenCalled();
   expect(transport.send).not.toHaveBeenCalled();
   expect(transport.mark).not.toHaveBeenCalled();
   transport.configured.mockReturnValue(true);
@@ -1038,5 +1088,287 @@ describe("session notice destination routing (#1029)", () => {
       null,
     );
     expect(admittedUnknown?.destination).toBe("/student?view=schedule#sessions");
+  });
+});
+
+describe("session notice drain loop, wake-race arbitration, and stale-source guards (#1007, #1009)", () => {
+  it("drains multi-batch bursts in one tick within time and batch budgets and stops on partial batch or shutdown (#1007)", async () => {
+    let nowPerf = 1_000;
+    const sendBatch = vi
+      .fn<(limit: number, database: DomainDb, deadline?: number) => Promise<number>>()
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(10)
+      .mockResolvedValueOnce(4);
+
+    const total = await drainSessionNoticeQueue(
+      sendBatch,
+      db,
+      () => nowPerf,
+    );
+    expect(total).toBe(24);
+    expect(sendBatch).toHaveBeenCalledTimes(3);
+    expect(sendBatch).toHaveBeenNthCalledWith(1, 10, db, 21_000, expect.any(Function));
+
+    // Stops immediately when elapsed clock reaches the 20s drain budget.
+    sendBatch.mockReset();
+    sendBatch.mockImplementation(async () => {
+      nowPerf += 12_000;
+      return 10;
+    });
+    nowPerf = 1_000;
+    const budgeted = await drainSessionNoticeQueue(
+      sendBatch,
+      db,
+      () => nowPerf,
+    );
+    expect(budgeted).toBe(20);
+    expect(sendBatch).toHaveBeenCalledTimes(2);
+
+    // deliverSessionNotices respects injected deadline/clock mid-batch and releases unprocessed leases.
+    const f = fixture();
+    const secondLease = new Date(now.getTime() + 300_000);
+    f.raw.$queryRaw.mockResolvedValueOnce([
+      { id: f.notice.id, leaseUntil: f.notice.leaseUntil, attemptId: null },
+      { id: "notice-deferred", leaseUntil: secondLease, attemptId: null },
+    ]);
+    let batchClock = 5_000;
+    transport.send.mockImplementationOnce(async () => {
+      batchClock = 25_001;
+    });
+    const delivered = await deliverSessionNotices(10, f.database, 25_000, () => batchClock);
+    expect(delivered).toBe(1);
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(f.raw.sessionNotice.updateMany).toHaveBeenCalledWith({
+      where: { id: "notice-deferred", leaseUntil: secondLease, attemptId: null },
+      data: { leaseUntil: null },
+    });
+  });
+
+  it("preserves concurrent wakeups during an in-flight idle probe and avoids forcing prep on delivery-only wakes (#1007)", async () => {
+    setPgListenerConnectedForTest(true);
+    (db.sessionNotice as unknown as { findFirst?: unknown }).findFirst = vi.fn();
+
+    let releaseProbe: (() => void) | undefined;
+    let probeCalls = 0;
+    transport.queryRaw.mockImplementation(() => {
+      probeCalls += 1;
+      if (probeCalls === 1) {
+        return new Promise((resolve) => {
+          releaseProbe = () =>
+            resolve([{ sweepNeeded: false, noticesDue: false, nextWakeAt: null }]);
+        });
+      }
+      if (probeCalls === 2) {
+        return Promise.resolve([{ sweepNeeded: false, noticesDue: true, nextWakeAt: null }]);
+      }
+      if (probeCalls === 3) {
+        // deliverSessionNotices claim returns empty batch
+        return Promise.resolve([]);
+      }
+      return Promise.resolve([{ sweepNeeded: false, noticesDue: false, nextWakeAt: null }]);
+    });
+
+    try {
+      startSessionPlanningWorker();
+      await vi.waitFor(() => {
+        expect(releaseProbe).toBeDefined();
+      });
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+
+      // Delivery-only wake arrives while the idle probe is still in flight.
+      wakeSessionPlanningWorker({ immediate: true, prep: false });
+      expect(workerState.sessionPlanningWakePending).toBe(true);
+
+      // Stale idle probe finishes reporting no work: must NOT sleep 60m and MUST run immediate follow-up.
+      releaseProbe?.();
+      releaseProbe = undefined;
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(workerState.sessionPlanningNextIdleProbeAt).toBe(0);
+      // Follow-up tick ran probe #2 and delivery claim #3 WITHOUT re-running ensureSessionPlanningWindow!
+      expect(probeCalls).toBe(3);
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+
+      // Full wake (prep: true default) DOES re-run ensureSessionPlanningWindow.
+      wakeSessionPlanningWorker({ immediate: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transport.ensure).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseProbe?.();
+    }
+  });
+
+  it("re-runs ensureSessionPlanningWindow when a prep wake arrives while ensure is already in flight (#1007)", async () => {
+    let releaseEnsure: (() => void) | undefined;
+    transport.ensure
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseEnsure = resolve;
+          }),
+      )
+      .mockResolvedValue(undefined);
+
+    try {
+      startSessionPlanningWorker();
+      expect(transport.ensure).toHaveBeenCalledTimes(1);
+
+      wakeSessionPlanningWorker({ immediate: true });
+      releaseEnsure?.();
+      releaseEnsure = undefined;
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(transport.ensure).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseEnsure?.();
+    }
+  });
+
+  it("resolveSessionPlanningWakeAfterTick never overwrites concurrent wakes or schedules follow-up on shutdown/failure (#1007)", () => {
+    expect(
+      resolveSessionPlanningWakeAfterTick({
+        tickWakeGeneration: 1,
+        currentWakeGeneration: 2,
+        wakePending: true,
+        shutdown: false,
+        hasWorker: true,
+        tickFailed: false,
+        computedNextIdleProbeAt: 999_999,
+      }),
+    ).toEqual({
+      wokeDuringTick: true,
+      applyComputedBackoff: false,
+      nextIdleProbeAt: 0,
+      scheduleFollowUp: true,
+    });
+
+    expect(
+      resolveSessionPlanningWakeAfterTick({
+        tickWakeGeneration: 1,
+        currentWakeGeneration: 2,
+        wakePending: true,
+        shutdown: true,
+        hasWorker: true,
+        tickFailed: false,
+        computedNextIdleProbeAt: 999_999,
+      }).scheduleFollowUp,
+    ).toBe(false);
+  });
+
+  it("treats actionable notices as obsolete and starts no deadline when source.startsAt <= now, offer.startsAt <= now, or source is non-suppressed CANCELLED (#1009)", async () => {
+    // 1. In-place earlier cohort move made source.startsAt <= now while offer.cutoffAt is still in the future.
+    const movedEarlier = fixture();
+    movedEarlier.source.startsAt = now;
+    movedEarlier.response.offer.cutoffAt = new Date("2026-11-05T04:00:00Z");
+    movedEarlier.response.offer.startsAt = new Date("2026-11-05T04:00:00Z");
+    const admittedMoved = await admitSessionNotice(
+      movedEarlier.database,
+      movedEarlier.notice.id,
+      movedEarlier.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedMoved?.obsolete).toBe(true);
+    await finishSessionNotice(
+      movedEarlier.database,
+      movedEarlier.notice.id,
+      admittedMoved!.row.attemptId!,
+      now,
+    );
+    expect(transport.mark).not.toHaveBeenCalled();
+
+    // 2. offer.startsAt <= now while offer.cutoffAt > now.
+    const startedOffer = fixture();
+    startedOffer.response.offer.startsAt = now;
+    startedOffer.response.offer.cutoffAt = new Date("2026-11-05T04:00:00Z");
+    const admittedOffer = await admitSessionNotice(
+      startedOffer.database,
+      startedOffer.notice.id,
+      startedOffer.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedOffer?.obsolete).toBe(true);
+    await finishSessionNotice(
+      startedOffer.database,
+      startedOffer.notice.id,
+      admittedOffer!.row.attemptId!,
+      now,
+    );
+    expect(transport.mark).not.toHaveBeenCalled();
+
+    // 3. Non-suppressed CANCELLED source cohort.
+    const cancelledSource = fixture();
+    cancelledSource.source.status = "CANCELLED";
+    const admittedCancelled = await admitSessionNotice(
+      cancelledSource.database,
+      cancelledSource.notice.id,
+      cancelledSource.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedCancelled?.obsolete).toBe(true);
+    await finishSessionNotice(
+      cancelledSource.database,
+      cancelledSource.notice.id,
+      admittedCancelled!.row.attemptId!,
+      now,
+    );
+    expect(transport.mark).not.toHaveBeenCalled();
+
+    // 4. Calendar-suppressed unrescheduled REGULAR source remains actionable for RESCHEDULE,
+    //    rescheduled tutoring-pause-suppressed source remains actionable for RESCHEDULE,
+    //    rescheduled calendar-only suppressed source is obsolete, and CANCEL is always obsolete when not SCHEDULED.
+    const suppressedReschedule = fixture();
+    suppressedReschedule.source.status = "CANCELLED";
+    suppressedReschedule.source.participants = [
+      { id: "part-1", calendarSuppressed: true, tutoringPauseSuppressed: false },
+    ];
+    const admittedSuppressed = await admitSessionNotice(
+      suppressedReschedule.database,
+      suppressedReschedule.notice.id,
+      suppressedReschedule.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedSuppressed?.obsolete).toBe(false);
+
+    const rescheduledPauseSuppressed = fixture();
+    rescheduledPauseSuppressed.source.status = "CANCELLED";
+    rescheduledPauseSuppressed.source.rescheduled = true;
+    rescheduledPauseSuppressed.source.participants = [
+      { id: "part-1", calendarSuppressed: false, tutoringPauseSuppressed: true },
+    ];
+    const admittedRescheduledPause = await admitSessionNotice(
+      rescheduledPauseSuppressed.database,
+      rescheduledPauseSuppressed.notice.id,
+      rescheduledPauseSuppressed.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedRescheduledPause?.obsolete).toBe(false);
+
+    const rescheduledCalendarSuppressed = fixture();
+    rescheduledCalendarSuppressed.source.status = "CANCELLED";
+    rescheduledCalendarSuppressed.source.rescheduled = true;
+    rescheduledCalendarSuppressed.source.participants = [
+      { id: "part-1", calendarSuppressed: true, tutoringPauseSuppressed: false },
+    ];
+    const admittedRescheduledCal = await admitSessionNotice(
+      rescheduledCalendarSuppressed.database,
+      rescheduledCalendarSuppressed.notice.id,
+      rescheduledCalendarSuppressed.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedRescheduledCal?.obsolete).toBe(true);
+
+    const suppressedCancel = fixture();
+    suppressedCancel.source.status = "CANCELLED";
+    suppressedCancel.source.participants = [
+      { id: "part-1", calendarSuppressed: true, tutoringPauseSuppressed: true },
+    ];
+    suppressedCancel.response.offer.request.kind = "CANCEL";
+    const admittedSuppressedCancel = await admitSessionNotice(
+      suppressedCancel.database,
+      suppressedCancel.notice.id,
+      suppressedCancel.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedSuppressedCancel?.obsolete).toBe(true);
   });
 });

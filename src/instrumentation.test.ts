@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   stopNotificationWorker: vi.fn<() => Promise<void>>(),
   startSessionPlanningWorker: vi.fn(),
   stopSessionPlanningWorker: vi.fn<() => Promise<void>>(),
+  wakeSessionPlanningWorker: vi.fn(),
   startSchoolHoursWorker: vi.fn(),
   stopSchoolHoursWorker: vi.fn<() => Promise<void>>(),
   closeTransports: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("./server/email/notification-delivery", () => ({
 vi.mock("./server/session-planning-delivery", () => ({
   startSessionPlanningWorker: mocks.startSessionPlanningWorker,
   stopSessionPlanningWorker: mocks.stopSessionPlanningWorker,
+  wakeSessionPlanningWorker: mocks.wakeSessionPlanningWorker,
 }));
 vi.mock("./server/school-hours-worker", () => ({
   startSchoolHoursWorker: mocks.startSchoolHoursWorker,
@@ -677,4 +679,42 @@ it("wires shbs_i18n home NOTIFY, wildcard *, and PG reconnect to invalidate home
   expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
     "home-v4",
   );
+});
+
+it("routes session_planning_delivery without forcing prep while keeping full prep wakes for session_planning, wildcard *, and reconnect (#1007)", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+
+  await register();
+  const workerHandlers = mocks.channelHandlers.get("shbs_workers") ?? [];
+  expect(workerHandlers.length).toBeGreaterThan(0);
+
+  vi.clearAllMocks();
+  for (const h of workerHandlers) h("session_planning_delivery");
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+    prep: false,
+  });
+
+  vi.clearAllMocks();
+  for (const h of workerHandlers) h("session_planning");
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+  });
+
+  vi.clearAllMocks();
+  for (const h of workerHandlers) h("*");
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+  });
+
+  vi.clearAllMocks();
+  for (const h of mocks.reconnectHandlers) h();
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+  });
 });
