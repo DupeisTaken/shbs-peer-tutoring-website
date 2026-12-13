@@ -360,9 +360,80 @@ describe("MergedIntlProvider", () => {
       retry2[0]!.onload?.(new Event("load"));
     });
 
+    expect(bundleScripts(bundleId)).toHaveLength(0);
     expect(parseJson(screen.getByTestId("raw").getAttribute("data-messages"))).toEqual({
       parent: { keep: "保留" },
       route: { title: "覆盖标题", body: "正文" },
+    });
+  });
+
+  it("does not mix new-locale overrides onto prior-locale base messages across bundleId switches and removes loaded scripts (#1149)", () => {
+    const enId = "test-merged:en-1149";
+    const zhId = "test-merged:zh-1149";
+    getI18nBundleRegistry()[enId] = {
+      route: { title: "EN Route", subtitle: "EN Subtitle" },
+    };
+
+    const { rerender } = render(
+      <NextIntlClientProvider
+        locale="en"
+        timeZone="Asia/Shanghai"
+        messages={{ common: { ok: "OK" } }}
+      >
+        <MergedIntlProvider
+          bundleId={enId}
+          scriptUrl="/api/i18n/bundle/en/admin/en1149"
+        >
+          <RawMessagesProbe />
+        </MergedIntlProvider>
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      parseJson(screen.getByTestId("raw").getAttribute("data-messages")),
+    ).toEqual({
+      common: { ok: "OK" },
+      route: { title: "EN Route", subtitle: "EN Subtitle" },
+    });
+
+    // Switch to uncached zh bundle with override: must NOT apply zh override onto EN route base.
+    rerender(
+      <NextIntlClientProvider
+        locale="zh"
+        timeZone="Asia/Shanghai"
+        messages={{ common: { ok: "确定" } }}
+      >
+        <MergedIntlProvider
+          bundleId={zhId}
+          scriptUrl="/api/i18n/bundle/zh/admin/zh1149"
+          overrides={[{ key: "route.title", value: "中文标题（覆盖）" }]}
+        >
+          <RawMessagesProbe />
+        </MergedIntlProvider>
+      </NextIntlClientProvider>,
+    );
+
+    expect(
+      parseJson(screen.getByTestId("raw").getAttribute("data-messages")),
+    ).toEqual({
+      common: { ok: "确定" },
+      route: { title: "EN Route", subtitle: "EN Subtitle" },
+    });
+    expect(bundleScripts(zhId)).toHaveLength(1);
+
+    act(() => {
+      getI18nBundleRegistry()[zhId] = {
+        route: { title: "中文标题", subtitle: "中文副标题" },
+      };
+      bundleScripts(zhId)[0]!.onload?.(new Event("load"));
+    });
+
+    expect(bundleScripts(zhId)).toHaveLength(0);
+    expect(
+      parseJson(screen.getByTestId("raw").getAttribute("data-messages")),
+    ).toEqual({
+      common: { ok: "确定" },
+      route: { title: "中文标题（覆盖）", subtitle: "中文副标题" },
     });
   });
 

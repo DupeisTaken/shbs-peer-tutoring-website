@@ -1593,7 +1593,8 @@
       "status": {
         "present": "Παρών",
         "excusedAbsent": "Δικαιολογημένη απουσία",
-        "unexcusedAbsent": "Αδικαιολόγητη απουσία"
+        "unexcusedAbsent": "Αδικαιολόγητη απουσία",
+        "exempt": "Εξαιρείται"
       },
       "summary": {
         "show": "Εμφάνιση σύνοψης",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "Χωρίς λογαριασμό στη συνάντηση",
       "exemptInactive": "Ανενεργός",
       "markAllPresent": "Σήμανση όλων των ακαταχώρητων ως παρόντων",
-      "periodCurrentBadge": "Τρέχον: {period}"
+      "periodCurrentBadge": "Τρέχον: {period}",
+      "countStatus": "{count} {status}"
     },
     "timeslots": {
       "title": "Χρονοθυρίδες",

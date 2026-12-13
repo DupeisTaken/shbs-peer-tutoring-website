@@ -15,7 +15,7 @@ import {
   unsplitLegacyName,
 } from "~/lib/person-name";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
@@ -97,24 +97,138 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const recovery = useTranslations("participantRecovery");
   const [section, setSection] = useState<AccountSection>("profile");
   const [identityDeniedState, setIdentityDeniedState] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const sectionRef = useRef<AccountSection>(section);
+  useLayoutEffect(() => {
+    sectionRef.current = section;
+  }, [section]);
+  const pendingHashRef = useRef<{ id: string; section: AccountSection } | null>(
+    null,
+  );
+  const scrollCleanupRef = useRef<(() => void) | null>(null);
+
+  const cancelPendingHashScroll = useCallback(() => {
+    pendingHashRef.current = null;
+    scrollCleanupRef.current?.();
+    scrollCleanupRef.current = null;
+  }, []);
+
+  const schedulePendingHashScroll = useCallback(() => {
+    scrollCleanupRef.current?.();
+    scrollCleanupRef.current = null;
+    const pending = pendingHashRef.current;
+    if (!pending) return;
+
+    let cancelled = false;
+    let frame: number | undefined;
+    let observer: MutationObserver | null = null;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+
+    const detach = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      if (timeout !== undefined) clearTimeout(timeout);
+      observer?.disconnect();
+      observer = null;
+      window.removeEventListener("wheel", cancelOnGesture);
+      window.removeEventListener("touchstart", cancelOnGesture);
+      window.removeEventListener("pointerdown", cancelOnGesture);
+      window.removeEventListener("keydown", cancelOnGesture);
+      if (scrollCleanupRef.current === detach) {
+        scrollCleanupRef.current = null;
+      }
+    };
+
+    const cancelOnGesture = () => {
+      if (pendingHashRef.current === pending) {
+        pendingHashRef.current = null;
+      }
+      detach();
+    };
+
+    const tryScroll = (): boolean => {
+      if (
+        cancelled ||
+        pendingHashRef.current !== pending ||
+        window.location.hash.replace(/^#/, "") !== pending.id
+      ) {
+        detach();
+        return true;
+      }
+      if (sectionRef.current !== pending.section) return false;
+      const element = document.getElementById(pending.id);
+      if (!element || element.closest("[hidden]")) return false;
+      observer?.disconnect();
+      observer = null;
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        if (
+          cancelled ||
+          pendingHashRef.current !== pending ||
+          window.location.hash.replace(/^#/, "") !== pending.id
+        ) {
+          detach();
+          return;
+        }
+        const currentElement = document.getElementById(pending.id);
+        if (!currentElement || currentElement.closest("[hidden]")) {
+          detach();
+          return;
+        }
+        currentElement.scrollIntoView?.({ block: "start" });
+        pendingHashRef.current = null;
+        detach();
+      });
+      return true;
+    };
+
+    scrollCleanupRef.current = detach;
+    window.addEventListener("wheel", cancelOnGesture, { passive: true });
+    window.addEventListener("touchstart", cancelOnGesture, { passive: true });
+    window.addEventListener("pointerdown", cancelOnGesture, { passive: true });
+    window.addEventListener("keydown", cancelOnGesture, { passive: true });
+
+    if (!tryScroll()) {
+      if (typeof MutationObserver === "function") {
+        observer = new MutationObserver(() => {
+          tryScroll();
+        });
+        observer.observe(rootRef.current ?? document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["id", "hidden"],
+        });
+      }
+      timeout = setTimeout(cancelOnGesture, 5_000);
+    }
+  }, []);
 
   useEffect(() => {
     const syncHash = () => {
       const hash = window.location.hash;
       const target = sectionForAccountHash(hash);
-      if (!target) return;
-      setSection(target);
-      const id = hash.slice(1);
-      if (id) {
-        requestAnimationFrame(() => {
-          document.getElementById(id)?.scrollIntoView?.({ block: "start" });
-        });
+      if (!target) {
+        cancelPendingHashScroll();
+        return;
       }
+      const id = hash.slice(1);
+      if (!id) {
+        cancelPendingHashScroll();
+        return;
+      }
+      pendingHashRef.current = { id, section: target };
+      setSection(target);
+      schedulePendingHashScroll();
     };
     syncHash();
     window.addEventListener("hashchange", syncHash);
-    return () => window.removeEventListener("hashchange", syncHash);
-  }, []);
+    return () => {
+      window.removeEventListener("hashchange", syncHash);
+      cancelPendingHashScroll();
+    };
+  }, [cancelPendingHashScroll, schedulePendingHashScroll]);
   const me = api.account.me.useQuery(undefined, {
     enabled: !identityDeniedState,
   });
@@ -396,11 +510,41 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     (!["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(me.data.role) ||
       me.data.tutor.status !== "ARCHIVED");
 
+  useEffect(() => {
+    const pending = pendingHashRef.current;
+    if (!pending) return;
+    if (
+      pending.id === "account-roles" &&
+      (identityDenied ||
+        (me.data !== undefined && accountMembership(me.data).rank !== "NONE"))
+    ) {
+      cancelPendingHashScroll();
+      return;
+    }
+    if (
+      pending.id === "tutor-membership" &&
+      (identityDenied || (me.data !== undefined && !hasEligibleTutor))
+    ) {
+      cancelPendingHashScroll();
+      return;
+    }
+    if (section === pending.section) {
+      schedulePendingHashScroll();
+    }
+  }, [
+    section,
+    me.data,
+    identityDenied,
+    hasEligibleTutor,
+    cancelPendingHashScroll,
+    schedulePendingHashScroll,
+  ]);
+
   return (
     // A VIEWER may still manage their OWN login here — this self-service page is intentionally
     // interactive for everyone (the read-only treatment hides cross-program mutation panels, not
     // your own account controls).
-    <div className="max-w-3xl space-y-5">
+    <div ref={rootRef} className="max-w-3xl space-y-5">
       {/* Embedded workspaces own the page title and navigation; the security flows are shared. */}
       {!embedded && (
         <div>
@@ -412,7 +556,10 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
       <SectionTabs
         label={t("account.title")}
         value={section}
-        onChange={setSection}
+        onChange={(next) => {
+          cancelPendingHashScroll();
+          setSection(next);
+        }}
         items={[
           { value: "profile", label: t("account.sections.profile") },
           { value: "security", label: t("account.sections.security") },
@@ -897,6 +1044,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
             accountMembership(me.data).rank === "NONE" && (
               <div hidden={section !== "access"}>
                 <MembershipEditor
+                  id="account-roles"
                   userId={me.data.id}
                   initial={accountMembership(me.data)}
                   selfService
