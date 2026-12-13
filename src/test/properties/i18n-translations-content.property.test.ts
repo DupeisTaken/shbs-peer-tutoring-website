@@ -3582,9 +3582,14 @@ describe("help center access, capture route, image budget, screenshot copy/annot
   });
 
   it("applyClientMessageOverrides is copy-on-write, last-write-wins, and immune to prototype pollution", () => {
-    const safeSegmentArb = fc
-      .stringMatching(/^[a-z][a-zA-Z0-9]{0,7}$/)
-      .filter((s) => s !== "__proto__" && s !== "constructor" && s !== "prototype");
+    const safeSegmentArb = fc.constantFrom(
+      "nav",
+      "home",
+      "about",
+      "alpha",
+      "beta",
+      "gamma",
+    );
     const safePathArb = fc
       .array(safeSegmentArb, { minLength: 1, maxLength: 3 })
       .map((parts) => parts.join("."));
@@ -3594,9 +3599,21 @@ describe("help center access, capture route, image budget, screenshot copy/annot
       "prototype",
       "",
     );
-    const unsafePathArb = fc
-      .tuple(safeSegmentArb, unsafeSegmentArb, safeSegmentArb)
-      .map(([a, bad, b]) => `${a}.${bad}.${b}`);
+    const unsafePathArb = fc.oneof(
+      fc.constantFrom(
+        "__proto__.polluted",
+        "constructor.prototype.polluted",
+        "nav.__proto__.polluted",
+        "nav.constructor.prototype.polluted",
+        "nav..polluted",
+        ".polluted",
+        "polluted.",
+      ),
+      fc
+        .tuple(safeSegmentArb, unsafeSegmentArb, fc.constant("polluted"))
+        .map(([a, bad, b]) => `${a}.${bad}.${b}`),
+    );
+    const unsafeKeySet = new Set(["__proto__", "constructor", "prototype"]);
 
     fc.assert(
       fc.property(
@@ -3605,7 +3622,7 @@ describe("help center access, capture route, image budget, screenshot copy/annot
             key: fc.oneof(safePathArb, unsafePathArb),
             value: fc.string({ maxLength: 24 }),
           }),
-          { minLength: 0, maxLength: 15 },
+          { minLength: 0, maxLength: 18 },
         ),
         (rows) => {
           const base = {
@@ -3615,13 +3632,43 @@ describe("help center access, capture route, image budget, screenshot copy/annot
           const snapshot = structuredClone(base);
           const result = applyClientMessageOverrides(base, rows);
 
-          // Base object is never mutated; empty rows return the exact base reference
+          // Reference model: last-write-wins for valid dot paths, skipping any unsafe/empty segment.
+          const expected: Record<string, unknown> = structuredClone(base);
+          for (const { key, value } of rows) {
+            const parts = key.split(".");
+            if (parts.some((p) => !p || unsafeKeySet.has(p))) continue;
+            let cursor = expected;
+            for (let i = 0; i < parts.length - 1; i++) {
+              const part = parts[i]!;
+              const existing = cursor[part];
+              if (
+                existing &&
+                typeof existing === "object" &&
+                !Array.isArray(existing)
+              ) {
+                cursor = existing as Record<string, unknown>;
+              } else {
+                const branch: Record<string, unknown> = {};
+                cursor[part] = branch;
+                cursor = branch;
+              }
+            }
+            cursor[parts[parts.length - 1]!] = value;
+          }
+
+          // Exact last-write-wins equivalence and base immutability.
+          expect(result).toEqual(expected);
           expect(base).toEqual(snapshot);
           if (rows.length === 0) {
             expect(result).toBe(base);
+          } else {
+            // Untouched subtree keeps copy-on-write referential sharing.
+            expect((result as Record<string, unknown>).untouched).toBe(
+              base.untouched,
+            );
           }
 
-          // Prototype pollution must never leak onto Object.prototype
+          // Prototype pollution must never leak onto Object.prototype or change result's prototype.
           expect(Object.prototype).not.toHaveProperty("polluted");
           expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
         },

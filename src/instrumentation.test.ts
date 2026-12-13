@@ -92,6 +92,7 @@ import {
 
 type ShutdownState = typeof globalThis & {
   shbsShutdownRegistered?: boolean;
+  shbsUnhandledRejectionRegistered?: boolean;
   shbsShuttingDown?: boolean;
   shbsShutdownPromise?: Promise<void>;
   shbsResourcesClosed?: boolean;
@@ -99,10 +100,15 @@ type ShutdownState = typeof globalThis & {
 
 let initialSigTermListeners: ((signal: "SIGTERM") => void)[] = [];
 let initialSigIntListeners: ((signal: "SIGINT") => void)[] = [];
+let initialUnhandledRejectionListeners: ((
+  reason: unknown,
+  promise: Promise<unknown>,
+) => void)[] = [];
 
 beforeEach(() => {
   initialSigTermListeners = process.listeners("SIGTERM");
   initialSigIntListeners = process.listeners("SIGINT");
+  initialUnhandledRejectionListeners = process.listeners("unhandledRejection");
   mocks.stopStudentDeadlineWorker.mockResolvedValue(undefined);
   mocks.stopScheduledRefreshWorker.mockResolvedValue(undefined);
   mocks.stopNotificationWorker.mockResolvedValue(undefined);
@@ -125,10 +131,16 @@ afterEach(() => {
       process.off("SIGINT", listener);
     }
   }
+  for (const listener of process.listeners("unhandledRejection")) {
+    if (!initialUnhandledRejectionListeners.includes(listener)) {
+      process.off("unhandledRejection", listener);
+    }
+  }
   const shutdownState = globalThis as ShutdownState & {
     shbsRealtimeWired?: boolean;
   };
   delete shutdownState.shbsShutdownRegistered;
+  delete shutdownState.shbsUnhandledRejectionRegistered;
   delete shutdownState.shbsShuttingDown;
   delete shutdownState.shbsShutdownPromise;
   delete shutdownState.shbsResourcesClosed;
@@ -717,4 +729,35 @@ it("routes session_planning_delivery without forcing prep while keeping full pre
   expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
     immediate: true,
   });
+});
+
+it("logs sanitized metadata and fails fast with exit(1) on unhandledRejection", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+
+  await register();
+  const addedListeners = process
+    .listeners("unhandledRejection")
+    .filter((l) => !initialUnhandledRejectionListeners.includes(l));
+  expect(addedListeners).toHaveLength(1);
+
+  const syntheticErr = Object.assign(
+    new Error("secret-token=top-secret-password user=alice@example.edu"),
+    { code: "ERR_SYNTHETIC_CRASH" },
+  );
+  addedListeners[0]!(syntheticErr, Promise.resolve());
+
+  expect(errorSpy).toHaveBeenCalledTimes(1);
+  const loggedLine = String(errorSpy.mock.calls[0]![0]);
+  expect(loggedLine).toContain('"event":"unhandled_rejection"');
+  expect(loggedLine).toContain('"code":"ERR_SYNTHETIC_CRASH"');
+  expect(loggedLine).not.toContain("top-secret-password");
+  expect(loggedLine).not.toContain("alice@example.edu");
+  expect(exitSpy).toHaveBeenCalledOnce();
+  expect(exitSpy).toHaveBeenCalledWith(1);
 });

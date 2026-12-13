@@ -277,7 +277,7 @@ export async function getQueueBacklogSnapshot(
           ),
           ed AS (
             SELECT
-              COUNT(*) FILTER (WHERE status = 'PENDING')::int AS "emailPending",
+              COUNT(*) FILTER (WHERE status = 'PENDING' AND "availableAt" <= NOW())::int AS "emailPending",
               COUNT(*) FILTER (
                 WHERE status = 'FAILED'
                   AND COALESCE("completedAt", "attemptStartedAt", "createdAt") >= (SELECT ts FROM cutoff)
@@ -295,7 +295,7 @@ export async function getQueueBacklogSnapshot(
                   AND COALESCE("completedAt", "attemptStartedAt", "createdAt") < (SELECT ts FROM cutoff)
               )::int AS "emailHistoricalUncertain",
               COALESCE(
-                EXTRACT(EPOCH FROM (NOW() - MIN("createdAt") FILTER (WHERE status = 'PENDING')))::double precision,
+                EXTRACT(EPOCH FROM (NOW() - MIN("availableAt") FILTER (WHERE status = 'PENDING' AND "availableAt" <= NOW())))::double precision,
                 0
               ) AS "emailOldestPendingSeconds"
             FROM "EmailDelivery"
@@ -303,7 +303,7 @@ export async function getQueueBacklogSnapshot(
           ),
           sn AS (
             SELECT
-              COUNT(*) FILTER (WHERE status = 'PENDING')::int AS "sessionNoticePending",
+              COUNT(*) FILTER (WHERE status = 'PENDING' AND "availableAt" <= NOW())::int AS "sessionNoticePending",
               COUNT(*) FILTER (
                 WHERE status = 'FAILED'
                   AND COALESCE("completedAt", "updatedAt", "createdAt") >= (SELECT ts FROM cutoff)
@@ -321,7 +321,7 @@ export async function getQueueBacklogSnapshot(
                   AND COALESCE("completedAt", "updatedAt", "createdAt") < (SELECT ts FROM cutoff)
               )::int AS "sessionNoticeHistoricalBlocked",
               COALESCE(
-                EXTRACT(EPOCH FROM (NOW() - MIN("createdAt") FILTER (WHERE status = 'PENDING')))::double precision,
+                EXTRACT(EPOCH FROM (NOW() - MIN("availableAt") FILTER (WHERE status = 'PENDING' AND "availableAt" <= NOW())))::double precision,
                 0
               ) AS "sessionNoticeOldestPendingSeconds"
             FROM "SessionNotice"

@@ -1437,6 +1437,31 @@ it("correcting patrol evidence withdraws its flag and linked penalty", async () 
   expect(await db.sessionFlag.count()).toBe(0);
 });
 
+it("patrol reconciliation failure rolls back patrol hours and observations", async () => {
+  await tutor().tutor.submitAttendance(attendance());
+  const spy = vi
+    .spyOn(flags, "syncSessionFlag")
+    .mockRejectedValueOnce(Error("Injected reconciliation failure"));
+  try {
+    await expect(
+      caller().crew.submitPatrol({
+        submissionKey: crypto.randomUUID(),
+        observations: [
+          {
+            roomId,
+            headcount: "ZERO",
+            observedAt: new Date("2026-09-07T16:00:00+08:00"),
+          },
+        ],
+      }),
+    ).rejects.toThrow();
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await db.patrol.count()).toBe(0);
+  expect(await db.patrolObservation.count()).toBe(0);
+});
+
 it("revoking an application accepted for an existing account revokes its tutor grant", async () => {
   const app = await db.tutorApplication.create({
     data: { name: "Existing Viewer", email: "review-viewer@example.test" },
