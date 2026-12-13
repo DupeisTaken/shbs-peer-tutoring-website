@@ -104,7 +104,9 @@ import {
   getActivePeriodOrNull,
   getActiveSemesterPatrolScope,
 } from "~/server/period";
-import { reconcileApplication } from "~/server/tutors/application-status";
+import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
+import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
+import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import {
   beginAdmissionRecoveryCapture,
   finishAdmissionRecoveryCapture,
@@ -2039,8 +2041,12 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: username-namespace -> User FOR SHARE -> application-review.
+        // Holding username-namespace also serializes Notification inserts with account deletion.
         // Panel replacement uses this same lock: check current chair authority only
         // after acquiring it, and retain it through the schedule and notification writes.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");
         const assignment = await tx.interviewAssignment.findUnique({
@@ -2054,12 +2060,27 @@ export const tutorRouter = createTRPCRouter({
         });
         const currentChair = await tx.user.findUnique({
           where: { id: ctx.session.user.id },
-          select: { role: true, tutorId: true },
+          select: {
+            role: true,
+            tutorId: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tutorAccessRevoked: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+          },
         });
         if (
           !assignment?.isHead ||
           currentChair?.tutorId !== ctx.session.tutorId ||
-          !isInterviewChairRole(currentChair?.role)
+          !isInterviewChairRole(currentChair.role) ||
+          currentChair.suspendedAt ||
+          currentChair.mergedIntoId ||
+          currentChair.recoveryVoidedAt ||
+          currentChair.tutorAccessRevoked ||
+          currentChair.schoolDeparture?.reason ||
+          currentChair.tutor?.status !== "ACTIVE"
         ) {
           throw new TRPCError({
             code: "FORBIDDEN",
@@ -2147,7 +2168,39 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: username-namespace -> User FOR SHARE -> application-review.
+        // Holding username-namespace serializes AuditLog writes with account deletion.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockApplicationReview(tx, input.applicationId);
+        const currentActor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            role: true,
+            tutorId: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            tutorAccessRevoked: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+          },
+        });
+        if (
+          currentActor?.tutorId !== ctx.session.tutorId ||
+          currentActor.role === "VIEWER" ||
+          currentActor.suspendedAt ||
+          currentActor.mergedIntoId ||
+          currentActor.recoveryVoidedAt ||
+          currentActor.tutorAccessRevoked ||
+          currentActor.schoolDeparture?.reason ||
+          currentActor.tutor?.status !== "ACTIVE"
+        ) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "This action requires an active tutor account.",
+          });
+        }
         const app = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
         });
@@ -2208,12 +2261,9 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await assertFeatureEnabled(tx, "INTERVIEWS");
         await lockUsernameNamespace(tx);
-        await lockApplicationReview(tx, input.applicationId);
         // The reviewer authorizes the change; the assigned chair remains the decision's author.
         const reviewId = approvalScope.getStore();
-        let chairTutorId = ctx.session.tutorId;
         let chairUserId = ctx.session.user.id;
         if (reviewId) {
           const proposal = await tx.approvalRequest.findUniqueOrThrow({
@@ -2224,12 +2274,40 @@ export const tutorRouter = createTRPCRouter({
             !["ADMIN", "HEAD"].includes(ctx.session.role)
           )
             throw new TRPCError({ code: "FORBIDDEN" });
-          const requester = await tx.user.findUnique({
-            where: { id: proposal.requesterId },
-            select: { tutorId: true },
-          });
-          chairTutorId = requester?.tutorId ?? null;
           chairUserId = proposal.requesterId;
+        }
+        // Canonical order: username-namespace -> account-profile:* (only on accept, matching
+        // approval.ts replay) -> sorted User locks -> application-review.
+        const prelockedProfileIds = input.accept
+          ? await resolvePromotionProfileLockIds(tx, input.applicationId)
+          : [];
+        await lockAccountProfilesWithActors(
+          tx,
+          prelockedProfileIds,
+          reviewId
+            ? [ctx.session.user.id, chairUserId]
+            : [ctx.session.user.id],
+        );
+        await lockApplicationReview(tx, input.applicationId);
+        await assertFeatureEnabled(tx, "INTERVIEWS");
+        if (reviewId) {
+          const currentReviewer = await tx.user.findUnique({
+            where: { id: ctx.session.user.id },
+            select: {
+              role: true,
+              suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+            },
+          });
+          if (
+            !currentReviewer ||
+            !["ADMIN", "HEAD"].includes(currentReviewer.role) ||
+            currentReviewer.suspendedAt ||
+            currentReviewer.mergedIntoId ||
+            currentReviewer.recoveryVoidedAt
+          )
+            throw new TRPCError({ code: "FORBIDDEN" });
         }
         const currentChair = await tx.user.findUnique({
           where: { id: chairUserId },
@@ -2242,8 +2320,12 @@ export const tutorRouter = createTRPCRouter({
             mergedIntoId: true,
             recoveryVoidedAt: true,
             tutorAccessRevoked: true,
+            schoolDeparture: { select: { reason: true } },
           },
         });
+        const chairTutorId = reviewId
+          ? (currentChair?.tutorId ?? null)
+          : ctx.session.tutorId;
         const queuedRejectionProposal = Boolean(reviewId && !input.accept);
         const chairRoleEligible = queuedRejectionProposal
           ? isInterviewRejectionProposalChairRole(currentChair?.role)
@@ -2256,6 +2338,7 @@ export const tutorRouter = createTRPCRouter({
           currentChair.mergedIntoId ||
           currentChair.recoveryVoidedAt ||
           currentChair.tutorAccessRevoked ||
+          currentChair.schoolDeparture?.reason ||
           !(await tx.tutor.count({
             where: { id: chairTutorId, status: "ACTIVE" },
           }))
@@ -2363,10 +2446,15 @@ export const tutorRouter = createTRPCRouter({
 
         // On the transition to ACCEPTED, issue a registration code so the applicant can
         // self-register a verified account (see promoteApplicantToTutor).
-        await reconcileApplication(tx, input.applicationId, {
-          id: chairUserId,
-          name: currentChair.name ?? currentChair.username ?? null,
-        });
+        await reconcileApplicationPrelocked(
+          tx,
+          input.applicationId,
+          prelockedProfileIds,
+          {
+            id: chairUserId,
+            name: currentChair.name ?? currentChair.username ?? null,
+          },
+        );
         await finishAdmissionRecoveryCapture(tx, recoveryActionId);
         if (input.accept && input.completion) {
           // Reconciliation owns provisioning. Verify its exact outcome rather than

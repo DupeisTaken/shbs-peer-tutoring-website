@@ -115,6 +115,7 @@ function accountWhere(locks?: unknown): Prisma.UserWhereInput { return {
   ],
   suspendedAt: null,
   mergedIntoId: null,
+  recoveryVoidedAt: null,
   role: { not: "VIEWER" },
   OR: [{ schoolDeparture: null }, { schoolDeparture: { reason: null } }],
 }; }
