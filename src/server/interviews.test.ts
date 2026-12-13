@@ -17,6 +17,8 @@ function panelFixture(roles: string[]) {
       suspendedAt: null as Date | null,
       tutorAccessRevoked: false,
       mergedIntoId: null as string | null,
+      recoveryVoidedAt: null as Date | null,
+      schoolDeparture: null as { reason: string | null } | null,
     },
   }));
   const tx = {
@@ -89,20 +91,34 @@ it("requires the selected chair to belong to the panel", async () => {
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });
 
-it.each(["suspended", "revoked", "merged"] as const)(
-  "rejects a %s panelist even when their tutor row remains ACTIVE",
+it.each(["suspended", "revoked", "merged", "voided", "departed"] as const)(
+  "rejects a %s panelist or chair even when their tutor row remains ACTIVE",
   async (restriction) => {
-    const { tx, mocks, ids } = panelFixture(["HEAD", "ADMIN", "TUTOR"]);
-    const panel = await mocks.tutor.findMany();
-    const member = panel[2]!;
-    if (restriction === "suspended") member.user.suspendedAt = new Date();
-    if (restriction === "revoked") member.user.tutorAccessRevoked = true;
-    if (restriction === "merged") member.user.mergedIntoId = "another-account";
-    await expect(
-      validatePanel(tx, "application", ids, ids[0]!),
-    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const targetIndex of [0, 2]) {
+      const { tx, mocks, ids } = panelFixture(["HEAD", "ADMIN", "TUTOR"]);
+      const panel = await mocks.tutor.findMany();
+      const member = panel[targetIndex]!;
+      if (restriction === "suspended") member.user.suspendedAt = new Date();
+      if (restriction === "revoked") member.user.tutorAccessRevoked = true;
+      if (restriction === "merged") member.user.mergedIntoId = "another-account";
+      if (restriction === "voided") member.user.recoveryVoidedAt = new Date();
+      if (restriction === "departed")
+        member.user.schoolDeparture = { reason: "GRADUATED" };
+      await expect(
+        validatePanel(tx, "application", ids, ids[0]!),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
   },
 );
+
+it("allows a returned panelist whose schoolDeparture reason was cleared", async () => {
+  const { tx, mocks, ids } = panelFixture(["HEAD", "ADMIN", "TUTOR"]);
+  const panel = await mocks.tutor.findMany();
+  panel[2]!.user.schoolDeparture = { reason: null };
+  await expect(
+    validatePanel(tx, "application", ids, ids[0]!),
+  ).resolves.toBeUndefined();
+});
 
 it.each(["COORDINATOR", "TUTOR"])(
   "retains a recorded %s chair only when validating completed service",
