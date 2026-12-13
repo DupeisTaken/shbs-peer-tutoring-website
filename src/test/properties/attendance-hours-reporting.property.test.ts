@@ -2466,6 +2466,104 @@ describe("Cluster 8: School-hours capability tokens & recipient link fencing (f2
     );
   });
 
+  it("capability tokens enforce AUTH_SECRET rotation, missing-secret fail-closed, and invalid identity/version rejection", () => {
+    const row = {
+      id: "synthetic-school-delivery",
+      schoolHoursReportId: "synthetic-school-report",
+      recipient: "school-office@example.test",
+    };
+
+    // 1. AUTH_SECRET rotation: v1 hash stays valid against stored digest while reissued token differs;
+    // v2 recipient signatures immediately fail closed until reissued under the new secret.
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret-before-rotation");
+    const v1Before = issueSchoolHoursToken(row.schoolHoursReportId, 1);
+    const v1Hash = schoolHoursTokenHash(v1Before);
+    const v2Before = issueSchoolHoursRecipientToken(row, 3);
+
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret-after-rotation");
+    expect(schoolHoursTokenMatches(v1Before, v1Hash)).toBe(true);
+    expect(
+      schoolHoursTokenMatches(
+        issueSchoolHoursToken(row.schoolHoursReportId, 1),
+        v1Hash,
+      ),
+    ).toBe(false);
+    expect(schoolHoursRecipientTokenMatches(v2Before, row, 3)).toBe(false);
+    expect(issueSchoolHoursRecipientToken(row, 3)).not.toBe(v2Before);
+
+    // 2. Missing/blank AUTH_SECRET fails closed for both v1 and v2 tokens.
+    for (const missing of [undefined, "", "   "]) {
+      vi.stubEnv("AUTH_SECRET", missing);
+      expect(() =>
+        issueSchoolHoursToken(row.schoolHoursReportId, 1),
+      ).toThrow("Configure AUTH_SECRET");
+      expect(() => issueSchoolHoursRecipientToken(row, 3)).toThrow(
+        "Configure AUTH_SECRET",
+      );
+      expect(schoolHoursRecipientTokenMatches(v2Before, row, 3)).toBe(false);
+    }
+
+    // 3. Invalid IDs, versions, and stored recipient identities are rejected fail-closed.
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret-for-validation");
+    for (const badId of ["", "../report", "bad.id", "id\n", "a".repeat(129)]) {
+      expect(() => issueSchoolHoursToken(badId, 1)).toThrow(
+        "Invalid report link identity",
+      );
+      expect(() =>
+        issueSchoolHoursRecipientToken({ ...row, id: badId }, 1),
+      ).toThrow("Invalid school report recipient link identity");
+      expect(
+        schoolHoursRecipientTokenMatches(v2Before, { ...row, id: badId }, 3),
+      ).toBe(false);
+      expect(() =>
+        issueSchoolHoursRecipientToken(
+          { ...row, schoolHoursReportId: badId },
+          1,
+        ),
+      ).toThrow("Invalid school report recipient link identity");
+      expect(
+        schoolHoursRecipientTokenMatches(
+          v2Before,
+          { ...row, schoolHoursReportId: badId },
+          3,
+        ),
+      ).toBe(false);
+    }
+    for (const badVersion of [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      1_000_000_000,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      expect(() =>
+        issueSchoolHoursToken(row.schoolHoursReportId, badVersion),
+      ).toThrow("Invalid report link identity");
+      expect(() => issueSchoolHoursRecipientToken(row, badVersion)).toThrow(
+        "Invalid school report recipient link identity",
+      );
+    }
+    for (const badRecipient of [
+      "",
+      "a".repeat(255),
+      " school-office@example.test",
+      "school-office@example.test\nextra",
+    ]) {
+      expect(() =>
+        issueSchoolHoursRecipientToken({ ...row, recipient: badRecipient }, 3),
+      ).toThrow("Invalid school report recipient link identity");
+      expect(
+        schoolHoursRecipientTokenMatches(
+          v2Before,
+          { ...row, recipient: badRecipient },
+          3,
+        ),
+      ).toBe(false);
+    }
+  });
+
   it("schoolHoursReminderTime enforces strict future wall-clock match and rejects past or DST-gap/fold times", () => {
     fc.assert(
       fc.property(

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  PRUNABLE_EMAIL_DELIVERY_STATUSES,
   PROTECTED_EMAIL_DELIVERY_CATEGORIES,
   PROTECTED_EMAIL_DELIVERY_STATUSES,
   RETENTION_TABLES,
@@ -7,36 +8,14 @@ import {
   STORAGE_RETENTION_INTERVAL_MS,
   STORAGE_RETENTION_POLICY,
   UNSUBSCRIBE_TTL_DAYS,
-  isEmailDeliveryEligibleForPruning,
+  computeRetentionCutoffs,
   isRetentionPolicySafe,
   runStorageRetentionSweep,
-  type EmailDeliveryRetentionCandidate,
 } from "./storage-retention";
 
 const DAY_MS = 24 * 60 * 60_000;
+const HOUR_MS = 60 * 60_000;
 const NOW = new Date("2026-12-11T03:00:00.000Z");
-
-function makeCandidate(
-  overrides: Partial<EmailDeliveryRetentionCandidate> = {},
-): EmailDeliveryRetentionCandidate {
-  return {
-    status: "SENT",
-    category: "reminder",
-    createdAt: new Date(NOW.getTime() - 120 * DAY_MS),
-    completedAt: new Date(NOW.getTime() - 120 * DAY_MS),
-    schoolHoursReportId: null,
-    monthlyHoursReportId: null,
-    schoolHoursReminderSourceId: null,
-    requestKind: null,
-    requestId: null,
-    hasRequestAppeal: false,
-    hasChildReminder: false,
-    hasRecoveryEffect: false,
-    hasRecoveryTracking: false,
-    hasHistoryRowOwnership: false,
-    ...overrides,
-  };
-}
 
 describe("storage retention policy invariants", () => {
   it("validates the default policy and keeps optional outbox retention strictly beyond the 90-day unsubscribe TTL", () => {
@@ -60,100 +39,53 @@ describe("storage retention policy invariants", () => {
         authTokenGraceHours: 12,
       }),
     ).toBe(false);
-  });
-
-  it("never marks protected categories, active/uncertain states, report/request rows, or referenced rows eligible", () => {
-    for (const status of PROTECTED_EMAIL_DELIVERY_STATUSES) {
+    for (const protectedStatus of PROTECTED_EMAIL_DELIVERY_STATUSES) {
       expect(
-        isEmailDeliveryEligibleForPruning(makeCandidate({ status }), NOW),
-      ).toBe(false);
-    }
-    for (const category of PROTECTED_EMAIL_DELIVERY_CATEGORIES) {
-      expect(
-        isEmailDeliveryEligibleForPruning(makeCandidate({ category }), NOW),
-      ).toBe(false);
-    }
-    const protectedMutations: Partial<EmailDeliveryRetentionCandidate>[] = [
-      { schoolHoursReportId: "rep-1" },
-      { monthlyHoursReportId: "rep-2" },
-      { schoolHoursReminderSourceId: "del-1" },
-      { requestKind: "survey" },
-      { requestId: "req-1" },
-      { hasRequestAppeal: true },
-      { hasChildReminder: true },
-      { hasRecoveryEffect: true },
-      { hasRecoveryTracking: true },
-      { hasHistoryRowOwnership: true },
-      { status: "UNKNOWN_CUSTOM" },
-    ];
-    for (const mutation of protectedMutations) {
-      expect(
-        isEmailDeliveryEligibleForPruning(makeCandidate(mutation), NOW),
+        (PRUNABLE_EMAIL_DELIVERY_STATUSES as readonly string[]).includes(
+          protectedStatus,
+        ),
       ).toBe(false);
     }
   });
 
-  it("enforces tiered grace windows for SKIPPED (7d), security (30d), and optional mail (95d)", () => {
-    expect(
-      isEmailDeliveryEligibleForPruning(
-        makeCandidate({
-          status: "SKIPPED",
-          completedAt: new Date(NOW.getTime() - 6 * DAY_MS),
-        }),
-        NOW,
-      ),
-    ).toBe(false);
-    expect(
-      isEmailDeliveryEligibleForPruning(
-        makeCandidate({
-          status: "SKIPPED",
-          completedAt: new Date(NOW.getTime() - 7 * DAY_MS),
-        }),
-        NOW,
-      ),
-    ).toBe(true);
-    expect(
-      isEmailDeliveryEligibleForPruning(
-        makeCandidate({
-          category: "security",
-          completedAt: new Date(NOW.getTime() - 29 * DAY_MS),
-        }),
-        NOW,
-      ),
-    ).toBe(false);
-    expect(
-      isEmailDeliveryEligibleForPruning(
-        makeCandidate({
-          category: "security",
-          completedAt: new Date(NOW.getTime() - 30 * DAY_MS),
-        }),
-        NOW,
-      ),
-    ).toBe(true);
-    expect(
-      isEmailDeliveryEligibleForPruning(
-        makeCandidate({
-          category: "messages",
-          completedAt: new Date(NOW.getTime() - 94 * DAY_MS),
-        }),
-        NOW,
-      ),
-    ).toBe(false);
-    expect(
-      isEmailDeliveryEligibleForPruning(
-        makeCandidate({
-          category: "messages",
-          completedAt: new Date(NOW.getTime() - 95 * DAY_MS),
-        }),
-        NOW,
-      ),
-    ).toBe(true);
+  it("computes tiered retention cutoffs directly from the validated policy and fails closed on invalid inputs", () => {
+    const cutoffs = computeRetentionCutoffs(NOW);
+    expect(NOW.getTime() - cutoffs.authCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.authTokenGraceHours * HOUR_MS,
+    );
+    expect(NOW.getTime() - cutoffs.usedConfirmationCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.usedConfirmationGraceHours * HOUR_MS,
+    );
+    expect(NOW.getTime() - cutoffs.stagingCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.signupStagingGraceDays * DAY_MS,
+    );
+    expect(NOW.getTime() - cutoffs.revokedCalendarCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.revokedCalendarTokenGraceDays * DAY_MS,
+    );
+    expect(NOW.getTime() - cutoffs.skippedMailCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.emailDeliverySkippedGraceDays * DAY_MS,
+    );
+    expect(NOW.getTime() - cutoffs.securityMailCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.emailDeliverySecurityGraceDays * DAY_MS,
+    );
+    expect(NOW.getTime() - cutoffs.optionalMailCutoff.getTime()).toBe(
+      STORAGE_RETENTION_POLICY.emailDeliveryOptionalGraceDays * DAY_MS,
+    );
+    expect(() => computeRetentionCutoffs(new Date(Number.NaN))).toThrow(
+      "Invalid retention reference timestamp.",
+    );
+    expect(() =>
+      computeRetentionCutoffs(NOW, {
+        ...STORAGE_RETENTION_POLICY,
+        emailDeliveryOptionalGraceDays: UNSUBSCRIBE_TTL_DAYS,
+      }),
+    ).toThrow("Unsafe storage retention policy configuration.");
   });
 });
 
 describe("runStorageRetentionSweep", () => {
-  it("prunes every retention table in bounded batches with advisory locks and SKIP LOCKED", async () => {
-    const executedSql: string[] = [];
+  it("prunes every retention table in bounded batches with advisory locks, SKIP LOCKED, and attemptStartedAt guard", async () => {
+    const executedCalls: Array<{ sql: string; values: unknown[] }> = [];
     const lockKeys: string[] = [];
 
     const fakeTx = {
@@ -165,13 +97,13 @@ describe("runStorageRetentionSweep", () => {
         }
         return [];
       }),
-      $executeRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join("?");
-        executedSql.push(sql);
+        executedCalls.push({ sql, values });
         // Simulate 2 full batches + 1 partial batch on EmailDelivery, 1 partial batch elsewhere.
         if (sql.includes('"EmailDelivery"')) {
-          const emailCalls = executedSql.filter((s) =>
-            s.includes('"EmailDelivery"'),
+          const emailCalls = executedCalls.filter((c) =>
+            c.sql.includes('"EmailDelivery"'),
           ).length;
           return emailCalls <= 2 ? 10 : 4;
         }
@@ -199,18 +131,21 @@ describe("runStorageRetentionSweep", () => {
     expect(summary.deletedByTable.StudentSignupIntent).toBe(3);
     expect(summary.deletedByTable.SessionCalendarToken).toBe(3);
     expect(summary.totalDeleted).toBe(24 + 3 * (RETENTION_TABLES.length - 1));
-    for (const sql of executedSql) {
+    for (const { sql } of executedCalls) {
       expect(sql).toContain("FOR UPDATE SKIP LOCKED");
       expect(sql).toContain("LIMIT");
     }
-    const emailSql = executedSql.find((s) => s.includes('"EmailDelivery"'));
-    expect(emailSql).toContain("request_service");
-    expect(emailSql).toContain("school_hours");
-    expect(emailSql).toContain("monthly_hours");
-    expect(emailSql).toContain('"RequestInvalidityAppeal"');
-    expect(emailSql).toContain('"RecoveryDeliveryEffect"');
-    expect(emailSql).toContain('"RecoveryTrackedEntity"');
-    expect(emailSql).toContain('"HistoryRowOwnership"');
+    const emailCall = executedCalls.find((c) => c.sql.includes('"EmailDelivery"'));
+    expect(emailCall).toBeDefined();
+    expect(emailCall!.sql).toContain(
+      `(d.status = 'SENT' OR d."attemptStartedAt" IS NULL)`,
+    );
+    expect(emailCall!.values[0]).toEqual([...PRUNABLE_EMAIL_DELIVERY_STATUSES]);
+    expect(emailCall!.values[1]).toEqual([...PROTECTED_EMAIL_DELIVERY_CATEGORIES]);
+    expect(emailCall!.sql).toContain('"RequestInvalidityAppeal"');
+    expect(emailCall!.sql).toContain('"RecoveryDeliveryEffect"');
+    expect(emailCall!.sql).toContain('"RecoveryTrackedEntity"');
+    expect(emailCall!.sql).toContain('"HistoryRowOwnership"');
     expect(new Set(lockKeys).size).toBe(RETENTION_TABLES.length);
   });
 

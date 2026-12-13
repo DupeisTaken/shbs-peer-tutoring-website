@@ -776,11 +776,22 @@ test("consolidated --app-root mode prunes build/studio/non-Postgres bloat and de
     assert.equal(lstatSync(path.join(result.appPath, "entrypoint.sh")).mode & 0o777, 0o755);
   }
 
-  // Predicate checks.
+  // Predicate checks: allow only explicitly pruned bloat, never required runtime modules.
   assert.equal(isExcludedRuntimePackage("@next/swc-linux-x64-musl"), true);
   assert.equal(isExcludedRuntimePackage("@prisma/client"), false);
   assert.equal(isPrunedRuntimeNodeModuleFile("effect/src/Effect.ts"), true);
   assert.equal(isPrunedRuntimeNodeModuleFile("effect/dist/cjs/index.js"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("node_modules/elkjs/lib/elk.js"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/@types"), true);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/tsx/dist/cli.d.ts"), true);
+  assert.equal(
+    isAllowlistedRemovedRuntimePath("node_modules/@prisma/client/runtime/query_compiler_fast_bg.mysql.wasm"),
+    true,
+  );
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/pg/lib/index.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/@prisma/client/default.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/tsx/dist/cli.mjs"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/next/dist/server/index.js"), false);
+  assert.equal(isAllowlistedRemovedRuntimePath("node_modules/"), false);
   assert.equal(isAllowlistedRemovedRuntimePath("server.js"), false);
 });
