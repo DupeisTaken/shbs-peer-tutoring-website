@@ -56,8 +56,11 @@ const mocks = vi.hoisted(() => ({
   more: false,
   permission: "ready",
   replies: false,
+  canReply: true,
+  emptyContacts: false,
   unread: false,
   sending: false,
+  markRead: vi.fn(),
   onSent: undefined as undefined | (() => Promise<void>),
 }));
 vi.mock("~/trpc/react", () => ({
@@ -106,25 +109,27 @@ vi.mock("~/trpc/react", () => ({
               : null;
           return {
             data: {
-              people: (page
-                ? [
-                    {
-                      id: "4",
-                      name: "Second Page",
-                      username: "second",
-                      role: "HEAD",
-                    },
-                  ]
-                : [
-                    {
-                      id: "1",
-                      name: "Alex",
-                      username: "alex-one",
-                      role: "STUDENT",
-                    },
-                    { id: "2", name: "Alex", username: "alex-two", role: "HEAD" },
-                    { id: "3", name: "Pat", username: "pat", role: "CREW" },
-                  ]
+              people: (mocks.emptyContacts
+                ? []
+                : page
+                  ? [
+                      {
+                        id: "4",
+                        name: "Second Page",
+                        username: "second",
+                        role: "HEAD",
+                      },
+                    ]
+                  : [
+                      {
+                        id: "1",
+                        name: "Alex",
+                        username: "alex-one",
+                        role: "STUDENT",
+                      },
+                      { id: "2", name: "Alex", username: "alex-two", role: "HEAD" },
+                      { id: "3", name: "Pat", username: "pat", role: "CREW" },
+                    ]
               ).filter((c) =>
                 `${c.name} ${c.username}`
                   .toLowerCase()
@@ -160,20 +165,22 @@ vi.mock("~/trpc/react", () => ({
                 ? ["1", "2"].map((id) => ({
                     id: `message-${id}`,
                     senderId: id,
-                    replyRecipientId: id,
-                    replyRecipient: {
-                      id,
-                      name: `Sender ${id}`,
-                      username: `sender-${id}`,
-                      role: "HEAD",
-                    },
+                    replyRecipientId: mocks.canReply ? id : null,
+                    replyRecipient: mocks.canReply
+                      ? {
+                          id,
+                          name: `Sender ${id}`,
+                          username: `sender-${id}`,
+                          role: "HEAD",
+                        }
+                      : null,
                     sender: `Sender ${id}`,
                     senderUsername: `sender-${id}`,
                     senderRole: "HEAD",
                     recipient: "You",
                     createdAt: new Date("2026-09-01T03:00:00Z"),
                     incoming: true,
-                    canReply: true,
+                    canReply: mocks.canReply,
                     readAt: mocks.unread ? null : new Date(),
                     body: `Incoming message ${id}`,
                   }))
@@ -204,7 +211,7 @@ vi.mock("~/trpc/react", () => ({
           };
         },
       },
-      markRead: { useMutation: () => ({ mutate: vi.fn() }) },
+      markRead: { useMutation: () => ({ mutate: mocks.markRead }) },
     },
   },
 }));
@@ -226,8 +233,11 @@ beforeEach(() => {
   mocks.more = false;
   mocks.permission = "ready";
   mocks.replies = false;
+  mocks.canReply = true;
+  mocks.emptyContacts = false;
   mocks.unread = false;
   mocks.sending = false;
+  mocks.markRead.mockReset();
   vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
 });
 afterEach(() => {
@@ -865,5 +875,41 @@ it("surfaces post-send inbox refresh failure with a retry button that never re-s
   expect(
     screen.queryByText(en.sessionPlanning.savedRefreshFailed),
   ).toBeNull();
+  expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it("keeps historical cohort messages readable and markable as read when no live recipients or replies remain", () => {
+  mocks.emptyContacts = true;
+  mocks.replies = true;
+  mocks.canReply = false;
+  mocks.unread = true;
+  render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <MessageInbox
+        sessionCohortId="ended-cohort"
+        initialRecipients={[]}
+        dialog={{
+          open: true,
+          title: en.sessionPlanning.message,
+          onClose: vi.fn(),
+        }}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByText("Incoming message 1")).toBeTruthy();
+  expect(screen.getAllByText(en.messaging.replyUnavailable)).toHaveLength(2);
+  for (const replyButton of screen.getAllByRole<HTMLButtonElement>("button", {
+    name: en.workflows.reply,
+  })) {
+    expect(replyButton.disabled).toBe(true);
+  }
+  fireEvent.click(
+    screen.getAllByRole("button", { name: en.workflows.read })[0]!,
+  );
+  expect(mocks.markRead).toHaveBeenCalledWith({ id: "message-1" });
+  fireEvent.change(screen.getByRole("textbox", { name: en.workflows.body }), {
+    target: { value: "Follow-up after cohort ended" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: en.workflows.send }));
   expect(mocks.send).not.toHaveBeenCalled();
 });

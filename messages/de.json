@@ -505,9 +505,9 @@
     "supervision": "Nachrichtenaufsicht",
     "reviewMessages": "Nachrichten prüfen",
     "permissions": "Kontaktberechtigungen",
-    "supervisionHelp": "Leiter und Administratoren können moderierte Nachrichten durchsuchen, einen Prüfgrund angeben und Einträge ausblenden oder wiederherstellen. Frühere Nachrichten nur zwischen Teilnehmern sind ausgenommen.",
+    "supervisionHelp": "Leiter und Administratoren können moderierte Nachrichten nach Teilnehmer durchsuchen, einen Grund zur Inhaltsprüfung angeben und Einträge ausblenden oder wiederherstellen. Frühere Nachrichten nur zwischen Teilnehmern sind ausgenommen.",
     "reason": "Grund für Prüfung oder Änderung (mindestens 5 Zeichen)",
-    "supervisionSearch": "Namen, Benutzernamen oder Nachrichtentext suchen",
+    "supervisionSearch": "Namen oder Benutzernamen der Teilnehmer suchen",
     "visibility": "Sichtbarkeit",
     "visibilityOptions": {
       "ALL": "Alle offengelegten Nachrichten",

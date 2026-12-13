@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { Prisma } from "../../../../generated/prisma";
 import {
   accountHistoryIds,
-  accountHistoryIdsBatch,
+  accountHistoryReaderId,
   accountHistoryReaderIdsBatch,
 } from "~/server/account-history";
 import { withHistoryReadMutation } from "~/server/history-access-generation";
@@ -33,6 +33,7 @@ import {
   effectiveMessagePermission,
   eligibleMessageRecipients,
   eligibleSessionMessageRecipients,
+  historicalSessionMessagePeerIds,
 } from "~/server/messaging-permissions";
 import { staleConflict } from "~/server/concurrency";
 import { lockSessionPlanning } from "~/server/session-planning";
@@ -46,6 +47,49 @@ const supervisorProcedure = adminOnlyProcedure.use(({ path, type, next }) => {
     throw new TRPCError({ code: "FORBIDDEN" });
   return next();
 });
+
+const RETIRED_OR_VOIDED_ACCOUNT_MESSAGE =
+  "Retired or voided accounts cannot be modified.";
+
+async function lockUsersForShare(
+  tx: TransactionDb,
+  userIds: readonly string[],
+) {
+  const sortedIds = [...new Set(userIds)].sort();
+  if (!sortedIds.length) return;
+  await tx.$queryRaw`
+    SELECT id FROM "User"
+    WHERE id = ANY(${sortedIds}::text[])
+    ORDER BY id FOR SHARE
+  `;
+}
+
+async function assertLiveTargetUser(tx: TransactionDb, userId: string) {
+  const target = await tx.user.findUnique({
+    where: { id: userId },
+    select: { id: true, mergedIntoId: true, recoveryVoidedAt: true },
+  });
+  if (!target) throw new TRPCError({ code: "NOT_FOUND" });
+  if (target.mergedIntoId || target.recoveryVoidedAt) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: RETIRED_OR_VOIDED_ACCOUNT_MESSAGE,
+    });
+  }
+  return target;
+}
+
+/** Expand a supervision filter participant ID to its assigned live reader's full
+ * history family, falling back to the exact ID when retired/quarantined/voided/deleted. */
+async function supervisionParticipantIds(
+  tx: TransactionDb,
+  userId: string,
+): Promise<string[]> {
+  const readerId = await accountHistoryReaderId(tx, userId);
+  if (!readerId) return [userId];
+  const history = await accountHistoryIds(tx, readerId);
+  return history.length ? history : [userId];
+}
 
 async function assertLiveSupervisor(tx: TransactionDb, actorId: string) {
   const actor = await tx.user.findUnique({
@@ -215,15 +259,12 @@ async function fetchInboxPage(
         OR: [{ senderId: { in: ownIds } }, { recipientId: { in: ownIds } }],
       };
       if (input.sessionCohortId) {
-        const cohortUsers = await tx.user.findMany({
-          where: eligible,
-          select: { id: true },
-        });
-        const peerHistory = await accountHistoryIdsBatch(
+        const peerIds = await historicalSessionMessagePeerIds(
           tx,
-          cohortUsers.map((person) => person.id),
+          userId,
+          input.sessionCohortId,
+          ownIds,
         );
-        const peerIds = [...new Set([...peerHistory.values()].flat())];
         if (!peerIds.length) {
           return { rows: [], more: false };
         }
@@ -481,6 +522,10 @@ export const messagingRouter = createTRPCRouter({
             { prelockedUsers: true },
           );
         } else {
+          // Match canonical lock order (username-namespace -> dm:<senderId> -> sorted
+          // User rows -> message-permission / message-restriction) with cohort sends
+          // and supervision writers.
+          await lockUsernameNamespace(tx);
           const replay = await checkMessageSendIdempotency(
             tx,
             ctx.session.user.id,
@@ -601,17 +646,28 @@ export const messagingRouter = createTRPCRouter({
       inTransaction(
         ctx.db,
         async (tx) => {
-          const [p, override] = await Promise.all([
+          const [p, override, restriction] = await Promise.all([
             effectiveMessagePermission(tx, input.userId),
             tx.messagePermission.findUnique({
               where: { scope: `USER:${input.userId}` },
               select: { updatedAt: true },
             }),
+            tx.messageRestriction.findUnique({
+              where: { userId: input.userId },
+              select: { updatedAt: true },
+            }),
           ]);
+          if (p.user.mergedIntoId || p.user.recoveryVoidedAt) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: RETIRED_OR_VOIDED_ACCOUNT_MESSAGE,
+            });
+          }
           return {
             groups: p.groups,
             source: p.source,
             restricted: p.restricted,
+            restrictionUpdatedAt: restriction?.updatedAt ?? null,
             suspended: Boolean(p.user.suspendedAt),
             role: p.user.role,
             updatedAt: override?.updatedAt ?? null,
@@ -642,18 +698,21 @@ export const messagingRouter = createTRPCRouter({
             ? `ROLE:${input.target.role}`
             : `USER:${input.target.userId}`;
         await lockUsernameNamespace(tx);
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        await lockUsersForShare(
+          tx,
+          input.target.type === "USER"
+            ? [ctx.session.user.id, input.target.userId]
+            : [ctx.session.user.id],
+        );
         await lockEntity(tx, `message-permission:${scope}`);
         const supervisor = await assertLiveSupervisor(tx, ctx.session.user.id);
         const actorName =
           supervisor.name !== undefined || supervisor.username !== undefined
             ? (supervisor.name ?? supervisor.username ?? null)
             : (ctx.session.user.name ?? null);
-        if (
-          input.target.type === "USER" &&
-          !(await tx.user.findUnique({ where: { id: input.target.userId } }))
-        )
-          throw new TRPCError({ code: "NOT_FOUND" });
+        if (input.target.type === "USER") {
+          await assertLiveTargetUser(tx, input.target.userId);
+        }
         const before = await tx.messagePermission.findUnique({
           where: { scope },
         });
@@ -666,12 +725,16 @@ export const messagingRouter = createTRPCRouter({
           input.groups === null ? null : [...new Set(input.groups)];
         if (groups === null)
           await tx.messagePermission.deleteMany({ where: { scope } });
-        else
+        else {
+          const nextUpdatedAt = before
+            ? new Date(Math.max(Date.now(), before.updatedAt.getTime() + 1))
+            : new Date();
           await tx.messagePermission.upsert({
             where: { scope },
-            create: { scope, groups },
-            update: { groups },
+            create: { scope, groups, updatedAt: nextUpdatedAt },
+            update: { groups, updatedAt: nextUpdatedAt },
           });
+        }
         await tx.auditLog.create({
           data: {
             userId: ctx.session.user.id,
@@ -714,28 +777,58 @@ export const messagingRouter = createTRPCRouter({
           }
           if (input.search) {
             const pattern = `%${input.search.replace(/[!%_]/g, "!$&")}%`;
+            // Unaudited supervision never queries m.body; message content requires audited review.
             conditions.push(
               Prisma.sql`(
-                m.body ILIKE ${pattern} ESCAPE '!'
-                OR EXISTS (
+                EXISTS (
                   SELECT 1 FROM "User" u
                   WHERE (u.id = m."senderId" OR u.id = m."recipientId")
                     AND (u.name ILIKE ${pattern} ESCAPE '!' OR u.username ILIKE ${pattern} ESCAPE '!')
+                )
+                OR EXISTS (
+                  SELECT 1
+                  FROM "RetiredHistoryOwnership" rho
+                  JOIN "User" src ON src.id = rho."sourceUserId"
+                  JOIN "User" rdr ON rdr.id = rho."readerUserId"
+                  WHERE rho.state = 'ASSIGNED'
+                    AND src."mergedIntoId" IS NOT NULL
+                    AND src."recoveryVoidedAt" IS NULL
+                    AND rdr."mergedIntoId" IS NULL
+                    AND rdr."recoveryVoidedAt" IS NULL
+                    AND (rho."sourceUserId" = m."senderId" OR rho."sourceUserId" = m."recipientId")
+                    AND (rdr.name ILIKE ${pattern} ESCAPE '!' OR rdr.username ILIKE ${pattern} ESCAPE '!')
                 )
               )`,
             );
           }
           if (input.participantId) {
+            const participantHistory = await supervisionParticipantIds(
+              tx,
+              input.participantId,
+            );
             conditions.push(
-              Prisma.sql`(m."senderId" = ${input.participantId} OR m."recipientId" = ${input.participantId})`,
+              Prisma.sql`(
+                m."senderId" = ANY(${participantHistory}::text[])
+                OR m."recipientId" = ANY(${participantHistory}::text[])
+              )`,
             );
           }
           if (input.conversation) {
             const { first, second } = input.conversation;
+            const [firstIds, secondIds] = await Promise.all([
+              supervisionParticipantIds(tx, first),
+              supervisionParticipantIds(tx, second),
+            ]);
             conditions.push(
               Prisma.sql`(
-                (m."senderId" = ${first} AND m."recipientId" = ${second})
-                OR (m."senderId" = ${second} AND m."recipientId" = ${first})
+                (
+                  m."senderId" = ANY(${firstIds}::text[])
+                  AND m."recipientId" = ANY(${secondIds}::text[])
+                )
+                OR (
+                  m."senderId" = ANY(${secondIds}::text[])
+                  AND m."recipientId" = ANY(${firstIds}::text[])
+                )
               )`,
             );
           }
@@ -888,32 +981,54 @@ export const messagingRouter = createTRPCRouter({
   restrict: supervisorProcedure
     .input(
       z.object({
-        userId: z.string(),
+        userId: z.string().min(1),
         restricted: z.boolean(),
         reason: reasonInput,
+        expectedUpdatedAt: z.coerce.date().nullable().optional(),
+        expectedRestricted: z.boolean().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        await lockUsersForShare(tx, [ctx.session.user.id, input.userId]);
         await lockEntity(tx, `message-restriction:${input.userId}`);
         const supervisor = await assertLiveSupervisor(tx, ctx.session.user.id);
         const actorName =
           supervisor.name !== undefined || supervisor.username !== undefined
             ? (supervisor.name ?? supervisor.username ?? null)
             : (ctx.session.user.name ?? null);
-        if (!(await tx.user.findUnique({ where: { id: input.userId } })))
-          throw new TRPCError({ code: "NOT_FOUND" });
+        await assertLiveTargetUser(tx, input.userId);
         const old = await tx.messageRestriction.findUnique({
           where: { userId: input.userId },
         });
+        if (input.expectedUpdatedAt !== undefined) {
+          const actualMs = old?.updatedAt?.getTime() ?? null;
+          const expectedMs = input.expectedUpdatedAt?.getTime() ?? null;
+          if (actualMs !== expectedMs) staleConflict();
+        }
+        if (
+          input.expectedRestricted !== undefined &&
+          (old?.restricted ?? false) !== input.expectedRestricted
+        ) {
+          staleConflict();
+        }
         if ((old?.restricted ?? false) === input.restricted)
           return { ok: true };
+        const nextUpdatedAt = old
+          ? new Date(Math.max(Date.now(), old.updatedAt.getTime() + 1))
+          : new Date();
         await tx.messageRestriction.upsert({
           where: { userId: input.userId },
-          create: { userId: input.userId, restricted: input.restricted },
-          update: { restricted: input.restricted },
+          create: {
+            userId: input.userId,
+            restricted: input.restricted,
+            updatedAt: nextUpdatedAt,
+          },
+          update: {
+            restricted: input.restricted,
+            updatedAt: nextUpdatedAt,
+          },
         });
         const action = input.restricted ? "RESTRICT" : "UNRESTRICT";
         await tx.messageModeration.create({

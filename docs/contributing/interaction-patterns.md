@@ -186,7 +186,7 @@ changes always win.
   valid searches stay usable in memory and clear stale saved entries). Set
   `restoreReady: query.data !== undefined` for dynamic catalogs and `enabled: false`
   on authoritative denial or disabled modules (not ordinary loading). Apply-only
-  filters save committed criteria, not unfinished inputs; full-message supervision
+  filters save committed criteria, not unfinished inputs; message supervision
   searches/selections stay transient.
 - **`useSessionAccessDenied(...ownedQueries)`:** Latches authoritative access
   denial across subsequent transport failures until owned reads succeed again. Pass
