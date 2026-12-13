@@ -57,6 +57,9 @@ function createCheckpointTx() {
         active: true,
       })),
     },
+    studentRequestReview: {
+      findMany: vi.fn(async () => []),
+    },
     recoveryAction: {
       create: vi.fn(async () => ({ id: `action-${++actionSeq}` })),
       update: vi.fn(async () => ({ id: `action-${actionSeq}` })),

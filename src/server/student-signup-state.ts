@@ -38,11 +38,14 @@ import { lockPolicy, requirePolicy } from "./policy-acceptance";
 import { recordDomainAudit } from "./audit/evidence";
 import { staleConflict } from "./concurrency";
 import { lockCatalogue } from "./qualifications";
+import type { Prisma } from "../../generated/prisma";
+import { pairingEvidenceIds } from "./participant-execution";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments, type RequestExecutionSource } from "./student-request-execution";
 import {
   activeDroppedSubjectIds,
   canReopenSubjectDrop,
   cooldownLockedDroppedSubjectIds,
+  remainingActiveSubjectCount,
 } from "~/lib/subject-drop";
 
 // Identity email, original signature and policy evidence are deliberately absent from edits.
@@ -519,6 +522,18 @@ export async function editStudentSignupAnswers(
         code: "FORBIDDEN",
         message: "SIGNUP_ASSIGNED_SUBJECT_LOCKED",
       });
+    const remainingDroppedIds = dropped.subjectIds.filter((subjectId) =>
+      selected.includes(subjectId),
+    );
+    if (
+      !management?.recoveryActionId &&
+      remainingActiveSubjectCount(selected, remainingDroppedIds) < 1
+    )
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "Keep at least one active subject on your request, or apply to leave this quarter.",
+      });
     const changedDroppedEntries = !management
       ? dropped.entries.filter((entry) => !selected.includes(entry.subjectId))
       : [];
@@ -550,21 +565,45 @@ export async function editStudentSignupAnswers(
         removedPairingIds.push(...pairings.map(({ id }) => id));
         for (const pairingId of removedPairingIds)
           await releaseStudentRequestExecution(tx, row, { pairingId, unassignedStatus: "PENDING" });
-        if (removedPairingIds.length) {
-          await tx.studentRequestReview.updateMany({
-            where: {
-              surveyId: row.id,
-              pairingId: { in: removedPairingIds },
-              kind: "SCHEDULE_CONFLICT",
-              state: "PENDING",
-            },
-            data: {
-              state: "DENIED",
-              resolvedAt: new Date(),
-              resolvedByUserId: userId,
-            },
+      }
+      const removedSubjectIds = [
+        previous.firstChoiceId,
+        previous.secondChoiceId,
+      ].filter(
+        (subjectId): subjectId is string =>
+          typeof subjectId === "string" &&
+          subjectId.length > 0 &&
+          !selected.includes(subjectId),
+      );
+      const relatedRemovedPairingIds = removedPairingIds.length
+        ? await pairingEvidenceIds(tx, removedPairingIds)
+        : [];
+      if (relatedRemovedPairingIds.length || removedSubjectIds.length) {
+        const orClauses: Prisma.StudentRequestReviewWhereInput[] = [];
+        if (relatedRemovedPairingIds.length) {
+          orClauses.push({
+            kind: { in: ["SCHEDULE_CONFLICT", "SUBJECT_DROP"] },
+            pairingId: { in: relatedRemovedPairingIds },
           });
         }
+        if (removedSubjectIds.length) {
+          orClauses.push({
+            kind: "SUBJECT_DROP",
+            subjectId: { in: removedSubjectIds },
+          });
+        }
+        await tx.studentRequestReview.updateMany({
+          where: {
+            surveyId: row.id,
+            state: "PENDING",
+            OR: orClauses,
+          },
+          data: {
+            state: "DENIED",
+            resolvedAt: now,
+            resolvedByUserId: userId,
+          },
+        });
       }
     }
     if (changedDroppedEntries.length > 0) {

@@ -94,29 +94,29 @@ describe("queue-counts when CREW module is disabled (#1030)", () => {
     );
   });
 
-  it("counts pending sessionFlags on the Prisma fallback path when CREW is disabled and hides counts for VIEWER", async () => {
-    const sessionFlagCount = vi.fn(async () => 2);
-    const crewApplicationCount = vi.fn(async () => 5);
-    const crewStatusRequestCount = vi.fn(async () => 4);
+  it("counts pending sessionFlags for HEAD when CREW is disabled and hides counts for VIEWER", async () => {
+    const queryRaw = vi.fn(async () => [
+      {
+        tutorApplications: 0,
+        tutorRequests: 0,
+        tuteeRequests: 0,
+        accountAppeals: 0,
+        translationDrafts: 0,
+        studentSupport: 0,
+        pendingCards: 0,
+        sessionFlags: 2,
+        crewApplications: 0,
+        crewRequests: 0,
+        approvals: 1,
+      },
+    ]);
     const db = {
       ...makeSignupEmptyDb(),
-      tutorApplication: { count: vi.fn(async () => 0) },
-      tutorStatusRequest: { count: vi.fn(async () => 0) },
-      tuteeRemovalRequest: { count: vi.fn(async () => 0) },
-      accountAppeal: { count: vi.fn(async () => 0) },
-      translationDraft: { count: vi.fn(async () => 0) },
-      studentAppeal: { count: vi.fn(async () => 9) },
-      disciplinaryCard: { count: vi.fn(async () => 9) },
-      sessionFlag: { count: sessionFlagCount },
-      crewApplication: { count: crewApplicationCount },
-      crewStatusRequest: { count: crewStatusRequestCount },
-      approvalRequest: { count: vi.fn(async () => 1) },
+      $queryRaw: queryRaw,
     } as unknown as DomainDb;
 
     const counts = await getNavQueueCounts(db, "HEAD");
-    expect(sessionFlagCount).toHaveBeenCalledWith({ where: { state: "PENDING" } });
-    expect(crewApplicationCount).not.toHaveBeenCalled();
-    expect(crewStatusRequestCount).not.toHaveBeenCalled();
+    expect(queryRaw).toHaveBeenCalledTimes(1);
     expect(counts.sessionFlags).toBe(2);
     expect(counts.crewReview).toBeUndefined();
     expect(counts.activity).toBe(3);
