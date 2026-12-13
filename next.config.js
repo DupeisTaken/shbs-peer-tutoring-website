@@ -29,6 +29,9 @@ const buildCpus = parseBuildCpus(process.env.SHBS_BUILD_CPUS);
 const config = {
   // Caddy owns the public security policy; omit framework identification at source too.
   poweredByHeader: false,
+  // Cap Next.js in-memory caches at 8 MiB (down from the 50 MiB default x 2 caches)
+  // so small single-VPS / 2 GiB hosts keep predictable Node RSS headroom.
+  cacheMaxMemorySize: 8 * 1024 * 1024,
   // Long-lived browser caching for static public/ assets (fonts, report assets, examples, icon)
   // so repeat visits transfer 0 bytes instead of revalidating with max-age=0.
   headers() {

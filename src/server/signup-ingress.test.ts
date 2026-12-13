@@ -4,6 +4,7 @@ import { DEFAULT_BODY_READ_TIMEOUT_MS } from "./bounded-request-body";
 import {
   DEFAULT_TRPC_MAX_BODY_BYTES,
   EXTENDED_AUTH_BODY_PATHS,
+  LARGE_TRANSFER_IN_FLIGHT_MAX,
   MEDIUM_TRPC_MAX_BODY_BYTES,
   RECORD_TRANSFER_BODY_PATHS,
   RECORD_TRANSFER_MAX_BODY_BYTES,
@@ -1125,4 +1126,67 @@ it("enforces procedure-scoped body limits for verified sessions and supports sec
   vi.stubEnv("AUTH_SECRET_1", "");
   vi.stubEnv("NEXTAUTH_SECRET", "");
   expect(await hasVerifiedSessionCookie(validStaff)).toBe(false);
+});
+
+it("bounds concurrent recordTransfer large-body operations to LARGE_TRANSFER_IN_FLIGHT_MAX and releases slots in finally", async () => {
+  const validStaff = await signedSessionCookie("authjs.session-token");
+  const releases: Array<() => void> = [];
+  const hold = () =>
+    new Promise<Response>((resolve) => {
+      releases.push(() => resolve(new Response("transfer-ok")));
+    });
+
+  const pending: Array<Promise<Response>> = [];
+  for (let i = 0; i < LARGE_TRANSFER_IN_FLIGHT_MAX; i++) {
+    pending.push(
+      signupIngress(
+        new Request("http://localhost/api/trpc/recordTransfer.import", {
+          method: "POST",
+          headers: { cookie: validStaff },
+          body: "x".repeat(40_000),
+        }),
+        hold,
+      ),
+    );
+  }
+  try {
+    await vi.waitFor(() =>
+      expect(releases).toHaveLength(LARGE_TRANSFER_IN_FLIGHT_MAX),
+    );
+
+    const overflow = await signupIngress(
+      new Request("http://localhost/api/trpc/recordTransfer.preview", {
+        method: "POST",
+        headers: { cookie: validStaff },
+        body: "x".repeat(40_000),
+      }),
+      async () => new Response("should-not-run"),
+    );
+    expect(overflow.status).toBe(429);
+    expect(overflow.headers.get("retry-after")).toBe("5");
+
+    // Ordinary authenticated requests remain unaffected.
+    const ordinary = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: { cookie: validStaff },
+      }),
+      async () => new Response("ok"),
+    );
+    expect(ordinary.status).toBe(200);
+  } finally {
+    for (const release of releases) release();
+    const settled = await Promise.all(pending);
+    for (const res of settled) expect(res.status).toBe(200);
+  }
+
+  // Slot is released cleanly after completion.
+  const retry = await signupIngress(
+    new Request("http://localhost/api/trpc/recordTransfer.preview", {
+      method: "POST",
+      headers: { cookie: validStaff },
+      body: "x".repeat(40_000),
+    }),
+    async () => new Response("retry-ok"),
+  );
+  expect(retry.status).toBe(200);
 });

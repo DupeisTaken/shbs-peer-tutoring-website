@@ -30,7 +30,7 @@ vi.mock("~/server/db", () => ({
   db: { user: { findUnique: mocks.findUniqueUser } },
 }));
 
-import { GET } from "./route";
+import { GET, SSE_MAX_QUEUED_FRAMES } from "./route";
 
 function eligibleUser(overrides: Record<string, unknown> = {}) {
   return {
@@ -278,5 +278,24 @@ describe("GET /api/schedule-events (SSE push)", () => {
     expect(blocked.headers.get("retry-after")).toBeTruthy();
     expect(blocked.headers.get("x-content-type-options")).toBe("nosniff");
     expect(mocks.auth).not.toHaveBeenCalled();
+  });
+
+  it("shares constant hub timers across multiple streams and ejects stalled consumers at backpressure ceiling", async () => {
+    vi.useFakeTimers();
+    const res1 = await GET(new Request("http://localhost/api/schedule-events"));
+    const res2 = await GET(new Request("http://localhost/api/schedule-events"));
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(getActiveSseStreamCount()).toBe(2);
+    // Shared heartbeat + shared auth-recheck timers stay O(1) (2 total, not 2*N).
+    expect(vi.getTimerCount()).toBe(2);
+
+    // Neither consumer reads from its body; advancing past SSE_MAX_QUEUED_FRAMES heartbeats
+    // hits the highWaterMark backpressure guard and cleanly ejects both stalled streams.
+    for (let i = 0; i <= SSE_MAX_QUEUED_FRAMES; i++) {
+      await vi.advanceTimersByTimeAsync(50_000);
+    }
+    expect(getActiveSseStreamCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
