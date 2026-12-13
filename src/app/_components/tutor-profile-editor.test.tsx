@@ -344,3 +344,17 @@ it("routes status overrides through a warning review with deliberation pause and
   );
   vi.restoreAllMocks();
 });
+
+it("shows inline aria-invalid FieldError and focuses email on invalid email instead of silent dead-click (#1220)", () => {
+  mount();
+  const emailInput = screen.getByLabelText<HTMLInputElement>(
+    messages.admin.tutors.colEmail,
+  );
+  fireEvent.change(emailInput, { target: { value: "not-an-email" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+  expect(state.save).not.toHaveBeenCalled();
+  expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    screen.getByText(messages.formValidation.enterValidEmail),
+  ).toBeTruthy();
+});

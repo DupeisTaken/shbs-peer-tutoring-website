@@ -845,16 +845,6 @@
         "normal": "Servicestunden stammen normalerweise aus erfassten Nachhilfesitzungen, abgeschlossenen Interviews und Rundgängen.",
         "risk": "Manuelle Anpassungen sind eine Ausnahme als letzter Ausweg und ändern die offiziell gemeldeten Servicestunden-Summen. Halten Sie immer eine klare Begründung fest."
       },
-      "registrationCode": {
-        "title": "Vor dem Ausstellen eines manuellen Einladungscodes",
-        "normal": "Tutoren und Rundgang-Mitglieder erhalten Einladungscodes normalerweise automatisch nach Annahme ihrer Bewerbung oder ihres Interviews.",
-        "risk": "Das manuelle Ausstellen von Codes umgeht die reguläre Bewerbungs- und Interviewprüfung und gewährt direkt Konto- oder Rollenzugriff. Nur zur Ersteinrichtung der Verwaltung oder bei dokumentierten Ausnahmen verwenden."
-      },
-      "attendanceCorrection": {
-        "title": "Vor dem Überschreiben erfasster Anwesenheit",
-        "normal": "Tutoren erfassen die Sitzungsanwesenheit normalerweise direkt nach jeder Nachhilfesitzung.",
-        "risk": "Direkte Anwesenheitskorrekturen sind ein Eingriff als letzter Ausweg, der Servicestunden, Fehlzeitenkarten und zugehörige Rundgang-Markierungen neu berechnet."
-      },
       "patrolCorrection": {
         "title": "Vor dem Überschreiben erfasster Rundgang-Beobachtungen",
         "normal": "Rundgang-Mitglieder protokollieren Raumbeobachtungen normalerweise direkt während jedes Rundgangs.",
@@ -2583,7 +2573,6 @@
     },
     "interventions": {
       "staffProfileNotice": "Eingriff als letzter Ausweg: Teilnehmende sollten ihren Namen, ihre schulischen Angaben und ihr Profil normalerweise in den Kontoeinstellungen selbst aktualisieren. Bearbeiten Sie Einträge nur direkt, wenn sie dies nicht tun können.",
-      "staffMembershipNotice": "Eingriff als letzter Ausweg: Teilnehmende erhalten oder verlassen Tutor- und Rundgang-Rollen normalerweise über Bewerbungen, Interviews und Selbstbedienungsanträge. Ändern Sie Abzeichen nur bei dokumentierten Ausnahmen direkt.",
       "staffPairingNotice": "Eingriff als letzter Ausweg: Ordnen Sie bestätigte Anfragen unter Anmeldeanträge zu und lassen Sie Tutoren die Termine abstimmen. Bearbeiten Sie Tutor, Fach oder Lernende einer Zuordnung nur direkt, wenn reguläre Abläufe den Fall nicht lösen können.",
       "staffQualificationNotice": "Eingriff als letzter Ausweg: Tutoren beantragen zusätzliche Fächer oder höhere Stufen normalerweise zur Prüfung durch das Gremium. Erteilen oder entfernen Sie Qualifikationen nur bei dokumentierten Ausnahmen direkt.",
       "staffWillingnessNotice": "Tutoren verwalten ihre Fachbereitschaft normalerweise selbst im Tutor-Arbeitsbereich. Überschreiben Sie diese nur direkt, wenn ein Tutor sie nicht selbst aktualisieren kann.",
@@ -2626,18 +2615,10 @@
       "confirmMessageModerateTitle": "Nachrichtenmoderation bestätigen?",
       "confirmMessageHide": "Diese private Nachricht für Teilnehmende ausblenden? Geben Sie einen konkreten Schutz- oder Richtliniengrund an.",
       "confirmMessageRestore": "Diese ausgeblendete private Nachricht für Teilnehmende wiederherstellen? Dadurch wird eine frühere Moderationsentscheidung rückgängig gemacht.",
-      "confirmMessageReviewTitle": "Protokollierte Prüfung privater Nachrichten öffnen?",
-      "confirmMessageReview": "Den Inhalt dieser privaten Nachricht einsehen? Dieser Zugriff wird dauerhaft im Prüfprotokoll erfasst.",
       "confirmIssueCodeTitle": "Manuellen Einladungscode ausstellen?",
       "confirmIssueCode": "Einen manuellen Einmal-Einladungscode außerhalb des regulären Bewerbungs- und Interviewablaufs ausstellen?",
-      "confirmCreateAdjustmentTitle": "Manuelle Stundenanpassung hinzufügen?",
-      "confirmCreateAdjustment": "Diese manuelle Servicestunden-Anpassung auf die offiziellen Monatssummen des Tutors anwenden?",
       "confirmSaveProfileTitle": "Profil-Überschreibung durch Personal speichern?",
       "confirmSaveProfile": "Direkte Personaländerungen im Datensatz dieser teilnehmenden Person speichern? Teilnehmende sollten ihre Angaben normalerweise selbst in den Kontoeinstellungen aktualisieren.",
-      "confirmSaveUsernameTitle": "Kontobenutzernamen ändern?",
-      "confirmSaveUsername": "Den dauerhaften Benutzernamen dieses Kontos ändern? Mit der alten Kennung ist eine Anmeldung sofort nicht mehr möglich.",
-      "confirmSaveMembershipsTitle": "Direkte Mitgliedschaftsänderungen anwenden?",
-      "confirmSaveMemberships": "Direkte Änderungen an Rollen- oder Teilnahmeabzeichen außerhalb regulärer Bewerbungen und Selbstbedienungsanträge anwenden?",
       "confirmWillingnessSave": "Überschreibung speichern",
       "confirmApproveOptOutTitle": "Tutor-Austritt genehmigen?",
       "confirmApproveOptOut": "Diesen Austrittsantrag genehmigen? Der Tutor wird inaktiv und alle Lernenden im aktuellen Zeitraum müssen neu zugewiesen werden.",
@@ -2645,8 +2626,7 @@
       "confirmApproveReentry": "Diesen Wiedereintrittsantrag genehmigen und die aktive Tutorenteilnahme wiederherstellen?",
       "confirmDenyTutorReqTitle": "Mitgliedschaftsantrag des Tutors ablehnen?",
       "confirmDenyTutorReq": "Diesen Mitgliedschaftsantrag ablehnen und den aktuellen Status des Tutors unverändert lassen?",
-      "confirmSessionFlagConsequence": "Das Anwenden eines Abzugs zieht dem Tutor Servicestunden ab und benachrichtigt ihn; das Eskalieren markiert den Fall zur Entfernungsprüfung. Das Verwerfen stellt zurückgehaltene Sitzungsstunden wieder her.",
-      "reviewAction": "Prüfen"
+      "confirmSessionFlagConsequence": "Das Anwenden eines Abzugs zieht dem Tutor Servicestunden ab und benachrichtigt ihn; das Eskalieren markiert den Fall zur Entfernungsprüfung. Das Verwerfen stellt zurückgehaltene Sitzungsstunden wieder her."
     }
   },
   "tutor": {
@@ -9320,7 +9300,9 @@
     "enterAmount": "Gib eine positive Stundenzahl ein.",
     "invalidTimeRange": "Die Endzeit muss nach der Startzeit liegen.",
     "selectDate": "Wähle ein Datum aus.",
-    "enterId": "Gib eine Datensatz-ID ein."
+    "enterId": "Gib eine Datensatz-ID ein.",
+    "enterPastDate": "Geben Sie ein gültiges Datum und eine gültige Uhrzeit in der Vergangenheit ein.",
+    "enterDurationRange": "Geben Sie eine ganze Zahl an Minuten zwischen {min} und {max} ein."
   },
   "disciplineIndicators": {
     "standingSummary": "Disziplinarstand: {red} Rot, {yellow} Gelb ({filled} von {total} Feldern)",

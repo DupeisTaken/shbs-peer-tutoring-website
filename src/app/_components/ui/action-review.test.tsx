@@ -688,3 +688,60 @@ it("allows submitting an empty optional reason as undefined", async () => {
   await screen.findByText(en.actionReview.applied);
   expect(commit).toHaveBeenCalledExactlyOnceWith(undefined);
 });
+
+it("displays minLength hint and inline FieldError instead of silently disabling confirm, and fires onCancel on dismiss (#1220)", () => {
+  const onCancel = vi.fn();
+  function CancelExample() {
+    const review = useActionReview();
+    return (
+      <>
+        <button
+          onClick={() =>
+            review.open({
+              key: "cancel-hint-test",
+              title: "Confirm action",
+              description: "Test description",
+              confirmLabel: "Apply",
+              reason: {
+                label: en.actionReview.reasonLabel,
+                required: true,
+                minLength: 5,
+              },
+              commit,
+              refresh,
+              onCancel,
+            })
+          }
+        >
+          Open
+        </button>
+        {review.dialog}
+      </>
+    );
+  }
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <CancelExample />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  const dialog = screen.getByRole("dialog");
+  // Min-length hint is visible before the user types.
+  expect(
+    within(dialog).getByText(
+      en.formValidation.minCharacters.replace("{min}", "5"),
+    ),
+  ).toBeTruthy();
+  const textarea = within(dialog).getByRole<HTMLTextAreaElement>("textbox");
+  fireEvent.change(textarea, { target: { value: "abc" } });
+  expect(textarea.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    within(dialog).getByText(
+      en.formValidation.minCharacters.replace("{min}", "5"),
+    ),
+  ).toBeTruthy();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.actionReview.cancel }),
+  );
+  expect(onCancel).toHaveBeenCalledOnce();
+});

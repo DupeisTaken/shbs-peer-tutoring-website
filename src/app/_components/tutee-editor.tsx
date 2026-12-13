@@ -3,7 +3,8 @@ import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { ProfileEditSection } from "./profile-edit-section";
 import { StatePanel } from "./ui/patterns";
 import { Button } from "./ui/button";
-import { focusFirstInvalid } from "./ui/form-validation";
+import { FieldError, focusFirstInvalid } from "./ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   hasPersonNameErrors,
@@ -116,6 +117,9 @@ function TuteeProfileForm({
       ? GRADUATED_GRADE
       : (row.gradeLevel?.toString() ?? ""),
   );
+  const [email, setEmail] = useState(row.user?.email ?? row.email ?? "");
+  const emailInvalid =
+    !row.user && Boolean(email.trim()) && !isValidEmailAddress(email);
   const utils = api.useUtils();
   const subjects = api.admin.subjects.useQuery();
   const slots = api.admin.timeSlots.useQuery();
@@ -133,6 +137,7 @@ function TuteeProfileForm({
     editGenerationRef.current += 1;
     setRow(latest);
     setExpectedUpdatedAt(latest.updatedAt);
+    setEmail(latest.user?.email ?? latest.email ?? "");
     setNames(nameDraft(latest));
     setOriginalNames(nameDraft(latest));
     setLegacyName(unsplitLegacyName(latest));
@@ -206,14 +211,18 @@ function TuteeProfileForm({
     const initialGrade = row.academicallyGraduated
       ? GRADUATED_GRADE
       : (row.gradeLevel?.toString() ?? "");
-    if (!namesClean || grade !== initialGrade) return false;
+    if (
+      !namesClean ||
+      grade !== initialGrade ||
+      email !== (row.user?.email ?? row.email ?? "")
+    )
+      return false;
     if (!formRef.current) return true;
     const data = new FormData(formRef.current);
     const str = (key: string) => {
       const value = data.get(key);
       return typeof value === "string" ? value : "";
     };
-    if (str("email") !== (row.user?.email ?? row.email ?? "")) return false;
     if (str("phone") !== (row.phone ?? "")) return false;
     if (str("preferredContact") !== (row.preferredContact ?? "")) return false;
     if (str("notes") !== (row.notes ?? "")) return false;
@@ -352,7 +361,7 @@ function TuteeProfileForm({
                 legacyName,
                 showHidden: true,
               }) ||
-              !e.currentTarget.checkValidity()
+              emailInvalid
             ) {
               setValidationAttempted(true);
               requestAnimationFrame(() => focusFirstInvalid(formRef.current));
@@ -452,38 +461,68 @@ function TuteeProfileForm({
               .filter(
                 ([name]) => name !== "grade" || (!row.user && !historicalGrade),
               )
-              .map(([name, label, value]) => (
-                <label key={name} className="block">
-                  <span className="label">{label}</span>
-                  {name === "grade" ? (
-                    <OfferedGradeSelect
-                      name="grade"
-                      value={grade}
-                      onChange={(next) => {
-                        editGenerationRef.current += 1;
-                        setGrade(next);
-                      }}
-                      offeredGrades={policy.offeredGrades}
-                      preserveLegacy
-                      includeGraduated
-                    />
-                  ) : (
-                    <input
-                      className="input w-full"
-                      name={name}
-                      defaultValue={value ?? ""}
-                      type={name === "email" ? "email" : "text"}
-                      readOnly={name === "email" && !!row.user}
-                    />
-                  )}
-
-                  {name === "email" && row.user && (
-                    <span className="muted text-xs">
-                      {profileText("emailProtected")}
-                    </span>
-                  )}
-                </label>
-              ))}
+              .map(([name, label, value]) =>
+                name === "email" ? (
+                  <div key={name}>
+                    <label className="block">
+                      <span className="label">{label}</span>
+                      <input
+                        className="input w-full"
+                        name="email"
+                        value={email}
+                        onChange={(event) => {
+                          editGenerationRef.current += 1;
+                          setEmail(event.target.value);
+                        }}
+                        type="email"
+                        readOnly={!!row.user}
+                        aria-invalid={
+                          validationAttempted && emailInvalid ? true : undefined
+                        }
+                        aria-describedby={
+                          validationAttempted && emailInvalid
+                            ? "tutee-editor-email-error"
+                            : undefined
+                        }
+                      />
+                      {row.user && (
+                        <span className="muted text-xs">
+                          {profileText("emailProtected")}
+                        </span>
+                      )}
+                    </label>
+                    <FieldError id="tutee-editor-email-error">
+                      {validationAttempted && emailInvalid
+                        ? common("formValidation.enterValidEmail")
+                        : null}
+                    </FieldError>
+                  </div>
+                ) : (
+                  <label key={name} className="block">
+                    <span className="label">{label}</span>
+                    {name === "grade" ? (
+                      <OfferedGradeSelect
+                        name="grade"
+                        value={grade}
+                        onChange={(next) => {
+                          editGenerationRef.current += 1;
+                          setGrade(next);
+                        }}
+                        offeredGrades={policy.offeredGrades}
+                        preserveLegacy
+                        includeGraduated
+                      />
+                    ) : (
+                      <input
+                        className="input w-full"
+                        name={name}
+                        defaultValue={value ?? ""}
+                        type="text"
+                      />
+                    )}
+                  </label>
+                ),
+              )}
             <div className="sm:col-span-2">
               {!row.historical && (
                 <>

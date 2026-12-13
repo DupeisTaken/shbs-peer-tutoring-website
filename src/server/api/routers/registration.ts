@@ -94,7 +94,7 @@ export const registrationRouter = createTRPCRouter({
 
   /** Stage email verification and email a four-digit code to the chosen address. */
   sendEmailCode: publicProcedure
-    .input(z.object({ code: codeInput, email: z.string().email() }))
+    .input(z.object({ code: codeInput, email: z.string().trim().email() }))
     .mutation(async ({ ctx, input }) => {
       if (!isEmailDeliveryAvailable("SECURITY")) {
         throw new TRPCError({

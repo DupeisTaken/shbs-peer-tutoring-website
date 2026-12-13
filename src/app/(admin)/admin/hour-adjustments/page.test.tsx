@@ -923,3 +923,30 @@ it("invalidates periodSummary, tutor.myMonthlyTotal, schoolHours, and monthlyHou
   expect(state.invalidateSchoolHours).toHaveBeenCalledTimes(2);
   expect(state.invalidateMonthlyHours).toHaveBeenCalledTimes(2);
 });
+
+it("validates month format on hour-adjustments form and highlights invalid month (#1220)", () => {
+  renderPage();
+  openCreateDialog();
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByRole("combobox", {
+      name: en.admin.adjustments.table.tutor,
+    }),
+    { target: { value: "synthetic-tutor" } },
+  );
+  const monthInput = within(dialog).getByLabelText<HTMLInputElement>(
+    en.admin.adjustments.table.month,
+  );
+  fireEvent.change(monthInput, { target: { value: "" } });
+  fireEvent.change(
+    within(dialog).getByLabelText(en.admin.adjustments.table.reason),
+    { target: { value: "Valid reason" } },
+  );
+  finishReviewDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.admin.adjustments.form.add }),
+  );
+  expect(state.create).not.toHaveBeenCalled();
+  expect(monthInput.getAttribute("aria-invalid")).toBe("true");
+  expect(within(dialog).getByText(en.formValidation.selectDate)).toBeTruthy();
+});

@@ -140,3 +140,31 @@ it.each([
   fireEvent.change(input, { target: { value: "00" } });
   expect(input.getAttribute("aria-invalid")).toBe("true");
 });
+
+it("blocks duplicate form submission while useActionState is pending (#1220)", async () => {
+  mockAction.mockReset();
+  let resolveAction!: (value: { step: "password"; error?: string }) => void;
+  mockAction.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveAction = resolve;
+      }),
+  );
+  const { container } = render(<SignInForm />);
+  fillCredentials(container);
+  const form = container.querySelector("form")!;
+  fireEvent.submit(form);
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "signingIn" })
+        .disabled,
+    ).toBe(true),
+  );
+  // Programmatic / Enter-key submit while pending must be prevented.
+  const secondSubmit = new Event("submit", { bubbles: true, cancelable: true });
+  form.dispatchEvent(secondSubmit);
+  expect(secondSubmit.defaultPrevented).toBe(true);
+  expect(mockAction).toHaveBeenCalledTimes(1);
+  resolveAction({ step: "password", error: "Bad credentials" });
+  await screen.findByText("Bad credentials");
+});

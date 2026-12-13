@@ -12,6 +12,7 @@ import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { InlineNotice, ScrollTable } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useActionReview } from "./ui/action-review";
+import { FieldError } from "./ui/form-validation";
 import { FieldRequirement } from "./field-requirement";
 import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 
@@ -318,10 +319,21 @@ function ImportConfirmation({
 }) {
   const t = useTranslations("recordTransfer");
   const actionReview = useTranslations("actionReview");
+  const validationText = useTranslations("formValidation");
   const reasonId = useId();
+  const reasonHintId = `${reasonId}-hint`;
+  const reasonErrorId = `${reasonId}-error`;
+  const [reasonTouched, setReasonTouched] = useState(false);
   const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   const trimmedReason = reason.trim();
   const reasonValid = trimmedReason.length >= 5;
+  const showReasonError =
+    !reasonValid && (reasonTouched || trimmedReason.length > 0);
+  const reasonErrorText = showReasonError
+    ? trimmedReason.length === 0
+      ? validationText("enterReason")
+      : validationText("minCharacters", { min: 5 })
+    : null;
   return (
     <div className="space-y-3 border-t border-slate-200 pt-4">
       <div className="space-y-1">
@@ -337,10 +349,19 @@ function ImportConfirmation({
           minLength={5}
           maxLength={500}
           placeholder={actionReview("reasonPlaceholder")}
+          aria-invalid={showReasonError ? true : undefined}
+          aria-describedby={showReasonError ? reasonErrorId : reasonHintId}
           value={reason}
           disabled={busy}
+          onBlur={() => setReasonTouched(true)}
           onChange={(e) => onReasonChange(e.target.value)}
         />
+        {!showReasonError && (
+          <p id={reasonHintId} className="muted text-xs">
+            {validationText("minCharacters", { min: 5 })}
+          </p>
+        )}
+        <FieldError id={reasonErrorId}>{reasonErrorText}</FieldError>
       </div>
       <label className="flex min-h-11 items-start gap-3 text-sm">
         <input

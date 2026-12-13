@@ -47,6 +47,10 @@ export function ForgotPasswordForm({
       noValidate
       action={formAction}
       onSubmit={(event) => {
+        if (pending) {
+          event.preventDefault();
+          return;
+        }
         const raw = new FormData(event.currentTarget).get("identifier");
         const missing = !(typeof raw === "string" ? raw : "").trim();
         setIdentifierMissing(missing);

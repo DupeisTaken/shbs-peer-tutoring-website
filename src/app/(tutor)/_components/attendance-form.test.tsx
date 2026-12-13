@@ -522,7 +522,65 @@ it("gives excused-absence and disciplinary-card reasons persistent visible label
     const errId = input.getAttribute("aria-describedby");
     expect(errId).toBeTruthy();
     const errEl = document.getElementById(errId!);
-    expect(errEl?.getAttribute("role")).toBe("alert");
+    expect(errEl).toBeTruthy();
+    expect(errEl?.getAttribute("role")).toBeNull();
     expect(errEl?.closest("label")).toBeNull();
   }
+});
+
+it("rejects whitespace-only comments, highlights and focuses #attendance-end when endMin <= startMin, and resets attempted on close/reopen (#1220)", async () => {
+  const view = render(tree());
+  for (const name of [
+    "Preparedness",
+    "Participation",
+    "Understanding",
+    "Behavior",
+    "Progress",
+  ]) {
+    fireEvent.click(
+      screen.getByRole("radio", {
+        name: new RegExp(`rating${name}: 4`),
+      }),
+    );
+  }
+  const commentsInput = screen.getByLabelText<HTMLTextAreaElement>(
+    /tutor\.attendance\.comments/,
+  );
+  // Whitespace-only comment must fail client validation without calling submitAttendance.
+  fireEvent.change(commentsInput, { target: { value: "    " } });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() =>
+    expect(commentsInput.getAttribute("aria-invalid")).toBe("true"),
+  );
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Fix comments, but set endTime <= startTime -> highlights and focuses #attendance-end.
+  fireEvent.change(commentsInput, { target: { value: "Good progress" } });
+  const startInput = screen.getByLabelText<HTMLInputElement>(
+    "tutor.attendance.start",
+  );
+  const endInput = screen.getByLabelText<HTMLInputElement>(
+    "tutor.attendance.end",
+  );
+  fireEvent.change(startInput, { target: { value: "16:00" } });
+  fireEvent.change(endInput, { target: { value: "15:30" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() => {
+    expect(endInput.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(endInput);
+  });
+  expect(screen.getByText("invalidTimeRange")).toBeTruthy();
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Closing and reopening dialog resets attempted validation highlights.
+  view.rerender(tree(false));
+  view.rerender(tree(true));
+  const reopenedEnd = screen.getByLabelText<HTMLInputElement>(
+    "tutor.attendance.end",
+  );
+  expect(reopenedEnd.getAttribute("aria-invalid")).toBeNull();
 });

@@ -245,9 +245,10 @@ vi.mock("~/trpc/react", () => ({
                   decisionComment: mocks.additional
                     ? null
                     : "Preserved decision",
-                  decidedByTutor: mocks.additional
-                    ? null
-                    : { englishName: "Panel Chair" },
+                  decidedByTutor:
+                    mocks.additional || mocks.appStatus === "PENDING"
+                      ? null
+                      : { englishName: "Panel Chair" },
                 },
               ],
         }),
@@ -372,6 +373,7 @@ it("puts the account popup action before boxed decisions and Delete last in keyb
   });
   const actions = setup.parentElement!;
   // Native DOM order also drives keyboard traversal when the same row wraps.
+  // Accepted applications with promoted tutor/decision history omit Delete (server rejects deletion).
   expect(
     [...actions.querySelectorAll("a, button")].map((action) =>
       action.textContent?.trim(),
@@ -379,7 +381,6 @@ it("puts the account popup action before boxed decisions and Delete last in keyb
   ).toEqual([
     en.admin.applications.setupAccount,
     en.requestInvalidity.flag,
-    en.admin.applications.delete,
   ]);
   expect(setup.getAttribute("aria-haspopup")).toBe("dialog");
   expect(mocks.setupRead).not.toHaveBeenCalled();
@@ -1113,6 +1114,8 @@ it("gates application deletion behind a warning review with deliberation pause a
     },
   });
   mocks.appStatus = "PENDING";
+  mocks.promotedTutorId = null;
+  mocks.setupTutorId = null;
   mocks.interview = false;
   mocks.additional = false;
   mocks.enabled = false;
@@ -1177,5 +1180,20 @@ it.each(["en", "zh"] as const)(
     const rejectSr = items[1]!.querySelector(".sr-only");
     expect(rejectEmoji?.textContent).toBe("👎");
     expect(rejectSr?.textContent).toBe(catalog.admin.applications.reject);
+  },
+);
+
+it.each(["INTERVIEW", "RECALLED"] as const)(
+  "hides Delete button for %s applications rejected by admin.deleteApplication (#1220)",
+  (status) => {
+    mocks.appStatus = status;
+    mocks.additional = false;
+    mocks.interview = false;
+    mocks.interviewPanel = [];
+    mocks.interviewVotes = [];
+    render(content());
+    expect(
+      screen.queryByRole("button", { name: en.admin.applications.delete }),
+    ).toBeNull();
   },
 );

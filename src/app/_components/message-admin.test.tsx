@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   opened: false,
   more: false,
   supervision: vi.fn(),
+  supervisionRefetch: vi.fn(),
   people: vi.fn(),
   peopleRefetch: vi.fn(),
   peopleMore: false,
@@ -87,7 +88,7 @@ vi.mock("~/trpc/react", () => ({
                 },
               ],
             },
-            refetch: vi.fn(),
+            refetch: mocks.supervisionRefetch,
           };
         },
       },
@@ -419,6 +420,11 @@ it("requires a reason to inspect content and sends moderation as a separate audi
       id: "m1",
       hide: true,
       reason: "Confirmed safeguarding policy violation",
+    }),
+  );
+  await waitFor(() =>
+    expect(mocks.supervisionRefetch).toHaveBeenCalledWith({
+      throwOnError: true,
     }),
   );
 });

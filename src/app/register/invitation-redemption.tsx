@@ -24,6 +24,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { FormActions, InlineNotice } from "~/app/_components/ui/patterns";
 import { SignupError } from "~/app/_components/signup-error";
 import { AcademicError } from "~/app/_components/academic-error";
@@ -405,7 +406,7 @@ function InvitationRedemptionFlow({
   const reviewedInvalid = !reviewed;
   const reviewHasIssues =
     namesInvalid || passwordInvalid || confirmInvalid || reviewedInvalid;
-  const verifyEmailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const verifyEmailInvalid = !isValidEmailAddress(email);
   const verifyCodeInvalid = !code.trim();
   return (
     <div className="space-y-5">
@@ -757,7 +758,7 @@ function InvitationRedemptionFlow({
               return;
             }
             verifying.current = true;
-            verify.mutate({ invitationId, email, code });
+            verify.mutate({ invitationId, email: email.trim(), code });
           }}
         >
           <fieldset

@@ -845,16 +845,6 @@
         "normal": "Les heures de service proviennent normalement des séances de tutorat enregistrées, des entretiens terminés et des rondes.",
         "risk": "Les ajustements manuels sont une exception de dernier recours et modifient les totaux officiels d’heures de service déclarées. Enregistrez toujours une justification claire."
       },
-      "registrationCode": {
-        "title": "Avant d’émettre un code d’invitation manuel",
-        "normal": "Les tuteurs et membres de la ronde reçoivent normalement un code d’invitation automatiquement après l’acceptation de leur candidature ou entretien.",
-        "risk": "L’émission manuelle d’un code contourne la sélection normale par candidature et entretien et accorde directement un accès de compte ou de rôle. Utilisez-la uniquement pour amorcer la gestion ou pour des exceptions documentées."
-      },
-      "attendanceCorrection": {
-        "title": "Avant de remplacer une présence enregistrée",
-        "normal": "Les tuteurs enregistrent normalement la présence directement après chaque séance de tutorat.",
-        "risk": "Les corrections directes de présence sont une dérogation de dernier recours qui recalcule les heures de service, les cartons d’absence et les signalements de ronde associés."
-      },
       "patrolCorrection": {
         "title": "Avant de remplacer des observations de ronde enregistrées",
         "normal": "Les membres de la ronde consignent normalement les observations de salle directement lors de chaque tournée.",
@@ -2583,7 +2573,6 @@
     },
     "interventions": {
       "staffProfileNotice": "Dérogation de dernier recours : les participants doivent normalement mettre à jour eux-mêmes leur nom, leurs informations scolaires et leur profil dans Paramètres du compte. Ne modifiez directement que s’ils ne peuvent pas le faire.",
-      "staffMembershipNotice": "Dérogation de dernier recours : les participants obtiennent ou quittent normalement les rôles Tuteur et Ronde via les candidatures, entretiens et demandes en libre-service. Ne modifiez les insignes directement que pour des exceptions documentées.",
       "staffPairingNotice": "Dérogation de dernier recours : associez les demandes vérifiées dans Demandes d’inscription et laissez les tuteurs coordonner les horaires. Ne modifiez directement le tuteur, la matière ou les élèves d’un pairage que lorsque les processus normaux ne permettent pas de résoudre le cas.",
       "staffQualificationNotice": "Dérogation de dernier recours : les tuteurs demandent normalement des matières supplémentaires ou des niveaux supérieurs pour examen par le jury. N’accordez ou ne retirez des qualifications directement que pour des exceptions documentées.",
       "staffWillingnessNotice": "Les tuteurs gèrent normalement eux-mêmes leur disposition par matière dans l’Espace tuteur. N’intervenez directement que lorsqu’un tuteur ne peut pas la mettre à jour.",
@@ -2626,18 +2615,10 @@
       "confirmMessageModerateTitle": "Confirmer la modération du message ?",
       "confirmMessageHide": "Masquer ce message privé aux participants ? Indiquez un motif précis de protection ou de conformité aux règles.",
       "confirmMessageRestore": "Rétablir ce message privé masqué pour les participants ? Cela revient sur une décision de modération antérieure.",
-      "confirmMessageReviewTitle": "Ouvrir l’examen audité du message privé ?",
-      "confirmMessageReview": "Consulter le contenu de ce message privé ? Cet accès est consigné définitivement dans le journal d’audit.",
       "confirmIssueCodeTitle": "Émettre un code d’invitation manuel ?",
       "confirmIssueCode": "Émettre un code d’invitation manuel à usage unique en dehors du processus normal de candidature et d’entretien ?",
-      "confirmCreateAdjustmentTitle": "Ajouter un ajustement manuel d’heures ?",
-      "confirmCreateAdjustment": "Appliquer cet ajustement manuel d’heures de service aux totaux mensuels officiels du tuteur ?",
       "confirmSaveProfileTitle": "Enregistrer la dérogation de profil par le personnel ?",
       "confirmSaveProfile": "Enregistrer des modifications directes du personnel sur le dossier de ce participant ? Les participants doivent normalement mettre à jour leurs propres informations dans Paramètres du compte.",
-      "confirmSaveUsernameTitle": "Modifier le nom d’utilisateur du compte ?",
-      "confirmSaveUsername": "Modifier le nom d’utilisateur permanent de ce compte ? L’ancien identifiant cessera immédiatement de permettre la connexion.",
-      "confirmSaveMembershipsTitle": "Appliquer les changements directs d’adhésion ?",
-      "confirmSaveMemberships": "Appliquer des modifications directes de rôle ou d’insignes de participation en dehors des candidatures normales et des demandes en libre-service ?",
       "confirmWillingnessSave": "Enregistrer la dérogation",
       "confirmApproveOptOutTitle": "Approuver le retrait du tuteur ?",
       "confirmApproveOptOut": "Approuver cette demande de retrait ? Le tuteur deviendra inactif et tous les élèves de la période active devront être réattribués.",
@@ -2645,8 +2626,7 @@
       "confirmApproveReentry": "Approuver cette demande de réintégration et rétablir la participation active au tutorat ?",
       "confirmDenyTutorReqTitle": "Refuser la demande d’adhésion du tuteur ?",
       "confirmDenyTutorReq": "Refuser cette demande d’adhésion et laisser le statut actuel du tuteur inchangé ?",
-      "confirmSessionFlagConsequence": "Appliquer une pénalité déduit des heures de service au tuteur et l’en informe ; escalader signale le cas pour examen de retrait. Classer sans suite rétablit le crédit retenu de la séance.",
-      "reviewAction": "Examiner"
+      "confirmSessionFlagConsequence": "Appliquer une pénalité déduit des heures de service au tuteur et l’en informe ; escalader signale le cas pour examen de retrait. Classer sans suite rétablit le crédit retenu de la séance."
     }
   },
   "tutor": {
@@ -9320,7 +9300,9 @@
     "enterAmount": "Saisissez un nombre d’heures positif.",
     "invalidTimeRange": "L’heure de fin doit être postérieure à l’heure de début.",
     "selectDate": "Sélectionnez une date.",
-    "enterId": "Saisissez un identifiant d’enregistrement."
+    "enterId": "Saisissez un identifiant d’enregistrement.",
+    "enterPastDate": "Saisissez une date et une heure valides dans le passé.",
+    "enterDurationRange": "Saisissez un nombre entier de minutes compris entre {min} et {max}."
   },
   "disciplineIndicators": {
     "standingSummary": "Statut disciplinaire : {red} rouge, {yellow} jaune ({filled} sur {total} cases)",

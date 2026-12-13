@@ -57,7 +57,7 @@ const formSchema = z.object({
   ratingUnderstanding: attendanceRatingField,
   ratingBehavior: attendanceRatingField,
   ratingProgress: attendanceRatingField,
-  comments: z.string().min(1),
+  comments: z.string().trim().min(1),
 });
 type FormValues = z.infer<typeof formSchema>;
 type FormInputs = z.input<typeof formSchema>;
@@ -270,8 +270,11 @@ export function AttendanceForm({
     ],
   });
   const validationText = useTranslations("formValidation");
-  const { containerRef, attempted, markAttempted } =
+  const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
+  useEffect(() => {
+    if (!open) resetValidation();
+  }, [open, resetValidation]);
   const held = tutorStatus !== "TUTOR_ABSENT";
   const selectedPairing = { id: snapshot.primaryPairingId };
   const unionTutees = snapshot.tutees.map((learner) => ({
@@ -298,6 +301,13 @@ export function AttendanceForm({
     tutorStatus === "TUTOR_ABSENT" && !tutorAbsentReason?.trim();
   const startTimeMissing = !startTime;
   const endTimeMissing = !endTime;
+  const endTimeInvalidRange = (() => {
+    if (startTimeMissing || endTimeMissing) return false;
+    const sMin = hmToMin(startTime);
+    const eMin = endTime === "00:00" && sMin > 0 ? 1440 : hmToMin(endTime);
+    return eMin <= sMin;
+  })();
+  const endTimeInvalid = endTimeMissing || endTimeInvalidRange;
   const missingExcusedTuteeIds = new Set(
     held
       ? unionTutees
@@ -436,6 +446,7 @@ export function AttendanceForm({
       showFormError("End time must be after start time.");
       return;
     }
+    resetValidation();
     setFormError(null);
     const effectiveOnline = tutorAbsent ? snapshot.online : online;
     const effectiveRoomId = tutorAbsent
@@ -687,9 +698,9 @@ export function AttendanceForm({
                   id="attendance-end"
                   type="time"
                   {...register("endTime")}
-                  aria-invalid={attempted && endTimeMissing ? true : undefined}
+                  aria-invalid={attempted && endTimeInvalid ? true : undefined}
                   aria-describedby={
-                    attempted && endTimeMissing
+                    attempted && endTimeInvalid
                       ? "attendance-end-error"
                       : undefined
                   }
@@ -706,7 +717,9 @@ export function AttendanceForm({
               <FieldError id="attendance-end-error">
                 {attempted && endTimeMissing
                   ? validationText("requiredField")
-                  : null}
+                  : attempted && endTimeInvalidRange
+                    ? validationText("invalidTimeRange")
+                    : null}
               </FieldError>
             </div>
           </div>

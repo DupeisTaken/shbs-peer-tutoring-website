@@ -22,6 +22,7 @@ import { createQueryClient } from "~/trpc/query-client";
 
 const state = vi.hoisted(() => ({
   realQueries: false,
+  featuresLoaded: true,
   crewEnabled: false,
   data: undefined as
     | undefined
@@ -52,8 +53,8 @@ vi.mock("~/trpc/react", () => ({
     program: {
       features: {
         useQuery: () => ({
-          data: { CREW: state.crewEnabled },
-          isLoading: false,
+          data: state.featuresLoaded ? { CREW: state.crewEnabled } : undefined,
+          isLoading: !state.featuresLoaded,
           error: null,
         }),
       },
@@ -155,6 +156,7 @@ beforeEach(() => {
   });
   sessionStorage.clear();
   state.realQueries = false;
+  state.featuresLoaded = true;
   state.crewEnabled = false;
   state.sessionsQueryFn = undefined;
   state.tutorsLoaded = true;
@@ -436,4 +438,36 @@ it("preserves quarter-hour fractional credits in the attendance table without ro
   expect(screen.getByText("2.25")).toBeTruthy();
   expect(screen.queryByText("0.3")).toBeNull();
   expect(screen.queryByText("2.3")).toBeNull();
+});
+
+it("preserves remembered patrols tab in sessionStorage across cold-load async features resolution (#1220)", () => {
+  state.data = [];
+  state.featuresLoaded = false;
+  state.crewEnabled = false;
+  const panelKey = viewStateKey(
+    "head",
+    "/admin/attendance",
+    "attendance-panel-v1",
+    "",
+  );
+  writeViewState(window.sessionStorage, panelKey, "patrols");
+
+  const view = render(<AttendancePage />, { wrapper });
+  // While features.data is still undefined, sessionStorage must NOT be wiped.
+  expect(window.sessionStorage.getItem(panelKey)).toBe(
+    JSON.stringify("patrols"),
+  );
+
+  // Once features resolve with CREW enabled, the saved patrols tab restores.
+  state.featuresLoaded = true;
+  state.crewEnabled = true;
+  view.rerender(<AttendancePage />);
+  expect(
+    screen
+      .getByRole("tab", { name: messages.admin.submissions.panels.patrols })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
+  expect(
+    screen.getByRole("region", { name: "Patrol Corrections Panel" }),
+  ).toBeTruthy();
 });

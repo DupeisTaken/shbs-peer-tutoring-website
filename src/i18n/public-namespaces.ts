@@ -126,6 +126,13 @@ const SIGNED_IN_APPROVALS_KEYS = [
   "sensitiveHelp",
 ] as const;
 
+const SIGNED_IN_INTERVENTION_KEYS = [
+  "confirmOverturnTitle",
+  "confirmOverturn",
+  "confirmRejectAppealTitle",
+  "confirmRejectAppeal",
+] as const;
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -196,6 +203,19 @@ export function pickSignedInClientMessages(
       slimAdmin.adjustments = {
         typeLabel: adjustments.typeLabel as AbstractIntlMessages[string],
       };
+    }
+    const interventions = asRecord(admin.interventions);
+    if (interventions) {
+      const slimInterventions: AbstractIntlMessages = {};
+      for (const key of SIGNED_IN_INTERVENTION_KEYS) {
+        if (Object.hasOwn(interventions, key)) {
+          slimInterventions[key] =
+            interventions[key] as AbstractIntlMessages[string];
+        }
+      }
+      if (Object.keys(slimInterventions).length > 0) {
+        slimAdmin.interventions = slimInterventions;
+      }
     }
     if (Object.keys(slimAdmin).length > 0) {
       picked.admin = slimAdmin;

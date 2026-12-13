@@ -81,8 +81,6 @@ it.each(["en", "zh"] as const)(
       "pairing",
       "signupEdit",
       "hourAdjustment",
-      "registrationCode",
-      "attendanceCorrection",
       "patrolCorrection",
     ];
     for (const kind of allKinds) {

@@ -845,16 +845,6 @@
         "normal": "Las horas de servicio normalmente provienen de sesiones de tutoría registradas, entrevistas completadas y rondas.",
         "risk": "Los ajustes manuales son una excepción de último recurso y alteran los totales oficiales de horas de servicio informadas. Registra siempre una justificación clara."
       },
-      "registrationCode": {
-        "title": "Antes de emitir un código de invitación manual",
-        "normal": "Los tutores y miembros de la ronda normalmente reciben códigos de invitación automáticamente después de que se acepta su solicitud o entrevista.",
-        "risk": "La emisión manual de códigos omite la evaluación normal de solicitudes y entrevistas y otorga acceso a una cuenta o rol directamente. Úsalo solo para inicializar la gestión o en excepciones documentadas."
-      },
-      "attendanceCorrection": {
-        "title": "Antes de modificar directamente la asistencia registrada",
-        "normal": "Los tutores normalmente registran la asistencia de la sesión directamente después de cada sesión de tutoría.",
-        "risk": "Las correcciones directas de asistencia son una anulación de último recurso que recalcula las horas de servicio, las tarjetas por ausencia y los avisos de ronda relacionados."
-      },
       "patrolCorrection": {
         "title": "Antes de modificar directamente las observaciones de ronda registradas",
         "normal": "Los miembros de la ronda normalmente registran las observaciones de aulas directamente durante cada recorrido de ronda.",
@@ -2583,7 +2573,6 @@
     },
     "interventions": {
       "staffProfileNotice": "Anulación de último recurso: los participantes normalmente deben actualizar su propio nombre, datos académicos y perfil en Configuración de la cuenta. Edita directamente solo cuando no puedan hacerlo.",
-      "staffMembershipNotice": "Anulación de último recurso: los participantes normalmente obtienen o dejan los roles de Tutor y Ronda mediante solicitudes, entrevistas y peticiones de autoservicio. Cambia las insignias directamente solo en excepciones documentadas.",
       "staffPairingNotice": "Anulación de último recurso: empareja las solicitudes verificadas en Solicitudes de registro y deja que los tutores coordinen los horarios. Edita directamente el tutor, la materia o los estudiantes de un emparejamiento solo cuando los flujos normales no puedan resolver el caso.",
       "staffQualificationNotice": "Anulación de último recurso: los tutores normalmente solicitan materias adicionales o niveles superiores para revisión del panel. Concede o elimina cualificaciones directamente solo en excepciones documentadas.",
       "staffWillingnessNotice": "Los tutores normalmente gestionan su propia disposición por materia en el espacio del tutor. Anúlala directamente solo cuando un tutor no pueda actualizarla.",
@@ -2626,18 +2615,10 @@
       "confirmMessageModerateTitle": "¿Confirmar moderación de mensaje?",
       "confirmMessageHide": "¿Ocultar este mensaje privado a los participantes? Registra un motivo específico de protección o cumplimiento de políticas.",
       "confirmMessageRestore": "¿Restaurar este mensaje privado oculto para los participantes? Esto revierte una decisión de moderación anterior.",
-      "confirmMessageReviewTitle": "¿Abrir revisión auditada de mensaje privado?",
-      "confirmMessageReview": "¿Inspeccionar el contenido de este mensaje privado? Este acceso queda registrado permanentemente en el historial de auditoría.",
       "confirmIssueCodeTitle": "¿Emitir código de invitación manual?",
       "confirmIssueCode": "¿Emitir un código de invitación manual de un solo uso fuera del flujo normal de solicitudes y entrevistas?",
-      "confirmCreateAdjustmentTitle": "¿Agregar ajuste manual de horas?",
-      "confirmCreateAdjustment": "¿Aplicar este ajuste manual de horas de servicio a los totales mensuales oficiales del tutor?",
       "confirmSaveProfileTitle": "¿Guardar modificación directa de perfil por el personal?",
       "confirmSaveProfile": "¿Guardar las ediciones directas del personal en el registro de este participante? Los participantes normalmente deben actualizar sus propios datos en Configuración de la cuenta.",
-      "confirmSaveUsernameTitle": "¿Cambiar nombre de usuario de la cuenta?",
-      "confirmSaveUsername": "¿Cambiar el nombre de usuario permanente de esta cuenta? El identificador anterior dejará de iniciar sesión de inmediato.",
-      "confirmSaveMembershipsTitle": "¿Aplicar cambios directos de membresía?",
-      "confirmSaveMemberships": "¿Aplicar cambios directos de rol o insignias de participación fuera de las solicitudes normales y peticiones de autoservicio?",
       "confirmWillingnessSave": "Guardar modificación",
       "confirmApproveOptOutTitle": "¿Aprobar baja de tutor?",
       "confirmApproveOptOut": "¿Aprobar esta solicitud de baja? El tutor pasará a inactivo y cualquier estudiante del período activo necesitará reasignación.",
@@ -2645,8 +2626,7 @@
       "confirmApproveReentry": "¿Aprobar esta solicitud de reincorporación y restaurar la participación activa de tutoría?",
       "confirmDenyTutorReqTitle": "¿Denegar solicitud de membresía de tutor?",
       "confirmDenyTutorReq": "¿Denegar esta solicitud de membresía y mantener sin cambios el estado actual del tutor?",
-      "confirmSessionFlagConsequence": "Aplicar una penalización deduce horas de servicio del tutor y le notifica; escalar marca el caso para revisión de retiro. Descartar restaura el crédito retenido de la sesión.",
-      "reviewAction": "Revisar"
+      "confirmSessionFlagConsequence": "Aplicar una penalización deduce horas de servicio del tutor y le notifica; escalar marca el caso para revisión de retiro. Descartar restaura el crédito retenido de la sesión."
     }
   },
   "tutor": {
@@ -9320,7 +9300,9 @@
     "enterAmount": "Ingresa una cantidad positiva de horas.",
     "invalidTimeRange": "La hora de finalización debe ser posterior a la de inicio.",
     "selectDate": "Selecciona una fecha.",
-    "enterId": "Ingresa un ID de registro."
+    "enterId": "Ingresa un ID de registro.",
+    "enterPastDate": "Introduce una fecha y hora válidas en el pasado.",
+    "enterDurationRange": "Introduce un número entero de minutos entre {min} y {max}."
   },
   "disciplineIndicators": {
     "standingSummary": "Estado disciplinario: {red} rojas, {yellow} amarillas ({filled} de {total} casillas)",

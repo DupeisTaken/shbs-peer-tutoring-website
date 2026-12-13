@@ -34,7 +34,11 @@ async function inspect(input, purpose, scenario = {}) {
   const value = await input.inputValue();
   assert.equal(await field.getAttribute("data-code-purpose"), purpose);
   assert.equal(await field.locator("input").count(), 1);
-  assert.equal(await field.locator(".code-positions,button").count(), 0);
+  assert.equal(await field.locator(".code-positions").count(), 0);
+  assert.equal(
+    await field.locator("button").count(),
+    purpose === "email" ? 1 : 0,
+  );
   assert.equal(await input.getAttribute("placeholder"), "X".repeat(positions));
   assert.equal(await input.getAttribute("type"), "text");
   assert.equal(
@@ -43,10 +47,10 @@ async function inspect(input, purpose, scenario = {}) {
   );
   assert.equal(await input.getAttribute("autocomplete"), "one-time-code");
   const help = field.locator('p[id$="-help"]');
-  assert.match(await help.getAttribute("class"), /\bsr-only\b/);
+  assert.equal(await help.isVisible(), true);
   assert.ok(
     (await help.textContent()).trim().length > 0,
-    "Guidance remains available to assistive technology",
+    "Guidance remains visible and available to assistive technology",
   );
   const bounds = await input.evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -164,7 +168,7 @@ async function inspect(input, purpose, scenario = {}) {
   if (!enlarged)
     assert.ok(
       bounds.placeholderWidth <= bounds.contentWidth + 1,
-      "All gray X placeholders fit at the standard text size",
+      "All X placeholders fit at the standard text size",
     );
   if (
     bounds.focused &&

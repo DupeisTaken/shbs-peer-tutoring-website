@@ -800,3 +800,28 @@ it.each([
     ).toBeNull();
   },
 );
+
+it("shows specific past-date and duration-range copy instead of requiredField for out-of-range inputs (#1220)", () => {
+  render(element());
+  const dateInput = screen.getByLabelText<HTMLInputElement>(
+    en.workflows.interviewComplete,
+  );
+  const durationInput = screen.getByLabelText<HTMLInputElement>(
+    en.workflows.duration,
+  );
+  fireEvent.change(dateInput, { target: { value: "2099-01-01T10:00" } });
+  fireEvent.change(durationInput, { target: { value: "500" } });
+  fireEvent.click(screen.getByLabelText("Admin Chair"));
+  review();
+  expect(dateInput.getAttribute("aria-invalid")).toBe("true");
+  expect(durationInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(en.formValidation.enterPastDate)).toBeTruthy();
+  expect(
+    screen.getByText(
+      en.formValidation.enterDurationRange
+        .replace("{min}", "1")
+        .replace("{max}", "480"),
+    ),
+  ).toBeTruthy();
+  expect(screen.queryByText(en.formValidation.requiredField)).toBeNull();
+});

@@ -90,7 +90,7 @@ describe("form-validation helpers", () => {
     expect(document.activeElement).toBe(screen.getByLabelText("Evidence"));
   });
 
-  it("renders FieldError with an accessible alert role outside <label>", () => {
+  it("renders FieldError linked via aria-describedby outside <label> without role='alert' live-region spam", () => {
     render(
       <NextIntlClientProvider locale="en" messages={en}>
         <div>
@@ -104,10 +104,11 @@ describe("form-validation helpers", () => {
     );
 
     const input = screen.getByLabelText("Field label");
-    const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("Enter a value.");
+    const err = screen.getByText("Enter a value.");
+    expect(err.closest("p")?.id).toBe("field-err");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(input.getAttribute("aria-describedby")).toBe("field-err");
-    expect(input.closest("label")?.querySelector('[role="alert"]')).toBeNull();
+    expect(input.closest("label")?.querySelector("#field-err")).toBeNull();
   });
 
   it("never nests <FieldError> inside <label> anywhere in src/app (#1025)", () => {

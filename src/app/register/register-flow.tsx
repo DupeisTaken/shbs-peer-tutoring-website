@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { normalizeRegCode } from "~/lib/registration-code";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { FieldRequirement } from "~/app/_components/field-requirement";
 import { RegistrationProgress } from "~/app/_components/registration-progress";
 import { Button } from "~/app/_components/ui/button";
@@ -66,6 +67,7 @@ export function RegisterFlow({
       if (data.kind === "staff") {
         setEmail(data.boundEmail ?? "");
         setBoundEmail(Boolean(data.boundEmail));
+        resetValidation();
         setChecked(true);
       } else if (data.proof) {
         setProof(data.proof);
@@ -83,6 +85,7 @@ export function RegisterFlow({
               setInvitationId(data.invitationId);
             } else {
               setDisplayedId(data.invitationId);
+              resetValidation();
               setChecked(true);
             }
           })
@@ -113,7 +116,7 @@ export function RegisterFlow({
   const error = enter.error ?? send.error ?? sendDisplayed.error;
   const canonicalCode = normalizeRegCode(code);
   const codeInvalid = !canonicalCode;
-  const emailInvalid = checked && !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const emailInvalid = checked && !isValidEmailAddress(email);
   if (invitationId)
     return (
       <InvitationRedemption
@@ -140,15 +143,17 @@ export function RegisterFlow({
           markAttempted();
           return;
         }
+        resetValidation();
         admitted.current = true;
         if (checked) {
+          const trimmedEmail = email.trim();
           if (displayedId)
             sendDisplayed.mutate({
               invitationId: displayedId,
               code: canonicalCode,
-              email,
+              email: trimmedEmail,
             });
-          else send.mutate({ code: canonicalCode, email });
+          else send.mutate({ code: canonicalCode, email: trimmedEmail });
         } else
           enter.mutate({
             code: canonicalCode,

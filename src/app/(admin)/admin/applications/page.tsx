@@ -111,6 +111,7 @@ type Application = InvalidityRecord & {
   }[];
   decisionComment: string | null;
   decidedByTutor: { englishName: string } | null;
+  canDelete?: boolean;
 };
 
 // Separate count/range keys keep saved fixed-three translations from restoring
@@ -355,7 +356,15 @@ function ApplicationCard({
               {t("admin.applications.reject")}
             </Button>
           )}
-          {!readOnly && !additional && !app.isInvalid && (
+          {!readOnly &&
+            !additional &&
+            !app.isInvalid &&
+            app.status !== "INTERVIEW" &&
+            app.status !== "RECALLED" &&
+            !app.setupTutorId &&
+            !app.interviewCompletedAt &&
+            !app.decidedByTutor &&
+            app.canDelete !== false && (
             <Button
               size="compact"
               variant="danger"

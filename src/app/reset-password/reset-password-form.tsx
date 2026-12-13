@@ -55,6 +55,10 @@ export function ResetPasswordForm({ token }: { token: string }) {
       noValidate
       action={formAction}
       onSubmit={(event) => {
+        if (pending) {
+          event.preventDefault();
+          return;
+        }
         if (passwordTooShort || confirmInvalid) {
           event.preventDefault();
           markAttempted();

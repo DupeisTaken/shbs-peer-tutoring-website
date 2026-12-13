@@ -2,7 +2,8 @@
 import { useProfileReloadFocus } from "./use-profile-reload-focus";
 import { ProfileEditSection } from "./profile-edit-section";
 import { Button } from "./ui/button";
-import { focusFirstInvalid } from "./ui/form-validation";
+import { FieldError, focusFirstInvalid } from "./ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   hasPersonNameErrors,
@@ -100,7 +101,10 @@ function TutorProfileForm({
       ? GRADUATED_GRADE
       : (row.gradeLevel?.toString() ?? ""),
   );
+  const [email, setEmail] = useState(row.user?.email ?? row.email ?? "");
   const [status, setStatus] = useState(row.status);
+  const emailInvalid =
+    !row.user && Boolean(email.trim()) && !isValidEmailAddress(email);
   const utils = api.useUtils();
   const review = useActionReview();
   // Guard the interval before mutation state renders, so one request owns this draft.
@@ -118,6 +122,7 @@ function TutorProfileForm({
     editGenerationRef.current += 1;
     setRow(latest);
     setExpectedUpdatedAt(latest.updatedAt);
+    setEmail(latest.user?.email ?? latest.email ?? "");
     setNames(nameDraft(latest));
     setOriginalNames(nameDraft(latest));
     setLegacyName(unsplitLegacyName(latest));
@@ -190,7 +195,12 @@ function TutorProfileForm({
     const initialGrade = row.academicallyGraduated
       ? GRADUATED_GRADE
       : (row.gradeLevel?.toString() ?? "");
-    if (!namesClean || grade !== initialGrade || status !== row.status)
+    if (
+      !namesClean ||
+      grade !== initialGrade ||
+      email !== (row.user?.email ?? row.email ?? "") ||
+      status !== row.status
+    )
       return false;
     if (!formRef.current) return true;
     const data = new FormData(formRef.current);
@@ -198,7 +208,6 @@ function TutorProfileForm({
       const value = data.get(key);
       return typeof value === "string" ? value : "";
     };
-    if (str("email") !== (row.user?.email ?? row.email ?? "")) return false;
     if (!row.user && str("username") !== (row.username ?? "")) return false;
     if (str("status") !== row.status) return false;
     return true;
@@ -293,7 +302,7 @@ function TutorProfileForm({
               legacyName,
               showHidden: true,
             }) ||
-            !event.currentTarget.checkValidity()
+            emailInvalid
           ) {
             setValidationAttempted(true);
             requestAnimationFrame(() => focusFirstInvalid(formRef.current));
@@ -363,6 +372,7 @@ function TutorProfileForm({
                   throw new Error(t("uiPatterns.loadFailed"));
               },
               approvalId: queuedApprovalId,
+              renderError: (message) => <AcademicError message={message} />,
               repeatAfterRefresh: true,
             });
             return;
@@ -448,10 +458,10 @@ function TutorProfileForm({
             .filter(
               ([key]) => key !== "grade" || (!row.user && !row.historicalGrade),
             )
-            .map(([key, label, value]) => (
-              <label key={key} className="block">
-                <span className="label">{label}</span>
-                {key === "grade" ? (
+            .map(([key, label]) =>
+              key === "grade" ? (
+                <label key={key} className="block">
+                  <span className="label">{label}</span>
                   <OfferedGradeSelect
                     name="grade"
                     value={grade}
@@ -463,23 +473,44 @@ function TutorProfileForm({
                     preserveLegacy
                     includeGraduated
                   />
-                ) : (
-                  <input
-                    className="input w-full"
-                    name={key}
-                    defaultValue={value ?? ""}
-                    type={key === "email" ? "email" : "text"}
-                    readOnly={key === "email" && !!row.user}
-                  />
-                )}
-
-                {key === "email" && row.user && (
-                  <span className="muted text-xs">
-                    {t("accountProfile.emailProtected")}
-                  </span>
-                )}
-              </label>
-            ))}
+                </label>
+              ) : (
+                <div key={key}>
+                  <label className="block">
+                    <span className="label">{label}</span>
+                    <input
+                      className="input w-full"
+                      name="email"
+                      value={email}
+                      onChange={(event) => {
+                        editGenerationRef.current += 1;
+                        setEmail(event.target.value);
+                      }}
+                      type="email"
+                      readOnly={!!row.user}
+                      aria-invalid={
+                        validationAttempted && emailInvalid ? true : undefined
+                      }
+                      aria-describedby={
+                        validationAttempted && emailInvalid
+                          ? "tutor-profile-email-error"
+                          : undefined
+                      }
+                    />
+                    {row.user && (
+                      <span className="muted text-xs">
+                        {t("accountProfile.emailProtected")}
+                      </span>
+                    )}
+                  </label>
+                  <FieldError id="tutor-profile-email-error">
+                    {validationAttempted && emailInvalid
+                      ? t("formValidation.enterValidEmail")
+                      : null}
+                  </FieldError>
+                </div>
+              ),
+            )}
           <div className="sm:col-span-2">
             <ProfilePolicyHint />
             <ProfilePolicyHint field="legal" />
@@ -511,12 +542,12 @@ function TutorProfileForm({
               ))}
             </select>
           </label>
-          {save.error?.data?.approvalId && (
+          {!review.alertActive && save.error?.data?.approvalId && (
             <InlineNotice tone="warning" announcement="status">
               {t("approvals.queuedBody")}
             </InlineNotice>
           )}
-          {save.error && !save.error.data?.approvalId && (
+          {!review.alertActive && save.error && !save.error.data?.approvalId && (
             <StatusToast tone="error" announcement="alert">
               <AcademicError message={save.error.message} />
             </StatusToast>

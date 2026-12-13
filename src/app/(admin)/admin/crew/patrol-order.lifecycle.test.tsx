@@ -18,7 +18,7 @@ import type { AppRouter } from "~/server/api/root";
 import en from "../../../../../messages/en.json";
 
 type Room = { id: string; name: string };
-type Order = { roomIds: string[] };
+type Order = { roomIds: string[]; expectedRoomIds?: string[] };
 const fixture: {
   role: "HEAD" | "ADMIN" | "COORDINATOR";
   crewRoster: {
@@ -313,6 +313,7 @@ it("retains a dirty order through a real background read and panel visits and ad
   await waitFor(() =>
     expect(fixture.writeOrder).toHaveBeenCalledExactlyOnceWith({
       roomIds: ["room-b", "room-a", "room-c"],
+      expectedRoomIds: ["room-a", "room-b", "room-c"],
     }),
   );
   expect(save.disabled).toBe(true);
@@ -407,8 +408,14 @@ it("retains a rejected dirty order and allows its deliberate retry without an ac
   fireEvent.click(saveButton());
   await waitFor(() => expect(latestMutation()?.status).toBe("success"));
   expect(fixture.writeOrder.mock.calls.map(([input]) => input)).toEqual([
-    { roomIds: ["room-b", "room-a", "room-c"] },
-    { roomIds: ["room-b", "room-a", "room-c"] },
+    {
+      roomIds: ["room-b", "room-a", "room-c"],
+      expectedRoomIds: ["room-a", "room-b", "room-c"],
+    },
+    {
+      roomIds: ["room-b", "room-a", "room-c"],
+      expectedRoomIds: ["room-a", "room-b", "room-c"],
+    },
   ]);
   expect(displayedOrder()).toEqual(staged);
   expect(fixture.readOrder).toHaveBeenCalledTimes(2);
@@ -491,4 +498,62 @@ it("renders Coordinator ApprovalQueued on patrol order save as a neutral notice 
   expect(screen.getByRole("status").textContent).toContain(
     en.approvals.queuedBody,
   );
+  // Coordinator queued approval must revert displayed rooms to active live order.
+  expect(displayedOrder()).toEqual(original);
+  expect(saveButton().disabled).toBe(true);
+});
+
+it("offers Reload order to discard a dirty draft and adopt co-located room CRUD changes", async () => {
+  await ready();
+  act(moveFirstDown);
+  expect(displayedOrder()).toEqual(staged);
+  // Simulate co-located room deletion updating the server patrol order.
+  fixture.serverOrder = fixture.catalogue.slice(0, 2).map((room) => ({ ...room }));
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: key(), exact: true });
+  });
+  expect(fixture.readOrder).toHaveBeenCalledTimes(2);
+  expect(queryClient.getQueryData(key())).toHaveLength(2);
+  await waitFor(() =>
+    expect(
+      within(section()).getByText(en.roomOrder.catalogChanged),
+    ).toBeTruthy(),
+  );
+  const reloadBtn = within(section()).getByRole("button", {
+    name: en.roomOrder.reload,
+  });
+  fireEvent.click(reloadBtn);
+  expect(displayedOrder()).toEqual(["Synthetic Room A", "Synthetic Room B"]);
+  expect(saveButton().disabled).toBe(true);
+});
+
+it("forwards legacy /admin/crew#application-* and #request-* links on hashchange", async () => {
+  const replace = vi.fn();
+  const originalLocation = window.location;
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: { ...originalLocation, hash: "", replace },
+  });
+  try {
+    showRoster();
+    await waitFor(() => expect(fixture.requests.length).toBeGreaterThan(0));
+    expect(replace).not.toHaveBeenCalled();
+    (window.location as { hash: string }).hash = "#application-abc123";
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(replace).toHaveBeenCalledWith(
+      "/admin/crew-review#application-abc123",
+    );
+    (window.location as { hash: string }).hash = "#request-xyz_789";
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(replace).toHaveBeenCalledWith("/admin/crew-review#request-xyz_789");
+  } finally {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: originalLocation,
+    });
+  }
 });

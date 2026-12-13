@@ -5,6 +5,7 @@ import { InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
 import { focusFirstInvalid } from "./ui/form-validation";
+import { FieldRequirement } from "./field-requirement";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   hasPersonNameErrors,
@@ -87,7 +88,9 @@ function AccountProfileForm({
   const t = useTranslations("accountProfile");
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
+  const actionReview = useTranslations("actionReview");
   const [saved, setSaved] = useState(false);
+  const [reason, setReason] = useState("");
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const committed = useRef(false);
@@ -127,7 +130,8 @@ function AccountProfileForm({
       draft.names.firstName === base.names.firstName &&
       draft.names.lastName === base.names.lastName &&
       draft.names.preferredName === base.names.preferredName &&
-      draft.names.alternativeNames === base.names.alternativeNames,
+      draft.names.alternativeNames === base.names.alternativeNames &&
+      reason === "",
     onAdopted: () => {
       setValidationAttempted(false);
     },
@@ -179,6 +183,7 @@ function AccountProfileForm({
         names: nameDraft(latest),
         legacyName: unsplitLegacyName(latest),
       });
+      if (afterSave) setReason("");
       setValidationAttempted(false);
       setRefreshFailed(false);
       setNeedsRefresh(false);
@@ -225,6 +230,7 @@ function AccountProfileForm({
             requestAnimationFrame(() => focusFirstInvalid(formRef.current));
             return;
           }
+          const trimmedReason = reason.trim();
           setValidationAttempted(false);
           submitting.current = true;
           save.mutate({
@@ -232,6 +238,7 @@ function AccountProfileForm({
             name,
             ...identity.fields,
             expectedProfileVersion,
+            ...(trimmedReason ? { reason: trimmedReason } : {}),
           });
         }}
       >
@@ -272,6 +279,20 @@ function AccountProfileForm({
             legacyName={legacyName}
             originalValue={originalNames}
           />
+          <label className="block">
+            <span className="label">
+              {actionReview("reasonLabel")}
+              <FieldRequirement state="optional" />
+            </span>
+            <textarea
+              className="textarea w-full"
+              rows={2}
+              maxLength={1000}
+              placeholder={actionReview("reasonPlaceholder")}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </label>
           {save.error?.data?.approvalId && (
             <InlineNotice tone="warning" announcement="status">
               {approvals("queuedBody")}

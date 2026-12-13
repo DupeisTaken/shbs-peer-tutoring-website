@@ -73,6 +73,10 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           noValidate
           action={formAction}
           onSubmit={(event) => {
+            if (pending) {
+              event.preventDefault();
+              return;
+            }
             if (!codeValid) {
               event.preventDefault();
               markCodeAttempted();
@@ -139,7 +143,15 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
           </button>
         </form>
 
-        <form action={formAction} className="w-full">
+        <form
+          action={formAction}
+          onSubmit={(event) => {
+            if (pending || cooldownSeconds > 0 || resendsExhausted) {
+              event.preventDefault();
+            }
+          }}
+          className="w-full"
+        >
           <input type="hidden" name="step" value="resend" />
           <input type="hidden" name="callbackUrl" value={callbackUrl} />
           <button
@@ -172,6 +184,10 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
       noValidate
       action={formAction}
       onSubmit={(event) => {
+        if (pending) {
+          event.preventDefault();
+          return;
+        }
         // Read live DOM values so browser autofill without synthetic onChange submits cleanly.
         const formData = new FormData(event.currentTarget);
         const rawIdentifier = formData.get("identifier");
