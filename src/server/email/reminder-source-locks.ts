@@ -23,6 +23,10 @@ async function tryProtocol(tx: TransactionDb, key: string) {
   if (!result?.locked) throw new ReminderSourceBusy();
 }
 
+export type LockedReminderSourceContext = {
+  cohort?: Awaited<ReturnType<typeof readCurrentSessionReminderCohort>>;
+};
+
 /** Acquire source fences before the outbox row, in the same transaction as its
  * final validator and SENDING stamp. Parent UPDATE locks fence FK additions;
  * SHARE locks on existing joins fence removals. No lock survives into SMTP.
@@ -32,6 +36,7 @@ async function tryProtocol(tx: TransactionDb, key: string) {
 export async function lockEventReminderSource(
   tx: TransactionDb,
   row: Pick<EmailDelivery, "userId" | "context">,
+  lockedContext?: LockedReminderSourceContext,
 ): Promise<boolean> {
   const source = eventReminderSource(row.context);
   if (!source || !row.userId) return false;
@@ -90,6 +95,7 @@ export async function lockEventReminderSource(
       prelockedUsers: true,
     });
     if (!cohort) return false;
+    if (lockedContext) lockedContext.cohort = cohort;
     await tx.$queryRaw`SELECT id FROM "Term" WHERE id=${cohort.plan.termId} FOR SHARE NOWAIT`;
     if (cohort.roomId)
       await tx.$queryRaw`SELECT id FROM "Room" WHERE id=${cohort.roomId} FOR SHARE NOWAIT`;

@@ -51,6 +51,7 @@ export async function getSchoolCalendarDatedSessionUserIds(
     throw new Error(
       "Too many dated sessions to safely resolve calendar recipients.",
     );
+  if (!cohortRows.length && !requests.length) return [];
   const [refreshSchedules, requestSources] = await Promise.all([
     readSessionRefreshSchedules(tx),
     readSessionRequestSources(tx, requests),

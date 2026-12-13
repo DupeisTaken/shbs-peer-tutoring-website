@@ -5,6 +5,7 @@ import { validateEventReminder } from "./event-reminders";
 import {
   isReminderSourceBusy,
   lockEventReminderSource,
+  type LockedReminderSourceContext,
 } from "./reminder-source-locks";
 import {
   admitRecoveryGenericDelivery,
@@ -92,12 +93,17 @@ function reminderSelection(row: ReminderSelection) {
     row.context,
   ]);
 }
+export type ReminderAdmissionOutcome = {
+  terminal?: boolean;
+  deferred?: boolean;
+};
 export async function admitReminderNotice(
   db: DomainDb,
   id: string,
   leaseUntil: Date,
   priorAttemptId: string | null,
   expected?: ReminderSelection,
+  outcome?: ReminderAdmissionOutcome,
 ) {
   return inTransaction(db, async (tx) => {
     // DomainDb also accepts a caller-owned transaction. A failed NOWAIT statement
@@ -111,6 +117,7 @@ export async function admitReminderNotice(
       await tx.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
       let preparedSelection: string | undefined;
       let sourcePresent = false;
+      const lockedContext: LockedReminderSourceContext = {};
       const admitted = await admitRecoveryGenericDelivery(
         tx,
         id,
@@ -131,13 +138,25 @@ export async function admitReminderNotice(
                 reminderSelection(row) === reminderSelection(expected))
             ) {
               preparedSelection = reminderSelection(row);
-              sourcePresent = await lockEventReminderSource(client, row);
+              sourcePresent = await lockEventReminderSource(
+                client,
+                row,
+                lockedContext,
+              );
             }
           },
-          eligible: (client, row) =>
-            sourcePresent && preparedSelection === reminderSelection(row)
-              ? validateEventReminder(client, row)
-              : Promise.resolve(false),
+          eligible: async (client, row) => {
+            const ok =
+              sourcePresent && preparedSelection === reminderSelection(row)
+                ? lockedContext.cohort
+                  ? await validateEventReminder(client, row, undefined, {
+                      preloadedCohort: lockedContext.cohort,
+                    })
+                  : await validateEventReminder(client, row)
+                : false;
+            if (!ok && outcome) outcome.terminal = true;
+            return ok;
+          },
         },
       );
       await tx.$queryRaw`SELECT set_config('lock_timeout', ${previous?.timeout ?? "0"}, true)`;
@@ -147,6 +166,7 @@ export async function admitReminderNotice(
       await tx.$executeRaw`ROLLBACK TO SAVEPOINT reminder_admission_scope`;
       await tx.$executeRaw`RELEASE SAVEPOINT reminder_admission_scope`;
       if (!isReminderSourceBusy(error)) throw error;
+      if (outcome) outcome.deferred = true;
       // A source writer won the fence. Release only this worker's unchanged lease;
       // the next poll revalidates current state without spending an SMTP attempt.
       await tx.emailDelivery.updateMany({

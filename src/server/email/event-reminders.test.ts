@@ -123,9 +123,23 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
     },
     pairing: {
       findMany: vi.fn(
-        async (args: { include?: unknown; where: { dayOfWeek?: number; id?: { notIn: string[] }; AND?: { id?: string | { notIn: string[] } }[] } }) =>
-          kind !== "tutoring" || !state.sourceExists || args.where.id?.notIn.includes(pairing.id) ||
-          args.where.AND?.some(clause => typeof clause.id === "object" && clause.id.notIn.includes(pairing.id))
+        async (args: {
+          include?: unknown;
+          where: {
+            dayOfWeek?: number;
+            id?: string | { notIn?: string[] };
+            AND?: { id?: string | { notIn?: string[] } }[];
+          };
+        }) =>
+          kind !== "tutoring" ||
+          !state.sourceExists ||
+          (typeof args.where.id === "object" &&
+            args.where.id.notIn?.includes(pairing.id)) ||
+          args.where.AND?.some(
+            (clause) =>
+              typeof clause.id === "object" &&
+              clause.id.notIn?.includes(pairing.id),
+          )
             ? []
             : args.include
               ? [pairing]
@@ -134,8 +148,25 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
                 : [],
       ),
     },
-    pairingExecutionSuccessor: { findMany: vi.fn(async (args: { where?: { targetPairingId: { in: string[] } } }) =>
-      successors.filter(row => !args.where || args.where.targetPairingId.in.includes(row.targetPairingId))) },
+    pairingExecutionSuccessor: {
+      findMany: vi.fn(
+        async (args?: {
+          where?: {
+            sourcePairingId?: { in: string[] };
+            targetPairingId?: { in: string[] };
+          };
+        }) =>
+          successors.filter((row) => {
+            if (args?.where?.sourcePairingId) {
+              return args.where.sourcePairingId.in.includes(row.sourcePairingId);
+            }
+            if (args?.where?.targetPairingId) {
+              return args.where.targetPairingId.in.includes(row.targetPairingId);
+            }
+            return true;
+          }),
+      ),
+    },
     schoolCalendarDay: {
       findUnique: vi.fn(async () =>
         state.holiday ? { isSchoolDay: false } : null,
@@ -613,5 +644,90 @@ describe("upcoming event reminders", () => {
     expect(
       canExcusePersonalMeeting(start, new Date(cutoff.getTime() + 1)),
     ).toBe(false);
+  });
+
+  it("candidate-filters supersededPairingIds for standalone and grouped tutoring occurrences", async () => {
+    const f = fixture("tutoring");
+    await queueEventReminders(f.db, hourBefore);
+    const row = [...f.rows.values()][0]!;
+    f.client.pairingExecutionSuccessor.findMany.mockClear();
+    expect(await validateEventReminder(f.db, row, hourBefore)).toBe(true);
+    expect(f.client.pairingExecutionSuccessor.findMany).toHaveBeenCalledWith({
+      where: { sourcePairingId: { in: ["pairing"] } },
+      select: { sourcePairingId: true },
+    });
+
+    // Grouped occurrence also filters strictly by group member IDs.
+    f.pairing.groupId = "group-1";
+    const groupMembers = [
+      f.pairing,
+      { ...f.pairing, id: "pairing-2", subject: "Physics" },
+    ];
+    f.client.pairing.findMany.mockImplementation(async (args) =>
+      args.include || args.where.dayOfWeek === 3 ? groupMembers : [],
+    );
+    f.rows.clear();
+    f.client.pairingExecutionSuccessor.findMany.mockClear();
+    await queueEventReminders(f.db, hourBefore);
+    expect(f.client.pairingExecutionSuccessor.findMany).toHaveBeenCalledWith({
+      where: { sourcePairingId: { in: ["pairing", "pairing-2"] } },
+      select: { sourcePairingId: true },
+    });
+  });
+
+  it("batches createMany once per page and avoids updateMany churn on unchanged repeat sweeps", async () => {
+    const f = fixture("meeting");
+    const secondUser = {
+      ...f.user,
+      id: "user-2",
+      email: "user2@example.test",
+      emails: [{ email: "user2@example.test", verifiedAt: new Date() }],
+    };
+    f.client.user.findMany.mockResolvedValue([f.user, secondUser]);
+    const findManyDeliveries = vi.fn(
+      async ({
+        where,
+      }: {
+        where: {
+          reminderKey: { in: string[] };
+          NOT: { context: { equals: string } };
+        };
+      }) =>
+        where.reminderKey.in
+          .map((key) => f.rows.get(key))
+          .filter(
+            (row): row is Delivery =>
+              !!row &&
+              ["PENDING", "SKIPPED"].includes(row.status) &&
+              row.leaseUntil === null &&
+              row.context.fingerprint !== where.NOT.context.equals,
+          )
+          .map((row) => ({ reminderKey: row.reminderKey })),
+    );
+    const dbWithFindMany = Object.assign({}, f.client, {
+      emailDelivery: {
+        ...f.client.emailDelivery,
+        findMany: findManyDeliveries,
+      },
+    }) as unknown as DomainDb;
+
+    // First sweep queues both users in ONE createMany call.
+    expect(await queueEventReminders(dbWithFindMany, hourBefore)).toBe(2);
+    expect(f.client.emailDelivery.createMany).toHaveBeenCalledTimes(1);
+    expect(f.client.emailDelivery.updateMany).not.toHaveBeenCalled();
+
+    // Second sweep during the grace window with unchanged fingerprint does 0 updateMany calls.
+    f.client.emailDelivery.createMany.mockClear();
+    findManyDeliveries.mockClear();
+    expect(await queueEventReminders(dbWithFindMany, hourBefore)).toBe(0);
+    expect(f.client.emailDelivery.createMany).toHaveBeenCalledTimes(1);
+    expect(findManyDeliveries).toHaveBeenCalledTimes(1);
+    expect(f.client.emailDelivery.updateMany).not.toHaveBeenCalled();
+
+    // Changing the title updates ONLY stale rows.
+    f.meeting.title = "Renamed meeting";
+    f.client.emailDelivery.updateMany.mockClear();
+    expect(await queueEventReminders(dbWithFindMany, hourBefore)).toBe(2);
+    expect(f.client.emailDelivery.updateMany).toHaveBeenCalledTimes(2);
   });
 });
