@@ -366,6 +366,7 @@ model Notification {
   @@index([userId, readAt])
   @@index([userId, readAt, category])
   @@index([userId, createdAt])
+  @@index([event, createdAt])
 }
 
 /// Overrides inherit legacy email preferences when absent; badge muting never hides inbox rows.
@@ -3267,6 +3268,7 @@ model SessionPlanCohort {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([startsAt, status])
+  @@index([status, date])
   @@index([planId])
 }
 

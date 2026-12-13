@@ -143,7 +143,7 @@ const BASE_WORKER_ROUTES: Record<string, readonly string[]> = {
   // scheduled_refresh & school_hours
   nextRecruitmentPreparation: ["scheduled_refresh"],
   programFeature: ["scheduled_refresh", "school_hours"],
-  user: ["scheduled_refresh"],
+  user: ["scheduled_refresh", "notifications"],
   schoolHoursSchedule: ["school_hours"],
   schoolHoursReport: ["school_hours"],
 };
