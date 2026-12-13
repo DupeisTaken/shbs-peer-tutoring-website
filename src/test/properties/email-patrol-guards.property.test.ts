@@ -35,7 +35,27 @@ import {
   patrolOverlapsSessionWindow,
   resolveMergedSurvivorId,
 } from "~/server/crew/flags";
-import { programDateKey, programMinuteOfDay } from "~/lib/program-time";
+import {
+  parseProgramDateTime,
+  programDateKey,
+  programMinuteOfDay,
+} from "~/lib/program-time";
+import {
+  nextCalendarDate,
+  resolveSchoolCalendarDay,
+  type SchoolCalendarOverride,
+} from "~/lib/school-calendar";
+import {
+  computeNextRecurringReminderWakeMs,
+  emailDeliveryPriorityRank,
+  minEligibleSchoolCalendarDate,
+  partitionDeliveryLanes,
+} from "~/server/email/notification-delivery";
+import {
+  compareStuckDeliveryOrder,
+  isStuckDeliveryEligibleForRequeue,
+} from "~/server/email/resend-stuck";
+import { schoolCalendarReminderDue } from "~/server/school-calendar-notifications";
 import {
   PATROL_CREDIT_INTERVAL_MS,
   isRecentPatrol,
@@ -3008,5 +3028,319 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue guards, and calendar wake math (#1005, #1012)", () => {
+  const categoryArb = fc.constantFrom(
+    "security",
+    "request_service",
+    "school_hours",
+    "reminder",
+    "review",
+    "messages",
+    "info",
+    "information",
+    "monthly_hours",
+    "unknown_legacy",
+  );
+
+  it("#1005 emailDeliveryPriorityRank and compareStuckDeliveryOrder enforce strict urgency ordering and total weak order", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            id: safeIdArb(2, 10),
+            category: categoryArb,
+            createdAt: boundedDateArb,
+          }),
+          { minLength: 2, maxLength: 30 },
+        ),
+        (rows) => {
+          const unique = Array.from(
+            new Map(rows.map((r) => [r.id, r])).values(),
+          );
+          const sorted = [...unique].sort(compareStuckDeliveryOrder);
+          for (let i = 1; i < sorted.length; i++) {
+            const prev = sorted[i - 1]!;
+            const curr = sorted[i]!;
+            const prevRank = emailDeliveryPriorityRank(prev.category);
+            const currRank = emailDeliveryPriorityRank(curr.category);
+            expect(prevRank).toBeLessThanOrEqual(currRank);
+            if (prevRank === currRank) {
+              expect(prev.createdAt.getTime()).toBeLessThanOrEqual(
+                curr.createdAt.getTime(),
+              );
+              if (prev.createdAt.getTime() === curr.createdAt.getTime()) {
+                expect(prev.id.localeCompare(curr.id)).toBeLessThanOrEqual(0);
+              }
+            }
+            // Antisymmetry of comparator
+            expect(Math.sign(compareStuckDeliveryOrder(prev, curr))).toBe(
+              -Math.sign(compareStuckDeliveryOrder(curr, prev)),
+            );
+          }
+          // Strict tier dominance regardless of timestamp
+          expect(emailDeliveryPriorityRank("security")).toBeLessThan(
+            emailDeliveryPriorityRank("request_service"),
+          );
+          expect(emailDeliveryPriorityRank("request_service")).toBe(
+            emailDeliveryPriorityRank("school_hours"),
+          );
+          expect(emailDeliveryPriorityRank("school_hours")).toBeLessThan(
+            emailDeliveryPriorityRank("reminder"),
+          );
+          expect(emailDeliveryPriorityRank("reminder")).toBeLessThan(
+            emailDeliveryPriorityRank("review"),
+          );
+          expect(emailDeliveryPriorityRank("review")).toBe(
+            emailDeliveryPriorityRank("messages"),
+          );
+          expect(emailDeliveryPriorityRank("messages")).toBeLessThan(
+            emailDeliveryPriorityRank("info"),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1005 partitionDeliveryLanes preserves exact bijection, strict channel isolation, and per-recipient serial order", () => {
+    const itemArb = fc.record({
+      id: safeIdArb(3, 12),
+      category: categoryArb,
+      userId: fc.option(fc.constantFrom("u1", "u2", "u3", "u4"), { nil: null }),
+      recipient: fc.constantFrom("a@ex.test", "b@ex.test", "c@ex.test"),
+    });
+    fc.assert(
+      fc.property(fc.array(itemArb, { minLength: 0, maxLength: 40 }), (raw) => {
+        const items = raw.map((item, idx) => ({ ...item, id: `${item.id}-${idx}` }));
+        const indexById = new Map(items.map((item, idx) => [item.id, idx]));
+        const { security, program } = partitionDeliveryLanes(items);
+
+        const flatSecurity = security.flat();
+        const flatProgram = program.flat();
+
+        // Exact bijection: no drops, no duplicates
+        expect(flatSecurity.length + flatProgram.length).toBe(items.length);
+        expect(new Set([...flatSecurity, ...flatProgram].map((r) => r.id)).size).toBe(
+          items.length,
+        );
+
+        // Strict channel separation
+        expect(flatSecurity.every((r) => r.category === "security")).toBe(true);
+        expect(flatProgram.every((r) => r.category !== "security")).toBe(true);
+
+        // Within each lane: disjoint keys per bucket, original order preserved within
+        // each bucket, and buckets ordered by their first claimed item.
+        for (const lane of [security, program]) {
+          const seenKeys = new Set<string>();
+          let prevBucketFirstIdx = -1;
+          for (const bucket of lane) {
+            expect(bucket.length).toBeGreaterThan(0);
+            const firstIdx = indexById.get(bucket[0]!.id)!;
+            expect(firstIdx).toBeGreaterThan(prevBucketFirstIdx);
+            prevBucketFirstIdx = firstIdx;
+
+            const bucketKey = bucket[0]!.userId
+              ? `user:${bucket[0]!.userId}`
+              : `anon:${bucket[0]!.recipient}`;
+            expect(seenKeys.has(bucketKey)).toBe(false);
+            seenKeys.add(bucketKey);
+
+            let prevIdx = -1;
+            for (const item of bucket) {
+              const key = item.userId
+                ? `user:${item.userId}`
+                : `anon:${item.recipient}`;
+              expect(key).toBe(bucketKey);
+              const idx = indexById.get(item.id)!;
+              expect(idx).toBeGreaterThan(prevIdx);
+              prevIdx = idx;
+            }
+          }
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1005 isStuckDeliveryEligibleForRequeue always rejects retired monthly_hours, recovery cancellations, expired reminders, and closed-window calendar rows", () => {
+    const baseNow = new Date("2026-11-02T05:00:00.000Z"); // 13:00 Asia/Shanghai (past 12:00 cutoff!)
+    const env = {
+      now: baseNow,
+      timeZone: "Asia/Shanghai",
+      securityAvailable: true,
+      serviceAvailable: true,
+      programAvailable: true,
+    };
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("FAILED", "PENDING", "SENT", "SKIPPED", "UNCERTAIN"),
+        fc.integer({ min: 0, max: 6 }),
+        categoryArb,
+        fc.boolean(),
+        fc.integer({ min: -120, max: 2000 }),
+        fc.constantFrom(60, 1440),
+        (status, attempts, category, recoveryCancelled, startOffsetMin, leadMinutes) => {
+          const startsAt = new Date(
+            baseNow.getTime() + startOffsetMin * 60_000,
+          ).toISOString();
+          const eligible = isStuckDeliveryEligibleForRequeue(
+            {
+              status,
+              attempts,
+              category,
+              event:
+                category === "reminder"
+                  ? "meeting_upcoming"
+                  : "program_update",
+              userId: "u1",
+              attemptStartedAt: null,
+              leaseUntil: null,
+              context:
+                category === "reminder" ? { startsAt, leadMinutes } : null,
+              recoveryCancelled,
+            },
+            env,
+          );
+
+          if (category === "monthly_hours" || recoveryCancelled) {
+            expect(eligible).toBe(false);
+          }
+          if (status !== "FAILED" && !(status === "PENDING" && attempts > 0)) {
+            expect(eligible).toBe(false);
+          }
+          if (category === "reminder") {
+            const dueMs =
+              Date.parse(startsAt) - leadMinutes * 60_000 + 10 * 60_000;
+            const notExpired =
+              Date.parse(startsAt) > baseNow.getTime() &&
+              baseNow.getTime() <= dueMs;
+            if (!notExpired) expect(eligible).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // At 13:00 local on 2026-11-02:
+    // - school_calendar_upcoming for 2026-11-02 is closed (>= 12:00) -> rejected
+    // - school_calendar_upcoming for 2026-11-03 is eligible -> accepted
+    // - school_calendar_changed for 2026-11-02 is same-day -> accepted
+    // - school_calendar_changed for 2026-11-01 is past-date -> rejected
+    const calCandidate = (event: string, schoolDate: string) =>
+      isStuckDeliveryEligibleForRequeue(
+        {
+          status: "FAILED",
+          attempts: 5,
+          category: "info",
+          event,
+          userId: "u1",
+          attemptStartedAt: null,
+          leaseUntil: null,
+          context: { schoolDate },
+        },
+        env,
+      );
+    expect(calCandidate("school_calendar_upcoming", "2026-11-02")).toBe(false);
+    expect(calCandidate("school_calendar_upcoming", "2026-11-03")).toBe(true);
+    expect(calCandidate("school_calendar_changed", "2026-11-02")).toBe(true);
+    expect(calCandidate("school_calendar_changed", "2026-11-01")).toBe(false);
+    expect(calCandidate("school_calendar_reset", "2026-11-01")).toBe(false);
+  });
+
+  it("#1012 minEligibleSchoolCalendarDate agrees with schoolCalendarReminderDue and never masks Day 2+ evening reminders", () => {
+    const tzArb = fc.constantFrom("Asia/Shanghai", "America/New_York", "UTC");
+    const instantArb = fc
+      .integer({
+        min: Date.parse("2026-03-01T00:00:00Z"),
+        max: Date.parse("2026-12-31T23:59:00Z"),
+      })
+      .map((ms) => new Date(ms));
+
+    fc.assert(
+      fc.property(instantArb, tzArb, (now, timeZone) => {
+        const floor = minEligibleSchoolCalendarDate(now, timeZone);
+        const today = programDateKey(now, timeZone);
+        const tomorrow = nextCalendarDate(today);
+        const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        // Floor must always be today (before noon) or tomorrow (at/after noon).
+        expect([today, tomorrow]).toContain(floor);
+
+        // No date strictly before floor can ever be inside its advance reminder window.
+        for (const d of [yesterday, today]) {
+          if (d < floor) {
+            expect(schoolCalendarReminderDue(d, now, timeZone)).toBe(false);
+          }
+        }
+
+        // Consecutive active holidays [today, tomorrow]: picking MIN(date >= floor)
+        // MUST return tomorrow whenever tomorrow's advance window is open (after 18:00 today).
+        const selected = [today, tomorrow].find((d) => d >= floor)!;
+        if (schoolCalendarReminderDue(tomorrow, now, timeZone)) {
+          expect(selected).toBe(tomorrow);
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1012 computeNextRecurringReminderWakeMs matches resolveSchoolCalendarDay across weekend make-up days, swaps, and closures", () => {
+    const startMinArb = fc.integer({ min: 8 * 60, max: 18 * 60 });
+    const weekdayArb = fc.integer({ min: 1, max: 5 });
+
+    fc.assert(
+      fc.property(
+        weekdayArb,
+        startMinArb,
+        fc.boolean(),
+        (targetWeekday, startMin, isSchoolDay) => {
+          // 2026-11-07 is Saturday. Probe on Friday 2026-11-06 00:00 Asia/Shanghai.
+          const tz = "Asia/Shanghai";
+          const nowMs = parseProgramDateTime("2026-11-06T00:00", tz).getTime();
+          const slot = targetWeekday * 1440 + startMin;
+          const overrides: SchoolCalendarOverride[] = [
+            {
+              date: "2026-11-07",
+              isSchoolDay,
+              timetableWeekday: isSchoolDay ? targetWeekday : null,
+              active: true,
+            },
+            // Close the following civil occurrence of targetWeekday so Saturday's override is isolated.
+            {
+              date: "2026-11-06",
+              isSchoolDay: false,
+              timetableWeekday: null,
+              active: true,
+            },
+          ];
+
+          const wakeMs = computeNextRecurringReminderWakeMs(
+            nowMs,
+            tz,
+            [slot],
+            overrides,
+          );
+          const resolvedSat = resolveSchoolCalendarDay("2026-11-07", overrides);
+          const hh = String(Math.floor(startMin / 60)).padStart(2, "0");
+          const mm = String(startMin % 60).padStart(2, "0");
+          const expectedSatDue24h =
+            parseProgramDateTime(`2026-11-07T${hh}:${mm}`, tz).getTime() -
+            1440 * 60_000;
+
+          if (resolvedSat.effectiveTimetableWeekday === targetWeekday) {
+            expect(wakeMs).toBe(expectedSatDue24h);
+          } else {
+            expect(wakeMs).not.toBe(expectedSatDue24h);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 });
