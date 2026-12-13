@@ -1780,3 +1780,100 @@ it("rejects newly introduced work after review and preserves the original reques
   expect(JSON.stringify(fresh)).not.toContain("operational-review-private-proof");
   expect(await db.studentSurvey.findUnique({ where: { id: intake.id } })).toEqual(intake);
 });
+
+it("ignores ended-term and overdue unconfirmed surveys in review/finalization and omits stale past expiresAt when verificationDueAt is null (#1010)", async () => {
+  const grouped = await combine({ sources: [user("owner"), user("other")] });
+  const selection = {
+    personId: grouped.personId,
+    retainedUserId: "owner",
+    retireDuplicateLogins: true,
+  };
+  await db.term.create({
+    data: {
+      id: "ended-term",
+      name: "Ended Term",
+      schoolYear: "25-26",
+      quarter: "Q4",
+      active: false,
+    },
+  });
+  await db.studentSurvey.createMany({
+    data: [
+      {
+        email: "other@example.test",
+        intakeTermId: "ended-term",
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: "ended-term-intake-1010",
+        expiresAt: new Date("2020-01-01T00:00:00Z"),
+      },
+      {
+        email: "other@example.test",
+        intakeTermId: "current-term",
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: "overdue-intake-1010",
+        verificationDueAt: new Date("2020-01-01T00:00:00Z"),
+        expiresAt: new Date("2020-01-01T00:00:00Z"),
+      },
+    ],
+  });
+  const unblocked = await reviewPersonParticipation(db, selection);
+  expect(
+    unblocked.blockers.some((b) => b.reason === "UNCONFIRMED_INTAKE"),
+  ).toBe(false);
+  expect(unblocked.canRetireLogins).toBe(true);
+  expect(unblocked.outcome).toBe("GROUPED");
+
+  // A live active-term unconfirmed survey with verificationDueAt: null and an expired 24h link
+  // (matched via a verified alias so it coexists with the overdue primary-email row under the
+  // StudentSurvey_one_open_request partial unique index) still blocks retirement, but projects
+  // dueAt: null instead of surfacing the stale past expiresAt.
+  await db.accountEmail.create({
+    data: {
+      userId: "other",
+      email: "other-alias@example.test",
+      verifiedAt: new Date("2026-01-01T00:00:00Z"),
+    },
+  });
+  const staleLinkSurvey = await db.studentSurvey.create({
+    data: {
+      email: "other-alias@example.test",
+      intakeTermId: "current-term",
+      payload: {},
+      policyRevision: "original",
+      policySnapshot: {},
+      tokenHash: "stale-link-live-intake-1010",
+      verificationDueAt: null,
+      expiresAt: new Date("2020-01-01T00:00:00Z"),
+    },
+  });
+  const blocked = await reviewPersonParticipation(db, selection);
+  expect(blocked.blockers).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        reason: "UNCONFIRMED_INTAKE",
+        work: [
+          { kind: "STUDENT_SURVEY", id: staleLinkSurvey.id, dueAt: null },
+        ],
+      }),
+    ]),
+  );
+  expect(blocked.canRetireLogins).toBe(false);
+
+  // Removing the live survey lets finalization retire the duplicate login cleanly despite the ended/overdue rows.
+  await db.studentSurvey.delete({ where: { id: staleLinkSurvey.id } });
+  const finalReview = await reviewPersonParticipation(db, selection);
+  await expect(
+    finalizePersonParticipation(db, "head", {
+      ...selection,
+      fingerprint: finalReview.fingerprint,
+      reason,
+      acknowledged: true,
+      operationId: randomUUID(),
+      confirmPassword: password,
+    }),
+  ).resolves.toMatchObject({ ok: true, outcome: "GROUPED", retiredUserIds: ["other"] });
+});
