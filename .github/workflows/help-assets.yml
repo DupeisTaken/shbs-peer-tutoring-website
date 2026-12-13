@@ -22,12 +22,17 @@ on:
       - "prisma/seed*.ts"
       - "prisma/demo-*.ts"
       - "prisma/policies/**"
+      - "prisma/policies.ts"
+      - "prisma/default-subject-levels.ts"
       - "scripts/capture-help-screenshots.ts"
       - "scripts/render-help-pdfs.ts"
       - "scripts/check-help-captures.ts"
       - "scripts/help-capture-validation.ts"
       - "scripts/help-font-corpus.ts"
       - "scripts/unpack-help-assets.mjs"
+      - "scripts/ci-publish.mjs"
+      - "scripts/ci-publish-help-assets.mjs"
+      - ".github/help-playwright/**"
       - ".github/workflows/help-assets.yml"
       - "!**/*.test.*"
       - "!**/*.spec.*"
@@ -141,12 +146,16 @@ jobs:
           npm run db:seed
           npm run db:seed
       - name: Build production server (no Next.js DevTools overlay)
+        # Production build type-checking exhausted Node's 4 GiB heap; scope 6 GiB here.
         env:
           SHBS_BUILD_CPUS: "2"
+          NODE_OPTIONS: --max-old-space-size=6144
         run: npm run build
       - name: Install Playwright Chromium runtime
         run: |
-          npm --prefix /tmp/help-playwright install --no-save playwright@1.66.0
+          mkdir -p /tmp/help-playwright
+          cp .github/help-playwright/package.json .github/help-playwright/package-lock.json /tmp/help-playwright/
+          npm --prefix /tmp/help-playwright ci --ignore-scripts
           /tmp/help-playwright/node_modules/.bin/playwright install chromium --with-deps
       - name: Bake cropped screenshots, manifest and Geist PDF handbooks
         env:
@@ -288,36 +297,9 @@ jobs:
           INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
           INPUT_MAX_IMAGE_KB: ${{ inputs.max_image_kb || '110' }}
           INPUT_QUALITY: ${{ inputs.quality || '85' }}
-        run: |
-          [[ "$INPUT_CROP_MODE" == "focused" || "$INPUT_CROP_MODE" == "full-viewport" ]]
-          [[ "$INPUT_MAX_IMAGE_KB" =~ ^[1-9][0-9]{0,3}$ ]]
-          [[ "$INPUT_QUALITY" =~ ^[1-9][0-9]?$ ]] && (( INPUT_QUALITY >= 50 && INPUT_QUALITY <= 98 ))
-          TAG="help-assets-latest"
-          NOTES="Automatically baked Help screenshots and Geist PDF handbooks from \`${GITHUB_SHA:0:12}\` (crop_mode=${INPUT_CROP_MODE}, max_image_kb=${INPUT_MAX_IMAGE_KB}, quality=${INPUT_QUALITY})."
-          FILES=(
-            .validation/help-assets-bundle/help-assets-baked.tar.gz
-            .validation/help-assets-bundle/help-assets-baked.tar.gz.sha256
-            .validation/help-assets-bundle/captures.json
-          )
-          if [ -d .validation/help-handbooks-pdf ]; then
-            shopt -s nullglob
-            FILES+=(.validation/help-handbooks-pdf/*.pdf)
-            shopt -u nullglob
-          fi
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "${FILES[@]}" --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --target "$GITHUB_SHA" --notes "$NOTES" --repo "$GITHUB_REPOSITORY"
-          else
-            gh release create "$TAG" "${FILES[@]}" \
-              --target "$GITHUB_SHA" \
-              --title "Help Assets (Latest)" \
-              --prerelease \
-              --notes "$NOTES" \
-              --repo "$GITHUB_REPOSITORY"
-          fi
+        run: node scripts/ci-publish-help-assets.mjs release
       - name: Trigger image build with updated help assets
         if: ${{ github.event_name == 'push' || inputs.rebuild_image }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh workflow run docker-build.yml --ref main --repo "$GITHUB_REPOSITORY"
+        run: node scripts/ci-publish-help-assets.mjs dispatch
