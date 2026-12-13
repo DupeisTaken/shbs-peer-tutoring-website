@@ -513,7 +513,6 @@ function RequestsPageContent() {
   const tuteesPollInterval = useIdlePollInterval({
     enabled: !readOnly,
     activeIntervalMs: 60_000,
-    channelKey: "admin-requests-tutees",
     onResume: () => {
       void utils.admin.tutees.invalidate();
     },

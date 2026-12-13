@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { BellIcon } from "~/app/_components/icons";
+import { OptionalChunkBoundary } from "./optional-chunk-boundary";
 
 const DynamicNotificationBell = dynamic(
   () => import("./notification-bell-with-trpc").then((m) => m.NotificationBellWithTRPC),
@@ -31,6 +32,8 @@ export function LazyNotificationBell({
   identity?: string;
 }) {
   return (
-    <DynamicNotificationBell settingsHref={settingsHref} identity={identity} />
+    <OptionalChunkBoundary>
+      <DynamicNotificationBell settingsHref={settingsHref} identity={identity} />
+    </OptionalChunkBoundary>
   );
 }

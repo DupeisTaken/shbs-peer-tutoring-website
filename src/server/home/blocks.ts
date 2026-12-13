@@ -15,12 +15,22 @@ export async function getLayout(
   ownerKey: string,
   fallback: Block[] = [],
 ): Promise<Block[]> {
-  return readCachedHomeData(db, `layout:${ownerKey}`, async () => {
-    const row = await db.pageLayout.findUnique({ where: { ownerKey }, select: { blocks: true } });
-    if (!row) return fallback;
-    const parsed = layoutSchema.safeParse(row.blocks);
-    return parsed.success ? parsed.data : fallback;
-  });
+  // Cache only the raw validated stored layout (or `null` when absent/invalid)
+  // so callers supplying different `fallback` defaults never poison each other.
+  const stored = await readCachedHomeData<Block[] | null>(
+    db,
+    `layout:${ownerKey}`,
+    async () => {
+      const row = await db.pageLayout.findUnique({
+        where: { ownerKey },
+        select: { blocks: true },
+      });
+      if (!row) return null;
+      const parsed = layoutSchema.safeParse(row.blocks);
+      return parsed.success ? parsed.data : null;
+    },
+  );
+  return stored ?? fallback;
 }
 
 /** The landing page's block layout; DEFAULT_LAYOUT when unconfigured (today's page). */

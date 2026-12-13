@@ -10,6 +10,13 @@ import {
   validateCaptureReceipt,
   validateStepCaptureCoverage,
 } from "./help-capture-validation";
+import {
+  boxIntersectsFrame,
+  canLayoutCalloutsForDimensions,
+  ensureProfileComplete,
+  measureFrameCallouts,
+  projectedEncodedDimensions,
+} from "./capture-help-screenshots";
 
 type ReviewedCapture = HelpScreenshot & {
   review?: { acceptedAt: string; method: string };
@@ -408,4 +415,256 @@ void test("validateStepCaptureCoverage enforces coverage, binding, crop/aspect b
       ),
     /Capture points to a missing or reordered guide step/,
   );
+});
+
+void test("capture-help-screenshots validates crop intersection for explicit recipe.callouts and fallbacks", async () => {
+  assert.equal(
+    boxIntersectsFrame({ x: 100, y: 100, width: 80, height: 40 }, 50, 50, 400, 300),
+    true,
+  );
+  // Touching or outside on any edge does not intersect the crop.
+  for (const outside of [
+    { x: 0, y: 100, width: 50, height: 40 },
+    { x: 450, y: 100, width: 80, height: 40 },
+    { x: 100, y: 0, width: 80, height: 50 },
+    { x: 100, y: 350, width: 80, height: 40 },
+    { x: 100, y: 100, width: 0, height: 40 },
+  ]) {
+    assert.equal(
+      boxIntersectsFrame(outside, 50, 50, 400, 300),
+      false,
+      JSON.stringify(outside),
+    );
+  }
+
+  const boxes: Record<
+    string,
+    { x: number; y: number; width: number; height: number } | null
+  > = {
+    "#off-crop-right": { x: 700, y: 100, width: 120, height: 40 },
+    "#off-crop-below": { x: 100, y: 600, width: 120, height: 40 },
+    "#in-crop": { x: 150, y: 120, width: 100, height: 40 },
+    "main h1": { x: 700, y: 100, width: 200, height: 32 }, // off-crop on X
+    h1: { x: 120, y: 80, width: 180, height: 32 }, // inside crop
+  };
+  const makeLocator = (sel: string) => ({
+    count: async () => (boxes[sel] ? 1 : 0),
+    first: () => makeLocator(sel),
+    nth: () => makeLocator(sel),
+    locator: () => makeLocator(sel),
+    boundingBox: async () => boxes[sel] ?? null,
+    click: async () => undefined,
+    selectOption: async () => [],
+    inputValue: async () => "",
+  });
+  const fakePage = { locator: makeLocator };
+  const frame = { x: 100, y: 50, width: 400, height: 300 };
+  const stepTitle = { en: "Fallback step", zh: "回退步骤" };
+
+  // Explicit recipe.callouts outside the crop are skipped instead of clamped to crop edges.
+  const mixed = await measureFrameCallouts(
+    fakePage,
+    {
+      callouts: [
+        { selector: "#off-crop-right", label: { en: "Off right", zh: "右侧越界" } },
+        { selector: "#in-crop", label: { en: "In crop", zh: "裁剪内" } },
+        { selector: "#off-crop-below", label: { en: "Off below", zh: "底部越界" } },
+      ],
+    },
+    stepTitle,
+    frame,
+  );
+  assert.equal(mixed.length, 1);
+  assert.deepEqual(mixed[0]?.label, { en: "In crop", zh: "裁剪内" });
+  assert.deepEqual(mixed[0]?.bounds, {
+    x: 0.125,
+    y: 0.23333,
+    width: 0.25,
+    height: 0.13333,
+  });
+
+  // When every explicit callout is off-crop, fallbacks also enforce X+Y intersection.
+  const fallback = await measureFrameCallouts(
+    fakePage,
+    {
+      callouts: [
+        { selector: "#off-crop-right", label: { en: "Off right", zh: "右侧越界" } },
+      ],
+    },
+    stepTitle,
+    frame,
+  );
+  assert.equal(fallback.length, 1);
+  assert.deepEqual(fallback[0]?.label, stepTitle);
+  // Selected `h1` (x=120..300) rather than X-off-crop `main h1` (x=700..900).
+  assert.deepEqual(fallback[0]?.bounds, {
+    x: 0.05,
+    y: 0.1,
+    width: 0.45,
+    height: 0.10667,
+  });
+});
+
+void test("capture-help-screenshots aligns callout layout probes with post-resize encoded dimensions", () => {
+  assert.deepEqual(projectedEncodedDimensions(1280, 320, 640), {
+    width: 640,
+    height: 160,
+  });
+  // withoutEnlargement: narrow crops are never upscaled.
+  assert.deepEqual(projectedEncodedDimensions(500, 300, 1280), {
+    width: 500,
+    height: 300,
+  });
+
+  const longStep = makeArticle({
+    steps: [
+      {
+        title: { en: "Very long guidance step", zh: "非常长的引导步骤" },
+        body: sampleBody,
+        screenshot: "getting-started-step-1",
+      },
+    ],
+  }).steps[0]!;
+  const longLabelCallouts = [
+    {
+      bounds: { x: 0.1, y: 0.3, width: 0.3, height: 0.2 },
+      label: {
+        en: "Review every detail carefully before submitting this multi-line confirmation form in the workspace, including schedule windows, tutor assignments, and notification recipients",
+        zh: "提交前请仔细核对工作区表单中的每一项详细信息并确认无误，包括日程时间窗口、导师分配与通知接收人列表",
+      },
+    },
+  ];
+  const clip = { x: 0, y: 0, width: 1280, height: 280 };
+  const preResizeOk = canLayoutCalloutsForDimensions(longStep, {
+    id: "getting-started-step-1",
+    route: "/dashboard",
+    locale: "en",
+    role: "TUTOR",
+    width: clip.width,
+    height: clip.height,
+    clip,
+    callouts: longLabelCallouts,
+  });
+  assert.equal(
+    preResizeOk,
+    true,
+    "regression precondition: pre-resize 1280x280 clip passes layoutHelpCallouts",
+  );
+
+  // Downscaling to maxWidth=640 shrinks height to 140px, where the inline label no longer fits.
+  const projected = projectedEncodedDimensions(clip.width, clip.height, 640);
+  assert.deepEqual(projected, { width: 640, height: 140 });
+  const postResizeOk = canLayoutCalloutsForDimensions(longStep, {
+    id: "getting-started-step-1",
+    route: "/dashboard",
+    locale: "en",
+    role: "TUTOR",
+    width: projected.width,
+    height: projected.height,
+    clip,
+    callouts: longLabelCallouts,
+  });
+  assert.equal(
+    postResizeOk,
+    false,
+    "post-resize dimensions must reject crops whose encoded bitmap cannot fit inline labels",
+  );
+});
+
+void test("ensureProfileComplete scopes choice buttons via sections.nth(i) rather than :nth-of-type", async () => {
+  const seenSelectors: string[] = [];
+  const clicked: string[] = [];
+  const sectionStates = [
+    { pressed: 1, unpressed: 2 },
+    { pressed: 0, unpressed: 4 },
+    { pressed: 0, unpressed: 2 },
+  ];
+
+  const makeButtonLocator = (
+    sectionIdx: number,
+    kind: "pressed" | "unpressed",
+    btnIdx = 0,
+  ) => ({
+    count: async () =>
+      kind === "pressed"
+        ? sectionStates[sectionIdx]!.pressed
+        : sectionStates[sectionIdx]!.unpressed,
+    first: () => makeButtonLocator(sectionIdx, kind, 0),
+    nth: (idx: number) => makeButtonLocator(sectionIdx, kind, idx),
+    locator: () => {
+      throw new Error("unexpected nested locator on button");
+    },
+    boundingBox: async () => null,
+    click: async () => {
+      clicked.push(`section[${sectionIdx}].${kind}[${btnIdx}]`);
+    },
+    selectOption: async () => [],
+    inputValue: async () => "",
+  });
+
+  const makeSectionLocator = (sectionIdx: number | null) => ({
+    count: async () => sectionStates.length,
+    first: () => makeSectionLocator(0),
+    nth: (idx: number) => makeSectionLocator(idx),
+    locator: (sel: string) => {
+      seenSelectors.push(`section[${sectionIdx}].locator(${sel})`);
+      if (sectionIdx === null) throw new Error("must call nth(i) before scoping");
+      if (sel === 'button[aria-pressed="true"]') {
+        return makeButtonLocator(sectionIdx, "pressed");
+      }
+      if (sel === 'button[aria-pressed="false"]') {
+        return makeButtonLocator(sectionIdx, "unpressed");
+      }
+      throw new Error(`unexpected section child selector: ${sel}`);
+    },
+    boundingBox: async () => null,
+    click: async () => undefined,
+    selectOption: async () => [],
+    inputValue: async () => "",
+  });
+
+  const emptyLocator = (countVal = 0, onClick?: () => void) => ({
+    count: async () => countVal,
+    first: () => emptyLocator(countVal, onClick),
+    nth: () => emptyLocator(countVal, onClick),
+    locator: () => emptyLocator(0),
+    boundingBox: async () => null,
+    click: async () => {
+      onClick?.();
+    },
+    selectOption: async () => [],
+    inputValue: async () => "ok",
+  });
+
+  const fakePage = {
+    goto: async () => undefined,
+    addStyleTag: async () => undefined,
+    waitForLoadState: async () => undefined,
+    waitForSelector: async () => undefined,
+    evaluate: async <T,>() => undefined as T,
+    screenshot: async () => Buffer.alloc(0),
+    locator: (sel: string) => {
+      seenSelectors.push(sel);
+      assert.doesNotMatch(
+        sel,
+        /:nth-of-type/,
+        "ensureProfileComplete must not use per-parent :nth-of-type selectors",
+      );
+      if (sel === "dialog[open]") return emptyLocator(1);
+      if (sel === "dialog[open] select") return emptyLocator(0);
+      if (sel === "dialog[open] section") return makeSectionLocator(null);
+      if (sel === "dialog[open] button.btn-primary") {
+        return emptyLocator(1, () => clicked.push("submit"));
+      }
+      throw new Error(`unexpected page selector: ${sel}`);
+    },
+  };
+
+  await ensureProfileComplete(fakePage, "http://127.0.0.1:3027", "tutor");
+  assert.deepEqual(clicked, [
+    "section[1].unpressed[2]",
+    "section[2].unpressed[0]",
+    "submit",
+  ]);
+  assert.ok(seenSelectors.includes('section[1].locator(button[aria-pressed="false"])'));
 });
