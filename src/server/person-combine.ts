@@ -20,6 +20,10 @@ import {
 import { linkTuteeHistory, previewHistoryLinkInTransaction } from "./tutee-history";
 import { supersededPairingIds } from "./participant-execution";
 import { personSourceEvidence } from "./person-source-evidence";
+import {
+  liveUnconfirmedSurveyDueAt,
+  liveUnconfirmedSurveyWhere,
+} from "./live-unconfirmed-survey";
 
 export const personCombineSelection = z.object({
   sources: z
@@ -67,8 +71,10 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
     ? personCombineSelection.extend({ sources: z.array(personSource).min(1) }).parse(raw)
     : personCombineSelection.parse(raw);
   const graph = await personGraph(db, input.sources);
+  const now = new Date();
   const term = await db.term.findFirst({
     where: { active: true },
+    orderBy: { createdAt: "desc" },
     select: { id: true },
   });
   const live = graph.users.filter(
@@ -117,20 +123,31 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
     where: { tutorId: { in: graph.tutors.map((r) => r.id) }, state: "PENDING" },
     orderBy: { id: "asc" },
   });
-  const openIntakes = await db.studentSurvey.findMany({
-    where: {
-      email: {
-        in: live.flatMap((r) => [
-          r.email,
-          ...r.emails.map((address) => address.email),
-        ]),
-      },
-      state: "OPEN",
-      confirmedAt: null,
-    },
-    select: { id: true, email: true, tuteeId: true, submittedAt: true, verificationDueAt: true, expiresAt: true },
-    orderBy: { id: "asc" },
-  });
+  const liveEmails = [
+    ...new Set(
+      live.flatMap((r) => [
+        r.email,
+        ...r.emails.map((address) => address.email),
+      ]),
+    ),
+  ];
+  const openIntakes =
+    term && liveEmails.length
+      ? await db.studentSurvey.findMany({
+          where: liveUnconfirmedSurveyWhere(term.id, now, {
+            email: { in: liveEmails },
+          }),
+          select: {
+            id: true,
+            email: true,
+            tuteeId: true,
+            submittedAt: true,
+            verificationDueAt: true,
+            expiresAt: true,
+          },
+          orderBy: { id: "asc" },
+        })
+      : [];
   // An archived label alone is insufficient if a recurring assignment still
   // depends on that login. Old-period assignments remain immutable evidence.
   const currentAssignments = await db.pairing.findMany({
@@ -192,8 +209,8 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
     db.approvalRequest.findMany({ where: { state: "PENDING" }, select: { id: true, requesterId: true, payload: true }, orderBy: { id: "asc" } }),
     db.crewStatusRequest.findMany({ where: { userId: { in: live.map((r) => r.id) }, state: "PENDING" }, select: { id: true, userId: true, eligibleAt: true }, orderBy: { id: "asc" } }),
     db.studentRequestReview.findMany({ where: { state: "PENDING", OR: [{ requestedByUserId: { in: live.map((r) => r.id) } }, { legacyTuteeId: { in: graph.tutees.map((r) => r.id) } }] }, select: { id: true, requestedByUserId: true, legacyTuteeId: true }, orderBy: { id: "asc" } }),
-    db.tuteeHistoryInvitation.findMany({ where: { tuteeId: { in: graph.tutees.map((r) => r.id) }, expiresAt: { gt: new Date() } }, select: { tuteeId: true, expiresAt: true }, orderBy: { tuteeId: "asc" } }),
-    db.historicalRecordInvitation.findMany({ where: { claimedAt: null, expiresAt: { gt: new Date() }, OR: [...graph.tutors.map((r) => ({ sources: { array_contains: [{ kind: "TUTOR", id: r.id }] } })), ...graph.tutees.map((r) => ({ sources: { array_contains: [{ kind: "TUTEE", id: r.id }] } }))] }, select: { scopeKey: true, sources: true, expiresAt: true }, orderBy: { scopeKey: "asc" } }),
+    db.tuteeHistoryInvitation.findMany({ where: { tuteeId: { in: graph.tutees.map((r) => r.id) }, expiresAt: { gt: now } }, select: { tuteeId: true, expiresAt: true }, orderBy: { tuteeId: "asc" } }),
+    db.historicalRecordInvitation.findMany({ where: { claimedAt: null, expiresAt: { gt: now }, OR: [...graph.tutors.map((r) => ({ sources: { array_contains: [{ kind: "TUTOR", id: r.id }] } })), ...graph.tutees.map((r) => ({ sources: { array_contains: [{ kind: "TUTEE", id: r.id }] } }))] }, select: { scopeKey: true, sources: true, expiresAt: true }, orderBy: { scopeKey: "asc" } }),
   ]);
   for (const request of pendingTutorRequests) {
     const source = graph.tutors.find((row) => row.id === request.tutorId);
@@ -211,7 +228,7 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
   for (const survey of openIntakes) {
     const sources = live.filter((r) => [r.email, ...r.emails.map((e) => e.email)].includes(survey.email)).map((r) => userSource(r.id));
     const affectsRetirement = sources.some((s) => s.id !== retained?.id);
-    blockers.push(personReviewItem("UNCONFIRMED_INTAKE", sources, "/admin/requests", { work: [{ kind: "STUDENT_SURVEY", id: survey.id, dueAt: survey.verificationDueAt ?? survey.expiresAt }], blocksFinalization: input.retireDuplicateLogins && affectsRetirement, blocksRetirement: affectsRetirement }));
+    blockers.push(personReviewItem("UNCONFIRMED_INTAKE", sources, "/admin/requests", { work: [{ kind: "STUDENT_SURVEY", id: survey.id, dueAt: liveUnconfirmedSurveyDueAt(survey, now) }], blocksFinalization: input.retireDuplicateLogins && affectsRetirement, blocksRetirement: affectsRetirement }));
   }
   for (const invitation of historyInvitations)
     blockers.push(personReviewItem("PENDING_HISTORY_INVITATION", [{ kind: "TUTEE", id: invitation.tuteeId }], "/admin/tutees", { work: [{ kind: "TUTEE_HISTORY_INVITATION", id: invitation.tuteeId, dueAt: invitation.expiresAt }] }));

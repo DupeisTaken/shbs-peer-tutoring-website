@@ -46,8 +46,10 @@ import { emailSender, isEmailDeliveryAvailable } from "./email/sender";
 import { tutoringSignupEmailCopy } from "./email/direct-email-copy";
 import { emailOrigin } from "./email/urls";
 import { requireSchoolParticipation } from "./school-departure";
-import { signupRejected } from "./signup-admission";
+import { signupRejected, tryWithSignupLease } from "./signup-admission";
 import { getProgramTimeZone } from "./program/time-zone";
+import { expireStudentRequests } from "./student-request-state";
+import { remainingActiveSubjectCount } from "~/lib/subject-drop";
 
 type Input = z.infer<typeof surveyInput>;
 const hashKey = (key: string) => createHash("sha256").update(key).digest("hex");
@@ -126,6 +128,7 @@ export async function stageStudentSignupIntent(
       code: "PRECONDITION_FAILED",
       message: "Email delivery is unavailable. Contact the team.",
     });
+  await expireStudentRequests(db);
   const result = await inTransaction(db, async (tx) => {
     // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE
     // -> policy:tutee-policy -> course-catalogue -> student-signup-intent / student-survey.
@@ -433,52 +436,67 @@ export async function resendStudentSignupIntent(
   id: string,
   email: string,
 ) {
-  const intent = await inTransaction(db, async (tx) => {
-    await lockEntity(tx, "program:period");
-    await lockUsernameNamespace(tx);
-    await lockCatalogue(tx);
-    await lockEntity(tx, `student-signup-intent-id:${id}`);
-    const source = await validStudentSignupIntent(tx, id);
-    await lockStudentRequestReview(tx, source.row);
-    const fresh = await validStudentSignupIntent(tx, id);
-    if (fresh.intent.email !== email) throw invalid();
-    return fresh.intent;
-  });
-  // Rotate only this staged challenge after delivery succeeds; original request proof is untouched.
-  const replacement = {
-    ...intent,
-    tokenHash: hashKey(
-      freshSurveyToken(intent.tokenHash, intent.emailCodeVersion),
-    ),
-    emailCodeVersion: 1,
-  };
-  const sent = await sendStudentSignupIntent(db, replacement);
-  if (sent)
-    await inTransaction(db, async (tx) => {
-      await lockEntity(tx, "program:period");
-      await lockUsernameNamespace(tx);
-      await lockCatalogue(tx);
-      await lockEntity(tx, `student-signup-intent-id:${id}`);
-      const source = await validStudentSignupIntent(tx, id);
-      await lockStudentRequestReview(tx, source.row);
-      const fresh = await validStudentSignupIntent(tx, id);
-      if (fresh.intent.tokenHash !== intent.tokenHash)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message: "SIGNUP_INTENT_STALE",
-        });
-      await tx.studentSignupIntent.update({
-        where: { id },
-        data: {
-          tokenHash: replacement.tokenHash,
-          emailCodeVersion: replacement.emailCodeVersion,
-          attempts: 0,
-          verifiedAt: null,
-          emailSentAt: new Date(),
-        },
+  // Serialize resends per intent across SMTP without holding a DB transaction so
+  // concurrent retries cannot deliver two codes where the newer inbox email loses CAS.
+  const lease = await tryWithSignupLease(
+    db,
+    `signup-intent-resend:${hashKey(id)}`,
+    async () => {
+      const intent = await inTransaction(db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await lockCatalogue(tx);
+        await lockEntity(tx, `student-signup-intent-id:${id}`);
+        const source = await validStudentSignupIntent(tx, id);
+        await lockStudentRequestReview(tx, source.row);
+        const fresh = await validStudentSignupIntent(tx, id);
+        if (fresh.intent.email !== email) throw invalid();
+        return fresh.intent;
       });
-    });
-  return { emailSent: sent };
+      // Rotate only this staged challenge after delivery succeeds; original request proof is untouched.
+      const replacement = {
+        ...intent,
+        tokenHash: hashKey(
+          freshSurveyToken(intent.tokenHash, intent.emailCodeVersion),
+        ),
+        emailCodeVersion: 1,
+      };
+      const sent = await sendStudentSignupIntent(db, replacement);
+      if (sent)
+        await inTransaction(db, async (tx) => {
+          await lockEntity(tx, "program:period");
+          await lockUsernameNamespace(tx);
+          await lockCatalogue(tx);
+          await lockEntity(tx, `student-signup-intent-id:${id}`);
+          const source = await validStudentSignupIntent(tx, id);
+          await lockStudentRequestReview(tx, source.row);
+          const fresh = await validStudentSignupIntent(tx, id);
+          if (fresh.intent.tokenHash !== intent.tokenHash)
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "SIGNUP_INTENT_STALE",
+            });
+          await tx.studentSignupIntent.update({
+            where: { id },
+            data: {
+              tokenHash: replacement.tokenHash,
+              emailCodeVersion: replacement.emailCodeVersion,
+              attempts: 0,
+              verifiedAt: null,
+              emailSentAt: new Date(),
+            },
+          });
+        });
+      return { emailSent: sent };
+    },
+    1,
+  );
+  if (!lease.acquired) {
+    const { intent } = await validStudentSignupIntent(db, id);
+    if (intent.email !== email) throw invalid();
+    return { emailSent: false };
+  }
+  return lease.value;
 }
 
 /** Shared invitation redemption calls this only after exact mailbox proof and established
@@ -586,6 +604,15 @@ export async function completeStudentSignupIntent(
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "SIGNUP_ASSIGNED_SUBJECT_LOCKED",
+    });
+  const remainingDroppedIds = dropped.subjectIds.filter((subjectId) =>
+    selected.includes(subjectId),
+  );
+  if (remainingActiveSubjectCount(selected, remainingDroppedIds) < 1)
+    throw new TRPCError({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Keep at least one active subject on your request, or apply to leave this quarter.",
     });
   const changedDroppedEntries = dropped.entries.filter(
     (entry) => !selected.includes(entry.subjectId),

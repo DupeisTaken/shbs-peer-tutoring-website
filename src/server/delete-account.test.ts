@@ -140,6 +140,15 @@ it("blocks hard-deleting recovery-voided tombstones in deleteAccount and deleteC
 });
 
 it("detects unconfirmed studentSurvey intake via primary user.email when AccountEmail is absent", async () => {
+  await db.term.create({
+    data: {
+      id: "intake",
+      name: "Active Intake",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      active: true,
+    },
+  });
   await db.accountEmail.deleteMany({ where: { userId: targetId } });
   await db.studentSurvey.create({
     data: {
@@ -475,6 +484,15 @@ it.each(["identity", "credentials", "dependency", "signup"])(
 );
 
 it("blocks unconfirmed email-bound intake without inventing historical ownership", async () => {
+  await db.term.create({
+    data: {
+      id: "intake",
+      name: "Active Intake",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      active: true,
+    },
+  });
   await db.studentSurvey.create({
     data: {
       email: "casey375@example.test",
@@ -492,6 +510,54 @@ it("blocks unconfirmed email-bound intake without inventing historical ownership
   await expect(caller().admin.deleteUser(await input())).rejects.toThrow(
     /unconfirmed tutee intake/,
   );
+});
+
+it("does not block account deletion on ended-term or overdue unconfirmed StudentSurvey rows (#1010)", async () => {
+  await db.term.createMany({
+    data: [
+      {
+        id: "ended-term",
+        name: "Ended Term",
+        schoolYear: "25-26",
+        quarter: "Q4",
+        active: false,
+      },
+      {
+        id: "active-term",
+        name: "Active Term",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        active: true,
+      },
+    ],
+  });
+  await db.studentSurvey.createMany({
+    data: [
+      {
+        email: "casey375@example.test",
+        intakeTermId: "ended-term",
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: "ended-term-unconfirmed",
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+      {
+        email: "casey375@example.test",
+        intakeTermId: "active-term",
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: "overdue-active-unconfirmed",
+        expiresAt: new Date(Date.now() + 60_000),
+        verificationDueAt: new Date(Date.now() - 60_000),
+      },
+    ],
+  });
+  const preview = await previewDeleteAccount(db, headId, targetId);
+  expect(preview.blockers).toEqual([]);
+  await caller().admin.deleteUser(await input());
+  expect(await db.user.findUnique({ where: { id: targetId } })).toBeNull();
 });
 
 it("rolls back credential cleanup, detachment and deletion when the explicit audit fails", async () => {

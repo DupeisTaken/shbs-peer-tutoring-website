@@ -502,17 +502,38 @@ describe("Round-2 #1079: Primary email intake checks in previewDeleteAccount and
       studentQuarterBlock: zeroCount(),
       studentSurvey: { count: surveyCount },
       sessionNotice: zeroCount(),
+      term: { findFirst: vi.fn().mockResolvedValue({ id: "term-active" }) },
     } as unknown as DomainDb;
 
     const preview = await previewDeleteAccount(dbMock, ACTOR_ID, TARGET_ID);
     expect(preview.blockers).toContain("intake");
-    expect(surveyCount).toHaveBeenCalledWith({
-      where: {
-        email: { in: ["legacy-primary@example.test"] },
-        state: "OPEN",
-        confirmedAt: null,
-      },
+    expect(surveyCount).toHaveBeenCalledTimes(1);
+    const deleteSurveyWhere = (
+      surveyCount.mock.calls[0]?.[0] as {
+        where: {
+          email: { in: string[] };
+          intakeTermId: string;
+          state: string;
+          confirmedAt: null;
+          OR: [{ verificationDueAt: null }, { verificationDueAt: { gt: Date } }];
+        };
+      }
+    ).where;
+    expect(deleteSurveyWhere.email).toEqual({
+      in: ["legacy-primary@example.test"],
     });
+    expect(deleteSurveyWhere.intakeTermId).toBe("term-active");
+    expect(deleteSurveyWhere.state).toBe("OPEN");
+    expect(deleteSurveyWhere.confirmedAt).toBeNull();
+    expect(deleteSurveyWhere.OR[0]).toEqual({ verificationDueAt: null });
+    expect(deleteSurveyWhere.OR[1].verificationDueAt.gt).toBeInstanceOf(Date);
+
+    // Ended-term / no-active-term surveys must never block deletion (#1010).
+    surveyCount.mockClear();
+    (dbMock as unknown as { term: { findFirst: ReturnType<typeof vi.fn> } }).term.findFirst.mockResolvedValueOnce(null);
+    const noActiveTermPreview = await previewDeleteAccount(dbMock, ACTOR_ID, TARGET_ID);
+    expect(noActiveTermPreview.blockers).not.toContain("intake");
+    expect(surveyCount).not.toHaveBeenCalled();
   });
 
   it("previewCombineAccounts includes primary duplicate.email in studentSurvey.count even when AccountEmail is empty", async () => {
@@ -577,6 +598,7 @@ describe("Round-2 #1079: Primary email intake checks in previewDeleteAccount and
       tuteeRemovalRequest: { count: vi.fn().mockResolvedValue(0) },
       studentRequestReview: { count: vi.fn().mockResolvedValue(0) },
       accountAppeal: { count: vi.fn().mockResolvedValue(0) },
+      term: { findFirst: vi.fn().mockResolvedValue({ id: "term-active" }) },
     };
     const dbMock = new Proxy(dbBase, {
       get(target, prop) {
@@ -594,16 +616,43 @@ describe("Round-2 #1079: Primary email intake checks in previewDeleteAccount and
       survivorId: ACTOR_ID,
       duplicateId: TARGET_ID,
     });
-    expect(surveyCount).toHaveBeenCalledWith({
-      where: {
-        email: { in: ["dup-primary@example.test"] },
-        state: "OPEN",
-        confirmedAt: null,
-      },
+    expect(surveyCount).toHaveBeenCalledTimes(1);
+    const combineSurveyWhere = (
+      surveyCount.mock.calls[0]?.[0] as {
+        where: {
+          email: { in: string[] };
+          intakeTermId: string;
+          state: string;
+          confirmedAt: null;
+          OR: [{ verificationDueAt: null }, { verificationDueAt: { gt: Date } }];
+        };
+      }
+    ).where;
+    expect(combineSurveyWhere.email).toEqual({
+      in: ["dup-primary@example.test"],
     });
+    expect(combineSurveyWhere.intakeTermId).toBe("term-active");
+    expect(combineSurveyWhere.state).toBe("OPEN");
+    expect(combineSurveyWhere.confirmedAt).toBeNull();
+    expect(combineSurveyWhere.OR[0]).toEqual({ verificationDueAt: null });
+    expect(combineSurveyWhere.OR[1].verificationDueAt.gt).toBeInstanceOf(Date);
     expect(
       preview.conflicts.some((c) => c.includes("unconfirmed student intake")),
     ).toBe(true);
+
+    // No active term: ended-term surveys must never block combine (#1010).
+    surveyCount.mockClear();
+    (dbBase.term as { findFirst: ReturnType<typeof vi.fn> }).findFirst.mockResolvedValueOnce(null);
+    const noActiveTermPreview = await previewCombine(dbMock, {
+      survivorId: ACTOR_ID,
+      duplicateId: TARGET_ID,
+    });
+    expect(
+      noActiveTermPreview.conflicts.some((c) =>
+        c.includes("unconfirmed student intake"),
+      ),
+    ).toBe(false);
+    expect(surveyCount).not.toHaveBeenCalled();
   });
 
   it("admin.deleteCrewMember rejects a clean non-CREW account with BAD_REQUEST (crewOnly guard)", async () => {
