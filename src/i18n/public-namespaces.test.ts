@@ -278,6 +278,17 @@ it("includes every client translation namespace reachable from signed-in non-adm
   expect(JSON.stringify(signedIn).length).toBeLessThan(
     JSON.stringify(en).length * 0.55,
   );
+
+  // Retain the tiny admin.interventions keys used by /student-support when staff role is acquired live.
+  const signedInInterventions = (
+    signedIn.admin as Record<string, Record<string, unknown>> | undefined
+  )?.interventions;
+  expect(signedInInterventions).toMatchObject({
+    confirmOverturnTitle: en.admin.interventions.confirmOverturnTitle,
+    confirmOverturn: en.admin.interventions.confirmOverturn,
+    confirmRejectAppealTitle: en.admin.interventions.confirmRejectAppealTitle,
+    confirmRejectAppeal: en.admin.interventions.confirmRejectAppeal,
+  });
 });
 
 it("reconstructs the full catalog in AdminLayout and keeps TuteeLayout semester override tiny", () => {

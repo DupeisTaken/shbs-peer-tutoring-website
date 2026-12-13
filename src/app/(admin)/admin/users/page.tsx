@@ -164,13 +164,13 @@ export default function UsersPage() {
   const editingProfile = accounts.data?.rows.find(
     (row) => row.userId === editingProfileId,
   );
-  const invalidate = () => utils.admin.accounts.invalidate();
-
   // Designed prompt dialog (replaces native window.prompt for the suspension reason).
   const { promptText, dialog } = useDialog();
   const actionReview = useActionReview();
   const assignUsername = api.admin.backfillStudentUsernames.useMutation();
-  const assignUsernameApprovalId = queuedApprovalId(assignUsername.error);
+  const assignUsernameApprovalId = !actionReview.alertActive
+    ? queuedApprovalId(assignUsername.error)
+    : undefined;
 
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
@@ -280,7 +280,10 @@ export default function UsersPage() {
   });
   const decideAppealApprovalId = queuedApprovalId(decideAppeal.error);
   const suspensionApprovalId =
-    queuedApprovalId(suspendUser.error) ?? queuedApprovalId(reinstateUser.error);
+    queuedApprovalId(suspendUser.error) ??
+    (!actionReview.alertActive
+      ? queuedApprovalId(reinstateUser.error)
+      : undefined);
   const appealAccessDenied = [
     appeals.error?.data?.code,
     accounts.error?.data?.code,
@@ -397,7 +400,7 @@ export default function UsersPage() {
       tone: "warning",
       repeatAfterRefresh: true,
       commit: () => sendSetup.mutateAsync({ tutorId }),
-      refresh: invalidate,
+      refresh: () => invalidateAndReport(utils.admin.accounts),
     });
   const [setupInfo, setSetupInfo] = useState<{
     tutorId: string;
@@ -903,7 +906,7 @@ export default function UsersPage() {
           </fieldset>
         );
       })()}
-      {sendSetup.error && (
+      {!actionReview.alertActive && sendSetup.error && (
         <InlineNotice tone="error" announcement="alert">
           {sendSetup.error.message}
         </InlineNotice>
@@ -1284,15 +1287,16 @@ export default function UsersPage() {
           })}
         </InlineNotice>
       )}
-      {assignUsernameApprovalId ? (
-        <QueuedApprovalNotice approvalId={assignUsernameApprovalId} />
-      ) : (
-        assignUsername.error && (
-          <p role="alert" className="text-sm text-red-600">
-            {assignUsername.error.message}
-          </p>
-        )
-      )}
+      {!actionReview.alertActive &&
+        (assignUsernameApprovalId ? (
+          <QueuedApprovalNotice approvalId={assignUsernameApprovalId} />
+        ) : (
+          assignUsername.error && (
+            <p role="alert" className="text-sm text-red-600">
+              {assignUsername.error.message}
+            </p>
+          )
+        ))}
       <QueryFeedback
         hasData={accounts.data !== undefined}
         loading={accounts.data === undefined && !accounts.error}

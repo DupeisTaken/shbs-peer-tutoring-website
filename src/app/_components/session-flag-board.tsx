@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useFormatter, useTranslations } from "next-intl";
@@ -19,6 +19,8 @@ import { Modal } from "./ui/modal";
 import { FilterToolbar, InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { TableDetails } from "./ui/summary-table";
+import { FieldRequirement } from "./field-requirement";
+import { FieldError } from "./ui/form-validation";
 import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 import {
   useSessionAccessDenied,
@@ -435,11 +437,17 @@ function SessionFlagDecisionModal({
   const common = useTranslations("common");
   const ui = useTranslations("uiPatterns");
   const interventions = useTranslations("admin.interventions");
+  const validationText = useTranslations("formValidation");
+  const noteId = useId();
+  const noteHintId = `${noteId}-hint`;
+  const noteErrorId = `${noteId}-error`;
+  const [noteTouched, setNoteTouched] = useState(false);
   const highConsequence = action === "PENALIZE" || action === "ESCALATE";
   const delay = useReviewDelay(
     highConsequence ? INTERVENTION_REVIEW_DELAY_MS : 0,
   );
   const noteMissing = highConsequence && noteValue.trim().length === 0;
+  const showNoteError = noteMissing && noteTouched;
   return (
     <Modal
       title={`${t(actionKey)} · ${tutorName}`}
@@ -485,16 +493,39 @@ function SessionFlagDecisionModal({
           disabled={pending || hasQueryError || isAccepted}
           className="space-y-3"
         >
-          <label className="block">
-            <span className="label">{t("notePlaceholder")}</span>
+          <div className="space-y-1">
+            <label htmlFor={noteId} className="label">
+              {t("notePlaceholder")}
+              <FieldRequirement
+                state={highConsequence ? "required" : "optional"}
+              />
+            </label>
             <textarea
+              id={noteId}
               className="input min-h-24 w-full"
               required={highConsequence}
               maxLength={500}
+              aria-invalid={showNoteError ? true : undefined}
+              aria-describedby={
+                highConsequence
+                  ? showNoteError
+                    ? noteErrorId
+                    : noteHintId
+                  : undefined
+              }
               value={noteValue}
+              onBlur={() => setNoteTouched(true)}
               onChange={(event) => onNoteChange(event.target.value)}
             />
-          </label>
+            {highConsequence && !showNoteError && (
+              <p id={noteHintId} className="muted text-xs">
+                {validationText("enterReason")}
+              </p>
+            )}
+            <FieldError id={noteErrorId}>
+              {showNoteError ? validationText("enterReason") : null}
+            </FieldError>
+          </div>
           {action === "PENALIZE" && (
             <label className="block">
               <span className="label">{t("penaltyHours")}</span>

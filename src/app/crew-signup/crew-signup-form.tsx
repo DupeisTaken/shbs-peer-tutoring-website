@@ -14,6 +14,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
@@ -470,7 +471,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
   const refresh = api.crew.applicationStatus.useMutation();
   const busy = working || captcha.pending;
   const name = fullPersonName(names);
-  const validEmail = /^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const validEmail = isValidEmailAddress(email);
   const namesInvalid =
     mode === "new" && hasPersonNameErrors(names, nameFieldStates);
   const gradeInvalid =

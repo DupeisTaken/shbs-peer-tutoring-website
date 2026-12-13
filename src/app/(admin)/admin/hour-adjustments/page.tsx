@@ -503,9 +503,11 @@ function CreateAdjustmentForm({
     useFormValidation<HTMLFormElement>();
   const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
   const amt = Number(amount);
+  const monthInvalid = !/^\d{4}-(0[1-9]|1[0-2])$/.test(month.trim());
   const amountInvalid = !Number.isFinite(amt) || !(amt > 0);
   const reasonInvalid = !reason.trim();
-  const hasFieldErrors = !tutorId || amountInvalid || reasonInvalid;
+  const hasFieldErrors =
+    !tutorId || monthInvalid || amountInvalid || reasonInvalid;
   return (
     <>
       <fieldset disabled={busy} className="space-y-4">
@@ -557,16 +559,28 @@ function CreateAdjustmentForm({
               {attempted && !tutorId ? validationText("selectOption") : null}
             </FieldError>
           </div>
-          <label>
-            <span className="label">{t("admin.adjustments.table.month")}</span>
-            <input
-              type="month"
-              aria-label={t("admin.adjustments.table.month")}
-              value={month}
-              onChange={(e) => onMonthChange(e.target.value)}
-              className="input"
-            />
-          </label>
+          <div>
+            <label className="block">
+              <span className="label">{t("admin.adjustments.table.month")}</span>
+              <input
+                type="month"
+                required
+                aria-label={t("admin.adjustments.table.month")}
+                aria-invalid={attempted && monthInvalid ? true : undefined}
+                aria-describedby={
+                  attempted && monthInvalid
+                    ? "adjustment-month-error"
+                    : undefined
+                }
+                value={month}
+                onChange={(e) => onMonthChange(e.target.value)}
+                className="input"
+              />
+            </label>
+            <FieldError id="adjustment-month-error">
+              {attempted && monthInvalid ? validationText("selectDate") : null}
+            </FieldError>
+          </div>
           <label>
             <span className="label">{t("admin.adjustments.table.type")}</span>
             <select

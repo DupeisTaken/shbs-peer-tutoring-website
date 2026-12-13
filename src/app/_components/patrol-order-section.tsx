@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
@@ -11,7 +11,7 @@ import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { queuedApprovalId } from "~/lib/approval-outcome";
@@ -60,17 +60,30 @@ export function PatrolOrderSection() {
   const orderDirty = useRef(false);
   const [hasOrderChanges, setHasOrderChanges] = useState(false);
   const orderAdmission = useRef(false);
+  const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
+  const [expectedRoomIds, setExpectedRoomIds] = useState<string[]>([]);
+  const latestOrderRef = useRef(order.data);
+  useLayoutEffect(() => {
+    latestOrderRef.current = order.data;
+  }, [order.data]);
+
+  const resetToLiveOrder = () => {
+    const live = latestOrderRef.current ?? [];
+    orderDirty.current = false;
+    setHasOrderChanges(false);
+    setRooms(live.map((r) => ({ id: r.id, name: r.name })));
+    setExpectedRoomIds(live.map((r) => r.id));
+  };
 
   const setOrder = api.admin.setPatrolOrder.useMutation({
     onSuccess: async () => {
-      await utils.admin.patrolOrder.invalidate();
       orderDirty.current = false;
       setHasOrderChanges(false);
+      await utils.admin.patrolOrder.invalidate();
     },
     onError: (error) => {
       if (queuedApprovalId(error)) {
-        orderDirty.current = false;
-        setHasOrderChanges(false);
+        resetToLiveOrder();
       }
     },
     onSettled: () => {
@@ -79,11 +92,18 @@ export function PatrolOrderSection() {
   });
   const setOrderApprovalId = queuedApprovalId(setOrder.error);
 
-  const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
-    if (order.data && !orderDirty.current)
+    if (order.data && !orderDirty.current) {
       setRooms(order.data.map((r) => ({ id: r.id, name: r.name })));
+      setExpectedRoomIds(order.data.map((r) => r.id));
+    }
   }, [order.data]);
+
+  const liveCatalogChanged =
+    hasOrderChanges &&
+    order.data !== undefined &&
+    (order.data.length !== expectedRoomIds.length ||
+      order.data.some((r, idx) => r.id !== expectedRoomIds[idx]));
 
   const move = (i: number, dir: -1 | 1) => {
     orderDirty.current = true;
@@ -194,8 +214,13 @@ export function PatrolOrderSection() {
               <li className="muted py-2">{t("admin.crew.noRooms")}</li>
             )}
           </ol>
+          {liveCatalogChanged && (
+            <InlineNotice tone="warning">
+              {t("roomOrder.catalogChanged")}
+            </InlineNotice>
+          )}
           {!readOnly && rooms.length > 0 && (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 className="btn-primary btn-sm"
@@ -210,13 +235,30 @@ export function PatrolOrderSection() {
                   )
                     return;
                   orderAdmission.current = true;
-                  setOrder.mutate({ roomIds: rooms.map((r) => r.id) });
+                  setOrder.mutate({
+                    roomIds: rooms.map((r) => r.id),
+                    expectedRoomIds,
+                  });
                 }}
               >
                 {setOrder.isPending
                   ? t("admin.crew.saving")
                   : t("admin.crew.saveOrder")}
               </button>
+              {hasOrderChanges && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-sm"
+                  disabled={setOrder.isPending}
+                  onClick={() => {
+                    if (setOrder.isPending) return;
+                    setOrder.reset?.();
+                    resetToLiveOrder();
+                  }}
+                >
+                  {t("roomOrder.reload")}
+                </button>
+              )}
               {setOrder.isSuccess && (
                 <StatusToast
                   tone="success"

@@ -5,6 +5,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { ChangeReview, FormSection, InlineNotice, StatePanel } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { SummaryTable } from "./ui/summary-table";
@@ -328,8 +329,7 @@ export function HistoricalRecordInvitation({
         <FormSection title={t("recipient")} disabled={disabled || !ready}>
           {(() => {
             const emailTrimmed = email.trim();
-            const emailInvalid =
-              !emailTrimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed);
+            const emailInvalid = !isValidEmailAddress(emailTrimmed);
             const reasonInvalid = reason.trim().length < 10;
             return (
               <form
@@ -347,7 +347,7 @@ export function HistoricalRecordInvitation({
                   readAdmission.current = true;
                   setReading(true);
                   clearReview();
-                  void utils.tuteeHistory.previewExactInvitation.fetch({ sources, email }, { staleTime: 0 })
+                  void utils.tuteeHistory.previewExactInvitation.fetch({ sources, email: emailTrimmed }, { staleTime: 0 })
                     .then((result) => { setPreview(result); setReceipt(null); })
                     .catch((cause: unknown) => { if (denied(cause)) setAccessLost(true); setError(cause instanceof Error ? cause.message : "failed"); })
                     .finally(() => { readAdmission.current = false; setReading(false); });
@@ -424,7 +424,7 @@ export function HistoricalRecordInvitation({
               retryingExact.current = false;
               const intent: ExactInviteIntent = {
                 sources: sources.map((source) => ({ ...source })),
-                email,
+                email: email.trim(),
                 reason,
                 fingerprint: preview.fingerprint,
                 operationId: operation.current,

@@ -94,7 +94,7 @@ export function InterviewApprovalDialog({
       initialDraft ?? createDraft(initialEvidence ?? evidence, initialComment),
   );
   const [error, setError] = useState("");
-  const [attempted, setAttempted] = useState(false);
+  const [commitAttempted, setCommitAttempted] = useState(false);
   const {
     formRef: validationFormRef,
     attempted: validationAttempted,
@@ -161,7 +161,7 @@ export function InterviewApprovalDialog({
     try {
       const current = await reload();
       setDraft(createDraft(current, ""));
-      setAttempted(false);
+      setCommitAttempted(false);
       resetValidation();
       submittedNow.current = null;
       setSubmittedSnapshot(null);
@@ -212,7 +212,6 @@ export function InterviewApprovalDialog({
         (!input.retainRecordedService && !attendedTutorIds.length) ||
         !input.comment
       ) {
-        markValidationAttempted();
         throw new Error(all("interviewReview.invalidEvidence"));
       }
       resetValidation();
@@ -294,7 +293,7 @@ export function InterviewApprovalDialog({
           writing.current = true;
           submittedNow.current = input;
           setSubmittedSnapshot(input);
-          setAttempted(true);
+          setCommitAttempted(true);
           try {
             const result = await commit(input);
             setSaved(true);
@@ -398,7 +397,7 @@ export function InterviewApprovalDialog({
             <InlineNotice tone="warning">{t("waitingVotes")}</InlineNotice>
           )}
           {!retryOnly &&
-            (attempted ||
+            (commitAttempted ||
               draft.evidence.updatedAt.getTime() !==
                 evidence.updatedAt.getTime()) && (
               <InlineNotice tone="warning">
@@ -449,23 +448,26 @@ function ApprovalFields({
   const fieldId = useId();
   // Read ancestor/nested pending state without registering that aggregate again.
   const busy = useDialogPending(false);
-  const dateInvalid = (() => {
-    if (recorded) return false;
-    if (!draft.date.trim()) return true;
-    try {
-      const parsed = parseProgramDateTime(draft.date, timeZone);
-      return !Number.isFinite(parsed.getTime()) || parsed > new Date();
-    } catch {
-      return true;
-    }
-  })();
-  const durationNum = Number(draft.duration);
-  const durationInvalid =
+  const dateMissing = !recorded && !draft.date.trim();
+  const dateInvalidRange =
     !recorded &&
-    (!draft.duration.trim() ||
-      !Number.isInteger(durationNum) ||
-      durationNum < 1 ||
-      durationNum > 480);
+    !dateMissing &&
+    (() => {
+      try {
+        const parsed = parseProgramDateTime(draft.date, timeZone);
+        return !Number.isFinite(parsed.getTime()) || parsed > new Date();
+      } catch {
+        return true;
+      }
+    })();
+  const dateInvalid = dateMissing || dateInvalidRange;
+  const durationNum = Number(draft.duration);
+  const durationMissing = !recorded && !draft.duration.trim();
+  const durationInvalidRange =
+    !recorded &&
+    !durationMissing &&
+    (!Number.isInteger(durationNum) || durationNum < 1 || durationNum > 480);
+  const durationInvalid = durationMissing || durationInvalidRange;
   const attendedInvalid =
     !recorded && !retainRecordedService && draft.attended.length === 0;
   const commentInvalid = !draft.comment.trim();
@@ -495,7 +497,9 @@ function ApprovalFields({
           </label>
           <FieldError id={`${fieldId}-date-err`}>
             {showValidation && dateInvalid
-              ? validationText("requiredField")
+              ? dateMissing
+                ? validationText("selectDate")
+                : validationText("enterPastDate")
               : null}
           </FieldError>
         </div>
@@ -522,7 +526,9 @@ function ApprovalFields({
           </label>
           <FieldError id={`${fieldId}-duration-err`}>
             {showValidation && durationInvalid
-              ? validationText("requiredField")
+              ? durationMissing
+                ? validationText("requiredField")
+                : validationText("enterDurationRange", { min: 1, max: 480 })
               : null}
           </FieldError>
         </div>

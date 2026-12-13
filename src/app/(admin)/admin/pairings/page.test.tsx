@@ -53,6 +53,9 @@ vi.mock("@trpc/react-query", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({}),
+    assignment: {
+      cancel: { useMutation: () => ({ mutate: vi.fn() }) },
+    },
     admin: new Proxy(
       {},
       {

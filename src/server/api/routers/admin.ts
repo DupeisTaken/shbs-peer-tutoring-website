@@ -5014,7 +5014,7 @@ export const adminRouter = createTRPCRouter({
         month: monthInput,
         type: z.enum(ADJUSTMENT_TYPE),
         amount: z.number().positive(),
-        reason: z.string().max(1000).optional(),
+        reason: z.string().trim().max(1000).optional(),
       }),
     )
     .mutation(({ ctx, input }) =>
@@ -5023,9 +5023,12 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         // Stamp the active program period so the adjustment counts toward the right semester.
         const period = await getActivePeriod(tx);
+        const trimmedReason =
+          input.reason && input.reason.length > 0 ? input.reason : undefined;
         const adjustment = await tx.serviceHourAdjustment.create({
           data: {
             ...input,
+            reason: trimmedReason,
             schoolYear: period.schoolYear,
             quarter: period.quarter,
           },
@@ -5040,7 +5043,7 @@ export const adminRouter = createTRPCRouter({
             entity: "ServiceHourAdjustment",
             entityId: adjustment.id,
             after: adjustment,
-            reason: input.reason?.trim() ? input.reason.trim() : undefined,
+            reason: trimmedReason,
           },
           tx,
         );
@@ -5157,42 +5160,59 @@ export const adminRouter = createTRPCRouter({
             ["PENDING", "INTERVIEW"].includes(app.status),
         ),
       );
-      // Legacy accepted applications predate promotedTutorId. Only their own
-      // code provenance may recover the roster link; names/emails are not identity.
-      const legacyIds = apps
-        .filter(
-          (app) =>
-            app.type === "INITIAL" &&
-            app.status === "ACCEPTED" &&
-            !app.promotedTutorId,
-        )
-        .map((app) => app.id);
-      const codes = legacyIds.length
+      const appIds = apps.map((app) => app.id);
+      const protectedCodes = appIds.length
         ? await ctx.db.registrationCode.findMany({
             where: {
-              applicationId: { in: legacyIds },
-              kind: "TUTOR",
-              tutorId: { not: null },
+              applicationId: { in: appIds },
+              OR: [{ tutorId: { not: null } }, { usedAt: { not: null } }],
             },
-            select: { applicationId: true, tutorId: true },
+            select: {
+              applicationId: true,
+              kind: true,
+              tutorId: true,
+              usedAt: true,
+            },
           })
         : [];
       const legacyTutors = new Map<string, Set<string>>();
-      for (const code of codes) {
-        if (!code.applicationId || !code.tutorId) continue;
-        const targets =
-          legacyTutors.get(code.applicationId) ?? new Set<string>();
-        targets.add(code.tutorId);
-        legacyTutors.set(code.applicationId, targets);
+      const nonDeletableCodeApps = new Set<string>();
+      for (const code of protectedCodes) {
+        if (!code.applicationId) continue;
+        if (code.tutorId != null || code.usedAt != null) {
+          nonDeletableCodeApps.add(code.applicationId);
+        }
+        if (code.kind === "TUTOR" && code.tutorId) {
+          const targets =
+            legacyTutors.get(code.applicationId) ?? new Set<string>();
+          targets.add(code.tutorId);
+          legacyTutors.set(code.applicationId, targets);
+        }
       }
       return apps.map((app) => {
-        const targets = legacyTutors.get(app.id);
+        const targets =
+          app.type === "INITIAL" &&
+          app.status === "ACCEPTED" &&
+          !app.promotedTutorId
+            ? legacyTutors.get(app.id)
+            : undefined;
         // Reissued codes may share one tutor; conflicting bindings must not guess.
         const legacyTutorId =
           targets?.size === 1 ? ([...targets][0] ?? null) : null;
+        const invalidity = requestInvalidity(app);
+        const canDelete =
+          !invalidity.isInvalid &&
+          app.type === "INITIAL" &&
+          app.status !== "RECALLED" &&
+          app.status !== "INTERVIEW" &&
+          app.promotedTutorId == null &&
+          app.interviewCompletedAt == null &&
+          app.decidedByTutorId == null &&
+          !nonDeletableCodeApps.has(app.id);
         return {
           ...app,
-          ...requestInvalidity(app),
+          ...invalidity,
+          canDelete,
           setupTutorId: app.promotedTutorId ?? legacyTutorId,
           identityNeedsReview:
             identitySummaries.get(app.id)?.needsReview ?? false,
@@ -5203,6 +5223,7 @@ export const adminRouter = createTRPCRouter({
     return apps.map((a) => ({
       ...a,
       ...requestInvalidity(a, false),
+      canDelete: false,
       setupTutorId: null,
       identityNeedsReview: false,
       votes: a.votes.map((v) => ({ ...v, comment: null })),
@@ -5815,7 +5836,7 @@ export const adminRouter = createTRPCRouter({
           });
         }
         const requeued = await requeueTutorActiveTermTutees(tx, input.tutorId);
-        if (requeued > 0 || input.reason) {
+        if (requeued > 0) {
           await recordAudit(
             {
               userId: ctx.session.user.id,

@@ -9,6 +9,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   hasPersonNameErrors,
@@ -180,8 +181,7 @@ export function TutorSignupForm() {
     submitting;
   const namesInvalid =
     !isSignedInReady && hasPersonNameErrors(names, nameFieldStates);
-  const emailInvalid =
-    !isSignedInReady && !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const emailInvalid = !isSignedInReady && !isValidEmailAddress(email);
   const preferredContactInvalid = fieldMissing(
     fields,
     "preferredContact",

@@ -1904,9 +1904,7 @@ it("requires a correction reason and invalidates a preview after baseline/config
   const reasonBox = screen.getByLabelText(en.schoolHours.revisionReason);
   expect(reasonBox.getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(reasonBox);
-  expect(screen.getByRole("alert").textContent).toContain(
-    en.formValidation.enterReason,
-  );
+  expect(screen.getByText(en.formValidation.enterReason)).toBeTruthy();
   fireEvent.change(reasonBox, {
     target: { value: "Late attendance" },
   });

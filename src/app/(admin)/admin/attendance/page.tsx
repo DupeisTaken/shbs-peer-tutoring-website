@@ -55,6 +55,7 @@ export default function SubmissionsPage() {
   const features = api.program.features.useQuery(undefined, {
     staleTime: REFERENCE_STALE_TIME,
   });
+  const featuresReady = features.data !== undefined;
   const crewEnabled = features.data?.CREW === true;
 
   const [deniedTutors, setDeniedTutors] = useState(false);
@@ -114,7 +115,10 @@ export default function SubmissionsPage() {
       id: "attendance-panel-v1",
       initialState: "submissions",
       parse: attendancePanelParser(availablePanels),
-      enabled: crewEnabled && availablePanels.length > 0,
+      restoreReady: featuresReady,
+      enabled:
+        !viewAccessDenied(features.error) &&
+        (!featuresReady || (crewEnabled && availablePanels.length > 0)),
     });
   const [recoveryPanel, setRecoveryPanel] = useState<AttendancePanel | null>(
     null,

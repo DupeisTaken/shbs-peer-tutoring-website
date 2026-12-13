@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { FieldRequirement } from "../field-requirement";
 import { Button } from "./button";
+import { FieldError } from "./form-validation";
 import { Modal } from "./modal";
 import { InlineNotice } from "./patterns";
 import { QueuedApprovalNotice } from "../queued-approval-notice";
@@ -57,6 +58,10 @@ export type ReviewedAction = {
   renderError?: (message: string) => ReactNode;
   /** Reversible membership changes may become meaningful again after a fresh read. */
   repeatAfterRefresh?: boolean;
+  /** Optional cleanup invoked once when the review closes, revokes, or unmounts without acceptance. */
+  onCancel?: () => void;
+  /** Set false for one-shot server confirmation tickets that cannot be replayed after a failed commit. */
+  allowRetry?: boolean;
 };
 
 /** Compose the existing modal around a named consequence. Features retain all
@@ -179,10 +184,14 @@ function ActionReview({
   }) => void;
 }) {
   const t = useTranslations("actionReview");
+  const validationText = useTranslations("formValidation");
   const locale = useSafeLocale();
   const reasonId = useId();
+  const reasonHintId = `${reasonId}-hint`;
+  const reasonErrorId = `${reasonId}-error`;
   const delay = useReviewDelay(action.confirmDelayMs);
   const [reasonValue, setReasonValue] = useState("");
+  const [reasonTouched, setReasonTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [writeResult, setWriteResult] = useState<unknown>();
@@ -191,9 +200,20 @@ function ActionReview({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [closed, setClosed] = useState(false);
   const admitted = useRef(false);
+  const acceptedNow = useRef(false);
+  const cancelledNow = useRef(false);
   const pendingNow = useRef(false);
   const refreshInFlight = useRef(false);
   const unmounted = useRef(false);
+  const onCancelRef = useRef(action.onCancel);
+  useLayoutEffect(() => {
+    onCancelRef.current = action.onCancel;
+  }, [action.onCancel]);
+  const notifyCancelOnce = useCallback(() => {
+    if (acceptedNow.current || cancelledNow.current) return;
+    cancelledNow.current = true;
+    onCancelRef.current?.();
+  }, []);
   // Track open-modal and closed-modal refresh-failure state separately so outer
   // hosts can suppress the closed inline alert without dropping an open modal.
   const modalOpen = !closed;
@@ -209,12 +229,13 @@ function ActionReview({
     unmounted.current = false;
     return () => {
       unmounted.current = true;
+      if (!admitted.current && !acceptedNow.current) notifyCancelOnce();
       onSurfaceStateChangeRef.current?.({
         modalOpen: false,
         closedRefreshAlert: false,
       });
     };
-  }, []);
+  }, [notifyCancelOnce]);
   const pending = (value: boolean) => {
     pendingNow.current = value;
     if (!unmounted.current) setBusy(value);
@@ -245,10 +266,20 @@ function ActionReview({
       (trimmedReason.length > 0 &&
         reasonMinLength > 0 &&
         trimmedReason.length < reasonMinLength));
+  const showReasonHint = action.reason !== undefined && reasonMinLength > 1;
+  const showReasonError =
+    reasonInvalid && (reasonTouched || trimmedReason.length > 0);
+  const reasonErrorText = showReasonError
+    ? trimmedReason.length === 0
+      ? validationText("enterReason")
+      : validationText("minCharacters", { min: reasonMinLength })
+    : null;
+  const retryBlocked = action.allowRetry === false && Boolean(error);
   const commit = async () => {
     // React disabled state arrives on the next render. This guard also excludes
     // two submissions in the same event turn and all replays after acceptance.
-    if (admitted.current || !delay.ready() || reasonInvalid) return;
+    if (admitted.current || !delay.ready() || reasonInvalid || retryBlocked)
+      return;
     admitted.current = true;
     pending(true);
     setError(undefined);
@@ -264,6 +295,7 @@ function ActionReview({
     } catch (failure) {
       const queued = action.approvalId?.(failure);
       if (queued) {
+        acceptedNow.current = true;
         if (!unmounted.current) {
           setAccepted(true);
           setApprovalId(queued);
@@ -278,6 +310,7 @@ function ActionReview({
       pending(false);
       return;
     }
+    acceptedNow.current = true;
     if (!unmounted.current) setAccepted(true);
     onAccepted();
     if (unmounted.current) {
@@ -327,7 +360,10 @@ function ActionReview({
   const close = () => {
     if (pendingNow.current) return;
     if (accepted && refreshFailed) setClosed(true);
-    else onClose();
+    else {
+      if (!acceptedNow.current) notifyCancelOnce();
+      onClose();
+    }
   };
   if (closed) return result;
   const tone =
@@ -354,7 +390,7 @@ function ActionReview({
           <Button data-dialog-autofocus onClick={close}>
             {t(accepted ? "close" : "cancel")}
           </Button>
-          {!accepted && (
+          {!accepted && !retryBlocked && (
             <Button
               variant={action.confirmVariant ?? "danger"}
               disabled={delay.remaining > 0 || reasonInvalid}
@@ -388,10 +424,26 @@ function ActionReview({
             minLength={action.reason.minLength}
             maxLength={action.reason.maxLength ?? 1000}
             placeholder={action.reason.placeholder}
+            aria-invalid={showReasonError ? true : undefined}
+            aria-describedby={
+              [
+                showReasonHint ? reasonHintId : null,
+                showReasonError ? reasonErrorId : null,
+              ]
+                .filter(Boolean)
+                .join(" ") || undefined
+            }
             value={reasonValue}
             disabled={busy}
+            onBlur={() => setReasonTouched(true)}
             onChange={(event) => setReasonValue(event.target.value)}
           />
+          {showReasonHint && !showReasonError && (
+            <p id={reasonHintId} className="muted text-xs">
+              {validationText("minCharacters", { min: reasonMinLength })}
+            </p>
+          )}
+          <FieldError id={reasonErrorId}>{reasonErrorText}</FieldError>
         </div>
       )}
       {error && (

@@ -81,6 +81,9 @@ vi.mock("~/trpc/react", async () => {
         notification: { list: refresh, unreadCount: refresh },
       }),
       account: { me: read(["account", "me"], remote.identity) },
+      assignment: {
+        cancel: { useMutation: () => ({ mutate: vi.fn() }) },
+      },
       admin: {
         registrationCodes: read(["admin", "registrationCodes"], remote.codes),
         assignmentWorkloads: read(

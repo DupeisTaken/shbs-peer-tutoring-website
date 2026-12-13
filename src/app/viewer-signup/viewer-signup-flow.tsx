@@ -1,5 +1,6 @@
 "use client";
 import { isEmailCodeFormat } from "~/lib/registration-code";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { CodeInput } from "~/app/_components/ui/code-field";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
@@ -160,7 +161,7 @@ function PublicViewerSignupFlow() {
 
   const namesInvalid = hasPersonNameErrors(names, nameFieldStates);
   const affiliationInvalid = affiliation.trim().length === 0;
-  const emailInvalid = !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const emailInvalid = !isValidEmailAddress(email);
   const detailsValid =
     namePolicyReady && !namesInvalid && !affiliationInvalid && !emailInvalid;
   const codeInvalid = !isEmailCodeFormat(code);

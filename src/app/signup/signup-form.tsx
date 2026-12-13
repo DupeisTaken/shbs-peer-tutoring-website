@@ -10,6 +10,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   hasPersonNameErrors,
@@ -517,8 +518,7 @@ export function SignupForm({
     ((fields.gradeLevel === "required" && !gradeLevel.trim()) ||
       (Boolean(gradeLevel) &&
         !profilePolicy.offeredGrades.includes(Number(gradeLevel))));
-  const emailInvalid =
-    !isSignedInReady && !/^[^@\s]+@[^@\s]+$/.test(email.trim());
+  const emailInvalid = !isSignedInReady && !isValidEmailAddress(email);
   const phoneInvalid = fields.phone === "required" && !phone.trim();
   const preferredContactInvalid =
     fields.preferredContact === "required" && !preferredContact.trim();

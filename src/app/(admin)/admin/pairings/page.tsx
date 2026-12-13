@@ -267,6 +267,7 @@ export default function PairingsPage() {
   const setRoom = api.admin.setPairingRoom.useMutation();
 
   const del = api.admin.deletePairing.useMutation();
+  const cancelAssignment = api.assignment.cancel.useMutation();
   const review = useActionReview();
   const revokeReview = review.revoke;
   // Concealing a denied page must also release its captured private evidence.
@@ -575,7 +576,8 @@ export default function PairingsPage() {
       working ||
       !!completed ||
       refreshFailed ||
-      (!preparedReview && locked)
+      (!preparedReview && locked) ||
+      (form.id && (!roomOnly || form.roomMode === "LEGACY"))
     )
       return;
     admitted.current = true;
@@ -592,24 +594,11 @@ export default function PairingsPage() {
               expectedRoomVersion: form.expectedRoomVersion!,
               releaseRoomToAuto: form.releaseRoomToAuto,
             })
-          : form.id
-            ? await update.mutateAsync({
-                ...base,
-                id: form.id,
-                expectedRoomVersion: form.expectedRoomVersion,
-                roomId:
-                  form.roomMode === "LEGACY"
-                    ? undefined
-                    : form.roomMode === "FIXED"
-                      ? form.roomId || null
-                      : null,
-                overrideTicket,
-              })
-            : await create.mutateAsync({
-                ...base,
-                overrideTicket,
-                reason: createReason.trim(),
-              });
+          : await create.mutateAsync({
+              ...base,
+              overrideTicket,
+              reason: createReason.trim(),
+            });
       setCompleted({ outcome: result.roomOutcome });
       setConfirming(false);
       await refresh();
@@ -1370,6 +1359,12 @@ export default function PairingsPage() {
           onConfirm={async (ticket) => {
             if (editing) {
               setConfirming(false);
+              let ticketLive = Boolean(ticket);
+              const cancelLiveTicket = () => {
+                if (!ticket || !ticketLive) return;
+                ticketLive = false;
+                cancelAssignment.mutate({ ticket });
+              };
               const captured = {
                 ...base,
                 id: form.id!,
@@ -1390,12 +1385,32 @@ export default function PairingsPage() {
                 confirmVariant: "primary",
                 tone: "warning",
                 confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+                allowRetry: !ticket,
+                onCancel: cancelLiveTicket,
                 reason: {
                   label: t("actionReview.reasonLabel"),
                   placeholder: t("actionReview.reasonPlaceholder"),
                   required: true,
                 },
                 commit: async (reason) => {
+                  if (
+                    readOnly ||
+                    denied ||
+                    authorizationDenied ||
+                    admitted.current ||
+                    working ||
+                    !!completed ||
+                    refreshFailed
+                  ) {
+                    throw new Error(t("actionReview.failed"));
+                  }
+                  if (ticket && !ticketLive) {
+                    throw new Error(
+                      t("assignmentQualification.confirmationExpired"),
+                    );
+                  }
+                  admitted.current = true;
+                  setWorking(true);
                   setWriting(true);
                   setWriteError(undefined);
                   try {
@@ -1403,14 +1418,22 @@ export default function PairingsPage() {
                       ...captured,
                       reason,
                     });
+                    ticketLive = false;
                     setCompleted({ outcome: result.roomOutcome });
                     return result.roomOutcome;
                   } catch (err) {
                     const queued = queuedApprovalId(err);
-                    if (queued) setCompleted({ queued });
+                    if (queued) {
+                      ticketLive = false;
+                      setCompleted({ queued });
+                    } else {
+                      admitted.current = false;
+                      cancelLiveTicket();
+                    }
                     throw err;
                   } finally {
                     setWriting(false);
+                    setWorking(false);
                   }
                 },
                 renderResult: (outcome) =>

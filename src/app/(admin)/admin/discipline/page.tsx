@@ -8,7 +8,14 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useTranslations } from "next-intl";
@@ -73,6 +80,12 @@ function PendingCard({
   const [reloading, setReloading] = useState(false);
   const reloadPending = useRef(false);
   const submitting = useRef(false);
+  const readBlockedRef = useRef(readBlocked);
+  const readOnlyRef = useRef(readOnly);
+  useLayoutEffect(() => {
+    readBlockedRef.current = readBlocked;
+    readOnlyRef.current = readOnly;
+  }, [readBlocked, readOnly]);
   const review = api.admin.reviewCard.useMutation({
     // Failed/queued writes keep the draft mounted; only explicit Reload adopts a version.
     onSettled: () => {
@@ -135,12 +148,13 @@ function PendingCard({
           : undefined,
       commit: async (modalReason) => {
         if (
-          readBlocked ||
+          readBlockedRef.current ||
           submitting.current ||
           reloadPending.current ||
-          readOnly
-        )
-          return;
+          readOnlyRef.current
+        ) {
+          throw new Error(t("actionReview.failed"));
+        }
         const finalNote = (modalReason ?? trimmedDraftNote).trim();
         submitting.current = true;
         try {
@@ -238,6 +252,7 @@ function PendingCard({
         </div>
       )}
       {!readOnly &&
+        !actionReview.alertActive &&
         review.error &&
         (review.error.data?.approvalId ? (
           <p role="status" className="mt-1 text-sm text-amber-800">
@@ -249,6 +264,7 @@ function PendingCard({
           </p>
         ))}
       {!readOnly &&
+        !actionReview.alertActive &&
         review.error?.data?.code === "CONFLICT" &&
         !review.error.data.approvalId && (
           <button

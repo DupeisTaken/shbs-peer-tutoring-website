@@ -185,6 +185,9 @@ vi.mock("~/trpc/react", () => ({
         schedule: { invalidate: vi.fn() },
       },
     }),
+    assignment: {
+      cancel: { useMutation: () => ({ mutate: vi.fn() }) },
+    },
     admin: {
       timeSlots: { useQuery: () => ({ data: mocks.slots }) },
       assignmentWorkloads: {

@@ -19,6 +19,7 @@ import {
 } from "~/app/_components/person-name-fields";
 import { FieldError, useFormValidation } from "~/app/_components/ui/form-validation";
 import { FieldRequirement } from "~/app/_components/field-requirement";
+import { isValidEmailAddress } from "~/lib/email-validation";
 import { matchesPersonSearch } from "~/lib/person-search";
 import { nameDraft } from "~/lib/person-name";
 
@@ -251,16 +252,14 @@ export default function TutorsPage() {
               if (create.isPending || !nameFields.ready) return;
               const emailTrimmed = email.trim();
               const emailInvalid =
-                Boolean(emailTrimmed) &&
-                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrimmed);
+                Boolean(emailTrimmed) && !isValidEmailAddress(emailTrimmed);
               const reasonTrimmed = reason.trim();
               if (
                 hasPersonNameErrors(names, nameFields.states, {
                   showHidden: true,
                 }) ||
                 emailInvalid ||
-                !reasonTrimmed ||
-                !e.currentTarget.checkValidity()
+                !reasonTrimmed
               ) {
                 markCreateAttempted();
                 return;
@@ -298,8 +297,7 @@ export default function TutorsPage() {
               <div className="flex min-w-0 flex-col gap-4">
                 {(() => {
                   const emailInvalid =
-                    Boolean(email.trim()) &&
-                    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+                    Boolean(email.trim()) && !isValidEmailAddress(email);
                   return (
                     <div className="min-w-0">
                       <label className="block min-w-0">

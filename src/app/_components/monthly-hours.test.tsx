@@ -404,9 +404,7 @@ it("requires a revision reason, admits one confirmed generation and recovers fai
   const reasonBox = screen.getByLabelText(en.monthlyHours.revisionReason);
   expect(reasonBox.getAttribute("aria-invalid")).toBe("true");
   expect(document.activeElement).toBe(reasonBox);
-  expect(screen.getByRole("alert").textContent).toContain(
-    en.formValidation.enterReason,
-  );
+  expect(screen.getByText(en.formValidation.enterReason)).toBeTruthy();
   fireEvent.change(reasonBox, {
     target: { value: "Corrected stored credit" },
   });

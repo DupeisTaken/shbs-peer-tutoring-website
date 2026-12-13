@@ -334,7 +334,7 @@ function Supervision() {
                       }),
                     refresh: async () => {
                       review.reset();
-                      await rows.refetch();
+                      await rows.refetch({ throwOnError: true });
                     },
                   });
                 }}

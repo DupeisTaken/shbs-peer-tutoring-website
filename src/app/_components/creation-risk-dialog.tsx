@@ -11,8 +11,6 @@ export type CreationRiskKind =
   | "pairing"
   | "signupEdit"
   | "hourAdjustment"
-  | "registrationCode"
-  | "attendanceCorrection"
   | "patrolCorrection";
 
 /** Mount a fresh gate for each opening. This acknowledgment opens an editor;

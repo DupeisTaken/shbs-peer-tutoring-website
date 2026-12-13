@@ -24,6 +24,7 @@ const state = vi.hoisted(() => {
   } = {};
   return {
     pending: false,
+    queryError: null as null | { message: string },
     error: null as null | {
       message: string;
       data?: { approvalId?: string; code?: string };
@@ -60,6 +61,7 @@ vi.mock("~/trpc/react", () => ({
     admin: {
       disciplinaryCards: {
         useQuery: () => ({
+          error: state.queryError,
           data: [
             {
               id: "card",
@@ -142,6 +144,7 @@ beforeEach(() => {
   queryClient = createTestQueryClient();
   vi.clearAllMocks();
   state.pending = false;
+  state.queryError = null;
   state.error = null;
   state.reviewed = false;
   state.version = new Date("2026-09-01");
@@ -541,3 +544,55 @@ it.each(["en", "zh"] as const)(
     }
   },
 );
+
+it("rejects instead of reporting Applied when readBlocked activates during PendingCard ActionReview delay (#1220)", async () => {
+  const view = render(page("en"));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
+  const detailDialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(detailDialog).getByRole("button", { name: en.admin.cards.valid }),
+  );
+  const confirmDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmCardDecisionTitle,
+  });
+  // Simulate a background read error occurring while the 3s delay elapses.
+  state.queryError = { message: "Background read failed" };
+  view.rerender(page("en"));
+  finishReviewDelay();
+  await act(async () => {
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: en.admin.cards.valid }),
+    );
+  });
+  expect(state.mutate).not.toHaveBeenCalled();
+  expect(within(confirmDialog).queryByText(en.actionReview.applied)).toBeNull();
+  expect(within(confirmDialog).getByRole("alert").textContent).toBe(
+    en.actionReview.failed,
+  );
+  state.queryError = null;
+});
+
+it("suppresses duplicate card error banner while ActionReview alert is active (#1220)", async () => {
+  state.mutateImpl = async () => {
+    throw new Error("Server refused review");
+  };
+  const view = render(page("en"));
+  fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
+  const detailDialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(detailDialog).getByRole("button", { name: en.admin.cards.valid }),
+  );
+  const confirmDialog = screen.getByRole("dialog", {
+    name: en.admin.interventions.confirmCardDecisionTitle,
+  });
+  finishReviewDelay();
+  state.error = { message: "Server refused review" };
+  await act(async () => {
+    fireEvent.click(
+      within(confirmDialog).getByRole("button", { name: en.admin.cards.valid }),
+    );
+  });
+  view.rerender(page("en"));
+  // Only the open ActionReview modal should render the alert (no duplicate alert on the card behind it).
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+});
