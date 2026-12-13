@@ -1653,7 +1653,7 @@ describe("student request lifecycle", () => {
         active: true,
       },
     });
-    await editStudentAvailability(db, user.id, row.id, ["other-slot"]);
+    await editStudentAvailability(db, user.id, row.id, ["other-slot"], 0);
     const edited = await db.studentSurvey.findUniqueOrThrow({
       where: { id: row.id },
     });
@@ -1663,11 +1663,17 @@ describe("student request lifecycle", () => {
     expect(await db.pairingTutee.count()).toBe(1);
     expect((await studentRequestRows(db))[0]?.editedAt).not.toBeNull();
     // Reverting availability back to the original slot clears editedAt.
-    await editStudentAvailability(db, user.id, row.id, ["survey-slot"]);
-    expect(
-      (await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } }))
-        .editedAt,
-    ).toBeNull();
+    await editStudentAvailability(
+      db,
+      user.id,
+      row.id,
+      ["survey-slot"],
+      edited.currentVersion,
+    );
+    const reverted = await db.studentSurvey.findUniqueOrThrow({
+      where: { id: row.id },
+    });
+    expect(reverted.editedAt).toBeNull();
     expect((await studentRequestRows(db))[0]?.editedAt).toBeNull();
     // Historical rows falsely stamped with editedAt despite matching original answers are hidden on read.
     await db.studentSurvey.update({
@@ -1675,7 +1681,13 @@ describe("student request lifecycle", () => {
       data: { editedAt: new Date("2026-10-20T00:00:00Z") },
     });
     expect((await studentRequestRows(db))[0]?.editedAt).toBeNull();
-    await editStudentAvailability(db, user.id, row.id, ["other-slot"]);
+    await editStudentAvailability(
+      db,
+      user.id,
+      row.id,
+      ["other-slot"],
+      reverted.currentVersion,
+    );
     const caller = createCallerFactory(studentWorkflowRouter)({
       db,
       headers: new Headers(),
@@ -1686,15 +1698,31 @@ describe("student request lifecycle", () => {
         expires: "2099-01-01",
       },
     });
+    // Omitting expectedVersion is rejected so callers cannot bypass optimistic concurrency.
+    await expect(
+      caller.editAvailability({
+        id: row.id,
+        slotIds: ["survey-slot"],
+      } as never),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    // Stale expectedVersion fails closed with CONFLICT.
+    await expect(
+      caller.editAvailability({
+        id: row.id,
+        slotIds: ["survey-slot"],
+        expectedVersion: 0,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
     await expect(
       caller.editAvailability({
         id: row.id,
         slotIds: ["other-slot"],
+        expectedVersion: reverted.currentVersion + 1,
         firstChoiceId: "changed",
       } as never),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(
-      editStudentAvailability(db, "intruder", row.id, ["survey-slot"]),
+      editStudentAvailability(db, "intruder", row.id, ["survey-slot"], 0),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
   it("starts the same fixed deadline in the generic admin roster editor and preserves it on edits", async () => {
@@ -2146,7 +2174,13 @@ describe("student request lifecycle", () => {
       throw new Error("Expected a published policy review");
     expect(policy).not.toBeNull();
     await expect(
-      editStudentAvailability(db, user.id, row.id, ["survey-slot"]),
+      editStudentAvailability(
+        db,
+        user.id,
+        row.id,
+        ["survey-slot"],
+        row.currentVersion,
+      ),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     const ticket = await ready("POLICY", policy.revision, user.id);
     await acceptStudentPolicy(db, user.id, policy.revision, ticket);

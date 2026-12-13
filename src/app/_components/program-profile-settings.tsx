@@ -99,11 +99,18 @@ export function ProfilePolicyEditor({
     onSuccess: async (result) => {
       setExpectedPolicy(result);
       setSaved(true);
-      // Refresh only profile/signup readers rather than invalidating unrelated editors.
+      // Refresh profile, roster, workspace, and signup readers affected by display/grade policy.
       await Promise.all([
         utils.program?.profilePolicy?.invalidate(),
         utils.program?.profilePolicySettings?.invalidate(),
         utils.account?.me?.invalidate(),
+        utils.admin?.accounts?.invalidate(),
+        utils.admin?.tutors?.invalidate(),
+        utils.admin?.tutees?.invalidate(),
+        utils.admin?.accountAcademics?.invalidate(),
+        utils.tutor?.me?.invalidate(),
+        utils.student?.me?.invalidate(),
+        utils.sessionPlanning?.invalidate(),
         utils.tutee?.signupOptions?.invalidate(),
         utils.application?.options?.invalidate(),
       ]);

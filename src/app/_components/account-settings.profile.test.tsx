@@ -407,3 +407,32 @@ it("only mounts tutor membership controls when the account has an eligible linke
   view.rerender(ui());
   expect(screen.getByTestId("tutor-membership-section")).toBeTruthy();
 });
+
+it("clears a reverted clean draft and adopts fresh remote name + profileVersion instead of silently overwriting (#1218)", () => {
+  const view = render(ui());
+  expect(firstName().value).toBe("Original");
+
+  // User edits then reverts back to the original value, leaving a clean draft at v3.
+  fireEvent.change(firstName(), { target: { value: "Temporary" } });
+  fireEvent.change(firstName(), { target: { value: "Original" } });
+
+  // Meanwhile, a remote admin renames the user to "Remote" at profileVersion 4.
+  state.account = {
+    ...state.account,
+    name: "Remote Name",
+    firstName: "Remote",
+    profileVersion: 4,
+  };
+  view.rerender(ui());
+
+  // The reverted draft must be cleared so both displayed value and fence adopt v4 ("Remote").
+  expect(firstName().value).toBe("Remote");
+  fireEvent.click(save());
+  expect(state.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      firstName: "Remote",
+      expectedProfileVersion: 4,
+    }),
+    expect.any(Object),
+  );
+});

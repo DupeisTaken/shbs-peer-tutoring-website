@@ -1287,3 +1287,51 @@ it("does not repeat the opening card's date/link while retaining the closing dea
   expect(screen.getByText("preview")).toBeTruthy();
   expect(screen.getByText("readOnly")).toBeTruthy();
 });
+
+it("surfaces periodChanged instead of silently retargeting draftTerm if the user types before post-mount refetch resolves (#1218)", async () => {
+  const current = mocks.options() as OptionsMockResult;
+  // Simulate cached q1 options rendered while a post-mount refetch is still in flight.
+  mocks.options.mockReturnValue({
+    ...current,
+    isFetchedAfterMount: true,
+    isFetching: true,
+    isError: false,
+    data: { ...current.data, transition: transitionFixture("q1") },
+  });
+  const view = render(<SignupForm />);
+
+  // User starts filling out the form and agrees to policy under cached q1.
+  fireEvent.change(
+    screen.getByLabelText("firstName signupFields.required"),
+    { target: { value: "EarlyTypist" } },
+  );
+  const policyCheckbox = screen.getByLabelText<HTMLInputElement>("Accept policy");
+  fireEvent.click(policyCheckbox);
+  expect(policyCheckbox.checked).toBe(true);
+
+  // Refetch settles with a different active term (q2).
+  const latest = { ...current.data, transition: transitionFixture("q2") };
+  mocks.options.mockReturnValue({
+    ...current,
+    isFetchedAfterMount: true,
+    isFetching: false,
+    isError: false,
+    data: latest,
+  });
+  mocks.retry.mockResolvedValue({ data: latest });
+  view.rerender(<SignupForm />);
+
+  // Must surface periodChanged rather than silently retargeting draftTerm to q2!
+  const reviewBtn = screen.getByRole("button", { name: "reviewPeriod" });
+  expect(reviewBtn).toBeTruthy();
+  fireEvent.submit(view.container.querySelector("form")!);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Explicit review adopts q2 and clears prior policy agreement.
+  fireEvent.click(reviewBtn);
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Accept policy").checked,
+    ).toBe(false),
+  );
+});

@@ -9,6 +9,7 @@ import { ProfileEditSection } from "./profile-edit-section";
 import { FieldRequirement } from "./field-requirement";
 
 import { useRef, useState } from "react";
+import { useVersionedDraft } from "./use-versioned-snapshot";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -21,14 +22,12 @@ export function AccountUsernameEditor({
   username: initial,
   profileVersion,
   onSaved,
-  onProfileVersionChange,
   canApply = true,
 }: {
   userId: string;
   username?: string | null;
   profileVersion: number;
   onSaved?: () => void;
-  onProfileVersionChange?: (version: number) => void;
   canApply?: boolean;
 }) {
   const t = useTranslations("accountProfile");
@@ -42,8 +41,6 @@ export function AccountUsernameEditor({
     markAttempted,
     resetValidation,
   } = useFormValidation<HTMLFormElement>();
-  const [savedUsername, setSavedUsername] = useState((initial ?? "").trim());
-  const [username, setUsername] = useState(initial ?? "");
   const [reason, setReason] = useState("");
   const [saved, setSaved] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
@@ -55,9 +52,6 @@ export function AccountUsernameEditor({
   const [reloadError, setReloadError] = useState<string | null>(null);
   const reloadPending = useRef(false);
   const submitting = useRef(false);
-  // Academic saves refetch this same account. Keep the version that belongs to this draft.
-  const [expectedProfileVersion, setExpectedProfileVersion] =
-    useState(profileVersion);
   const utils = api.useUtils();
   const router = useRouter();
   const save = api.admin.updateAccountUsername.useMutation({
@@ -77,16 +71,19 @@ export function AccountUsernameEditor({
   });
   const busy = useDialogPending(save.isPending);
   const controlsBusy = busy || reloading;
-  if (
-    profileVersion > expectedProfileVersion &&
-    username.trim() === savedUsername &&
-    !save.error &&
-    !needsRefresh &&
-    !save.isPending &&
-    !reloading
-  ) {
-    setExpectedProfileVersion(profileVersion);
-  }
+  // Keep the version paired with its username snapshot; clean adoption updates both together.
+  const usernameDraft = useVersionedDraft({
+    incomingVersion: profileVersion,
+    incomingValue: initial ?? "",
+    canAdopt:
+      !reason.trim() && !save.error && !needsRefresh && !save.isPending && !reloading,
+    isDraftClean: (draft, base) => draft.trim() === base.trim(),
+  });
+  const username = usernameDraft.value;
+  const expectedProfileVersion = usernameDraft.version;
+  const setUsername = (nextUsername: string) => {
+    usernameDraft.setDraft(nextUsername);
+  };
   const reloadUsername = async (afterSave: boolean) => {
     reloadPending.current = true;
     setReloading(true);
@@ -100,6 +97,9 @@ export function AccountUsernameEditor({
           ...(utils.admin?.accountAcademics
             ? [() => invalidateAndReport(utils.admin.accountAcademics)]
             : []),
+          ...(utils.admin?.accountDetails
+            ? [() => invalidateAndReport(utils.admin.accountDetails)]
+            : []),
         ]);
       }
       const accounts = await utils.admin.accounts.fetch(undefined, {
@@ -108,12 +108,9 @@ export function AccountUsernameEditor({
       const latest = accounts.rows.find((row) => row.userId === userId);
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Only this section adopts its fresh snapshot; sibling drafts are independent.
-      setUsername(latest.username ?? "");
+      usernameDraft.adoptSnapshot(latest.profileVersion, latest.username ?? "");
       if (afterSave) setReason("");
       resetValidation();
-      setSavedUsername((latest.username ?? "").trim());
-      setExpectedProfileVersion(latest.profileVersion);
-      onProfileVersionChange?.(latest.profileVersion);
       setRefreshFailed(false);
       setNeedsRefresh(false);
       committed.current = false;

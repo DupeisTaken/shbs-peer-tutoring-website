@@ -5,6 +5,7 @@ import {
   SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
   SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
   SSE_FOLLOWER_LEASE_MS,
+  SSE_POLL_RETRY_BASE_MS,
   SSE_SERVER_HEARTBEAT_TIMEOUT_MS,
   WorkspacePanelVisibilityProvider,
   useSchedulePollSync,
@@ -562,5 +563,167 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
       configurable: true,
       value: originalLocks,
     });
+  });
+
+  it("runs catch-up poll when a same-URL follower promotes after leader closes mid-poll (#1218)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+    let lockAvailable = false;
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn(
+          (
+            _name: string,
+            _opts: unknown,
+            cb: (lock: object | null) => unknown,
+          ) => Promise.resolve(cb(lockAvailable ? {} : null)),
+        ),
+      },
+    });
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    try {
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const followerChannel = channels[0]!;
+      // Remote leader establishes live SSE and broadcasts a same-URL change push.
+      await act(async () => {
+        followerChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-status",
+              live: true,
+              leaseMs: SSE_FOLLOWER_LEASE_MS,
+            },
+          }),
+        );
+        followerChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "sse-change",
+              key: "/api/schedule-fingerprint?role=tutee",
+            },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      // Still coalesced while leader's poll is in flight.
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Leader closes before broadcasting `fp`, releasing the lock and announcing offline.
+      lockAvailable = true;
+      await act(async () => {
+        followerChannel.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: false },
+          }),
+        );
+        // Even if the promoted leader immediately receives `ready`, the pending catch-up poll completes!
+        sources[0]?.emit("ready");
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(sources).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: originalLocks,
+      });
+    }
+  });
+
+  it("retries transient leader 5xx fingerprint failures while SSE remains live (#1218)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        headers: new Headers(),
+      })
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    render(<Harness role="tutor" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sources).toHaveLength(1);
+
+    // Server sends ready + change while SSE is live; first poll hits transient 503.
+    await act(async () => {
+      sources[0]!.emit("ready");
+      sources[0]!.emit("change");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+
+    // Bounded retry fires even though SSE is still live, and applies the remote change.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SSE_POLL_RETRY_BASE_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
   });
 });

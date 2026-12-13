@@ -203,14 +203,20 @@ export async function resolveSignedInAccountPrefills(
         : Promise.resolve([]),
     ]);
 
+  const nonEmptyTrim = (value: string | null | undefined): string | null => {
+    const trimmed = value?.trim();
+    if (!trimmed) return null;
+    return trimmed;
+  };
   const phone =
-    recentTutees.find((row) => row.phone?.trim())?.phone?.trim() ?? null;
+    nonEmptyTrim(recentTutees.find((row) => row.phone?.trim())?.phone) ?? null;
   const preferredContact =
-    recentTutees
-      .find((row) => row.preferredContact?.trim())
-      ?.preferredContact?.trim() ??
-    recentTutorApp?.preferredContact?.trim() ??
-    recentCrewApp?.preferredContact?.trim() ??
+    nonEmptyTrim(
+      recentTutees.find((row) => row.preferredContact?.trim())
+        ?.preferredContact,
+    ) ??
+    nonEmptyTrim(recentTutorApp?.preferredContact) ??
+    nonEmptyTrim(recentCrewApp?.preferredContact) ??
     null;
 
   let accountSlotIds: string[] = [];

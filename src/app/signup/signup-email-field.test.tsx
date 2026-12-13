@@ -150,3 +150,24 @@ it("continues reporting email edits without submitting the form", () => {
   });
   expect(onChange).toHaveBeenCalledWith("student@example.test");
 });
+
+it("omits the account-setup email tooltip trigger and panel when readOnly (signed-in signup, #1218)", () => {
+  render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <SignupEmailField
+        value="signedin@example.test"
+        onChange={() => undefined}
+        readOnly
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(screen.queryByText(en.survey.emailHelp)).toBeNull();
+  const input = screen.getByRole<HTMLInputElement>("textbox", {
+    name: `${en.survey.emailLabel} ${en.signupFields.required}`,
+  });
+  expect(input.readOnly).toBe(true);
+  expect(input.value).toBe("signedin@example.test");
+  expect(input.getAttribute("aria-describedby")).toBeNull();
+});

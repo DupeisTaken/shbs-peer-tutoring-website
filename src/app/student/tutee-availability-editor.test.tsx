@@ -18,8 +18,12 @@ const mocks = vi.hoisted(() => ({
   signupOptions: vi.fn(),
   mine: vi.fn(),
   editAvailability: vi.fn(),
+  resetSave: vi.fn(),
   invalidateMine: vi.fn(),
   invalidateSignupOptions: vi.fn(),
+  saveError: null as null | { message: string; data?: { code?: string } },
+  saveSuccess: false,
+  nextVersion: 2,
 }));
 
 vi.mock("~/trpc/react", () => ({
@@ -39,22 +43,43 @@ vi.mock("~/trpc/react", () => ({
       mine: { useQuery: mocks.mine },
       editAvailability: {
         useMutation: (opts?: {
-          onSuccess?: (result: {
-            ok: true;
-            currentVersion: number;
-          }) => Promise<void>;
+          onSuccess?: (
+            result: { ok: true; currentVersion: number },
+            variables: { id: string; slotIds: string[]; expectedVersion: number },
+          ) => Promise<void>;
+          onError?: (error: {
+            message: string;
+            data?: { code?: string };
+          }) => void;
           onSettled?: () => void;
         }) => ({
-          mutate: (input: unknown) => {
+          mutate: (input: {
+            id: string;
+            slotIds: string[];
+            expectedVersion: number;
+          }) => {
             mocks.editAvailability(input);
+            if (mocks.saveError) {
+              opts?.onError?.(mocks.saveError);
+              opts?.onSettled?.();
+              return;
+            }
+            mocks.saveSuccess = true;
             void opts
-              ?.onSuccess?.({ ok: true, currentVersion: 2 })
+              ?.onSuccess?.(
+                { ok: true, currentVersion: mocks.nextVersion },
+                input,
+              )
               .finally(() => opts?.onSettled?.());
           },
-          reset: vi.fn(),
+          reset: () => {
+            mocks.saveError = null;
+            mocks.saveSuccess = false;
+            mocks.resetSave();
+          },
           isPending: false,
-          isSuccess: false,
-          error: null,
+          isSuccess: mocks.saveSuccess,
+          error: mocks.saveError,
         }),
       },
     },
@@ -71,6 +96,9 @@ function wrap(ui: React.ReactNode) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.saveError = null;
+  mocks.saveSuccess = false;
+  mocks.nextVersion = 2;
   mocks.invalidateMine.mockResolvedValue(undefined);
   mocks.invalidateSignupOptions.mockResolvedValue(undefined);
   mocks.signupOptions.mockReturnValue({
@@ -157,6 +185,119 @@ describe("TuteeAvailabilityDialog", () => {
     expect(
       screen.getByText(en.tuteePortal.availability.selectAtLeastOne),
     ).toBeTruthy();
+  });
+
+  it("keeps newly saved checkboxes checked while staying open and uses the updated version for a follow-up save (#1218)", async () => {
+    const view = render(
+      wrap(
+        <TuteeAvailabilityDialog
+          requestId="req-1"
+          initialSlotIds={["slot-mon"]}
+          currentVersion={1}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+
+    const wedButton = () => screen.getByRole("button", { name: /Wed block A/ });
+    const monButton = () => screen.getByRole("button", { name: /Mon block A/ });
+    fireEvent.click(wedButton());
+    expect(wedButton().getAttribute("aria-pressed")).toBe("true");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.tuteePortal.availability.save }),
+    );
+    await waitFor(() => {
+      expect(mocks.invalidateMine).toHaveBeenCalledTimes(1);
+    });
+
+    // Even before parent props catch up, checkboxes stay on the saved selection (no snap-back!).
+    expect(monButton().getAttribute("aria-pressed")).toBe("true");
+    expect(wedButton().getAttribute("aria-pressed")).toBe("true");
+
+    // A follow-up edit inside the same open dialog sends expectedVersion: 2.
+    mocks.nextVersion = 3;
+    fireEvent.click(monButton());
+    fireEvent.click(
+      screen.getByRole("button", { name: en.tuteePortal.availability.save }),
+    );
+    expect(mocks.editAvailability).toHaveBeenLastCalledWith({
+      id: "req-1",
+      slotIds: ["slot-wed"],
+      expectedVersion: 2,
+    });
+    await waitFor(() => {
+      expect(mocks.invalidateMine).toHaveBeenCalledTimes(2);
+    });
+    expect(monButton().getAttribute("aria-pressed")).toBe("false");
+    expect(wedButton().getAttribute("aria-pressed")).toBe("true");
+    view.unmount();
+  });
+
+  it("offers CONFLICT reload recovery and conceals on session access denial (#1218)", async () => {
+    const view = render(
+      wrap(
+        <TuteeAvailabilityDialog
+          requestId="req-1"
+          initialSlotIds={["slot-mon"]}
+          currentVersion={1}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Wed block A/ }));
+    mocks.saveError = {
+      message: "This changed since you loaded it — refresh and try again.",
+      data: { code: "CONFLICT" },
+    };
+    fireEvent.click(
+      screen.getByRole("button", { name: en.tuteePortal.availability.save }),
+    );
+    // Rerender to reflect error state from mutation.
+    view.rerender(
+      wrap(
+        <TuteeAvailabilityDialog
+          requestId="req-1"
+          initialSlotIds={["slot-mon"]}
+          currentVersion={1}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+
+    const reloadButton = screen.getByRole("button", {
+      name: en.signupEditing.reload,
+    });
+    expect(reloadButton).toBeTruthy();
+
+    fireEvent.click(reloadButton);
+    await waitFor(() => {
+      expect(mocks.resetSave).toHaveBeenCalled();
+    });
+
+    // Access denial on options conceals slot controls behind StatePanel.
+    mocks.signupOptions.mockReturnValue({
+      data: undefined,
+      error: { message: "Forbidden", data: { code: "FORBIDDEN" } },
+      isFetching: false,
+      isSuccess: false,
+      refetch: vi.fn(),
+    });
+    view.rerender(
+      wrap(
+        <TuteeAvailabilityDialog
+          requestId="req-1"
+          initialSlotIds={["slot-mon"]}
+          currentVersion={2}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+    expect(
+      screen.getByText(en.participantRecovery.accessDenied),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Mon block A/ })).toBeNull();
   });
 });
 
