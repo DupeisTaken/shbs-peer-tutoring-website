@@ -18,7 +18,14 @@ const mocks = vi.hoisted(() => ({
   options: vi.fn(),
   qualify: vi.fn(),
   willing: vi.fn(),
+  willingOnSuccess: undefined as undefined | (() => Promise<void> | void),
   invalidate: vi.fn(),
+  invalidateMySubjects: vi.fn(),
+  invalidateMine: vi.fn(),
+  invalidateTutors: vi.fn(),
+  invalidateQualMine: vi.fn(),
+  invalidateInterviewOptions: vi.fn(),
+  invalidateTutorDetails: vi.fn(),
 }));
 vi.mock("@trpc/react-query", () => ({
   getQueryKey: () => ["subject-options"],
@@ -27,12 +34,31 @@ let client: QueryClient;
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      subjectAvailability: { options: { invalidate: mocks.invalidate } },
-      admin: { subjectEligibility: { invalidate: mocks.invalidate } },
+      subjectAvailability: {
+        options: { invalidate: mocks.invalidate },
+        mySubjects: { invalidate: mocks.invalidateMySubjects },
+        mine: { invalidate: mocks.invalidateMine },
+      },
+      admin: {
+        subjectEligibility: { invalidate: mocks.invalidate },
+        tutors: { invalidate: mocks.invalidateTutors },
+      },
+      qualificationApplication: {
+        mine: { invalidate: mocks.invalidateQualMine },
+      },
+      interviewManagement: {
+        options: { invalidate: mocks.invalidateInterviewOptions },
+      },
+      tutorDetails: { invalidate: mocks.invalidateTutorDetails },
     }),
     subjectAvailability: {
       options: { useQuery: mocks.options },
-      setWillingness: { useMutation: () => ({ mutate: mocks.willing }) },
+      setWillingness: {
+        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+          mocks.willingOnSuccess = opts?.onSuccess;
+          return { mutate: mocks.willing };
+        },
+      },
     },
     interviewManagement: {
       qualify: {
@@ -359,4 +385,29 @@ it("includes pending direct approvals and open requests, retains an empty card, 
     target: { value: "Biology" },
   });
   expect(screen.getAllByRole("article")).toHaveLength(1);
+});
+
+it("invalidates tutor, qualification, willingness, and interview-options caches on willingness update (#1117)", async () => {
+  for (const spy of [
+    mocks.invalidate,
+    mocks.invalidateMySubjects,
+    mocks.invalidateMine,
+    mocks.invalidateTutors,
+    mocks.invalidateQualMine,
+    mocks.invalidateInterviewOptions,
+    mocks.invalidateTutorDetails,
+  ]) {
+    spy.mockReset().mockResolvedValue(undefined);
+  }
+  show();
+  await act(async () => {
+    await mocks.willingOnSuccess?.();
+  });
+  expect(mocks.invalidate).toHaveBeenCalledTimes(2);
+  expect(mocks.invalidateMySubjects).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateMine).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateTutors).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateQualMine).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateInterviewOptions).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateTutorDetails).toHaveBeenCalledTimes(1);
 });

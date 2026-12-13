@@ -36,6 +36,7 @@ export default async function HistoryPage() {
       )}
       <main
         id="main-content"
+        tabIndex={-1}
         className="public-form mx-auto max-w-5xl space-y-6 px-4 pt-6 pb-12 sm:px-6 sm:pt-10"
       >
         {!signedInHeader && (

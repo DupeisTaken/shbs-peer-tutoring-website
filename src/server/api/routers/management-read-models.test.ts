@@ -651,6 +651,46 @@ it.each<Access>(["HEAD", "ADMIN", "COORDINATOR"])(
   },
 );
 
+it("paginates admin.auditLogPage with take+1 exact-boundary detection and redacts viewer fields", async () => {
+  const { caller: adminCaller, mock: adminMock } = fixture("ADMIN");
+  const exactPage = Array.from({ length: 100 }, (_, i) => ({
+    ...auditRow,
+    id: `audit-${i}`,
+  }));
+  adminMock.auditLog.findMany.mockResolvedValueOnce(exactPage);
+  const exactResult = await adminCaller.admin.auditLogPage({
+    cursor: "prev-cursor",
+  });
+  expect(adminMock.auditLog.findMany).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      take: 101,
+      skip: 1,
+      cursor: { id: "prev-cursor" },
+    }),
+  );
+  expect(exactResult.entries).toHaveLength(100);
+  expect(exactResult.hasMore).toBe(false);
+
+  const overflowPage = Array.from({ length: 101 }, (_, i) => ({
+    ...auditRow,
+    id: `overflow-${i}`,
+  }));
+  adminMock.auditLog.findMany.mockResolvedValueOnce(overflowPage);
+  const overflowResult = await adminCaller.admin.auditLogPage({});
+  expect(overflowResult.entries).toHaveLength(100);
+  expect(overflowResult.entries[99]?.id).toBe("overflow-99");
+  expect(overflowResult.hasMore).toBe(true);
+
+  const { caller: viewerCaller, mock: viewerMock } = fixture("VIEWER");
+  viewerMock.auditLog.findMany.mockResolvedValueOnce([auditRow]);
+  const viewerResult = await viewerCaller.admin.auditLogPage({
+    search: PRIVATE,
+  });
+  expect(viewerResult.hasMore).toBe(false);
+  expect(viewerResult.entries).toHaveLength(1);
+  expect(JSON.stringify(viewerResult)).not.toContain(PRIVATE);
+});
+
 it("reloads roles and denies revoked, suspended, merged and non-observer accounts", async () => {
   const { actor, caller } = fixture("observer");
   actor.schoolDeparture!.observerRevoked = true;

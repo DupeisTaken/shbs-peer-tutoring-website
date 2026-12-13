@@ -35,12 +35,30 @@ const state = vi.hoisted(() => ({
   settings: vi.fn(),
   role: "HEAD",
   feedbackError: null as Error | null,
+  appealsError: null as Error | null,
   feedbackBody: "",
+  feedbackRowsOverride: null as Array<{
+    id: string;
+    studentName: string;
+    subject: string;
+    rating: number;
+    body: string;
+    updatedAt: Date;
+  }> | null,
+  feedbackMore: false,
   saveError: null as { message: string; data?: { approvalId?: string } } | null,
   decideError: null as {
     message: string;
     data?: { approvalId?: string };
   } | null,
+  decideOnSuccess: undefined as undefined | (() => Promise<void> | void),
+  invalidateAppeals: vi.fn(),
+  invalidateDisciplinaryCards: vi.fn(),
+  invalidateTutees: vi.fn(),
+  invalidateTuteeStats: vi.fn(),
+  invalidateTuteeRemovalRequests: vi.fn(),
+  invalidateNavQueueCounts: vi.fn(),
+  invalidateActivitySummary: vi.fn(),
 }));
 
 vi.mock("next-intl", () => ({
@@ -59,10 +77,23 @@ vi.mock("next/link", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
+    useUtils: () => ({
+      student: { appeals: { invalidate: state.invalidateAppeals } },
+      admin: {
+        disciplinaryCards: { invalidate: state.invalidateDisciplinaryCards },
+        tutees: { invalidate: state.invalidateTutees },
+        tuteeStats: { invalidate: state.invalidateTuteeStats },
+        tuteeRemovalRequests: {
+          invalidate: state.invalidateTuteeRemovalRequests,
+        },
+        navQueueCounts: { invalidate: state.invalidateNavQueueCounts },
+        activitySummary: { invalidate: state.invalidateActivitySummary },
+      },
+    }),
     account: { me: { useQuery: () => ({ data: { role: state.role } }) } },
     student: {
       feedbackSettings: { useQuery: state.settings },
-      feedbackList: {
+      feedbackListPage: {
         useQuery: (
           input: { page: number },
           options?: { enabled?: boolean },
@@ -71,25 +102,31 @@ vi.mock("~/trpc/react", () => ({
             ? undefined
             : state.feedbackUseQuery(input);
           if (state.realQueries) state.feedbackUseQuery(input);
+          const defaultRows =
+            state.feedbackRowsOverride ??
+            (state.feedbackBody
+              ? [
+                  {
+                    id: "review",
+                    studentName: "Recorded learner",
+                    subject: "Math",
+                    rating: 5,
+                    body: state.feedbackBody,
+                    updatedAt: new Date("2026-10-01T00:00:00Z"),
+                  },
+                ]
+              : []);
           const live = useQuery(
             {
-              queryKey: [["student", "feedbackList"], { input, type: "query" }],
+              queryKey: [
+                ["student", "feedbackListPage"],
+                { input, type: "query" },
+              ],
               queryFn: async () => {
                 state.feedbackRefetch();
                 if (state.feedbackQueryFn) return state.feedbackQueryFn(input);
                 if (state.feedbackError) throw state.feedbackError;
-                return state.feedbackBody
-                  ? [
-                      {
-                        id: "review",
-                        studentName: "Recorded learner",
-                        subject: "Math",
-                        rating: 5,
-                        body: state.feedbackBody,
-                        updatedAt: new Date("2026-10-01T00:00:00Z"),
-                      },
-                    ]
-                  : [];
+                return { rows: defaultRows, more: state.feedbackMore };
               },
               enabled: state.realQueries && options?.enabled !== false,
             },
@@ -98,18 +135,7 @@ vi.mock("~/trpc/react", () => ({
           if (state.realQueries) return live;
           return (
             mockResult ?? {
-              data: state.feedbackBody
-                ? [
-                    {
-                      id: "review",
-                      studentName: "Recorded learner",
-                      subject: "Math",
-                      rating: 5,
-                      body: state.feedbackBody,
-                      updatedAt: new Date("2026-10-01T00:00:00Z"),
-                    },
-                  ]
-                : [],
+              data: { rows: defaultRows, more: state.feedbackMore },
               error: state.feedbackError,
               refetch: state.feedbackRefetch,
               isSuccess: !state.feedbackError,
@@ -151,11 +177,14 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       decideAppeal: {
-        useMutation: () => ({
-          mutate: vi.fn(),
-          isPending: false,
-          error: state.decideError,
-        }),
+        useMutation: (options?: { onSuccess?: () => Promise<void> | void }) => {
+          state.decideOnSuccess = options?.onSuccess;
+          return {
+            mutate: vi.fn(),
+            isPending: false,
+            error: state.decideError,
+          };
+        },
       },
     },
   },
@@ -217,14 +246,30 @@ beforeEach(() => {
   state.appealsQueryFn = undefined;
   state.role = "HEAD";
   state.feedbackError = null;
+  state.appealsError = null;
   state.feedbackBody = "";
+  state.feedbackRowsOverride = null;
+  state.feedbackMore = false;
   state.feedbackUseQuery.mockReset();
   state.saveError = null;
   state.decideError = null;
+  state.decideOnSuccess = undefined;
+  for (const spy of [
+    state.invalidateAppeals,
+    state.invalidateDisciplinaryCards,
+    state.invalidateTutees,
+    state.invalidateTuteeStats,
+    state.invalidateTuteeRemovalRequests,
+    state.invalidateNavQueueCounts,
+    state.invalidateActivitySummary,
+  ])
+    spy.mockReset().mockResolvedValue(undefined);
   state.settings.mockReturnValue({ data: false, isSuccess: true });
   state.appealsUseQuery.mockReturnValue({
     data: { rows: [], total: 0 },
+    error: null,
     refetch: state.appealsRefetch,
+    isFetching: false,
   });
 });
 it("clears a denied feed page and conceals cached private feedback instead of restoring it", async () => {
@@ -262,7 +307,7 @@ it("clears a denied feed page and conceals cached private feedback instead of re
   await act(async () => {
     await queryClient.refetchQueries({
       queryKey: [
-        ["student", "feedbackList"],
+        ["student", "feedbackListPage"],
         { input: { page: 2 }, type: "query" },
       ],
     });
@@ -429,14 +474,16 @@ it("retains the appeal page and filter across staff panels", () => {
 });
 
 it.each(["HEAD", "TUTOR"])(
-  "keeps feedback read errors visible in the %s Feedback view",
+  "keeps feedback read errors visible with a Retry button in the %s Feedback view",
   (role) => {
     state.role = role;
     state.feedbackError = new Error("Synthetic feedback failure");
     render(<StudentSupport />);
-    expect(screen.getByRole("alert").textContent).toBe(
+    expect(screen.getByRole("alert").textContent).toContain(
       "Synthetic feedback failure",
     );
+    fireEvent.click(screen.getByRole("button", { name: "feedback · retry" }));
+    expect(state.feedbackRefetch).toHaveBeenCalledOnce();
     if (role === "TUTOR") expect(screen.queryByRole("tablist")).toBeNull();
   },
 );
@@ -527,19 +574,22 @@ it("keeps feedback concealed when denial resets its page to an older successful 
         releaseFirstPage = resolve;
       });
     }
-    return Array.from({ length: page === 0 ? 20 : 1 }, (_, index) => ({
-      id: `feedback-${page}-${index}`,
-      studentName: "Synthetic learner",
-      subject: "Math",
-      rating: 5,
-      body:
-        index === 0
-          ? page === 1
-            ? "Second-page feedback"
-            : "First-page feedback"
-          : `Page ${page} item ${index}`,
-      updatedAt: new Date("2026-10-01T00:00:00Z"),
-    }));
+    return {
+      rows: Array.from({ length: page === 0 ? 20 : 1 }, (_, index) => ({
+        id: `feedback-${page}-${index}`,
+        studentName: "Synthetic learner",
+        subject: "Math",
+        rating: 5,
+        body:
+          index === 0
+            ? page === 1
+              ? "Second-page feedback"
+              : "First-page feedback"
+            : `Page ${page} item ${index}`,
+        updatedAt: new Date("2026-10-01T00:00:00Z"),
+      })),
+      more: page === 0,
+    };
   };
   const key = viewStateKey(
     "head",
@@ -573,7 +623,7 @@ it("keeps feedback concealed when denial resets its page to an older successful 
   await act(async () => {
     await queryClient.refetchQueries({
       queryKey: [
-        ["student", "feedbackList"],
+        ["student", "feedbackListPage"],
         { input: { page: 1 }, type: "query" },
       ],
     });
@@ -695,4 +745,73 @@ it("keeps appeals concealed when denial resets page and filter to an older succe
     { enabled: true },
   );
   vi.restoreAllMocks();
+});
+
+it("disables feedback Next on an exact 20-row page when feedbackListPage reports more=false (#1118)", () => {
+  state.feedbackRowsOverride = Array.from({ length: 20 }, (_, i) => ({
+    id: `fb-${i}`,
+    studentName: "Synthetic learner",
+    subject: "Math",
+    rating: 5,
+    body: `Row ${i}`,
+    updatedAt: new Date("2026-10-01T00:00:00Z"),
+  }));
+  state.feedbackMore = false;
+  const view = render(<StudentSupport />);
+  const nextButtons = screen.getAllByRole<HTMLButtonElement>("button", {
+    name: "next-0",
+  });
+  expect(nextButtons[0]!.disabled).toBe(true);
+
+  state.feedbackMore = true;
+  view.rerender(<StudentSupport />);
+  expect(
+    screen.getAllByRole<HTMLButtonElement>("button", { name: "next-0" })[0]!
+      .disabled,
+  ).toBe(false);
+});
+
+it("renders an accessible Retry button for non-denial appeals errors (#1118)", () => {
+  state.appealsUseQuery.mockReturnValue({
+    data: undefined,
+    error: new Error("Appeals read failed"),
+    refetch: state.appealsRefetch,
+    isFetching: false,
+  });
+  render(<StudentSupport />);
+  expect(screen.getByRole("alert").textContent).toContain("Appeals read failed");
+  fireEvent.click(screen.getByRole("button", { name: "staffAppeals · retry" }));
+  expect(state.appealsRefetch).toHaveBeenCalledOnce();
+});
+
+it("invalidates cross-view discipline, tutee, nav-badge, and activity caches after deciding an appeal (#1117)", async () => {
+  render(<StudentSupport />);
+  await act(async () => {
+    await state.decideOnSuccess?.();
+  });
+  for (const spy of [
+    state.invalidateAppeals,
+    state.invalidateDisciplinaryCards,
+    state.invalidateTutees,
+    state.invalidateTuteeStats,
+    state.invalidateTuteeRemovalRequests,
+    state.invalidateNavQueueCounts,
+    state.invalidateActivitySummary,
+  ]) {
+    expect(spy).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("offers read-only Retry when a post-appeal-decision refresh fails (#1117)", async () => {
+  state.invalidateTutees.mockRejectedValueOnce(new Error("Refresh offline"));
+  render(<StudentSupport />);
+  await act(async () => {
+    await state.decideOnSuccess?.();
+  });
+  expect(screen.getByRole("alert").textContent).toContain("refreshFailed");
+  fireEvent.click(screen.getByRole("button", { name: "retry" }));
+  await waitFor(() => {
+    expect(state.invalidateTutees).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 });

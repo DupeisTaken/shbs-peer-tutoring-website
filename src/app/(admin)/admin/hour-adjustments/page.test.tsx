@@ -89,6 +89,10 @@ const state = vi.hoisted(() => {
     failCreate: undefined as undefined | ((error: Error) => Promise<unknown>),
     createError: null as Error | null,
     invalidate: vi.fn(),
+    invalidatePeriodSummary: vi.fn(),
+    invalidateMyMonthlyTotal: vi.fn(),
+    invalidateSchoolHours: vi.fn(),
+    invalidateMonthlyHours: vi.fn(),
     remove: vi.fn(),
     pending: false,
     loading: false,
@@ -101,7 +105,13 @@ const state = vi.hoisted(() => {
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      admin: { adjustments: { invalidate: state.invalidate } },
+      admin: {
+        adjustments: { invalidate: state.invalidate },
+        periodSummary: { invalidate: state.invalidatePeriodSummary },
+      },
+      tutor: { myMonthlyTotal: { invalidate: state.invalidateMyMonthlyTotal } },
+      schoolHours: { invalidate: state.invalidateSchoolHours },
+      monthlyHours: { invalidate: state.invalidateMonthlyHours },
     }),
     admin: {
       tutors: {
@@ -248,6 +258,14 @@ beforeEach(() => {
   state.loading = false;
   state.error = null;
   state.deleteError = null;
+  for (const spy of [
+    state.invalidatePeriodSummary,
+    state.invalidateMyMonthlyTotal,
+    state.invalidateSchoolHours,
+    state.invalidateMonthlyHours,
+  ]) {
+    spy.mockReset().mockResolvedValue(undefined);
+  }
   vi.clearAllMocks();
   state.invalidate.mockReset().mockResolvedValue(undefined);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -847,4 +865,61 @@ it("shows a coarse interview source for observers without private correction nav
   fireEvent.click(screen.getByRole("button", { name: /^View details:/ }));
   expect(screen.queryByText(originalAdjustment.reason!)).toBeNull();
   expect(state.remove).not.toHaveBeenCalled();
+});
+
+it("invalidates periodSummary, tutor.myMonthlyTotal, schoolHours, and monthlyHours on create and delete (#1088)", async () => {
+  state.invalidate.mockResolvedValue(undefined);
+  state.remove.mockResolvedValue({ ok: true });
+  renderPage();
+
+  // 1. Create adjustment
+  openCreateDialog();
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByLabelText(en.admin.adjustments.table.tutor),
+    { target: { value: "synthetic-tutor" } },
+  );
+  fireEvent.change(
+    within(dialog).getByLabelText(en.admin.adjustments.table.reason),
+    { target: { value: "Extra tutoring hours" } },
+  );
+  finishReviewDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.admin.adjustments.form.add }),
+  );
+  await act(async () => {
+    await state.completeCreate?.();
+  });
+  for (const spy of [
+    state.invalidate,
+    state.invalidatePeriodSummary,
+    state.invalidateMyMonthlyTotal,
+    state.invalidateSchoolHours,
+    state.invalidateMonthlyHours,
+  ]) {
+    expect(spy).toHaveBeenCalledTimes(1);
+  }
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+  // 2. Delete adjustment
+  fireEvent.click(screen.getByRole("button", { name: /^Delete:/ }));
+  const delDialog = screen.getByRole("dialog");
+  fireEvent.change(
+    within(delDialog).getByLabelText(
+      new RegExp(`^${en.actionReview.reasonLabel}`),
+    ),
+    { target: { value: "Duplicate entry" } },
+  );
+  finishReviewDelay();
+  fireEvent.click(
+    within(delDialog).getByRole("button", {
+      name: en.admin.adjustments.review.confirm,
+    }),
+  );
+  await waitFor(() => expect(state.invalidate).toHaveBeenCalledTimes(2));
+  expect(state.invalidatePeriodSummary).toHaveBeenCalledTimes(2);
+  expect(state.invalidateMyMonthlyTotal).toHaveBeenCalledTimes(2);
+  expect(state.invalidateSchoolHours).toHaveBeenCalledTimes(2);
+  expect(state.invalidateMonthlyHours).toHaveBeenCalledTimes(2);
 });
