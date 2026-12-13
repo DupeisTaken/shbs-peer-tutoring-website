@@ -352,6 +352,47 @@ async function assertSubjectsNotDroppedOnSurvey(
   }
 }
 
+async function assertConsolidatedSurveysNotDropped(
+  tx: TransactionDb,
+  tuteeId: string,
+  requestedNames: ReadonlySet<string>,
+  requestedIds: ReadonlySet<string>,
+  options?: {
+    intakeTermId?: string | null;
+    explicitSurveyId?: string;
+    excludeSurveyId?: string;
+  },
+) {
+  if (typeof tx.studentSurvey?.findMany !== "function") return;
+  const sourceIds =
+    typeof tx.participantConsolidation?.findMany === "function"
+      ? await executionSourceIds(tx, "TUTEE", tuteeId)
+      : [tuteeId];
+  const orClauses: Array<{ tuteeId?: { in: string[] }; id?: string }> = [];
+  if (sourceIds.length) orClauses.push({ tuteeId: { in: sourceIds } });
+  if (options?.explicitSurveyId) orClauses.push({ id: options.explicitSurveyId });
+  if (!orClauses.length) return;
+  const candidateSurveys = await tx.studentSurvey.findMany({
+    where: {
+      state: "OPEN",
+      ...(options?.intakeTermId ? { intakeTermId: options.intakeTermId } : {}),
+      ...(options?.excludeSurveyId
+        ? { id: { not: options.excludeSurveyId } }
+        : {}),
+      OR: orClauses,
+    },
+    select: { id: true, payload: true, currentPayload: true },
+  });
+  for (const candidate of candidateSurveys) {
+    await assertSubjectsNotDroppedOnSurvey(
+      tx,
+      candidate,
+      requestedNames,
+      requestedIds,
+    );
+  }
+}
+
 /** All legacy assignment/status entrypoints must honor terminal survey state too. */
 export async function assertStudentRequestAssignable(
   tx: TransactionDb,
@@ -429,30 +470,17 @@ export async function assertStudentRequestAssignable(
       });
     // A canonical consolidated tutee profile may execute assignments for an OPEN
     // source survey; enforce active dropped-subject locks on those source surveys too.
-    if (hasSubjectCheck && typeof tx.studentSurvey?.findMany === "function") {
-      const sourceIds =
-        typeof tx.participantConsolidation?.findMany === "function"
-          ? await executionSourceIds(tx, "TUTEE", tuteeId)
-          : [tuteeId];
-      const candidateSurveys = await tx.studentSurvey.findMany({
-        where: {
-          state: "OPEN",
-          ...(term ? { intakeTermId: term.id } : {}),
-          OR: [
-            ...(sourceIds.length ? [{ tuteeId: { in: sourceIds } }] : []),
-            ...(subjectCheck?.surveyId ? [{ id: subjectCheck.surveyId }] : []),
-          ],
+    if (hasSubjectCheck) {
+      await assertConsolidatedSurveysNotDropped(
+        tx,
+        tuteeId,
+        requestedNames,
+        requestedIds,
+        {
+          intakeTermId: term?.id ?? null,
+          explicitSurveyId: subjectCheck?.surveyId,
         },
-        select: { id: true, payload: true, currentPayload: true },
-      });
-      for (const candidate of candidateSurveys) {
-        await assertSubjectsNotDroppedOnSurvey(
-          tx,
-          candidate,
-          requestedNames,
-          requestedIds,
-        );
-      }
+      );
     }
     return;
   }
@@ -479,20 +507,17 @@ export async function assertStudentRequestAssignable(
       requestedNames,
       requestedIds,
     );
-    if (subjectCheck?.surveyId && subjectCheck.surveyId !== current.id) {
-      const explicitSurvey = await tx.studentSurvey.findUnique({
-        where: { id: subjectCheck.surveyId },
-        select: { id: true, state: true, payload: true, currentPayload: true },
-      });
-      if (explicitSurvey?.state === "OPEN") {
-        await assertSubjectsNotDroppedOnSurvey(
-          tx,
-          explicitSurvey,
-          requestedNames,
-          requestedIds,
-        );
-      }
-    }
+    await assertConsolidatedSurveysNotDropped(
+      tx,
+      tuteeId,
+      requestedNames,
+      requestedIds,
+      {
+        intakeTermId: current.intakeTermId,
+        explicitSurveyId: subjectCheck?.surveyId,
+        excludeSurveyId: current.id,
+      },
+    );
   }
 }
 

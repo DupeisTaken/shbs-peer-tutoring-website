@@ -15,7 +15,7 @@ import { eligibilityBlocker, fieldsOnly, participantIdentity, preservedCheckpoin
 
 const subjectDropReviewSchema = z.object({
   id: z.string(),
-  state: z.enum(["PENDING", "APPROVED", "DENIED"]),
+  state: z.enum(["PENDING", "APPROVED", "DENIED", "RECALLED", "REINSTATED"]),
   subjectId: z.string().nullable(),
   resolvedAt: z.string().nullable(),
   resolvedByUserId: z.string().nullable(),
@@ -31,6 +31,7 @@ async function state(tx: TransactionDb, id: string) {
   const row = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
   const identity = row.tuteeId ? await participantIdentity(tx, "TUTEE", row.tuteeId) : null;
   const term = await tx.term.findUniqueOrThrow({ where: { id: row.intakeTermId }, select: { id: true, active: true } });
+  const answers = studentSignupAnswersInput.parse(currentStudentSignupPayload(row));
   const subjectDropReviews = await tx.studentRequestReview.findMany({
     where: { surveyId: id, kind: "SUBJECT_DROP" },
     select: {
@@ -44,7 +45,7 @@ async function state(tx: TransactionDb, id: string) {
     },
     orderBy: { id: "asc" },
   });
-  return { row, identity, term, subjectDropReviews, answers: studentSignupAnswersInput.parse(currentStudentSignupPayload(row)) };
+  return { row, identity, term, subjectDropReviews, answers };
 }
 function serializeSubjectDropReviews(
   reviews: Awaited<ReturnType<typeof state>>["subjectDropReviews"],
