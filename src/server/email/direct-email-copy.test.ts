@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import {
   codeEmailCopy,
+  codeValidityPhrasing,
   emailDeadline,
   historyInvitationEmailCopy,
   interviewScheduledEmailCopy,
@@ -471,4 +472,38 @@ describe("direct delivery copy", () => {
       }
     },
   );
+
+  it("formats codeValidityPhrasing accurately across minutes, singular minute, seconds, and sub-second bounds without overstating", () => {
+    const now = new Date("2026-10-15T10:00:00.000Z");
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 10 * 60_000), "en"),
+    ).toEqual({ within: "within 10 minutes", expiresIn: "expires in 10 minutes" });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 10 * 60_000), "zh"),
+    ).toEqual({ within: "请在 10 分钟内", expiresIn: "10 分钟内有效" });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 90_000), "en"),
+    ).toEqual({ within: "within 1 minute", expiresIn: "expires in 1 minute" });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 45_000), "en"),
+    ).toEqual({ within: "within 45 seconds", expiresIn: "expires in 45 seconds" });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 45_000), "zh"),
+    ).toEqual({ within: "请在 45 秒内", expiresIn: "45 秒内有效" });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 1_500), "en"),
+    ).toEqual({ within: "within 1 second", expiresIn: "expires in 1 second" });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 500), "en"),
+    ).toEqual({
+      within: "in under 1 second",
+      expiresIn: "expires in less than 1 second",
+    });
+    expect(
+      codeValidityPhrasing(now, new Date(now.getTime() + 500), "zh"),
+    ).toEqual({
+      within: "请在不到 1 秒内",
+      expiresIn: "有效期不足 1 秒",
+    });
+  });
 });

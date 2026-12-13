@@ -7,9 +7,14 @@
  */
 import { emailText, normalizeEmailLocale } from "~/lib/email-locale";
 
-import { codeEmailCopy } from "~/server/email/direct-email-copy";
+import {
+  codeEmailCopy,
+  codeValidityPhrasing,
+  emailDeadline,
+} from "~/server/email/direct-email-copy";
 import { db } from "~/server/db";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
+import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { normalizeEmailCode, EMAIL_CODE_LENGTH } from "./code";
 import { hashCode, freshEmailCode } from "./registration";
 import { hashesEqual } from "~/server/auth/timing-safe";
@@ -121,10 +126,17 @@ export async function issueLoginCode(
       },
       select: { id: true },
     });
-    return { user: current, codeRowId: created.id };
+    const timeZone = await getProgramTimeZone(tx);
+    return { user: current, codeRowId: created.id, timeZone };
   });
 
   const locale = normalizeEmailLocale(issued.user.emailLocale);
+  const validity = codeValidityPhrasing(now, expiresAt, locale);
+  const deadline = emailDeadline(
+    { at: expiresAt, timeZone: issued.timeZone },
+    { en: "Code expires", zh: "验证码有效期至" },
+    locale,
+  );
   try {
     await emailSender.send({
       category: "SECURITY",
@@ -132,8 +144,8 @@ export async function issueLoginCode(
       ...codeEmailCopy({
         locale,
         preview: emailText(locale, {
-          en: `Enter this 4-digit code within ${CODE_TTL_MINUTES} minutes to finish signing in.`,
-          zh: `请在 ${CODE_TTL_MINUTES} 分钟内输入 4 位验证码以完成登录。`,
+          en: `Enter this 4-digit code ${validity.within} to finish signing in.`,
+          zh: `${validity.within}输入 4 位验证码以完成登录。`,
         }),
         subject: emailText(locale, {
           en: "Your sign-in code",
@@ -144,10 +156,17 @@ export async function issueLoginCode(
           en: "SIGN IN",
           zh: "登录验证",
         }),
-        body: emailText(locale, {
-          en: `Enter this 4-digit code on the website to finish signing in. It expires in ${CODE_TTL_MINUTES} minutes.\n\nDidn't just try to sign in? Change your password right away or contact the program team.`,
-          zh: `请在网站输入此 4 位验证码以完成登录，${CODE_TTL_MINUTES} 分钟内有效。\n\n如果刚才不是你在尝试登录，请立即修改密码或联系项目团队。`,
-        }),
+        body: [
+          emailText(locale, {
+            en: `Enter this 4-digit code on the website to finish signing in. It ${validity.expiresIn}.`,
+            zh: `请在网站输入此 4 位验证码以完成登录，${validity.expiresIn}。`,
+          }),
+          deadline,
+          emailText(locale, {
+            en: "Didn't just try to sign in? Change your password right away or contact the program team.",
+            zh: "如果刚才不是你在尝试登录，请立即修改密码或联系项目团队。",
+          }),
+        ].join("\n\n"),
       }),
     });
   } catch (err) {
