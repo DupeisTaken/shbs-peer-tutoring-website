@@ -4,6 +4,7 @@ import { SessionPagePosition } from "~/app/_components/session-view-state";
 import { getFormatter, getTranslations } from "next-intl/server";
 
 import { db } from "~/server/db";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { getFeatures } from "~/server/program/features";
 import { api } from "~/trpc/server";
 import { BarList, SegmentBar, type BarItem } from "~/app/_components/charts";
@@ -61,7 +62,7 @@ export default async function AdminHome() {
   // Hero adapts to whether service hours are tracked: hours (the program's headline output) when
   // on, else active pairings (the core unit). The bar list shows who contributed, accordingly.
   const heroFigure = sh
-    ? summary.totals.total.toFixed(1)
+    ? formatSchoolHours(summary.totals.total)
     : String(pairings.length);
   const heroUnit = sh
     ? t("admin.dashboard.hours.unit")
@@ -74,7 +75,7 @@ export default async function AdminHome() {
       key: r.tutorId,
       label: r.englishName,
       value: sh ? Math.max(r.total, 0) : r.sessions,
-      display: sh ? `${r.total.toFixed(1)} h` : String(r.sessions),
+      display: sh ? `${formatSchoolHours(r.total)} h` : String(r.sessions),
     }));
 
   const { present, excused, unexcused } = summary.totals;
@@ -106,19 +107,19 @@ export default async function AdminHome() {
             <dl className="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2 lg:justify-start">
               <Metric
                 label={t("admin.dashboard.hours.earned")}
-                value={summary.totals.earned.toFixed(1)}
+                value={formatSchoolHours(summary.totals.earned)}
               />
               {summary.totals.extras > 0 && (
                 <Metric
                   label={t("admin.dashboard.hours.extras")}
-                  value={`+${summary.totals.extras.toFixed(1)}`}
+                  value={`+${formatSchoolHours(summary.totals.extras)}`}
                   tone="emerald"
                 />
               )}
               {summary.totals.punishments > 0 && (
                 <Metric
                   label={t("admin.dashboard.hours.penalties")}
-                  value={`−${summary.totals.punishments.toFixed(1)}`}
+                  value={`−${formatSchoolHours(summary.totals.punishments)}`}
                   tone="red"
                 />
               )}
@@ -265,7 +266,7 @@ export default async function AdminHome() {
           />
           <Kpi
             label={t("admin.dashboard.stats.crewHours")}
-            value={crew.hours.toFixed(1)}
+            value={formatSchoolHours(crew.hours)}
             href="/admin/crew"
           />
         </div>
@@ -320,7 +321,7 @@ export default async function AdminHome() {
                   </span>
                 </td>
                 <td className="text-right font-semibold text-slate-900 tabular-nums">
-                  {s.shCount.toFixed(1)}
+                  {formatSchoolHours(s.shCount)}
                 </td>
                 <TableActions>
                   <TableDetails
@@ -343,7 +344,7 @@ export default async function AdminHome() {
                     </ul>
                     <p>
                       {t("admin.dashboard.recentSubmissions.columns.sh")}:{" "}
-                      {s.shCount.toFixed(1)}
+                      {formatSchoolHours(s.shCount)}
                     </p>
                     <Link
                       href="/admin/attendance"

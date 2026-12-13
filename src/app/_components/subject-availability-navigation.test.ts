@@ -213,3 +213,35 @@ it("shows Program Settings (/admin/program) to Coordinators while keeping it hid
   expect(hrefsFor("VIEWER", true)).not.toContain("/admin/program");
   expect(hrefsFor("USER", true)).not.toContain("/admin/program");
 });
+
+it("keeps /admin/session-flags visible for elevated staff when CREW is disabled while hiding crew-only links (#1030)", () => {
+  const crewOff: Features = { ...ALL_FEATURES, CREW: false };
+  for (const role of ["HEAD", "ADMIN", "COORDINATOR"]) {
+    const items = buildNavSections({
+      role,
+      readOnly: false,
+      features: crewOff,
+      t: translateEn,
+    }).flatMap((section) => section.items);
+    const flags = items.find((item) => item.href === "/admin/session-flags");
+    expect(flags).toMatchObject({
+      href: "/admin/session-flags",
+      countKey: "sessionFlags",
+    });
+    expect(items.some((item) => item.href === "/admin/crew")).toBe(false);
+    expect(items.some((item) => item.href === "/admin/crew-review")).toBe(
+      false,
+    );
+  }
+  for (const role of ["VIEWER", "USER"]) {
+    const items = buildNavSections({
+      role,
+      readOnly: true,
+      features: crewOff,
+      t: translateEn,
+    }).flatMap((section) => section.items);
+    expect(items.some((item) => item.href === "/admin/session-flags")).toBe(
+      false,
+    );
+  }
+});

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 
@@ -7,6 +7,11 @@ vi.mock("~/server/rate-limit", () => ({ rateLimit: () => ({ ok: true }) }));
 
 import { createCaller } from "./api/root";
 import { db } from "./db";
+import {
+  completeRequiredAccountProfile,
+  getProfileCompletionStatus,
+} from "./profile-completion";
+import type { DomainDb } from "./transactions";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const caller = (
@@ -20,6 +25,7 @@ const caller = (
     session: { user: { id }, role, tutorId, expires: "2099-01-01" },
   });
 
+describe("profile completion (PostgreSQL integration)", () => {
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") {
@@ -366,4 +372,567 @@ it("prompts active tutors with a legacy null preferred session count even when w
   });
   expect(saved.preferredAssignedBlocks).toBe(0);
   expect(saved.workloadPreferenceVersion).toBe(3);
+});
+
+it("blocks recovery-voided accounts from profile completion reads and writes", async () => {
+  await db.user.create({
+    data: {
+      id: "user-voided",
+      email: "voided@example.test",
+      emailVerifiedAt: new Date(),
+      role: "STUDENT",
+      username: null,
+      recoveryVoidedAt: new Date("2026-02-01T00:00:00Z"),
+    },
+  });
+
+  // Direct service guards return null / FORBIDDEN even if a caller bypasses tRPC middleware.
+  expect(await getProfileCompletionStatus(db, "user-voided")).toBeNull();
+  await expect(
+    completeRequiredAccountProfile(db, "user-voided", {
+      expectedProfileVersion: 0,
+      username: "voideduser",
+    }),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+  // Protected tRPC procedures also reject recovery-voided accounts at session verification.
+  const api = caller("user-voided", "STUDENT", null);
+  await expect(api.account.profileCompletion()).rejects.toMatchObject({
+    code: "UNAUTHORIZED",
+  });
+  await expect(
+    api.account.completeRequiredProfile({
+      expectedProfileVersion: 0,
+      username: "voideduser",
+    }),
+  ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+  const unchanged = await db.user.findUniqueOrThrow({
+    where: { id: "user-voided" },
+  });
+  expect(unchanged.username).toBeNull();
+});
+
+it("lets unsplit legacyName accounts satisfy another required name field without overwriting legacyName", async () => {
+  await db.programSettings.upsert({
+    where: { id: "program" },
+    create: {
+      id: "program",
+      nameFields: {
+        STUDENT: {
+          firstName: "required",
+          lastName: "optional",
+          preferredName: "optional",
+          alternativeNames: "required",
+        },
+      },
+    },
+    update: {
+      nameFields: {
+        STUDENT: {
+          firstName: "required",
+          lastName: "optional",
+          preferredName: "optional",
+          alternativeNames: "required",
+        },
+      },
+    },
+  });
+  await db.user.create({
+    data: {
+      id: "user-legacy-alt",
+      email: "legacy-alt@example.test",
+      emailVerifiedAt: new Date(),
+      role: "STUDENT",
+      username: "legacyalt1",
+      name: "Alice Chen",
+      legacyName: "Alice Chen",
+      firstName: null,
+      lastName: null,
+      preferredName: null,
+      alternativeNames: null,
+      academicProfile: {
+        create: {
+          status: "REPORTED",
+          gradeLevel: 10,
+          schoolYear: "26-27",
+          confirmedAt: new Date(),
+          reconfirmRequired: false,
+        },
+      },
+    },
+  });
+
+  const api = caller("user-legacy-alt", "STUDENT", null);
+  const initial = await api.account.profileCompletion();
+  expect(initial).not.toBeNull();
+  expect(initial!.missing).toEqual(["name"]);
+  expect(initial!.legacyName).toBe("Alice Chen");
+
+  await api.account.completeRequiredProfile({
+    expectedProfileVersion: initial!.profileVersion,
+    name: {
+      firstName: "",
+      lastName: "",
+      preferredName: null,
+      alternativeNames: "陈爱丽",
+    },
+  });
+
+  const after = await api.account.profileCompletion();
+  expect(after!.complete).toBe(true);
+  expect(after!.missing).toEqual([]);
+
+  const saved = await db.user.findUniqueOrThrow({
+    where: { id: "user-legacy-alt" },
+  });
+  expect(saved.legacyName).toBe("Alice Chen");
+  expect(saved.name).toBe("Alice Chen");
+  expect(saved.firstName).toBeNull();
+  expect(saved.alternativeNames).toBe("陈爱丽");
+});
+});
+
+describe("profile completion lock order, post-lock tutorId read, recoveryVoidedAt, and fail-closed post-check", () => {
+  type MockUserState = {
+    id: string;
+    role: string;
+    username: string | null;
+    name: string | null;
+    firstName: string | null;
+    lastName: string | null;
+    preferredName: string | null;
+    legacyName: string | null;
+    alternativeNames: string | null;
+    profileVersion: number;
+    suspendedAt: Date | null;
+    mergedIntoId: string | null;
+    recoveryVoidedAt: Date | null;
+    tutorId: string | null;
+    tutorAccessRevoked: boolean;
+    schoolDeparture: { reason: string | null; observerRevoked: boolean; tutorDerived: boolean } | null;
+    academicProfile: {
+      status: string;
+      gradeLevel: number | null;
+      rawGrade: string | null;
+      schoolYear: string | null;
+      confirmedAt: Date | null;
+      reconfirmRequired: boolean;
+    } | null;
+    tutor: {
+      id: string;
+      status: string;
+      username: string | null;
+      preferredAssignedBlocks: number | null;
+      workloadPreferenceVersion: number;
+      availabilities: { slotId: string }[];
+    } | null;
+  };
+
+  function makeMockDb(options: {
+    user: MockUserState | null;
+    onEvent?: (event: string) => void;
+    continuationSurveys?: Record<string, { id: string; email: string }[]>;
+    afterWriteNullUser?: boolean;
+  }) {
+    const events: string[] = [];
+    const record = (event: string) => {
+      events.push(event);
+      options.onEvent?.(event);
+    };
+    let fullUserReads = 0;
+    const findUser = vi.fn(
+      async (args: {
+        where: { id?: string; tutorId?: string };
+        select?: Record<string, unknown>;
+      }) => {
+        if (args.where.tutorId !== undefined) {
+          return options.user?.tutorId === args.where.tutorId
+            ? { id: options.user.id }
+            : null;
+        }
+        if (
+          args.select &&
+          Object.keys(args.select).length === 1 &&
+          args.select.tutorId === true
+        ) {
+          record("read:user:tutorId");
+          return options.user ? { tutorId: options.user.tutorId } : null;
+        }
+        fullUserReads += 1;
+        record(`read:user:full:${fullUserReads}`);
+        if (options.afterWriteNullUser && fullUserReads >= 2) {
+          return null;
+        }
+        return options.user ? { ...options.user } : null;
+      },
+    );
+
+    const tx = {
+      $executeRaw: vi.fn(
+        async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sql = strings.join("?");
+          if (sql.includes("pg_advisory_xact_lock")) {
+            record(`advisory:${String(values[0])}`);
+          }
+          return 1;
+        },
+      ),
+      $queryRaw: vi.fn(
+        async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sql = strings.join("?");
+          if (sql.includes('FROM "User"') && sql.includes("FOR UPDATE")) {
+            record(`user-row:FOR UPDATE:${String(values[0])}`);
+            return [{ id: values[0] }];
+          }
+          return [];
+        },
+      ),
+      user: {
+        findUnique: findUser,
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () =>
+          options.user
+            ? [
+                {
+                  id: options.user.id,
+                  suspendedAt: options.user.suspendedAt,
+                  recoveryVoidedAt: options.user.recoveryVoidedAt,
+                  schoolDeparture: options.user.schoolDeparture,
+                },
+              ]
+            : [],
+        ),
+        update: vi.fn(async ({ data }: { data: { username?: string } }) => {
+          record("write:user:update");
+          if (options.user) {
+            if (data.username !== undefined) options.user.username = data.username;
+            options.user.profileVersion += 1;
+          }
+          return {
+            id: options.user!.id,
+            name: options.user!.name,
+            username: options.user!.username,
+            tutorId: options.user!.tutorId,
+            profileVersion: options.user!.profileVersion,
+          };
+        }),
+      },
+      term: {
+        findFirst: vi.fn(async () => ({
+          id: "term-1",
+          schoolYear: "26-27",
+        })),
+      },
+      programSettings: {
+        findUnique: vi.fn(async () => null),
+      },
+      timeSlot: {
+        findMany: vi.fn(async () => [
+          {
+            id: "slot-mon-a",
+            label: "Mon block A",
+            dayOfWeek: 1,
+            startMin: 930,
+            endMin: 990,
+          },
+        ]),
+      },
+      tutor: {
+        findFirst: vi.fn(async () => null),
+        update: vi.fn(async () => ({})),
+      },
+      auditLog: {
+        create: vi.fn(async () => ({})),
+      },
+      schoolDeparture: {
+        findUnique: vi.fn(async () => null),
+      },
+      historyRowOwnership: {
+        findUnique: vi.fn(async () => null),
+      },
+      tutorProfileOwnership: {
+        findUnique: vi.fn(async () => null),
+      },
+      personCombineReceipt: {
+        findMany: vi.fn(async () => []),
+      },
+      participantConsolidation: {
+        findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+      },
+      studentContinuationAssignment: {
+        findMany: vi.fn(
+          async ({
+            where,
+            select,
+          }: {
+            where: { tutorId?: { in?: string[] } };
+            select?: { surveyId?: boolean };
+          }) => {
+            if (!select?.surveyId) return [];
+            const tutorIds = where.tutorId?.in ?? [];
+            const key = tutorIds[0] ?? "none";
+            record(`read:continuation-assignments:${key}`);
+            const surveys = options.continuationSurveys?.[key] ?? [];
+            return surveys.map((s) => ({ surveyId: s.id }));
+          },
+        ),
+      },
+      studentSurvey: {
+        findMany: vi.fn(
+          async ({ where }: { where: { id?: { in?: string[] } } }) => {
+            const wanted = new Set(where.id?.in ?? []);
+            const all = Object.values(options.continuationSurveys ?? {}).flat();
+            return all.filter((s) => wanted.has(s.id));
+          },
+        ),
+      },
+      tutorAvailability: {
+        deleteMany: vi.fn(async () => {
+          record("write:tutorAvailability:deleteMany");
+          if (options.user?.tutor) options.user.tutor.availabilities = [];
+          return { count: 0 };
+        }),
+        createMany: vi.fn(
+          async ({ data }: { data: { tutorId: string; slotId: string }[] }) => {
+            record("write:tutorAvailability:createMany");
+            if (options.user?.tutor) {
+              options.user.tutor.availabilities = data.map((d) => ({
+                slotId: d.slotId,
+              }));
+            }
+            return { count: data.length };
+          },
+        ),
+      },
+    };
+
+    const mockDb = {
+      ...tx,
+      $transaction: async <T,>(fn: (client: typeof tx) => Promise<T>) => fn(tx),
+    };
+
+    return {
+      db: mockDb as unknown as DomainDb,
+      events,
+      findUser,
+      tx,
+    };
+  }
+
+  function baseUser(overrides: Partial<MockUserState> = {}): MockUserState {
+    return {
+      id: "user-1",
+      role: "TUTOR",
+      username: "achen28",
+      name: "Alice Chen",
+      firstName: "Alice",
+      lastName: "Chen",
+      preferredName: null,
+      legacyName: null,
+      alternativeNames: null,
+      profileVersion: 2,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: "tutor-1",
+      tutorAccessRevoked: false,
+      schoolDeparture: null,
+      academicProfile: {
+        status: "REPORTED",
+        gradeLevel: 11,
+        rawGrade: null,
+        schoolYear: "26-27",
+        confirmedAt: new Date("2026-09-01T00:00:00Z"),
+        reconfirmRequired: false,
+      },
+      tutor: {
+        id: "tutor-1",
+        status: "ACTIVE",
+        username: "achen28",
+        preferredAssignedBlocks: 2,
+        workloadPreferenceVersion: 1,
+        availabilities: [],
+      },
+      ...overrides,
+    };
+  }
+
+  it("selects recoveryVoidedAt and blocks recovery-voided accounts in status and completion", async () => {
+    const { db: mockDb, findUser, tx } = makeMockDb({
+      user: baseUser({
+        username: null,
+        recoveryVoidedAt: new Date("2026-03-01T00:00:00Z"),
+      }),
+    });
+
+    const status = await getProfileCompletionStatus(mockDb, "user-1");
+    expect(status).toBeNull();
+    const firstCallArgs = findUser.mock.calls[0]?.[0];
+    expect(firstCallArgs?.select?.recoveryVoidedAt).toBe(true);
+
+    await expect(
+      completeRequiredAccountProfile(mockDb, "user-1", {
+        expectedProfileVersion: 2,
+        username: "achen28",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it("acquires locks in canonical order and reads tutorId only after lockAccountProfile is held", async () => {
+    const user = baseUser({ tutorId: "tutor-pre-lock" });
+    const { db: mockDb, events } = makeMockDb({
+      user,
+      continuationSurveys: {
+        "tutor-post-lock": [
+          { id: "survey-1", email: "student@example.test" },
+        ],
+      },
+      onEvent: (event) => {
+        // Simulate a concurrent relink completing just as lockAccountProfile acquires User FOR UPDATE
+        if (event === "user-row:FOR UPDATE:user-1") {
+          user.tutorId = "tutor-post-lock";
+          user.tutor = {
+            ...user.tutor!,
+            id: "tutor-post-lock",
+          };
+        }
+      },
+    });
+
+    await completeRequiredAccountProfile(mockDb, "user-1", {
+      expectedProfileVersion: 2,
+      availability: { slotIds: ["slot-mon-a"] },
+    });
+
+    const idxPeriod = events.indexOf("advisory:program:period");
+    const idxNamespace = events.indexOf("advisory:identity:username-namespace");
+    const idxAccountLock = events.indexOf("advisory:account-profile:user-1");
+    const idxUserRow = events.indexOf("user-row:FOR UPDATE:user-1");
+    const idxTutorIdRead = events.indexOf("read:user:tutorId");
+    const idxCatalogue = events.indexOf("advisory:course-catalogue");
+    const idxPlanning = events.indexOf("advisory:session-planning");
+    const idxContAssignments = events.indexOf(
+      "read:continuation-assignments:tutor-post-lock",
+    );
+    const idxContSurveyLock = events.indexOf(
+      "advisory:student-survey:student@example.test",
+    );
+
+    expect(idxPeriod).toBeGreaterThanOrEqual(0);
+    expect(idxNamespace).toBeGreaterThan(idxPeriod);
+    expect(idxAccountLock).toBeGreaterThan(idxNamespace);
+    expect(idxUserRow).toBeGreaterThan(idxAccountLock);
+    expect(idxTutorIdRead).toBeGreaterThan(idxUserRow);
+    expect(idxCatalogue).toBeGreaterThan(idxTutorIdRead);
+    expect(idxPlanning).toBeGreaterThan(idxCatalogue);
+    expect(idxContAssignments).toBeGreaterThan(idxPlanning);
+    expect(idxContSurveyLock).toBeGreaterThan(idxContAssignments);
+    // Must never lock continuations using the stale pre-lock tutorId
+    expect(events).not.toContain("read:continuation-assignments:tutor-pre-lock");
+  });
+
+  it("fails closed with FORBIDDEN when post-write getProfileCompletionStatus returns null", async () => {
+    const user = baseUser({
+      username: null,
+      tutor: {
+        id: "tutor-1",
+        status: "ACTIVE",
+        username: null,
+        preferredAssignedBlocks: 2,
+        workloadPreferenceVersion: 1,
+        availabilities: [{ slotId: "slot-mon-a" }],
+      },
+    });
+    const { db: mockDb } = makeMockDb({
+      user,
+      afterWriteNullUser: true,
+    });
+
+    await expect(
+      completeRequiredAccountProfile(mockDb, "user-1", {
+        expectedProfileVersion: 2,
+        username: "achen28",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("normalizes legacyName with unsplitLegacyName so partially structured or empty-string names do not retain legacy exemption", async () => {
+    // 1. Truly unsplit legacy record (all structured Latin columns null) preserves legacyName
+    const unsplit = makeMockDb({
+      user: baseUser({
+        firstName: null,
+        lastName: null,
+        preferredName: null,
+        legacyName: "Alice Chen",
+        tutor: {
+          id: "tutor-1",
+          status: "ACTIVE",
+          username: "achen28",
+          preferredAssignedBlocks: 2,
+          workloadPreferenceVersion: 1,
+          availabilities: [{ slotId: "slot-mon-a" }],
+        },
+      }),
+    });
+    const unsplitStatus = await getProfileCompletionStatus(
+      unsplit.db,
+      "user-1",
+    );
+    expect(unsplitStatus).not.toBeNull();
+    expect(unsplitStatus!.legacyName).toBe("Alice Chen");
+    expect(unsplitStatus!.missing).toEqual([]);
+
+    // 2. Retained legacyName with lastName set (partially structured) returns legacyName: null and flags missing name
+    const partialLastName = makeMockDb({
+      user: baseUser({
+        firstName: null,
+        lastName: "Chen",
+        preferredName: null,
+        legacyName: "Alice Chen",
+        tutor: {
+          id: "tutor-1",
+          status: "ACTIVE",
+          username: "achen28",
+          preferredAssignedBlocks: 2,
+          workloadPreferenceVersion: 1,
+          availabilities: [{ slotId: "slot-mon-a" }],
+        },
+      }),
+    });
+    const partialStatus = await getProfileCompletionStatus(
+      partialLastName.db,
+      "user-1",
+    );
+    expect(partialStatus).not.toBeNull();
+    expect(partialStatus!.legacyName).toBeNull();
+    expect(partialStatus!.missing).toEqual(["name"]);
+
+    // 3. Retained legacyName with non-null empty string firstName ("") matches configuredProfileNames (not unsplit)
+    const emptyStringFirst = makeMockDb({
+      user: baseUser({
+        firstName: "",
+        lastName: null,
+        preferredName: null,
+        legacyName: "Alice Chen",
+        tutor: {
+          id: "tutor-1",
+          status: "ACTIVE",
+          username: "achen28",
+          preferredAssignedBlocks: 2,
+          workloadPreferenceVersion: 1,
+          availabilities: [{ slotId: "slot-mon-a" }],
+        },
+      }),
+    });
+    const emptyFirstStatus = await getProfileCompletionStatus(
+      emptyStringFirst.db,
+      "user-1",
+    );
+    expect(emptyFirstStatus).not.toBeNull();
+    expect(emptyFirstStatus!.legacyName).toBeNull();
+    expect(emptyFirstStatus!.missing).toEqual(["name"]);
+  });
 });

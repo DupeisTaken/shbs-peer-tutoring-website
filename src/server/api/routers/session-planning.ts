@@ -221,7 +221,12 @@ export const sessionPlanningRouter = createTRPCRouter({
       ),
     ),
   formalizeSplit: activeTutorProcedure
-    .input(requestInput)
+    .input(
+      requestInput.extend({
+        childOffers: z.record(z.string().min(1), planningTimeInput).optional(),
+        cancel: z.boolean().optional(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       formalizeSeparateSessions(
         ctx.db,

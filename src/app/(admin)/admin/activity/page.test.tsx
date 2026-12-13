@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { parse } from "postcss";
 import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import { afterEach, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const state = vi.hoisted((): {
   role: "ADMIN" | "VIEWER";
   summaryError: boolean;
+  tuteesError: boolean;
   meError: boolean;
   featuresLoading: boolean;
   featuresError: boolean;
@@ -19,9 +20,32 @@ const state = vi.hoisted((): {
   applicationStatus: string;
   invalidBacklog: boolean;
   unverifiedLegacyBacklog: boolean;
+  summaryRefetch: ReturnType<typeof vi.fn>;
+  tuteesRefetch: ReturnType<typeof vi.fn>;
+  meRefetch: ReturnType<typeof vi.fn>;
+  featuresRefetch: ReturnType<typeof vi.fn>;
+  sessionFlags: {
+    id: string;
+    date: string;
+    tutor: string;
+    subject: string;
+    expected: number;
+    observed: number;
+    decisionNote: string | null;
+  }[];
+  sessionFlagsError: boolean;
+  sessions: {
+    id: string;
+    date: string;
+    tutor: { englishName: string };
+    pairing: { subject: string };
+    tutorStatus: string;
+    shCount: number;
+  }[];
 } => ({
   role: "ADMIN",
   summaryError: false,
+  tuteesError: false,
   meError: false,
   featuresLoading: false,
   featuresError: false,
@@ -32,6 +56,13 @@ const state = vi.hoisted((): {
   applicationStatus: "",
   invalidBacklog: false,
   unverifiedLegacyBacklog: false,
+  summaryRefetch: vi.fn(),
+  tuteesRefetch: vi.fn(),
+  meRefetch: vi.fn(),
+  featuresRefetch: vi.fn(),
+  sessionFlags: [],
+  sessionFlagsError: false,
+  sessions: [],
 }));
 
 vi.mock("next-intl", () => ({
@@ -43,7 +74,9 @@ vi.mock("next-intl", () => ({
         ...options,
       }).format(date),
   }),
-  useTranslations: () => (key: string) => key,
+  useTranslations:
+    () => (key: string, values?: Record<string, string | number>) =>
+      values ? `${key}:${JSON.stringify(values)}` : key,
 }));
 
 vi.mock("~/trpc/react", () => ({
@@ -52,27 +85,48 @@ vi.mock("~/trpc/react", () => ({
       me: {
         useQuery: () =>
           state.meError
-            ? { data: undefined, isLoading: false, error: new Error("account") }
-            : { data: { role: state.role }, isLoading: false, error: null },
+            ? {
+                data: undefined,
+                isLoading: false,
+                error: new Error("account"),
+                refetch: state.meRefetch,
+              }
+            : {
+                data: { role: state.role },
+                isLoading: false,
+                error: null,
+                refetch: state.meRefetch,
+              },
       },
     },
     admin: {
       pendingSignupCount: {
         useQuery: (_input?: unknown, options?: { enabled?: boolean }) =>
           options?.enabled === false
-            ? { data: undefined, isLoading: false, error: null }
+            ? { data: undefined, isLoading: false, error: null, refetch: vi.fn() }
             : {
                 data: { count: state.sharedPendingSignups },
                 isLoading: false,
                 error: null,
+                refetch: vi.fn(),
               },
       },
       activitySummary: {
         useQuery: (_input?: unknown, options?: { enabled?: boolean }) =>
           options?.enabled === false
-            ? { data: undefined, isLoading: false, error: null }
+            ? {
+                data: undefined,
+                isLoading: false,
+                error: null,
+                refetch: state.summaryRefetch,
+              }
             : state.summaryError
-              ? { data: undefined, isLoading: false, error: new Error("summary") }
+              ? {
+                  data: undefined,
+                  isLoading: false,
+                  error: new Error("summary"),
+                  refetch: state.summaryRefetch,
+                }
               : {
                   data: {
                     linkedTuteeIds: [],
@@ -87,33 +141,43 @@ vi.mock("~/trpc/react", () => ({
                   },
                   isLoading: false,
                   error: null,
+                  refetch: state.summaryRefetch,
                 },
       },
       tutees: {
-        useQuery: () => ({
-          data: state.invalidBacklog
-            ? [{ id: "invalid-tutee", status: "PENDING", isInvalid: true }]
-            : state.unverifiedLegacyBacklog
-              ? [
-                  {
-                    id: "unverified-legacy-tutee",
-                    englishName: "Unverified Legacy",
-                    status: "PENDING",
-                    isInvalid: false,
-                    email: "unverified-legacy@example.test",
-                    createdAt: new Date("2026-10-01T00:00:00Z"),
-                    user: {
-                      email: "unverified-legacy@example.test",
-                      emailVerifiedAt: null,
-                      username: "unverifiedlegacy",
-                    },
-                    owner: null,
-                  },
-                ]
-              : [],
-          isLoading: false,
-          error: null,
-        }),
+        useQuery: () =>
+          state.tuteesError
+            ? {
+                data: undefined,
+                isLoading: false,
+                error: new Error("tutees"),
+                refetch: state.tuteesRefetch,
+              }
+            : {
+                data: state.invalidBacklog
+                  ? [{ id: "invalid-tutee", status: "PENDING", isInvalid: true }]
+                  : state.unverifiedLegacyBacklog
+                    ? [
+                        {
+                          id: "unverified-legacy-tutee",
+                          englishName: "Unverified Legacy",
+                          status: "PENDING",
+                          isInvalid: false,
+                          email: "unverified-legacy@example.test",
+                          createdAt: new Date("2026-10-01T00:00:00Z"),
+                          user: {
+                            email: "unverified-legacy@example.test",
+                            emailVerifiedAt: null,
+                            username: "unverifiedlegacy",
+                          },
+                          owner: null,
+                        },
+                      ]
+                    : [],
+                isLoading: false,
+                error: null,
+                refetch: state.tuteesRefetch,
+              },
       },
       tutorApplications: {
         useQuery: () => ({
@@ -132,6 +196,7 @@ vi.mock("~/trpc/react", () => ({
               : [],
           isLoading: false,
           error: null,
+          refetch: vi.fn(),
         }),
       },
       disciplinaryCards: {
@@ -141,26 +206,34 @@ vi.mock("~/trpc/react", () => ({
           error: state.disabledFeatureError
             ? new Error("disabled discipline")
             : null,
+          refetch: vi.fn(),
         }),
       },
       sessions: {
-        useQuery: () => ({ data: [], isLoading: false, error: null }),
+        useQuery: () => ({
+          data: state.sessions,
+          isLoading: false,
+          error: null,
+          refetch: vi.fn(),
+        }),
       },
       tutorRequests: {
-        useQuery: () => ({ data: [], isLoading: false, error: null }),
+        useQuery: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
       },
       tuteeRemovalRequests: {
         useQuery: () => ({
           data: { pendingOptOuts: [] },
           isLoading: false,
           error: null,
+          refetch: vi.fn(),
         }),
       },
       sessionFlags: {
         useQuery: () => ({
-          data: [],
+          data: state.sessionFlags,
           isLoading: false,
-          error: state.disabledFeatureError ? new Error("disabled crew") : null,
+          error: state.sessionFlagsError ? new Error("flags failed") : null,
+          refetch: vi.fn(),
         }),
       },
       crewApplications: {
@@ -168,6 +241,7 @@ vi.mock("~/trpc/react", () => ({
           data: [],
           isLoading: false,
           error: state.disabledFeatureError ? new Error("disabled crew") : null,
+          refetch: vi.fn(),
         }),
       },
       crewRequests: {
@@ -175,6 +249,7 @@ vi.mock("~/trpc/react", () => ({
           data: [],
           isLoading: false,
           error: state.disabledFeatureError ? new Error("disabled crew") : null,
+          refetch: vi.fn(),
         }),
       },
     },
@@ -182,17 +257,24 @@ vi.mock("~/trpc/react", () => ({
       features: {
         useQuery: () => {
           if (state.featuresLoading)
-            return { data: undefined, isLoading: true, error: null };
+            return {
+              data: undefined,
+              isLoading: true,
+              error: null,
+              refetch: state.featuresRefetch,
+            };
           if (state.featuresError)
             return {
               data: undefined,
               isLoading: false,
               error: new Error("features"),
+              refetch: state.featuresRefetch,
             };
           return {
             data: { DISCIPLINE: false, CREW: false },
             isLoading: false,
             error: null,
+            refetch: state.featuresRefetch,
           };
         },
       },
@@ -206,6 +288,7 @@ afterEach(() => {
   cleanup();
   state.role = "ADMIN";
   state.summaryError = false;
+  state.tuteesError = false;
   state.meError = false;
   state.featuresLoading = false;
   state.featuresError = false;
@@ -216,6 +299,13 @@ afterEach(() => {
   state.applicationStatus = "";
   state.invalidBacklog = false;
   state.unverifiedLegacyBacklog = false;
+  state.summaryRefetch.mockClear();
+  state.tuteesRefetch.mockClear();
+  state.meRefetch.mockClear();
+  state.featuresRefetch.mockClear();
+  state.sessionFlags = [];
+  state.sessionFlagsError = false;
+  state.sessions = [];
 });
 
 it.each(["PENDING", "INTERVIEW"])(
@@ -348,4 +438,107 @@ it("uses the shared pendingSignupCount for read-only observers", () => {
   expect(
     within(hero).getByText("admin.activity.hero.urgency.inbound"),
   ).toBeTruthy();
+});
+
+it("offers an accessible Retry button on partial operational queue failures and refetches only failed queries (#1118)", () => {
+  state.summaryError = true;
+  state.tuteesError = true;
+  render(<ActivityPage />);
+
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toContain("admin.activity.hero.incompleteData");
+  const retry = screen.getByRole("button", { name: /^managementRecovery\.retry/ });
+  fireEvent.click(retry);
+
+  expect(state.summaryRefetch).toHaveBeenCalledOnce();
+  expect(state.tuteesRefetch).toHaveBeenCalledOnce();
+  expect(state.meRefetch).not.toHaveBeenCalled();
+  expect(state.featuresRefetch).not.toHaveBeenCalled();
+});
+
+it("shows submission-warning session flags when CREW is disabled without rendering -1 counts, and blocks all-clear on sessionFlags errors (#1030)", () => {
+  state.sessionFlags = [
+    {
+      id: "warn-1",
+      date: "2026-10-12T00:00:00.000Z",
+      tutor: "Alice Tutor",
+      subject: "Math",
+      expected: -1,
+      observed: -1,
+      decisionNote: "Attendance review warnings: overlaps Physics",
+    },
+    {
+      id: "warn-2",
+      date: "2026-10-13T00:00:00.000Z",
+      tutor: "Bob Tutor",
+      subject: "Chemistry",
+      expected: -1,
+      observed: -1,
+      decisionNote: null,
+    },
+  ];
+  const { rerender } = render(<ActivityPage />);
+  const hero = screen
+    .getByText("admin.activity.hero.title")
+    .closest("section")!;
+  expect(within(hero).getByText("2", { selector: "p" })).toBeTruthy();
+  expect(
+    within(hero)
+      .getByText("admin.activity.counters.sessionFlags")
+      .closest("a")
+      ?.getAttribute("href"),
+  ).toBe("/admin/session-flags");
+
+  expect(
+    screen.getByText("Attendance review warnings: overlaps Physics"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText("admin.sessionFlags.submissionWarningFallback"),
+  ).toBeTruthy();
+  expect(document.body.textContent).not.toContain("-1");
+  expect(
+    screen.queryByText("admin.activity.panels.crewApplications.title"),
+  ).toBeNull();
+  expect(
+    screen.queryByText("admin.activity.panels.crewRequests.title"),
+  ).toBeNull();
+
+  // Failing sessionFlags query must block all-clear even when CREW is false.
+  state.sessionFlags = [];
+  state.sessionFlagsError = true;
+  rerender(<ActivityPage />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "admin.activity.hero.incompleteData",
+  );
+  expect(screen.queryByText("admin.activity.hero.allClear")).toBeNull();
+});
+
+it("preserves fractional quarter-hour credits in recent attendance surveys (#1059)", () => {
+  state.sessions = [
+    {
+      id: "sess-q1",
+      date: "2026-10-12T00:00:00.000Z",
+      tutor: { englishName: "Alice Tutor" },
+      pairing: { subject: "Math" },
+      tutorStatus: "PRESENT",
+      shCount: 0.25,
+    },
+    {
+      id: "sess-q2",
+      date: "2026-10-13T00:00:00.000Z",
+      tutor: { englishName: "Bob Tutor" },
+      pairing: { subject: "Physics" },
+      tutorStatus: "PRESENT",
+      shCount: 2.25,
+    },
+  ];
+  render(<ActivityPage />);
+  expect(
+    screen.getByText('admin.activity.panels.surveys.hours:{"hours":"0.25"}'),
+  ).toBeTruthy();
+  expect(
+    screen.getByText('admin.activity.panels.surveys.hours:{"hours":"2.25"}'),
+  ).toBeTruthy();
+  expect(document.body.textContent).not.toContain('"0.3"');
+  expect(document.body.textContent).not.toContain('"2.3"');
 });

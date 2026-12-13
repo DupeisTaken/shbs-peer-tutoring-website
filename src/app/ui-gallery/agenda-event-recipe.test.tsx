@@ -33,7 +33,7 @@ it.each([
       screen.getByRole("button", { name: messages.sessionPlanning.record }),
     );
     expect(document.getElementById("gallery-regular")).toBe(regular);
-    expect(regular.className).toContain("border-l-emerald-400");
+    expect(regular.className).toContain("border-l-green-400");
     expect(
       within(regular).getByText(messages.agendaEvents.completed),
     ).toBeTruthy();

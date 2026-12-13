@@ -498,12 +498,56 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
     // Because the single consolidated block accounts for summary.sessions === 1, it is not truncated.
     expect(report.truncation.sections.sessions).toBe(false);
     expect(mock.session.findMany.mock.calls[1]?.[0]).toMatchObject({
-      take: 1,
+      take: 2,
       where: {
         mergeGroupId: { in: ["sess-a"] },
         id: { notIn: ["sess-a"] },
       },
     });
+  });
+
+  it("flags sessions truncation when boundary-sibling completion itself hits the rowLimit cap", async () => {
+    const { caller, mock } = createFixture("HEAD");
+    mock.$queryRaw
+      .mockResolvedValueOnce([{ tutorId: "tutor-1", sessions: 1, earned: 1.5 }])
+      .mockResolvedValueOnce([{ status: "PRESENT", count: 3, distinctTutees: 3 }]);
+
+    const makeSibling = (id: string, subject: string, shCount: number) => ({
+      id,
+      mergeGroupId: "sess-a",
+      createdAt: new Date("2026-09-10T10:00:00.000Z"),
+      date: new Date("2026-09-10T00:00:00.000Z"),
+      tutorStatus: "PRESENT",
+      shCount,
+      comments: shCount > 0 ? "Combined block" : null,
+      tutor: { englishName: "Tutor One" },
+      pairing: { subject },
+      tutees: [
+        { tuteeId: `t-${id}`, status: "PRESENT", tutee: { englishName: `Student ${id}` } },
+      ],
+    });
+
+    const s1 = makeSibling("sess-a", "Math", 1.5);
+    const s2 = makeSibling("sess-b", "Physics", 0);
+    const s3 = makeSibling("sess-c", "Chemistry", 0);
+
+    // limit = 1 -> queryTake = 2: first query returns [s1, s2], boundary query returns [s2, s3] (overflow > 1).
+    mock.session.findMany
+      .mockResolvedValueOnce([s1, s2])
+      .mockResolvedValueOnce([s2, s3]);
+
+    const report = await caller.admin.periodReport({
+      schoolYear: "26-27",
+      quarter: "Q1",
+      depth: "detailed",
+      limit: 1,
+    });
+
+    // Even though consolidatedSessions.length === 1 === summary.sessions, s3 was truncated
+    // by the boundary sibling cap so truncation.sections.sessions must still report true.
+    expect(report.sessions).toHaveLength(1);
+    expect(report.truncation.truncated).toBe(true);
+    expect(report.truncation.sections.sessions).toBe(true);
   });
 
   it("completes interleaved boundary-date mergeGroupId blocks using a bounded take and scoped notIn", async () => {
@@ -586,9 +630,9 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
 
     // Sibling completion must only inspect boundary-date mergeGroupIds (NOT mg-newer),
     // scope notIn to loaded IDs inside those candidate groups (NOT sess-newer or other-session),
-    // and enforce an explicit take cap.
+    // and enforce an explicit take: rowLimit + 1 sentinel cap.
     expect(mock.session.findMany.mock.calls[1]?.[0]).toMatchObject({
-      take: 3,
+      take: 4,
       orderBy: [{ id: "asc" }],
       where: {
         mergeGroupId: { in: ["mg1-primary"] },

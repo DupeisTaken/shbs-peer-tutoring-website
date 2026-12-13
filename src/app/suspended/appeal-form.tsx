@@ -53,6 +53,7 @@ export function SuspendedAppeal({
         }
         onChange={(e) => setMessage(e.target.value)}
         rows={4}
+        maxLength={1000}
         placeholder={t("suspended.appealPlaceholder")}
         className="textarea w-full"
       />

@@ -23,6 +23,10 @@ const mocks = vi.hoisted(() => ({
         ticket: string;
         summary: { table: string; created: number; skipped: number }[];
       },
+  importData: undefined as
+    | undefined
+    | { summary: { table: string; created: number; skipped: number }[] },
+  importError: null as null | { message: string },
   error: null as null | { message: string },
   pending: false,
 }));
@@ -43,8 +47,8 @@ vi.mock("~/trpc/react", () => ({
         useMutation: () => ({
           mutate: mocks.import,
           reset: mocks.importReset,
-          data: undefined,
-          error: null,
+          data: mocks.importData,
+          error: mocks.importError,
           isPending: false,
         }),
       },
@@ -69,6 +73,8 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   mocks.data = undefined;
+  mocks.importData = undefined;
+  mocks.importError = null;
   mocks.error = null;
   mocks.pending = false;
 });
@@ -133,9 +139,51 @@ it("displays row errors and locks input while validation is pending", () => {
   mocks.error = { message: "Tutor.csv, row 2: unknown status." };
   mocks.pending = true;
   render(<RecordTransfer />, { wrapper });
-  expect(screen.getByRole("alert").textContent).toContain("row 2");
+  const alert = screen.getByRole("alert");
+  expect(alert.getAttribute("data-toast-tone")).toBe("error");
+  expect(alert.textContent).toContain("row 2");
   expect(
     screen.getByLabelText<HTMLInputElement>(/CSV files or a ZIP archive/)
       .disabled,
   ).toBe(true);
+});
+
+it("wraps the summary table in keyboard-scrollable ScrollTable and routes import feedback through StatusToast (#1043, #1028)", () => {
+  mocks.data = {
+    ticket: "ticket-1",
+    summary: [{ table: "Tutor", created: 2, skipped: 1 }],
+  };
+  mocks.importError = { message: "Import rejected" };
+  const view = render(<RecordTransfer />, { wrapper });
+
+  const previewRegion = screen.getByRole("region", {
+    name: messages.recordTransfer.previewTitle,
+  });
+  expect(previewRegion.tabIndex).toBe(0);
+  expect(screen.getByText(messages.uiPatterns.scrollTable)).toBeTruthy();
+
+  const errToast = screen.getByRole("alert");
+  expect(errToast.getAttribute("data-toast-tone")).toBe("error");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+  expect(mocks.importReset).toHaveBeenCalledTimes(1);
+  expect(mocks.previewReset).not.toHaveBeenCalled();
+
+  mocks.importError = null;
+  mocks.importData = { summary: [{ table: "Tutor", created: 2, skipped: 0 }] };
+  view.rerender(<RecordTransfer />);
+  const completeRegion = screen.getByRole("region", {
+    name: messages.recordTransfer.complete,
+  });
+  expect(completeRegion.tabIndex).toBe(0);
+  const statusToast = screen.getByRole("status");
+  expect(statusToast.getAttribute("data-toast-tone")).toBe("success");
+  expect(statusToast.textContent).toContain(messages.recordTransfer.success);
+  expect(view.container.innerHTML).not.toContain("emerald-");
+
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(mocks.importReset).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole("region", { name: messages.recordTransfer.complete }),
+  ).toBeTruthy();
 });

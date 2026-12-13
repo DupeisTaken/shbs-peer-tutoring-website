@@ -6,8 +6,12 @@ import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import type { TransactionDb } from "~/server/transactions";
 import {
   assertDatedRoomBlackoutAvailable,
+  baselineCalendarWeekday,
   datedUnavailableRooms,
+  evaluateOrdinaryCohorts,
+  timetableWeekdayMatchesPlan,
 } from "./room-occupancy";
+import { createSchoolCalendarSnapshot } from "~/lib/school-calendar";
 
 vi.mock("~/server/program/time-zone-reader", () => ({
   getProgramTimeZone: vi.fn().mockResolvedValue("Asia/Shanghai"),
@@ -734,5 +738,84 @@ describe("dated physical blackout guard", () => {
       ),
     ).resolves.toBeUndefined();
     expect(raw.schoolCalendarDay.findMany).not.toHaveBeenCalled();
+  });
+
+  it("suppresses kept pre-cutover ordinary cohorts and releases occupancy when a timetable-swap override changes the weekday (#1082)", async () => {
+    // 2026-11-04 is a Wednesday (ISO weekday 3). The pairing was edited after
+    // cutoff to Friday (dayOfWeek: 5) starting next Monday (2026-11-09), so
+    // 2026-11-04 is a kept pre-cutover session originally on Wednesday (3).
+    expect(baselineCalendarWeekday("2026-11-04")).toBe(3);
+    expect(timetableWeekdayMatchesPlan(3, "2026-11-04", 5, true)).toBe(true);
+    expect(timetableWeekdayMatchesPlan(5, "2026-11-04", 5, true)).toBe(false);
+    expect(timetableWeekdayMatchesPlan(5, "2026-11-13", 5, false)).toBe(true);
+    expect(timetableWeekdayMatchesPlan(null, "2026-11-04", 5, true)).toBe(false);
+
+    const preCutoverCohort = {
+      id: "pre-cutover-wed",
+      planId: "plan-wed",
+      date: "2026-11-04",
+      startMin: 900,
+      roomId: "room-wed",
+      rescheduled: false,
+      participants: [{ scheduleOverride: false }],
+      plan: {
+        kind: "REGULAR",
+        termId: "term",
+        tutorId: "tutor-a",
+        originalDate: "2026-11-04",
+        assignments: [{ pairingId: "edited-pairing" }],
+      },
+    };
+    const mockTx = {
+      sessionPlanExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      pairingExecutionSuccessor: { findMany: vi.fn().mockResolvedValue([]) },
+      pairing: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "edited-pairing",
+            tutorId: "tutor-a",
+            termId: "term",
+            groupId: null,
+            scheduleConfirmed: true,
+            scheduleEffectiveFrom: "2026-11-09",
+            dayOfWeek: 5,
+            startMin: 960,
+            roomId: "room-fri",
+            term: { active: true },
+            tutor: { status: "ACTIVE" },
+            tutees: [{ tuteeId: "tutee-1" }],
+          },
+        ]),
+      },
+    } as unknown as TransactionDb;
+
+    // Without a timetable-swap override, Wednesday runs Wednesday's timetable -> kept pre-cutover cohort is live.
+    const normalResult = await evaluateOrdinaryCohorts(
+      mockTx,
+      [preCutoverCohort],
+      createSchoolCalendarSnapshot([]),
+      new Set(),
+    );
+    expect(normalResult.get("pre-cutover-wed")).toEqual({
+      scheduleLive: true,
+      roomLive: true,
+      liveOrdinaryTuteeIds: new Set(["tutee-1"]),
+    });
+
+    // With a timetable-swap override (Wednesday follows Friday's timetable = 5),
+    // the kept Wednesday pre-cutover session must be suppressed and release both room & participant occupancy.
+    const swappedResult = await evaluateOrdinaryCohorts(
+      mockTx,
+      [preCutoverCohort],
+      createSchoolCalendarSnapshot([
+        { date: "2026-11-04", isSchoolDay: true, timetableWeekday: 5 },
+      ]),
+      new Set(),
+    );
+    expect(swappedResult.get("pre-cutover-wed")).toEqual({
+      scheduleLive: false,
+      roomLive: false,
+      liveOrdinaryTuteeIds: new Set(),
+    });
   });
 });

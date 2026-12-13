@@ -81,7 +81,7 @@ export function InvitationSignupReview({
   return (
     <section
       aria-label={t("replacementReview")}
-      className="space-y-4 rounded-lg border border-indigo-200 bg-indigo-50/40 p-4"
+      className="border-accent-200 bg-accent-50/40 space-y-4 rounded-lg border p-4"
     >
       <div>
         <h2 className="font-semibold">{t("replacementReview")}</h2>
@@ -125,7 +125,7 @@ export function InvitationSignupReview({
           <p className="text-sm">{t("notProvided")}</p>
         )}
       </div>
-      <div className="border-t border-indigo-200 pt-3">
+      <div className="border-accent-200 border-t pt-3">
         <h3 className="text-sm font-medium">{t("submittedConsent")}</h3>
         <p className="mt-1 text-sm break-words">
           {answers.signatureName ? answers.signatureName : t("notProvided")}
@@ -589,29 +589,33 @@ function InvitationRedemptionFlow({
                 )}
                 {info.needsPassword && (
                   <div className="space-y-4">
-                    <label className="block">
-                      <span className="label">
-                        {t("password")}
-                        <FieldRequirement state="required" />
-                      </span>
-                      <input
-                        className="input"
-                        type="password"
-                        autoComplete="new-password"
-                        required
-                        minLength={8}
-                        maxLength={200}
-                        aria-invalid={
-                          reviewAttempted && passwordInvalid ? true : undefined
-                        }
-                        aria-describedby={
-                          reviewAttempted && passwordInvalid
-                            ? "invitation-password-error"
-                            : undefined
-                        }
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                      />
+                    <div>
+                      <label className="block">
+                        <span className="label">
+                          {t("password")}
+                          <FieldRequirement state="required" />
+                        </span>
+                        <input
+                          className="input"
+                          type="password"
+                          autoComplete="new-password"
+                          required
+                          minLength={8}
+                          maxLength={200}
+                          aria-invalid={
+                            reviewAttempted && passwordInvalid
+                              ? true
+                              : undefined
+                          }
+                          aria-describedby={
+                            reviewAttempted && passwordInvalid
+                              ? "invitation-password-error"
+                              : undefined
+                          }
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                        />
+                      </label>
                       <FieldError id="invitation-password-error">
                         {reviewAttempted && passwordInvalid
                           ? password.length === 0
@@ -619,34 +623,36 @@ function InvitationRedemptionFlow({
                             : validationText("passwordMinLength", { min: 8 })
                           : null}
                       </FieldError>
-                    </label>
-                    <label className="block">
-                      <span className="label">
-                        {t("confirmPassword")}
-                        <FieldRequirement state="required" />
-                      </span>
-                      <input
-                        className="input"
-                        type="password"
-                        autoComplete="new-password"
-                        required
-                        minLength={8}
-                        maxLength={200}
-                        aria-invalid={
-                          (confirm && password !== confirm) ||
-                          (reviewAttempted && confirmInvalid)
-                            ? true
-                            : undefined
-                        }
-                        aria-describedby={
-                          (confirm && password !== confirm) ||
-                          (reviewAttempted && confirmInvalid)
-                            ? "invitation-confirm-error"
-                            : undefined
-                        }
-                        value={confirm}
-                        onChange={(event) => setConfirm(event.target.value)}
-                      />
+                    </div>
+                    <div>
+                      <label className="block">
+                        <span className="label">
+                          {t("confirmPassword")}
+                          <FieldRequirement state="required" />
+                        </span>
+                        <input
+                          className="input"
+                          type="password"
+                          autoComplete="new-password"
+                          required
+                          minLength={8}
+                          maxLength={200}
+                          aria-invalid={
+                            (confirm && password !== confirm) ||
+                            (reviewAttempted && confirmInvalid)
+                              ? true
+                              : undefined
+                          }
+                          aria-describedby={
+                            (confirm && password !== confirm) ||
+                            (reviewAttempted && confirmInvalid)
+                              ? "invitation-confirm-error"
+                              : undefined
+                          }
+                          value={confirm}
+                          onChange={(event) => setConfirm(event.target.value)}
+                        />
+                      </label>
                       {((confirm && password !== confirm) ||
                         (reviewAttempted && confirmInvalid)) && (
                         <FieldError id="invitation-confirm-error">
@@ -655,7 +661,7 @@ function InvitationRedemptionFlow({
                             : t("mismatch")}
                         </FieldError>
                       )}
-                    </label>
+                    </div>
                   </div>
                 )}
                 {!(info.kind === "LOGIN" && !info.needsPassword) && (
@@ -760,34 +766,36 @@ function InvitationRedemptionFlow({
             className="min-w-0 space-y-4"
           >
             <p className="muted text-sm">{t("codeHelp")}</p>
-            <label className="block">
-              <span className="label">
-                {t("email")}
-                <FieldRequirement state="required" />
-              </span>
-              <input
-                className="input"
-                type="email"
-                autoComplete="email"
-                required
-                maxLength={254}
-                aria-invalid={
-                  verifyAttempted && verifyEmailInvalid ? true : undefined
-                }
-                aria-describedby={
-                  verifyAttempted && verifyEmailInvalid
-                    ? "invitation-verify-email-error"
-                    : undefined
-                }
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
+            <div>
+              <label className="block">
+                <span className="label">
+                  {t("email")}
+                  <FieldRequirement state="required" />
+                </span>
+                <input
+                  className="input"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                  aria-invalid={
+                    verifyAttempted && verifyEmailInvalid ? true : undefined
+                  }
+                  aria-describedby={
+                    verifyAttempted && verifyEmailInvalid
+                      ? "invitation-verify-email-error"
+                      : undefined
+                  }
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
               <FieldError id="invitation-verify-email-error">
                 {verifyAttempted && verifyEmailInvalid
                   ? validationText("enterValidEmail")
                   : null}
               </FieldError>
-            </label>
+            </div>
             <div>
               <CodeInput
                 purpose="email"

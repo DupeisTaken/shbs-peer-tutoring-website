@@ -383,7 +383,7 @@ it.each(locales)(
       view.rerender(ui(true, true, true, locale, true));
       const card = eventCard("interview-panel");
       expect(document.getElementById("interview-panel")!.className).toContain(
-        "border-l-emerald-400",
+        "border-l-green-400",
       );
       expect(
         card.getByText(messages.agendaEvents.completed),
@@ -429,7 +429,7 @@ it.each(locales)(
     state.meetingUpcoming = true;
     view.rerender(ui(true, true, true, locale, true));
     expect(document.getElementById("meeting-meeting")!.className).toContain(
-      "border-l-emerald-400",
+      "border-l-green-400",
     );
     expect(
       eventCard("meeting-meeting").getByText(messages.agendaEvents.upcoming),

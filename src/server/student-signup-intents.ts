@@ -8,6 +8,7 @@ import { surveyInput } from "~/lib/student-signup";
 import type { z } from "zod";
 import type { recoveryDraftReference } from "~/lib/recovery-workflow";
 import {
+  currentStudentSignupPayload,
   nextStudentSignupEditedAt,
   studentSignupIntentDigest,
   studentSignupIntentExpiresAt,
@@ -16,6 +17,7 @@ import {
 import {
   normalizeStudentSignupAnswers,
   assignedSignupSubjects,
+  droppedSignupSubjects,
   assertSignupEditPeriod,
 } from "./student-signup-editor";
 import { ownedStudentIds } from "./student-ownership";
@@ -154,11 +156,16 @@ export async function stageStudentSignupIntent(
         message:
           "Tutee recruitment is currently closed. You can still preview the form.",
       });
-    const account = await emailOwner(tx, posted.email);
+    let account = await emailOwner(tx, posted.email);
     if (account) {
       await lockAccountProfile(tx, account.id);
+      account = await tx.user.findUniqueOrThrow({ where: { id: account.id } });
       await requireSchoolParticipation(tx, account.id);
-      if (account.mergedIntoId || account.suspendedAt)
+      if (
+        account.mergedIntoId ||
+        account.suspendedAt ||
+        account.recoveryVoidedAt
+      )
         throw new TRPCError({ code: "FORBIDDEN" });
     }
     await lockEntity(tx, `student-survey:${posted.email}`);
@@ -201,10 +208,24 @@ export async function stageStudentSignupIntent(
     const locked = row?.tuteeId
       ? await assignedSignupSubjects(tx, row)
       : { subjectIds: [], unresolved: false };
+    const previousStagePayload = row ? currentStudentSignupPayload(row) : null;
+    const stagedDropped = row
+      ? await droppedSignupSubjects(tx, row.id, [
+          typeof previousStagePayload?.firstChoiceId === "string"
+            ? previousStagePayload.firstChoiceId
+            : null,
+          typeof previousStagePayload?.secondChoiceId === "string"
+            ? previousStagePayload.secondChoiceId
+            : null,
+        ])
+      : { subjectIds: [], lockedSubjectIds: [], entries: [] };
+    const stageRetainedSubjectIds = [
+      ...new Set([...locked.subjectIds, ...stagedDropped.subjectIds]),
+    ];
     const answers = await normalizeStudentSignupAnswers(
       tx,
       posted,
-      locked.subjectIds,
+      stageRetainedSubjectIds,
     );
     const fields = (await getSignupSettings(tx)).tutee;
     const input = { ...normalizeTuteeFields(posted, fields), ...answers };
@@ -480,13 +501,34 @@ export async function completeStudentSignupIntent(
       code: "CONFLICT",
       message: "SIGNUP_ASSIGNMENT_UNKNOWN",
     });
-  if (owner?.suspendedAt || owner?.mergedIntoId)
+  if (owner?.suspendedAt || owner?.mergedIntoId || owner?.recoveryVoidedAt)
     throw new TRPCError({ code: "FORBIDDEN" });
+  const now = new Date();
+  const previousPayload = currentStudentSignupPayload(row);
+  const dropped = await droppedSignupSubjects(
+    tx,
+    row.id,
+    [
+      typeof previousPayload.firstChoiceId === "string"
+        ? previousPayload.firstChoiceId
+        : null,
+      typeof previousPayload.secondChoiceId === "string"
+        ? previousPayload.secondChoiceId
+        : null,
+    ],
+    now,
+  );
+  const retainedSubjectIds = [
+    ...new Set([...assigned.subjectIds, ...dropped.subjectIds]),
+  ];
+  const lockedSubjectIds = [
+    ...new Set([...assigned.subjectIds, ...dropped.lockedSubjectIds]),
+  ];
   // Stage-time checks do not authorize stale catalog/configuration at final review.
   const normalized = await normalizeStudentSignupAnswers(
     tx,
     posted,
-    assigned.subjectIds,
+    retainedSubjectIds,
   );
   const fields = (await getSignupSettings(tx)).tutee;
   // Normalize once for current answers, retaining locked hidden second choices. Staged
@@ -502,12 +544,30 @@ export async function completeStudentSignupIntent(
       message: "Complete the current required signup fields.",
     });
   const answers = studentSignupLocalAnswers(accepted) as Prisma.InputJsonObject;
-  const selected = [accepted.firstChoiceId, accepted.secondChoiceId];
-  if (assigned.subjectIds.some((subjectId) => !selected.includes(subjectId)))
+  const selected = [accepted.firstChoiceId, accepted.secondChoiceId].filter(
+    (subjectId): subjectId is string =>
+      typeof subjectId === "string" && subjectId.length > 0,
+  );
+  if (lockedSubjectIds.some((subjectId) => !selected.includes(subjectId)))
     throw new TRPCError({
       code: "FORBIDDEN",
       message: "SIGNUP_ASSIGNED_SUBJECT_LOCKED",
     });
+  const changedDroppedEntries = dropped.entries.filter(
+    (entry) => !selected.includes(entry.subjectId),
+  );
+  if (changedDroppedEntries.length > 0) {
+    await tx.studentRequestReview.updateMany({
+      where: {
+        id: { in: changedDroppedEntries.map((entry) => entry.reviewId) },
+        surveyId: row.id,
+        kind: "SUBJECT_DROP",
+        state: "APPROVED",
+        reopenedAt: null,
+      },
+      data: { reopenedAt: now },
+    });
+  }
   // Each deliberate new intent records explicit consent, even when answers match.
   // Only the same accepted intent's response recovery is deduplicated.
   const version = row.currentVersion + 1;
@@ -518,7 +578,8 @@ export async function completeStudentSignupIntent(
         currentPayload: answers,
         emailLocale: intent.emailLocale,
         currentVersion: version,
-        editedAt: nextStudentSignupEditedAt(row, answers),
+        editedAt: nextStudentSignupEditedAt(row, answers, now),
+        ...(changedDroppedEntries.length > 0 ? { priorityAt: now } : {}),
       },
     });
   }

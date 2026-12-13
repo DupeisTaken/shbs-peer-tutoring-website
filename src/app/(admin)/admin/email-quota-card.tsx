@@ -236,7 +236,7 @@ export async function EmailQuotaCard({
                     {dailyPct > 0 && (
                       <div
                         className={`h-full rounded-full ${
-                          dailyLow ? "bg-amber-400" : "bg-emerald-500"
+                          dailyLow ? "bg-amber-400" : "bg-green-500"
                         }`}
                         style={{ width: `${dailyPct}%` }}
                       />

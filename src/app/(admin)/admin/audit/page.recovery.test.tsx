@@ -49,10 +49,10 @@ vi.mock("~/app/_components/audit-event-details", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     admin: {
-      auditLog: {
+      auditLogPage: {
         useQuery: (input: unknown, options?: { enabled?: boolean }) =>
           useQuery({
-            queryKey: [["admin", "auditLog"], { input, type: "query" }],
+            queryKey: [["admin", "auditLogPage"], { input, type: "query" }],
             queryFn: () => state.logFn(input),
             enabled: options?.enabled !== false,
           }),
@@ -122,7 +122,7 @@ beforeEach(() => {
   });
   vi.clearAllMocks();
   state.readOnly = false;
-  state.logFn.mockResolvedValue([sampleRow]);
+  state.logFn.mockResolvedValue({ entries: [sampleRow], hasMore: false });
   state.optionsFn.mockResolvedValue(sampleOptions);
 });
 
@@ -172,7 +172,7 @@ it("retries admin.auditLog and admin.auditFilterOptions independently while pres
 
   // Retrying audit log ONLY refetches auditLog, not auditFilterOptions.
   const optionsCallsBefore = state.optionsFn.mock.calls.length;
-  state.logFn.mockResolvedValueOnce([sampleRow]);
+  state.logFn.mockResolvedValueOnce({ entries: [sampleRow], hasMore: false });
   fireEvent.click(screen.getByRole("button", { name: retryLogName }));
   await waitFor(() =>
     expect(
@@ -202,7 +202,7 @@ it("conceals cached rows and filter options on FORBIDDEN denial, evicts caches, 
     Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
   );
   await act(async () => {
-    await queryClient.refetchQueries({ queryKey: [["admin", "auditLog"]] });
+    await queryClient.refetchQueries({ queryKey: [["admin", "auditLogPage"]] });
   });
 
   await waitFor(() =>
@@ -221,7 +221,7 @@ it("conceals cached rows and filter options on FORBIDDEN denial, evicts caches, 
 
   // Recover via Retry audit reads under further backward clock skew.
   now = Date.UTC(2026, 10, 9, 11, 50);
-  state.logFn.mockResolvedValueOnce([sampleRow]);
+  state.logFn.mockResolvedValueOnce({ entries: [sampleRow], hasMore: false });
   state.optionsFn.mockResolvedValueOnce(sampleOptions);
   fireEvent.click(
     screen.getByRole("button", { name: zh.auditFilters.retryReads }),

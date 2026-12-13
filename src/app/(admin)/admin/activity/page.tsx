@@ -1,5 +1,6 @@
 "use client";
 import { ParticipantName } from "~/app/_components/participant-name";
+import { DisciplineCardIndicator } from "~/app/_components/discipline-slots";
 
 import { Children } from "react";
 import Link from "next/link";
@@ -7,6 +8,7 @@ import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
 import { requestEmailStatus } from "~/lib/request-email-status";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { useSessionAccessDenied, useSessionPageScroll } from "~/app/_components/session-view-state";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
@@ -172,15 +174,15 @@ export default function ActivityPage() {
       tone: "amber",
       href: "/admin/tutee-requests",
     },
+    {
+      key: "flags",
+      label: t("admin.activity.counters.sessionFlags"),
+      value: openFlags.length,
+      tone: "red" as const,
+      href: "/admin/session-flags",
+    },
     ...(features?.CREW
       ? [
-          {
-            key: "flags",
-            label: t("admin.activity.counters.sessionFlags"),
-            value: openFlags.length,
-            tone: "red" as const,
-            href: "/admin/session-flags",
-          },
           {
             key: "crewApps",
             label: t("admin.activity.counters.crewApplications"),
@@ -246,8 +248,9 @@ export default function ActivityPage() {
     sessions,
     tutorRequests,
     tuteeRequests,
+    sessionFlags,
     ...(features?.DISCIPLINE ? [cards] : []),
-    ...(features?.CREW ? [sessionFlags, crewApplications, crewRequests] : []),
+    ...(features?.CREW ? [crewApplications, crewRequests] : []),
   ];
   const loading =
     me.isLoading ||
@@ -283,32 +286,35 @@ export default function ActivityPage() {
       />
     );
   const hasAnyData = ownedQueries.some((q) => q.data !== undefined);
+  const retryFailedQueries = () => {
+    const failed = ownedQueries.filter((q) => q.error != null);
+    for (const q of failed.length > 0 ? failed : ownedQueries) void q.refetch();
+  };
   return (
     <div className="space-y-6">
       <div>
         <h1 className="page-title">{section}</h1>
         <p className="muted mt-1">{t("admin.activity.subtitle")}</p>
-        {dataIncomplete && (
-          <p
-            className="card warning-surface mt-3 px-4 py-3 text-sm text-amber-900"
-            role="alert"
-          >
-            {t("admin.activity.hero.incompleteData")}
-          </p>
-        )}
       </div>
 
       <QueryFeedback
         hasData={hasAnyData}
         loading={loading}
-        error={dataIncomplete && !hasAnyData}
+        error={dataIncomplete}
         retrying={ownedQueries.some((q) => q.isFetching)}
         loadingTitle={t("managementRecovery.loading", { section })}
-        errorTitle={t("managementRecovery.loadFailed", { section })}
+        errorTitle={
+          hasAnyData
+            ? t("admin.activity.hero.incompleteData")
+            : t("managementRecovery.loadFailed", { section })
+        }
+        errorDetail={
+          !hasAnyData ? (
+            <p>{t("admin.activity.hero.incompleteData")}</p>
+          ) : undefined
+        }
         retryLabel={t("managementRecovery.retry", { section })}
-        onRetry={() => {
-          for (const q of ownedQueries) void q.refetch();
-        }}
+        onRetry={retryFailedQueries}
       />
 
       {/* An explicit minmax(0, 1fr) mobile column keeps enlarged chart labels
@@ -546,36 +552,41 @@ export default function ActivityPage() {
         ))}
       </Panel>
 
-      {/* Crew validation + lifecycle panels (hidden when the crew module is off) */}
-      {features?.CREW && (
-        <>
-          {/* Attendance discrepancy flags (crew validation) */}
-          <Panel
-            title={t("admin.activity.panels.sessionFlags.title")}
-            count={openFlags.length}
-            href="/admin/session-flags"
-            empty={t("admin.activity.panels.sessionFlags.empty")}
-            manageLabel={t("admin.activity.manage")}
+      {/* Attendance review flags (submission warnings and crew patrol discrepancies) */}
+      <Panel
+        title={t("admin.activity.panels.sessionFlags.title")}
+        count={openFlags.length}
+        href="/admin/session-flags"
+        empty={t("admin.activity.panels.sessionFlags.empty")}
+        manageLabel={t("admin.activity.manage")}
+      >
+        {openFlags.map((f) => (
+          <Row
+            key={f.id}
+            trailing={programFormat.dateTime(new Date(f.date), {
+              dateStyle: "medium",
+              timeZone: "UTC",
+            })}
           >
-            {openFlags.map((f) => (
-              <Row
-                key={f.id}
-                trailing={programFormat.dateTime(new Date(f.date), {
-                  dateStyle: "medium",
-                  timeZone: "UTC",
-                })}
-              >
-                <span className="font-medium text-slate-800">{f.tutor}</span>
-                <span className="badge-red">
-                  {t("admin.sessionFlags.discrepancy", {
+            <span className="font-medium text-slate-800">{f.tutor}</span>
+            <span className="badge-red">
+              {f.expected < 0 || f.observed < 0
+                ? f.decisionNote?.trim()
+                  ? f.decisionNote.trim()
+                  : t("admin.sessionFlags.submissionWarningFallback")
+                : t("admin.sessionFlags.discrepancy", {
                     observed: f.observed,
                     expected: f.expected,
                   })}
-                </span>
-                <span className="muted text-xs">{f.subject}</span>
-              </Row>
-            ))}
-          </Panel>
+            </span>
+            <span className="muted text-xs">{f.subject}</span>
+          </Row>
+        ))}
+      </Panel>
+
+      {/* Crew lifecycle panels (hidden when the crew module is off) */}
+      {features?.CREW && (
+        <>
 
           {/* Crew applications */}
           <Panel
@@ -665,7 +676,7 @@ export default function ActivityPage() {
                     t("admin.activity.panels.cards.tutor"))
               }
             >
-              <span>{c.color === "RED" ? "🟥" : "🟨"}</span>
+              <DisciplineCardIndicator color={c.color} />
               <span className="font-medium text-slate-800">
                 <ParticipantName name={c.tutee.englishName} />
               </span>
@@ -687,7 +698,7 @@ export default function ActivityPage() {
           <Row
             key={s.id}
             trailing={t("admin.activity.panels.surveys.hours", {
-              hours: s.shCount.toFixed(1),
+              hours: formatSchoolHours(s.shCount),
             })}
           >
             <span className="muted text-xs">

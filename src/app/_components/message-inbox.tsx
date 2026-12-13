@@ -557,36 +557,38 @@ export function MessageInbox({
                 <p className="mt-1">{m("replyDraftHelp")}</p>
               </InlineNotice>
             )}
-            <label className="block">
-              <span className="label">{t("body")}</span>
-              <textarea
-                ref={bodyField}
-                aria-invalid={attempted && !body.trim() ? true : undefined}
-                aria-describedby={
-                  [
-                    replyTo ? "reply-context" : null,
-                    attempted && !body.trim() ? "message-body-error" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" ") || undefined
-                }
-                className="input min-h-36 w-full"
-                required
-                maxLength={4000}
-                disabled={send.isPending}
-                value={body}
-                onChange={(e) => {
-                  setBody(e.target.value);
-                  setClientKey(crypto.randomUUID());
-                  send.reset();
-                }}
-              />
+            <div>
+              <label className="block">
+                <span className="label">{t("body")}</span>
+                <textarea
+                  ref={bodyField}
+                  aria-invalid={attempted && !body.trim() ? true : undefined}
+                  aria-describedby={
+                    [
+                      replyTo ? "reply-context" : null,
+                      attempted && !body.trim() ? "message-body-error" : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" ") || undefined
+                  }
+                  className="input min-h-36 w-full"
+                  required
+                  maxLength={4000}
+                  disabled={send.isPending}
+                  value={body}
+                  onChange={(e) => {
+                    setBody(e.target.value);
+                    setClientKey(crypto.randomUUID());
+                    send.reset();
+                  }}
+                />
+              </label>
               <FieldError id="message-body-error">
                 {attempted && !body.trim()
                   ? validationText("enterMessage")
                   : null}
               </FieldError>
-            </label>
+            </div>
           </div>
           <FormActions>
             <Button

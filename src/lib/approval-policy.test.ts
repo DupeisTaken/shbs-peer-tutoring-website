@@ -26,12 +26,19 @@ describe("management authority by effect", () => {
     expect(classifyApproval("admin.setMemberships", { membership: { rank: "NONE" } }, { currentAccountRole: "TUTOR" })?.requesterRoles).toContain("COORDINATOR");
     expect(classifyApproval("admin.setUserRole")?.requesterRoles).not.toContain("COORDINATOR");
   });
-  it("applies chair acceptance directly while rejection retains Admin review", () => {
+  it("applies chair acceptance directly while rejection retains Admin review and fails closed on omitted accept", () => {
     expect(classifyApproval("tutor.decideInterview", { accept: true })).toMatchObject({
       directRoles: ["ADMIN", "HEAD"], requesterRoles: ["ADMIN", "HEAD"], reviewerRoles: ["ADMIN", "HEAD"],
     });
     expect(classifyApproval("tutor.decideInterview", { accept: false })).toMatchObject({
-      directRoles: ["ADMIN", "HEAD"], reviewerRoles: ["ADMIN", "HEAD"],
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["TUTOR", "COORDINATOR", "ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    });
+    expect(classifyApproval("tutor.decideInterview", {})).toMatchObject({
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
     });
   });
   it.each(["admin.setApplicationInvalidity", "studentWorkflow.setRequestInvalidity", "admin.setSignupInvalidity"])("keeps both directions of %s in the daily review queue", (operation) => {

@@ -16,24 +16,44 @@ const DEFAULT_HOME_CACHE_TTL_MS = 30_000;
 export const ABOUT_STATS_CACHE_TTL_MS = 60_000;
 const MAX_CACHE_ENTRIES = 256;
 
-let homeCacheEnabled =
-  !process.env.VITEST && process.env.NODE_ENV !== "test";
+const HOME_CACHE_STATE_KEY = Symbol.for("shbs.server.homeCacheState");
 
 type CacheEntry = {
   value: unknown;
   expiresAt: number;
 };
 
-let cacheByDb = new WeakMap<object, Map<string, CacheEntry>>();
+type HomeCacheState = {
+  enabled: boolean;
+  generation: number;
+  cacheByDb: WeakMap<object, Map<string, CacheEntry>>;
+};
+
+function getHomeCacheState(): HomeCacheState {
+  const g = globalThis as Record<symbol, HomeCacheState | undefined>;
+  let state = g[HOME_CACHE_STATE_KEY];
+  if (!state) {
+    state = {
+      enabled: !process.env.VITEST && process.env.NODE_ENV !== "test",
+      generation: 0,
+      cacheByDb: new WeakMap(),
+    };
+    g[HOME_CACHE_STATE_KEY] = state;
+  }
+  return state;
+}
 
 /** Clear all cached public home/about snapshots after any CMS or leadership write. */
 export function invalidateHomeCache(): void {
-  cacheByDb = new WeakMap();
+  const state = getHomeCacheState();
+  state.generation += 1;
+  state.cacheByDb = new WeakMap();
 }
 
 /** Test-only toggle so dedicated cache tests can exercise TTL and invalidation explicitly. */
 export function setHomeCacheEnabledForTest(enabled: boolean): void {
-  homeCacheEnabled = enabled;
+  const state = getHomeCacheState();
+  state.enabled = enabled;
   invalidateHomeCache();
 }
 
@@ -43,32 +63,49 @@ export async function readCachedHomeData<T>(
   loader: () => Promise<T>,
   ttlMs = DEFAULT_HOME_CACHE_TTL_MS,
 ): Promise<T> {
+  const state = getHomeCacheState();
   const cacheable =
-    homeCacheEnabled && "$connect" in db && !databaseScope.getStore();
+    state.enabled && "$connect" in db && !databaseScope.getStore();
   if (!cacheable) {
     return loader();
   }
-  const now = Date.now();
-  let store = cacheByDb.get(db);
-  if (store) {
-    const existing = store.get(key);
-    if (existing && existing.expiresAt > now) {
-      return existing.value as T;
+  const startedAt = Date.now();
+  const existingStore = state.cacheByDb.get(db);
+  if (existingStore) {
+    const existing = existingStore.get(key);
+    if (existing) {
+      if (existing.expiresAt > startedAt) {
+        return existing.value as T;
+      }
+      existingStore.delete(key);
     }
   }
+  const generation = state.generation;
   const value = await loader();
-  store ??= new Map();
-  if (store.size >= MAX_CACHE_ENTRIES) {
-    // Evict expired entries first, then oldest insertion to stay bounded.
-    for (const [k, entry] of store) {
-      if (entry.expiresAt <= now) store.delete(k);
+  const writeNow = Date.now();
+  const expiresAt = startedAt + ttlMs;
+  if (
+    state.enabled &&
+    state.generation === generation &&
+    !databaseScope.getStore() &&
+    expiresAt > writeNow
+  ) {
+    let store = state.cacheByDb.get(db);
+    if (!store) {
+      store = new Map();
+      state.cacheByDb.set(db, store);
     }
-    if (store.size >= MAX_CACHE_ENTRIES) {
-      const oldest = store.keys().next().value;
-      if (oldest !== undefined) store.delete(oldest);
+    if (!store.has(key) && store.size >= MAX_CACHE_ENTRIES) {
+      // Evict expired entries first, then oldest insertion to stay bounded.
+      for (const [k, entry] of store) {
+        if (entry.expiresAt <= writeNow) store.delete(k);
+      }
+      if (store.size >= MAX_CACHE_ENTRIES) {
+        const oldest = store.keys().next().value;
+        if (oldest !== undefined) store.delete(oldest);
+      }
     }
+    store.set(key, { value, expiresAt });
   }
-  store.set(key, { value, expiresAt: now + ttlMs });
-  cacheByDb.set(db, store);
   return value;
 }

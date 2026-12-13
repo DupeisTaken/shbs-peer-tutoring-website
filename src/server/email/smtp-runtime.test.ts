@@ -1,6 +1,7 @@
-import { createServer, Socket } from "node:net";
+import { createServer, type Socket } from "node:net";
 import nodemailer from "nodemailer";
 import { expect, it } from "vitest";
+import { createBoundedSocketController } from "./sender";
 
 it.each([
   ["Recipient <recipient@example.test>", ["recipient@example.test"]],
@@ -66,11 +67,11 @@ it("delivers through a caller-owned socket with the installed SMTP runtime", asy
   const address = server.address();
   if (!address || typeof address === "string")
     throw new Error("Expected TCP server");
-  const socket = new Socket();
+  const controller = createBoundedSocketController();
   const transport = nodemailer.createTransport({
     host: "127.0.0.1",
     port: address.port,
-    socket,
+    getSocket: controller.getSocket,
     secure: false,
     ignoreTLS: true,
     connectionTimeout: 1000,
@@ -87,7 +88,7 @@ it("delivers through a caller-owned socket with the installed SMTP runtime", asy
     expect(result.accepted).toEqual(["recipient@example.test"]);
     expect(received).toContain("Local fixture only");
   } finally {
-    socket.destroy();
+    controller.abort();
     transport.close();
     for (const peer of peers) peer.destroy();
     await new Promise<void>((resolve, reject) =>
@@ -97,15 +98,27 @@ it("delivers through a caller-owned socket with the installed SMTP runtime", asy
 });
 
 it.each([false, true])(
-  "verifies through an owned socket without sending and releases it (stalled greeting=%s)",
+  "verifies through getSocket without sending and releases it (stalled greeting=%s)",
   async (stallGreeting) => {
     // Exercise the installed dependency's verify path, not just mocks of its interface.
     // TLS is disabled only for this synthetic loopback transport, never application mail.
     const commands: string[] = [];
     const peers = new Set<Socket>();
+    let resolveAccepted: (() => void) | undefined;
+    const serverAccepted = new Promise<void>((resolve) => {
+      resolveAccepted = resolve;
+    });
+    let resolvePeerClosed: (() => void) | undefined;
+    const peerClosed = new Promise<void>((resolve) => {
+      resolvePeerClosed = resolve;
+    });
     const server = createServer((peer) => {
       peers.add(peer);
-      peer.on("close", () => peers.delete(peer));
+      peer.on("close", () => {
+        peers.delete(peer);
+        resolvePeerClosed?.();
+      });
+      resolveAccepted?.();
       if (stallGreeting) return;
       peer.write("220 localhost synthetic SMTP\r\n");
       let buffer = "";
@@ -134,11 +147,11 @@ it.each([false, true])(
     const address = server.address();
     if (!address || typeof address === "string")
       throw new Error("Expected TCP server");
-    const socket = new Socket();
+    const controller = createBoundedSocketController();
     const transport = nodemailer.createTransport({
       host: "127.0.0.1",
       port: address.port,
-      socket,
+      getSocket: controller.getSocket,
       secure: false,
       ignoreTLS: true,
       auth: { user: "synthetic", pass: "fixture-only" },
@@ -148,11 +161,16 @@ it.each([false, true])(
     });
     try {
       if (stallGreeting) {
-        // Cancellation uses the same owned socket as the application's overall deadline.
-        // Wait for connect so this proves a live stalled conversation is terminated.
-        socket.once("connect", () => socket.destroy());
-        await expect(transport.verify()).rejects.toThrow();
-        expect(socket.destroyed).toBe(true);
+        // Cancellation uses the same bounded socket controller as the application's overall deadline.
+        // Wait for server accept so this proves a live stalled conversation is terminated.
+        const verification = transport.verify();
+        void verification.catch(() => undefined);
+        await serverAccepted;
+        controller.abort("Stalled greeting");
+        await expect(verification).rejects.toThrow();
+        await peerClosed;
+        expect(controller.aborted).toBe(true);
+        expect(controller.activeSocketCount).toBe(0);
         expect(commands).toEqual([]);
       } else {
         await expect(transport.verify()).resolves.toBe(true);
@@ -163,14 +181,15 @@ it.each([false, true])(
       expect(commands).not.toContain("RCPT");
       expect(commands).not.toContain("DATA");
     } finally {
-      socket.destroy();
+      controller.abort();
       transport.close();
       for (const peer of peers) peer.destroy();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );
     }
-    expect(socket.destroyed).toBe(true);
+    expect(controller.aborted).toBe(true);
+    expect(controller.activeSocketCount).toBe(0);
     expect(server.listening).toBe(false);
   },
 );

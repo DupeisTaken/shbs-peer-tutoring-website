@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 
@@ -151,7 +151,14 @@ describe("AdminNavCounts bridges", () => {
     expect(
       screen.getByRole("link", { name: "Signup Requests (4 pending)" }),
     ).toBeTruthy();
-    // Both desktop sidebar and mobile drawer (inside closed <dialog>) receive the accessible badge label.
+    // Open the mobile navigation drawer so both desktop sidebar and mobile drawer mount links.
+    HTMLDialogElement.prototype.showModal = function () {
+      this.setAttribute("open", "");
+    };
+    HTMLDialogElement.prototype.close = function () {
+      this.removeAttribute("open");
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Menu" }));
     const taggedLinks = document.querySelectorAll(
       'a[aria-label="Signup Requests (4 pending)"]',
     );

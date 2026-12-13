@@ -80,7 +80,7 @@ export default function RouteError({
   }, [digest]);
 
   const minimalHeader = (
-    <header className="w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95">
+    <header className="no-print w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95">
       <div className="mx-auto flex w-full max-w-7xl items-center px-4 py-3 lg:px-6">
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- fallback header when providers/router fail inside error boundary */}
         <a

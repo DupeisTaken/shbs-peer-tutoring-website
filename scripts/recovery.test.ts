@@ -8,10 +8,14 @@ import { gzipSync } from "node:zlib";
 import { Readable } from "node:stream";
 import { Client } from "pg";
 import {
+  OperatorError,
+  operatorAssert,
   parseRecoveryCommand,
   parseRecordKey,
   RECOVERY_HELP,
 } from "../src/server/recovery/operator-cli";
+import { readRecoveryReceipt } from "../src/server/recovery/receipt";
+import type { DomainDb } from "../src/server/transactions";
 import {
   databaseIdentity,
   postgresClientUrl,
@@ -1207,5 +1211,30 @@ void test("offline provenance extraction builds privacy-preserving exact scalar 
       ),
     (error) =>
       error instanceof Error && error.message === "UNSUPPORTED_IMPORT_TABLE",
+  );
+});
+
+void test("missing receipt returns null from readRecoveryReceipt and triggers CLI RECEIPT_NOT_FOUND (#1141)", async () => {
+  assert.equal(
+    parseRecoveryCommand([
+      "checkpoint",
+      "receipt",
+      "--receipt-id",
+      "missing-id",
+      "--actor-id",
+      "admin-1",
+    ]).kind,
+    "checkpoint.receipt",
+  );
+  const fakeDb = {
+    recoveryReceipt: {
+      findUnique: async () => null,
+    },
+  } as unknown as DomainDb;
+  const receipt = await readRecoveryReceipt(fakeDb, "missing-id", "admin-1");
+  assert.equal(receipt, null);
+  assert.throws(
+    () => operatorAssert(receipt, "RECEIPT_NOT_FOUND"),
+    (error) => error instanceof OperatorError && error.code === "RECEIPT_NOT_FOUND",
   );
 });

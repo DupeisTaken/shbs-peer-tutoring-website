@@ -14,21 +14,30 @@ const FOCUSABLE_SELECTOR = [
  * so users land directly on what needs attention after an incomplete submit attempt. */
 export function focusFirstInvalid(container: HTMLElement | null): boolean {
   if (!container) return false;
-  const target = container.querySelector<HTMLElement>(
+  const targets = container.querySelectorAll<HTMLElement>(
     '[aria-invalid="true"], [data-invalid="true"]',
   );
-  if (!target) return false;
-  if (typeof target.scrollIntoView === "function") {
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!targets.length) return false;
+  for (const target of targets) {
+    if (target.matches(FOCUSABLE_SELECTOR)) {
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      target.focus({ preventScroll: true });
+      return true;
+    }
+    const nested = target.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+    if (nested) {
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      nested.focus({ preventScroll: true });
+      return true;
+    }
   }
-  if (target.matches(FOCUSABLE_SELECTOR)) {
-    target.focus({ preventScroll: true });
-    return true;
-  }
-  const nested = target.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-  if (nested) {
-    nested.focus({ preventScroll: true });
-    return true;
+  const first = targets[0]!;
+  if (typeof first.scrollIntoView === "function") {
+    first.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   return true;
 }

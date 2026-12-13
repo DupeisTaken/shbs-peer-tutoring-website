@@ -35,6 +35,11 @@ const state = vi.hoisted(() => {
       | undefined
       | ((input: unknown) => Promise<unknown>),
     invalidate: vi.fn(),
+    invalidateTutees: vi.fn(),
+    invalidateTuteeStats: vi.fn(),
+    invalidateTuteeRemovalRequests: vi.fn(),
+    invalidateNavQueueCounts: vi.fn(),
+    invalidateActivitySummary: vi.fn(),
     reset: vi.fn(),
     fetch: vi.fn(),
     options,
@@ -45,6 +50,11 @@ vi.mock("~/trpc/react", () => ({
     useUtils: () => ({
       admin: {
         disciplinaryCards: { invalidate: state.invalidate, fetch: state.fetch },
+        tutees: { invalidate: state.invalidateTutees },
+        tuteeStats: { invalidate: state.invalidateTuteeStats },
+        tuteeRemovalRequests: { invalidate: state.invalidateTuteeRemovalRequests },
+        navQueueCounts: { invalidate: state.invalidateNavQueueCounts },
+        activitySummary: { invalidate: state.invalidateActivitySummary },
       },
     }),
     admin: {
@@ -484,3 +494,50 @@ it("retains the actual table-detail discipline draft and original version after 
     }),
   );
 });
+
+it("invalidates tutee, removal-request, nav-badge, and activity caches after reviewCard (#1117)", async () => {
+  state.invalidateTutees.mockResolvedValue(undefined);
+  state.invalidateTuteeStats.mockResolvedValue(undefined);
+  state.invalidateTuteeRemovalRequests.mockResolvedValue(undefined);
+  state.invalidateNavQueueCounts.mockResolvedValue(undefined);
+  state.invalidateActivitySummary.mockResolvedValue(undefined);
+  render(page());
+  fireEvent.click(screen.getByRole("button", { name: /^Edit:/ }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Valid" }),
+  );
+  await confirmCardAction(en, "Valid", { closeAfter: true });
+  expect(state.invalidate).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTutees).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTuteeStats).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTuteeRemovalRequests).toHaveBeenCalledTimes(1);
+  expect(state.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(state.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+});
+
+it.each(["en", "zh"] as const)(
+  "renders localized accessible card indicators and DisciplineSlots standing in %s (#1054)",
+  (locale) => {
+    const messages = locale === "en" ? en : zh;
+    state.reviewed = true;
+    const { container } = render(page(locale));
+
+    const expectedSummary =
+      locale === "en"
+        ? "Discipline standing: 0 red, 1 yellow (1 of 6 slots)"
+        : "纪律状态：0 张红牌，1 张黄牌（已满 1/6 格）";
+    expect(screen.getByRole("img", { name: expectedSummary })).toBeTruthy();
+    expect(
+      screen.getAllByText(messages.disciplineIndicators.yellowCard).length,
+    ).toBeGreaterThan(0);
+
+    // Every rendered emoji symbol is marked aria-hidden="true".
+    const emojiSpans = [
+      ...container.querySelectorAll<HTMLElement>("span"),
+    ].filter((el) => el.textContent === "🟨" || el.textContent === "🟥");
+    expect(emojiSpans.length).toBeGreaterThan(0);
+    for (const span of emojiSpans) {
+      expect(span.getAttribute("aria-hidden")).toBe("true");
+    }
+  },
+);

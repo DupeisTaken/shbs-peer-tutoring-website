@@ -126,7 +126,7 @@ function isVisibleAndEnabled(element: HTMLElement): boolean {
   return true;
 }
 
-function canReceiveReturnFocus(
+export function canReceiveReturnFocus(
   element: HTMLElement | null | undefined,
 ): element is HTMLElement {
   return (

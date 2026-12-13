@@ -45,7 +45,12 @@ export async function previewCombine(db: DomainDb, input: Pair) {
       message: "An account no longer exists.",
     });
   const conflicts: string[] = [];
-  if (survivor.mergedIntoId || duplicate.mergedIntoId)
+  if (
+    survivor.mergedIntoId ||
+    duplicate.mergedIntoId ||
+    survivor.recoveryVoidedAt ||
+    duplicate.recoveryVoidedAt
+  )
     conflicts.push("A selected login is already retired.");
   if (
     await db.user.count({
@@ -70,7 +75,16 @@ export async function previewCombine(db: DomainDb, input: Pair) {
   if (
     await db.studentSurvey.count({
       where: {
-        email: { in: duplicate.emails.map((address) => address.email) },
+        email: {
+          in: [
+            ...new Set(
+              [
+                duplicate.email,
+                ...duplicate.emails.map((address) => address.email),
+              ].filter((address): address is string => Boolean(address)),
+            ),
+          ],
+        },
         state: "OPEN",
         confirmedAt: null,
       },

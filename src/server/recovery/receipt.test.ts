@@ -17,7 +17,7 @@ function fixture(evidence: unknown) {
     evidence,
   };
   const client = {
-    recoveryReceipt: { findUniqueOrThrow: vi.fn().mockResolvedValue(source) },
+    recoveryReceipt: { findUnique: vi.fn().mockResolvedValue(source) },
     recoveryWorkflowDraft: { findMany: vi.fn().mockResolvedValue([]) },
     recoveryCheckpoint: {
       findUnique: vi
@@ -102,7 +102,7 @@ it("projects pending owner draft metadata without granting management a recipien
     },
   ]);
   const receipt = await readRecoveryReceipt(db, "receipt", "management");
-  expect(receipt.result).toMatchObject({
+  expect(receipt?.result).toMatchObject({
     outcome: "AWAITING_OWNER_ACTION",
     drafts: [
       {
@@ -159,7 +159,7 @@ it("offers a follow-up link only to the exact current unrestricted draft owner",
     ],
   });
   expect(
-    (await readRecoveryReceipt(db, "receipt", "owner")).result?.drafts[0]
+    (await readRecoveryReceipt(db, "receipt", "owner"))?.result?.drafts[0]
       ?.destination,
   ).toBe("/signup?recoveryDraft=draft");
   identity.mockResolvedValue({
@@ -168,7 +168,7 @@ it("offers a follow-up link only to the exact current unrestricted draft owner",
     owners: [{ id: "owner" }],
   });
   expect(
-    (await readRecoveryReceipt(db, "receipt", "owner")).result?.drafts[0]
+    (await readRecoveryReceipt(db, "receipt", "owner"))?.result?.drafts[0]
       ?.destination,
   ).toBeNull();
 });
@@ -188,7 +188,7 @@ it.each([
       sourceId: "survey",
     });
     expect(
-      (await readRecoveryReceipt(db, "receipt", "owner")).result,
+      (await readRecoveryReceipt(db, "receipt", "owner"))?.result,
     ).toBeNull();
   },
 );
@@ -213,6 +213,13 @@ it("refuses arbitrary delivery JSON despite a known outer version", async () => 
     },
   });
   const receipt = await readRecoveryReceipt(db, "receipt");
-  expect(receipt.deliveries).toBeNull();
+  expect(receipt?.deliveries).toBeNull();
   expect(JSON.stringify(receipt)).not.toContain("private@example.test");
+});
+it("returns null for unknown receipt IDs without querying checkpoint or drafts (#1141)", async () => {
+  const { db, client } = fixture({ version: 1 });
+  client.recoveryReceipt.findUnique.mockResolvedValue(null);
+  expect(await readRecoveryReceipt(db, "missing-receipt")).toBeNull();
+  expect(client.recoveryCheckpoint.findUnique).not.toHaveBeenCalled();
+  expect(client.recoveryWorkflowDraft.findMany).not.toHaveBeenCalled();
 });

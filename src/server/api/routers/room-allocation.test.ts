@@ -328,13 +328,15 @@ const bulkTargets = (rows: { id: string; roomVersion: number }[]) => ({
   targets: rows.map((row) => ({ id: row.id, expectedRoomVersion: row.roomVersion })),
 });
 async function roomless(mode: "AUTO" | "LEGACY" = "AUTO") {
-  // Bulk room capacity uses independent tutors; one tutor cannot reserve two
-  // independent lessons at the same time merely because both need a room.
+  // Bulk room capacity uses independent tutors and tutees; one participant
+  // cannot reserve two independent lessons at the same time merely because
+  // both need a room.
   const independentTutor = await db.tutor.create({ data: { englishName: "Bulk room fixture tutor", status: "ACTIVE" } });
+  const independentTutee = await db.tutee.create({ data: { englishName: "Bulk room fixture tutee", status: "ACTIVE" } });
   return db.pairing.create({ data: {
     termId, tutorId: independentTutor.id, subject, timeSlotId: slotId, roomMode: mode,
     scheduleConfirmed: true, dayOfWeek: 7, startMin: 600, endMin: 660,
-    tutees: { create: learners.map((tuteeId) => ({ tuteeId })) },
+    tutees: { create: [{ tuteeId: independentTutee.id }] },
   } });
 }
 
