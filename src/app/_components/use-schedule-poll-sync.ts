@@ -549,6 +549,7 @@ export function useSchedulePollSync({
       };
 
       es.addEventListener("ready", () => {
+        if (disposed || eventSource !== es) return;
         onVerifiedServerFrame();
         if (needsCatchUpPoll && !inFlight && !pollRetryTimer) {
           void pollNow(true);
@@ -573,7 +574,11 @@ export function useSchedulePollSync({
       es.onerror = () => {
         if (disposed || eventSource !== es) return;
         stopSse();
-        scheduleNext();
+        if (needsCatchUpPoll && !inFlight && !pollRetryTimer) {
+          void pollNow(true);
+        } else {
+          scheduleNext();
+        }
         scheduleSseReconnect();
       };
     };
@@ -659,12 +664,10 @@ export function useSchedulePollSync({
             return;
           }
           if (msg.type === "sse-change") {
-            // Same-URL followers coalesce with the leader's in-flight poll, but
-            // mark catch-up pending in case the leader closes before broadcasting `fp`.
-            if (msg.key && msg.key === url) {
-              needsCatchUpPoll = true;
-              return;
-            }
+            // Mark catch-up pending so hidden tabs returning to foreground and
+            // same-URL followers whose leader closes mid-poll never drop updates.
+            needsCatchUpPoll = true;
+            if (msg.key && msg.key === url) return;
             void pollNow(true);
             return;
           }

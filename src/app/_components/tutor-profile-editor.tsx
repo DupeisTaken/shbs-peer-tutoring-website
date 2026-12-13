@@ -115,6 +115,7 @@ function TutorProfileForm({
     };
   }, []);
   const applySnapshot = (latest: typeof row) => {
+    editGenerationRef.current += 1;
     setRow(latest);
     setExpectedUpdatedAt(latest.updatedAt);
     setNames(nameDraft(latest));
@@ -204,6 +205,7 @@ function TutorProfileForm({
   };
   const liveSyncRef = useRef({
     rowId: row.id,
+    expectedUpdatedAt,
     busy,
     needsRefresh,
     hasSaveError: Boolean(save.error),
@@ -212,6 +214,7 @@ function TutorProfileForm({
   useLayoutEffect(() => {
     liveSyncRef.current = {
       rowId: row.id,
+      expectedUpdatedAt,
       busy,
       needsRefresh,
       hasSaveError: Boolean(save.error),
@@ -239,6 +242,7 @@ function TutorProfileForm({
       const latest = rows.find((item) => item.id === after.rowId);
       if (
         !latest ||
+        latest.updatedAt.getTime() < after.expectedUpdatedAt.getTime() ||
         after.busy ||
         after.needsRefresh ||
         after.hasSaveError ||

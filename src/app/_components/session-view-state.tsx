@@ -367,6 +367,38 @@ export type SessionViewOptions<T extends ViewState> = {
 
 const VIEW_STORAGE_EVENT = "shbs:view-state-change";
 const emptyStorageSnapshot = () => null;
+const EMPTY_VIEW_EXTERNAL_SNAPSHOT: {
+  snapshot: string | null | undefined;
+  revision: number;
+} = {
+  snapshot: null,
+  revision: 0,
+};
+const emptyViewExternalSnapshot = () => EMPTY_VIEW_EXTERNAL_SNAPSHOT;
+function createViewExternalStore() {
+  let revision = 0;
+  let cache = EMPTY_VIEW_EXTERNAL_SNAPSHOT;
+  return {
+    bumpRevision() {
+      revision += 1;
+    },
+    read(canRestore: boolean, key: string) {
+      let nextSnapshot: string | null | undefined = null;
+      if (canRestore) {
+        try {
+          nextSnapshot = readViewStateSnapshot(window.sessionStorage, key);
+        } catch {
+          nextSnapshot = null;
+        }
+      }
+      const nextRevision = canRestore ? revision : 0;
+      if (cache.snapshot !== nextSnapshot || cache.revision !== nextRevision) {
+        cache = { snapshot: nextSnapshot, revision: nextRevision };
+      }
+      return cache;
+    },
+  };
+}
 function subscribeViewport(notify: () => void) {
   window.addEventListener("resize", notify);
   window.addEventListener("popstate", notify);
@@ -401,9 +433,7 @@ export function useSessionViewState<T extends ViewState>(
     latest.current = options;
   });
   const [writer] = useState(() => Symbol("view-state-writer"));
-  const [siblingStore] = useState(() => ({
-    revision: 0,
-  }));
+  const [externalStore] = useState(createViewExternalStore);
   const canRestore = !!key && active && enabled && restoreReady;
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -416,7 +446,7 @@ export function useSessionViewState<T extends ViewState>(
         ).detail;
         if (detail?.writer === writer) return;
         if (detail?.key && detail.key !== key) return;
-        siblingStore.revision += 1;
+        externalStore.bumpRevision();
         notify();
       };
       window.addEventListener("storage", onStorage);
@@ -426,31 +456,18 @@ export function useSessionViewState<T extends ViewState>(
         window.removeEventListener(VIEW_STORAGE_EVENT, onViewStorage);
       };
     },
-    [key, writer, siblingStore],
+    [key, writer, externalStore],
   );
-  const readSnapshot = useCallback(() => {
-    if (!canRestore) return null;
-    try {
-      return readViewStateSnapshot(window.sessionStorage, key);
-    } catch {
-      return null;
-    }
-  }, [key, canRestore]);
-  const readSiblingRevision = useCallback(
-    () => (canRestore ? siblingStore.revision : 0),
-    [canRestore, siblingStore],
+  const readExternal = useCallback(
+    () => externalStore.read(canRestore, key),
+    [key, canRestore, externalStore],
   );
   // Browser storage is an external source. The server snapshot stays empty so
   // hydration never renders another identity's remembered choice prematurely.
-  const snapshot = useSyncExternalStore(
+  const { snapshot, revision: siblingRevision } = useSyncExternalStore(
     subscribe,
-    readSnapshot,
-    emptyStorageSnapshot,
-  );
-  const siblingRevision = useSyncExternalStore(
-    subscribe,
-    readSiblingRevision,
-    emptyAccessSnapshot,
+    readExternal,
+    emptyViewExternalSnapshot,
   );
   type Selection = {
     key: string;

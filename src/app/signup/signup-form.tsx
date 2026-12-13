@@ -146,7 +146,6 @@ export function SignupForm({
       !!draftTerm && draftTerm.termId !== transition.current.termId;
     if (!termDiffered || (!hasEnteredDraft && agreedRevision === null)) {
       setDraftTerm(transition.current);
-      if (termDiffered && agreedRevision !== null) setAgreedRevision(null);
     }
     setDraftTermConfirmed(true);
   }
@@ -466,6 +465,7 @@ export function SignupForm({
   }, [accountSlotIds, slots]);
 
   const toggleSlot = (id: string) => {
+    setHasEnteredDraft(true);
     setSlotDraftTouched(true);
     setSlotIds((cur) =>
       cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id],

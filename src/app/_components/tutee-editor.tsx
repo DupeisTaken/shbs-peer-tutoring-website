@@ -130,6 +130,7 @@ function TuteeProfileForm({
     };
   }, []);
   const applySnapshot = (latest: typeof row) => {
+    editGenerationRef.current += 1;
     setRow(latest);
     setExpectedUpdatedAt(latest.updatedAt);
     setNames(nameDraft(latest));
@@ -235,6 +236,7 @@ function TuteeProfileForm({
   };
   const liveSyncRef = useRef({
     rowId: row.id,
+    expectedUpdatedAt,
     busy,
     needsRefresh,
     hasSaveError: Boolean(save.error),
@@ -243,6 +245,7 @@ function TuteeProfileForm({
   useLayoutEffect(() => {
     liveSyncRef.current = {
       rowId: row.id,
+      expectedUpdatedAt,
       busy,
       needsRefresh,
       hasSaveError: Boolean(save.error),
@@ -270,6 +273,7 @@ function TuteeProfileForm({
       const latest = rows.find((item) => item.id === after.rowId);
       if (
         !latest ||
+        latest.updatedAt.getTime() < after.expectedUpdatedAt.getTime() ||
         after.busy ||
         after.needsRefresh ||
         after.hasSaveError ||

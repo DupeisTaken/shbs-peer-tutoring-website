@@ -83,6 +83,7 @@ function TuteeAvailabilityEditorForm({
   } | null>(null);
   const [sync, setSync] = useState<AvailabilitySyncState>({ status: "idle" });
   const admitted = useRef(false);
+  const syncMode = useRef<"save" | "reload">("save");
   const submittedSlotIds = useRef<string[]>([]);
 
   if (committed && currentVersion >= committed.version) {
@@ -122,6 +123,7 @@ function TuteeAvailabilityEditorForm({
   };
 
   const refreshSaved = async () => {
+    syncMode.current = "save";
     setSync({ status: "refreshing" });
     try {
       await refreshViews();
@@ -137,6 +139,8 @@ function TuteeAvailabilityEditorForm({
 
   const reloadConflict = async () => {
     if (admitted.current || sync.status === "refreshing") return;
+    admitted.current = true;
+    syncMode.current = "reload";
     setSync({ status: "refreshing" });
     try {
       await refreshViews();
@@ -149,6 +153,8 @@ function TuteeAvailabilityEditorForm({
         status: "failed",
         message: error instanceof Error ? error.message : ui("loadFailed"),
       });
+    } finally {
+      admitted.current = false;
     }
   };
 
@@ -207,9 +213,14 @@ function TuteeAvailabilityEditorForm({
     save.reset();
   };
 
+  const retrySync = () => {
+    if (syncMode.current === "reload") void reloadConflict();
+    else void refreshSaved();
+  };
+
   const retry = () => {
     save.reset();
-    if (sync.status !== "idle") void refreshSaved();
+    if (sync.status !== "idle") retrySync();
     else void options.refetch();
   };
 
@@ -264,7 +275,7 @@ function TuteeAvailabilityEditorForm({
         onClose();
       }}
       onRetry={retry}
-      onRetrySync={() => void refreshSaved()}
+      onRetrySync={retrySync}
       onReloadConflict={() => void reloadConflict()}
     />
   );
