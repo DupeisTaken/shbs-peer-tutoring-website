@@ -505,9 +505,9 @@
     "supervision": "Supervisión de mensajes",
     "reviewMessages": "Revisar mensajes",
     "permissions": "Permisos de contacto",
-    "supervisionHelp": "El Responsable y los administradores pueden buscar mensajes moderados, indicar un motivo de revisión y ocultar o restaurar entradas. Los mensajes anteriores exclusivos entre participantes quedan excluidos.",
+    "supervisionHelp": "El Responsable y los administradores pueden buscar mensajes moderados por participante, indicar un motivo para revisar el contenido y ocultar o restaurar entradas. Los mensajes anteriores exclusivos entre participantes quedan excluidos.",
     "reason": "Motivo de la revisión o cambio (al menos 5 caracteres)",
-    "supervisionSearch": "Buscar nombres, usuarios o texto de mensajes",
+    "supervisionSearch": "Buscar nombres o usuarios de participantes",
     "visibility": "Visibilidad",
     "visibilityOptions": {
       "ALL": "Todos los mensajes mostrados",

@@ -505,9 +505,9 @@
     "supervision": "Message Supervision",
     "reviewMessages": "Review messages",
     "permissions": "Contact permissions",
-    "supervisionHelp": "Head and Admins can search moderated messages, enter a reason to review, and hide or restore entries. Earlier participant-only messages are excluded.",
+    "supervisionHelp": "Head and Admins can search moderated messages by participant, enter a reason to review content, and hide or restore entries. Earlier participant-only messages are excluded.",
     "reason": "Reason for review or change (at least 5 characters)",
-    "supervisionSearch": "Search names, usernames or message text",
+    "supervisionSearch": "Search participant names or usernames",
     "visibility": "Visibility",
     "visibilityOptions": {
       "ALL": "All disclosed messages",
