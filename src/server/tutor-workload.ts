@@ -43,7 +43,16 @@ export async function tutorWorkloads(db: DomainDb, tutorId?: string) {
             status: true,
             preferredAssignedBlocks: true,
             workloadPreferenceVersion: true,
-            user: { select: { tutorAccessRevoked: true } },
+            user: {
+              select: {
+                role: true,
+                tutorAccessRevoked: true,
+                suspendedAt: true,
+                mergedIntoId: true,
+                recoveryVoidedAt: true,
+                schoolDeparture: { select: { reason: true } },
+              },
+            },
           },
         }),
       ]);

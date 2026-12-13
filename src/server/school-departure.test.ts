@@ -249,7 +249,7 @@ it("return requires activation and never restores revoked tutor permissions", as
     code: "FORBIDDEN",
   });
 });
-it("retains crew/translator and management grants independently", async () => {
+it("deactivates active crew membership on departure while retaining translator and management grants independently", async () => {
   await db.user.update({
     where: { id: person },
     data: { role: "ADMIN", crewStatus: "ACTIVE", canTranslate: true },
@@ -257,7 +257,7 @@ it("retains crew/translator and management grants independently", async () => {
   await caller(head).departure.setState(change("TRANSFERRED"));
   expect(
     await db.user.findUniqueOrThrow({ where: { id: person } }),
-  ).toMatchObject({ role: "ADMIN", crewStatus: "ACTIVE", canTranslate: true });
+  ).toMatchObject({ role: "ADMIN", crewStatus: "INACTIVE", canTranslate: true });
   expect((await caller().departure.state()).access).toMatchObject({
     canReadManagement: true,
     managementReadOnly: false,
@@ -725,6 +725,68 @@ it("requeues tutees to PENDING when their only other pairing is inactive-term, s
     await db.pairingTutee.count({ where: { pairingId: pastPairing.id } }),
   ).toBe(1);
 });
+
+it.each(["GRADUATED", "TRANSFERRED"] as const)(
+  "departure (%s) deactivates active Crew, denies pending CrewStatusRequests, and closes pending StudentSignupAppeals (#1111)",
+  async (action) => {
+    await db.user.update({
+      where: { id: person },
+      data: { crewStatus: "ACTIVE" },
+    });
+    const crewReq = await db.crewStatusRequest.create({
+      data: { userId: person, kind: "OPT_OUT", state: "PENDING" },
+    });
+    const activeTerm = await db.term.findFirstOrThrow({
+      where: { active: true },
+    });
+    const survey = await db.studentSurvey.create({
+      data: {
+        email: "participant194@example.test",
+        tokenHash: `dep-appeal-${action}`,
+        expiresAt: new Date(Date.now() + 86_400_000),
+        state: "OPEN",
+        intakeTermId: activeTerm.id,
+        tuteeId: studentId,
+        policyRevision: "synthetic-rev-1",
+        policySnapshot: {},
+        invalidityVersion: 1,
+        invalidatedAt: new Date(),
+        payload: {},
+      },
+    });
+    const appeal = await db.studentSignupAppeal.create({
+      data: {
+        surveyId: survey.id,
+        invalidityVersion: 1,
+        actorUserId: person,
+        reason: "Pending appeal before departure",
+        inputHash: `hash-${action}`,
+        state: "PENDING",
+      },
+    });
+
+    await caller(head).departure.setState(change(action));
+
+    expect(
+      (await db.user.findUniqueOrThrow({ where: { id: person } })).crewStatus,
+    ).toBe("INACTIVE");
+    expect(
+      await db.crewStatusRequest.findUniqueOrThrow({ where: { id: crewReq.id } }),
+    ).toMatchObject({
+      state: "DENIED",
+      decidedByName: "School departure",
+    });
+    expect(
+      await db.studentSurvey.findUniqueOrThrow({ where: { id: survey.id } }),
+    ).toMatchObject({ state: "ABORTED" });
+    expect(
+      await db.studentSignupAppeal.findUniqueOrThrow({ where: { id: appeal.id } }),
+    ).toMatchObject({
+      state: "REJECTED",
+      resolvedByUserId: head,
+    });
+  },
+);
 
 it("blocks VIEWER departure requests, enforces one pending request per user, and rate-limits churn (#1068)", async () => {
   await expect(
