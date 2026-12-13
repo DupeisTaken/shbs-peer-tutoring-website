@@ -34,8 +34,15 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useActionReview } from "~/app/_components/ui/action-review";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 // Origin is browser-owned, immutable for this document, and absent during SSR.
@@ -150,6 +157,30 @@ export default function RegistrationCodesPage() {
     expiresAt: Date;
     kind: RegistrationKind;
   } | null>(null);
+  const [copyResult, setCopyResult] = useState<{
+    target: string;
+    status: "copied" | "copyFailed";
+  } | null>(null);
+  const copyCode = async (target: string, code: string) => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard unavailable");
+      }
+      await navigator.clipboard.writeText(code);
+      setCopyResult({ target, status: "copied" });
+    } catch {
+      setCopyResult({ target, status: "copyFailed" });
+    }
+  };
+  const refreshCodeCaches = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.registrationCodes),
+      () => invalidateIfPresent(utils.admin?.crewApplications),
+      () => invalidateIfPresent(utils.admin?.crewIssuedCodes),
+      () => invalidateIfPresent(utils.admin?.tutorApplications),
+      () => invalidateIfPresent(utils.admin?.navQueueCounts),
+      () => invalidateIfPresent(utils.admin?.activitySummary),
+    ]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const revealedCode = useRef("");
   // Contextual interview links reveal only a record returned by this authorized read.
@@ -203,14 +234,24 @@ export default function RegistrationCodesPage() {
       });
       setEmail("");
       setLabel("");
+      setCopyResult(null);
     },
   });
   const revoke = api.admin.revokeRegistrationCode.useMutation({
     onSuccess: (_data, { id }) => {
       // Stop sharing a freshly issued card when its record is revoked here.
-      if (codes.data?.some((c) => c.id === id && c.code === issued?.code)) {
+      const revokedIssued =
+        codes.data?.some((c) => c.id === id && c.code === issued?.code) ??
+        false;
+      if (revokedIssued) {
         setIssued(null);
       }
+      setCopyResult((prev) =>
+        prev &&
+        (prev.target === id || (revokedIssued && prev.target === "issued"))
+          ? null
+          : prev,
+      );
     },
   });
   const review = useActionReview();
@@ -312,8 +353,7 @@ export default function RegistrationCodesPage() {
                     kind: selectedKind,
                     reason,
                   }),
-                refresh: () =>
-                  invalidateAndReport(utils.admin.registrationCodes),
+                refresh: refreshCodeCaches,
               });
             }}
           >
@@ -426,20 +466,37 @@ export default function RegistrationCodesPage() {
               <>
                 <Button
                   size="compact"
-                  onClick={() => navigator.clipboard?.writeText(issued.code)}
+                  onClick={() => void copyCode("issued", issued.code)}
                 >
                   {t("admin.registrationCodes.copy")}
                 </Button>
                 <Button
                   variant="ghost"
                   size="compact"
-                  onClick={() => setIssued(null)}
+                  onClick={() => {
+                    setIssued(null);
+                    setCopyResult((prev) =>
+                      prev?.target === "issued" ? null : prev,
+                    );
+                  }}
                 >
                   {t("common.dismiss")}
                 </Button>
               </>
             }
           />
+          {copyResult?.target === "issued" && (
+            <p
+              role={copyResult.status === "copyFailed" ? "alert" : "status"}
+              className={
+                copyResult.status === "copyFailed"
+                  ? "text-sm text-red-600"
+                  : "text-sm text-slate-700"
+              }
+            >
+              {t(`applicationAccountSetup.${copyResult.status}`)}
+            </p>
+          )}
         </div>
       )}
 
@@ -563,8 +620,9 @@ export default function RegistrationCodesPage() {
                   </p>
                   {!readOnly && c.status === "active" && c.code && (
                     <button
+                      type="button"
                       className="btn-secondary btn-sm"
-                      onClick={() => navigator.clipboard?.writeText(c.code!)}
+                      onClick={() => void copyCode(c.id, c.code!)}
                     >
                       {t("admin.registrationCodes.copy")}
                     </button>
@@ -598,8 +656,7 @@ export default function RegistrationCodesPage() {
                           ),
                           commit: (reason) =>
                             revoke.mutateAsync({ id: c.id, reason }),
-                          refresh: () =>
-                            invalidateAndReport(utils.admin.registrationCodes),
+                          refresh: refreshCodeCaches,
                           approvalId: queuedApprovalId,
                         })
                       }
@@ -610,6 +667,18 @@ export default function RegistrationCodesPage() {
                   )}
                 </div>
               </div>
+              {copyResult?.target === c.id && (
+                <p
+                  role={copyResult.status === "copyFailed" ? "alert" : "status"}
+                  className={
+                    copyResult.status === "copyFailed"
+                      ? "mt-2 text-sm text-red-600"
+                      : "mt-2 text-sm text-slate-700"
+                  }
+                >
+                  {t(`applicationAccountSetup.${copyResult.status}`)}
+                </p>
+              )}
 
               <div
                 id={`registration-code-${c.id}`}
