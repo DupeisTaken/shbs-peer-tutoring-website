@@ -31,6 +31,8 @@ import {
   deliverAccountInvitation,
   verifyAccountInvitation,
 } from "./auth/account-invitations";
+import { createCaller } from "./api/root";
+import { approvalScope } from "./db-scope";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const now = new Date("2026-10-30T08:20:00Z");
@@ -994,8 +996,8 @@ it("preserves current local answers and cleared optional names when an addition 
   expect(revision.signatureName).toBe("Test Learner");
 });
 
-it("does not revive an expired unconfirmed request before the deadline worker runs", async () => {
-  await db.studentSurvey.create({
+it("eagerly expires an overdue unconfirmed request before continuation status/join without reviving it, and stays fail-closed if expiry is suppressed (#1013)", async () => {
+  const overdueSurvey = await db.studentSurvey.create({
     data: {
       id: "expired",
       email: "learner@example.test",
@@ -1013,21 +1015,80 @@ it("does not revive an expired unconfirmed request before the deadline worker ru
       policySnapshot: {},
     },
   });
+  // Fail-closed guard when expiry is suppressed: never revives an overdue unconfirmed row.
+  await approvalScope.run("suppressed", async () => {
+    expect(
+      (await continuationStatus(db, "owner")).prerequisites.fieldsRequired,
+    ).toContain("requestReview");
+    await expect(
+      joinContinuation(db, "owner", await input()),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
   expect(
-    (await continuationStatus(db, "owner")).prerequisites.fieldsRequired,
-  ).toContain("requestReview");
-  await expect(
-    joinContinuation(db, "owner", await input()),
-  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-  expect(
-    await db.studentSurvey.findUniqueOrThrow({ where: { id: "expired" } }),
+    await db.studentSurvey.findUniqueOrThrow({ where: { id: overdueSurvey.id } }),
   ).toMatchObject({
     state: "OPEN",
     confirmedAt: null,
     currentVersion: 0,
   });
-  expect(await db.studentContinuationReceipt.count()).toBe(0);
-  expect(await db.studentContinuationAssignment.count()).toBe(0);
+
+  // Ordinary continuation status eagerly expires the overdue row and lets the student join with a fresh request.
+  const status = await continuationStatus(db, "owner");
+  expect(status.prerequisites.fieldsRequired).not.toContain("requestReview");
+  expect(status.currentRequest).toBeNull();
+  expect(
+    await db.studentSurvey.findUniqueOrThrow({ where: { id: overdueSurvey.id } }),
+  ).toMatchObject({
+    state: "DISQUALIFIED",
+    confirmedAt: null,
+    currentVersion: 0,
+  });
+
+  // Also prove live tRPC studentWorkflow.joinContinuation runs eager expiry via trpc.ts allowlist.
+  // Capture the join input BEFORE creating secondOverdue so input() (which calls continuationStatus)
+  // does not sweep secondOverdue ahead of the tRPC mutation.
+  const joinInput = await input();
+  const secondOverdue = await db.studentSurvey.create({
+    data: {
+      id: "expired-trpc",
+      email: "learner@example.test",
+      intakeTermId: "new",
+      payload: {
+        englishName: "Test Learner",
+        preferredContact: "In-app messages",
+        firstChoiceId: "math",
+        slotIds: ["slot"],
+      },
+      tokenHash: "synthetic-expired-token-trpc",
+      expiresAt: now,
+      verificationDueAt: now,
+      policyRevision: "synthetic",
+      policySnapshot: {},
+    },
+  });
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: secondOverdue.id } })).state,
+  ).toBe("OPEN");
+  const caller = createCaller({
+    db,
+    headers: new Headers(),
+    session: {
+      user: { id: "owner", email: "learner@example.test", name: "Test Learner" },
+      role: "STUDENT",
+      tutorId: null,
+      expires: "2099-01-01T00:00:00Z",
+    },
+  });
+  const joined = await caller.studentWorkflow.joinContinuation(joinInput);
+  expect(joined.requestId).not.toBe(overdueSurvey.id);
+  expect(joined.requestId).not.toBe(secondOverdue.id);
+  expect(
+    await db.studentSurvey.findUniqueOrThrow({ where: { id: secondOverdue.id } }),
+  ).toMatchObject({
+    state: "DISQUALIFIED",
+    confirmedAt: null,
+    currentVersion: 0,
+  });
 });
 
 it("reports a missing historical subject mapping separately from the two-subject limit", async () => {

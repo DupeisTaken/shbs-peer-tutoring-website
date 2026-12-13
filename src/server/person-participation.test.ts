@@ -534,3 +534,107 @@ it.each([false, true])("preserves original request authority through real Aâ†’Bâ
     await assertPeerAndPublicationSurvive(false);
   }
 }));
+
+it("ignores ended-term and overdue unconfirmed surveys in UNCONFIRMED_SURVEY blockers while still blocking live active-term unconfirmed surveys (#1010)", async () => fixture(async (tx, f) => {
+  const endedTermId = f.id("ended-term");
+  await tx.term.create({
+    data: {
+      id: endedTermId,
+      name: "Ended period",
+      schoolYear: `ended-${f.id("sy")}`,
+      quarter: "Q1",
+      active: false,
+    },
+  });
+  const learnerUser = f.id("learner-user");
+  const learnerEnded = f.id("learner-ended");
+  const learnerOverdue = f.id("learner-overdue");
+  const learnerLive = f.id("learner-live");
+  await tx.tutee.createMany({
+    data: [
+      { id: learnerEnded, personId: f.personId, englishName: "Ended Learner", status: "ACTIVE", intakeTermId: endedTermId },
+      { id: learnerOverdue, personId: f.personId, englishName: "Overdue Learner", status: "ACTIVE", intakeTermId: f.termId },
+      { id: learnerLive, personId: f.personId, englishName: "Live Learner", status: "ACTIVE", intakeTermId: f.termId },
+    ],
+  });
+  await tx.user.create({
+    data: {
+      id: learnerUser,
+      personId: f.personId,
+      email: `${learnerUser}@example.test`,
+      role: "STUDENT",
+      tuteeMember: true,
+      passwordHash,
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    },
+  });
+  await tx.studentSurvey.createMany({
+    data: [
+      {
+        id: f.id("survey-ended"),
+        tuteeId: learnerEnded,
+        intakeTermId: endedTermId,
+        email: `${learnerEnded}@example.test`,
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: f.id("tok-ended"),
+        expiresAt: new Date("2099-01-01T00:00:00Z"),
+      },
+      {
+        id: f.id("survey-overdue"),
+        tuteeId: learnerOverdue,
+        intakeTermId: f.termId,
+        email: `${learnerOverdue}@example.test`,
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: f.id("tok-overdue"),
+        expiresAt: new Date("2099-01-01T00:00:00Z"),
+        verificationDueAt: new Date("2020-01-01T00:00:00Z"),
+      },
+      {
+        id: f.id("survey-live"),
+        tuteeId: learnerLive,
+        intakeTermId: f.termId,
+        email: `${learnerLive}@example.test`,
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: f.id("tok-live"),
+        expiresAt: new Date("2099-01-01T00:00:00Z"),
+        verificationDueAt: new Date("2099-01-01T00:00:00Z"),
+      },
+    ],
+  });
+
+  const endedAndOverdue = await previewPersonParticipationTransfer(tx, {
+    personId: f.personId,
+    retainedUserId: learnerUser,
+    activeTutorId: null,
+    activeTuteeId: learnerOverdue,
+    tutorIds: [],
+    tuteeIds: [learnerEnded, learnerOverdue],
+    acknowledgeHistoryAccessCorrection: true,
+  });
+  expect(
+    endedAndOverdue.blockers.some((b) => b.code === "UNCONFIRMED_SURVEY"),
+  ).toBe(false);
+  expect(endedAndOverdue.canTransfer).toBe(true);
+
+  const withLive = await previewPersonParticipationTransfer(tx, {
+    personId: f.personId,
+    retainedUserId: learnerUser,
+    activeTutorId: null,
+    activeTuteeId: learnerLive,
+    tutorIds: [],
+    tuteeIds: [learnerOverdue, learnerLive],
+    acknowledgeHistoryAccessCorrection: true,
+  });
+  expect(withLive.blockers).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: "UNCONFIRMED_SURVEY" }),
+    ]),
+  );
+  expect(withLive.canTransfer).toBe(false);
+}));

@@ -136,6 +136,12 @@ import {
 } from "~/lib/signup-fields";
 import { surveyInput } from "~/lib/student-signup";
 import {
+  isLiveUnconfirmedSurvey,
+  isOverdueUnconfirmedSurvey,
+  liveUnconfirmedSurveyDueAt,
+  liveUnconfirmedSurveyWhere,
+} from "~/server/live-unconfirmed-survey";
+import {
   currentStudentSignupPayload,
   effectiveStudentSignupEditedAt,
   nextStudentSignupEditedAt,
@@ -2365,6 +2371,96 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
             expect(+expiresAt).toBeLessThanOrEqual(+verificationDueAt);
           }
           expect(+expiresAt).toBeLessThanOrEqual(fullWindowMs);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("live unconfirmed survey blockers require active term, OPEN state, null confirmedAt, and non-elapsed verificationDueAt, and never project a stale past dueAt (#1010)", () => {
+    const surveyStateArb = fc.constantFrom(
+      "OPEN",
+      "RECALLED",
+      "DISQUALIFIED",
+      "ABORTED",
+      "INVALID_REJECTED",
+    );
+    const termIdArb = fc.constantFrom("term-a", "term-b", "term-ended");
+    fc.assert(
+      fc.property(
+        termIdArb,
+        fc.option(termIdArb, { nil: null }),
+        surveyStateArb,
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        boundedDateArb,
+        boundedDateArb,
+        (
+          intakeTermId,
+          activeTermId,
+          state,
+          confirmedAt,
+          verificationDueAt,
+          expiresAt,
+          now,
+        ) => {
+          const survey = {
+            intakeTermId,
+            state,
+            confirmedAt,
+            verificationDueAt,
+            expiresAt,
+          };
+          const overdue = isOverdueUnconfirmedSurvey(survey, now);
+          expect(overdue).toBe(
+            confirmedAt === null &&
+              verificationDueAt !== null &&
+              +verificationDueAt <= +now,
+          );
+
+          const live = isLiveUnconfirmedSurvey(survey, activeTermId, now);
+          const expectedLive =
+            activeTermId !== null &&
+            intakeTermId === activeTermId &&
+            state === "OPEN" &&
+            confirmedAt === null &&
+            (verificationDueAt === null || +verificationDueAt > +now);
+          expect(live).toBe(expectedLive);
+
+          if (activeTermId === null || intakeTermId !== activeTermId) {
+            expect(live).toBe(false);
+          }
+          if (overdue) {
+            expect(live).toBe(false);
+          }
+
+          if (activeTermId !== null) {
+            const where = liveUnconfirmedSurveyWhere(activeTermId, now, {
+              email: { in: ["student@example.test"] },
+            });
+            expect(where).toEqual({
+              email: { in: ["student@example.test"] },
+              intakeTermId: activeTermId,
+              state: "OPEN",
+              confirmedAt: null,
+              OR: [
+                { verificationDueAt: null },
+                { verificationDueAt: { gt: now } },
+              ],
+            });
+          }
+
+          const projected = liveUnconfirmedSurveyDueAt(survey, now);
+          if (projected !== null) {
+            expect(+projected).toBeGreaterThan(+now);
+          }
+          if (verificationDueAt !== null) {
+            expect(projected).toEqual(
+              +verificationDueAt > +now ? verificationDueAt : null,
+            );
+          } else {
+            expect(projected).toEqual(+expiresAt > +now ? expiresAt : null);
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

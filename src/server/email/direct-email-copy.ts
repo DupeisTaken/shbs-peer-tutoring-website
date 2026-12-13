@@ -221,9 +221,19 @@ export function tutoringSignupEmailCopy(input: {
   locale?: EmailLocale;
 }) {
   const locale = normalizeEmailLocale(input.locale);
-  const codeExpiry = input.deadline
+  // A code/link can never outlive the request's permanent verification deadline.
+  const effectiveDeadline =
+    input.deadline && input.verificationDue
+      ? {
+          at: new Date(
+            Math.min(+input.deadline.at, +input.verificationDue.at),
+          ),
+          timeZone: input.deadline.timeZone,
+        }
+      : input.deadline;
+  const codeExpiry = effectiveDeadline
     ? emailDeadline(
-        input.deadline,
+        effectiveDeadline,
         { en: "Code expires", zh: "验证码有效期至" },
         locale,
       )
