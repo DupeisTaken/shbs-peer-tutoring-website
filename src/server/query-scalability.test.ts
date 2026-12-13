@@ -377,7 +377,7 @@ describe("database query scalability & O(1) batching regressions", () => {
           members.map((m) => ({
             pairingId: m.pairingId,
             tuteeId: m.tuteeId,
-            pairing: { termId: "term-1" },
+            pairing: { termId: "term-1", term: { name: "26-27 Q1" } },
           })),
         ),
       },

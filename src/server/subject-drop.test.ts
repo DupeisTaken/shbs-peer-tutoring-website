@@ -82,6 +82,7 @@ vi.mock("./participant-execution", async (importOriginal) => {
     ...actual,
     executionParticipantId: vi.fn(async (_tx, _kind, id: string) => id),
     executionPairingId: vi.fn(async (_tx, id: string) => id),
+    pairingEvidenceIds: vi.fn(async (_tx, ids: readonly string[]) => [...ids]),
     supersededPairingIds: vi.fn(async () => []),
   };
 });
@@ -454,8 +455,34 @@ function createFixture(overrides?: {
               }
             }
             if (where.surveyId && r.surveyId !== where.surveyId) continue;
-            if (where.pairingId && r.pairingId !== where.pairingId) continue;
-            if (where.kind && r.kind !== where.kind) continue;
+            if (where.pairingId) {
+              if (
+                typeof where.pairingId === "object" &&
+                where.pairingId !== null &&
+                "in" in where.pairingId
+              ) {
+                if (
+                  !(where.pairingId as { in: string[] }).in.includes(
+                    r.pairingId as string,
+                  )
+                )
+                  continue;
+              } else if (r.pairingId !== where.pairingId) {
+                continue;
+              }
+            }
+            if (where.kind) {
+              if (
+                typeof where.kind === "object" &&
+                where.kind !== null &&
+                "in" in where.kind
+              ) {
+                if (!(where.kind as { in: string[] }).in.includes(r.kind as string))
+                  continue;
+              } else if (r.kind !== where.kind) {
+                continue;
+              }
+            }
             if (where.state && r.state !== where.state) continue;
             if (where.reopenedAt === null && r.reopenedAt != null) continue;
             Object.assign(r, data);

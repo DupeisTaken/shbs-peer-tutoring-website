@@ -660,7 +660,6 @@ model TutorStatusRequest {
   resolvedByName String?
 
   @@index([tutorId])
-  @@index([state])
   @@index([state, createdAt])
   @@index([createdAt])
 }
@@ -733,7 +732,6 @@ model RegistrationCode {
   @@index([tutorId])
   @@index([applicationId])
   @@index([crewApplicationId])
-  @@index([usedAt])
   @@index([usedAt, expiresAt])
   @@index([createdAt])
 }
@@ -920,7 +918,6 @@ model TuteeRemovalRequest {
   resolvedByName String?
 
   @@index([tuteeId])
-  @@index([state])
   @@index([kind, state, eligibleAt])
   @@index([requestedByTutorId, kind, state])
   @@index([state, resolvedAt])
@@ -1087,7 +1084,6 @@ model Pairing {
   sessions Session[]
 
   @@index([tutorId])
-  @@index([termId])
   @@index([groupId])
   @@index([roomId])
   @@index([timeSlotId])
@@ -1195,7 +1191,6 @@ model Session {
   @@index([pairingId])
   @@index([timeSlotId])
   @@index([mergeGroupId])
-  @@index([actualRoomId])
   @@index([month, date, createdAt])
   @@index([tutorId, date])
   @@index([actualRoomId, date])
@@ -1332,8 +1327,6 @@ model Patrol {
   observations PatrolObservation[]
   creditWindows PatrolCreditWindow[]
 
-  @@index([crewUserId])
-  @@index([termId])
   @@index([crewUserId, creditAwardedAt])
   @@index([createdAt, id])
   @@index([crewUserId, createdAt])
@@ -1395,7 +1388,6 @@ model SessionFlag {
   resolvedById String?
   resolvedByName String?
 
-  @@index([state])
   @@index([tutorId])
   @@index([state, createdAt])
   @@index([createdAt])
@@ -1412,7 +1404,6 @@ model SessionTutee {
   absenceReason String?
 
   @@id([sessionId, tuteeId])
-  @@index([tuteeId])
   @@index([tuteeId, status])
 }
 
@@ -1556,7 +1547,6 @@ model TutorApplication {
   interviewers  InterviewAssignment[]
   votes         InterviewVote[]
 
-  @@index([status])
   @@index([requestedTutorId, createdAt])
   @@index([status, invalidatedAt, createdAt])
   @@index([createdAt])
@@ -1741,8 +1731,6 @@ model DisciplinaryCard {
   /// Optimistic-concurrency token (see src/server/concurrency.ts).
   updatedAt    DateTime         @updatedAt
 
-  @@index([tuteeId])
-  @@index([reviewStatus])
   @@index([sessionId])
   @@index([tuteeId, createdAt, id])
   @@index([tuteeId, reviewStatus, color])

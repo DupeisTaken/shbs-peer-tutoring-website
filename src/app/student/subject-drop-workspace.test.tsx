@@ -328,4 +328,115 @@ describe("StudentWorkspace single-subject drop & reopen UX", () => {
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
+
+  it("shows Apply to leave (not Recall) when a subject was dropped and 0 pairings remain, hides simultaneous second Drop, and disables Drop/Reopen when refresh fails (#1219)", async () => {
+    // 1. Dropped Math + unassigned Econ (0 pairings) => must require whole-period withdrawal, not Recall
+    const droppedUnassigned = makeRequest({
+      pairings: [],
+      firstAssignedAt: new Date("2026-09-02T10:00:00.000Z"),
+      droppedSubjects: [
+        {
+          reviewId: "drop-1",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          droppedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+          reopenEligibleAt: new Date(Date.now() + 12 * 24 * 60 * 60 * 1000),
+        },
+      ],
+    });
+    mocks.mine.mockReturnValue({
+      data: [droppedUnassigned],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [droppedUnassigned], error: null }),
+    });
+    render(<StudentWorkspace />);
+    expect(
+      screen.getByRole("button", {
+        name: "Request Withdrawal from This Quarter",
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /recall/i })).toBeNull();
+    cleanup();
+
+    // 2. Pending SUBJECT_DROP on Math => Drop Econ must be hidden so student cannot open simultaneous drops on both subjects
+    const pendingMathDrop = makeRequest({
+      reviews: [
+        {
+          id: "rev-pending-math",
+          kind: "SUBJECT_DROP",
+          reason: "Busy",
+          state: "PENDING",
+          createdAt: new Date("2026-09-03T00:00:00.000Z"),
+          resolvedAt: null,
+          pairingId: "pair-math",
+          subjectId: "subj-math",
+          subjectName: "Math",
+          reopenEligibleAt: null,
+          reopenedAt: null,
+          assignment: null,
+        },
+      ],
+    });
+    mocks.mine.mockReturnValue({
+      data: [pendingMathDrop],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch: vi.fn().mockResolvedValue({ data: [pendingMathDrop], error: null }),
+    });
+    render(<StudentWorkspace />);
+    expect(screen.queryByRole("button", { name: "Drop Math" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Drop Econ" })).toBeNull();
+    cleanup();
+
+    // 3. When subjectAction dialog is open, Edit cannot open; when refresh fails after Drop, Drop buttons stay disabled until Retry refresh succeeds
+    const refetch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network glitch"))
+      .mockResolvedValueOnce({ data: [makeRequest()], error: null });
+    mocks.mine.mockReturnValue({
+      data: [makeRequest()],
+      error: null,
+      isSuccess: true,
+      isFetching: false,
+      refetch,
+    });
+    render(<StudentWorkspace />);
+    fireEvent.click(screen.getByRole("button", { name: "Drop Math" }));
+    expect(screen.getByRole("dialog", { name: "Drop Math" })).toBeTruthy();
+    // Clicking Edit while subjectAction dialog is open must NOT open StudentSignupEditor
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit signup answers" }),
+    );
+    expect(screen.queryByTestId("signup-editor")).toBeNull();
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Too busy for Math" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    // Refresh failed -> recovery banner appears and Drop buttons are disabled
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Retry refresh" })).toBeTruthy(),
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Drop Math" })
+        .disabled,
+    ).toBe(true);
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", { name: "Drop Econ" })
+        .disabled,
+    ).toBe(true);
+
+    // Retry refresh succeeds -> Drop buttons re-enable
+    fireEvent.click(screen.getByRole("button", { name: "Retry refresh" }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", { name: "Drop Math" })
+          .disabled,
+      ).toBe(false),
+    );
+  });
 });
