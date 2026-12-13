@@ -377,9 +377,22 @@ export async function verifyCrewApplication(
         data: { applicationId: application.id, draft: Prisma.DbNull },
       });
     }
+    // First verification starts a fresh review window so verifying near code expiry
+    // does not leave only seconds on the resulting invitation; retries never re-extend it.
+    const verifiedAt = row.verifiedAt ?? new Date();
     row = await tx.crewSignupVerification.update({
       where: { id: row.id },
-      data: { verifiedAt: row.verifiedAt ?? new Date(), draft: Prisma.DbNull },
+      data: {
+        verifiedAt,
+        draft: Prisma.DbNull,
+        ...(!row.verifiedAt
+          ? {
+              codeExpiresAt: new Date(
+                +verifiedAt + CREW_CODE_TTL_MINUTES * 60_000,
+              ),
+            }
+          : {}),
+      },
     });
     return applicationStatus(tx, row);
   });

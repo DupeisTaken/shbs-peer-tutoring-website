@@ -5,20 +5,35 @@ import { resetRateLimitsForTest } from "~/server/rate-limit";
 
 const mocks = vi.hoisted(() => ({
   resolveUsableCode: vi.fn(),
+  setEmailVerification: vi.fn(),
   deliverAccountInvitation: vi.fn(),
+  stageAccountInvitation: vi.fn(),
+  dispatchStagedAccountInvitation: vi.fn(),
+  abortStagedAccountInvitation: vi.fn(),
+  lockUsernameNamespace: vi.fn(),
   hashesEqualSpy: vi.fn(),
 }));
 
 vi.mock("~/server/auth", () => ({ auth: vi.fn() }));
 vi.mock("~/server/db", () => ({ db: {} }));
+vi.mock("~/server/email/sender", () => ({
+  isEmailDeliveryAvailable: () => true,
+}));
+vi.mock("~/server/auth/username", () => ({
+  lockUsernameNamespace: mocks.lockUsernameNamespace,
+}));
 vi.mock("~/server/auth/account-invitations", () => ({
   deliverAccountInvitation: mocks.deliverAccountInvitation,
+  stageAccountInvitation: mocks.stageAccountInvitation,
+  dispatchStagedAccountInvitation: mocks.dispatchStagedAccountInvitation,
+  abortStagedAccountInvitation: mocks.abortStagedAccountInvitation,
 }));
 vi.mock("~/server/auth/registration", async (importOriginal) => {
   const actual = await importOriginal<typeof RegistrationAuthModule>();
   return {
     ...actual,
     resolveUsableCode: mocks.resolveUsableCode,
+    setEmailVerification: mocks.setEmailVerification,
   };
 });
 vi.mock("~/server/auth/timing-safe", async (importOriginal) => {
@@ -121,5 +136,202 @@ describe("registration.complete constant-time completionProof check", () => {
 
     expect(mocks.hashesEqualSpy).not.toHaveBeenCalled();
     expect(mocks.deliverAccountInvitation).not.toHaveBeenCalled();
+  });
+});
+
+describe("registration.sendEmailCode off-lock SMTP and conditional compensation (#1014)", () => {
+  const regPrior = {
+    pendingEmail: "old@example.test",
+    emailCodeHash: "old-reg-hash",
+    emailCodeExpiresAt: new Date("2026-03-01T00:15:00Z"),
+    emailCodeAttempts: 1,
+    emailVerifiedAt: null,
+  };
+  const codeRow = {
+    id: "reg-row-smtp",
+    kind: "TUTOR" as const,
+    code: "AB23C",
+    email: null,
+    ...regPrior,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetRateLimitsForTest();
+    mocks.lockUsernameNamespace.mockResolvedValue(undefined);
+    mocks.resolveUsableCode.mockResolvedValue({ ok: true, row: codeRow });
+  });
+
+  it("releases the staging transaction before SMTP dispatch and conditionally restores RegistrationCode on SMTP failure", async () => {
+    const events: string[] = [];
+    const stagedHash = "new-staged-hash";
+    mocks.setEmailVerification.mockImplementationOnce(async () => {
+      events.push("stage-tx:setEmailVerification");
+      return {
+        ok: true,
+        emailCode: "4821",
+        stagedHash,
+        prior: regPrior,
+      };
+    });
+    mocks.stageAccountInvitation.mockImplementationOnce(
+      async (_tx: unknown, _input: unknown, opts: { deferSend?: boolean }) => {
+        events.push(`stage-tx:stageAccountInvitation(defer=${String(opts?.deferSend)})`);
+        return {
+          sent: false,
+          receipt: { invitationId: "inv-reg-1" },
+        };
+      },
+    );
+    mocks.dispatchStagedAccountInvitation.mockImplementationOnce(
+      async (
+        _client: unknown,
+        _staged: unknown,
+        opts?: { onSendCompensated?: () => Promise<void> },
+      ) => {
+        events.push("post-commit:dispatch-smtp-fail");
+        await opts?.onSendCompensated?.();
+        throw new Error("SMTP connection timed out");
+      },
+    );
+    const updateManyRegCode = vi.fn(async () => {
+      events.push("compensate:registrationCode.updateMany");
+      return { count: 1 };
+    });
+    const fakeDb = {
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) => {
+        events.push("stage-tx:start");
+        const res = await cb({
+          registrationCode: {
+            findUniqueOrThrow: vi.fn(async () => ({
+              ...codeRow,
+              pendingEmail: "candidate@example.test",
+              emailCodeHash: stagedHash,
+            })),
+          },
+        });
+        events.push("stage-tx:commit");
+        return res;
+      }),
+      registrationCode: {
+        updateMany: updateManyRegCode,
+      },
+    };
+
+    const caller = createCaller({
+      db: fakeDb as never,
+      session: null,
+      headers: new Headers(),
+    });
+
+    await expect(
+      caller.sendEmailCode({ code: "AB23C", email: "candidate@example.test" }),
+    ).rejects.toThrow("SMTP connection timed out");
+
+    expect(events).toEqual([
+      "stage-tx:start",
+      "stage-tx:setEmailVerification",
+      "stage-tx:stageAccountInvitation(defer=true)",
+      "stage-tx:commit",
+      "post-commit:dispatch-smtp-fail",
+      "compensate:registrationCode.updateMany",
+    ]);
+    expect(updateManyRegCode).toHaveBeenCalledWith({
+      where: {
+        id: codeRow.id,
+        usedAt: null,
+        emailCodeHash: stagedHash,
+        emailVerifiedAt: null,
+        emailCodeAttempts: 0,
+      },
+      data: regPrior,
+    });
+  });
+
+  it("commits and returns invitation receipt without compensating RegistrationCode when SMTP succeeds", async () => {
+    const stagedHash = "ok-staged-hash";
+    mocks.setEmailVerification.mockResolvedValueOnce({
+      ok: true,
+      emailCode: "5910",
+      stagedHash,
+      prior: regPrior,
+    });
+    mocks.stageAccountInvitation.mockResolvedValueOnce({
+      sent: false,
+      receipt: { invitationId: "inv-reg-ok" },
+    });
+    mocks.dispatchStagedAccountInvitation.mockResolvedValueOnce({
+      invitationId: "inv-reg-ok",
+    });
+    const updateManyRegCode = vi.fn();
+    const fakeDb = {
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          registrationCode: {
+            findUniqueOrThrow: vi.fn(async () => ({
+              ...codeRow,
+              pendingEmail: "candidate@example.test",
+              emailCodeHash: stagedHash,
+            })),
+          },
+        }),
+      ),
+      registrationCode: { updateMany: updateManyRegCode },
+    };
+
+    const caller = createCaller({
+      db: fakeDb as never,
+      session: null,
+      headers: new Headers(),
+    });
+
+    await expect(
+      caller.sendEmailCode({ code: "AB23C", email: "candidate@example.test" }),
+    ).resolves.toEqual({ ok: true, invitationId: "inv-reg-ok" });
+    expect(updateManyRegCode).not.toHaveBeenCalled();
+  });
+
+  it("does not revert RegistrationCode if dispatch throws without compensating AccountInvitation (e.g., post-SMTP audit error or concurrent guess)", async () => {
+    const stagedHash = "kept-staged-hash";
+    mocks.setEmailVerification.mockResolvedValueOnce({
+      ok: true,
+      emailCode: "5910",
+      stagedHash,
+      prior: regPrior,
+    });
+    mocks.stageAccountInvitation.mockResolvedValueOnce({
+      sent: false,
+      receipt: { invitationId: "inv-reg-kept" },
+    });
+    // Simulate post-SMTP audit failure or concurrent attempt where onSendCompensated is NOT invoked.
+    mocks.dispatchStagedAccountInvitation.mockRejectedValueOnce(
+      new Error("Post-SMTP audit write failed"),
+    );
+    const updateManyRegCode = vi.fn();
+    const fakeDb = {
+      $transaction: vi.fn(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          registrationCode: {
+            findUniqueOrThrow: vi.fn(async () => ({
+              ...codeRow,
+              pendingEmail: "candidate@example.test",
+              emailCodeHash: stagedHash,
+            })),
+          },
+        }),
+      ),
+      registrationCode: { updateMany: updateManyRegCode },
+    };
+
+    const caller = createCaller({
+      db: fakeDb as never,
+      session: null,
+      headers: new Headers(),
+    });
+
+    await expect(
+      caller.sendEmailCode({ code: "AB23C", email: "candidate@example.test" }),
+    ).rejects.toThrow("Post-SMTP audit write failed");
+    expect(updateManyRegCode).not.toHaveBeenCalled();
   });
 });

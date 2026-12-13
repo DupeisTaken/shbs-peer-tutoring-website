@@ -29,7 +29,14 @@ import {
 } from "~/server/auth/registration";
 import { normalizeRegCode, normalizeEmailCode } from "~/server/auth/code";
 import { hashesEqual } from "~/server/auth/timing-safe";
-import { deliverAccountInvitation } from "~/server/auth/account-invitations";
+import {
+  abortStagedAccountInvitation,
+  deliverAccountInvitation,
+  dispatchStagedAccountInvitation,
+  stageAccountInvitation,
+  type StagedAccountInvitation,
+} from "~/server/auth/account-invitations";
+import { databaseScope } from "~/server/db-scope";
 import { inTransaction } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username";
 
@@ -110,35 +117,93 @@ export const registrationRouter = createTRPCRouter({
       const resolved = await resolveUsableCode(input.code);
       if (!resolved.ok) codeError(resolved.error);
 
-      return inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        const staged = await setEmailVerification(
-          resolved.row,
-          input.email,
-          tx,
-        );
-        if (!staged.ok) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "This code is tied to a different email address.",
+      const topLevel = !databaseScope.getStore() && "$transaction" in ctx.db;
+      let stagedInvitation: StagedAccountInvitation | undefined;
+      let prepared: {
+        codeId: string;
+        stagedHash: string;
+        regPrior: {
+          pendingEmail: string | null;
+          emailCodeHash: string | null;
+          emailCodeExpiresAt: Date | null;
+          emailCodeAttempts: number;
+          emailVerifiedAt: Date | null;
+        };
+        invitation: StagedAccountInvitation;
+      };
+      try {
+        prepared = await inTransaction(ctx.db, async (tx) => {
+          await lockUsernameNamespace(tx);
+          const staged = await setEmailVerification(
+            resolved.row,
+            input.email,
+            tx,
+          );
+          if (!staged.ok) {
+            if (staged.error === "conflict") {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "This registration code changed. Please try again.",
+              });
+            }
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "This code is tied to a different email address.",
+            });
+          }
+          const refreshed = await tx.registrationCode.findUniqueOrThrow({
+            where: { id: resolved.row.id },
           });
-        }
-        const refreshed = await tx.registrationCode.findUniqueOrThrow({
-          where: { id: resolved.row.id },
+          stagedInvitation = await stageAccountInvitation(
+            tx,
+            {
+              kind: refreshed.kind,
+              email: input.email,
+              code: staged.emailCode,
+              sourceKey: `staff:${refreshed.id}:${refreshed.emailCodeHash}`,
+              source: {
+                type: "staff",
+                id: refreshed.id,
+                challenge: refreshed.emailCodeHash!,
+              },
+            },
+            { deferSend: topLevel },
+          );
+          return {
+            codeId: refreshed.id,
+            stagedHash: staged.stagedHash,
+            regPrior: staged.prior,
+            invitation: stagedInvitation,
+          };
         });
-        const invitation = await deliverAccountInvitation(tx, {
-          kind: refreshed.kind,
-          email: input.email,
-          code: staged.emailCode,
-          sourceKey: `staff:${refreshed.id}:${refreshed.emailCodeHash}`,
-          source: {
-            type: "staff",
-            id: refreshed.id,
-            challenge: refreshed.emailCodeHash!,
+      } catch (error) {
+        abortStagedAccountInvitation(stagedInvitation, error);
+        throw error;
+      }
+
+      // Deliver outside the transaction so SMTP I/O never holds `lockUsernameNamespace`
+      // or rolls back a delivered code on the 20s tx timeout. Restore RegistrationCode
+      // ONLY when AccountInvitation compensation actually matched and committed so
+      // post-SMTP audit errors or concurrent guesses never create split-brain state.
+      const invitation = await dispatchStagedAccountInvitation(
+        ctx.db,
+        prepared.invitation,
+        {
+          onSendCompensated: async () => {
+            await ctx.db.registrationCode.updateMany({
+              where: {
+                id: prepared.codeId,
+                usedAt: null,
+                emailCodeHash: prepared.stagedHash,
+                emailVerifiedAt: null,
+                emailCodeAttempts: 0,
+              },
+              data: prepared.regPrior,
+            });
           },
-        });
-        return { ok: true, ...invitation };
-      });
+        },
+      );
+      return { ok: true, ...invitation };
     }),
 
   /** Compatibility verifier for outstanding staff invitation mail. */
