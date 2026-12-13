@@ -36,7 +36,11 @@ import { useActionReview } from "./ui/action-review";
 import { ChoiceButton } from "./ui/button";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
-import { computeScheduledRefreshPollInterval } from "~/lib/idle-poll";
+import {
+  SCHEDULED_REFRESH_POLL_WINDOW_MS,
+  computeScheduledRefreshBoundaryDelayMs,
+  computeScheduledRefreshPollInterval,
+} from "~/lib/idle-poll";
 import { useUserActivityState } from "./use-idle-poll";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useProgramWriteAdmission } from "./program-write-admission";
@@ -61,6 +65,7 @@ export function ProgramRefresh(props: Props) {
   const programT = useTranslations("admin.program");
   const headingId = useId();
   const { idle, hidden } = useUserActivityState();
+  const [boundaryTick, setBoundaryTick] = useState(0);
   const query = api.admin.refreshSchedule.useQuery(undefined, {
     // Poll only while an active tab is within the scheduled execution window;
     // idle tabs and far-future schedules stop polling.
@@ -101,6 +106,92 @@ export function ProgramRefresh(props: Props) {
   const historicalSchedule = receipt.data?.schedule;
   const denied = useSessionAccessDenied(query, next, receipt);
 
+  const refetchSchedule = query.refetch;
+  const refetchReceipt = receipt.refetch;
+  const activeScheduleState = query.data?.schedule?.state;
+  const activeScheduleExecuteAt = query.data?.schedule?.executeAt;
+  const receiptScheduleState = watchReceipt ? historicalSchedule?.state : undefined;
+  const receiptScheduleExecuteAt = watchReceipt
+    ? historicalSchedule?.executeAt
+    : undefined;
+  const inactive = idle || hidden;
+
+  // Schedule one-shot boundary wakeups at `executeAt - 5 min` and `executeAt`
+  // so far-future schedules re-engage polling when entering the execution window
+  // and refresh promptly at execution time.
+  useEffect(() => {
+    if (denied || inactive) return;
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const armBoundary = (
+      state: string | undefined,
+      executeAt: string | Date | undefined,
+      refetch: () => Promise<unknown>,
+    ) => {
+      const delayMs = computeScheduledRefreshBoundaryDelayMs({
+        state,
+        executeAt,
+        nowMs: Date.now(),
+        hidden,
+        idle,
+      });
+      if (delayMs === null || executeAt == null) return;
+      const executeMs =
+        executeAt instanceof Date
+          ? executeAt.getTime()
+          : new Date(executeAt).getTime();
+      timers.push(
+        setTimeout(() => {
+          setBoundaryTick((value) => value + 1);
+          if (
+            Number.isFinite(executeMs) &&
+            executeMs - Date.now() <= SCHEDULED_REFRESH_POLL_WINDOW_MS
+          ) {
+            void refetch();
+          }
+        }, delayMs),
+      );
+    };
+    armBoundary(activeScheduleState, activeScheduleExecuteAt, refetchSchedule);
+    armBoundary(receiptScheduleState, receiptScheduleExecuteAt, refetchReceipt);
+    return () => {
+      for (const timer of timers) clearTimeout(timer);
+    };
+  }, [
+    denied,
+    inactive,
+    hidden,
+    idle,
+    boundaryTick,
+    activeScheduleState,
+    activeScheduleExecuteAt,
+    receiptScheduleState,
+    receiptScheduleExecuteAt,
+    refetchSchedule,
+    refetchReceipt,
+  ]);
+
+  // Refetch active scheduled refreshes when returning from idle or background tab
+  // because global `refetchOnWindowFocus` is disabled.
+  const wasInactiveRef = useRef(inactive);
+  useEffect(() => {
+    const wasInactive = wasInactiveRef.current;
+    wasInactiveRef.current = inactive;
+    if (!wasInactive || inactive || denied) return;
+    if (activeScheduleState === "SCHEDULED") {
+      void refetchSchedule();
+    }
+    if (receiptScheduleState === "SCHEDULED") {
+      void refetchReceipt();
+    }
+  }, [
+    inactive,
+    denied,
+    activeScheduleState,
+    receiptScheduleState,
+    refetchSchedule,
+    refetchReceipt,
+  ]);
+
   // Promptly recheck an active schedule when prepared openings, timezone or
   // staged features change so invalidated schedules show Needs renewed review
   // immediately rather than waiting for the next 30-second poll.
@@ -108,8 +199,7 @@ export function ProgramRefresh(props: Props) {
     ? JSON.stringify(next.data.refreshEvidence)
     : undefined;
   const previousEvidence = useRef<string | undefined>(undefined);
-  const refetchSchedule = query.refetch;
-  const scheduleIsActive = query.data?.schedule?.state === "SCHEDULED";
+  const scheduleIsActive = activeScheduleState === "SCHEDULED";
   const hasScheduleError = !!query.error;
   useEffect(() => {
     const prior = previousEvidence.current;

@@ -13,7 +13,10 @@ import { Button } from "./ui/button";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useDialogPending } from "./ui/modal";
-import { computeInFlightDeliveryBackoffMs } from "~/lib/idle-poll";
+import {
+  stepInFlightDeliveryBackoff,
+  type InFlightDeliveryBackoffState,
+} from "~/lib/idle-poll";
 import { useUserActivityState } from "./use-idle-poll";
 import { useSessionAccessDenied } from "./session-view-state";
 
@@ -72,20 +75,36 @@ export function RequestEmailStatus({
     common = useTranslations("common"),
     format = useFormatter();
   const { idle, hidden } = useUserActivityState();
-  const pollAttemptRef = useRef(0);
+  const sourceKey = `${source.kind}:${source.id}`;
+  const backoffRef = useRef<{
+    sourceKey: string;
+    state: InFlightDeliveryBackoffState;
+  }>({
+    sourceKey,
+    state: { attempt: 0, lastUpdatedAt: 0 },
+  });
   const status = api.notification.requestEmailStatus.useQuery(source, {
     retry: false,
     // Poll with exponential backoff only while delivery is actively in flight on an active tab.
+    // Backoff advances only when a new fetch completes (`dataUpdatedAt` or `errorUpdatedAt` changes),
+    // never on component re-renders or keystrokes.
     refetchInterval: (current) => {
-      const next = computeInFlightDeliveryBackoffMs({
+      const previous =
+        backoffRef.current.sourceKey === sourceKey
+          ? backoffRef.current.state
+          : { attempt: 0, lastUpdatedAt: 0 };
+      const { next, delay } = stepInFlightDeliveryBackoff({
+        previous,
         status: current.state.data?.status,
-        attempt: pollAttemptRef.current,
+        updatedAt: Math.max(
+          current.state.dataUpdatedAt ?? 0,
+          current.state.errorUpdatedAt ?? 0,
+        ),
         hidden,
         idle,
       });
-      if (next !== false) pollAttemptRef.current += 1;
-      else pollAttemptRef.current = 0;
-      return next;
+      backoffRef.current = { sourceKey, state: next };
+      return delay;
     },
     refetchIntervalInBackground: false,
   });
@@ -97,6 +116,22 @@ export function RequestEmailStatus({
     session ?? localSession;
   const update = setSession ?? setLocalSession;
   const denied = currentDenied || (session ?? localSession).accessDenied;
+  const inactive = idle || hidden;
+  const wasInactiveRef = useRef(inactive);
+  const deliveryStatus = status.data?.status;
+  const refetchStatus = status.refetch;
+  useEffect(() => {
+    const wasInactive = wasInactiveRef.current;
+    wasInactiveRef.current = inactive;
+    if (
+      wasInactive &&
+      !inactive &&
+      !denied &&
+      (deliveryStatus === "PENDING" || deliveryStatus === "SENDING")
+    ) {
+      void refetchStatus();
+    }
+  }, [inactive, denied, deliveryStatus, refetchStatus]);
   useEffect(() => {
     if (currentDenied)
       update((old) =>
