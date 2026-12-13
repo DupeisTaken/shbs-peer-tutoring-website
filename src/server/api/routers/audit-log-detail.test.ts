@@ -6,6 +6,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 // This read-contract suite never opens or resets an operator's database.
 vi.mock("~/server/db", () => ({ db: {} }));
 import { createCaller } from "~/server/api/root";
+import { AUDIT_LOG_SUMMARY_SELECT } from "~/server/audit/record";
 
 const entry = {
   id: "audit-entry",
@@ -488,5 +489,75 @@ describe("auditLog projection and messaging supervision gating (#1167)", () => {
       ]);
       expect(options.entities).toEqual(["Tutor", "MessageModeration"]);
     }
+  });
+
+  it("projects admin.auditLogPage without undoData/details and excludes supervision rows for Coordinators", async () => {
+    const coord = fixture("COORDINATOR");
+    const summaryBase = {
+      id: entry.id,
+      userId: entry.userId,
+      userName: entry.userName,
+      createdAt: entry.createdAt,
+      kind: entry.kind,
+      operation: entry.operation,
+      entity: entry.entity,
+      entityId: entry.entityId,
+      action: entry.action,
+      approvalId: entry.approvalId,
+      undone: entry.undone,
+      undoneAt: entry.undoneAt,
+    };
+    coord.mock.auditLog.findMany.mockResolvedValue([
+      {
+        ...summaryBase,
+        id: "normal-row",
+        operation: "admin.updateTutor",
+        entity: "Tutor",
+      },
+      {
+        ...summaryBase,
+        id: "sup-row",
+        operation: "messaging.moderate",
+        entity: "MessageModeration",
+      },
+    ]);
+    const page = await coord.caller.admin.auditLogPage({});
+    const [queryArgs] = coord.mock.auditLog.findMany.mock.calls[0] as [
+      { take?: number; select?: unknown; where?: { AND?: unknown[] } },
+    ];
+    expect(queryArgs.take).toBe(101);
+    expect(queryArgs.select).toEqual(AUDIT_LOG_SUMMARY_SELECT);
+    expect(queryArgs.where?.AND).toEqual(
+      expect.arrayContaining([
+        {
+          OR: [
+            { operation: null },
+            {
+              operation: {
+                notIn: [
+                  "messaging.review",
+                  "messaging.moderate",
+                  "messaging.restrict",
+                ],
+              },
+            },
+          ],
+        },
+        {
+          entity: {
+            notIn: [
+              "MessageModeration",
+              "DirectMessage",
+              "Message",
+              "MessageRestriction",
+            ],
+          },
+        },
+      ]),
+    );
+    expect(page.entries.map((row) => row.id)).toEqual(["normal-row"]);
+    expect(page.hasMore).toBe(false);
+    expect("undoData" in page.entries[0]!).toBe(false);
+    expect("details" in page.entries[0]!).toBe(false);
   });
 });

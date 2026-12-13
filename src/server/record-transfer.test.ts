@@ -95,6 +95,12 @@ const TEST_SCHEMA: ColumnMeta[] = [
     defaulted: true,
     enumValues: ["PENDING", "ACTIVE", "INACTIVE"],
   }),
+  col("HistoricalAcademicRecord", "id", { primary: true }),
+  col("HistoricalAcademicRecord", "tuteeId", { nullable: true }),
+  col("HistoricalAcademicRecord", "tutorId", { nullable: true }),
+  col("HistoricalAcademicRecord", "schoolYear", { nullable: true }),
+  col("HistoricalAcademicRecord", "rawGrade", { nullable: true }),
+  col("HistoricalAcademicRecord", "source"),
   // Pairings / Sessions / Flags / Adjustments
   col("PairingTutee", "pairingId", { primary: true }),
   col("PairingTutee", "tuteeId", { primary: true }),
@@ -1356,12 +1362,72 @@ describe("Issue #1160: canonical lock ordering & User/patrol lock pre-acquisitio
         },
       ]),
     ]);
+    const periodIdx = mock.events.indexOf("lock:program:period");
     const nsIdx = mock.events.indexOf("lock:identity:username-namespace");
     const profileIdx = mock.events.indexOf("lock:account-profile:u-crew");
     const rowIdx = mock.events.indexOf("user-for-update:u-crew");
-    expect(nsIdx).toBeGreaterThanOrEqual(0);
+    expect(periodIdx).toBeGreaterThanOrEqual(0);
+    expect(nsIdx).toBeGreaterThan(periodIdx);
     expect(profileIdx).toBeGreaterThan(nsIdx);
     expect(rowIdx).toBeGreaterThan(profileIdx);
+  });
+
+  it("acquires reserved tutor:* and tutee:* locks before session-flag:* locks", async () => {
+    const oldTs = "2024-09-01T08:00:00.000Z";
+    const mock = createMockTx({
+      terms: {
+        "past-term": {
+          id: "past-term",
+          active: false,
+          schoolYear: "24-25",
+          quarter: "Q1",
+        },
+      },
+      pairings: {
+        "p-old": {
+          id: "p-old",
+          tutorId: "tut-old",
+          termId: "past-term",
+          term: { active: false, schoolYear: "24-25", quarter: "Q1" },
+        },
+      },
+      existingMatch: () => [{ matches: true }],
+    });
+    await applyRecords(
+      mock.db,
+      [
+        file("HistoricalAcademicRecord", [
+          {
+            id: "legacy-tutee:s-old",
+            tuteeId: "s-old",
+            schoolYear: "24-25",
+            rawGrade: "10",
+            source: "Legacy archive",
+          },
+        ]),
+        file("Session", [
+          {
+            id: "sess-old",
+            pairingId: "p-old",
+            tutorId: "tut-old",
+            date: oldTs,
+            startMin: 600,
+            endMin: 660,
+            durationMin: 60,
+            shCount: 1,
+            shFactor: 1,
+            month: "2024-09",
+            schoolYear: "24-25",
+            quarter: "Q1",
+          },
+        ]),
+      ],
+      { prelockedUsers: true },
+    );
+    const tuteeLockIdx = mock.events.indexOf("lock:tutee:s-old");
+    const flagLockIdx = mock.events.indexOf("lock:session-flag:sess-old");
+    expect(tuteeLockIdx).toBeGreaterThanOrEqual(0);
+    expect(flagLockIdx).toBeGreaterThan(tuteeLockIdx);
   });
 });
 

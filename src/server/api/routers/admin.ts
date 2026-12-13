@@ -8533,15 +8533,25 @@ export const adminRouter = createTRPCRouter({
   auditLogPage: viewerProcedure
     .input(auditFilters.optional())
     .query(async ({ ctx, input }) => {
+      const allowSupervision =
+        canViewSupervisionAudit(ctx.session.role) &&
+        !ctx.portalAccess.maskManagementData;
       const rows = await ctx.db.auditLog.findMany({
-        where: auditWhere(input, ctx.portalAccess.maskManagementData),
+        where: scopeAuditLogWhere(
+          auditWhere(input, ctx.portalAccess.maskManagementData),
+          allowSupervision,
+        ),
+        select: AUDIT_LOG_SUMMARY_SELECT,
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         take: 101,
         ...(input?.cursor ? { cursor: { id: input.cursor }, skip: 1 } : {}),
       });
+      const visible = allowSupervision
+        ? rows
+        : rows.filter((row) => !isSupervisionAuditEntry(row));
       return {
-        entries: rows.slice(0, 100),
-        hasMore: rows.length > 100,
+        entries: visible.slice(0, 100),
+        hasMore: visible.length > 100,
       };
     }),
 
