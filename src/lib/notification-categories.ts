@@ -148,6 +148,7 @@ export const notificationEventCategories = {
   tutor_setup_needed: "account",
   interview_panel_assigned: "applications",
   interview_scheduled: "applications",
+  interview_votes_ready: "applications",
   interview_approved: "applications",
   interview_upcoming: "reminders",
   meeting_upcoming: "reminders",

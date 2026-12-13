@@ -432,6 +432,33 @@ export function validateAdmissionRootChanges(
           (change.operation === "UPDATE" && delta(change, [])))
       );
     }
+    if (change.entity === "TutorQualification") {
+      return (
+        inserted(change, [
+          "tutorId",
+          "subjectId",
+          "approvedById",
+          "status",
+          "createdAt",
+        ]) &&
+        identity(change, "tutorId", context.tutorId) &&
+        id(after.subjectId) &&
+        after.status === "APPROVED"
+      );
+    }
+    if (change.entity === "QualificationGrant") {
+      return (
+        inserted(change, [
+          "tutorId",
+          "sourceSubjectId",
+          "subjectId",
+          "grantedAt",
+        ]) &&
+        identity(change, "tutorId", context.tutorId) &&
+        id(after.sourceSubjectId) &&
+        id(after.subjectId)
+      );
+    }
     if (change.entity === "Person") {
       if (
         !id(after?.id) ||

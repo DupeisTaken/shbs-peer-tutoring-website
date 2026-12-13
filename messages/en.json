@@ -2674,7 +2674,9 @@
       "meetingSection": "Meetings",
       "qualificationSection": "Qualifications",
       "compactHelp": "Review outstanding work here. Each request keeps its own review and save.",
-      "confirmScheduleEffective": "Change {subject} to “{slot}”? Existing sessions before {date} remain as scheduled, and the new slot takes effect starting {date}. Eligible upcoming sessions can be moved from Schedule."
+      "confirmScheduleEffective": "Change {subject} to “{slot}”? Existing sessions before {date} remain as scheduled, and the new slot takes effect starting {date}. Eligible upcoming sessions can be moved from Schedule.",
+      "awaitingVoteCount": "Awaiting your vote ({count})",
+      "readyForDecisionCount": "Ready for chair decision ({count})"
     },
     "activate": {
       "title": "Confirm Your Availability",
@@ -2844,7 +2846,7 @@
       "headSuffix": "(Chair)",
       "scheduled": "Scheduled: {time}",
       "awaitingSchedule": "Awaiting the chair to schedule a time.",
-      "chairHelp": "Interviews you chair. Schedule times, review panel votes, and record final decisions here. Cast your own vote from the interview event in Schedule.",
+      "chairHelp": "Interviews you chair. Schedule times, cast your vote, review panel votes, and record final decisions here.",
       "voteInSchedule": "Vote in Schedule",
       "updateVoteInSchedule": "Update vote in Schedule"
     },
@@ -7079,6 +7081,11 @@
       "body": "An interview has been scheduled. Check Schedule for the time and details.",
       "action": "View interview"
     },
+    "interview_votes_ready": {
+      "title": "Interview Votes Complete",
+      "body": "All panel members have voted on an interview you chair. Review the votes and record the final decision.",
+      "action": "Review interview"
+    },
     "management_review_pending": {
       "title": "Management Change Awaiting Review",
       "body": "A proposed management change is waiting for your approval before it takes effect.",
@@ -7756,7 +7763,10 @@
     "unavailable": "This interview is no longer available for your approval.",
     "waitingVotes": "Every panelist must vote before approval.",
     "changed": "Interview evidence changed. Reload to review current information.",
-    "retainedService": "This approval reuses the recorded interview completion, attendance and service-hour credits, including authorized corrections. The current panel may differ from the recorded attendees. This approval adds or removes no service hours."
+    "retainedService": "This approval reuses the recorded interview completion, attendance and service-hour credits, including authorized corrections. The current panel may differ from the recorded attendees. This approval adds or removes no service hours.",
+    "subjectsLabel": "Confirm Subject Qualifications",
+    "subjectsHelp": "Selected subjects are confirmed immediately with this approval; lower levels in the same course group are inherited. Unchecked subjects can be confirmed later in Subject Availability.",
+    "subjectsReview": "Subjects to confirm: {subjects}"
   },
   "personPartition": {
     "refreshFailed": "The separation was saved, but the directory has not refreshed. Retry the read only.",

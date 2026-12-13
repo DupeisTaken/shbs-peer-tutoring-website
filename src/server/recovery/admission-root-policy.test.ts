@@ -530,4 +530,56 @@ describe("positive initial-admission root policy", () => {
     ).toBe(false);
     expect(validateAdmissionRootChanges([], initial).supported).toBe(false);
   });
+
+  it("supports initial subject qualification inserts for the promoted tutor and rejects foreign or non-approved rows", () => {
+    const withQuals = [
+      ...newAdmission(),
+      insert("TutorQualification", {
+        tutorId: "tutor",
+        subjectId: "subj-1",
+        approvedById: "chair",
+        status: "APPROVED",
+        createdAt: "2030-01-01",
+      }),
+      insert("QualificationGrant", {
+        tutorId: "tutor",
+        sourceSubjectId: "subj-1",
+        subjectId: "subj-1",
+        grantedAt: "2030-01-01",
+      }),
+    ];
+    expect(validateAdmissionRootChanges(withQuals, initial).supported).toBe(
+      true,
+    );
+    expect(
+      validateAdmissionRootChanges(
+        [
+          ...newAdmission(),
+          insert("TutorQualification", {
+            tutorId: "other-tutor",
+            subjectId: "subj-1",
+            approvedById: "chair",
+            status: "APPROVED",
+            createdAt: "2030-01-01",
+          }),
+        ],
+        initial,
+      ).supported,
+    ).toBe(false);
+    expect(
+      validateAdmissionRootChanges(
+        [
+          ...newAdmission(),
+          insert("TutorQualification", {
+            tutorId: "tutor",
+            subjectId: "subj-1",
+            approvedById: "chair",
+            status: "PENDING",
+            createdAt: "2030-01-01",
+          }),
+        ],
+        initial,
+      ).supported,
+    ).toBe(false);
+  });
 });

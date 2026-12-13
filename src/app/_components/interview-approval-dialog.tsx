@@ -10,6 +10,17 @@ import { Modal, useDialogPending } from "./ui/modal";
 import { FormSection, InlineNotice } from "./ui/patterns";
 import { useActionReview } from "./ui/action-review";
 
+export type InterviewApprovalSubjectIntent = {
+  subjectId?: string;
+  taken?: boolean;
+  grade?: string | null;
+  subject: {
+    id?: string;
+    name: string;
+    active?: boolean;
+    level?: { name: string; active?: boolean } | null;
+  };
+};
 export type InterviewApprovalEvidence = {
   id: string;
   name: string;
@@ -18,11 +29,13 @@ export type InterviewApprovalEvidence = {
   panel: { tutorId: string; name: string; attended: boolean }[];
   interviewCompletedAt: Date | null;
   interviewDurationMin: number | null;
+  subjectIntents?: InterviewApprovalSubjectIntent[];
 };
 export type InterviewApprovalInput = {
   comment: string;
   expectedUpdatedAt: Date;
   retainRecordedService?: true;
+  approvedSubjectIds?: string[];
   completion: {
     completedAt: Date;
     durationMin: number;
@@ -35,7 +48,38 @@ export type InterviewApprovalDraft = {
   date: string;
   duration: string;
   attended: string[];
+  approvedSubjectIds?: string[];
 };
+
+type EligibleSubject = {
+  id: string;
+  name: string;
+  grade: string | null;
+};
+
+function eligibleInitialSubjects(
+  record: InterviewApprovalEvidence,
+): EligibleSubject[] {
+  if (record.type !== "INITIAL" || !record.subjectIntents?.length) return [];
+  const seen = new Set<string>();
+  const subjects: EligibleSubject[] = [];
+  for (const intent of record.subjectIntents) {
+    const id = intent.subjectId ?? intent.subject.id;
+    if (!id || seen.has(id)) continue;
+    if (
+      intent.subject.active === false ||
+      intent.subject.level?.active === false
+    )
+      continue;
+    seen.add(id);
+    subjects.push({
+      id,
+      name: intent.subject.name,
+      grade: intent.grade ?? null,
+    });
+  }
+  return subjects;
+}
 
 /** Each caller owns authorization and the mutation. This shared interview feature
  * owns a captured evidence draft; votes never imply physical attendance. */
@@ -73,22 +117,28 @@ export function InterviewApprovalDialog({
   const createDraft = (
     record: InterviewApprovalEvidence,
     comment: string,
-  ): InterviewApprovalDraft => ({
-    evidence: record,
-    comment,
-    date: record.interviewCompletedAt
-      ? programDateTimeInput(record.interviewCompletedAt, timeZone)
-      : "",
-    duration:
-      record.interviewDurationMin === null
-        ? ""
-        : String(record.interviewDurationMin),
-    attended: record.interviewCompletedAt
-      ? record.panel
-          .filter((person) => person.attended)
-          .map((person) => person.tutorId)
-      : [],
-  });
+  ): InterviewApprovalDraft => {
+    const subjects = eligibleInitialSubjects(record);
+    return {
+      evidence: record,
+      comment,
+      date: record.interviewCompletedAt
+        ? programDateTimeInput(record.interviewCompletedAt, timeZone)
+        : "",
+      duration:
+        record.interviewDurationMin === null
+          ? ""
+          : String(record.interviewDurationMin),
+      attended: record.interviewCompletedAt
+        ? record.panel
+            .filter((person) => person.attended)
+            .map((person) => person.tutorId)
+        : [],
+      ...(subjects.length > 0
+        ? { approvedSubjectIds: subjects.map((subject) => subject.id) }
+        : {}),
+    };
+  };
   const [draft, setDraft] = useState(
     () =>
       initialDraft ?? createDraft(initialEvidence ?? evidence, initialComment),
@@ -140,6 +190,7 @@ export function InterviewApprovalDialog({
           ),
           duration: String(submittedSnapshot.completion.durationMin),
           attended: submittedSnapshot.completion.attendedTutorIds,
+          approvedSubjectIds: submittedSnapshot.approvedSubjectIds ?? [],
         }
       : draft;
   const hours = Number(visibleDraft.duration) / 60;
@@ -194,6 +245,10 @@ export function InterviewApprovalDialog({
               ...(retainRecordedService
                 ? { retainRecordedService: true as const }
                 : {}),
+              ...(draft.evidence.type === "INITIAL" &&
+              (draft.approvedSubjectIds?.length ?? 0) > 0
+                ? { approvedSubjectIds: [...(draft.approvedSubjectIds ?? [])] }
+                : {}),
               completion: {
                 completedAt:
                   draft.evidence.interviewCompletedAt ??
@@ -215,6 +270,12 @@ export function InterviewApprovalDialog({
         throw new Error(all("interviewReview.invalidEvidence"));
       }
       resetValidation();
+      const selectedSubjects =
+        draft.evidence.type === "INITIAL"
+          ? eligibleInitialSubjects(draft.evidence).filter((subject) =>
+              (input.approvedSubjectIds ?? []).includes(subject.id),
+            )
+          : [];
       review.open({
         key: evidence.id,
         title: t("title", { name: draft.evidence.name }),
@@ -240,6 +301,15 @@ export function InterviewApprovalDialog({
                 minutes: durationMin,
               })}
             </p>
+            {selectedSubjects.length > 0 && (
+              <p>
+                {t("subjectsReview", {
+                  subjects: selectedSubjects
+                    .map((subject) => subject.name)
+                    .join(", "),
+                })}
+              </p>
+            )}
             <p className="break-words whitespace-pre-wrap">{input.comment}</p>
             {recorded && (
               <InlineNotice>
@@ -471,6 +541,7 @@ function ApprovalFields({
   const attendedInvalid =
     !recorded && !retainRecordedService && draft.attended.length === 0;
   const commentInvalid = !draft.comment.trim();
+  const initialSubjects = eligibleInitialSubjects(draft.evidence);
   return (
     <FormSection
       title={t("interviewReview.evidence")}
@@ -575,6 +646,41 @@ function ApprovalFields({
               ? validationText("selectOption")
               : null}
           </FieldError>
+        </fieldset>
+      )}
+      {initialSubjects.length > 0 && (
+        <fieldset disabled={busy}>
+          <legend className="label">{t("interviewApproval.subjectsLabel")}</legend>
+          <p className="muted mb-2 text-sm">
+            {t("interviewApproval.subjectsHelp")}
+          </p>
+          <div className="space-y-1">
+            {initialSubjects.map((subject) => (
+              <label
+                key={subject.id}
+                className="flex min-h-11 items-center gap-2 lg:min-h-8"
+              >
+                <input
+                  type="checkbox"
+                  checked={(draft.approvedSubjectIds ?? []).includes(
+                    subject.id,
+                  )}
+                  onChange={(event) => {
+                    const current = draft.approvedSubjectIds ?? [];
+                    update({
+                      approvedSubjectIds: event.target.checked
+                        ? [...current, subject.id]
+                        : current.filter((id) => id !== subject.id),
+                    });
+                  }}
+                />
+                <span>{subject.name}</span>
+                {subject.grade && (
+                  <span className="badge-slate text-xs">{subject.grade}</span>
+                )}
+              </label>
+            ))}
+          </div>
         </fieldset>
       )}
       <div>

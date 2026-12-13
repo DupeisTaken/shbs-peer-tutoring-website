@@ -2674,7 +2674,9 @@
       "meetingSection": "Besprechungen",
       "qualificationSection": "Qualifikationen",
       "compactHelp": "Prüfen Sie hier offene Aufgaben. Jede Anfrage wird separat geprüft und gespeichert.",
-      "confirmScheduleEffective": "„{subject}“ auf „{slot}“ ändern? Bestehende Sitzungen vor {date} bleiben wie geplant, und der neue Termin gilt ab {date}. Berechtigte kommende Sitzungen können im Zeitplan verschoben werden."
+      "confirmScheduleEffective": "„{subject}“ auf „{slot}“ ändern? Bestehende Sitzungen vor {date} bleiben wie geplant, und der neue Termin gilt ab {date}. Berechtigte kommende Sitzungen können im Zeitplan verschoben werden.",
+      "awaitingVoteCount": "Ihre Stimme ausstehend ({count})",
+      "readyForDecisionCount": "Bereit für Vorsitzentscheidung ({count})"
     },
     "activate": {
       "title": "Bestätigen Sie Ihre Verfügbarkeit",
@@ -2844,7 +2846,7 @@
       "headSuffix": "(Vorsitz)",
       "scheduled": "Geplant: {time}",
       "awaitingSchedule": "Warten auf Terminierung durch den Vorsitz.",
-      "chairHelp": "Interviews, in denen Sie den Vorsitz führen. Planen Sie Termine, prüfen Sie die Gremiumsstimmen und halten Sie Entscheidungen hier fest. Geben Sie Ihre eigene Stimme im Interviewtermin unter Zeitplan ab.",
+      "chairHelp": "Interviews, in denen Sie den Vorsitz führen. Planen Sie Termine, geben Sie Ihre Stimme ab, prüfen Sie die Gremiumsstimmen und halten Sie Entscheidungen hier fest.",
       "voteInSchedule": "Im Zeitplan abstimmen",
       "updateVoteInSchedule": "Stimme im Zeitplan ändern"
     },
@@ -7079,6 +7081,11 @@
       "body": "Ein Interview wurde geplant. Prüfen Sie den Zeitplan für Uhrzeit und Details.",
       "action": "Interview ansehen"
     },
+    "interview_votes_ready": {
+      "title": "Interviewstimmen vollständig",
+      "body": "Alle Gremiumsmitglieder haben für ein Interview unter Ihrem Vorsitz abgestimmt. Prüfen Sie die Stimmen und halten Sie die endgültige Entscheidung fest.",
+      "action": "Interview prüfen"
+    },
     "management_review_pending": {
       "title": "Verwaltungsänderung wartet auf Prüfung",
       "body": "Eine vorgeschlagene Verwaltungsänderung wartet vor dem Inkrafttreten auf Ihre Genehmigung.",
@@ -7756,7 +7763,10 @@
     "unavailable": "Dieses Interview steht für Ihre Genehmigung nicht mehr zur Verfügung.",
     "waitingVotes": "Alle Gremiumsmitglieder müssen vor der Genehmigung abstimmen.",
     "changed": "Interviewnachweise haben sich geändert. Laden Sie neu, um aktuelle Informationen zu prüfen.",
-    "retainedService": "Diese Genehmigung übernimmt den erfassten Interviewabschluss, die Anwesenheit und die Zeitgutschriften einschließlich genehmigter Korrekturen. Das aktuelle Gremium kann von den erfassten Teilnehmenden abweichen. Diese Genehmigung fügt keine Servicestunden hinzu und entfernt keine."
+    "retainedService": "Diese Genehmigung übernimmt den erfassten Interviewabschluss, die Anwesenheit und die Zeitgutschriften einschließlich genehmigter Korrekturen. Das aktuelle Gremium kann von den erfassten Teilnehmenden abweichen. Diese Genehmigung fügt keine Servicestunden hinzu und entfernt keine.",
+    "subjectsLabel": "Fachqualifikationen bestätigen",
+    "subjectsHelp": "Ausgewählte Fächer werden mit dieser Genehmigung sofort bestätigt; niedrigere Stufen derselben Kursgruppe werden übernommen. Nicht ausgewählte Fächer können später unter Fachverfügbarkeit bestätigt werden.",
+    "subjectsReview": "Zu bestätigende Fächer: {subjects}"
   },
   "personPartition": {
     "refreshFailed": "Die Trennung wurde gespeichert, aber das Verzeichnis wurde nicht aktualisiert. Wiederholen Sie nur das Laden.",

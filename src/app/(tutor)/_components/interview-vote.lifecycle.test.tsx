@@ -564,15 +564,14 @@ it("lets a chair cast their member vote from the Schedule event while synchroniz
   );
   await ready();
   const chairTab = within(screen.getByTestId("chair-tab"));
+  // Chair can vote directly in the chair tab and synchronize with Schedule.
   expect(
-    chairTab.queryByLabelText(en.tutor.interviews.voteCommentPlaceholder),
+    chairTab.getByLabelText(en.tutor.interviews.voteCommentPlaceholder),
+  ).toBeTruthy();
+  expect(
+    chairTab.queryByRole("link", { name: en.tutor.interviews.voteInSchedule }),
   ).toBeNull();
-  expect(
-    chairTab
-      .getByRole("link", { name: en.tutor.interviews.voteInSchedule })
-      .getAttribute("href"),
-  ).toBe("#interview-target");
-  // Cast vote from the calendar event card in Schedule.
+  // Cast vote from the calendar event card in Schedule and verify chair tab stays synchronized.
   const dialog = await open();
   fireEvent.click(accept(dialog));
   await waitFor(() => expect(mutationState()?.status).toBe("success"));
@@ -580,11 +579,6 @@ it("lets a chair cast their member vote from the Schedule event while synchroniz
     within(dialog).getByRole("button", { name: en.accountProfile.close }),
   );
   assertSynchronized();
-  expect(
-    chairTab.getByRole("link", {
-      name: en.tutor.interviews.updateVoteInSchedule,
-    }),
-  ).toBeTruthy();
   expect(
     chairTab.getByText(
       en.tutor.interviews.yourVote.replace(
