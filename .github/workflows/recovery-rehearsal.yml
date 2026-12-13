@@ -71,6 +71,8 @@ jobs:
       - name: Verify committed transfer journals and actual admission CLI lifecycle
         run: node --import tsx --import ./scripts/scheduling-profile/register-server-runtime.mjs --test --test-concurrency=1 scripts/recovery-transfer-journal-postgres.test.ts
       - name: Build matching genuine Next runtime against job-owned synthetic database
+        # Next build type-checking can exhaust the default 4 GiB V8 heap; scope the
+        # verified 6 GiB heap to this build step (matching docker-build.yml).
         env:
           NODE_OPTIONS: --max-old-space-size=6144
         run: |

@@ -109,6 +109,99 @@ export async function supersededPairingIds(db: DomainDb, candidates?: string[]) 
 }
 
 /**
+ * Canonical Prisma filter identifying a surviving active-term pairing served by an
+ * eligible active tutor. Used whenever a tutor stops serving or an admission/departure
+ * is reversed so multi-tutor students retain ACTIVE status if and only if they still
+ * have at least one non-superseded active-term pairing with an eligible tutor.
+ */
+export function survivingActiveTermPairingWhere(
+  superseded: readonly string[],
+): Prisma.PairingTuteeWhereInput {
+  return {
+    pairing: {
+      ...(superseded.length ? { id: { notIn: [...superseded] } } : {}),
+      term: { active: true },
+      tutor: {
+        status: "ACTIVE",
+        OR: [
+          { user: null },
+          {
+            user: {
+              role: { not: "VIEWER" },
+              tutorAccessRevoked: false,
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              OR: [
+                { schoolDeparture: { is: null } },
+                { schoolDeparture: { is: { reason: null } } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  };
+}
+
+/** Pure equivalent of `survivingActiveTermPairingWhere` for invariant/property verification. */
+export function isSurvivingActiveTermPairing(
+  candidate: {
+    pairingId: string;
+    termActive: boolean;
+    tutorStatus: string;
+    tutorUser: {
+      role: string;
+      tutorAccessRevoked: boolean;
+      suspendedAt: Date | null;
+      mergedIntoId: string | null;
+      recoveryVoidedAt: Date | null;
+      schoolDepartureReason: string | null;
+    } | null;
+  },
+  supersededIds: ReadonlySet<string>,
+): boolean {
+  if (!candidate.termActive) return false;
+  if (supersededIds.has(candidate.pairingId)) return false;
+  if (candidate.tutorStatus !== "ACTIVE") return false;
+  if (!candidate.tutorUser) return true;
+  const u = candidate.tutorUser;
+  return (
+    u.role !== "VIEWER" &&
+    !u.tutorAccessRevoked &&
+    u.suspendedAt === null &&
+    u.mergedIntoId === null &&
+    u.recoveryVoidedAt === null &&
+    u.schoolDepartureReason === null
+  );
+}
+
+/**
+ * Re-queue ACTIVE tutees (ACTIVE -> PENDING) that have no surviving non-superseded
+ * active-term pairing served by an eligible active tutor. Returns the exact number
+ * of tutee rows transitioned to PENDING.
+ */
+export async function requeueStrandedActiveTermTutees(
+  tx: TransactionDb,
+  tuteeIds: readonly string[],
+): Promise<number> {
+  const uniqueIds = [...new Set(tuteeIds)];
+  if (uniqueIds.length === 0) return 0;
+  const superseded = await supersededPairingIds(tx);
+  const updated = await tx.tutee.updateMany({
+    where: {
+      id: { in: uniqueIds },
+      status: "ACTIVE",
+      pairings: {
+        none: survivingActiveTermPairingWhere(superseded),
+      },
+    },
+    data: { status: "PENDING" },
+  });
+  return updated?.count ?? 0;
+}
+
+/**
  * Disbanded pairings (no remaining non-INACTIVE tutees) stay in the database
  * for attendance, audit and reinstatement evidence, but are hidden from active
  * pairings views. Members of an active-term saved group remain visible as long

@@ -28,6 +28,11 @@ import {
   cancelRecoveryDeliveryEffects,
   lockRecoveryDeliveryRoots,
 } from "./delivery-effects";
+import {
+  requeueStrandedActiveTermTutees,
+  supersededPairingIds,
+  survivingActiveTermPairingWhere,
+} from "~/server/participant-execution";
 
 const role = z.enum([
   "STUDENT",
@@ -933,27 +938,13 @@ async function apply(
           if (!remainingAssignments && !historicalSessions)
             await tx.messageTutorAssignment.deleteMany({ where: key });
         }
+        const superseded =
+          g.clockRestores.size > 0 ? await supersededPairingIds(tx) : [];
         for (const restore of g.clockRestores.values()) {
           const surviving = await tx.pairingTutee.count({
             where: {
               tuteeId: restore.before.tuteeId,
-              pairing: {
-                term: { active: true },
-                tutor: {
-                  status: "ACTIVE",
-                  OR: [
-                    { user: null },
-                    {
-                      user: {
-                        tutorAccessRevoked: false,
-                        suspendedAt: null,
-                        mergedIntoId: null,
-                        recoveryVoidedAt: null,
-                      },
-                    },
-                  ],
-                },
-              },
+              ...survivingActiveTermPairingWhere(superseded),
             },
           });
           if (!surviving)
@@ -967,34 +958,7 @@ async function apply(
               },
             });
         }
-        await tx.tutee.updateMany({
-          where: {
-            id: { in: plan.effects.tuteeIds },
-            status: "ACTIVE",
-            pairings: {
-              none: {
-                pairing: {
-                  term: { active: true },
-                  tutor: {
-                    status: "ACTIVE",
-                    OR: [
-                      { user: null },
-                      {
-                        user: {
-                          tutorAccessRevoked: false,
-                          suspendedAt: null,
-                          mergedIntoId: null,
-                          recoveryVoidedAt: null,
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          },
-          data: { status: "PENDING" },
-        });
+        await requeueStrandedActiveTermTutees(tx, plan.effects.tuteeIds);
         // Pairing records stay as historical planning evidence; their recurring
         // reservations are removed atomically with the dependent student links.
         await tx.pairing.updateMany({
@@ -1003,6 +967,7 @@ async function apply(
             scheduleConfirmed: false,
             roomId: null,
             roomNeedsAssignment: false,
+            roomShortageKey: null,
           },
         });
         await tx.tutor.update({
