@@ -16,7 +16,7 @@ import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") throw Error("Use shbs_shipping_test");
-let crewId: string, otherId: string, headId: string, roomId: string, otherRoomId: string, activeTermId: string;
+let crewId: string, otherId: string, headId: string, roomId: string, otherRoomId: string, activeTermId: string, inactiveTermId: string;
 const password = "Patrol-test-password!";
 const caller = (id = crewId, role: Session["role"] = "CREW") => createCaller({
   db, headers: new Headers(), session: { user: { id }, role, tutorId: null, expires: "2099-01-01" },
@@ -47,6 +47,7 @@ beforeEach(async () => {
   roomId = (await db.room.create({ data: { name: "First" } })).id;
   otherRoomId = (await db.room.create({ data: { name: "Second" } })).id;
   activeTermId = (await db.term.create({ data: { schoolYear: "26-27", quarter: "Q1", name: "26-27 Q1", active: true } })).id;
+  inactiveTermId = (await db.term.create({ data: { schoolYear: "25-26", quarter: "Q4", name: "25-26 Q4", active: false } })).id;
 });
 afterEach(() => vi.useRealTimers());
 afterAll(() => db.$disconnect());
@@ -173,8 +174,9 @@ it("rolls back award time, reservations and observations together when later wor
 });
 
 it("exports credit history and backfills legacy archive reservations without rewriting timestamps", async () => {
-  const oldPatrol = { id: "archived-patrol", crewUserId: crewId, hours: 0.5, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-  const oldObservation = { id: "archived-observation", patrolId: oldPatrol.id, roomId, headcount: "ONE", observedAt: new Date().toISOString() };
+  const historicalTime = "2026-09-01T07:35:00.000Z";
+  const oldPatrol = { id: "archived-patrol", crewUserId: crewId, termId: inactiveTermId, hours: 0.5, createdAt: historicalTime, updatedAt: historicalTime };
+  const oldObservation = { id: "archived-observation", patrolId: oldPatrol.id, roomId, headcount: "ONE", observedAt: historicalTime };
   const files = [
     { name: "Patrol.csv", text: recordCsv(Object.keys(oldPatrol), [oldPatrol]) },
     { name: "PatrolObservation.csv", text: recordCsv(Object.keys(oldObservation), [oldObservation]) },
@@ -188,9 +190,23 @@ it("exports credit history and backfills legacy archive reservations without rew
   const saved = await db.patrol.findUniqueOrThrow({ where: { id: oldPatrol.id } });
   expect(saved.updatedAt.toISOString()).toBe(oldPatrol.updatedAt);
   expect(saved.creditAwardedAt?.toISOString()).toBe(oldPatrol.createdAt);
-  expect((await caller().crew.submitPatrol(input())).hours).toBe(0);
   const archive = await staff.recordTransfer.export({});
   expect(archive.files.find((file) => file.name === "PatrolCreditWindow.csv")?.text).toContain(oldPatrol.id);
+});
+
+it("rejects active-term, in-cooldown, and omitted-timestamp Patrol CSV imports", async () => {
+  const staff = caller(headId, "HEAD");
+  const historicalTime = "2026-09-01T07:35:00.000Z";
+  await expect(staff.recordTransfer.preview({
+    files: [{ name: "Patrol.csv", text: recordCsv(["id", "crewUserId", "termId", "hours", "createdAt", "updatedAt"], [{ id: "active-term-patrol", crewUserId: crewId, termId: activeTermId, hours: 0.5, createdAt: historicalTime, updatedAt: historicalTime }]) }],
+  })).rejects.toThrow(/active term/i);
+  await expect(staff.recordTransfer.preview({
+    files: [{ name: "Patrol.csv", text: recordCsv(["id", "crewUserId", "termId", "hours", "createdAt", "updatedAt"], [{ id: "recent-patrol", crewUserId: crewId, termId: inactiveTermId, hours: 0.5, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }]) }],
+  })).rejects.toThrow(/20-minute patrol credit cooldown/i);
+  await expect(staff.recordTransfer.preview({
+    files: [{ name: "Patrol.csv", text: recordCsv(["id", "crewUserId", "termId", "hours", "updatedAt"], [{ id: "default-time-patrol", crewUserId: crewId, termId: inactiveTermId, hours: 0.5, updatedAt: historicalTime }]) }],
+  })).rejects.toThrow(/20-minute patrol credit cooldown/i);
+  expect(await db.patrol.count()).toBe(0);
 });
 
 it("round-trips corrected credit reservations, with idempotent archive retries and original timestamps", async () => {
@@ -205,38 +221,49 @@ it("round-trips corrected credit reservations, with idempotent archive retries a
   const staff = caller(headId, "HEAD");
   const archive = await staff.recordTransfer.export({});
   const files = archive.files.filter((file) => ["Patrol.csv", "PatrolObservation.csv", "PatrolCreditWindow.csv"].includes(file.name));
-  // Existing archives must compare composite timestamp keys by their database type.
+  // Existing native rows still compare composite timestamp keys and skip idempotently, even while active/recent.
   const retry = await staff.recordTransfer.preview({ files });
   expect(retry.summary.every((row) => row.created === 0)).toBe(true);
   await staff.recordTransfer.import({ files, ticket: retry.ticket });
-  // Simulate restoration into empty patrol tables while keeping the explicit account references.
+  // Simulate historical restoration into empty patrol tables after the term ends and cooldown elapses.
   await db.patrol.deleteMany();
+  await expect(staff.recordTransfer.preview({ files })).rejects.toThrow(/20-minute patrol credit cooldown|active term/i);
+  vi.setSystemTime(new Date("2026-09-01T09:00:00Z"));
+  await expect(staff.recordTransfer.preview({ files })).rejects.toThrow(/active term/i);
+  await db.term.update({ where: { id: activeTermId }, data: { active: false } });
   const restore = await staff.recordTransfer.preview({ files });
   expect(await db.patrol.count()).toBe(0);
   await staff.recordTransfer.import({ files, ticket: restore.ticket });
   const restored = await db.patrol.findUniqueOrThrow({ where: { id: first.id }, include: { observations: true, creditWindows: { orderBy: { windowStart: "asc" } } } });
   expect(restored).toEqual(saved);
-  vi.setSystemTime(new Date("2026-09-01T08:40:00Z"));
-  expect((await caller().crew.submitPatrol(input(new Date("2026-09-01T08:20:00Z")))).hours).toBe(0);
   expect((await caller().crew.submitPatrol(input())).hours).toBe(0.5);
 });
 
 it("rejects an archive reservation assigned to a different patrol author and rolls back", async () => {
-  const first = await caller().crew.submitPatrol(input());
-  const claim = { crewUserId: otherId, patrolId: first.id, windowStart: "2026-09-01T08:20:00.000Z" };
+  const historicalTime = "2026-09-01T07:20:00.000Z";
+  const staff = caller(headId, "HEAD");
+  const basePatrol = { id: "historical-patrol", crewUserId: crewId, termId: inactiveTermId, hours: 0.5, createdAt: historicalTime, updatedAt: historicalTime };
+  const basePreview = await staff.recordTransfer.preview({
+    files: [{ name: "Patrol.csv", text: recordCsv(Object.keys(basePatrol), [basePatrol]) }],
+  });
+  await staff.recordTransfer.import({
+    files: [{ name: "Patrol.csv", text: recordCsv(Object.keys(basePatrol), [basePatrol]) }],
+    ticket: basePreview.ticket,
+  });
+  const claim = { crewUserId: otherId, patrolId: basePatrol.id, windowStart: "2026-09-01T07:00:00.000Z" };
   const files = [{ name: "PatrolCreditWindow.csv", text: recordCsv(Object.keys(claim), [claim]) }];
-  await expect(caller(headId, "HEAD").recordTransfer.preview({ files })).rejects.toThrow(/credit owner must match/);
+  await expect(staff.recordTransfer.preview({ files })).rejects.toThrow(/credit owner must match/);
   expect(await db.patrolCreditWindow.count()).toBe(1);
 });
 
 it("restores overlapping legacy awards and an observation-free patrol without changing historical totals", async () => {
-  // The complete archived batch must already have happened at import time.
-  vi.setSystemTime(new Date("2026-09-01T08:41:00Z"));
+  // The complete archived batch must be in an inactive term and strictly before the live patrol cooldown window.
+  vi.setSystemTime(new Date("2026-09-01T09:21:00Z"));
   const patrols = [
-    { id: "first", crewUserId: crewId, termId: activeTermId, hours: 0.5, createdAt: "2026-09-01T08:10:00.000Z", updatedAt: "2026-09-01T08:30:00.000Z" },
-    { id: "duplicate", crewUserId: crewId, termId: activeTermId, hours: 1, createdAt: "2026-09-01T08:11:00.000Z", updatedAt: "2026-09-01T08:11:00.000Z" },
-    { id: "empty", crewUserId: crewId, termId: activeTermId, hours: 1.5, createdAt: "2026-09-01T08:20:00.000Z", updatedAt: "2026-09-01T08:20:00.000Z" },
-    { id: "zero", crewUserId: otherId, termId: activeTermId, hours: 0, createdAt: "2026-09-01T08:40:00.000Z", updatedAt: "2026-09-01T08:40:00.000Z" },
+    { id: "first", crewUserId: crewId, termId: inactiveTermId, hours: 0.5, createdAt: "2026-09-01T08:10:00.000Z", updatedAt: "2026-09-01T08:30:00.000Z" },
+    { id: "duplicate", crewUserId: crewId, termId: inactiveTermId, hours: 1, createdAt: "2026-09-01T08:11:00.000Z", updatedAt: "2026-09-01T08:11:00.000Z" },
+    { id: "empty", crewUserId: crewId, termId: inactiveTermId, hours: 1.5, createdAt: "2026-09-01T08:20:00.000Z", updatedAt: "2026-09-01T08:20:00.000Z" },
+    { id: "zero", crewUserId: otherId, termId: inactiveTermId, hours: 0, createdAt: "2026-09-01T08:40:00.000Z", updatedAt: "2026-09-01T08:40:00.000Z" },
   ];
   const observations = [
     { id: "first-observation", patrolId: "first", roomId, headcount: "ONE", observedAt: "2026-09-01T08:00:00.000Z" },
@@ -259,7 +286,10 @@ it("restores overlapping legacy awards and an observation-free patrol without ch
       creditAwardedAt: patrol.hours > 0 ? new Date(patrol.createdAt) : null,
     });
   }
-  expect((await caller().crew.patrolConfig()).myHours).toBe(3);
+  expect(
+    (await db.patrol.aggregate({ where: { crewUserId: crewId }, _sum: { hours: true } }))._sum.hours,
+  ).toBe(3);
+  expect((await caller().crew.patrolConfig()).myHours).toBe(0);
 });
 
 it("waits for an in-flight correction before deciding whether its corrected interval can earn credit", async () => {
@@ -349,15 +379,16 @@ it("fences a correction waiting behind account combination, then permits retry w
   }
 });
 
-it.each(["explicit", "default hours", "default creation time"] as const)("retries explicit-null legacy patrol credit with %s values without reopening evidence or changing timestamps", async (mode) => {
+it.each(["explicit", "default hours"] as const)("retries explicit-null legacy patrol credit with %s values without reopening evidence or changing timestamps", async (mode) => {
+  const historicalTime = "2026-09-01T07:30:00.000Z";
   const patrol = {
-    id: "null-credit-patrol", crewUserId: crewId, termId: activeTermId,
+    id: "null-credit-patrol", crewUserId: crewId, termId: inactiveTermId,
     ...(mode === "default hours" ? {} : { hours: 0.5 }),
     creditAwardedAt: null,
-    ...(mode === "default creation time" ? {} : { createdAt: new Date().toISOString() }),
-    updatedAt: new Date().toISOString(),
+    createdAt: historicalTime,
+    updatedAt: historicalTime,
   };
-  const observation = { id: "null-credit-observation", patrolId: patrol.id, roomId, headcount: "ONE", observedAt: new Date().toISOString() };
+  const observation = { id: "null-credit-observation", patrolId: patrol.id, roomId, headcount: "ONE", observedAt: historicalTime };
   const files = [
     { name: "Patrol.csv", text: recordCsv(Object.keys(patrol), [patrol]) },
     { name: "PatrolObservation.csv", text: recordCsv(Object.keys(observation), [observation]) },
@@ -373,13 +404,23 @@ it.each(["explicit", "default hours", "default creation time"] as const)("retrie
   const retry = await staff.recordTransfer.preview({ files });
   expect(retry.summary.every((row) => row.created === 0)).toBe(true);
   await staff.recordTransfer.import({ files, ticket: retry.ticket });
+  // Retrying an existing row with omitted createdAt still skips idempotently.
+  const { createdAt: _createdAt, ...withoutCreatedAt } = patrol;
+  void _createdAt;
+  const omittedRetry = await staff.recordTransfer.preview({
+    files: [{ name: "Patrol.csv", text: recordCsv(Object.keys(withoutCreatedAt), [withoutCreatedAt]) }],
+  });
+  expect(omittedRetry.summary).toEqual([{ table: "Patrol", created: 0, skipped: 1 }]);
   expect(await db.patrol.findUnique({ where: { id: patrol.id }, include: { creditWindows: true } })).toEqual(before);
-  expect((await caller().crew.submitPatrol(input())).hours).toBe(0);
-  expect(await caller().crew.patrolConfig()).toMatchObject({ myHours: 0.5 });
+  expect(
+    (await db.patrol.aggregate({ where: { crewUserId: crewId }, _sum: { hours: true } }))._sum.hours,
+  ).toBe(0.5);
+  expect(await caller().crew.patrolConfig()).toMatchObject({ myHours: 0 });
 });
 
 it("retains explicit-null zero-credit archives without inventing award evidence", async () => {
-  const patrol = { id: "uncredited-patrol", crewUserId: crewId, hours: 0, creditAwardedAt: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  const historicalTime = "2026-09-01T07:30:00.000Z";
+  const patrol = { id: "uncredited-patrol", crewUserId: crewId, termId: inactiveTermId, hours: 0, creditAwardedAt: null, createdAt: historicalTime, updatedAt: historicalTime };
   const files = [{ name: "Patrol.csv", text: recordCsv(Object.keys(patrol), [patrol]) }];
   const staff = caller(headId, "HEAD");
   const preview = await staff.recordTransfer.preview({ files });

@@ -188,7 +188,7 @@ it("rereads a private non-id primary key without publishing credential fields", 
   expect(JSON.stringify(audit)).not.toMatch(/PRIVATE_|tokenHash|identityHash/);
 });
 
-it("keeps zero-match bulk evidence empty and compound deletions before-only", async () => {
+it("omits zero-match bulk writes and keeps compound deletions before-only", async () => {
   const { selected, decoys } = await willingnessFixture();
   await runAuditedMutation(db, actor, operation, async (tx) => {
     await tx.tutorSubjectWillingness.updateMany({
@@ -198,25 +198,35 @@ it("keeps zero-match bulk evidence empty and compound deletions before-only", as
     await tx.tutorSubjectWillingness.deleteMany({ where: { willing: true } });
     return { ok: true };
   });
-  const { changes } = await evidence();
-  expect(changes).toHaveLength(2);
+  const { details, changes } = await evidence();
+  expect(details).toMatchObject({ outcome: "APPLIED" });
+  expect(changes).toHaveLength(1);
   expect(changes[0]).toMatchObject({
-    write: "updateMany",
-    affectedCount: 0,
-    before: [],
-    after: [],
-  });
-  expect(changes[1]).toMatchObject({
     write: "deleteMany",
     affectedCount: 1,
     after: [],
   });
-  expect(willingnessRows(changes[1]!.before)).toEqual(
+  expect(willingnessRows(changes[0]!.before)).toEqual(
     willingnessRows(selected),
   );
   expect(willingnessRows(await db.tutorSubjectWillingness.findMany())).toEqual(
     willingnessRows(decoys),
   );
+});
+
+it("records NO_CHANGE when an operation only performs zero-row bulk writes", async () => {
+  await willingnessFixture();
+  await runAuditedMutation(db, actor, operation, async (tx) => {
+    const updated = await tx.tutorSubjectWillingness.updateMany({
+      where: { subjectId: "missing-synthetic-subject" },
+      data: { willing: false },
+    });
+    expect(updated.count).toBe(0);
+    return { ok: true };
+  });
+  const { details, changes } = await evidence();
+  expect(details).toMatchObject({ outcome: "NO_CHANGE" });
+  expect(changes).toEqual([]);
 });
 
 it.each(["rejected", "thrown"] as const)(
