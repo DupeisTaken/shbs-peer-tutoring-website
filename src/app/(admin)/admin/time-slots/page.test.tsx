@@ -1,10 +1,12 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
@@ -18,6 +20,13 @@ import { createTestQueryClient } from "~/test/query-client";
 const auditMutations = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
+  del: vi.fn(),
+  createError: null as { message: string; data?: { approvalId?: string } } | null,
+  createOnSuccess: undefined as undefined | (() => Promise<void> | void),
+  updateOnSuccess: undefined as undefined | (() => Promise<void> | void),
+  invalidateRooms: vi.fn<() => Promise<void>>(),
+  invalidateAgenda: vi.fn<() => Promise<void>>(),
+  invalidateTimeSlots: vi.fn<() => Promise<void>>(),
   endMin: 990,
   secondSlot: false,
 }));
@@ -28,7 +37,8 @@ vi.mock("~/trpc/react", () => ({
       const target = { invalidate: vi.fn().mockResolvedValue(undefined) };
       return {
         admin: {
-          timeSlots: target,
+          timeSlots: { invalidate: auditMutations.invalidateTimeSlots },
+          rooms: { invalidate: auditMutations.invalidateRooms },
           pairings: target,
           assignmentWorkloads: target,
         },
@@ -41,6 +51,9 @@ vi.mock("~/trpc/react", () => ({
         studentWorkflow: { mine: target },
         pairingGroups: { mine: target },
         notification: { list: target, unreadCount: target },
+        sessionPlanning: {
+          agenda: { invalidate: auditMutations.invalidateAgenda },
+        },
       };
     },
     admin: {
@@ -72,12 +85,32 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       createTimeSlot: {
-        useMutation: () => ({ mutate: auditMutations.create }),
+        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+          auditMutations.createOnSuccess = opts?.onSuccess;
+          return {
+            mutate: auditMutations.create,
+            isPending: false,
+            error: auditMutations.createError,
+          };
+        },
       },
       updateTimeSlot: {
-        useMutation: () => ({ reset: vi.fn(), mutate: auditMutations.update }),
+        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+          auditMutations.updateOnSuccess = opts?.onSuccess;
+          return {
+            reset: vi.fn(),
+            mutate: auditMutations.update,
+            isPending: false,
+            error: null,
+          };
+        },
       },
-      deleteTimeSlot: { useMutation: () => ({}) },
+      deleteTimeSlot: {
+        useMutation: () => ({
+          mutateAsync: auditMutations.del,
+          isPending: false,
+        }),
+      },
     },
   },
 }));
@@ -85,6 +118,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   auditMutations.endMin = 990;
   auditMutations.secondSlot = false;
+  auditMutations.createError = null;
+  auditMutations.createOnSuccess = undefined;
+  auditMutations.updateOnSuccess = undefined;
+  auditMutations.invalidateRooms.mockResolvedValue(undefined);
+  auditMutations.invalidateAgenda.mockResolvedValue(undefined);
+  auditMutations.invalidateTimeSlots.mockResolvedValue(undefined);
+  auditMutations.del.mockResolvedValue({ ok: true });
 });
 afterEach(cleanup);
 
@@ -399,4 +439,57 @@ it("preserves an existing 24:00 end when editing its label", () => {
       endMin: 1440,
     }),
   );
+});
+
+it("announces create/update errors with role=alert, locks dialog while synchronizing, and invalidates rooms + agenda (#1088)", async () => {
+  auditMutations.createError = { message: "Overlapping time slot" };
+  mount("en", false);
+  expect(screen.getByRole("alert").textContent).toBe("Overlapping time slot");
+  cleanup();
+
+  auditMutations.createError = null;
+  let releaseSync!: () => void;
+  auditMutations.invalidateRooms.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        releaseSync = resolve;
+      }),
+  );
+  mount("en", false);
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.admin.timeslots.edit}: Synthetic slot`,
+    }),
+  );
+  const editDialog = screen.getByRole("dialog");
+  let pendingSync!: Promise<void>;
+  act(() => {
+    pendingSync = Promise.resolve(auditMutations.updateOnSuccess?.());
+  });
+  await waitFor(() =>
+    expect(
+      within(editDialog).getByRole<HTMLButtonElement>("button", {
+        name: en.admin.timeslots.cancel,
+      }).disabled,
+    ).toBe(true),
+  );
+  await act(async () => {
+    releaseSync();
+    await pendingSync;
+  });
+  expect(auditMutations.invalidateRooms).toHaveBeenCalledTimes(1);
+  expect(auditMutations.invalidateAgenda).toHaveBeenCalledTimes(1);
+
+  // Delete also invalidates admin.rooms and sessionPlanning.agenda.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.timeslots.delete }),
+  );
+  const delDialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(delDialog).getByRole("button", { name: en.admin.timeslots.delete }),
+  );
+  await waitFor(() =>
+    expect(auditMutations.invalidateRooms).toHaveBeenCalledTimes(2),
+  );
+  expect(auditMutations.invalidateAgenda).toHaveBeenCalledTimes(2);
 });

@@ -20,13 +20,31 @@ export type QualificationOption = {
 };
 export type RecordedGrant = { tutorId: string; subjectId: string };
 
-/** A roster tutor need not have a login. An explicitly revoked linked membership, however,
- * must not be mistaken for active participation merely because its historical link remains. */
+/** A roster tutor need not have a login. When linked to an account, revoked,
+ * Viewer-only, suspended, retired, recovery-voided, or departed accounts cannot
+ * receive new assignments merely because Tutor.status remains ACTIVE. */
 export function isAssignableTutor(tutor: {
   status: string;
-  user?: { tutorAccessRevoked: boolean } | null;
+  user?: {
+    role?: string | null;
+    tutorAccessRevoked: boolean;
+    suspendedAt?: Date | string | null;
+    mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | string | null;
+    schoolDeparture?: { reason?: string | null } | null;
+  } | null;
 }) {
-  return tutor.status === "ACTIVE" && !tutor.user?.tutorAccessRevoked;
+  if (tutor.status !== "ACTIVE") return false;
+  const user = tutor.user;
+  if (!user) return true;
+  return (
+    !user.tutorAccessRevoked &&
+    user.role !== "VIEWER" &&
+    !user.suspendedAt &&
+    !user.mergedIntoId &&
+    !user.recoveryVoidedAt &&
+    !user.schoolDeparture?.reason
+  );
 }
 
 /** Grants have already been filtered to approved sources by the server. Never infer rank. */

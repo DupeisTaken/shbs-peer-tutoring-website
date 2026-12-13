@@ -26,12 +26,16 @@ import { approvalPresentation } from "~/lib/approval-presentation";
 import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
 import { requesterLabels } from "~/lib/requester-labels";
 import { reviewInstant, reviewInstantValue } from "~/lib/review-instant";
-import { isInterviewChairRole } from "~/lib/interview-chair";
+import {
+  isInterviewChairRole,
+  isInterviewRejectionProposalChairRole,
+} from "~/lib/interview-chair";
 import { isOpenInterview, orderInterviews } from "~/lib/interview-order";
 import {
   validateInterviewDecision,
   validatePanel,
 } from "~/server/interviews";
+import { planParticipantUserLocks } from "~/server/corrections/card";
 import type { TransactionDb } from "~/server/transactions";
 import {
   assignmentIdentity,
@@ -54,11 +58,21 @@ import {
   REDS_FOR_REMOVAL,
   YELLOW_PER_RED,
   disciplineStanding,
+  planCardAppealDecision,
   standingFromCounts,
   type CardColor,
   type CardLike,
   type CardReviewStatus,
 } from "~/lib/discipline";
+import type {
+  SessionTutorStatus,
+  TuteeAttendanceStatus,
+} from "~/lib/service-hours";
+import {
+  attendanceEvidenceChanged,
+  planAutoAbsenceCardReconciliation,
+  type PriorBlockSessionSnapshot,
+} from "~/server/corrections/attendance";
 import {
   evidenceChildPath,
   recordedEvidenceDiff,
@@ -82,10 +96,16 @@ import {
 import { recoveryDeliveryDisposition } from "~/server/recovery/delivery-effects";
 import {
   effectiveNotificationPreference,
+  eligibleManagementNotificationRecipient,
+  eligibleReviewRecipient,
+  isCategoryPermittedForUser,
   notificationCategories,
+  notificationCategory,
   notificationCategoryGroups,
+  notificationEventCategories,
   notificationLockCategories,
   notificationLockFor,
+  reviewNotificationEvents,
   type NotificationCategory,
 } from "~/lib/notification-categories";
 import {
@@ -1504,18 +1524,80 @@ describe("Cluster 3: Interviews, chair eligibility, ordering & panel/decision va
 // 4. Qualifications, course catalogue ordering, inheritance & assignment overrides
 // ============================================================================
 describe("Cluster 4: Qualifications, course catalogue ordering, inheritance & assignment overrides (8561a93ce, 84187e537, cfebb89eb, 9205c8fe2, 2dca03a12)", () => {
-  it("enforces isAssignableTutor and order-preserving disjoint partition in groupAssignmentTutors", () => {
+  it("enforces isAssignableTutor across all account restriction states and order-preserving disjoint partition in groupAssignmentTutors (#1135)", () => {
     fc.assert(
       fc.property(
         fc.constantFrom("ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"),
-        fc.option(fc.boolean(), { nil: null }),
-        (status, revoked) => {
-          const tutor = {
-            status,
-            user: revoked === null ? null : { tutorAccessRevoked: revoked },
-          };
-          expect(isAssignableTutor(tutor)).toBe(
-            status === "ACTIVE" && revoked !== true,
+        fc.option(
+          fc.record({
+            role: fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"),
+            tutorAccessRevoked: fc.boolean(),
+            suspendedAt: fc.option(
+              fc.constantFrom(new Date("2026-09-01T00:00:00Z"), "2026-09-01T00:00:00Z"),
+              { nil: null },
+            ),
+            mergedIntoId: fc.option(safeIdArb(1, 10), { nil: null }),
+            recoveryVoidedAt: fc.option(
+              fc.constantFrom(new Date("2026-09-02T00:00:00Z"), "2026-09-02T00:00:00Z"),
+              { nil: null },
+            ),
+            schoolDeparture: fc.option(
+              fc.record({
+                reason: fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), { nil: null }),
+              }),
+              { nil: null },
+            ),
+          }),
+          { nil: null },
+        ),
+        (status, user) => {
+          const tutor = { status, user };
+          const expected =
+            status === "ACTIVE" &&
+            (user === null ||
+              (!user.tutorAccessRevoked &&
+                user.role !== "VIEWER" &&
+                !user.suspendedAt &&
+                !user.mergedIntoId &&
+                !user.recoveryVoidedAt &&
+                !user.schoolDeparture?.reason));
+          expect(isAssignableTutor(tutor)).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1112: tutor.decideInterview admits non-Admin/Head chairs in requesterRoles
+    // ONLY when accept === false explicitly; acceptance & omitted/non-boolean fail closed.
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          fc.constant(true),
+          fc.constant(false),
+          fc.constant(undefined),
+          fc.constant(null),
+          fc.constant("false"),
+        ),
+        fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"),
+        (accept, role) => {
+          const authority = classifyApproval(
+            "tutor.decideInterview",
+            accept === undefined ? {} : { accept },
+          );
+          expect(authority?.directRoles).toEqual(["ADMIN", "HEAD"]);
+          expect(authority?.reviewerRoles).toEqual(["ADMIN", "HEAD"]);
+          if (accept === false) {
+            expect(authority?.requesterRoles).toEqual([
+              "TUTOR",
+              "COORDINATOR",
+              "ADMIN",
+              "HEAD",
+            ]);
+          } else {
+            expect(authority?.requesterRoles).toEqual(["ADMIN", "HEAD"]);
+          }
+          expect(isInterviewRejectionProposalChairRole(role)).toBe(
+            isInterviewChairRole(role) || role === "COORDINATOR" || role === "TUTOR",
           );
         },
       ),
@@ -1952,6 +2034,276 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
           if (standing.removalPending) {
             expect(afterValid.removalPending).toBe(true);
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("planAutoAbsenceCardReconciliation suppresses AUTO cards on TUTOR_ABSENT, preserves INVALID cards, handles TUTOR_ABSENT->held transitions, and is block-order invariant (#1040)", () => {
+    const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+    );
+    const tuteeStatusArb = fc.constantFrom<TuteeAttendanceStatus>(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const tuteeIdArb = fc.constantFrom("t1", "t2", "t3");
+    const autoCardArb = fc.record({
+      id: safeIdArb(2, 8),
+      tuteeId: tuteeIdArb,
+      source: fc.constantFrom<"TUTOR" | "AUTO">("TUTOR", "AUTO"),
+      reviewStatus: fc.constantFrom<CardReviewStatus>(
+        "PENDING",
+        "VALID",
+        "INVALID",
+      ),
+    });
+    const priorSessionArb: fc.Arbitrary<PriorBlockSessionSnapshot> = fc.record({
+      tutorStatus: tutorStatusArb,
+      tutees: fc.uniqueArray(
+        fc.record({ tuteeId: tuteeIdArb, status: tuteeStatusArb }),
+        { maxLength: 3, selector: (r) => r.tuteeId },
+      ),
+      cards: fc.uniqueArray(autoCardArb, {
+        maxLength: 4,
+        selector: (c) => c.id,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        tuteeIdArb,
+        tutorStatusArb,
+        tuteeStatusArb,
+        fc.boolean(),
+        fc.array(priorSessionArb, { minLength: 1, maxLength: 4 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 6,
+          maxLength: 6,
+        }),
+        (
+          tuteeId,
+          nextTutorStatus,
+          nextTuteeStatus,
+          disciplineEnabled,
+          beforeSessions,
+          permKeys,
+        ) => {
+          const plan = planAutoAbsenceCardReconciliation({
+            tuteeId,
+            nextTutorStatus,
+            nextTuteeStatus,
+            disciplineEnabled,
+            beforeSessions,
+          });
+          const permutedPlan = planAutoAbsenceCardReconciliation({
+            tuteeId,
+            nextTutorStatus,
+            nextTuteeStatus,
+            disciplineEnabled,
+            beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+          });
+          expect([...permutedPlan.invalidateIds].sort()).toEqual(
+            [...plan.invalidateIds].sort(),
+          );
+          expect(permutedPlan.createCard).toBe(plan.createCard);
+
+          // Mutual exclusivity
+          expect(plan.invalidateIds.length > 0 && plan.createCard).toBe(false);
+
+          const allCards = beforeSessions.flatMap((s) => s.cards);
+          const ownNonInvalidAutoIds = allCards
+            .filter(
+              (c) =>
+                c.tuteeId === tuteeId &&
+                c.source === "AUTO" &&
+                c.reviewStatus !== "INVALID",
+            )
+            .map((c) => c.id);
+          const invalidOrForeignIds = new Set(
+            allCards
+              .filter(
+                (c) =>
+                  c.tuteeId !== tuteeId ||
+                  c.source !== "AUTO" ||
+                  c.reviewStatus === "INVALID",
+              )
+              .map((c) => c.id),
+          );
+          for (const id of plan.invalidateIds) {
+            expect(invalidOrForeignIds.has(id)).toBe(false);
+          }
+
+          if (
+            nextTutorStatus === "TUTOR_ABSENT" ||
+            nextTuteeStatus !== "UNEXCUSED_ABSENT"
+          ) {
+            expect(plan.createCard).toBe(false);
+            expect([...plan.invalidateIds].sort()).toEqual(
+              [...ownNonInvalidAutoIds].sort(),
+            );
+          } else {
+            expect(plan.invalidateIds).toEqual([]);
+            const hadHeldUnexcused = beforeSessions.some(
+              (s) =>
+                s.tutorStatus !== "TUTOR_ABSENT" &&
+                s.tutees.some(
+                  (r) =>
+                    r.tuteeId === tuteeId && r.status === "UNEXCUSED_ABSENT",
+                ),
+            );
+            const hasValidAuto = allCards.some(
+              (c) =>
+                c.tuteeId === tuteeId &&
+                c.source === "AUTO" &&
+                c.reviewStatus === "VALID",
+            );
+            expect(plan.createCard).toBe(
+              disciplineEnabled && !hadHeldUnexcused && !hasValidAuto,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("attendanceEvidenceChanged detects tutorStatus transitions (including TUTOR_ABSENT) and every evidence field change with permutation invariance (#1040)", () => {
+    const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+    );
+    const tuteeStatusArb = fc.constantFrom<TuteeAttendanceStatus>(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const roomIdArb = fc.option(fc.constantFrom("room-1", "room-2"), {
+      nil: null,
+    });
+
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 0, max: 1300 }),
+        fc.integer({ min: 30, max: 120 }),
+        tutorStatusArb,
+        tutorStatusArb,
+        fc.boolean(),
+        roomIdArb,
+        tuteeStatusArb,
+        tuteeStatusArb,
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 4,
+          maxLength: 4,
+        }),
+        (
+          date,
+          startMin,
+          duration,
+          beforeTutorStatus,
+          otherTutorStatus,
+          online,
+          roomId,
+          s1Status,
+          s2Status,
+          permKeys,
+        ) => {
+          const endMin = startMin + duration;
+          const primary = {
+            date,
+            startMin,
+            endMin,
+            tutorStatus: beforeTutorStatus,
+            online,
+            actualRoomId: online ? null : roomId,
+          };
+          const beforeSessions = [
+            { tutees: [{ tuteeId: "t1", status: s1Status }] },
+            { tutees: [{ tuteeId: "t2", status: s2Status }] },
+          ];
+          const unchangedNext = {
+            ...primary,
+            // When online is true, arbitrary actualRoomId normalizes to null.
+            actualRoomId: online ? "ignored-room" : roomId,
+            tutees: [
+              { tuteeId: "t1", status: s1Status },
+              { tuteeId: "t2", status: s2Status },
+            ],
+          };
+
+          // Reflexive false
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: unchangedNext,
+            }),
+          ).toBe(false);
+
+          // tutorStatus transition
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+              next: { ...unchangedNext, tutorStatus: otherTutorStatus },
+            }),
+          ).toBe(beforeTutorStatus !== otherTutorStatus);
+
+          // Single-field mutations
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: {
+                ...unchangedNext,
+                date: new Date(date.getTime() + 86_400_000),
+              },
+            }),
+          ).toBe(true);
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: { ...unchangedNext, startMin: startMin + 5 },
+            }),
+          ).toBe(true);
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: { ...unchangedNext, endMin: endMin + 5 },
+            }),
+          ).toBe(true);
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions,
+              next: { ...unchangedNext, online: !online },
+            }),
+          ).toBe(true);
+          const flippedS2: TuteeAttendanceStatus =
+            s2Status === "PRESENT" ? "EXCUSED_ABSENT" : "PRESENT";
+          expect(
+            attendanceEvidenceChanged({
+              primary,
+              beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+              next: {
+                ...unchangedNext,
+                tutees: [
+                  { tuteeId: "t1", status: s1Status },
+                  { tuteeId: "t2", status: flippedS2 },
+                ],
+              },
+            }),
+          ).toBe(true);
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -2601,6 +2953,94 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
     );
   });
 
+  it("gates eligibleReviewRecipient, eligibleManagementNotificationRecipient, isCategoryPermittedForUser, and notificationCategory on recoveryVoidedAt (Issue #1165)", () => {
+    const roleArb = fc.constantFrom(
+      "HEAD",
+      "ADMIN",
+      "COORDINATOR",
+      "TUTOR",
+      "CREW",
+      "STUDENT",
+      "VIEWER",
+    );
+    const maybeDateArb = fc.option(
+      fc.constant(new Date("2026-02-01T00:00:00Z")),
+      { nil: null },
+    );
+    const maybeMergedArb = fc.option(safeIdArb(1, 10), { nil: null });
+    const reviewEventArb = fc.constantFrom(...reviewNotificationEvents);
+
+    fc.assert(
+      fc.property(
+        roleArb,
+        fc.boolean(),
+        maybeDateArb,
+        maybeMergedArb,
+        maybeDateArb,
+        reviewEventArb,
+        fc.constantFrom<NotificationCategory>(...notificationCategories),
+        (
+          role,
+          canTranslate,
+          suspendedAt,
+          mergedIntoId,
+          recoveryVoidedAt,
+          event,
+          category,
+        ) => {
+          const user = {
+            role,
+            canTranslate,
+            suspendedAt,
+            mergedIntoId,
+            recoveryVoidedAt,
+          };
+          const inactive =
+            suspendedAt !== null ||
+            mergedIntoId !== null ||
+            recoveryVoidedAt !== null;
+          const expectedReview =
+            !inactive &&
+            (role === "HEAD" ||
+              (role === "ADMIN" && event !== "management_head_review_pending"));
+          const expectedAnyReview =
+            !inactive && (role === "HEAD" || role === "ADMIN");
+          const expectedManagement =
+            !inactive &&
+            (role === "HEAD" ||
+              role === "ADMIN" ||
+              role === "COORDINATOR" ||
+              canTranslate);
+
+          expect(eligibleReviewRecipient(user, event)).toBe(expectedReview);
+          expect(eligibleReviewRecipient(user)).toBe(expectedAnyReview);
+          expect(eligibleManagementNotificationRecipient(user)).toBe(
+            expectedManagement,
+          );
+          expect(isCategoryPermittedForUser(user, "reviews")).toBe(
+            expectedAnyReview,
+          );
+          expect(isCategoryPermittedForUser(user, "management")).toBe(
+            expectedManagement,
+          );
+          if (category !== "reviews" && category !== "management") {
+            expect(isCategoryPermittedForUser(user, category)).toBe(true);
+          }
+
+          const resolved = notificationCategory(event, user);
+          if (inactive) {
+            expect(resolved).toBe(notificationEventCategories[event]);
+          } else {
+            expect(resolved).toBe(
+              expectedReview ? "reviews" : notificationEventCategories[event],
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
   it("excludes actor before Admin-first / Head-fallback delegation in selectManagementReviewers", () => {
     fc.assert(
       fc.property(
@@ -3075,6 +3515,98 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
             expect(chosen?.locale).toBe(locales[0]);
           }
           expect(localizedSnapshot([], requestedLocale)).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  // Regression invariants (#1105, #1107): canonical participant/User lock planning
+  // and already-INVALID disciplinary card appeal guards.
+  it("#1105 planParticipantUserLocks produces strictly sorted unique lock sets where UPDATE dominates SHARE", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(2, 10),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        (actorId, rawTuteeIds, executionTuteeIds, ownerIds) => {
+          const plan = planParticipantUserLocks({
+            actorId,
+            rawTuteeIds,
+            executionTuteeIds,
+            ownerIds,
+          });
+          // Reversed input order produces identical canonical lock plan
+          const reversedPlan = planParticipantUserLocks({
+            actorId,
+            rawTuteeIds: [...rawTuteeIds].reverse(),
+            executionTuteeIds: [...executionTuteeIds].reverse(),
+            ownerIds: [...ownerIds].reverse(),
+          });
+          expect(plan).toEqual(reversedPlan);
+
+          // Sorted & deduplicated
+          expect(plan.tuteeIds).toEqual([...new Set(plan.tuteeIds)].sort());
+          expect(plan.profileLockUserIds).toEqual(
+            [...new Set(plan.profileLockUserIds)].sort(),
+          );
+          const rowIds = plan.userRowLocks.map((r) => r.userId);
+          expect(rowIds).toEqual([...new Set(rowIds)].sort());
+
+          // Actor always locked exactly once; UPDATE dominates SHARE whenever actor is an owner
+          const ownerSet = new Set(ownerIds);
+          const actorLock = plan.userRowLocks.find((r) => r.userId === actorId);
+          expect(actorLock).toEqual({
+            userId: actorId,
+            mode: ownerSet.has(actorId) ? "UPDATE" : "SHARE",
+          });
+          for (const row of plan.userRowLocks) {
+            expect(row.mode).toBe(ownerSet.has(row.userId) ? "UPDATE" : "SHARE");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1107 planCardAppealDecision protects already-INVALID cards from overwrite and misleading 'stays active' notices", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom<"PENDING" | "VALID" | "INVALID">(
+          "PENDING",
+          "VALID",
+          "INVALID",
+        ),
+        fc.boolean(),
+        (reviewStatus, overturn) => {
+          const plan = planCardAppealDecision(reviewStatus, overturn);
+          if (reviewStatus === "INVALID") {
+            if (!overturn) {
+              expect(plan.allowed).toBe(false);
+              if (!plan.allowed) expect(plan.code).toBe("CONFLICT");
+            } else {
+              expect(plan.allowed).toBe(true);
+              if (plan.allowed) {
+                expect(plan.nextAppealState).toBe("UPHELD");
+                expect(plan.shouldInvalidateCard).toBe(false);
+                expect(plan.cardAlreadyInvalid).toBe(true);
+                expect(plan.noticeKind).toBe("already_invalid");
+              }
+            }
+          } else {
+            expect(plan.allowed).toBe(true);
+            if (plan.allowed) {
+              expect(plan.cardAlreadyInvalid).toBe(false);
+              expect(plan.shouldInvalidateCard).toBe(overturn);
+              expect(plan.nextAppealState).toBe(
+                overturn ? "UPHELD" : "REJECTED",
+              );
+              expect(plan.noticeKind).toBe(
+                overturn ? "upheld_invalidated" : "rejected_active",
+              );
+            }
+          }
         },
       ),
       { numRuns: PROP_RUNS.fast },

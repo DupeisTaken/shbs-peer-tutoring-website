@@ -84,6 +84,7 @@ vi.mock("~/trpc/react", async () => {
           override: null,
         },
       ];
+    if (name === "review") return { items: [], hasMore: false };
     return [];
   };
   const read = (name: string) =>
@@ -155,7 +156,12 @@ vi.mock("~/trpc/react", async () => {
       useUtils: () => ({
         client: { translationIntent: { get: { query: fixture.write } } },
         translationIntent: { get: { fetch: fixture.write } },
-        translationReview: { list: target },
+        translationReview: {
+          list: {
+            invalidate: async () => undefined,
+            fetch: async () => ({ items: [], hasMore: false }),
+          },
+        },
         localization: { strings: target },
         i18n: { managedLanguages: target, languages: target },
         home: {

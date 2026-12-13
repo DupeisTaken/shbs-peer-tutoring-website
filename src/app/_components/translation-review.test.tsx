@@ -6,6 +6,7 @@ import {
   render as rtlRender,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -18,6 +19,11 @@ import zh from "../../../messages/zh.json";
 
 const mocks = vi.hoisted(() => ({
   queries: undefined as StaticTranslationQueryFixture | undefined,
+  drafts: null as null | Array<Record<string, unknown>>,
+  hasMore: false,
+  pagerProps: null as null | { page: number; more: boolean },
+  invalidateNavCounts: vi.fn(),
+  invalidateActivity: vi.fn(),
   me: { role: "TUTOR", canTranslate: true },
   locale: null as "en" | "zh" | null,
   draft: {
@@ -71,7 +77,13 @@ vi.mock("~/trpc/react", async () => {
   mocks.queries = queries;
   const review = queries.read(
     "translationReview.list",
-    () => ({ data: [mocks.draft], error: mocks.error }),
+    () => ({
+      data: {
+        items: mocks.drafts ?? [mocks.draft],
+        hasMore: mocks.hasMore,
+      },
+      error: mocks.error,
+    }),
     ["PENDING", "APPROVED", "REJECTED", undefined].map((state) => ({
       page: 0,
       state,
@@ -107,6 +119,10 @@ vi.mock("~/trpc/react", async () => {
             mocks.onSettled = options.onSettled;
             return {
               mutate: mocks.mutate,
+              mutateAsync: async (input: unknown) => {
+                mocks.mutate(input);
+                return { ok: true };
+              },
               isPending: mocks.pending,
               error: mocks.decisionError,
               variables: { id: "draft" },
@@ -120,11 +136,20 @@ vi.mock("~/trpc/react", async () => {
         },
         localization: { strings: { invalidate: mocks.invalidate } },
         home: { invalidate: mocks.invalidate },
+        admin: {
+          navQueueCounts: { invalidate: mocks.invalidateNavCounts },
+          activitySummary: { invalidate: mocks.invalidateActivity },
+        },
       }),
     },
   };
 });
-vi.mock("./student-portal", () => ({ Pager: () => null }));
+vi.mock("./student-portal", () => ({
+  Pager: (props: { page: number; more: boolean }) => {
+    mocks.pagerProps = props;
+    return null;
+  },
+}));
 import { TranslationReview } from "./translation-review";
 
 afterEach(() => {
@@ -154,8 +179,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.mutate.mockReset();
   mocks.invalidate.mockResolvedValue(undefined);
-  mocks.originFetch.mockResolvedValue([]);
+  mocks.invalidateNavCounts.mockResolvedValue(undefined);
+  mocks.invalidateActivity.mockResolvedValue(undefined);
+  mocks.originFetch.mockResolvedValue({ items: [], hasMore: false });
   mocks.refetch.mockResolvedValue(undefined);
+  mocks.drafts = null;
+  mocks.hasMore = false;
+  mocks.pagerProps = null;
   mocks.me = { role: "TUTOR", canTranslate: true };
   mocks.locale = null;
   mocks.draft.operation = "localization.setString";
@@ -369,7 +399,7 @@ it.each([
   ["zh", "COORDINATOR"],
 ] as const)(
   "%s gives %s recovery for a known deleted page without sending publication",
-  (locale, role) => {
+  async (locale, role) => {
     const catalog = locale === "zh" ? zh : en;
     mocks.locale = locale;
     mocks.me = { role, canTranslate: false };
@@ -410,12 +440,23 @@ it.each([
         name: catalog.workflows.rejectDraft,
       });
       expect(reject.disabled).toBe(false);
+      expect(reject.className).toContain("btn-danger");
       fireEvent.click(reject);
-      expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith({
-        id: "draft",
-        approve: false,
-        expectedUpdatedAt: mocks.draft.updatedAt,
+      expect(mocks.mutate).not.toHaveBeenCalled();
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.getAttribute("data-tone")).toBe("warning");
+      const confirmBtn = within(dialog).getByRole("button", {
+        name: catalog.workflows.rejectDraft,
       });
+      expect(confirmBtn.className).toContain("btn-danger");
+      fireEvent.click(confirmBtn);
+      await waitFor(() =>
+        expect(mocks.mutate).toHaveBeenCalledExactlyOnceWith({
+          id: "draft",
+          approve: false,
+          expectedUpdatedAt: mocks.draft.updatedAt,
+        }),
+      );
     }
   },
 );
@@ -568,4 +609,26 @@ it("conceals denied cached evidence through later transport errors and manual su
   await waitFor(() =>
     expect(screen.getByText("Synthetic translation")).toBeTruthy(),
   );
+});
+
+it("uses server hasMore flag for Pager (avoiding exact-30 false Next) and invalidates admin nav/activity caches on decide (#1123)", async () => {
+  mocks.me = { role: "ADMIN", canTranslate: false };
+  mocks.drafts = Array.from({ length: 30 }, (_, i) => ({
+    ...mocks.draft,
+    id: `draft-${i}`,
+  }));
+  mocks.hasMore = false;
+  const view = render(<TranslationReview />);
+  expect(mocks.pagerProps).toMatchObject({ page: 0, more: false });
+
+  mocks.hasMore = true;
+  view.rerender(<TranslationReview />);
+  expect(mocks.pagerProps).toMatchObject({ page: 0, more: true });
+
+  await act(async () => {
+    await mocks.onSuccess!({ ok: true }, { id: "draft-0" });
+    mocks.onSettled!();
+  });
+  expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateActivity).toHaveBeenCalledTimes(1);
 });

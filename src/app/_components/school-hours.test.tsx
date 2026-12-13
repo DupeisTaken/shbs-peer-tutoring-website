@@ -1898,8 +1898,16 @@ it("requires a correction reason and invalidates a preview after baseline/config
   const revise = screen.getByRole<HTMLButtonElement>("button", {
     name: en.schoolHours.revise,
   });
-  expect(revise.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText(en.schoolHours.revisionReason), {
+  expect(revise.disabled).toBe(false);
+  fireEvent.click(revise);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const reasonBox = screen.getByLabelText(en.schoolHours.revisionReason);
+  expect(reasonBox.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(reasonBox);
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.formValidation.enterReason,
+  );
+  fireEvent.change(reasonBox, {
     target: { value: "Late attendance" },
   });
   expect(revise.disabled).toBe(false);

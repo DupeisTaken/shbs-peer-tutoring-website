@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
   SCHEDULE_POLL_IDLE_MAX_INTERVAL_MS,
+  SSE_FOLLOWER_LEASE_MS,
+  SSE_SERVER_HEARTBEAT_TIMEOUT_MS,
   WorkspacePanelVisibilityProvider,
   useSchedulePollSync,
 } from "./use-schedule-poll-sync";
@@ -277,12 +279,25 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
-    // Server sends SSE `ready` -> periodic polling halts completely for 15 minutes!
+    // Server sends SSE `ready` and named `heartbeat` frames every 50s -> periodic
+    // polling stays suspended for 15 minutes while identity verification is bounded.
+    const verifiedEvents = vi.fn();
+    window.addEventListener("session-identity-verified", verifiedEvents);
     await act(async () => {
       for (const cb of listeners.get("ready") ?? []) cb();
-      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      for (let i = 0; i < 18; i++) {
+        await vi.advanceTimersByTimeAsync(50_000);
+        for (const cb of listeners.get("heartbeat") ?? []) cb();
+      }
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(verifiedEvents).toHaveBeenCalled();
+    for (const [ev] of verifiedEvents.mock.calls) {
+      expect((ev as CustomEvent<{ deferMs: number }>).detail.deferMs).toBeLessThanOrEqual(
+        SSE_SERVER_HEARTBEAT_TIMEOUT_MS,
+      );
+    }
+    window.removeEventListener("session-identity-verified", verifiedEvents);
 
     // Server pushes `change` -> immediate fingerprint check invalidates ONLY agenda!
     await act(async () => {
@@ -301,5 +316,251 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     expect(invalidatedSpy).toHaveBeenCalledTimes(1);
 
     window.removeEventListener("session-identity-invalidated", invalidatedSpy);
+  });
+
+  it("does not deadlock polling on url or active transitions while a fetch is in flight, and resets ETag/baseline across URL changes", async () => {
+    let resolveFirst!: (val: unknown) => void;
+    const signals: AbortSignal[] = [];
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(
+        (_url: string, init?: { signal?: AbortSignal }) => {
+          if (init?.signal) signals.push(init.signal);
+          return new Promise((resolve) => {
+            resolveFirst = resolve;
+          });
+        },
+      )
+      .mockImplementationOnce(
+        (_url: string, init?: { signal?: AbortSignal }) => {
+          if (init?.signal) signals.push(init.signal);
+          return Promise.resolve(
+            jsonResponse({ a: "a1", c: "c1", i: "i1" }, '"etag-with-i"'),
+          );
+        },
+      )
+      .mockImplementationOnce(
+        (_url: string, init?: { signal?: AbortSignal }) => {
+          if (init?.signal) signals.push(init.signal);
+          return Promise.resolve(
+            jsonResponse({ a: "a2", c: "c1" }, '"etag-no-i"'),
+          );
+        },
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { rerender } = render(
+      <WorkspacePanelVisibilityProvider visible={true}>
+        <Harness role="tutor" includeInterviews={false} />
+      </WorkspacePanelVisibilityProvider>,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(signals[0]?.aborted).toBe(false);
+
+    // Change URL while first fetch is still in flight -> aborts first and immediately polls new URL.
+    rerender(
+      <WorkspacePanelVisibilityProvider visible={true}>
+        <Harness role="tutor" includeInterviews={true} />
+      </WorkspacePanelVisibilityProvider>,
+    );
+    expect(signals[0]?.aborted).toBe(true);
+
+    // Settle the aborted prior fetch asynchronously; it must NOT interfere with the new effect.
+    await act(async () => {
+      resolveFirst(jsonResponse({ a: "stale", c: "stale" }, '"etag-stale"'));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![0]).toBe(
+      "/api/schedule-fingerprint?role=tutor&i=1",
+    );
+    expect(fetchMock.mock.calls[1]![1]).not.toHaveProperty("headers");
+
+    // Flip active false -> true while polling on a changed URL -> clears old ETag & baseline!
+    rerender(
+      <WorkspacePanelVisibilityProvider visible={false}>
+        <Harness role="tutor" includeInterviews={false} />
+      </WorkspacePanelVisibilityProvider>,
+    );
+    rerender(
+      <WorkspacePanelVisibilityProvider visible={true}>
+        <Harness role="tutor" includeInterviews={false} />
+      </WorkspacePanelVisibilityProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[2]![0]).toBe(
+      "/api/schedule-fingerprint?role=tutor",
+    );
+    // Stale `"etag-with-i"` from the prior URL must NOT be sent as If-None-Match.
+    expect(fetchMock.mock.calls[2]![1]).not.toHaveProperty("headers");
+    // Baseline was reset on URL switch, so `a2` vs prior URL's `a1` must NOT trigger spurious invalidation.
+    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+
+    // Polling timer remains alive (no deadlock) after the transition.
+    fetchMock.mockResolvedValueOnce(notModifiedResponse('"etag-no-i"'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("stops suppressing session-identity checks and falls back to polling on a half-open SSE stream", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(notModifiedResponse('"etag-1"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const listeners = new Map<string, Set<() => void>>();
+    const closeSpy = vi.fn();
+    let createdCount = 0;
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        createdCount++;
+      }
+      addEventListener(type: string, cb: () => void) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(cb);
+      }
+      close() {
+        closeSpy();
+      }
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const verifiedEvents = vi.fn();
+    window.addEventListener("session-identity-verified", verifiedEvents);
+
+    render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    verifiedEvents.mockClear();
+
+    // Server sends `ready`, then goes completely silent (half-open TCP/proxy).
+    await act(async () => {
+      for (const cb of listeners.get("ready") ?? []) cb();
+    });
+    expect(verifiedEvents).toHaveBeenCalledTimes(1);
+    verifiedEvents.mockClear();
+
+    // Advancing just shy of the liveness timeout emits ZERO blind identity-verified events.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SSE_SERVER_HEARTBEAT_TIMEOUT_MS - 1_000);
+    });
+    expect(verifiedEvents).not.toHaveBeenCalled();
+    expect(closeSpy).not.toHaveBeenCalled();
+
+    // At the liveness timeout, leader closes the half-open SSE stream and resumes polling immediately.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(createdCount).toBe(1);
+
+    // Reconnect attempt fires after retry backoff.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(createdCount).toBe(2);
+
+    window.removeEventListener("session-identity-verified", verifiedEvents);
+  });
+
+  it("expires follower SSE lease after a silent leader crash, resumes polling, and re-elects via navigator.locks", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Mock BroadcastChannel so we can inject remote leader messages.
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+    // Leader initially holds the Web Lock; simulate lock release upon crash.
+    let lockAvailable = false;
+    const originalLocks = navigator.locks;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: vi.fn(
+          (
+            _name: string,
+            _opts: unknown,
+            cb: (lock: object | null) => unknown,
+          ) => Promise.resolve(cb(lockAvailable ? {} : null)),
+        ),
+      },
+    });
+
+    let eventSourceOpened = 0;
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      constructor(public url: string) {
+        eventSourceOpened++;
+      }
+      addEventListener = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(eventSourceOpened).toBe(0);
+
+    // Remote leader broadcasts live status with lease; follower pauses polling.
+    const followerChannel = channels[0]!;
+    await act(async () => {
+      followerChannel.onmessage?.(
+        new MessageEvent("message", {
+          data: {
+            type: "sse-status",
+            live: true,
+            leaseMs: SSE_FOLLOWER_LEASE_MS,
+          },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    // Polling stays paused while lease is active.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Leader crashes silently (browser releases Web Lock, no `live: false` sent).
+    lockAvailable = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(
+        SSE_FOLLOWER_LEASE_MS - SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS,
+      );
+    });
+    // Follower lease expired: re-elected as SSE leader AND immediately ran catch-up poll!
+    expect(eventSourceOpened).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: originalLocks,
+    });
   });
 });

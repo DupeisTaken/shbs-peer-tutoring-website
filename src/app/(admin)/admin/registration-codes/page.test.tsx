@@ -62,7 +62,13 @@ const state = vi.hoisted(
     code: string | null;
     label: string | null;
     tutorName: string | null;
+    issueError: { message: string; data?: { approvalId?: string } } | null;
     invalidate: () => void;
+    invalidateCrewApplications: () => void;
+    invalidateCrewIssuedCodes: () => void;
+    invalidateTutorApplications: () => void;
+    invalidateNavQueueCounts: () => void;
+    invalidateActivitySummary: () => void;
     issue: (input: {
       kind: RegistrationKind;
       label?: string;
@@ -82,7 +88,13 @@ const state = vi.hoisted(
     code: "TEST5",
     label: "Test invitation",
     tutorName: null,
+    issueError: null,
     invalidate: vi.fn(),
+    invalidateCrewApplications: vi.fn(),
+    invalidateCrewIssuedCodes: vi.fn(),
+    invalidateTutorApplications: vi.fn(),
+    invalidateNavQueueCounts: vi.fn(),
+    invalidateActivitySummary: vi.fn(),
     issue: vi.fn(),
     revoke: vi.fn(),
   }),
@@ -108,7 +120,14 @@ vi.mock("~/lib/download-card-image", () => ({ downloadCardImage: vi.fn() }));
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      admin: { registrationCodes: { invalidate: state.invalidate } },
+      admin: {
+        registrationCodes: { invalidate: state.invalidate },
+        crewApplications: { invalidate: state.invalidateCrewApplications },
+        crewIssuedCodes: { invalidate: state.invalidateCrewIssuedCodes },
+        tutorApplications: { invalidate: state.invalidateTutorApplications },
+        navQueueCounts: { invalidate: state.invalidateNavQueueCounts },
+        activitySummary: { invalidate: state.invalidateActivitySummary },
+      },
     }),
     account: { me: { useQuery: () => ({ data: { role: state.role } }) } },
     admin: {
@@ -117,6 +136,7 @@ vi.mock("~/trpc/react", () => ({
         useMutation: (options: {
           onSuccess: (data: ReturnType<typeof record>) => void | Promise<void>;
         }) => ({
+          error: state.issueError,
           mutate: (input: {
             kind: RegistrationKind;
             label?: string;
@@ -188,6 +208,7 @@ beforeEach(() => {
   state.code = "TEST5";
   state.label = "Test invitation";
   state.tutorName = null;
+  state.issueError = null;
   vi.mocked(downloadCardImage).mockResolvedValue(undefined);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
@@ -656,4 +677,77 @@ it("reconciles direct hash links to All when the linked code is hidden by the Ac
   );
   expect(screen.getByText("TEST5")).toBeTruthy();
   window.history.replaceState(null, "", "/admin/registration-codes");
+});
+
+it("announces non-approval issue errors with role=alert (#1119)", () => {
+  state.issueError = { message: "Email already bound to an active code" };
+  show(false, "en");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "Email already bound to an active code",
+  );
+});
+
+it("confirms clipboard copy and gracefully handles rejected or unavailable clipboard writes (#1119)", async () => {
+  const originalClipboard = navigator.clipboard;
+  const writeText = vi.fn().mockResolvedValueOnce(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+  try {
+    show(false, "en");
+    const copyButton = screen.getByRole("button", {
+      name: messages.admin.registrationCodes.copy,
+    });
+    fireEvent.click(copyButton);
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        messages.applicationAccountSetup.copied,
+      ),
+    );
+    expect(writeText).toHaveBeenCalledWith("TEST5");
+
+    writeText.mockRejectedValueOnce(new Error("Permission denied"));
+    fireEvent.click(copyButton);
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        messages.applicationAccountSetup.copyFailed,
+      ),
+    );
+
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: undefined,
+    });
+    fireEvent.click(copyButton);
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        messages.applicationAccountSetup.copyFailed,
+      ),
+    );
+  } finally {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: originalClipboard,
+    });
+  }
+});
+
+it("invalidates cross-view application, crew, nav-badge, and activity caches on revoke (#1117)", async () => {
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.registrationCodes.revoke,
+    }),
+  );
+  confirmReviewDialog(
+    messages.admin.registrationCodes.revoke,
+    "No longer needed",
+  );
+  await waitFor(() => expect(state.invalidate).toHaveBeenCalledTimes(1));
+  expect(state.invalidateCrewApplications).toHaveBeenCalledTimes(1);
+  expect(state.invalidateCrewIssuedCodes).toHaveBeenCalledTimes(1);
+  expect(state.invalidateTutorApplications).toHaveBeenCalledTimes(1);
+  expect(state.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(state.invalidateActivitySummary).toHaveBeenCalledTimes(1);
 });

@@ -143,3 +143,14 @@ it("preserves the server's level-first signup order through the parent catalogue
     rows.map((row) => within(row).getAllByRole("cell")[1]?.textContent),
   ).toEqual(["Biology", "AP Biology"]);
 });
+
+it("renders level Remove triggers with btn-danger styling (#1055)", () => {
+  show();
+  const removeButtons = screen.getAllByRole("button", {
+    name: en.courseGroups.remove,
+  });
+  expect(removeButtons.length).toBeGreaterThan(0);
+  for (const button of removeButtons) {
+    expect(button.className).toContain("btn-danger");
+  }
+});

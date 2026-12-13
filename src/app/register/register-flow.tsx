@@ -171,33 +171,35 @@ export function RegisterFlow({
         {checked ? (
           <>
             <p className="muted text-sm">{t("verifyEmailHelp")}</p>
-            <label className="block">
-              <span className="label">
-                {t("email")}
-                <FieldRequirement state="required" />
-              </span>
-              <input
-                className="input"
-                type="email"
-                autoComplete="email"
-                required
-                maxLength={254}
-                aria-invalid={attempted && emailInvalid ? true : undefined}
-                aria-describedby={
-                  attempted && emailInvalid
-                    ? "registration-email-error"
-                    : undefined
-                }
-                value={email}
-                readOnly={boundEmail}
-                onChange={(event) => setEmail(event.target.value)}
-              />
+            <div>
+              <label className="block">
+                <span className="label">
+                  {t("email")}
+                  <FieldRequirement state="required" />
+                </span>
+                <input
+                  className="input"
+                  type="email"
+                  autoComplete="email"
+                  required
+                  maxLength={254}
+                  aria-invalid={attempted && emailInvalid ? true : undefined}
+                  aria-describedby={
+                    attempted && emailInvalid
+                      ? "registration-email-error"
+                      : undefined
+                  }
+                  value={email}
+                  readOnly={boundEmail}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
               <FieldError id="registration-email-error">
                 {attempted && emailInvalid
                   ? validationText("enterValidEmail")
                   : null}
               </FieldError>
-            </label>
+            </div>
           </>
         ) : (
           <div>

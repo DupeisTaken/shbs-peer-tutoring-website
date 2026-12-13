@@ -729,7 +729,7 @@ export default function SubjectsPage() {
                         ↓
                       </button>
                       <button
-                        className="btn-secondary min-h-11 lg:min-h-9"
+                        className="btn-danger min-h-11 lg:min-h-9"
                         disabled={writesBlocked || review.blocked(level.id)}
                         onClick={() => {
                           if (writesBlocked || admission.current) return;

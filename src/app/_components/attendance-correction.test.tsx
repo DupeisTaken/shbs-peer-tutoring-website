@@ -12,6 +12,7 @@ vi.mock("~/trpc/react", () => ({
       admin: {
         sessions: { invalidate: vi.fn() },
         auditLog: { invalidate: vi.fn() },
+        auditLogPage: { invalidate: vi.fn() },
       },
       corrections: { attendance: { invalidate: vi.fn() } },
     }),
@@ -69,4 +70,7 @@ it("waits for room options before initializing the recorded room selection", () 
   expect(
     screen.getByRole<HTMLSelectElement>("combobox", { name: "room" }).value,
   ).toBe("second-room");
+  const form = view.container.querySelector("form");
+  expect(form?.classList.contains("warning-surface")).toBe(true);
+  expect(form?.classList.contains("border")).toBe(true);
 });

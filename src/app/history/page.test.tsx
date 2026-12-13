@@ -101,6 +101,13 @@ it("preserves the existing sign-in return destination", async () => {
   expect(mock.redirect).toHaveBeenCalledWith("/signin?callbackUrl=%2Fhistory");
 });
 
+it("gives the main landmark tabIndex=-1 so skip links move programmatic focus (#1119)", async () => {
+  render(await HistoryPage());
+  const main = screen.getByRole("main");
+  expect(main.id).toBe("main-content");
+  expect(main.tabIndex).toBe(-1);
+});
+
 vi.mock("~/app/_components/theme-switcher", () => ({
   ThemeSwitcher: () => null,
 }));

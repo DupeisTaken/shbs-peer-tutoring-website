@@ -18,6 +18,35 @@ const mocks = vi.hoisted((): {
   role: "ADMIN" | "COORDINATOR" | "VIEWER" | "STUDENT";
   managementReadOnly: boolean;
   pendingSignupCount: number;
+  crewEnabled: boolean;
+  crewHours: number;
+  sessions: {
+    id: string;
+    date: Date;
+    tutor: { englishName: string };
+    pairing: { subject: string };
+    tutorStatus: string;
+    shCount: number;
+    tutees: { tuteeId: string; tutee: { englishName: string } }[];
+  }[];
+  periodRows: {
+    tutorId: string;
+    englishName: string;
+    active: boolean;
+    total: number;
+    sessions: number;
+  }[];
+  periodTotals: {
+    total: number;
+    earned: number;
+    extras: number;
+    punishments: number;
+    sessions: number;
+    present: number;
+    excused: number;
+    unexcused: number;
+  };
+  barItems: { key: string; label: string; display?: string }[];
   getDashboardTriage: ReturnType<
     typeof vi.fn<(...args: unknown[]) => Promise<DashboardTriageSummary>>
   >;
@@ -25,6 +54,21 @@ const mocks = vi.hoisted((): {
   role: "ADMIN",
   managementReadOnly: false,
   pendingSignupCount: 7,
+  crewEnabled: false,
+  crewHours: 0,
+  sessions: [],
+  periodRows: [],
+  periodTotals: {
+    total: 42.5,
+    earned: 42.5,
+    extras: 0,
+    punishments: 0,
+    sessions: 10,
+    present: 10,
+    excused: 0,
+    unexcused: 0,
+  },
+  barItems: [],
   getDashboardTriage: vi.fn<(...args: unknown[]) => Promise<DashboardTriageSummary>>(),
 }));
 
@@ -55,7 +99,7 @@ vi.mock("~/server/admin/queue-counts", () => ({
 }));
 
 vi.mock("~/server/program/features", () => ({
-  getFeatures: async () => ({ SERVICE_HOURS: true, CREW: false }),
+  getFeatures: async () => ({ SERVICE_HOURS: true, CREW: mocks.crewEnabled }),
 }));
 
 vi.mock("./email-quota-card", () => ({
@@ -67,7 +111,10 @@ vi.mock("~/app/_components/session-view-state", () => ({
 }));
 
 vi.mock("~/app/_components/charts", () => ({
-  BarList: () => null,
+  BarList: ({ items }: { items: { key: string; label: string; display?: string }[] }) => {
+    mocks.barItems = items;
+    return null;
+  },
   SegmentBar: () => null,
 }));
 
@@ -89,26 +136,17 @@ vi.mock("~/trpc/server", () => ({
         { id: "t-2", status: "PENDING" },
       ],
       pendingSignupCount: async () => ({ count: mocks.pendingSignupCount }),
-      sessions: async () => [],
+      sessions: async () => mocks.sessions,
       crewSummary: async () => ({
-        patrols: 0,
-        members: 0,
+        patrols: 2,
+        members: 1,
         openFlags: 0,
-        hours: 0,
+        hours: mocks.crewHours,
       }),
       periodSummary: async () => ({
         scope: { label: "26-27 S1", schoolYear: "26-27", quarters: ["Q1"] },
-        rows: [],
-        totals: {
-          total: 42.5,
-          earned: 42.5,
-          extras: 0,
-          punishments: 0,
-          sessions: 10,
-          present: 10,
-          excused: 0,
-          unexcused: 0,
-        },
+        rows: mocks.periodRows,
+        totals: mocks.periodTotals,
       }),
     },
   },
@@ -121,6 +159,21 @@ afterEach(() => {
   mocks.role = "ADMIN";
   mocks.managementReadOnly = false;
   mocks.pendingSignupCount = 7;
+  mocks.crewEnabled = false;
+  mocks.crewHours = 0;
+  mocks.sessions = [];
+  mocks.periodRows = [];
+  mocks.periodTotals = {
+    total: 42.5,
+    earned: 42.5,
+    extras: 0,
+    punishments: 0,
+    sessions: 10,
+    present: 10,
+    excused: 0,
+    unexcused: 0,
+  };
+  mocks.barItems = [];
   mocks.getDashboardTriage.mockReset();
 });
 
@@ -221,5 +274,57 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
     expect(
       screen.queryByRole("heading", { name: "admin.activity.hero.title" }),
     ).toBeNull();
+  });
+
+  it("preserves fractional quarter-hour values across hero, bars, breakdown, crew hours, and recent attendance (#1059)", async () => {
+    mocks.crewEnabled = true;
+    mocks.crewHours = 0.75;
+    mocks.periodRows = [
+      {
+        tutorId: "tutor-1",
+        englishName: "Quarter Tutor",
+        active: true,
+        total: 2.25,
+        sessions: 2,
+      },
+    ];
+    mocks.periodTotals = {
+      total: 2.25,
+      earned: 1.75,
+      extras: 0.75,
+      punishments: 0.25,
+      sessions: 2,
+      present: 2,
+      excused: 0,
+      unexcused: 0,
+    };
+    mocks.sessions = [
+      {
+        id: "sess-q",
+        date: new Date("2026-10-12T00:00:00.000Z"),
+        tutor: { englishName: "Quarter Tutor" },
+        pairing: { subject: "Math" },
+        tutorStatus: "PRESENT",
+        shCount: 0.25,
+        tutees: [{ tuteeId: "t-1", tutee: { englishName: "Emma" } }],
+      },
+    ];
+    mocks.getDashboardTriage.mockResolvedValue({
+      totalOpen: 0,
+      activeQueues: 0,
+      items: [],
+    });
+
+    const { container } = render(await AdminHome(), { wrapper });
+    expect(screen.getByText("2.25", { selector: "p" })).toBeTruthy();
+    expect(mocks.barItems).toEqual([
+      expect.objectContaining({ label: "Quarter Tutor", display: "2.25 h" }),
+    ]);
+    expect(container.textContent).toContain("1.75");
+    expect(container.textContent).toContain("+0.75");
+    expect(container.textContent).toContain("−0.25");
+    expect(container.textContent).toContain("0.75");
+    expect(container.textContent).toContain("0.25");
+    expect(container.textContent).not.toMatch(/\b(2\.3|1\.8|0\.8|0\.3)\b/);
   });
 });

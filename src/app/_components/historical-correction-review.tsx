@@ -50,8 +50,8 @@ export function HistoricalCorrectionReview({
               </dt>
               <dd className="mt-1 break-words">{describe(record.current)}</dd>
             </div>
-            <div className="rounded-lg bg-emerald-50 p-3">
-              <dt className="text-xs font-semibold text-emerald-800">
+            <div className="rounded-lg bg-green-50 p-3">
+              <dt className="text-xs font-semibold text-green-800">
                 {t("after")}
               </dt>
               <dd className="mt-1 break-words">{describe(record.proposed)}</dd>

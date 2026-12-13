@@ -73,7 +73,7 @@ export const localizationRouter = createTRPCRouter({
     .input(
       z.object({
         locale: z.string(),
-        refLocales: z.array(z.string()).optional(),
+        refLocales: z.array(z.string()).max(20).optional(),
       }),
     )
     .query(async ({ ctx, input }) => {

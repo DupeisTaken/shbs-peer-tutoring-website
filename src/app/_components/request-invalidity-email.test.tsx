@@ -100,7 +100,7 @@ it("retains the source-specific appeal reason and version through cancel and reo
   render(ui());
   open();
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.requestEmail.decisionReason }),
+    screen.getByRole("textbox", { name: new RegExp(`^${en.requestEmail.decisionReason}`) }),
     { target: { value: "Draft for the original appeal." } },
   );
   close();
@@ -108,7 +108,7 @@ it("retains the source-specific appeal reason and version through cancel and reo
   open();
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: en.requestEmail.decisionReason,
+      name: new RegExp(`^${en.requestEmail.decisionReason}`),
     }).value,
   ).toBe("Draft for the original appeal.");
   fireEvent.click(
@@ -129,7 +129,7 @@ it("retains a failed decline and its reason through close and reopen", async () 
   render(ui());
   open();
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.requestEmail.decisionReason }),
+    screen.getByRole("textbox", { name: new RegExp(`^${en.requestEmail.decisionReason}`) }),
     { target: { value: "Retain this failed decision draft." } },
   );
   fireEvent.click(
@@ -141,7 +141,7 @@ it("retains a failed decline and its reason through close and reopen", async () 
   expect(screen.getByText(en.requestEmail.declineFailed)).toBeTruthy();
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: en.requestEmail.decisionReason,
+      name: new RegExp(`^${en.requestEmail.decisionReason}`),
     }).value,
   ).toBe("Retain this failed decision draft.");
 });
@@ -158,7 +158,7 @@ it("retains accepted-write recovery across reopening and only reads on retry", a
   render(ui());
   open();
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.requestEmail.decisionReason }),
+    screen.getByRole("textbox", { name: new RegExp(`^${en.requestEmail.decisionReason}`) }),
     { target: { value: "A recorded decision reason." } },
   );
   fireEvent.click(
@@ -191,7 +191,7 @@ it("blocks parent cancel while a child decision is pending", async () => {
   render(ui());
   open();
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.requestEmail.decisionReason }),
+    screen.getByRole("textbox", { name: new RegExp(`^${en.requestEmail.decisionReason}`) }),
     { target: { value: "Reason with pending decision." } },
   );
   fireEvent.click(

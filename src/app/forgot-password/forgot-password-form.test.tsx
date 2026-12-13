@@ -37,6 +37,10 @@ it.each([
     fireEvent.submit(submit.closest("form")!);
     const input = screen.getByRole<HTMLInputElement>("textbox");
     expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe(
+      "forgot-identifier-error",
+    );
+    expect(input.closest("label")?.querySelector('[role="alert"]')).toBeNull();
     expect(mocks.action).not.toHaveBeenCalled();
 
     // Autofilled DOM value submits cleanly.

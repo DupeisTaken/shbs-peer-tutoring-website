@@ -7,6 +7,7 @@ import { getQueryKey } from "@trpc/react-query";
 
 import { api } from "~/trpc/react";
 import { AcademicError } from "~/app/_components/academic-error";
+import { AccountDeletion } from "~/app/_components/account-deletion";
 import { participantNameLabel } from "~/app/_components/participant-name";
 import { useReadOnly } from "~/app/_components/read-only";
 import {
@@ -20,10 +21,7 @@ import {
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import {
-  HIGH_RISK_REVIEW_DELAY_MS,
-  INTERVENTION_REVIEW_DELAY_MS,
-} from "~/lib/confirmation-timing";
+import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import {
   SummaryTable,
   TableAction,
@@ -32,6 +30,7 @@ import {
 } from "~/app/_components/ui/summary-table";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 
@@ -51,6 +50,11 @@ export default function CrewPage() {
 
   const [reviewActive, setReviewActive] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [deleteRecoveryBlocked, setDeleteRecoveryBlocked] = useState(false);
 
   // Preserve historical notification links pointing to /admin/crew#application-* or #request-*.
   useEffect(() => {
@@ -82,7 +86,10 @@ export default function CrewPage() {
   });
   const rosterDenied = useSessionAccessDenied(accessView(roster));
 
-  if (rosterDenied !== denied) setDenied(rosterDenied);
+  if (rosterDenied !== denied) {
+    setDenied(rosterDenied);
+    if (rosterDenied) setDeleteTarget(null);
+  }
 
   const reviewRevoked = reviewActive && rosterDenied;
   const openReview = (action: ReviewedAction) => {
@@ -107,14 +114,25 @@ export default function CrewPage() {
   }, [denied, queryClient]);
 
   const setStatus = api.admin.setCrewStatus.useMutation();
-  const removeCrew = api.admin.deleteCrewMember.useMutation();
   const refreshReviewed = () =>
     settleRefreshes([
       () => invalidateAndReport(utils.admin.crewRoster),
       () => invalidateAndReport(utils.admin.crewSummary),
+      ...(utils.admin.accounts
+        ? [() => invalidateAndReport(utils.admin.accounts)]
+        : []),
+      ...(utils.admin.crewRequests
+        ? [() => invalidateAndReport(utils.admin.crewRequests)]
+        : []),
+      ...(utils.admin.navQueueCounts
+        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
+        : []),
     ]);
 
-  const busy = review.busy || setStatus.isPending || removeCrew.isPending;
+  const busy = review.busy || setStatus.isPending || deleteRecoveryBlocked;
 
   useSessionPageScroll({
     id: "crew-v1",
@@ -212,7 +230,7 @@ export default function CrewPage() {
                   {/* A completed roster response has known totals, including zero. */}
                   <td className="text-right">{u.patrols}</td>
                   <td data-sort-value={u.hours} className="text-right">
-                    {u.hours.toFixed(1)} h
+                    {formatSchoolHours(u.hours)} h
                   </td>
                   <TableActions>
                     {/* Membership context and status changes share the trailing text-link entry point. */}
@@ -244,7 +262,7 @@ export default function CrewPage() {
                         </div>
                         <div>
                           <dt className="muted">{t("admin.crew.col.hours")}</dt>
-                          <dd>{u.hours.toFixed(1)} h</dd>
+                          <dd>{formatSchoolHours(u.hours)} h</dd>
                         </div>
                       </dl>
                     </TableDetails>
@@ -332,38 +350,16 @@ export default function CrewPage() {
                             disabled={
                               busy ||
                               !!roster.error ||
-                              review.blocked(u.id + ":delete")
+                              deleteTarget?.id === u.id
                             }
                             onClick={() =>
-                              openReview({
-                                key: u.id + ":delete",
-                                title: t("admin.crew.deleteConfirm", {
-                                  name: nameFor(
-                                    u.canonicalName === undefined
-                                      ? u.name
-                                      : u.canonicalName,
-                                    u.username,
-                                  ),
-                                }),
-                                description: t("actionReview.crewDeleteHelp"),
-                                confirmLabel: t("common.delete"),
-                                confirmDelayMs: HIGH_RISK_REVIEW_DELAY_MS,
-                                reason: {
-                                  label: t("actionReview.reasonLabel"),
-                                  placeholder: t(
-                                    "actionReview.reasonPlaceholder",
-                                  ),
-                                  required: true,
-                                },
-                                commit: (reason) =>
-                                  removeCrew.mutateAsync({
-                                    userId: u.id,
-                                    reason,
-                                  }),
-                                refresh: refreshReviewed,
-                                approvalId: queuedApprovalId,
-                                renderError: (message) => (
-                                  <AcademicError message={message} />
+                              setDeleteTarget({
+                                id: u.id,
+                                name: nameFor(
+                                  u.canonicalName === undefined
+                                    ? u.name
+                                    : u.canonicalName,
+                                  u.username,
                                 ),
                               })
                             }
@@ -389,6 +385,17 @@ export default function CrewPage() {
       </section>
 
       {!readOnly && !reviewRevoked && review.dialog}
+      {!readOnly && canDeleteCrew && (
+        <AccountDeletion
+          mode="crew"
+          target={rosterDenied ? null : deleteTarget}
+          onClose={() => setDeleteTarget(null)}
+          onDeleted={(id) =>
+            setDeleteTarget((current) => (current?.id === id ? null : current))
+          }
+          onRecoveryChange={setDeleteRecoveryBlocked}
+        />
+      )}
     </div>
   );
 }

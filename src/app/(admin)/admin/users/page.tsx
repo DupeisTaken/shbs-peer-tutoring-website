@@ -169,11 +169,7 @@ export default function UsersPage() {
   // Designed prompt dialog (replaces native window.prompt for the suspension reason).
   const { promptText, dialog } = useDialog();
   const actionReview = useActionReview();
-  const assignUsername = api.admin.backfillStudentUsernames.useMutation({
-    onSuccess: async () => {
-      await Promise.all([invalidate(), utils.account.me.invalidate()]);
-    },
-  });
+  const assignUsername = api.admin.backfillStudentUsernames.useMutation();
   const assignUsernameApprovalId = queuedApprovalId(assignUsername.error);
 
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -216,6 +212,12 @@ export default function UsersPage() {
       await settleRefreshes([
         () => invalidateAndReport(utils.admin.accounts),
         () => invalidateAndReport(utils.admin.appeals),
+        ...(utils.admin.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
       ]);
       setAppealRefreshFailed(false);
       setAppealReview(null);
@@ -226,14 +228,38 @@ export default function UsersPage() {
       setAppealRefreshing(false);
     }
   };
+  const [suspendRefreshing, setSuspendRefreshing] = useState(false);
+  const [suspendRefreshFailed, setSuspendRefreshFailed] = useState(false);
+  const suspendRefreshInFlight = useRef(false);
   const refreshUsers = () =>
-    Promise.all([invalidate(), utils.admin.appeals.invalidate()]);
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.accounts),
+      () => invalidateAndReport(utils.admin.appeals),
+      ...(utils.admin.navQueueCounts
+        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
+        : []),
+    ]);
+  const refreshSuspended = async () => {
+    if (suspendRefreshInFlight.current) return;
+    suspendRefreshInFlight.current = true;
+    setSuspendRefreshing(true);
+    try {
+      await refreshUsers();
+      setSuspendRefreshFailed(false);
+    } catch {
+      setSuspendRefreshFailed(true);
+    } finally {
+      suspendRefreshInFlight.current = false;
+      setSuspendRefreshing(false);
+    }
+  };
   const suspendUser = api.admin.suspendUser.useMutation({
-    onSuccess: refreshUsers,
+    onSuccess: refreshSuspended,
   });
-  const reinstateUser = api.admin.reinstateUser.useMutation({
-    onSuccess: refreshUsers,
-  });
+  const reinstateUser = api.admin.reinstateUser.useMutation();
   const decideAppeal = api.admin.decideAppeal.useMutation({
     onSuccess: async (result, input) => {
       // One account-wide decision can resolve historical duplicate rows. Retain
@@ -1232,6 +1258,32 @@ export default function UsersPage() {
       {suspensionApprovalId && (
         <QueuedApprovalNotice approvalId={suspensionApprovalId} />
       )}
+      {suspendUser.error && !queuedApprovalId(suspendUser.error) && (
+        <InlineNotice tone="error" announcement="alert">
+          {suspendUser.error.message}
+        </InlineNotice>
+      )}
+      {suspendRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={suspendRefreshing}
+              onClick={() => void refreshSuspended()}
+            >
+              {t("managementRecovery.retry", {
+                section: t("admin.users.title"),
+              })}
+            </Button>
+          }
+        >
+          {t("managementRecovery.refreshFailed", {
+            section: t("admin.users.title"),
+          })}
+        </InlineNotice>
+      )}
       {assignUsernameApprovalId ? (
         <QueuedApprovalNotice approvalId={assignUsernameApprovalId} />
       ) : (
@@ -1462,7 +1514,8 @@ export default function UsersPage() {
                           {t("usersDirectory.setupHeadRequired")}
                         </span>
                       )}
-                    {!u.tutorId &&
+                    {!readOnly &&
+                      !u.tutorId &&
                       u.role === "VIEWER" &&
                       u.userId &&
                       !u.isSelf &&
@@ -1511,8 +1564,18 @@ export default function UsersPage() {
                       ) : (
                         <TableAction
                           variant="danger"
-                          disabled={suspendUser.isPending}
+                          disabled={
+                            suspendUser.isPending ||
+                            suspendRefreshing ||
+                            suspendRefreshFailed
+                          }
                           onClick={async () => {
+                            if (
+                              suspendUser.isPending ||
+                              suspendRefreshing ||
+                              suspendRefreshFailed
+                            )
+                              return;
                             const reason = await promptText({
                               title: t("admin.users.suspendTitle"),
                               reasonLabel: t("admin.users.suspendPrompt"),
@@ -1522,7 +1585,14 @@ export default function UsersPage() {
                               required: true,
                               confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
                             });
-                            if (reason === null || !u.userId) return;
+                            if (
+                              reason === null ||
+                              !u.userId ||
+                              suspendUser.isPending ||
+                              suspendRefreshing ||
+                              suspendRefreshFailed
+                            )
+                              return;
                             const trimmed = reason.trim();
                             if (!trimmed) return;
                             suspendUser.mutate({
@@ -1584,9 +1654,9 @@ export default function UsersPage() {
                                   userIds: [userId],
                                 }),
                               refresh: () =>
-                                Promise.all([
-                                  invalidate(),
-                                  utils.account.me.invalidate(),
+                                settleRefreshes([
+                                  () => invalidateAndReport(utils.admin.accounts),
+                                  () => invalidateAndReport(utils.account.me),
                                 ]),
                             });
                           }}
@@ -1662,8 +1732,8 @@ export default function UsersPage() {
           }}
         />
       )}
-      {dialog}
-      {actionReview.dialog}
+      {!readOnly && dialog}
+      {!readOnly && actionReview.dialog}
     </div>
   );
   return (

@@ -95,7 +95,6 @@ export const NAV_SECTIONS: NavSectionDefinition[] = [
         href: "/admin/session-flags",
         labelKey: "admin.nav.links.sessionFlags",
         elevatedOnly: true,
-        feature: "CREW",
         countKey: "sessionFlags",
       },
       {

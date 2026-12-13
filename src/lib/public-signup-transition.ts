@@ -94,12 +94,16 @@ export function publicSignupView(
     return { ...target, state: "unavailable" };
   if (!next.opensAt) return { ...target, state: "awaitingSchedule" };
   const opening = new Date(next.opensAt).getTime();
+  if (!Number.isFinite(opening))
+    return { ...target, opensAt: null, state: "needsReview" };
   if (next.closesAt && opening >= new Date(next.closesAt).getTime())
     return { ...target, state: "needsReview" };
   const executeAt =
     next.refresh?.state === "SCHEDULED"
       ? new Date(next.refresh.executeAt).getTime()
       : null;
+  if (executeAt !== null && !Number.isFinite(executeAt))
+    return { ...target, state: "needsReview" };
   // A promised opening cannot precede the approved activation. Keep the schedule
   // in review until activation is due rather than flipping to pendingActivation
   // while executeAt is still in the future.

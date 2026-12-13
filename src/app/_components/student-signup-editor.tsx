@@ -83,6 +83,7 @@ function SignupEditorForm({
   const locale = useLocale();
   const format = useFormatter();
   const emailHelpId = useId();
+  const subjectNotePrefix = useId();
   const utils = api.useUtils();
   const queryClient = useQueryClient();
   const queryProcedure = managed
@@ -412,69 +413,83 @@ function SignupEditorForm({
     const droppedUnlocked = savedDropped && !droppedLocked;
     const droppedChanged = droppedUnlocked && selectedId !== savedId;
     const droppedInfo = droppedById.get(savedId) ?? droppedById.get(selectedId);
+    const hasNotes =
+      assigned ||
+      droppedLocked ||
+      droppedChanged ||
+      (droppedUnlocked && !droppedChanged) ||
+      (managed && droppedIds.has(selectedId));
+    const noteId = `${subjectNotePrefix}-${key}-notes`;
     return (
-      <label className="block space-y-1">
-        <span className="label">
-          {labels(
-            key === "firstChoiceId"
-              ? "public.signup.fields.firstChoice"
-              : "signupFields.labels.secondSubject",
-          )}
-          <FieldRequirement state={required ? "required" : "optional"} />
-        </span>
-        <select
-          className="select min-h-11 lg:min-h-10"
-          value={selectedId}
-          required={required}
-          disabled={
-            assigned || droppedLocked || authority?.subjectEditingBlocked
-          }
-          onChange={(event) =>
-            change({ [key]: event.target.value || undefined })
-          }
-        >
-          <option value="">
+      <div className="space-y-1">
+        <label className="block space-y-1">
+          <span className="label">
             {labels(
               key === "firstChoiceId"
-                ? "public.signup.placeholders.selectCourse"
-                : "public.signup.options.none",
+                ? "public.signup.fields.firstChoice"
+                : "signupFields.labels.secondSubject",
             )}
-          </option>
-          {subjects.map((subject) => (
-            <option
-              key={subject.id}
-              value={subject.id}
-              disabled={!catalog.some((active) => active.id === subject.id)}
-            >
-              {subject.name}
+            <FieldRequirement state={required ? "required" : "optional"} />
+          </span>
+          <select
+            className="select min-h-11 lg:min-h-10"
+            value={selectedId}
+            required={required}
+            aria-describedby={hasNotes ? noteId : undefined}
+            disabled={
+              assigned || droppedLocked || authority?.subjectEditingBlocked
+            }
+            onChange={(event) =>
+              change({ [key]: event.target.value || undefined })
+            }
+          >
+            <option value="">
+              {labels(
+                key === "firstChoiceId"
+                  ? "public.signup.placeholders.selectCourse"
+                  : "public.signup.options.none",
+              )}
             </option>
-          ))}
-        </select>
-        {assigned && <p className="muted text-xs">{t("assignedLocked")}</p>}
-        {droppedLocked && (
-          <p className="muted text-xs">
-            {droppedInfo?.reopenEligibleAt
-              ? t("droppedLocked", {
-                  date: format.dateTime(
-                    new Date(droppedInfo.reopenEligibleAt),
-                    { dateStyle: "medium", timeStyle: "short" },
-                  ),
-                })
-              : t("droppedLockedGeneric")}
-          </p>
+            {subjects.map((subject) => (
+              <option
+                key={subject.id}
+                value={subject.id}
+                disabled={!catalog.some((active) => active.id === subject.id)}
+              >
+                {subject.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {hasNotes && (
+          <div id={noteId} className="space-y-1">
+            {assigned && <p className="muted text-xs">{t("assignedLocked")}</p>}
+            {droppedLocked && (
+              <p className="muted text-xs">
+                {droppedInfo?.reopenEligibleAt
+                  ? t("droppedLocked", {
+                      date: format.dateTime(
+                        new Date(droppedInfo.reopenEligibleAt),
+                        { dateStyle: "medium", timeStyle: "short" },
+                      ),
+                    })
+                  : t("droppedLockedGeneric")}
+              </p>
+            )}
+            {droppedChanged && (
+              <p className="text-xs font-medium text-amber-800">
+                {t("droppedEditPriorityWarning")}
+              </p>
+            )}
+            {droppedUnlocked && !droppedChanged && (
+              <p className="muted text-xs">{t("droppedEditable")}</p>
+            )}
+            {managed && droppedIds.has(selectedId) && (
+              <p className="muted text-xs">{t("managedDroppedNote")}</p>
+            )}
+          </div>
         )}
-        {droppedChanged && (
-          <p className="text-xs font-medium text-amber-800">
-            {t("droppedEditPriorityWarning")}
-          </p>
-        )}
-        {droppedUnlocked && !droppedChanged && (
-          <p className="muted text-xs">{t("droppedEditable")}</p>
-        )}
-        {managed && droppedIds.has(selectedId) && (
-          <p className="muted text-xs">{t("managedDroppedNote")}</p>
-        )}
-      </label>
+      </div>
     );
   };
   return (
@@ -932,35 +947,37 @@ function OwnedSignupAppeal({
             disabled={busy || changed || readBlocked}
             aria-busy={working}
           >
-            <label className="block space-y-1">
-              <span className="label">
-                {t("reason")}
-                <FieldRequirement state="required" />
-              </span>
-              <textarea
-                className="input min-h-32"
-                rows={4}
-                maxLength={2000}
-                required
-                aria-invalid={attempted && !reason.trim() ? true : undefined}
-                aria-describedby={
-                  attempted && !reason.trim()
-                    ? "owned-signup-appeal-reason-error"
-                    : undefined
-                }
-                value={reason}
-                onChange={(event) => {
-                  setReason(event.target.value);
-                  attempt.current = null;
-                  setHasAttempt(false);
-                }}
-              />
+            <div>
+              <label className="block space-y-1">
+                <span className="label">
+                  {t("reason")}
+                  <FieldRequirement state="required" />
+                </span>
+                <textarea
+                  className="input min-h-32"
+                  rows={4}
+                  maxLength={2000}
+                  required
+                  aria-invalid={attempted && !reason.trim() ? true : undefined}
+                  aria-describedby={
+                    attempted && !reason.trim()
+                      ? "owned-signup-appeal-reason-error"
+                      : undefined
+                  }
+                  value={reason}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    attempt.current = null;
+                    setHasAttempt(false);
+                  }}
+                />
+              </label>
               <FieldError id="owned-signup-appeal-reason-error">
                 {attempted && !reason.trim()
                   ? validationText("enterReason")
                   : null}
               </FieldError>
-            </label>
+            </div>
             <FormActions>
               <Button type="submit" variant="primary">
                 {t(working ? "submitting" : "submit")}

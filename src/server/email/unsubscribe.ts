@@ -78,6 +78,7 @@ function buildCategoryStates(
         canTranslate: boolean;
         suspendedAt: Date | null;
         mergedIntoId: string | null;
+        recoveryVoidedAt: Date | null;
         notificationPreferences: readonly NotificationPreferenceValue[];
       };
     };

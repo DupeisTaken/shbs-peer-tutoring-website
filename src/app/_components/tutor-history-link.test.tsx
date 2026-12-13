@@ -500,3 +500,41 @@ it("retries only reads after a saved link fails to refresh", async () => {
   );
   expect(mock.link).toHaveBeenCalledOnce();
 });
+
+it("keeps Search and Preview enabled on incomplete input and shows inline FieldError diagnostics (#1044)", async () => {
+  render(ui());
+  const copy = await open();
+  const searchBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: copy.search,
+  });
+  expect(searchBtn.disabled).toBe(false);
+  fireEvent.click(searchBtn);
+  const searchInput = screen.getByLabelText(copy.searchAccount);
+  expect(searchInput.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(searchInput);
+  expect(screen.getByRole("alert").textContent).toContain("2");
+
+  fireEvent.change(searchInput, { target: { value: "owner" } });
+  fireEvent.click(searchBtn);
+  await screen.findByRole("option", { name: /owner@example\.test/ });
+
+  const previewBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: copy.preview,
+  });
+  expect(previewBtn.disabled).toBe(false);
+  fireEvent.click(previewBtn);
+  expect(mock.preview).not.toHaveBeenCalled();
+  const select = screen.getByLabelText(copy.chooseAccount);
+  expect(select.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(select);
+
+  fireEvent.change(select, { target: { value: "owner" } });
+  fireEvent.change(screen.getByLabelText(copy.evidence), {
+    target: { value: "short" },
+  });
+  fireEvent.click(previewBtn);
+  expect(mock.preview).not.toHaveBeenCalled();
+  const evidence = screen.getByLabelText(copy.evidence);
+  expect(evidence.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(evidence);
+});

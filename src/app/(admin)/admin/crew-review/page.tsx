@@ -180,8 +180,17 @@ export default function CrewReviewPage() {
       () => invalidateAndReport(utils.admin.crewRequests),
       () => invalidateAndReport(utils.admin.crewIssuedCodes),
       () => invalidateAndReport(utils.admin.crewSummary),
+      ...(utils.admin.accounts
+        ? [() => invalidateAndReport(utils.admin.accounts)]
+        : []),
+      ...(utils.admin.registrationCodes
+        ? [() => invalidateAndReport(utils.admin.registrationCodes)]
+        : []),
       ...(utils.admin.navQueueCounts
         ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
         : []),
     ]);
 
@@ -353,6 +362,7 @@ export default function CrewReviewPage() {
                                 </div>
                               ),
                               confirmLabel: t("admin.crew.accept"),
+                              confirmVariant: "primary",
                               commit: () =>
                                 decideApp.mutateAsync({
                                   applicationId: a.id,
@@ -369,7 +379,7 @@ export default function CrewReviewPage() {
                           {t("admin.crew.accept")}
                         </button>
                         <button
-                          className="btn-secondary btn-sm"
+                          className="btn-danger btn-sm"
                           disabled={
                             busy ||
                             !!applications.error ||
@@ -557,6 +567,7 @@ export default function CrewReviewPage() {
                                 </div>
                               ),
                               confirmLabel: t("admin.crew.approve"),
+                              confirmVariant: "primary",
                               commit: () =>
                                 decideReq.mutateAsync({
                                   requestId: r.id,
@@ -573,7 +584,7 @@ export default function CrewReviewPage() {
                           {t("admin.crew.approve")}
                         </button>
                         <button
-                          className="btn-secondary btn-sm"
+                          className="btn-danger btn-sm"
                           disabled={
                             busy ||
                             !!requests.error ||

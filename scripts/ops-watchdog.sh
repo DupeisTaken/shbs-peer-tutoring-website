@@ -11,7 +11,7 @@ umask 077
 
 # Safely load selected keys from .env without shell execution.
 parse_env_file() {
-  local file="$1" line key raw value
+  local file="$1" line key raw value loaded_keys=" "
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
     [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
@@ -31,9 +31,12 @@ parse_env_file() {
       else
         value="$raw"
       fi
-      if [[ -z "${!key+x}" ]]; then
+      if [[ -z "${!key+x}" || "$loaded_keys" == *" ${key} "* ]]; then
         printf -v "$key" '%s' "$value"
         export "$key"
+        if [[ "$loaded_keys" != *" ${key} "* ]]; then
+          loaded_keys="${loaded_keys}${key} "
+        fi
       fi
     fi
   done < "$file"
@@ -213,6 +216,9 @@ else
     add_alert "app_invalid_status_payload"
   else
     # Match real src/app/api/internal/status/route.ts JSON schema fields.
+    if [[ "$FLAT_BODY" =~ \"ready\"[[:space:]]*:[[:space:]]*false ]]; then
+      add_alert "app_not_ready"
+    fi
     if [[ "$FLAT_BODY" =~ \"degraded\"[[:space:]]*:[[:space:]]*true ]] || [[ "$FLAT_BODY" =~ \"ok\"[[:space:]]*:[[:space:]]*false ]]; then
       add_alert "app_degraded"
     fi
@@ -282,11 +288,15 @@ if [[ "$OPS_CHECK_BACKUP" != "0" ]]; then
       fi
     done < "$STATUS_PROM"
 
-    if (( 10#$BACKUP_LOCK_BLOCKED == 1 )); then
+    BACKUP_LOCK_BLOCKED=$(( 10#$BACKUP_LOCK_BLOCKED ))
+    if (( BACKUP_LOCK_BLOCKED == 1 )); then
       add_alert "backup_lock_blocked"
     fi
-    if (( found_exit == 1 && 10#$BACKUP_EXIT_CODE != 0 )); then
-      add_alert "backup_last_run_failed"
+    if (( found_exit == 1 )); then
+      BACKUP_EXIT_CODE=$(( 10#$BACKUP_EXIT_CODE ))
+      if (( BACKUP_EXIT_CODE != 0 )); then
+        add_alert "backup_last_run_failed"
+      fi
     fi
     if (( 10#$last_success <= 0 )); then
       BACKUP_AGE_SECONDS=-1

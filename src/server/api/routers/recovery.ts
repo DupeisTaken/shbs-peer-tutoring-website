@@ -1,5 +1,7 @@
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { adminProcedure, createTRPCRouter } from "~/server/api/trpc";
+import { databaseScope } from "~/server/db-scope";
 import {
   applyAdmissionRecovery,
   inspectAdmissionRecovery,
@@ -12,6 +14,7 @@ import {
   restoreCheckpointInput,
 } from "~/server/recovery/checkpoint";
 import { readRecoveryReceipt } from "~/server/recovery/receipt";
+import { inTransaction } from "~/server/transactions";
 
 const actionId = z.string().min(1).max(200);
 
@@ -91,9 +94,26 @@ export const recoveryRouter = createTRPCRouter({
     .query(({ ctx, input }) => inspectAdmissionRecovery(ctx.db, input)),
   receipt: adminProcedure
     .input(z.object({ id: actionId }).strict())
-    .query(({ ctx, input }) =>
-      readRecoveryReceipt(ctx.db, input.id, ctx.session.user.id),
-    ),
+    .query(async ({ ctx, input }) => {
+      const ownsTransaction =
+        "$transaction" in ctx.db && !databaseScope.getStore();
+      const receipt = await inTransaction(
+        ctx.db,
+        async (tx) => {
+          if (ownsTransaction)
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+          return readRecoveryReceipt(tx, input.id, ctx.session.user.id);
+        },
+        { isolationLevel: "RepeatableRead" },
+      );
+      if (!receipt) {
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Recovery receipt not found.",
+        });
+      }
+      return receipt;
+    }),
   voidAdmission: adminProcedure
     .input(
       z

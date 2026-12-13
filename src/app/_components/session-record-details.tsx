@@ -1,6 +1,7 @@
 "use client";
 
 import { useFormatter, useTranslations } from "next-intl";
+import { formatSchoolHours } from "~/lib/school-hours-format";
 import { minToHm } from "~/lib/time";
 import type { RouterOutputs } from "~/trpc/react";
 
@@ -48,7 +49,7 @@ export function SessionRecordDetails({
         <div>
           <dt className="label">{t("admin.nav.links.serviceHours")}</dt>
           <dd>
-            {session.shCount.toFixed(1)} ·{" "}
+            {formatSchoolHours(session.shCount)} ·{" "}
             {t("admin.submissions.hourFactor", { factor: session.shFactor })}
           </dd>
         </div>
