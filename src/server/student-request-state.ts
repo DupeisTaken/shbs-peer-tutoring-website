@@ -1,4 +1,5 @@
-import { requireStudentSchoolParticipation } from "./school-departure";
+import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
+import { executionParticipantId } from "./participant-execution";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
 import { notificationSchedule } from "~/lib/notification-facts";
@@ -193,6 +194,10 @@ export async function closeStudentRequest(
     where: { surveyId: row.id, state: "PENDING" },
     data: { state: "DENIED", resolvedAt: now },
   });
+  await tx.studentSignupAppeal.updateMany({
+    where: { surveyId: row.id, state: "PENDING" },
+    data: { state: "REJECTED", resolvedAt: now },
+  });
   return released;
 }
 
@@ -309,7 +314,14 @@ export async function assertStudentRequestAssignable(
   tx: TransactionDb,
   tuteeId: string,
 ) {
-  await requireStudentSchoolParticipation(tx, tuteeId);
+  await requireParticipantSourceParticipation(tx, "TUTEE", tuteeId);
+  if ((await executionParticipantId(tx, "TUTEE", tuteeId)) !== tuteeId) {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "This tutee profile was consolidated into another active profile. Review the current roster before assigning or reactivating it.",
+    });
+  }
   // A malformed later survey attachment cannot turn a closed legacy source into
   // a fresh intake. Ordinary resubmission owns a new profile and request ID.
   if (await tx.legacySignupDecline.findUnique({ where: { tuteeId } }))

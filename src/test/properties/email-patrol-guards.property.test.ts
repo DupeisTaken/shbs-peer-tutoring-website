@@ -1,7 +1,13 @@
 import { createTRPCReact } from "@trpc/react-query";
 import { TRPCError } from "@trpc/server";
 import * as fc from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
+
+vi.mock("~/server/auth", () => ({ auth: async () => null }));
+vi.mock("~/server/db", () => ({ db: {} }));
+
+import { appRouter, type AppRouter } from "~/server/api/root";
 import type { EmailLocale } from "~/lib/email-locale";
 import { notificationEvents } from "~/lib/notification-events";
 import {
@@ -18,13 +24,18 @@ import {
   trpcQueryKey,
   trpcRouterPredicate,
 } from "~/lib/trpc-query-key";
-import type { AppRouter } from "~/server/api/root";
 import {
   UsernameSnapshotConflict,
   isSerializationFailure,
   retryUsernameSnapshot,
 } from "~/server/auth/username-snapshot";
 import { assertObservedTimes } from "~/server/crew/observation-time";
+import {
+  MATCH_GRACE_MIN,
+  patrolOverlapsSessionWindow,
+  resolveMergedSurvivorId,
+} from "~/server/crew/flags";
+import { programDateKey, programMinuteOfDay } from "~/lib/program-time";
 import {
   PATROL_CREDIT_INTERVAL_MS,
   isRecentPatrol,
@@ -43,7 +54,23 @@ import {
   detailedEmailEvents,
   notificationEmailDetail,
 } from "~/server/email/notification-policy";
+import {
+  MAX_REQUEST_DELIVERY_ATTEMPTS,
+  resolveRequestDeliveryTransition,
+} from "~/server/email/request-notice";
+import {
+  QUEUE_FAILURE_WINDOW_SECONDS,
+  QUEUE_STALE_THRESHOLD_SECONDS,
+  evaluateOperationalStatus,
+  evaluateQueueBacklogReasons,
+  type QueueBacklogSnapshot,
+} from "~/server/observability/queue-backlog";
 import { requestNoticeEmailCopy } from "~/server/email/request-notice-copy";
+import {
+  assertRequestNoticeManager,
+  requestNoticeLocale,
+} from "~/server/email/request-notice";
+import type { DomainDb, TransactionDb } from "~/server/transactions";
 import {
   historyInvitationScope,
   invitationPurpose,
@@ -2110,6 +2137,643 @@ describe("Cluster 10: Bounded outbox storage retention safety invariants", () =>
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("assertRequestNoticeManager and requestNoticeLocale reject recovery-voided/merged accounts (#1092)", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("HEAD", "ADMIN", "COORDINATOR", "TUTOR", "STUDENT", "CREW", "VIEWER"),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.constantFrom<EmailLocale>("en", "zh"),
+        fc.constantFrom<EmailLocale>("en", "zh"),
+        async (role, suspended, merged, voided, userLocale, fallbackLocale) => {
+          const ops: string[] = [];
+          const tx = {
+            $queryRaw: async (strings: TemplateStringsArray) => {
+              const sql = strings.join("?");
+              ops.push(sql.includes("FOR SHARE") ? "FOR_SHARE" : "LOCK");
+              return [];
+            },
+            $executeRaw: async () => {
+              ops.push("LOCK");
+              return 0;
+            },
+            user: {
+              findUnique: async () => {
+                ops.push("READ_USER");
+                return {
+                  role,
+                  email: "u@example.test",
+                  emailLocale: userLocale,
+                  suspendedAt: suspended ? new Date("2026-09-01T00:00:00Z") : null,
+                  mergedIntoId: merged ? "survivor" : null,
+                  recoveryVoidedAt: voided ? new Date("2026-09-02T00:00:00Z") : null,
+                };
+              },
+              findFirst: async () => null,
+            },
+            accountEmail: { findUnique: async () => null },
+            tutorApplication: { findUnique: async () => ({ emailLocale: fallbackLocale }) },
+            registrationCode: { findFirst: async () => ({ usedByUserId: "u1" }) },
+          };
+          const allowed =
+            (role === "ADMIN" || role === "HEAD") &&
+            !suspended &&
+            !merged &&
+            !voided;
+          if (allowed) {
+            await expect(
+              assertRequestNoticeManager(tx as unknown as TransactionDb, "u1"),
+            ).resolves.toBeUndefined();
+          } else {
+            await expect(
+              assertRequestNoticeManager(tx as unknown as TransactionDb, "u1"),
+            ).rejects.toMatchObject({ code: "FORBIDDEN" });
+          }
+          expect(ops.indexOf("FOR_SHARE")).toBeGreaterThanOrEqual(0);
+          expect(ops.indexOf("FOR_SHARE")).toBeLessThan(ops.indexOf("READ_USER"));
+
+          const resolvedLocale = await requestNoticeLocale(
+            tx as unknown as DomainDb,
+            {
+              requestKind: "application",
+              requestId: "app-1",
+              recipient: "u@example.test",
+            },
+          );
+          expect(resolvedLocale).toBe(
+            !merged && !voided ? userLocale : fallbackLocale,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 11: real tRPC router page-offset & array-bound schemas (#1131)", () => {
+  const MAX_INT4 = 2_147_483_647;
+  const CUID = "c000000000000000000004001";
+  const UUID = "11111111-1111-4111-8111-111111111111";
+  const NOW = new Date("2026-09-01T12:00:00.000Z");
+
+  const procedures = appRouter._def.procedures as unknown as Record<
+    string,
+    { _def: { inputs: readonly z.ZodTypeAny[] } }
+  >;
+
+  function procedureInputSchema(path: string): z.ZodTypeAny {
+    const schema = procedures[path]?._def.inputs[0];
+    if (!schema) throw new Error(`Missing Zod input schema for ${path}`);
+    return schema;
+  }
+
+  const makeCuids = (n: number) =>
+    Array.from({ length: n }, (_, i) => `c${String(i).padStart(24, "0")}`);
+
+  it("real paginated router schemas accept [0, 10_000] within INT4 OFFSET and reject out-of-range pages", () => {
+    const paginated = [
+      { path: "approval.list", pageSize: 25 },
+      { path: "translationReview.list", pageSize: 30 },
+      { path: "interviewManagement.options", pageSize: 20 },
+    ] as const;
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...paginated),
+        fc.integer({ min: 0, max: 10_000 }),
+        ({ path, pageSize }, page) => {
+          const parsed = procedureInputSchema(path).safeParse({ page });
+          expect(parsed.success).toBe(true);
+          const skip = page * pageSize;
+          expect(Number.isSafeInteger(skip)).toBe(true);
+          expect(skip).toBeGreaterThanOrEqual(0);
+          expect(skip).toBeLessThanOrEqual(MAX_INT4);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...paginated),
+        fc.oneof(
+          fc.integer({ min: -1_000_000, max: -1 }),
+          fc.integer({ min: 10_001, max: 2_147_483_647 }),
+        ),
+        ({ path }, outOfRangePage) => {
+          expect(
+            procedureInputSchema(path).safeParse({ page: outOfRangePage })
+              .success,
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("real bounded-array router schemas accept exact max-length inputs and reject every length above max", () => {
+    const specs: ReadonlyArray<{
+      path: string;
+      max: number;
+      build: (n: number) => unknown;
+    }> = [
+      {
+        path: "tutor.checkAttendanceWarnings",
+        max: 100,
+        build: (n) => ({ pairingId: CUID, date: NOW, tuteeIds: makeCuids(n) }),
+      },
+      {
+        path: "tutor.checkAttendanceWarnings",
+        max: 5,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tuteeIds: [CUID],
+          mergePairingIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "tutor.submitAttendance",
+        max: 100,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tutorStatus: "PRESENT",
+          tutees: makeCuids(n).map((tuteeId) => ({
+            tuteeId,
+            status: "PRESENT",
+          })),
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          comments: "Bounded check",
+        }),
+      },
+      {
+        path: "tutor.submitAttendance",
+        max: 5,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tutorStatus: "PRESENT",
+          tutees: [{ tuteeId: CUID, status: "PRESENT" }],
+          mergePairingIds: makeCuids(n),
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          comments: "Bounded check",
+        }),
+      },
+      {
+        path: "tutor.submitAttendance",
+        max: 20,
+        build: (n) => ({
+          pairingId: CUID,
+          date: NOW,
+          tutorStatus: "PRESENT",
+          tutees: [{ tuteeId: CUID, status: "PRESENT" }],
+          cards: Array.from({ length: n }, () => ({
+            tuteeId: CUID,
+            color: "RED",
+            reason: "Late",
+          })),
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          comments: "Bounded check",
+        }),
+      },
+      {
+        path: "tutor.setAvailability",
+        max: 200,
+        build: (n) => ({ slotIds: makeCuids(n) }),
+      },
+      {
+        path: "crew.submitPatrol",
+        max: 200,
+        build: (n) => ({
+          submissionKey: UUID,
+          observations: makeCuids(n).map((roomId) => ({
+            roomId,
+            headcount: "ONE",
+          })),
+        }),
+      },
+      {
+        path: "corrections.correctPatrol",
+        max: 200,
+        build: (n) => ({
+          id: CUID,
+          expectedUpdatedAt: NOW,
+          reason: "Bounded patrol check",
+          note: null,
+          observations: makeCuids(n).map((id) => ({
+            id,
+            headcount: "ONE",
+            observedAt: NOW,
+            roomId: CUID,
+          })),
+        }),
+      },
+      {
+        path: "home.reorderSections",
+        max: 200,
+        build: (n) => ({ ids: makeCuids(n) }),
+      },
+      {
+        path: "home.reorderPages",
+        max: 200,
+        build: (n) => ({ ids: makeCuids(n) }),
+      },
+      {
+        path: "i18n.reorderLanguages",
+        max: 50,
+        build: (n) => ({
+          codes: Array.from({ length: n }, (_, i) => `l${i}`),
+        }),
+      },
+      {
+        path: "localization.strings",
+        max: 20,
+        build: (n) => ({
+          locale: "zh",
+          refLocales: Array.from({ length: n }, (_, i) => `l${i}`),
+        }),
+      },
+      {
+        path: "admin.reorderCatalogue",
+        max: 500,
+        build: (n) => ({ kind: "levels", ids: makeCuids(n) }),
+      },
+      {
+        path: "admin.createPairing",
+        max: 100,
+        build: (n) => ({
+          tutorId: CUID,
+          timeSlotId: CUID,
+          subject: "Math",
+          tuteeIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "admin.updatePairing",
+        max: 100,
+        build: (n) => ({
+          id: CUID,
+          tutorId: CUID,
+          timeSlotId: CUID,
+          subject: "Math",
+          tuteeIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "admin.updateTutee",
+        max: 200,
+        build: (n) => ({
+          id: CUID,
+          expectedUpdatedAt: NOW,
+          englishName: "Student",
+          status: "ACTIVE",
+          slotIds: makeCuids(n),
+        }),
+      },
+      {
+        path: "admin.assignSignup",
+        max: 50,
+        build: (n) => ({
+          tuteeId: CUID,
+          expectedUpdatedAt: NOW,
+          assignments: makeCuids(n).map((tutorId) => ({
+            subject: "Math",
+            tutorId,
+          })),
+        }),
+      },
+      {
+        path: "admin.batchUpdateSubjects",
+        max: 500,
+        build: (n) => ({ ids: makeCuids(n), active: true }),
+      },
+      {
+        path: "admin.recordMeetingAttendance",
+        max: 500,
+        build: (n) => ({
+          meetingId: CUID,
+          entries: makeCuids(n).map((tutorId) => ({
+            tutorId,
+            status: "PRESENT",
+          })),
+        }),
+      },
+      {
+        path: "admin.setPatrolOrder",
+        max: 500,
+        build: (n) => ({ roomIds: makeCuids(n) }),
+      },
+    ];
+
+    for (const spec of specs) {
+      const schema = procedureInputSchema(spec.path);
+      expect(
+        schema.safeParse(spec.build(spec.max)).success,
+        `${spec.path} should accept exact max (${spec.max})`,
+      ).toBe(true);
+    }
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...specs),
+        fc.integer({ min: 1, max: 25 }),
+        (spec, excess) => {
+          const schema = procedureInputSchema(spec.path);
+          expect(schema.safeParse(spec.build(spec.max + excess)).success).toBe(
+            false,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 12: Windowed queue backlog readiness & request-notice retry transitions (#1090)", () => {
+  it("evaluateOperationalStatus is completely invariant to arbitrary historical counts and isolates slot readiness from queue alerts", () => {
+    const countArb = fc.integer({ min: 0, max: 500 });
+    const ageArb = fc.integer({ min: 0, max: 1200 });
+    const snapshotArb: fc.Arbitrary<Extract<QueueBacklogSnapshot, { available: true }>> =
+      fc.record({
+        available: fc.constant(true as const),
+        fetchedAt: fc.constant(1_700_000_000_000),
+        windowSeconds: fc.constant(QUEUE_FAILURE_WINDOW_SECONDS),
+        emailDelivery: fc.record({
+          pending: countArb,
+          failed: fc.integer({ min: 0, max: 3 }),
+          uncertain: fc.integer({ min: 0, max: 3 }),
+          oldestPendingSeconds: ageArb,
+        }),
+        sessionNotice: fc.record({
+          pending: countArb,
+          failed: fc.integer({ min: 0, max: 3 }),
+          blocked: fc.integer({ min: 0, max: 3 }),
+          oldestPendingSeconds: ageArb,
+        }),
+        studentSignupNotice: fc.record({
+          pending: countArb,
+          failed: fc.integer({ min: 0, max: 3 }),
+          oldestPendingSeconds: ageArb,
+        }),
+        scheduledProgramRefresh: fc.record({
+          due: countArb,
+          blocked: fc.integer({ min: 0, max: 3 }),
+          failed: fc.integer({ min: 0, max: 3 }),
+          oldestDueSeconds: ageArb,
+        }),
+        historical: fc.record({
+          emailDelivery: fc.record({ failed: countArb, uncertain: countArb }),
+          sessionNotice: fc.record({ failed: countArb, blocked: countArb }),
+          studentSignupNotice: fc.record({ failed: countArb }),
+          scheduledProgramRefresh: fc.record({ blocked: countArb, failed: countArb }),
+        }),
+      });
+
+    fc.assert(
+      fc.property(
+        snapshotArb,
+        fc.record({
+          emailDelivery: fc.record({ failed: countArb, uncertain: countArb }),
+          sessionNotice: fc.record({ failed: countArb, blocked: countArb }),
+          studentSignupNotice: fc.record({ failed: countArb }),
+          scheduledProgramRefresh: fc.record({ blocked: countArb, failed: countArb }),
+        }),
+        fc.boolean(),
+        fc.record({
+          configured: fc.boolean(),
+          waiting: fc.integer({ min: 0, max: 5 }),
+          active: fc.integer({ min: 0, max: 20 }),
+          max: fc.constantFrom(0, 10, 20),
+        }),
+        fc.record({
+          started: fc.boolean(),
+          connected: fc.boolean(),
+        }),
+        fc.record({
+          degraded: fc.boolean(),
+          degradedWorkers: fc.array(
+            fc.constantFrom("notifications", "session-planning", "school-hours"),
+            { maxLength: 2 },
+          ),
+        }),
+        (queues, otherHistorical, shuttingDown, dbPool, pgListener, workers) => {
+          const evalA = evaluateOperationalStatus({
+            shuttingDown,
+            dbPool,
+            pgListener,
+            workers,
+            queues,
+          });
+          const evalB = evaluateOperationalStatus({
+            shuttingDown,
+            dbPool,
+            pgListener,
+            workers,
+            queues: { ...queues, historical: otherHistorical },
+          });
+
+          // Historical counts never alter ok, ready, degraded, or reasons.
+          expect(evalA).toEqual(evalB);
+          expect(evalA.reasons).toEqual([
+            ...evalA.readinessReasons,
+            ...evalA.queueReasons,
+          ]);
+          expect(evalA.ready).toBe(
+            !shuttingDown && evalA.readinessReasons.length === 0,
+          );
+          expect(evalA.degraded).toBe(evalA.reasons.length > 0);
+          expect(evalA.ok).toBe(!shuttingDown && !evalA.degraded);
+
+          // Queue backlog reasons alone never flip ready to false.
+          const healthyInfra = evaluateOperationalStatus({
+            shuttingDown: false,
+            dbPool: { configured: true, waiting: 0, active: 1, max: 20 },
+            pgListener: { started: true, connected: true },
+            workers: { degraded: false, degradedWorkers: [] },
+            queues,
+          });
+          expect(healthyInfra.ready).toBe(true);
+          expect(healthyInfra.readinessReasons).toEqual([]);
+          expect(healthyInfra.queueReasons).toEqual(
+            evaluateQueueBacklogReasons(queues, QUEUE_STALE_THRESHOLD_SECONDS),
+          );
+
+          // Unavailable queues always fail closed on readiness.
+          const unavailable = evaluateOperationalStatus({
+            shuttingDown: false,
+            dbPool: { configured: true, waiting: 0, active: 1, max: 20 },
+            pgListener: { started: true, connected: true },
+            workers: { degraded: false, degradedWorkers: [] },
+            queues: { available: false, fetchedAt: 0 },
+          });
+          expect(unavailable.ready).toBe(false);
+          expect(unavailable.readinessReasons).toContain("queues_unavailable");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveRequestDeliveryTransition keeps StudentSignupNotice PENDING while retries remain and transitions to FAILED only on terminal exhaustion", () => {
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 1, max: 12 }),
+        fc.integer({ min: 1, max: 8 }),
+        (sent, isCurrent, attempts, maxAttempts) => {
+          const res = resolveRequestDeliveryTransition({
+            sent,
+            isCurrent,
+            attempts,
+            maxAttempts,
+          });
+          // Must always satisfy PostgreSQL StudentSignupNotice_state_check.
+          expect(["PENDING", "SENT", "FAILED", "BLOCKED"]).toContain(
+            res.signupNoticeState,
+          );
+          if (sent) {
+            expect(res.deliveryStatus).toBe("SENT");
+            expect(res.signupNoticeState).toBe("SENT");
+            expect(res.terminal).toBe(true);
+          } else if (!isCurrent) {
+            expect(res.deliveryStatus).toBe("SUPERSEDED");
+            expect(res.signupNoticeState).toBe("BLOCKED");
+            expect(res.terminal).toBe(true);
+          } else if (attempts >= maxAttempts) {
+            expect(res.deliveryStatus).toBe("FAILED");
+            expect(res.signupNoticeState).toBe("FAILED");
+            expect(res.terminal).toBe(true);
+          } else {
+            expect(res.deliveryStatus).toBe("PENDING");
+            expect(res.signupNoticeState).toBe("PENDING");
+            expect(res.terminal).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Multi-attempt sequence using default MAX_REQUEST_DELIVERY_ATTEMPTS (5).
+    for (let attempt = 1; attempt < MAX_REQUEST_DELIVERY_ATTEMPTS; attempt++) {
+      const transient = resolveRequestDeliveryTransition({
+        sent: false,
+        isCurrent: true,
+        attempts: attempt,
+      });
+      expect(transient.signupNoticeState).toBe("PENDING");
+      expect(transient.terminal).toBe(false);
+    }
+    const exhausted = resolveRequestDeliveryTransition({
+      sent: false,
+      isCurrent: true,
+      attempts: MAX_REQUEST_DELIVERY_ATTEMPTS,
+    });
+    expect(exhausted.signupNoticeState).toBe("FAILED");
+    expect(exhausted.terminal).toBe(true);
+  });
+});
+
+describe("Cluster 13: Patrol window matching & transitive merged survivor resolution (#1102, #1106)", () => {
+  it("#1102 patrolOverlapsSessionWindow enforces exact MATCH_GRACE_MIN bounds, room/online guards, and non-midnight Session.date invariance", () => {
+    const tzArb = fc.constantFrom("Asia/Shanghai", "UTC", "America/New_York");
+    fc.assert(
+      fc.property(
+        tzArb,
+        fc.integer({ min: 60, max: 1200 }),
+        fc.integer({ min: 30, max: 120 }),
+        fc.integer({ min: 0, max: 86_399_999 }),
+        fc.integer({ min: -60, max: 60 }),
+        fc.boolean(),
+        fc.boolean(),
+        (timeZone, startMin, duration, utcMsOfDay, minuteDelta, online, sameRoom) => {
+          const endMin = Math.min(1439, startMin + duration);
+          // Pick a base UTC day 2026-09-15 with arbitrary non-midnight UTC time-of-day
+          const sessionDate = new Date(
+            Date.UTC(2026, 8, 15, 0, 0, 0, 0) + utcMsOfDay,
+          );
+          const probeTime = new Date(
+            Date.UTC(2026, 8, 15, 0, 0, 0, 0) +
+              (startMin + minuteDelta) * 60_000,
+          );
+          const session = {
+            actualRoomId: "room-A",
+            online,
+            date: sessionDate,
+            startMin,
+            endMin,
+          };
+          const obs = {
+            roomId: sameRoom ? "room-A" : "room-B",
+            observedAt: probeTime,
+          };
+          const matched = patrolOverlapsSessionWindow(session, obs, timeZone);
+
+          const expectedSameDay =
+            programDateKey(probeTime, timeZone) === "2026-09-15";
+          const obsMin = programMinuteOfDay(probeTime, timeZone);
+          const expectedInWindow =
+            obsMin >= startMin - MATCH_GRACE_MIN &&
+            obsMin <= endMin + MATCH_GRACE_MIN;
+
+          expect(matched).toBe(
+            !online && sameRoom && expectedSameDay && expectedInWindow,
+          );
+          // Invariance to Session.date's UTC time-of-day component
+          const midnightSession = {
+            ...session,
+            date: new Date("2026-09-15T00:00:00.000Z"),
+          };
+          expect(matched).toBe(
+            patrolOverlapsSessionWindow(midnightSession, obs, timeZone),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1106 resolveMergedSurvivorId converges to terminal root across multi-hop chains, is idempotent, and returns null on cycles", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(safeIdArb(2, 8), { minLength: 1, maxLength: 8 }),
+        (chain) => {
+          const map = new Map<string, string>();
+          for (let i = 0; i < chain.length - 1; i++) {
+            map.set(chain[i]!, chain[i + 1]!);
+          }
+          const terminal = chain[chain.length - 1]!;
+          for (const node of chain) {
+            const resolved = resolveMergedSurvivorId(node, map);
+            expect(resolved).toBe(terminal);
+            expect(resolveMergedSurvivorId(resolved!, map)).toBe(terminal);
+          }
+          // Inserting a back-edge creates a cycle/lasso -> every node on/leading into cycle returns null
+          const cyclic = new Map(map);
+          cyclic.set(terminal, chain[0]!);
+          for (const node of chain) {
+            expect(resolveMergedSurvivorId(node, cyclic)).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

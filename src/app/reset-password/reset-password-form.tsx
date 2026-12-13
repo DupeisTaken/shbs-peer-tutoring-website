@@ -64,25 +64,27 @@ export function ResetPasswordForm({ token }: { token: string }) {
     >
       <input type="hidden" name="token" value={token} />
 
-      <label className="space-y-1">
-        <span className="label">{t("auth.reset.fields.newPassword")}</span>
-        <input
-          name="password"
-          type="password"
-          required
-          minLength={NEW_PASSWORD_MIN_LENGTH}
-          maxLength={PASSWORD_MAX_LENGTH}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          aria-invalid={attempted && passwordTooShort ? true : undefined}
-          aria-describedby={
-            attempted && passwordTooShort
-              ? "reset-password-length reset-password-error"
-              : "reset-password-length"
-          }
-          autoComplete="new-password"
-          className="input"
-        />
+      <div className="space-y-1">
+        <label className="block space-y-1">
+          <span className="label">{t("auth.reset.fields.newPassword")}</span>
+          <input
+            name="password"
+            type="password"
+            required
+            minLength={NEW_PASSWORD_MIN_LENGTH}
+            maxLength={PASSWORD_MAX_LENGTH}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            aria-invalid={attempted && passwordTooShort ? true : undefined}
+            aria-describedby={
+              attempted && passwordTooShort
+                ? "reset-password-length reset-password-error"
+                : "reset-password-length"
+            }
+            autoComplete="new-password"
+            className="input"
+          />
+        </label>
         <span id="reset-password-length" className="muted block text-xs">
           {t("auth.reset.passwordLength", {
             min: NEW_PASSWORD_MIN_LENGTH,
@@ -98,25 +100,29 @@ export function ResetPasswordForm({ token }: { token: string }) {
                 })
             : null}
         </FieldError>
-      </label>
+      </div>
 
-      <label className="space-y-1">
-        <span className="label">{t("auth.reset.fields.confirmPassword")}</span>
-        <input
-          name="confirm"
-          type="password"
-          required
-          minLength={NEW_PASSWORD_MIN_LENGTH}
-          maxLength={PASSWORD_MAX_LENGTH}
-          value={confirm}
-          onChange={(event) => setConfirm(event.target.value)}
-          aria-invalid={attempted && confirmInvalid ? true : undefined}
-          aria-describedby={
-            attempted && confirmInvalid ? "reset-confirm-error" : undefined
-          }
-          autoComplete="new-password"
-          className="input"
-        />
+      <div>
+        <label className="block space-y-1">
+          <span className="label">
+            {t("auth.reset.fields.confirmPassword")}
+          </span>
+          <input
+            name="confirm"
+            type="password"
+            required
+            minLength={NEW_PASSWORD_MIN_LENGTH}
+            maxLength={PASSWORD_MAX_LENGTH}
+            value={confirm}
+            onChange={(event) => setConfirm(event.target.value)}
+            aria-invalid={attempted && confirmInvalid ? true : undefined}
+            aria-describedby={
+              attempted && confirmInvalid ? "reset-confirm-error" : undefined
+            }
+            autoComplete="new-password"
+            className="input"
+          />
+        </label>
         <FieldError id="reset-confirm-error">
           {attempted && confirmInvalid
             ? !confirm
@@ -124,7 +130,7 @@ export function ResetPasswordForm({ token }: { token: string }) {
               : validationText("passwordsMustMatch")
             : null}
         </FieldError>
-      </label>
+      </div>
 
       {state?.error && (
         <p role="alert" className="text-sm text-red-700">

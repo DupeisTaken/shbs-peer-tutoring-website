@@ -73,7 +73,7 @@ describe("IntlProvider external bundle SSR bridge", () => {
   });
 });
 
-describe("IntlProvider RTL direction sync and bundle loader recovery (#1035)", () => {
+describe("IntlProvider RTL direction sync and bundle loader recovery (#1035, #1149)", () => {
   it("synchronizes document.documentElement.dir and lang across client locale transitions", () => {
     const { rerender } = render(
       <IntlProvider locale="en" messages={{ common: { loading: "Loading" } }}>
@@ -168,6 +168,7 @@ describe("IntlProvider RTL direction sync and bundle loader recovery (#1035)", (
       retry[0]!.onload?.(new Event("load"));
     });
     expect(screen.getByTestId("label").textContent).toBe("覆盖加载中");
+    expect(bundleScripts(bundleId)).toHaveLength(0);
   });
 
   it("treats onload without registry population as a failure, removes the script, and retries", () => {
@@ -200,6 +201,7 @@ describe("IntlProvider RTL direction sync and bundle loader recovery (#1035)", (
       retry[0]!.onload?.(new Event("load"));
     });
     expect(screen.getByTestId("label").textContent).toBe("Recovered");
+    expect(bundleScripts(bundleId)).toHaveLength(0);
   });
 
   it("stops retrying after bounded attempts and cleans up timers/scripts on unmount", () => {
@@ -310,5 +312,61 @@ describe("IntlProvider RTL direction sync and bundle loader recovery (#1035)", (
       bundleScripts(bundleB)[0]!.onload?.(new Event("load"));
     });
     expect(screen.getByTestId("label").textContent).toBe("覆盖 B");
+    expect(bundleScripts(bundleB)).toHaveLength(0);
+  });
+
+  it("deduplicates concurrent bundle script loads across mounts and removes injected scripts on load or final unmount (#1149)", () => {
+    const bundleId = "test-intl:dedup-1149";
+    const scriptUrl = "/api/i18n/bundle/en/public/dedup1149";
+
+    const first = render(
+      <IntlProvider locale="en" bundleId={bundleId} scriptUrl={scriptUrl}>
+        <Greeting />
+      </IntlProvider>,
+    );
+    const second = render(
+      <IntlProvider locale="en" bundleId={bundleId} scriptUrl={scriptUrl}>
+        <Greeting />
+      </IntlProvider>,
+    );
+
+    expect(bundleScripts(bundleId)).toHaveLength(1);
+
+    // Unmounting one consumer keeps the shared script active for the remaining consumer.
+    first.unmount();
+    expect(bundleScripts(bundleId)).toHaveLength(1);
+
+    // Unmounting the final consumer detaches handlers and removes the script from document.head.
+    const pendingScript = bundleScripts(bundleId)[0]!;
+    second.unmount();
+    expect(bundleScripts(bundleId)).toHaveLength(0);
+    expect(pendingScript.onload).toBeNull();
+    expect(pendingScript.onerror).toBeNull();
+
+    // Concurrent consumers both receive the loaded catalog and leave zero leaked scripts.
+    const third = render(
+      <IntlProvider locale="en" bundleId={bundleId} scriptUrl={scriptUrl}>
+        <Greeting />
+      </IntlProvider>,
+    );
+    const fourth = render(
+      <IntlProvider locale="en" bundleId={bundleId} scriptUrl={scriptUrl}>
+        <Greeting />
+      </IntlProvider>,
+    );
+    expect(bundleScripts(bundleId)).toHaveLength(1);
+
+    act(() => {
+      getI18nBundleRegistry()[bundleId] = { common: { loading: "Loaded Together" } };
+      bundleScripts(bundleId)[0]!.onload?.(new Event("load"));
+    });
+    expect(bundleScripts(bundleId)).toHaveLength(0);
+    expect(screen.getAllByTestId("label").map((el) => el.textContent)).toEqual([
+      "Loaded Together",
+      "Loaded Together",
+    ]);
+
+    third.unmount();
+    fourth.unmount();
   });
 });

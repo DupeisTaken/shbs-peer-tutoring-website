@@ -278,7 +278,7 @@ export function PublicHeaderFrame({
   }
 
   return (
-    <header className="w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xs">
+    <header className="no-print w-full border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xs">
       {headerContent}
     </header>
   );

@@ -38,6 +38,7 @@ import {
 } from "~/server/transactions";
 import { normalizeEmailLocale } from "~/lib/email-locale";
 import {
+  assertEmailMatchedTutorReusable,
   deliverRegistrationCodeEmail,
   issueRegistrationCode,
 } from "~/server/auth/registration";
@@ -364,6 +365,22 @@ async function promoteApplicantToTutorInLockedTx(
         message:
           "Account and tutor ownership differ. Ask Head to review the account linkage before approving.",
       });
+    if (existing) {
+      const freshAdmission =
+        Boolean(hasLogin?.recoveryVoidedAt) &&
+        (await isFreshAdmissionCapture(db, applicationId));
+      await assertEmailMatchedTutorReusable(
+        db,
+        existing.id,
+        hasLogin &&
+          (hasLogin.emailVerifiedAt ||
+            freshAdmission ||
+            rosterOwner?.id === hasLogin.id)
+          ? hasLogin.id
+          : null,
+        { allowVoidedUserId: freshAdmission ? (hasLogin?.id ?? null) : null },
+      );
+    }
 
     // A verified account already owns its name; a historical application cannot
     // replace it when participation is granted. Unlinked applicants establish a new name.

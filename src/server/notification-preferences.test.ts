@@ -25,6 +25,7 @@ const caller = (role: Session["role"] = "ADMIN") =>
   });
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
+  await db.emailDelivery.deleteMany({ where: { userId } });
   await db.user.deleteMany({ where: { id: userId } });
   await db.programSettings.upsert({
     where: { id: "program" },
@@ -44,6 +45,7 @@ beforeEach(async () => {
 afterAll(async () => {
   try {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
+    await db.emailDelivery.deleteMany({ where: { userId } });
     await db.user.deleteMany({ where: { id: userId } });
   } finally {
     await db.$disconnect();

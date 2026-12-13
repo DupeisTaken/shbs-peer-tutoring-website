@@ -177,6 +177,12 @@ afterEach(cleanup);
 it("requires a password to promote/remove/add while leaving code entry available", () => {
   view(<AccountEmails />);
   expect(
+    screen.getByRole("button", { name: "Remove" }).className,
+  ).toContain("btn-danger");
+  expect(
+    screen.getByRole("button", { name: "Cancel pending" }).className,
+  ).toContain("btn-danger");
+  expect(
     screen
       .getByRole("button", { name: "Make primary" })
       .hasAttribute("disabled"),
@@ -852,4 +858,74 @@ it("lets admins enable immediately with the current value for conflict checking"
     enabled: true,
     expectedEnabled: false,
   });
+});
+
+it("keeps #associated-emails and #notification-preferences section anchors mounted during loading and denial (#1086)", () => {
+  mocks.data = undefined;
+  mocks.emailError = null;
+  const origPref = mocks.preferenceData;
+  (mocks as { preferenceData: unknown }).preferenceData = undefined;
+  try {
+    const rendered = view(
+      <>
+        <AccountEmails />
+        <EmailPreferences />
+      </>,
+    );
+    const emailsSection = document.getElementById("associated-emails");
+    const prefsSection = document.getElementById("notification-preferences");
+    expect(emailsSection?.tagName).toBe("SECTION");
+    expect(emailsSection?.className).toContain("scroll-mt-24");
+    expect(prefsSection?.tagName).toBe("SECTION");
+    expect(prefsSection?.className).toContain("scroll-mt-24");
+
+    mocks.emailError = { message: "Denied", data: { code: "FORBIDDEN" } };
+    rendered.rerender(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <AccountEmails />
+        <EmailPreferences />
+      </NextIntlClientProvider>,
+    );
+    expect(document.getElementById("associated-emails")).not.toBeNull();
+    expect(document.getElementById("notification-preferences")).not.toBeNull();
+  } finally {
+    (mocks as { preferenceData: unknown }).preferenceData = origPref;
+  }
+});
+
+it("focuses the detached Current password input when add-email submits with a valid email and empty password (#1119)", () => {
+  view(<AccountEmails />);
+  const emailInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.addLabel,
+  );
+  const passwordInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.password,
+  );
+  fireEvent.change(emailInput, { target: { value: "new@example.test" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(passwordInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.formValidation.enterPassword)).toBeTruthy();
+  expect(document.activeElement).toBe(passwordInput);
+});
+
+it("focuses the add-email input when password is provided and email is invalid (#1119)", () => {
+  view(<AccountEmails />);
+  const emailInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.addLabel,
+  );
+  const passwordInput = screen.getByLabelText<HTMLInputElement>(
+    messages.accountEmails.password,
+  );
+  fireEvent.change(passwordInput, { target: { value: "synthetic-password" } });
+  fireEvent.change(emailInput, { target: { value: "not-an-email" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.accountEmails.add }),
+  );
+  expect(mocks.request).not.toHaveBeenCalled();
+  expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(messages.formValidation.enterValidEmail)).toBeTruthy();
+  expect(document.activeElement).toBe(emailInput);
 });

@@ -300,6 +300,7 @@ vi.mock("~/trpc/react", () => ({
     useUtils: () => ({
       admin: {
         auditLog: { invalidate: vi.fn() },
+        auditLogPage: { invalidate: vi.fn() },
         disciplinaryCards: { invalidate: vi.fn() },
       },
     }),
@@ -326,7 +327,13 @@ vi.mock("~/trpc/react", () => ({
           isFetching: false,
         }),
       },
-      auditLog: { useQuery: () => ({ data: state.audit }) },
+      auditLogPage: {
+        useQuery: () => ({
+          data: { entries: state.audit, hasMore: false },
+          isSuccess: true,
+          isFetching: false,
+        }),
+      },
       auditLogDetail: {
         _def: () => ({ path: ["admin", "auditLogDetail"] }),
         useQuery: () => ({ data: state.audit[0] }),

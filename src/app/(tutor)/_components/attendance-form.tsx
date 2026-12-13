@@ -616,12 +616,16 @@ export function AttendanceForm({
             </select>
           </label>
           {tutorStatus === "TUTOR_ABSENT" && (
-            <label className="block space-y-1">
-              <span className="label">
+            <div className="space-y-1">
+              <label
+                htmlFor="attendance-tutor-absent-reason"
+                className="label"
+              >
                 {t("tutor.attendance.tutorAbsentReason")}{" "}
                 <FieldRequirement state="required" />
-              </span>
+              </label>
               <input
+                id="attendance-tutor-absent-reason"
                 {...register("tutorAbsentReason")}
                 aria-invalid={
                   attempted && tutorAbsentReasonMissing ? true : undefined
@@ -638,13 +642,16 @@ export function AttendanceForm({
                   ? t("tutor.attendance.errors.absenceReason")
                   : null}
               </FieldError>
-            </label>
+            </div>
           )}
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-1">
-              <span className="label">{t("tutor.attendance.start")}</span>
+            <div className="space-y-1">
+              <label htmlFor="attendance-start" className="label">
+                {t("tutor.attendance.start")}
+              </label>
               <div className="flex gap-2">
                 <input
+                  id="attendance-start"
                   type="time"
                   {...register("startTime")}
                   aria-invalid={
@@ -670,11 +677,14 @@ export function AttendanceForm({
                   ? validationText("requiredField")
                   : null}
               </FieldError>
-            </label>
-            <label className="space-y-1">
-              <span className="label">{t("tutor.attendance.end")}</span>
+            </div>
+            <div className="space-y-1">
+              <label htmlFor="attendance-end" className="label">
+                {t("tutor.attendance.end")}
+              </label>
               <div className="flex gap-2">
                 <input
+                  id="attendance-end"
                   type="time"
                   {...register("endTime")}
                   aria-invalid={attempted && endTimeMissing ? true : undefined}
@@ -698,7 +708,7 @@ export function AttendanceForm({
                   ? validationText("requiredField")
                   : null}
               </FieldError>
-            </label>
+            </div>
           </div>
           {/* Where the session ran — the room used (or online). Lets the crew validate attendance.
               Multiple sessions may share a room at the same time in attendance surveys. */}
@@ -800,10 +810,24 @@ export function AttendanceForm({
                         ))}
                       </select>
                       {status === "EXCUSED_ABSENT" && (
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 basis-full space-y-1">
+                          <label
+                            htmlFor={`attendance-excused-${t2.tuteeId}-reason`}
+                            className="label"
+                          >
+                            <span className="sr-only">
+                              {participantNameLabel(
+                                t2.tutee.englishName,
+                                t2.tutee.user?.username,
+                                t("participantNames.unnamed"),
+                              )}{" "}
+                            </span>
+                            {t("tutor.attendance.reasonRequired")}{" "}
+                            <FieldRequirement state="required" />
+                          </label>
                           <input
+                            id={`attendance-excused-${t2.tuteeId}-reason`}
                             className="input w-full min-w-0"
-                            placeholder={t("tutor.attendance.reasonRequired")}
                             aria-invalid={
                               attempted &&
                               missingExcusedTuteeIds.has(t2.tuteeId)
@@ -967,17 +991,31 @@ export function AttendanceForm({
                       >
                         <option value="">{t("tutor.attendance.noCard")}</option>
                         <option value="YELLOW">
-                          🟨 {t("tutor.attendance.yellow")}
+                          {t("tutor.attendance.yellow")}
                         </option>
                         <option value="RED">
-                          🟥 {t("tutor.attendance.red")}
+                          {t("tutor.attendance.red")}
                         </option>
                       </select>
                       {(color === "YELLOW" || color === "RED") && (
-                        <div className="min-w-0 flex-1">
+                        <div className="min-w-0 basis-full space-y-1">
+                          <label
+                            htmlFor={`attendance-card-${t2.tuteeId}-reason`}
+                            className="label"
+                          >
+                            <span className="sr-only">
+                              {participantNameLabel(
+                                t2.tutee.englishName,
+                                t2.tutee.user?.username,
+                                t("participantNames.unnamed"),
+                              )}{" "}
+                            </span>
+                            {t("tutor.attendance.reasonRequired")}{" "}
+                            <FieldRequirement state="required" />
+                          </label>
                           <input
+                            id={`attendance-card-${t2.tuteeId}-reason`}
                             className="input w-full min-w-0"
-                            placeholder={t("tutor.attendance.reasonRequired")}
                             aria-invalid={
                               cardReasonMissing ? true : undefined
                             }

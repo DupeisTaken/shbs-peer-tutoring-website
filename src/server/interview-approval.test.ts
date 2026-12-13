@@ -5,7 +5,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
 import { databaseScope } from "~/server/db-scope";
-import { fingerprint, queueProposal } from "~/server/approvals";
+import { ApprovalQueued, fingerprint, queueProposal } from "~/server/approvals";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { interviewHoursId } from "~/server/interview-hours";
 import { lockAccountProfile } from "~/server/account-profile";
@@ -838,15 +838,48 @@ it("marks interview registration codes unavailable when invalidated or exhausted
     where: { id: code!.id },
     data: { attempts: 0 },
   });
-  await caller("head").admin.deleteApplication({ id: app.id });
+  // Completed/promoted interview applications must be retained for history (#1134).
+  await expect(
+    caller("head").admin.deleteApplication({ id: app.id }),
+  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   expect(await caller("head").admin.registrationCodes()).toMatchObject([
     {
       id: code!.id,
-      applicationId: null,
-      status: "expired",
+      applicationId: app.id,
+      status: "active",
       statusReason: null,
     },
   ]);
+
+  // Deleting an unpromoted, non-interview-completed INITIAL application still expires its unused code.
+  const unpromotedApp = await db.tutorApplication.create({
+    data: {
+      name: "Unpromoted Applicant",
+      email: "unpromoted-app@example.test",
+      type: "INITIAL",
+      status: "PENDING",
+    },
+  });
+  const orphanCode = await db.registrationCode.create({
+    data: {
+      email: "unpromoted-app@example.test",
+      kind: "TUTOR",
+      code: "Z9Y8X",
+      applicationId: unpromotedApp.id,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+  await caller("head").admin.deleteApplication({ id: unpromotedApp.id });
+  expect(
+    (await caller("head").admin.registrationCodes()).find(
+      (row) => row.id === orphanCode.id,
+    ),
+  ).toMatchObject({
+    id: orphanCode.id,
+    applicationId: null,
+    status: "expired",
+    statusReason: null,
+  });
 });
 
 it("rechecks a revocation committed while approval waits for the account lock", async () => {
@@ -1720,5 +1753,48 @@ it.each(["suspended", "merged", "departed"] as const)(
     expect(
       await db.schoolDeparture.findUnique({ where: { userId: account.id } }),
     ).toEqual(departureBefore);
+  },
+);
+
+it.each(["COORDINATOR", "TUTOR"] as const)(
+  "assigned %s chair can propose interview rejection into the approval queue and Admin/Head replay completes it (#1112)",
+  async (chairRole) => {
+    const { app } = await fixture();
+    await db.user.update({ where: { id: "chair" }, data: { role: chairRole } });
+    await db.interviewVote.updateMany({
+      where: { applicationId: app.id },
+      data: { accept: false },
+    });
+    const rejectInput = {
+      applicationId: app.id,
+      accept: false,
+      comment: "Panel recommends rejection",
+      expectedUpdatedAt: app.updatedAt,
+    };
+    let queuedProposalId = "";
+    try {
+      await caller("chair").tutor.decideInterview(rejectInput);
+      throw new Error("Expected rejection proposal to queue for Admin/Head review");
+    } catch (error) {
+      const cause = (error as { cause?: unknown }).cause;
+      expect(cause).toBeInstanceOf(ApprovalQueued);
+      queuedProposalId = (cause as ApprovalQueued).approvalId;
+    }
+    const proposal = await db.approvalRequest.findUniqueOrThrow({
+      where: { id: queuedProposalId },
+    });
+    await expect(
+      caller("head").approval.decide({
+        id: proposal.id,
+        approve: true,
+        note: "Approve recorded chair rejection proposal",
+      }),
+    ).resolves.toMatchObject({ state: "APPROVED" });
+    const saved = await outcome(app.id);
+    expect(saved.app).toMatchObject({
+      status: "REJECTED",
+      decidedByTutorId: "chair-tutor",
+      decisionComment: rejectInput.comment,
+    });
   },
 );

@@ -20,21 +20,33 @@ export function AnonymousIdentityGuard() {
   const etagRef = useRef<string | null>(null);
   const inFlightRef = useRef<Promise<void> | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const disposedRef = useRef(false);
+  const verifyRef = useRef<(abortPrevious?: boolean) => void>(() => undefined);
 
   useEffect(() => {
-    let disposed = false;
-    const verify = () => {
-      if (
-        disposed ||
-        document.visibilityState === "hidden" ||
-        inFlightRef.current
-      )
+    disposedRef.current = false;
+
+    const verify = (abortPrevious = false) => {
+      if (disposedRef.current || document.visibilityState === "hidden") {
         return;
+      }
+      if (inFlightRef.current) {
+        if (!abortPrevious) return;
+        if (timeoutRef.current !== null) {
+          clearTimeout(timeoutRef.current);
+          timeoutRef.current = null;
+        }
+        controllerRef.current?.abort();
+        controllerRef.current = null;
+        inFlightRef.current = null;
+      }
       const controller = new AbortController();
       controllerRef.current = controller;
       const timeout = setTimeout(() => {
         controller.abort();
       }, IDENTITY_CHECK_TIMEOUT_MS);
+      timeoutRef.current = timeout;
       const pending = (async () => {
         try {
           const response = await fetch("/api/session-identity", {
@@ -44,9 +56,11 @@ export function AnonymousIdentityGuard() {
               ? { headers: { "If-None-Match": etagRef.current } }
               : {}),
           });
+          if (disposedRef.current || controller.signal.aborted) return;
           if (response.status === 304) return;
           if (!response.ok) return;
           const body: unknown = await response.json();
+          if (disposedRef.current || controller.signal.aborted) return;
           if (
             body &&
             typeof body === "object" &&
@@ -63,13 +77,21 @@ export function AnonymousIdentityGuard() {
           // Anonymous public pages hold no private cache; ignore transient errors.
         } finally {
           clearTimeout(timeout);
+          if (timeoutRef.current === timeout) {
+            timeoutRef.current = null;
+          }
           if (controllerRef.current === controller) {
+            controllerRef.current = null;
             inFlightRef.current = null;
           }
         }
       })();
-      inFlightRef.current = pending;
+      if (controllerRef.current === controller) {
+        inFlightRef.current = pending;
+      }
     };
+
+    verifyRef.current = verify;
 
     const onWake = () => {
       if (document.visibilityState !== "hidden") verify();
@@ -77,9 +99,15 @@ export function AnonymousIdentityGuard() {
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
     return () => {
-      disposed = true;
+      disposedRef.current = true;
+      if (timeoutRef.current !== null) {
+        clearTimeout(timeoutRef.current);
+        timeoutRef.current = null;
+      }
       controllerRef.current?.abort();
+      controllerRef.current = null;
       inFlightRef.current = null;
+      verifyRef.current = () => undefined;
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);
     };
@@ -88,30 +116,7 @@ export function AnonymousIdentityGuard() {
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
-    if (document.visibilityState === "hidden" || inFlightRef.current) return;
-    void fetch("/api/session-identity", {
-      cache: "no-store",
-      ...(etagRef.current
-        ? { headers: { "If-None-Match": etagRef.current } }
-        : {}),
-    })
-      .then(async (response) => {
-        if (response.status === 304 || !response.ok) return;
-        const body: unknown = await response.json();
-        if (
-          body &&
-          typeof body === "object" &&
-          "identity" in body &&
-          typeof body.identity === "string" &&
-          body.identity !== "anonymous"
-        ) {
-          window.location.reload();
-          return;
-        }
-        const etag = response.headers?.get?.("etag");
-        if (etag) etagRef.current = etag;
-      })
-      .catch(() => undefined);
+    verifyRef.current(true);
   }, [pathname]);
 
   return null;

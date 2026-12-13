@@ -52,6 +52,17 @@ import {
   type LegacySignupDeclineSnapshot,
 } from "~/lib/legacy-signup-decline";
 import {
+  LIVE_HEAD_WHERE,
+  resolveBootstrapAdminRole,
+  type ExistingBootstrapUser,
+} from "../../../scripts/create-admin";
+import {
+  buildGraduatedWithoutDepartureQuery,
+  runBackfillSchoolDepartures,
+  shouldSkipBackfillAccount,
+  type BackfillAccount,
+} from "../../../scripts/backfill-school-departures";
+import {
   localizedLegacySignupDeclineError,
   PUBLISHED_SESSION_DECLINE_MESSAGE,
 } from "~/lib/legacy-signup-decline-error";
@@ -63,11 +74,17 @@ import {
   reconcilePersonSources,
   type PersonReconciliationSnapshot,
 } from "~/server/person-reconciliation";
+import { collectRetiredOwnershipChangedReaders } from "~/server/person-history-correction";
 import {
   assertIdentityAuthorityClosure,
   credentialRetirementOrder,
 } from "~/server/recovery/operator-identity";
 import { OperatorError } from "~/server/recovery/operator-cli";
+import { planAccountProfileLocks } from "~/server/account-profile-lock";
+import { isSurvivingActiveTermPairing } from "~/server/participant-execution";
+import { tutorEmailClaimBlocker } from "~/server/auth/tutor-link";
+import { emailMatchedTutorBlockReason } from "~/server/auth/registration";
+import { hashesEqual } from "~/server/auth/timing-safe";
 import {
   RECOVERY_EVIDENCE,
   recoveryCoveragePrefix,
@@ -104,9 +121,23 @@ import {
   type NextQueueSnapshot,
 } from "~/server/recovery/operator-next";
 import {
+  historicalAcademicSnapshot,
+  historicalAcademicSnapshotsBatch,
+} from "~/server/historical-academic-snapshot";
+import {
   acceptanceAccountAllowed,
   assertIsolatedRehearsalIdentity,
 } from "~/server/recovery/operator-cutover";
+import { lockAccountProfiles } from "~/server/account-profile-lock";
+import {
+  afterCommitScope,
+  deferUntilCommit,
+  flushCommittedEffects,
+  runWithAfterCommitScope,
+} from "~/server/db-scope";
+import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint";
+import { readRecoveryReceipt } from "~/server/recovery/receipt";
+import type { DomainDb, TransactionDb } from "~/server/transactions";
 import {
   boundedDateArb,
   hexStringArb,
@@ -3593,6 +3624,965 @@ describe("Cluster 7: Recovery operator schemas, evidence, admission-root policy,
           );
         },
       ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("historicalImportError(SchoolCalendarDay): out-of-range ISO-shaped dates fail closed without throwing RangeError (#1095)", () => {
+    const invalidIsoDateArb = fc.oneof(
+      fc
+        .tuple(
+          fc.integer({ min: 1900, max: 2100 }),
+          fc.oneof(fc.constant(0), fc.integer({ min: 13, max: 99 })),
+          fc.integer({ min: 1, max: 28 }),
+        )
+        .map(
+          ([y, m, d]) =>
+            `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+        ),
+      fc
+        .tuple(
+          fc.integer({ min: 1900, max: 2100 }),
+          fc.integer({ min: 1, max: 12 }),
+          fc.oneof(fc.constant(0), fc.integer({ min: 32, max: 99 })),
+        )
+        .map(
+          ([y, m, d]) =>
+            `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+        ),
+    );
+
+    fc.assert(
+      fc.property(invalidIsoDateArb, (badDate) => {
+        const result = historicalImportError("SchoolCalendarDay", {
+          date: badDate,
+          active: false,
+        });
+        expect(typeof result).toBe("string");
+        expect(result!.length).toBeGreaterThan(0);
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("plans canonical account-profile and User row locks in strict sorted order without self-upgrades (#1058, #1073)", () => {
+    const idArb = fc.oneof(
+      lowerSlugArb(1, 10),
+      fc.constant(""),
+    );
+    fc.assert(
+      fc.property(
+        fc.array(idArb, { maxLength: 10 }),
+        fc.array(idArb, { maxLength: 6 }),
+        (updateIds, shareIds) => {
+          const plan = planAccountProfileLocks(updateIds, shareIds);
+          const expectedUpdate = new Set(updateIds.filter((id) => id.length > 0));
+          const expectedShare = new Set(shareIds.filter((id) => id.length > 0));
+          const expectedAll = new Set([...expectedUpdate, ...expectedShare]);
+
+          // Profile advisory locks: strictly sorted, deduplicated, non-empty, exact match with update set.
+          expect(plan.profileLockIds).toEqual([...expectedUpdate].sort());
+          expect(new Set(plan.profileLockIds).size).toBe(plan.profileLockIds.length);
+          for (let i = 1; i < plan.profileLockIds.length; i++) {
+            expect(plan.profileLockIds[i - 1]! < plan.profileLockIds[i]!).toBe(true);
+          }
+
+          // User row locks: strictly sorted, deduplicated, UPDATE dominates SHARE on overlap (zero self-upgrade).
+          const rowIds = plan.userRowLocks.map((r) => r.id);
+          expect(rowIds).toEqual([...expectedAll].sort());
+          expect(new Set(rowIds).size).toBe(rowIds.length);
+          for (let i = 1; i < rowIds.length; i++) {
+            expect(rowIds[i - 1]! < rowIds[i]!).toBe(true);
+          }
+          for (const row of plan.userRowLocks) {
+            expect(row.mode).toBe(expectedUpdate.has(row.id) ? "UPDATE" : "SHARE");
+          }
+
+          // Order independence: shuffling inputs yields the exact same lock plan.
+          const reversed = planAccountProfileLocks(
+            [...updateIds].reverse(),
+            [...shareIds].reverse(),
+          );
+          expect(reversed).toEqual(plan);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces the canonical surviving-active-term pairing eligibility predicate (#1036)", () => {
+    const roleArb = fc.constantFrom(
+      "VIEWER",
+      "STUDENT",
+      "CREW",
+      "TUTOR",
+      "COORDINATOR",
+      "ADMIN",
+      "HEAD",
+    );
+    const statusArb = fc.constantFrom("ACTIVE", "INACTIVE", "OPTED_OUT", "ARCHIVED", "GRADUATED", "TRANSFERRED");
+    const maybeDateArb = fc.option(fc.constant(new Date("2026-05-01T00:00:00Z")), { nil: null });
+    const maybeReasonArb = fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), { nil: null });
+
+    fc.assert(
+      fc.property(
+        lowerSlugArb(1, 8),
+        fc.array(lowerSlugArb(1, 8), { maxLength: 6 }),
+        fc.boolean(),
+        statusArb,
+        fc.option(
+          fc.record({
+            role: roleArb,
+            tutorAccessRevoked: fc.boolean(),
+            suspendedAt: maybeDateArb,
+            mergedIntoId: fc.option(lowerSlugArb(1, 6), { nil: null }),
+            recoveryVoidedAt: maybeDateArb,
+            schoolDepartureReason: maybeReasonArb,
+          }),
+          { nil: null },
+        ),
+        (pairingId, supersededList, termActive, tutorStatus, tutorUser) => {
+          const superseded = new Set(supersededList);
+          const result = isSurvivingActiveTermPairing(
+            { pairingId, termActive, tutorStatus, tutorUser },
+            superseded,
+          );
+          const expected =
+            termActive &&
+            !superseded.has(pairingId) &&
+            tutorStatus === "ACTIVE" &&
+            (tutorUser === null ||
+              (tutorUser.role !== "VIEWER" &&
+                !tutorUser.tutorAccessRevoked &&
+                tutorUser.suspendedAt === null &&
+                tutorUser.mergedIntoId === null &&
+                tutorUser.recoveryVoidedAt === null &&
+                tutorUser.schoolDepartureReason === null));
+          expect(result).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("refuses email-matched tutor claims on any foreign link, retained owner, foreign/quarantined history, or active consolidation (#1067)", () => {
+    const userIdArb = lowerSlugArb(1, 8);
+    fc.assert(
+      fc.property(
+        userIdArb,
+        fc.option(userIdArb, { nil: null }),
+        fc.option(userIdArb, { nil: null }),
+        fc.option(
+          fc.record({ readerUserId: fc.option(userIdArb, { nil: null }) }),
+          { nil: null },
+        ),
+        fc.boolean(),
+        (userId, linkedUserId, retainedOwnerUserId, historyOwnership, activeConsolidation) => {
+          const blocker = tutorEmailClaimBlocker(userId, {
+            linkedUserId,
+            retainedOwnerUserId,
+            historyOwnership,
+            activeConsolidation,
+          });
+          const foreignLink = linkedUserId !== null && linkedUserId !== userId;
+          const foreignRetained =
+            retainedOwnerUserId !== null && retainedOwnerUserId !== userId;
+          const foreignOrQuarantinedHistory =
+            historyOwnership !== null && historyOwnership.readerUserId !== userId;
+          const shouldBlock =
+            foreignLink ||
+            foreignRetained ||
+            foreignOrQuarantinedHistory ||
+            activeConsolidation;
+
+          expect(blocker !== null).toBe(shouldBlock);
+          if (foreignLink) expect(blocker).toBe("LINKED_TO_OTHER_USER");
+          else if (foreignRetained) expect(blocker).toBe("RETAINED_BY_OTHER_USER");
+          else if (foreignOrQuarantinedHistory)
+            expect(blocker).toBe("HISTORY_OWNED_BY_OTHER_USER");
+          else if (activeConsolidation)
+            expect(blocker).toBe("ACTIVE_CONSOLIDATION_SOURCE");
+          else expect(blocker).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("emailMatchedTutorBlockReason enforces ownership, quarantine, consolidation, and source-restriction invariants (#1109)", () => {
+    const userIdArb = fc.constantFrom("u1", "u2", "u3");
+    const blockerArb = fc.record({
+      userId: userIdArb,
+      reason: fc.constantFrom(
+        "MISSING_SOURCE" as const,
+        "SUSPENDED" as const,
+        "VOIDED" as const,
+        "SCHOOL_DEPARTURE" as const,
+      ),
+    });
+    fc.assert(
+      fc.property(
+        fc.option(userIdArb, { nil: null }),
+        fc.option(userIdArb, { nil: null }),
+        fc.option(userIdArb, { nil: null }),
+        fc.option(
+          fc.record({
+            readerUserId: fc.option(userIdArb, { nil: null }),
+            quarantineUserIds: fc.array(userIdArb, { maxLength: 3 }),
+          }),
+          { nil: null },
+        ),
+        fc.boolean(),
+        fc.array(blockerArb, { maxLength: 4 }),
+        fc.option(userIdArb, { nil: null }),
+        (
+          targetUserId,
+          linkedUserId,
+          retainedOwnerUserId,
+          ownership,
+          consolidationActive,
+          restrictionBlockers,
+          allowVoidedUserId,
+        ) => {
+          const reason = emailMatchedTutorBlockReason({
+            targetUserId,
+            linkedUserId,
+            retainedOwnerUserId,
+            ownership,
+            consolidationActive,
+            restrictionBlockers,
+            allowVoidedUserId,
+          });
+          const hasEffectiveBlocker = restrictionBlockers.some(
+            (b) =>
+              !(
+                allowVoidedUserId &&
+                b.userId === allowVoidedUserId &&
+                b.reason === "VOIDED"
+              ),
+          );
+          const shouldAllow =
+            (!linkedUserId || linkedUserId === targetUserId) &&
+            (!retainedOwnerUserId || retainedOwnerUserId === targetUserId) &&
+            (!ownership ||
+              (targetUserId !== null &&
+                !ownership.quarantineUserIds.includes(targetUserId) &&
+                ownership.readerUserId === targetUserId)) &&
+            !consolidationActive &&
+            !hasEffectiveBlocker;
+          expect(reason === null).toBe(shouldAllow);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("hashesEqual returns exact string equality across arbitrary lengths without throwing (#1136)", () => {
+    fc.assert(
+      fc.property(fc.string({ maxLength: 128 }), fc.string({ maxLength: 128 }), (a, b) => {
+        expect(hashesEqual(a, a)).toBe(true);
+        expect(hashesEqual(a, b)).toBe(a === b);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+  it("create-admin bootstrap role resolution rejects retired/voided/suspended targets and only skips HEAD when a live HEAD exists (#1075)", () => {
+    const existingArb: fc.Arbitrary<ExistingBootstrapUser | null> = fc.option(
+      fc.record({
+        role: fc.constantFrom(
+          "HEAD",
+          "ADMIN",
+          "COORDINATOR",
+          "TUTOR",
+          "CREW",
+          "STUDENT",
+          "VIEWER",
+        ),
+        mergedIntoId: fc.option(safeIdArb(2, 10), { nil: null }),
+        recoveryVoidedAt: fc.option(
+          fc.constant(new Date("2026-01-01T00:00:00Z")),
+          { nil: null },
+        ),
+        suspendedAt: fc.option(
+          fc.constant(new Date("2026-02-01T00:00:00Z")),
+          { nil: null },
+        ),
+      }),
+      { nil: null },
+    );
+
+    expect(LIVE_HEAD_WHERE).toEqual({
+      role: "HEAD",
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    });
+
+    fc.assert(
+      fc.property(
+        existingArb,
+        fc.integer({ min: 0, max: 5 }),
+        (existing, liveHeadCount) => {
+          const unusable =
+            existing !== null &&
+            (existing.mergedIntoId !== null ||
+              existing.recoveryVoidedAt !== null ||
+              existing.suspendedAt !== null);
+          if (unusable) {
+            expect(() =>
+              resolveBootstrapAdminRole(existing, liveHeadCount),
+            ).toThrow();
+            return;
+          }
+          const role = resolveBootstrapAdminRole(existing, liveHeadCount);
+          const expected =
+            existing?.role === "HEAD" || liveHeadCount === 0 ? "HEAD" : "ADMIN";
+          expect(role).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("backfill-school-departures keyset pagination visits every eligible live row exactly once under mid-run mutations (#1151)", async () => {
+    const rowArb = fc.record({
+      id: safeIdArb(2, 12),
+      studentId: fc.option(safeIdArb(2, 8), { nil: null }),
+      suspendedAt: fc.option(fc.constant(new Date("2026-01-01T00:00:00Z")), {
+        nil: null,
+      }),
+      mergedIntoId: fc.option(safeIdArb(2, 8), { nil: null }),
+      recoveryVoidedAt: fc.option(
+        fc.constant(new Date("2026-02-01T00:00:00Z")),
+        { nil: null },
+      ),
+      tutorAccessRevoked: fc.boolean(),
+      role: fc.constantFrom("TUTOR", "COORDINATOR", "ADMIN", "VIEWER"),
+      activeStudents: fc.integer({ min: 0, max: 2 }),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(rowArb, {
+          minLength: 0,
+          maxLength: 35,
+          selector: (r) => r.id,
+        }),
+        fc.integer({ min: 1, max: 7 }),
+        async (rawRows, pageSize) => {
+          type StatefulRow = BackfillAccount & {
+            activeStudents: number;
+            hasDeparture: boolean;
+          };
+          const rows: StatefulRow[] = rawRows.map((r) => ({
+            ...r,
+            hasDeparture: false,
+          }));
+          const activeById = new Map(rows.map((r) => [r.id, r.activeStudents]));
+          const exactEligible = rows
+            .filter(
+              (r) =>
+                r.mergedIntoId === null &&
+                r.recoveryVoidedAt === null &&
+                !shouldSkipBackfillAccount(r, activeById.get(r.id) ?? 0),
+            )
+            .map((r) => r.id)
+            .sort();
+
+          const applied: string[] = [];
+          const summary = await runBackfillSchoolDepartures(
+            {
+              findGraduatedWithoutDeparture: async (cursor) => {
+                const query = buildGraduatedWithoutDepartureQuery(cursor);
+                expect("cursor" in query).toBe(false);
+                expect("skip" in query).toBe(false);
+                const gt =
+                  "id" in query.where &&
+                  query.where.id &&
+                  "gt" in query.where.id
+                    ? query.where.id.gt
+                    : undefined;
+                return rows
+                  .filter(
+                    (r) =>
+                      !r.hasDeparture &&
+                      r.mergedIntoId === null &&
+                      r.recoveryVoidedAt === null &&
+                      (gt === undefined || r.id > gt),
+                  )
+                  .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+                  .slice(0, pageSize);
+              },
+              findOwnedStudentIds: async (userId) => [userId],
+              countActiveStudents: async ({ ownedIds }) =>
+                activeById.get(ownedIds[0] ?? "") ?? 0,
+              applyDeparture: async (input) => {
+                const target = rows.find((r) => r.id === input.userId)!;
+                expect(target.mergedIntoId).toBeNull();
+                expect(target.recoveryVoidedAt).toBeNull();
+                expect(target.hasDeparture).toBe(false);
+                target.hasDeparture = true;
+                applied.push(input.userId);
+              },
+              log: () => undefined,
+            },
+            { apply: true },
+          );
+
+          expect([...applied].sort()).toEqual(exactEligible);
+          expect(summary.confirmed).toBe(exactEligible.length);
+          expect(summary.eligible).toBe(exactEligible.length);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+describe("Cluster 11: Historical academic snapshot ownershipConflict & fingerprint sensitivity to recoveryVoidedAt (#1174)", () => {
+  type SyntheticOwner = {
+    id: string;
+    name: string | null;
+    profileVersion: number;
+    academicProfile: null;
+    mergedIntoId: string | null;
+    recoveryVoidedAt: Date | null;
+  };
+
+  function makeMockSnapshotDb(params: {
+    participantId: string;
+    kind: "TUTEE" | "TUTOR";
+    directOwnerId: string | null;
+    retainedOwnerId: string | null;
+    owners: SyntheticOwner[];
+    schoolYear: string | null;
+  }): DomainDb {
+    const participant =
+      params.kind === "TUTEE"
+        ? {
+            id: params.participantId,
+            englishName: "Synthetic Tutee",
+            status: "INACTIVE",
+            intakeTermId: params.schoolYear ? "term-1" : null,
+            gradeLevel: "G10",
+            academicallyGraduated: false,
+            user: params.directOwnerId ? { id: params.directOwnerId } : null,
+          }
+        : {
+            id: params.participantId,
+            englishName: "Synthetic Tutor",
+            status: "GRADUATED",
+            gradeLevel: 12,
+            academicallyGraduated: true,
+            gradeSchoolYear: params.schoolYear,
+            gradeConfirmedAt: null,
+            user: params.directOwnerId ? { id: params.directOwnerId } : null,
+          };
+    const retained = params.retainedOwnerId
+      ? {
+          ...(params.kind === "TUTEE"
+            ? { tuteeId: params.participantId }
+            : { tutorId: params.participantId }),
+          userId: params.retainedOwnerId,
+        }
+      : null;
+    const term = params.schoolYear
+      ? { id: "term-1", schoolYear: params.schoolYear }
+      : null;
+
+    return {
+      historicalAcademicRecord: {
+        findUnique: async () => null,
+        findMany: async () => [],
+      },
+      tutee: {
+        findUnique: async () => (params.kind === "TUTEE" ? participant : null),
+        findMany: async () => (params.kind === "TUTEE" ? [participant] : []),
+      },
+      tutor: {
+        findUnique: async () => (params.kind === "TUTOR" ? participant : null),
+        findMany: async () => (params.kind === "TUTOR" ? [participant] : []),
+      },
+      studentProfileOwnership: {
+        findUnique: async () => (params.kind === "TUTEE" ? retained : null),
+        findMany: async () =>
+          params.kind === "TUTEE" && retained ? [retained] : [],
+      },
+      tutorProfileOwnership: {
+        findUnique: async () => (params.kind === "TUTOR" ? retained : null),
+        findMany: async () =>
+          params.kind === "TUTOR" && retained ? [retained] : [],
+      },
+      term: {
+        findUnique: async () => term,
+        findMany: async () => (term ? [term] : []),
+      },
+      user: {
+        findMany: async ({
+          where,
+          select,
+        }: {
+          where: { id: { in: string[] } };
+          select?: Record<string, boolean>;
+        }) =>
+          params.owners
+            .filter((owner) => where.id.in.includes(owner.id))
+            .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+            .map((owner) =>
+              select
+                ? Object.fromEntries(
+                    Object.entries(owner).filter(
+                      ([key]) => select[key] === true,
+                    ),
+                  )
+                : { ...owner },
+            ),
+      },
+    } as unknown as DomainDb;
+  }
+
+  it("matches single and batch snapshots, sets ownershipConflict iff multi-owner/merged/recovery-voided, and changes fingerprint on recoveryVoidedAt transitions", async () => {
+    const ownerStateArb = fc.record({
+      mergedIntoId: fc.option(safeIdArb(4, 12), { nil: null }),
+      recoveryVoidedAt: fc.option(boundedDateArb, { nil: null }),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("TUTEE" as const, "TUTOR" as const),
+        safeIdArb(4, 14),
+        fc.uniqueArray(safeIdArb(4, 12), { minLength: 2, maxLength: 2 }),
+        fc.constantFrom(
+          "none" as const,
+          "direct-only" as const,
+          "retained-only" as const,
+          "same-owner" as const,
+          "split-owners" as const,
+        ),
+        ownerStateArb,
+        ownerStateArb,
+        fc.option(schoolYearArb, { nil: null }),
+        boundedDateArb,
+        boundedDateArb,
+        async (
+          kind,
+          participantId,
+          [ownerA, ownerB],
+          linkMode,
+          stateA,
+          stateB,
+          schoolYear,
+          voidDate1,
+          voidDate2,
+        ) => {
+          const directOwnerId =
+            linkMode === "direct-only" ||
+            linkMode === "same-owner" ||
+            linkMode === "split-owners"
+              ? ownerA!
+              : null;
+          const retainedOwnerId =
+            linkMode === "retained-only" || linkMode === "same-owner"
+              ? ownerA!
+              : linkMode === "split-owners"
+                ? ownerB!
+                : null;
+          const activeOwnerIds = [
+            ...new Set(
+              [directOwnerId, retainedOwnerId].filter((id): id is string => !!id),
+            ),
+          ];
+          const owners: SyntheticOwner[] = [
+            {
+              id: ownerA!,
+              name: "Owner A",
+              profileVersion: 1,
+              academicProfile: null,
+              mergedIntoId: stateA.mergedIntoId,
+              recoveryVoidedAt: stateA.recoveryVoidedAt,
+            },
+            {
+              id: ownerB!,
+              name: "Owner B",
+              profileVersion: 1,
+              academicProfile: null,
+              mergedIntoId: stateB.mergedIntoId,
+              recoveryVoidedAt: stateB.recoveryVoidedAt,
+            },
+          ];
+          const recordId = `legacy-${kind.toLowerCase()}:${participantId}`;
+          const db = makeMockSnapshotDb({
+            participantId,
+            kind,
+            directOwnerId,
+            retainedOwnerId,
+            owners,
+            schoolYear,
+          });
+
+          const single = await historicalAcademicSnapshot(db, recordId);
+          const batch = (
+            await historicalAcademicSnapshotsBatch(db, [recordId])
+          ).get(recordId)!;
+
+          expect(batch.fingerprint).toBe(single.fingerprint);
+          expect(batch.ownershipConflict).toBe(single.ownershipConflict);
+
+          const activeOwners = owners.filter((o) =>
+            activeOwnerIds.includes(o.id),
+          );
+          const expectedConflict =
+            activeOwnerIds.length > 1 ||
+            activeOwners.some(
+              (owner) => !!owner.mergedIntoId || !!owner.recoveryVoidedAt,
+            );
+          expect(single.ownershipConflict).toBe(expectedConflict);
+
+          // Whenever at least one owner is linked, toggling recoveryVoidedAt from
+          // null -> Date (or between distinct timestamps) must strictly invalidate
+          // the snapshot fingerprint in both single and batch implementations.
+          if (activeOwnerIds.length > 0) {
+            const targetId = activeOwnerIds[0]!;
+            const baselineOwners = owners.map((o) =>
+              o.id === targetId ? { ...o, recoveryVoidedAt: null } : o,
+            );
+            const voidedOwners1 = owners.map((o) =>
+              o.id === targetId ? { ...o, recoveryVoidedAt: voidDate1 } : o,
+            );
+            const baseDb = makeMockSnapshotDb({
+              participantId,
+              kind,
+              directOwnerId,
+              retainedOwnerId,
+              owners: baselineOwners,
+              schoolYear,
+            });
+            const voidedDb1 = makeMockSnapshotDb({
+              participantId,
+              kind,
+              directOwnerId,
+              retainedOwnerId,
+              owners: voidedOwners1,
+              schoolYear,
+            });
+
+            const baseSingle = await historicalAcademicSnapshot(
+              baseDb,
+              recordId,
+            );
+            const voidedSingle1 = await historicalAcademicSnapshot(
+              voidedDb1,
+              recordId,
+            );
+            const voidedBatch1 = (
+              await historicalAcademicSnapshotsBatch(voidedDb1, [recordId])
+            ).get(recordId)!;
+
+            expect(voidedSingle1.ownershipConflict).toBe(true);
+            expect(voidedBatch1.ownershipConflict).toBe(true);
+            expect(voidedSingle1.fingerprint).not.toBe(baseSingle.fingerprint);
+            expect(voidedBatch1.fingerprint).toBe(voidedSingle1.fingerprint);
+
+            if (voidDate1.toISOString() !== voidDate2.toISOString()) {
+              const voidedOwners2 = owners.map((o) =>
+                o.id === targetId ? { ...o, recoveryVoidedAt: voidDate2 } : o,
+              );
+              const voidedDb2 = makeMockSnapshotDb({
+                participantId,
+                kind,
+                directOwnerId,
+                retainedOwnerId,
+                owners: voidedOwners2,
+                schoolYear,
+              });
+              const voidedSingle2 = await historicalAcademicSnapshot(
+                voidedDb2,
+                recordId,
+              );
+              expect(voidedSingle2.fingerprint).not.toBe(
+                voidedSingle1.fingerprint,
+              );
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 8: RetiredHistoryOwnership reader invalidation (#1076)", () => {
+  it("always includes every changed old/new non-null reader, stays sorted/unique/permutation-invariant, and is empty when unchanged", () => {
+    const readerArb = fc.option(safeIdArb(2, 10), { nil: null });
+    const sourceArb = fc.record({
+      id: safeIdArb(2, 10),
+      readerUserId: readerArb,
+      storedReaderUserId: fc.option(readerArb, { nil: undefined }),
+    });
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(sourceArb, {
+          minLength: 0,
+          maxLength: 8,
+          selector: (s) => s.id,
+        }),
+        readerArb,
+        fc.array(fc.integer(), { minLength: 8, maxLength: 8 }),
+        (sources, nextReader, permKeys) => {
+          const result = collectRetiredOwnershipChangedReaders(
+            sources,
+            nextReader,
+          );
+          // Sorted & unique
+          expect(result).toEqual([...new Set(result)].sort());
+          // Permutation-invariant
+          const permuted = permuteWithKeys(
+            sources,
+            permKeys.slice(0, sources.length),
+          );
+          expect(
+            collectRetiredOwnershipChangedReaders(permuted, nextReader),
+          ).toEqual(result);
+
+          const expected = new Set<string>();
+          for (const source of sources) {
+            const prevEff = source.readerUserId ?? null;
+            const prevStored =
+              source.storedReaderUserId !== undefined
+                ? (source.storedReaderUserId ?? null)
+                : prevEff;
+            if (prevEff !== nextReader) {
+              if (prevEff) expected.add(prevEff);
+              if (nextReader) expected.add(nextReader);
+            }
+            if (prevStored !== nextReader) {
+              if (prevStored) expected.add(prevStored);
+              if (nextReader) expected.add(nextReader);
+            }
+          }
+          expect(result).toEqual([...expected].sort());
+
+          // Unchanged mapping always yields empty array
+          const unchangedSources = sources.map((s) => ({
+            id: s.id,
+            readerUserId: nextReader,
+            storedReaderUserId: nextReader,
+          }));
+          expect(
+            collectRetiredOwnershipChangedReaders(unchangedSources, nextReader),
+          ).toEqual([]);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 11: Recovery lock order, post-commit deferral & missing receipts (#1093, #1094, #1125, #1141)", () => {
+  it("lockCheckpointActorAndProfiles enforces two-phase sorted locking with zero User FOR SHARE -> FOR UPDATE upgrade", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        fc.array(safeIdArb(1, 16), { minLength: 0, maxLength: 10 }),
+        async (actorId, targetOwnerIds) => {
+          const ops: Array<{ kind: "advisory" | "update" | "share"; id: string }> =
+            [];
+          const tx = {
+            $executeRaw: async (
+              _strings: TemplateStringsArray,
+              ...values: unknown[]
+            ) => {
+              ops.push({ kind: "advisory", id: String(values[0]) });
+              return 0;
+            },
+            $queryRaw: async (
+              strings: TemplateStringsArray,
+              ...values: unknown[]
+            ) => {
+              const sql = strings.join("?");
+              ops.push({
+                kind: sql.includes("FOR UPDATE") ? "update" : "share",
+                id: String(values[0]),
+              });
+              return [];
+            },
+          } as unknown as TransactionDb;
+
+          await lockCheckpointActorAndProfiles(tx, actorId, targetOwnerIds);
+
+          const expectedTargets = [...new Set(targetOwnerIds)].sort();
+          const targetSet = new Set(expectedTargets);
+          const expectedUsers = [
+            ...new Set([
+              ...(actorId ? [actorId] : []),
+              ...expectedTargets,
+            ]),
+          ].sort();
+
+          const advisoryOps = ops.filter((o) => o.kind === "advisory");
+          const rowOps = ops.filter((o) => o.kind !== "advisory");
+
+          // All account-profile:* advisory locks strictly precede all User row locks
+          expect(ops.slice(0, advisoryOps.length)).toEqual(advisoryOps);
+          expect(advisoryOps.map((o) => o.id)).toEqual(
+            expectedTargets.map((id) => `account-profile:${id}`),
+          );
+
+          // User row locks are strictly sorted, deduplicated, and never upgraded
+          expect(rowOps.map((o) => o.id)).toEqual(expectedUsers);
+          for (const op of rowOps) {
+            expect(op.kind).toBe(targetSet.has(op.id) ? "update" : "share");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("lockAccountProfiles is permutation-invariant and always acquires namespace -> sorted advisory -> sorted FOR UPDATE", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(safeIdArb(1, 16), { minLength: 0, maxLength: 8 }),
+        async (ids) => {
+          const runFor = async (input: string[]) => {
+            const ops: string[] = [];
+            const tx = {
+              $executeRaw: async (
+                strings: TemplateStringsArray,
+                ...values: unknown[]
+              ) => {
+                const sql = strings.join("?");
+                const arg0 = typeof values[0] === "string" ? values[0] : "";
+                if (
+                  arg0.includes("username") ||
+                  sql.includes("UsernameNamespaceGuard")
+                ) {
+                  ops.push("namespace");
+                } else {
+                  ops.push(`advisory:${arg0}`);
+                }
+                return 0;
+              },
+              $queryRaw: async (
+                strings: TemplateStringsArray,
+                ...values: unknown[]
+              ) => {
+                const sql = strings.join("?");
+                if (sql.includes("UsernameNamespaceGuard")) {
+                  ops.push("namespace");
+                } else if (sql.includes('FROM "User"')) {
+                  ops.push(`user:FOR_UPDATE:${String(values[0])}`);
+                }
+                return [];
+              },
+            } as unknown as TransactionDb;
+            await lockAccountProfiles(tx, input);
+            return ops;
+          };
+
+          const forward = await runFor(ids);
+          const reversed = await runFor([...ids].reverse());
+          expect(forward).toEqual(reversed);
+
+          const sorted = [...new Set(ids)].sort();
+          const firstAdvisory = forward.findIndex((o) => o.startsWith("advisory:"));
+          const firstUser = forward.findIndex((o) => o.startsWith("user:FOR_UPDATE:"));
+          if (sorted.length > 0) {
+            expect(firstAdvisory).toBeGreaterThan(0);
+            expect(firstUser).toBeGreaterThan(firstAdvisory);
+            expect(
+              forward.filter((o) => o.startsWith("advisory:")),
+            ).toEqual(sorted.map((id) => `advisory:account-profile:${id}`));
+            expect(
+              forward.filter((o) => o.startsWith("user:FOR_UPDATE:")),
+            ).toEqual(sorted.map((id) => `user:FOR_UPDATE:${id}`));
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("runWithAfterCommitScope executes deferred effects strictly post-commit in FIFO order and never pre-commit or on rollback", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(safeIdArb(1, 10), { minLength: 1, maxLength: 8 }),
+        fc.boolean(),
+        fc.boolean(),
+        async (labels, shouldThrow, hasOuterScope) => {
+          const ran: string[] = [];
+          const fakeDb = { $transaction: async () => undefined } as unknown as DomainDb;
+
+          const runWork = () =>
+            runWithAfterCommitScope(fakeDb, async () => {
+              for (const label of labels) {
+                expect(
+                  deferUntilCommit(async () => {
+                    ran.push(label);
+                  }),
+                ).toBe(true);
+              }
+              // Never flushed pre-commit
+              expect(ran).toEqual([]);
+              if (shouldThrow) throw new Error("abort");
+              return "ok";
+            });
+
+          if (hasOuterScope) {
+            const outerQueue = {
+              effects: [] as Array<() => Promise<void>>,
+              committed: false,
+              onFailure: async () => undefined,
+            };
+            if (shouldThrow) {
+              await expect(
+                afterCommitScope.run(outerQueue, runWork),
+              ).rejects.toThrow("abort");
+              expect(ran).toEqual([]);
+            } else {
+              await afterCommitScope.run(outerQueue, runWork);
+              // Still deferred until outer scope flushes
+              expect(ran).toEqual([]);
+              await afterCommitScope.run(outerQueue, flushCommittedEffects);
+              expect(ran).toEqual(labels);
+            }
+          } else if (shouldThrow) {
+            await expect(runWork()).rejects.toThrow("abort");
+            expect(ran).toEqual([]);
+          } else {
+            expect(await runWork()).toBe("ok");
+            expect(ran).toEqual(labels);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("readRecoveryReceipt returns null for any unknown receipt ID without querying downstream tables", async () => {
+    await fc.assert(
+      fc.asyncProperty(safeIdArb(1, 64), async (receiptId) => {
+        let downstreamQueries = 0;
+        const db = {
+          recoveryReceipt: {
+            findUnique: async () => null,
+          },
+          recoveryCheckpoint: {
+            findUnique: async () => {
+              downstreamQueries++;
+              return null;
+            },
+          },
+          recoveryWorkflowDraft: {
+            findMany: async () => {
+              downstreamQueries++;
+              return [];
+            },
+          },
+        } as unknown as DomainDb;
+
+        expect(await readRecoveryReceipt(db, receiptId)).toBeNull();
+        expect(downstreamQueries).toBe(0);
+      }),
       { numRuns: PROP_RUNS.fast },
     );
   });

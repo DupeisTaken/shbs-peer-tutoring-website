@@ -210,6 +210,7 @@ export function SessionAgenda({
   });
   const [now, setNow] = useState(() => new Date());
   const [tab, setTab] = useState<"week" | "needsAttendance">("week");
+  const [linkedCohortId, setLinkedCohortId] = useState<string | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [attendance, setAttendance] = useState<AgendaCohort | null>(null);
   const [attendanceOpen, setAttendanceOpen] = useState(false);
@@ -254,7 +255,7 @@ export function SessionAgenda({
   const refreshSchedule = api.sessionPlanning.refreshSchedule.useMutation();
   useVisibilityAwareInterval(() => setNow(new Date()), 30_000, true);
   useEffect(() => {
-    if (role !== "tutor" || denied) return;
+    if (denied) return;
     let frame: number | undefined;
     const arrive = (force = false) => {
       const hash = window.location.hash;
@@ -264,30 +265,55 @@ export function SessionAgenda({
       )
         return;
       if (hash === "#attendance" && role === "tutor") {
+        setLinkedCohortId(null);
         onViewChange?.("upcoming");
         setTab("needsAttendance");
       } else if (hash.startsWith("#session-") && agenda.data) {
-        const cohort = agenda.data.cohorts.find(
-          (row) => `#session-${row.id}` === hash,
-        );
+        const cohort =
+          agenda.data.cohorts.find((row) => `#session-${row.id}` === hash) ??
+          (!historyDenied
+            ? history.data?.pages
+                .flatMap((page) => page.cohorts)
+                .find((row) => `#session-${row.id}` === hash)
+            : undefined);
         if (!cohort) return;
         const cancelled = cohort.status === "CANCELLED" || cohort.tutoringPaused;
-        // A saved link must still reveal cancellation evidence after the
-        // commitment leaves Upcoming, without adding it back to active cards.
+        const inUpcoming =
+          !cancelled &&
+          (cohort.needsAttendance ||
+            (cohort.status === "SCHEDULED" &&
+              cohort.endsAt > now &&
+              cohort.date >= agenda.data.windowStart &&
+              cohort.date <= agenda.data.windowEnd));
+        // A saved link must still reveal cancellation evidence or out-of-window
+        // commitments by switching to the view that renders the target card
+        // (or pinning the linked cohort in standalone mounts without onViewChange).
+        if (!onViewChange && !preview) {
+          setLinkedCohortId(cohort.id);
+        }
         onViewChange?.(
-          cancelled
-            ? cohort.endsAt > now ? "all" : "history"
-            : cohort.needsAttendance || cohort.endsAt > now
-              ? "upcoming"
-              : "history",
+          inUpcoming ? "upcoming" : cohort.endsAt <= now ? "history" : "all",
         );
-        setTab(
-          cohort.date < agenda.data.windowStart ||
-            cohort.date > agenda.data.windowEnd
-            ? "needsAttendance"
-            : "week",
+        if (role === "tutor") {
+          const outOfWindow =
+            cohort.date < agenda.data.windowStart ||
+            cohort.date > agenda.data.windowEnd;
+          setTab(
+            outOfWindow && (onViewChange || cohort.needsAttendance)
+              ? "needsAttendance"
+              : "week",
+          );
+        }
+      } else if (hash.startsWith("#request-") && agenda.data && !preview) {
+        setLinkedCohortId(null);
+        const request = agenda.data.requests.find(
+          (row) => `#request-${row.id}` === hash,
         );
-      } else return;
+        if (!request) return;
+      } else {
+        setLinkedCohortId(null);
+        return;
+      }
       if (frame !== undefined) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
         if (
@@ -309,7 +335,7 @@ export function SessionAgenda({
       window.removeEventListener("hashchange", changed);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
-  }, [agenda.data, role, denied, onViewChange, now]);
+  }, [agenda.data, history.data, historyDenied, role, denied, preview, onViewChange, now]);
   const blocked =
     denied ||
     !!agenda.error ||
@@ -700,15 +726,18 @@ export function SessionAgenda({
                   cohort.date >= data.windowStart &&
                   cohort.date <= data.windowEnd))),
       )
-    : data.cohorts.filter((cohort) =>
-        // Suppressed sources still support extras and retained history, but do
-        // not represent a confirmed lesson or an attendance duty in this list.
-        !cohort.tutoringPaused &&
-        (cohort.status === "SCHEDULED" || cohort.status === "RECORDED") &&
-        (tab === "needsAttendance"
-          ? cohort.needsAttendance
-          : cohort.needsAttendance ||
-            (cohort.date >= data.windowStart && cohort.date <= data.windowEnd)),
+    : data.cohorts.filter(
+        (cohort) =>
+          (!preview && cohort.id === linkedCohortId) ||
+          // Suppressed sources still support extras and retained history, but do
+          // not represent a confirmed lesson or an attendance duty in this list.
+          (!cohort.tutoringPaused &&
+            (cohort.status === "SCHEDULED" || cohort.status === "RECORDED") &&
+            (tab === "needsAttendance"
+              ? cohort.needsAttendance
+              : cohort.needsAttendance ||
+                (cohort.date >= data.windowStart &&
+                  cohort.date <= data.windowEnd))),
       );
   const shown = preview ? visible.slice(0, 3) : visible;
   // Historical rows never grant write authority. An overlapping stable agenda row
@@ -900,7 +929,10 @@ export function SessionAgenda({
           unified={!!onViewChange}
           label={t("title")}
           value={tab}
-          onChange={setTab}
+          onChange={(next) => {
+            setLinkedCohortId(null);
+            setTab(next);
+          }}
           items={[
             { value: "week", label: t("week") },
             ...(role === "tutor"

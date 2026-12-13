@@ -37,6 +37,8 @@ import {
   admitSessionNotice,
   deliverSessionNotices,
   finishSessionNotice,
+  resolveSessionNoticeDestination,
+  resolveSessionNoticeRecipientRole,
   retrySessionNotice,
   startSessionPlanningWorker,
   stopSessionPlanningWorker,
@@ -850,5 +852,191 @@ describe("session planning worker lifecycle", () => {
       finishEnsure?.();
       await Promise.allSettled(stopping ? [stopping] : []);
     }
+  });
+});
+
+describe("session notice destination routing (#1029)", () => {
+  it("resolves recipient role with precedence responseActorKey > context.recipientRole > dedupeKey suffix", () => {
+    // responseActorKey wins over context and dedupeKey
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: "tutee:s1",
+        context: { recipientRole: "tutor" },
+        dedupeKey: "req-1:1:proposed:tutor:t1",
+      }),
+    ).toBe("tutee");
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: "tutor:t1",
+        context: { recipientRole: "tutee" },
+        dedupeKey: "req-1:1:proposed:tutee:s1",
+      }),
+    ).toBe("tutor");
+
+    // context.recipientRole wins over dedupeKey when responseActorKey is absent
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: { recipientRole: "tutee" },
+        dedupeKey: "cohort:c1:1:cancelled:tutor:t1",
+      }),
+    ).toBe("tutee");
+
+    // Invalid context.recipientRole falls through to dedupeKey across all 3 legacy formats
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: { recipientRole: "admin" },
+        dedupeKey: "cohort:c1:2:schedule_updated:tutee:s1",
+      }),
+    ).toBe("tutee");
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: {},
+        dedupeKey: "req-9:3:accepted:tutor:t9",
+      }),
+    ).toBe("tutor");
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: {},
+        dedupeKey: "suggestion:sug-1:tutee:s2",
+      }),
+    ).toBe("tutee");
+
+    // Trailing anchor prevents earlier `:tutor:` segments from false-matching
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: {},
+        dedupeKey: "cohort:tutor:1:cancelled:tutee:tutor",
+      }),
+    ).toBe("tutee");
+
+    // Unknown falls back to null -> student portal (never tutor portal)
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: {},
+        dedupeKey: "legacy-manual-key",
+      }),
+    ).toBeNull();
+    expect(
+      resolveSessionNoticeDestination({
+        responseActorKey: null,
+        context: {},
+        dedupeKey: "legacy-manual-key",
+      }),
+    ).toBe("/student?view=schedule#sessions");
+  });
+
+  it("routes non-response tutee notices to /student?view=schedule#sessions for dual-role and former tutors", async () => {
+    // 1. Active dual-role tutor+tutee receiving non-response tutee notice with explicit recipientRole
+    const dualExplicit = fixture();
+    dualExplicit.notice.responseId = null;
+    dualExplicit.notice.event = "schedule_updated";
+    dualExplicit.notice.dedupeKey = "cohort:c1:2:schedule_updated:tutee:tutee-1";
+    dualExplicit.notice.context = {
+      isActionable: false,
+      recipientRole: "tutee",
+      startsAt: "2026-11-02T04:00:00.000Z",
+      endsAt: "2026-11-02T04:45:00.000Z",
+      timeZone: "Asia/Shanghai",
+    };
+    dualExplicit.user.role = "TUTOR";
+    dualExplicit.user.tutorId = "tutor-1";
+    dualExplicit.user.tutor = { status: "ACTIVE" };
+    const admittedExplicit = await admitSessionNotice(
+      dualExplicit.database,
+      dualExplicit.notice.id,
+      dualExplicit.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedExplicit?.destination).toBe("/student?view=schedule#sessions");
+
+    // 2. Active dual-role tutor+tutee receiving legacy queued tutee notice (no recipientRole in context)
+    const dualLegacy = fixture();
+    dualLegacy.notice.responseId = null;
+    dualLegacy.notice.event = "accepted";
+    dualLegacy.notice.dedupeKey = "req-1:2:accepted:tutee:tutee-1";
+    dualLegacy.notice.context = {
+      isActionable: false,
+      startsAt: "2026-11-02T04:00:00.000Z",
+      endsAt: "2026-11-02T04:45:00.000Z",
+      timeZone: "Asia/Shanghai",
+    };
+    dualLegacy.user.role = "TUTOR";
+    dualLegacy.user.tutorId = "tutor-1";
+    dualLegacy.user.tutor = { status: "ACTIVE" };
+    const admittedLegacy = await admitSessionNotice(
+      dualLegacy.database,
+      dualLegacy.notice.id,
+      dualLegacy.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedLegacy?.destination).toBe("/student?view=schedule#sessions");
+
+    // 3. Revoked/inactive former tutor participating as a tutee receiving non-response notice
+    const formerTutor = fixture();
+    formerTutor.notice.responseId = null;
+    formerTutor.notice.event = "cancelled";
+    formerTutor.notice.dedupeKey = "cohort:c1:3:cancelled:tutee:tutee-1";
+    formerTutor.notice.context = {
+      isActionable: false,
+      recipientRole: "tutee",
+      startsAt: "2026-11-02T04:00:00.000Z",
+      endsAt: "2026-11-02T04:45:00.000Z",
+      timeZone: "Asia/Shanghai",
+    };
+    formerTutor.user.tutorId = "former-tutor-1";
+    formerTutor.user.tutorAccessRevoked = true;
+    formerTutor.user.tutor = { status: "INACTIVE" };
+    const admittedFormer = await admitSessionNotice(
+      formerTutor.database,
+      formerTutor.notice.id,
+      formerTutor.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedFormer?.destination).toBe("/student?view=schedule#sessions");
+
+    // 4. Dual-role account receiving non-response tutor notice still routes to /schedule#sessions
+    const dualTutorSide = fixture();
+    dualTutorSide.notice.responseId = null;
+    dualTutorSide.notice.event = "accepted";
+    dualTutorSide.notice.dedupeKey = "req-1:2:accepted:tutor:tutor-1";
+    dualTutorSide.notice.context = {
+      isActionable: false,
+      recipientRole: "tutor",
+      startsAt: "2026-11-02T04:00:00.000Z",
+      endsAt: "2026-11-02T04:45:00.000Z",
+      timeZone: "Asia/Shanghai",
+    };
+    dualTutorSide.user.role = "TUTOR";
+    dualTutorSide.user.tutorId = "tutor-1";
+    dualTutorSide.user.tutor = { status: "ACTIVE" };
+    const admittedTutor = await admitSessionNotice(
+      dualTutorSide.database,
+      dualTutorSide.notice.id,
+      dualTutorSide.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedTutor?.destination).toBe("/schedule#sessions");
+
+    // 5. Unknown role with user.tutorId set never misroutes to /schedule#sessions
+    const unknownRole = fixture();
+    unknownRole.notice.responseId = null;
+    unknownRole.notice.event = "stale";
+    unknownRole.notice.dedupeKey = "legacy-opaque-key";
+    unknownRole.notice.context = { isActionable: false };
+    unknownRole.user.tutorId = "tutor-1";
+    unknownRole.user.tutor = { status: "ACTIVE" };
+    const admittedUnknown = await admitSessionNotice(
+      unknownRole.database,
+      unknownRole.notice.id,
+      unknownRole.notice.leaseUntil!,
+      null,
+    );
+    expect(admittedUnknown?.destination).toBe("/student?view=schedule#sessions");
   });
 });

@@ -157,6 +157,49 @@ export function summarizeTutorSessionBlocks(
   return result;
 }
 
+function compareCodepoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Count tutee attendance statuses per tutee across distinct `(session block, tutee)`
+ * pairs so a tutee taking multiple subjects in one combined block is counted once
+ * while distinct tutees split across pairings in the same block are each counted.
+ * Primary session status takes precedence deterministically; if no primary row is
+ * present for a pair, the smallest `session.id` wins deterministically.
+ */
+export function summarizeTuteeBlockAttendance<TStatus extends string>(
+  rows: readonly {
+    tuteeId: string;
+    status: TStatus;
+    session: SessionBlockIdentifier;
+  }[],
+): Map<string, Map<TStatus, number>> {
+  const statusByPair = new Map<string, { tuteeId: string; status: TStatus }>();
+  const ordered = [...rows].sort(
+    (a, b) =>
+      Number(isPrimaryBlockSession(b.session)) -
+        Number(isPrimaryBlockSession(a.session)) ||
+      compareCodepoints(a.session.id, b.session.id),
+  );
+  for (const row of ordered) {
+    const key = `${sessionBlockKey(row.session)}\0${row.tuteeId}`;
+    if (!statusByPair.has(key)) {
+      statusByPair.set(key, { tuteeId: row.tuteeId, status: row.status });
+    }
+  }
+  const byTutee = new Map<string, Map<TStatus, number>>();
+  for (const { tuteeId, status } of statusByPair.values()) {
+    let counts = byTutee.get(tuteeId);
+    if (!counts) {
+      counts = new Map<TStatus, number>();
+      byTutee.set(tuteeId, counts);
+    }
+    counts.set(status, (counts.get(status) ?? 0) + 1);
+  }
+  return byTutee;
+}
+
 /**
  * Count tutee attendance statuses per distinct `(session block, tutee)` pair so a tutee
  * taking multiple subjects in one combined block is counted once for that session while
@@ -169,22 +212,188 @@ export function summarizeBlockAttendance<TStatus extends string>(
     session: SessionBlockIdentifier;
   }[],
 ): Map<TStatus, number> {
-  const statusByPair = new Map<string, TStatus>();
-  // Process primary rows first so primary status takes precedence deterministically.
-  const ordered = [...rows].sort(
-    (a, b) =>
-      Number(isPrimaryBlockSession(b.session)) -
-      Number(isPrimaryBlockSession(a.session)),
-  );
-  for (const row of ordered) {
-    const key = `${sessionBlockKey(row.session)}:${row.tuteeId}`;
-    if (!statusByPair.has(key)) {
-      statusByPair.set(key, row.status);
+  const counts = new Map<TStatus, number>();
+  for (const perTutee of summarizeTuteeBlockAttendance(rows).values()) {
+    for (const [status, count] of perTutee) {
+      counts.set(status, (counts.get(status) ?? 0) + count);
     }
   }
-  const counts = new Map<TStatus, number>();
-  for (const status of statusByPair.values()) {
-    counts.set(status, (counts.get(status) ?? 0) + 1);
-  }
   return counts;
+}
+
+export type StudentSessionBlockRow<
+  TStatus extends string = string,
+  TSession extends SessionBlockIdentifier & {
+    date: Date;
+    pairing: { subject: string };
+  } = SessionBlockIdentifier & {
+    date: Date;
+    pairing: { subject: string };
+  },
+> = {
+  tuteeId?: string;
+  status: TStatus;
+  session: TSession;
+};
+
+export type ConsolidatedStudentSessionBlock<
+  TStatus extends string = string,
+  TSession extends SessionBlockIdentifier & {
+    date: Date;
+    pairing: { subject: string };
+  } = SessionBlockIdentifier & {
+    date: Date;
+    pairing: { subject: string };
+  },
+> = {
+  blockKey: string;
+  sessionIds: string[];
+  status: TStatus;
+  session: Omit<TSession, "mergeGroupId"> & {
+    pairing: TSession["pairing"] & { subject: string };
+  };
+};
+
+/**
+ * Collapse a student's `SessionTutee` rows sharing a `mergeGroupId` into one entry
+ * per teaching block, combining unique subjects and choosing the primary session
+ * (or smallest `session.id` if the student only attended sibling session(s)) as the
+ * canonical feedback target and status carrier.
+ */
+export function consolidateStudentSessionBlocks<
+  TStatus extends string,
+  TSession extends SessionBlockIdentifier & {
+    date: Date;
+    pairing: { subject: string };
+  },
+>(
+  rows: readonly StudentSessionBlockRow<TStatus, TSession>[],
+): ConsolidatedStudentSessionBlock<TStatus, TSession>[] {
+  const groups = new Map<
+    string,
+    StudentSessionBlockRow<TStatus, TSession>[]
+  >();
+  for (const row of rows) {
+    const key = sessionBlockKey(row.session);
+    const list = groups.get(key);
+    if (list) list.push(row);
+    else groups.set(key, [row]);
+  }
+
+  const consolidated: (ConsolidatedStudentSessionBlock<TStatus, TSession> & {
+    sortDateMs: number;
+  })[] = [];
+
+  for (const [blockKey, group] of groups) {
+    const ordered = [...group].sort(
+      (a, b) =>
+        Number(isPrimaryBlockSession(b.session)) -
+          Number(isPrimaryBlockSession(a.session)) ||
+        compareCodepoints(a.session.id, b.session.id) ||
+        compareCodepoints(a.tuteeId ?? "", b.tuteeId ?? ""),
+    );
+    const primary = ordered[0]!;
+    const subject =
+      combineSessionSubjects(ordered.map((row) => row.session.pairing.subject)) ||
+      primary.session.pairing.subject;
+    const sessionIds: string[] = [];
+    const seenSessionIds = new Set<string>();
+    let sortDateMs = -Infinity;
+    for (const row of ordered) {
+      if (!seenSessionIds.has(row.session.id)) {
+        seenSessionIds.add(row.session.id);
+        sessionIds.push(row.session.id);
+      }
+      const time = row.session.date.getTime();
+      if (time > sortDateMs) sortDateMs = time;
+    }
+
+    const { mergeGroupId: _mergeGroupId, ...sessionRest } = primary.session;
+    void _mergeGroupId;
+    consolidated.push({
+      blockKey,
+      sessionIds,
+      status: primary.status,
+      session: {
+        ...sessionRest,
+        pairing: {
+          ...primary.session.pairing,
+          subject,
+        },
+      },
+      sortDateMs,
+    });
+  }
+
+  consolidated.sort(
+    (a, b) =>
+      b.sortDateMs - a.sortDateMs || compareCodepoints(b.blockKey, a.blockKey),
+  );
+
+  return consolidated.map(({ sortDateMs: _sortDateMs, ...block }) => block);
+}
+
+export function paginateStudentSessionBlocks<
+  TStatus extends string,
+  TSession extends SessionBlockIdentifier & {
+    date: Date;
+    pairing: { subject: string };
+  },
+>(
+  rows: readonly StudentSessionBlockRow<TStatus, TSession>[],
+  page: number,
+  pageSize = 20,
+): {
+  sessions: ConsolidatedStudentSessionBlock<TStatus, TSession>[];
+  sessionsMore: boolean;
+} {
+  const consolidated = consolidateStudentSessionBlocks(rows);
+  const start = Math.max(0, page) * pageSize;
+  const slice = consolidated.slice(start, start + pageSize + 1);
+  return {
+    sessions: slice.slice(0, pageSize),
+    sessionsMore: slice.length > pageSize,
+  };
+}
+
+export type BlockFeedbackRecord = {
+  id: string;
+  sessionId: string;
+  updatedAt?: Date;
+};
+
+/**
+ * Pick the canonical feedback entry for a consolidated block across all sibling
+ * `sessionId`s: newest `updatedAt` wins, breaking ties in favor of the canonical
+ * `sessionId`, then smallest `id`.
+ */
+export function selectBlockFeedback<T extends BlockFeedbackRecord>(
+  canonicalSessionId: string,
+  blockSessionIds: readonly string[],
+  feedbackRows: readonly T[],
+): T | null {
+  const idSet = new Set(blockSessionIds);
+  let best: T | null = null;
+  for (const row of feedbackRows) {
+    if (!idSet.has(row.sessionId)) continue;
+    if (!best) {
+      best = row;
+      continue;
+    }
+    const timeDiff =
+      (row.updatedAt?.getTime() ?? 0) - (best.updatedAt?.getTime() ?? 0);
+    if (timeDiff > 0) {
+      best = row;
+    } else if (timeDiff === 0) {
+      const rowCanonical = row.sessionId === canonicalSessionId ? 1 : 0;
+      const bestCanonical = best.sessionId === canonicalSessionId ? 1 : 0;
+      if (
+        rowCanonical > bestCanonical ||
+        (rowCanonical === bestCanonical && compareCodepoints(row.id, best.id) < 0)
+      ) {
+        best = row;
+      }
+    }
+  }
+  return best;
 }

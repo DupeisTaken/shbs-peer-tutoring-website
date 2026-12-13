@@ -137,19 +137,29 @@ export async function queuePublicationNotices(
         : null,
       online: cohort.online,
     };
-    for (const person of audience)
+    for (const person of audience) {
+      const recipientRole = person.actorKey.startsWith("tutor:")
+        ? "tutor"
+        : "tutee";
       intents.push({
         dedupeKey: `cohort:${cohort.id}:${cohort.version}:${notice.event}:${person.actorKey}`,
         recipientUserId: person.user.id,
         recipientEmail: person.user.email,
         event: notice.event,
-        context: notice.event === "cancelled" && notice.tutoringPause ? {
-          ...context,
-          outcomeReason: "TUTORING_PAUSE",
-          ...notice.tutoringPause,
-          recipientRole: person.actorKey.startsWith("tutor:") ? "tutor" : "tutee",
-        } : context,
+        context:
+          notice.event === "cancelled" && notice.tutoringPause
+            ? {
+                ...context,
+                recipientRole,
+                outcomeReason: "TUTORING_PAUSE",
+                ...notice.tutoringPause,
+              }
+            : {
+                ...context,
+                recipientRole,
+              },
       });
+    }
   }
   // One operation-wide call retains first-intent dedupe, queue state, bounded
   // inserts and normal row-level recovery triggers without broad conflict skips.
