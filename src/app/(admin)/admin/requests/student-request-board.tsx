@@ -441,7 +441,6 @@ function StudentRequestBoardView({
   const boardPollInterval = useIdlePollInterval({
     enabled: !viewDenied,
     activeIntervalMs: 60_000,
-    channelKey: "admin-student-requests",
     onResume: () => {
       void boardUtils.studentWorkflow.adminRequests.invalidate();
       void boardUtils.studentWorkflow.legacyReviews.invalidate();
