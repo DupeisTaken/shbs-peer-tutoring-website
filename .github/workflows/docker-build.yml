@@ -61,7 +61,7 @@ jobs:
         run: npm run check
       - name: Lint new SQL migrations
         env:
-          MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha }}
+          MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         run: node scripts/check-migrations.mjs --base-ref "$MIGRATION_BASE_REF"
       - name: Check documentation
         run: npm run docs:check

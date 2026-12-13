@@ -1,6 +1,8 @@
 /** Visibility is independent of assignment eligibility and never removes historical data. */
 export function isPastTutor(status: string | null | undefined) {
-  return status === "ARCHIVED" || status === "GRADUATED";
+  return (
+    status === "ARCHIVED" || status === "GRADUATED" || status === "TRANSFERRED"
+  );
 }
 
 /** Keep selected values renderable even after the reveal control is switched off. */

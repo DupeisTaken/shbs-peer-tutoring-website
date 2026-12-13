@@ -80,7 +80,12 @@ export function publicSignupView(
   // presence of a date, decides whether the UI may promise an opening/countdown.
   if (next.refresh?.state === "CANCELLED")
     return { ...target, state: "cancelled" };
-  if (next.refresh && (!next.refresh.valid || next.refresh.state === "BLOCKED"))
+  if (
+    next.refresh &&
+    (!next.refresh.valid ||
+      next.refresh.state === "BLOCKED" ||
+      next.refresh.state === "FAILED")
+  )
     return { ...target, state: "needsReview" };
   if (
     !next.enabled ||
@@ -89,20 +94,22 @@ export function publicSignupView(
     return { ...target, state: "unavailable" };
   if (!next.opensAt) return { ...target, state: "awaitingSchedule" };
   const opening = new Date(next.opensAt).getTime();
+  if (!Number.isFinite(opening))
+    return { ...target, opensAt: null, state: "needsReview" };
   if (next.closesAt && opening >= new Date(next.closesAt).getTime())
     return { ...target, state: "needsReview" };
-  // A promised opening cannot precede the approved activation. Never silently move its date.
-  if (
-    next.refresh?.state === "SCHEDULED" &&
-    new Date(next.refresh.executeAt).getTime() > opening &&
-    opening > now
-  )
+  const executeAt =
+    next.refresh?.state === "SCHEDULED"
+      ? new Date(next.refresh.executeAt).getTime()
+      : null;
+  if (executeAt !== null && !Number.isFinite(executeAt))
     return { ...target, state: "needsReview" };
-  if (
-    now >= opening ||
-    (next.refresh?.state === "SCHEDULED" &&
-      now >= new Date(next.refresh.executeAt).getTime())
-  )
+  // A promised opening cannot precede the approved activation. Keep the schedule
+  // in review until activation is due rather than flipping to pendingActivation
+  // while executeAt is still in the future.
+  if (executeAt !== null && executeAt > opening && now < executeAt)
+    return { ...target, state: "needsReview" };
+  if (now >= opening || (executeAt !== null && now >= executeAt))
     return { ...target, state: "pendingActivation" };
   return {
     ...target,

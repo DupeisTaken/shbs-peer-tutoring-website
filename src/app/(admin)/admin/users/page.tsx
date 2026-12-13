@@ -91,6 +91,7 @@ const TUTOR_STATUSES = [
   "GRADUATED",
   "OPTED_OUT",
   "ARCHIVED",
+  "TRANSFERRED",
 ] as const;
 const ACCOUNT_STATES = ["registered", "setup", "invited", "none"] as const;
 

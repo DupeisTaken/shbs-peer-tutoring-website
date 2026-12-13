@@ -32,6 +32,7 @@ export const SIGNED_IN_HEADER_ACCOUNT_SELECT = {
   canTranslate: true,
   suspendedAt: true,
   mergedIntoId: true,
+  recoveryVoidedAt: true,
   schoolDeparture: true,
   tutor: { select: { username: true, status: true } },
 } as const;
@@ -48,6 +49,7 @@ export type SignedInHeaderAccount = {
   canTranslate: boolean;
   suspendedAt: Date | null;
   mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
   schoolDeparture: {
     reason: string | null;
     observerRevoked: boolean;
@@ -158,7 +160,8 @@ export function renderSignedInWorkspaceHeader({
 /**
  * Resolves the unified signed-in WorkspaceHeader for shared/public routes (invitation
  * entry, personal history, program pages, privacy, signup forms). Returns null for
- * signed-out, suspended, or merged accounts so callers fall back cleanly to PublicHeader.
+ * signed-out, suspended, merged, or recovery-voided accounts so callers fall back
+ * cleanly to PublicHeader.
  */
 export async function getSignedInWorkspaceHeader({
   href,
@@ -190,7 +193,9 @@ export async function getSignedInWorkspaceHeader({
     getTranslations(),
     getFeatures(db),
   ]);
-  if (!me || me.suspendedAt || me.mergedIntoId) return null;
+  if (!me || me.suspendedAt || me.mergedIntoId || me.recoveryVoidedAt) {
+    return null;
+  }
 
   return renderSignedInWorkspaceHeader({
     account: me,
@@ -206,7 +211,8 @@ export async function getSignedInWorkspaceHeader({
 /**
  * Resolves role-aware public link replacements for the current session on published
  * public pages (such as `/p/[slug]`). Returns `undefined` for signed-out, suspended,
- * or merged visitors without querying private account records when signed out.
+ * merged, or recovery-voided visitors without querying private account records when
+ * signed out.
  */
 export async function getSignedInLandingLinks({
   session,
@@ -229,7 +235,9 @@ export async function getSignedInLandingLinks({
     getTranslations(),
     getFeatures(db),
   ]);
-  if (!me || me.suspendedAt || me.mergedIntoId) return undefined;
+  if (!me || me.suspendedAt || me.mergedIntoId || me.recoveryVoidedAt) {
+    return undefined;
+  }
 
   return resolveSignedInLandingLinks({
     account: me,

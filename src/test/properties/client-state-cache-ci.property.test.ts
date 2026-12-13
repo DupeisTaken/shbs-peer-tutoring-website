@@ -1725,6 +1725,36 @@ describe("6. Management, program & landing view-state parsers (afa7e33ab, 0aac87
       { numRuns: PROP_RUNS.standard },
     );
 
+    // USER_VIEW_STATUSES and userDirectoryViewParser must preserve TRANSFERRED (issue #1189 / #1190)
+    expect(USER_VIEW_STATUSES).toContain("TRANSFERRED");
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.string({ maxLength: 20 }),
+        (inExclude, showPastTutors, showUnverified, search) => {
+          const input = {
+            roleInclude: ["TUTOR"],
+            roleExclude: [],
+            statusInclude: inExclude ? [] : ["TRANSFERRED"],
+            statusExclude: inExclude ? ["TRANSFERRED"] : [],
+            accountInclude: [],
+            accountExclude: [],
+            showPastTutors,
+            showUnverified,
+            search,
+          };
+          const parsed = userDirectoryViewParser(input);
+          expect(parsed).toBeDefined();
+          expect(parsed?.statusInclude).toEqual(input.statusInclude);
+          expect(parsed?.statusExclude).toEqual(input.statusExclude);
+          expect(userDirectoryViewParser(parsed)).toEqual(parsed);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+
     // roomSelectionParser: "default" vs null vs deduplicated array & owner check
     fc.assert(
       fc.property(
@@ -1860,11 +1890,19 @@ describe("7. User filters, application filters/sorting & subject display/availab
     );
   });
 
-  it("matchesUserFilters evaluates single-member conjunction with zero cross-sibling leakage", () => {
+  it("matchesUserFilters evaluates single-member conjunction with zero cross-sibling leakage and classifies TRANSFERRED tutors as past", () => {
     const memberArb: fc.Arbitrary<UserFilterMember> = fc.record({
       role: fc.constantFrom("TUTOR", "STUDENT", "ADMIN", "VIEWER", null),
-      tutorStatus: fc.constantFrom("ACTIVE", "PENDING", "GRADUATED", "ARCHIVED", null),
+      tutorStatus: fc.constantFrom(
+        "ACTIVE",
+        "PENDING",
+        "GRADUATED",
+        "ARCHIVED",
+        "TRANSFERRED",
+        null,
+      ),
       account: fc.constantFrom(...USER_VIEW_ACCOUNTS),
+      hasTutorHistory: fc.boolean(),
       name: fc.constantFrom("Alice Chen", "Bob Lin", "Carol Wu", "David Park"),
       username: fc.constantFrom("alice", "bob", "carol", "david"),
     });
@@ -1886,6 +1924,72 @@ describe("7. User filters, application filters/sorting & subject display/availab
             matchesUserFilters(member, filters, search),
           );
           expect(combinedMatches).toBe(anySingleMatches);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // TRANSFERRED tutors: excluded from default views unless otherCurrent or showPastTutors,
+    // and included (regardless of hasTutorHistory or showPastTutors) when explicitly filtered
+    // by role=["TUTOR"] & status.include=["TRANSFERRED"] (issue #1163 / #1190).
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "TUTOR",
+          "STUDENT",
+          "ADMIN",
+          "VIEWER",
+          "HEAD",
+          "COORDINATOR",
+          null,
+        ),
+        fc.constantFrom(...USER_VIEW_ACCOUNTS),
+        fc.constantFrom("ACTIVE", "INACTIVE", null),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (
+          role,
+          account,
+          crewStatus,
+          canTranslate,
+          currentTutee,
+          hasTutorHistory,
+          showPastTutors,
+        ) => {
+          const member: UserFilterMember = {
+            role,
+            tutorStatus: "TRANSFERRED",
+            account,
+            crewStatus,
+            canTranslate,
+            currentTutee,
+            hasTutorHistory,
+            name: "Alice Chen",
+            username: "alice",
+          };
+          const otherCurrent =
+            ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(role ?? "") ||
+            crewStatus === "ACTIVE" ||
+            canTranslate ||
+            currentTutee;
+
+          expect(
+            matchesUserFilters(member, {
+              ...emptyUserFilters(),
+              showPastTutors,
+            }),
+          ).toBe(otherCurrent || showPastTutors);
+
+          expect(
+            matchesUserFilters(member, {
+              ...emptyUserFilters(),
+              role: { include: ["TUTOR"], exclude: [] },
+              status: { include: ["TRANSFERRED"], exclude: [] },
+              showPastTutors,
+            }),
+          ).toBe(true);
         },
       ),
       { numRuns: PROP_RUNS.standard },

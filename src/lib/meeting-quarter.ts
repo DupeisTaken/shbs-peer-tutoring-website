@@ -29,6 +29,26 @@ function toTime(value: Date | string | null | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** Term `startDate`/`endDate` are stored as calendar dates (UTC midnight). */
+function utcDateKey(value: Date | string | null | undefined): string | null {
+  const ms = toTime(value);
+  return ms === null ? null : new Date(ms).toISOString().slice(0, 10);
+}
+
+/** Use the stored UTC calendar date for explicit `startDate`, or the program-local
+ * calendar day for `createdAt` timestamps when `startDate` is unset. */
+function effectiveStartDay(
+  term: MeetingTermWindow,
+  timeZone: string,
+): string | null {
+  const startDay = utcDateKey(term.startDate);
+  if (startDay !== null) return startDay;
+  const createdMs = toTime(term.createdAt);
+  return createdMs === null
+    ? null
+    : programDateKey(new Date(createdMs), timeZone);
+}
+
 function compareTermOrder(a: MeetingTermWindow, b: MeetingTermWindow): number {
   const yearA = schoolYearEndYear(a.schoolYear);
   const yearB = schoolYearEndYear(b.schoolYear);
@@ -37,7 +57,9 @@ function compareTermOrder(a: MeetingTermWindow, b: MeetingTermWindow): number {
   }
   const yearCmp = a.schoolYear.localeCompare(b.schoolYear);
   if (yearCmp !== 0) return yearCmp;
-  return QUARTERS.indexOf(a.quarter) - QUARTERS.indexOf(b.quarter);
+  const quarterCmp = QUARTERS.indexOf(a.quarter) - QUARTERS.indexOf(b.quarter);
+  if (quarterCmp !== 0) return quarterCmp;
+  return a.id.localeCompare(b.id);
 }
 
 /**
@@ -45,14 +67,17 @@ function compareTermOrder(a: MeetingTermWindow, b: MeetingTermWindow): number {
  *
  * Resolution rules:
  * 1. Explicit `startDate`/`endDate` windows take priority when configured on a Term
- *    (compared by program calendar day so local dates match across time zones).
- * 2. Otherwise, terms ordered chronologically partition time by `[effectiveStart, nextEffectiveStart)`
- *    where `effectiveStart = term.startDate ?? term.createdAt`, matching how Reports
- *    derives per-period calendar windows.
- * 3. Future dates beyond the last explicit `endDate` fall back to the active term.
+ *    (comparing the meeting's program-local calendar day against the term's UTC
+ *    calendar-date bounds so negative/positive UTC offsets never shift bounds).
+ * 2. Otherwise, terms ordered chronologically partition calendar days by
+ *    `[effectiveStartDay, nextEffectiveStartDay)` where `effectiveStartDay` is the
+ *    term's UTC `startDate` calendar day or its program-local `createdAt` day.
+ * 3. Dates strictly after a term's explicit `endDate` (whether in an inter-term gap
+ *    or beyond the latest term) are never routed back into that ended term when an
+ *    unended active or later term exists; dates beyond all terms fall back to active.
  * 4. Dates before the earliest term fall back to the earliest term unless multiple
- *    terms share that exact start timestamp (e.g. seeded/initial setup), in which
- *    case the active term wins if it shares that timestamp.
+ *    terms share that exact start day (e.g. seeded/initial setup), in which
+ *    case the active term wins if it shares that start day.
  */
 export function resolveTermForMeetingDate<T extends MeetingTermWindow>(
   date: Date | string,
@@ -69,15 +94,13 @@ export function resolveTermForMeetingDate<T extends MeetingTermWindow>(
   const active =
     ordered.find((term) => term.active) ?? ordered[ordered.length - 1] ?? null;
 
-  // Pass 1: explicit bounded date windows (`startDate` + `endDate`) using program local calendar days.
+  // Pass 1: explicit bounded date windows (`startDate` + `endDate`) comparing the
+  // meeting's program-local calendar day against stored UTC calendar-date bounds.
   const meetingDay = programDateKey(meetingDate, timeZone);
   const explicitMatches = ordered.filter((term) => {
-    if (!term.startDate || !term.endDate) return false;
-    const startMs = toTime(term.startDate);
-    const endMs = toTime(term.endDate);
-    if (startMs === null || endMs === null) return false;
-    const startDay = programDateKey(new Date(startMs), timeZone);
-    const endDay = programDateKey(new Date(endMs), timeZone);
+    const startDay = utcDateKey(term.startDate);
+    const endDay = utcDateKey(term.endDate);
+    if (startDay === null || endDay === null) return false;
     return meetingDay >= startDay && meetingDay <= endDay;
   });
   if (explicitMatches.length > 0) {
@@ -87,28 +110,32 @@ export function resolveTermForMeetingDate<T extends MeetingTermWindow>(
     );
   }
 
-  // Pass 2: chronological windows `[effectiveStart, nextEffectiveStart)`.
-  // Explicit `endDate` caps the latest term only if it falls before a future meeting,
-  // in which case future dates still land in the active quarter.
+  // Pass 2: chronological calendar-day windows `[effectiveStartDay, nextEffectiveStartDay)`.
+  // Explicit `endDate` caps any term once the meeting day is strictly past it so
+  // inter-term gaps and post-term meetings are never routed back into an ended term.
   const withStarts = ordered
     .map((term) => ({
       term,
-      startMs: toTime(term.startDate) ?? toTime(term.createdAt),
-      endMs: toTime(term.endDate),
+      startDay: effectiveStartDay(term, timeZone),
+      endDay: utcDateKey(term.endDate),
     }))
     .filter(
-      (entry): entry is { term: T; startMs: number; endMs: number | null } =>
-        entry.startMs !== null,
+      (entry): entry is { term: T; startDay: string; endDay: string | null } =>
+        entry.startDay !== null,
     )
-    .sort((a, b) => a.startMs - b.startMs || compareTermOrder(a.term, b.term));
+    .sort(
+      (a, b) =>
+        (a.startDay < b.startDay ? -1 : a.startDay > b.startDay ? 1 : 0) ||
+        compareTermOrder(a.term, b.term),
+    );
 
   if (withStarts.length === 0) return active;
 
-  // Check if the date falls strictly before the earliest term's effective start.
-  const earliestStart = withStarts[0]!.startMs;
-  if (meetingMs < earliestStart) {
+  // Check if the date falls strictly before the earliest term's effective start day.
+  const earliestStart = withStarts[0]!.startDay;
+  if (meetingDay < earliestStart) {
     const earliestGroup = withStarts.filter(
-      (entry) => entry.startMs === earliestStart,
+      (entry) => entry.startDay === earliestStart,
     );
     return (
       earliestGroup.find((entry) => entry.term.active)?.term ??
@@ -116,10 +143,10 @@ export function resolveTermForMeetingDate<T extends MeetingTermWindow>(
     );
   }
 
-  // Find the latest term whose effective start is <= meetingMs.
+  // Find the latest term whose effective start day is <= meetingDay.
   let matchedIndex = -1;
   for (let i = 0; i < withStarts.length; i++) {
-    if (withStarts[i]!.startMs <= meetingMs) {
+    if (withStarts[i]!.startDay <= meetingDay) {
       matchedIndex = i;
     } else {
       break;
@@ -128,21 +155,33 @@ export function resolveTermForMeetingDate<T extends MeetingTermWindow>(
 
   if (matchedIndex >= 0) {
     const matched = withStarts[matchedIndex]!;
-    // If multiple terms share the exact same start timestamp (e.g., created in one batch),
-    // prefer the active term when it belongs to that tied group.
+    // If multiple terms share the exact same effective start day (e.g., created in one batch),
+    // prefer an unended term and the active term when it belongs to that tied group.
     const tiedGroup = withStarts.filter(
-      (entry) => entry.startMs === matched.startMs,
+      (entry) => entry.startDay === matched.startDay,
+    );
+    const unendedTied = tiedGroup.filter(
+      (entry) => entry.endDay === null || meetingDay <= entry.endDay,
     );
     const chosen =
-      tiedGroup.find((entry) => entry.term.active) ?? matched;
+      unendedTied.find((entry) => entry.term.active) ??
+      unendedTied[unendedTied.length - 1] ??
+      tiedGroup.find((entry) => entry.term.active) ??
+      matched;
 
-    // If this is the latest term and it has an explicit `endDate` that the meeting is past,
-    // route future dates to the active term.
-    if (
-      matchedIndex === withStarts.length - 1 &&
-      chosen.endMs !== null &&
-      meetingDay > programDateKey(new Date(chosen.endMs), timeZone)
-    ) {
+    // Never route a meeting occurring strictly after a term's explicit `endDate`
+    // back into that ended term, regardless of whether later terms exist.
+    if (chosen.endDay !== null && meetingDay > chosen.endDay) {
+      const activeEndDay = active ? utcDateKey(active.endDate) : null;
+      if (active && (activeEndDay === null || meetingDay <= activeEndDay)) {
+        return active;
+      }
+      const nextUnended = withStarts
+        .slice(matchedIndex + 1)
+        .find((entry) => entry.endDay === null || meetingDay <= entry.endDay);
+      if (nextUnended) {
+        return nextUnended.term;
+      }
       return active ?? chosen.term;
     }
     return chosen.term;

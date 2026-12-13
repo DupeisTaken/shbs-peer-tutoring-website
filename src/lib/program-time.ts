@@ -125,12 +125,29 @@ export function createProgramDateTimeParser() {
   };
 }
 
+function parseCalendarDateKey(dateKey: string): Date {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) {
+    throw new Error("Invalid calendar date.");
+  }
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  if (
+    !Number.isFinite(date.getTime()) ||
+    date.toISOString().slice(0, 10) !== dateKey
+  ) {
+    throw new Error("Invalid calendar date.");
+  }
+  return date;
+}
+
 /** Calendar-day arithmetic must not assume that a local day is always 24 hours. */
 export function programDayEnd(
   dateKey: string,
   timeZone = DEFAULT_TIME_ZONE,
 ): Date {
-  const next = new Date(`${dateKey}T00:00:00Z`);
+  const next = parseCalendarDateKey(dateKey);
+  if (!isProgramTimeZone(timeZone)) {
+    throw new Error("Invalid program date or time zone.");
+  }
   next.setUTCDate(next.getUTCDate() + 1);
   return new Date(
     programDayStart(next.toISOString().slice(0, 10), timeZone).getTime() - 1,
@@ -147,8 +164,8 @@ export function programDayStart(
   try {
     return parseProgramDateTime(`${dateKey}T00:00`, timeZone);
   } catch {
-    const anchor = Date.parse(`${dateKey}T00:00:00Z`);
-    if (!Number.isFinite(anchor) || !isProgramTimeZone(timeZone))
+    const anchor = parseCalendarDateKey(dateKey).getTime();
+    if (!isProgramTimeZone(timeZone))
       throw new Error("Invalid calendar boundary.");
     let low = anchor - 36 * 3_600_000;
     let high = anchor + 36 * 3_600_000;

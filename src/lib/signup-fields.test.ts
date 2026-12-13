@@ -36,6 +36,60 @@ describe("signup field invariants", () => {
       availability: "required",
     });
   });
+  it("isolates malformed, unknown, or prototype-polluting keys without discarding valid sibling settings", () => {
+    const raw = JSON.parse(
+      JSON.stringify({
+        tutee: {
+          phone: "required",
+          gradeLevel: "invalid-state",
+          legacyRemovedField: { broken: true },
+          name: "hidden",
+        },
+        tutor: {
+          grade: "hidden",
+          taken: "required",
+          apScore: 42,
+        },
+        extraRootMeta: "v1",
+      }),
+    ) as Record<string, unknown>;
+    Object.defineProperty(raw, "__proto__", {
+      value: { phone: "hidden" },
+      enumerable: true,
+    });
+    const settings = signupSettings(raw);
+    expect(settings.tutee).toMatchObject({
+      name: "required",
+      phone: "required",
+      gradeLevel: "optional",
+      preferredContact: "required",
+    });
+    expect(settings.tutor).toMatchObject({
+      grade: "hidden",
+      taken: "required",
+      apScore: "optional",
+      name: "required",
+    });
+    expect(settings.tutee).not.toHaveProperty("legacyRemovedField");
+
+    // Corrupted one form does not discard valid settings on the other form.
+    const halfCorrupted = signupSettings({
+      tutee: "not-an-object",
+      tutor: { taken: "required" },
+    });
+    expect(halfCorrupted.tutee).toEqual(signupSettings(null).tutee);
+    expect(halfCorrupted.tutor.taken).toBe("required");
+
+    // Inherited prototype properties are never treated as persisted settings.
+    const inheritedRoot = Object.create({
+      tutee: { phone: "required" },
+    }) as Record<string, unknown>;
+    expect(signupSettings(inheritedRoot).tutee.phone).toBe("optional");
+    const inheritedForm = {
+      tutee: Object.create({ phone: "required" }) as Record<string, unknown>,
+    };
+    expect(signupSettings(inheritedForm).tutee.phone).toBe("optional");
+  });
   it("discards hidden tutee values and never lets them block a submission", () => {
     const fields = signupSettings({
       tutee: {

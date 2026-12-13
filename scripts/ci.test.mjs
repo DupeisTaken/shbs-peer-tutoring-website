@@ -873,7 +873,8 @@ test("checks caches ESLint/TS metadata, lints SQL migrations, and monthly depend
     'node scripts/check-migrations.mjs --base-ref "$MIGRATION_BASE_REF"',
   );
   assert.deepEqual(migrationStep.env, {
-    MIGRATION_BASE_REF: "${{ github.event.pull_request.base.sha }}",
+    MIGRATION_BASE_REF:
+      "${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}",
   });
   assert.equal(migrationStep.if, undefined);
   assert.equal(migrationStep["continue-on-error"], undefined);

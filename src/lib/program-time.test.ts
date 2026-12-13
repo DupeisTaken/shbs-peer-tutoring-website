@@ -5,6 +5,7 @@ import {
   programDateTimeInput,
   parseProgramDateTime,
   programMinuteOfDay,
+  programDayStart,
   programDayEnd,
 } from "./program-time";
 
@@ -66,6 +67,31 @@ describe("program-wide time zones", () => {
     );
     expect(programDayEnd("2026-09-05", "America/Santiago").toISOString()).toBe(
       "2026-09-06T03:59:59.999Z",
+    );
+    expect(programDayEnd("2024-02-29", "UTC").toISOString()).toBe(
+      "2024-02-29T23:59:59.999Z",
+    );
+  });
+  it("rejects impossible or malformed calendar dates in programDayEnd and programDayStart", () => {
+    for (const invalidDate of [
+      "2026-02-31",
+      "2026-02-29",
+      "2026-04-31",
+      "2026-13-01",
+      "2026-00-10",
+      "2026-2-01",
+      "not-a-date",
+      "",
+    ]) {
+      expect(() => programDayEnd(invalidDate, "UTC")).toThrow(
+        "Invalid calendar date.",
+      );
+      expect(() => programDayStart(invalidDate, "UTC")).toThrow(
+        "Invalid calendar date.",
+      );
+    }
+    expect(() => programDayEnd("2026-03-08", "PST")).toThrow(
+      "Invalid program date or time zone.",
     );
   });
 });
