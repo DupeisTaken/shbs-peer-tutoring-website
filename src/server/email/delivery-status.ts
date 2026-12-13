@@ -49,7 +49,19 @@ export async function getEmailDeliveryStatus(
   database: Pick<typeof db, "emailDelivery">,
 ) {
   const owningCategories = ["security", "request_service", "monthly_hours", "school_hours"];
-  const retryable = { OR: [{ attemptStartedAt: null }, { category: { in: owningCategories } }] };
+  // Detached account deliveries (userId = null outside request_service/school_hours)
+  // are retained evidence for deleted accounts and are never retryable.
+  const retryable = {
+    AND: [
+      { OR: [{ attemptStartedAt: null }, { category: { in: owningCategories } }] },
+      {
+        OR: [
+          { userId: { not: null } },
+          { category: { in: ["request_service", "school_hours"] } },
+        ],
+      },
+    ],
+  };
   const [status, retrying, failed, uncertain] = await Promise.all([
     Promise.all(channels.map(checkChannel)),
     database.emailDelivery.count({

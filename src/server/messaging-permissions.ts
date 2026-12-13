@@ -39,15 +39,17 @@ export function canSendDirectMessage(input: {
 
 /** Pure active-tutee participation gate for CURRENT_TUTORS / SAME_GROUP.
  * Departed accounts and read-only VIEWERs never qualify; dual-role tutor+tutee
- * accounts must hold an acceptance for the currently published tutee-policy revision. */
+ * accounts must have active tutee membership (`tuteeMember`) and hold an acceptance
+ * for the currently published tutee-policy revision. */
 export function canUseActiveTuteeMessaging(input: {
   role: string;
   departed: boolean;
   hasTutorLink: boolean;
+  tuteeMember: boolean;
   hasCurrentTuteePolicy: boolean;
 }): boolean {
   if (input.departed || input.role === "VIEWER") return false;
-  return !input.hasTutorLink || input.hasCurrentTuteePolicy;
+  return !input.hasTutorLink || (input.tuteeMember && input.hasCurrentTuteePolicy);
 }
 
 /** Shared recipient availability filter for live direct & session messaging.
@@ -402,7 +404,8 @@ export async function eligibleMessageRecipients(
       wantsActiveTuteeGroup &&
       !departed &&
       permission.user.role !== "VIEWER" &&
-      Boolean(permission.user.tutorId)
+      Boolean(permission.user.tutorId) &&
+      permission.user.tuteeMember
         ? await hasCurrentTuteePolicyAcceptance(db, senderId)
         : false;
     const activeTuteeParticipationAllowed =
@@ -411,6 +414,7 @@ export async function eligibleMessageRecipients(
         role: permission.user.role,
         departed,
         hasTutorLink: Boolean(permission.user.tutorId),
+        tuteeMember: permission.user.tuteeMember,
         hasCurrentTuteePolicy,
       });
     if (activeTuteeParticipationAllowed && groups.has("CURRENT_TUTORS"))

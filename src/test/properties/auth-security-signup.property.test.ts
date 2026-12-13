@@ -12,6 +12,7 @@ import {
   isoDateKeyArb,
   permuteWithKeys,
   PROP_RUNS,
+  prototypeKeyArb,
   reverseObjectKeys,
   safeIdArb,
   schoolYearArb,
@@ -180,6 +181,7 @@ import { hasReadyCredentials } from "~/lib/account-readiness";
 import {
   computeMissingProfileFields,
   isProfileCompletionDraftReady,
+  isProfileCompletionFieldReady,
   type ProfileCompletionDraft,
   type ProfileCompletionEvaluationInput,
 } from "~/lib/profile-completion";
@@ -216,7 +218,17 @@ import {
   SignupRetry,
   type SignupLane,
 } from "~/server/signup-admission";
-import { signupIngress } from "~/server/signup-ingress";
+import {
+  DEFAULT_TRPC_MAX_BODY_BYTES,
+  EXTENDED_AUTH_BODY_PATHS,
+  MEDIUM_TRPC_MAX_BODY_BYTES,
+  RECORD_TRANSFER_BODY_PATHS,
+  RECORD_TRANSFER_MAX_BODY_BYTES,
+  hasVerifiedSessionCookie,
+  ingressMaxBodyBytes,
+  signupIngress,
+  signupLane,
+} from "~/server/signup-ingress";
 import { TRPC_BATCH_OPTIONS } from "~/lib/trpc-batch";
 import { authConfig } from "~/server/auth/config";
 import {
@@ -2699,6 +2711,103 @@ describe("Cluster 6: Portal access, membership, readiness, profile completion & 
       ),
       { numRuns: PROP_RUNS.fast },
     );
+
+    // Issue #1165: isProfileCompletionFieldReady("name", ...) maintains exact
+    // preservedLegacy parity with computeMissingProfileFields for unsplit accounts,
+    // and refuses falling back to preservedLegacy when clearing an already-structured name.
+    const optionalLatinPartArb = fc.constantFrom("", "   ", "Alice", "O'Connor");
+    const optionalAltNameArb = fc.constantFrom("", "   ", "陈爱丽", "Alicia");
+    const legacyNameArb = fc.constantFrom(null, "", "   ", "Alice Legacy");
+    fc.assert(
+      fc.property(
+        nameFieldStatesArb,
+        legacyNameArb,
+        optionalLatinPartArb,
+        optionalLatinPartArb,
+        optionalLatinPartArb,
+        optionalAltNameArb,
+        (
+          nameFieldPolicy,
+          legacyName,
+          firstName,
+          lastName,
+          preferredName,
+          alternativeNames,
+        ) => {
+          const blankOriginal = {
+            firstName: "",
+            lastName: "",
+            preferredName: "",
+            alternativeNames: "",
+          };
+          const draftNames = {
+            firstName,
+            lastName,
+            preferredName,
+            alternativeNames,
+          };
+          const draft: ProfileCompletionDraft = {
+            username: "alice26",
+            names: draftNames,
+            academicStatus: "GRADUATED",
+            gradeLevel: null,
+            slotIds: [],
+            preferredSessions: null,
+          };
+          const ready = isProfileCompletionFieldReady("name", draft, {
+            nameFieldPolicy,
+            originalNames: blankOriginal,
+            legacyName,
+            currentSchoolYear: "26-27",
+            offeredGrades: ALL_GRADES,
+          });
+          const missingAfter = computeMissingProfileFields({
+            role: "TUTOR",
+            username: "alice26",
+            names: draftNames,
+            legacyName,
+            nameFieldPolicy,
+            academic: academicSummary(
+              {
+                status: "GRADUATED",
+                gradeLevel: null,
+                rawGrade: null,
+                schoolYear: "26-27",
+                confirmedAt: new Date(),
+                reconfirmRequired: false,
+              },
+              "26-27",
+            ),
+            currentSchoolYear: "26-27",
+            isActiveTutor: false,
+            activeTimeSlotCount: 0,
+            selectedActiveSlotCount: 0,
+            preferredAssignedBlocks: null,
+          });
+          expect(ready).toBe(!missingAfter.includes("name"));
+
+          // Clearing a previously structured firstName must never borrow preservedLegacy
+          if (
+            nameFieldPolicy.firstName === "required" &&
+            !firstName.trim() &&
+            !lastName.trim() &&
+            !preferredName.trim() &&
+            Boolean(legacyName?.trim())
+          ) {
+            expect(
+              isProfileCompletionFieldReady("name", draft, {
+                nameFieldPolicy,
+                originalNames: { ...blankOriginal, firstName: "Alice" },
+                legacyName,
+                currentSchoolYear: "26-27",
+                offeredGrades: ALL_GRADES,
+              }),
+            ).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 
   it("captchaScene routes viewer vs tutee scenes and captchaGrantInput validates 64 lowercase hex", () => {
@@ -3608,24 +3717,26 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
     );
   });
 
-  it("canUseActiveTuteeMessaging never lets departed accounts or VIEWERs pass and requires current tutee-policy for dual-role accounts", () => {
+  it("canUseActiveTuteeMessaging never lets departed accounts or VIEWERs pass and requires tuteeMember + current tutee-policy for dual-role accounts", () => {
     fc.assert(
       fc.property(
         fc.constantFrom(...MESSAGE_ROLES),
         fc.boolean(),
         fc.boolean(),
         fc.boolean(),
-        (role, departed, hasTutorLink, hasCurrentTuteePolicy) => {
+        fc.boolean(),
+        (role, departed, hasTutorLink, tuteeMember, hasCurrentTuteePolicy) => {
           const allowed = canUseActiveTuteeMessaging({
             role,
             departed,
             hasTutorLink,
+            tuteeMember,
             hasCurrentTuteePolicy,
           });
           if (departed || role === "VIEWER") {
             expect(allowed).toBe(false);
           } else if (hasTutorLink) {
-            expect(allowed).toBe(hasCurrentTuteePolicy);
+            expect(allowed).toBe(tuteeMember && hasCurrentTuteePolicy);
           } else {
             expect(allowed).toBe(true);
           }
@@ -3661,6 +3772,123 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("ingressMaxBodyBytes strictly scopes 32 MiB and 2 MiB caps to allowlisted verified-session procedures (#1113)", () => {
+    const pathArb = fc.oneof(
+      fc.constantFrom(...RECORD_TRANSFER_BODY_PATHS),
+      fc.constantFrom(...EXTENDED_AUTH_BODY_PATHS),
+      fc.constantFrom(
+        "tutee.signupOptions",
+        "tutee.submitSurvey",
+        "admin.users",
+        "account.me",
+        "",
+      ),
+      prototypeKeyArb,
+      safeIdArb(1, 10).map((s) => `router.${s}`),
+    );
+
+    fc.assert(
+      fc.property(
+        fc.array(pathArb, { minLength: 0, maxLength: 5 }),
+        fc.boolean(),
+        (paths, hasVerifiedSession) => {
+          const cap = ingressMaxBodyBytes(paths, hasVerifiedSession);
+          if (
+            !hasVerifiedSession ||
+            paths.length === 0 ||
+            paths.some((p) => !p || signupLane(p) !== null)
+          ) {
+            expect(cap).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+            return;
+          }
+          if (
+            paths.length === 1 &&
+            RECORD_TRANSFER_BODY_PATHS.has(paths[0]!)
+          ) {
+            expect(cap).toBe(RECORD_TRANSFER_MAX_BODY_BYTES);
+            return;
+          }
+          if (paths.every((p) => EXTENDED_AUTH_BODY_PATHS.has(p))) {
+            expect(cap).toBe(MEDIUM_TRPC_MAX_BODY_BYTES);
+            return;
+          }
+          expect(cap).toBe(DEFAULT_TRPC_MAX_BODY_BYTES);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("hasVerifiedSessionCookie rejects arbitrary forged cookies, binds namespace salt, and blocks >32 KiB POSTs (#1113)", async () => {
+    const b64uChar = fc.constantFrom(
+      ..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".split(
+        "",
+      ),
+    );
+    const b64uSeg = fc.string({ unit: b64uChar, minLength: 2, maxLength: 16 });
+    const fakeJweArb = fc
+      .tuple(b64uSeg, b64uSeg, b64uSeg, b64uSeg, b64uSeg)
+      .map((parts) => parts.join("."));
+    const cookieNameArb = fc.constantFrom(
+      "authjs.session-token",
+      "__Secure-authjs.session-token",
+    );
+
+    await fc.assert(
+      fc.asyncProperty(
+        cookieNameArb,
+        fc.oneof(safeIdArb(1, 32), fakeJweArb),
+        fc.constantFrom("recordTransfer.import", "home.setLayout", "admin.users"),
+        async (cookieName, forgedVal, targetPath) => {
+          const cookie = `${cookieName}=${forgedVal}`;
+          expect(await hasVerifiedSessionCookie(cookie)).toBe(false);
+          const handle = vi.fn(async () => new Response("ok"));
+          const res = await signupIngress(
+            new Request(`http://localhost/api/trpc/${targetPath}`, {
+              method: "POST",
+              headers: { cookie },
+              body: "x".repeat(DEFAULT_TRPC_MAX_BODY_BYTES + 1),
+            }),
+            handle,
+          );
+          expect(res.status).toBe(413);
+          expect(handle).not.toHaveBeenCalled();
+        },
+      ),
+      { numRuns: PROP_RUNS.heavy },
+    );
+
+    const secret = process.env.AUTH_SECRET ?? "test-secret";
+    await fc.assert(
+      fc.asyncProperty(
+        safeIdArb(2, 16),
+        cookieNameArb,
+        fc.boolean(),
+        async (sub, cookieName, reverseChunks) => {
+          const otherName =
+            cookieName === "authjs.session-token"
+              ? "__Secure-authjs.session-token"
+              : "authjs.session-token";
+          const jwt = await encode({
+            secret,
+            salt: cookieName,
+            maxAge: 3600,
+            token: { sub, role: "ADMIN", tutorId: null },
+          });
+          expect(await hasVerifiedSessionCookie(`${cookieName}=${jwt}`)).toBe(true);
+          expect(await hasVerifiedSessionCookie(`${otherName}=${jwt}`)).toBe(false);
+
+          const mid = Math.ceil(jwt.length / 2);
+          const c0 = `${cookieName}.0=${jwt.slice(0, mid)}`;
+          const c1 = `${cookieName}.1=${jwt.slice(mid)}`;
+          const chunkHeader = reverseChunks ? `${c1}; ${c0}` : `${c0}; ${c1}`;
+          expect(await hasVerifiedSessionCookie(chunkHeader)).toBe(true);
+        },
+      ),
+      { numRuns: 20 },
     );
   });
 });

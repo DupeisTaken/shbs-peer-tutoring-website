@@ -40,11 +40,13 @@ import { resolveSignedInSignupAccount } from "./signed-in-signup";
 import { lockUsernameNamespace } from "./username";
 import { hashPasswordAsync } from "./password";
 import { normalizeRegCode, REG_CODE_ALPHABET, REG_CODE_LENGTH } from "./code";
+import { isManagementCode } from "~/lib/registration-kind";
 import {
   hashCode,
   freshEmailCode,
   registrationCompletionProof,
   completeRegistration,
+  lockManagementRegistrationTables,
   codePrefill,
   MAX_CODE_ATTEMPTS,
   assertCrewRegistrationSource,
@@ -282,7 +284,8 @@ async function lockedInvitationOwner(
   if (
     (owner?.id ?? null) !== row.accountId ||
     (owner?.sessionVersion ?? null) !== row.sessionVersion ||
-    owner?.mergedIntoId
+    owner?.mergedIntoId ||
+    owner?.recoveryVoidedAt
   )
     throw conflict();
   return owner;
@@ -488,8 +491,8 @@ export async function deliverAccountInvitation(
       return invitationReceipt(prior);
     }
     const owner = await invitationEmailOwner(tx, email);
-    // Combined identities never acquire a fresh session or participation through a retired alias.
-    if (owner?.mergedIntoId) throw conflict();
+    // Combined or recovery-voided identities never acquire a fresh session or participation through a retired alias.
+    if (owner?.mergedIntoId || owner?.recoveryVoidedAt) throw conflict();
     // Staff and displayed invitations share the legacy five-character namespace.
     // Persist the winning nonce so retries recover the exact same code, including
     // when another invitation or the source email challenge occupied a candidate.
@@ -1394,6 +1397,7 @@ export async function consumeInvitationLogin(
     if (
       !owner ||
       owner.mergedIntoId ||
+      owner.recoveryVoidedAt ||
       !owner.passwordHash ||
       owner.id !== row.accountId ||
       owner.sessionVersion !== row.sessionVersion
@@ -1473,6 +1477,16 @@ export async function redeemAccountInvitation(
     if (row.expiresAt <= new Date() || row.attempts >= MAX_ATTEMPTS)
       throw invalid();
     const state = await sourceState(tx, row);
+    const managementStaff = Boolean(
+      state.staff && isManagementCode(state.staff.kind),
+    );
+    if (managementStaff) {
+      // Acquire account-profile advisory lock and SHARE ROW EXCLUSIVE table fence
+      // before lockedInvitationOwner takes User FOR UPDATE, avoiding a lock-upgrade deadlock.
+      const candidate = await invitationEmailOwner(tx, row.email);
+      if (candidate) await lockEntity(tx, `account-profile:${candidate.id}`);
+      await lockManagementRegistrationTables(tx);
+    }
     const owner = await lockedInvitationOwner(tx, row);
     // Server sign-in may finish only an established account's Viewer request. Every
     // invitation that adds participation retains the explicit user review boundary.
@@ -1481,6 +1495,7 @@ export async function redeemAccountInvitation(
       await lockAccountProfile(tx, owner.id);
       if (
         owner.mergedIntoId ||
+        owner.recoveryVoidedAt ||
         owner.id !== row.accountId ||
         owner.sessionVersion !== row.sessionVersion
       )
@@ -1546,6 +1561,7 @@ export async function redeemAccountInvitation(
           ),
         },
         tx,
+        { skipLock: Boolean(owner), skipTableLock: managementStaff },
       );
       if (!result.ok) throw conflict();
       academicConfirmationRequired = Boolean(

@@ -34,8 +34,27 @@ const mocks = vi.hoisted(() => ({
   invalidateNavCounts: vi.fn(),
   invalidateActivity: vi.fn(),
   invalidateAuditLog: vi.fn(),
+  invalidateAuditLogPage: vi.fn(),
   invalidateNotifications: vi.fn(),
   invalidateRooms: vi.fn(),
+  invalidatePairings: vi.fn(),
+  invalidateMyPairings: vi.fn(),
+  invalidateStudentMe: vi.fn(),
+  invalidateSessions: vi.fn(),
+  invalidateCorrections: vi.fn(),
+  invalidateSessionFlags: vi.fn(),
+  invalidateProgram: vi.fn(),
+  invalidateRefreshSchedule: vi.fn(),
+  invalidateStudentCalendar: vi.fn(),
+  invalidateSchoolHours: vi.fn(),
+  invalidateI18n: vi.fn(),
+  invalidateMessaging: vi.fn(),
+  invalidateHistoricalAcademics: vi.fn(),
+  invalidateAppeals: vi.fn(),
+  invalidateTutees: vi.fn(),
+  invalidateHome: vi.fn(),
+  invalidateLocalization: vi.fn(),
+  invalidateTranslationReview: vi.fn(),
   decideResult: undefined as { id?: string; emailSent?: boolean } | undefined,
   reconcileNotices: vi.fn(),
 }));
@@ -97,16 +116,39 @@ vi.mock("~/trpc/react", () => ({
       },
     },
     useUtils: () => ({
-      tutor: { myInterviews: { invalidate: mocks.invalidateInterviews } },
+      tutor: {
+        myInterviews: { invalidate: mocks.invalidateInterviews },
+        myPairings: { invalidate: mocks.invalidateMyPairings },
+      },
+      student: {
+        me: { invalidate: mocks.invalidateStudentMe },
+        calendar: { invalidate: mocks.invalidateStudentCalendar },
+      },
       interviewManagement: { options: { invalidate: mocks.invalidateOptions } },
       notification: { invalidate: mocks.invalidateNotifications },
+      corrections: { invalidate: mocks.invalidateCorrections },
+      program: { invalidate: mocks.invalidateProgram },
+      schoolHours: { invalidate: mocks.invalidateSchoolHours },
+      i18n: { invalidate: mocks.invalidateI18n },
+      messaging: { invalidate: mocks.invalidateMessaging },
+      historicalAcademics: { invalidate: mocks.invalidateHistoricalAcademics },
+      home: { invalidate: mocks.invalidateHome },
+      localization: { invalidate: mocks.invalidateLocalization },
+      translationReview: { invalidate: mocks.invalidateTranslationReview },
       admin: {
         tutorApplications: { invalidate: mocks.invalidateApplications },
         registrationCodes: { invalidate: mocks.invalidateCodes },
         navQueueCounts: { invalidate: mocks.invalidateNavCounts },
         activitySummary: { invalidate: mocks.invalidateActivity },
         auditLog: { invalidate: mocks.invalidateAuditLog },
+        auditLogPage: { invalidate: mocks.invalidateAuditLogPage },
         rooms: { invalidate: mocks.invalidateRooms },
+        pairings: { invalidate: mocks.invalidatePairings },
+        sessions: { invalidate: mocks.invalidateSessions },
+        sessionFlags: { invalidate: mocks.invalidateSessionFlags },
+        refreshSchedule: { invalidate: mocks.invalidateRefreshSchedule },
+        appeals: { invalidate: mocks.invalidateAppeals },
+        tutees: { invalidate: mocks.invalidateTutees },
       },
     }),
     approval: {
@@ -207,8 +249,27 @@ beforeEach(() => {
     mocks.invalidateNavCounts,
     mocks.invalidateActivity,
     mocks.invalidateAuditLog,
+    mocks.invalidateAuditLogPage,
     mocks.invalidateNotifications,
     mocks.invalidateRooms,
+    mocks.invalidatePairings,
+    mocks.invalidateMyPairings,
+    mocks.invalidateStudentMe,
+    mocks.invalidateSessions,
+    mocks.invalidateCorrections,
+    mocks.invalidateSessionFlags,
+    mocks.invalidateProgram,
+    mocks.invalidateRefreshSchedule,
+    mocks.invalidateStudentCalendar,
+    mocks.invalidateSchoolHours,
+    mocks.invalidateI18n,
+    mocks.invalidateMessaging,
+    mocks.invalidateHistoricalAcademics,
+    mocks.invalidateAppeals,
+    mocks.invalidateTutees,
+    mocks.invalidateHome,
+    mocks.invalidateLocalization,
+    mocks.invalidateTranslationReview,
   ])
     invalidate.mockResolvedValue(undefined);
   queue();
@@ -419,7 +480,9 @@ it.each(["en", "zh"])(
     render(view(true, locale));
     const note = "Checked the immutable room proposal.\n已核对原始记录。";
     fireEvent.change(
-      screen.getByRole("textbox", { name: copy.approvals.review.noteRequired }),
+      screen.getByRole("textbox", {
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
+      }),
       { target: { value: note } },
     );
     const requested = screen.getByRole("button", {
@@ -433,7 +496,7 @@ it.each(["en", "zh"])(
     expect(request.getAttribute("aria-expanded")).toBe("false");
     expect(
       screen.queryByRole("textbox", {
-        name: copy.approvals.review.noteRequired,
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
       }),
     ).toBeNull();
     expect(
@@ -443,7 +506,7 @@ it.each(["en", "zh"])(
     fireEvent.click(request);
     expect(
       screen.getByRole<HTMLTextAreaElement>("textbox", {
-        name: copy.approvals.review.noteRequired,
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
       }).value,
     ).toBe(note);
     expect(requested.getAttribute("aria-expanded")).toBe("false");
@@ -471,7 +534,9 @@ it.each(["en", "zh"])(
     );
     render(view(true, locale));
     fireEvent.change(
-      screen.getByRole("textbox", { name: copy.approvals.review.noteRequired }),
+      screen.getByRole("textbox", {
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
+      }),
       { target: { value: "Review retained during confirmation" } },
     );
     fireEvent.click(
@@ -493,7 +558,7 @@ it.each(["en", "zh"])(
     expect(request.disabled).toBe(false);
     expect(
       screen.getByRole<HTMLTextAreaElement>("textbox", {
-        name: copy.approvals.review.noteRequired,
+        name: `${copy.approvals.review.noteRequired} ${copy.signupFields.required}`,
       }).value,
     ).toBe("Review retained during confirmation");
   },
@@ -503,7 +568,9 @@ it("prevents request collapse during a pending decision and reopens with its dra
   queue([row()], true);
   const mounted = render(view(true));
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.approvals.review.noteRequired }),
+    screen.getByRole("textbox", {
+      name: `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    }),
     { target: { value: "Retained decision note" } },
   );
   mocks.decisionState = { isPending: true };
@@ -528,7 +595,7 @@ it("prevents request collapse during a pending decision and reopens with its dra
   expect(section.disabled).toBe(false);
   expect(
     screen.getByRole<HTMLTextAreaElement>("textbox", {
-      name: en.approvals.review.noteRequired,
+      name: `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
     }).value,
   ).toBe("Retained decision note");
 });
@@ -661,12 +728,19 @@ it("requires a nonblank note and explains both proposal outcomes", () => {
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(
     screen
-      .getByLabelText("Your decision note (required)")
+      .getByLabelText(
+        `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+      )
       .getAttribute("aria-invalid"),
   ).toBe("true");
-  fireEvent.change(screen.getByLabelText("Your decision note (required)"), {
-    target: { value: "   " },
-  });
+  fireEvent.change(
+    screen.getByLabelText(
+      `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    ),
+    {
+      target: { value: "   " },
+    },
+  );
   fireEvent.click(reject);
   expect(mocks.decide).not.toHaveBeenCalled();
   expect(screen.getByText(en.approvals.review.decisionHelp)).toBeTruthy();
@@ -1052,7 +1126,9 @@ it("requires the current reviewer's fresh password for legacy management role re
   );
   render(view(true));
   fireEvent.change(
-    screen.getByRole("textbox", { name: en.approvals.review.noteRequired }),
+    screen.getByRole("textbox", {
+      name: `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    }),
     { target: { value: "Authority verified" } },
   );
   const approveBtn = screen.getByRole<HTMLButtonElement>("button", {
@@ -1128,9 +1204,14 @@ it("retains the emailSent === false receipt notice after the decided card unmoun
   mocks.decideResult = { emailSent: false };
   queue([row()], true);
   const rendered = render(view(true));
-  fireEvent.change(screen.getByLabelText(en.approvals.review.noteRequired), {
-    target: { value: "Approved room update" },
-  });
+  fireEvent.change(
+    screen.getByLabelText(
+      `${en.approvals.review.noteRequired} ${en.signupFields.required}`,
+    ),
+    {
+      target: { value: "Approved room update" },
+    },
+  );
   const rejectButton = screen.getByRole("button", { name: en.approvals.reject });
   expect(rejectButton.className).toContain("btn-danger");
   fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
@@ -1143,4 +1224,160 @@ it("retains the emailSent === false receipt notice after the decided card unmoun
   queue([], true, 0);
   rendered.rerender(view(true));
   expect(screen.getByText(en.approvals.emailRetry)).toBeTruthy();
+});
+
+it("keeps filters and pagination local, omits /admin/approvals links, and renders no duplicate h1 in embedded mode (#1085)", () => {
+  mocks.params = "status=REJECTED&page=2&request=ignored-id";
+  queue([row()], true, 30, true);
+  const rendered = render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <ManagementActions reviewer={false} embedded />
+    </NextIntlClientProvider>,
+  );
+
+  // Embedded mode renders subheadings (h4/h5), never h1, and ignores route search params.
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  expect(
+    screen.getByRole("heading", { level: 4, name: en.approvals.myRequests }),
+  ).toBeTruthy();
+  expect(mocks.list).toHaveBeenLastCalledWith({
+    state: undefined,
+    page: 0,
+    requesterId: undefined,
+    requestId: undefined,
+  });
+
+  // Zero /admin/approvals or /admin/audit links in embedded mode.
+  const links = screen.queryAllByRole("link");
+  for (const link of links) {
+    const href = link.getAttribute("href") ?? "";
+    expect(href).not.toContain("/admin/approvals");
+    expect(href).not.toContain("/admin/audit");
+  }
+
+  // Clicking status filters and pagination stays local without calling router.replace!
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.states.APPROVED }));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  expect(mocks.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ state: "APPROVED", page: 0 }),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.next }));
+  expect(mocks.replace).not.toHaveBeenCalled();
+  expect(mocks.list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ state: "APPROVED", page: 1 }),
+  );
+
+  // Access-denied state in embedded mode also renders h4 instead of duplicate h1.
+  mocks.list.mockReturnValue({
+    data: undefined,
+    error: { message: "Denied", data: { code: "FORBIDDEN" } },
+    isSuccess: false,
+    isLoading: false,
+    isFetching: false,
+    refetch: mocks.refetch,
+  });
+  rendered.rerender(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <ManagementActions reviewer={false} embedded />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+  expect(screen.getByRole("heading", { level: 4 })).toBeTruthy();
+});
+
+it.each([
+  ["admin.createPairing", ["invalidatePairings", "invalidateMyPairings", "invalidateStudentMe"]],
+  ["corrections.correctAttendance", ["invalidateSessions", "invalidateCorrections"]],
+  ["corrections.correctPatrol", ["invalidateCorrections", "invalidateSessionFlags"]],
+  ["admin.decideSessionFlag", ["invalidateSessionFlags", "invalidateSessions"]],
+  ["admin.issueRegistrationCode", ["invalidateCodes"]],
+  ["student.setCalendarDay", ["invalidateStudentCalendar", "invalidateStudentMe"]],
+  ["program.setCalendarDay", ["invalidateProgram"]],
+  ["schoolHours.save", ["invalidateSchoolHours"]],
+  ["program.setFeaturePending", ["invalidateProgram"]],
+  ["admin.scheduleRefresh", ["invalidateRefreshSchedule"]],
+  ["i18n.setLanguageEnabled", ["invalidateI18n", "invalidateLocalization"]],
+  ["messaging.setPermission", ["invalidateMessaging"]],
+  ["messaging.moderate", ["invalidateMessaging"]],
+  ["historicalAcademics.correctBatch", ["invalidateHistoricalAcademics"]],
+  ["admin.decideAppeal", ["invalidateAppeals"]],
+  ["studentWorkflow.resolveSignupAppeal", ["invalidateTutees", "invalidateStudentMe"]],
+  ["home.setContent", ["invalidateHome"]],
+  ["home.createNews", ["invalidateHome"]],
+  ["home.createSection", ["invalidateHome"]],
+  ["home.createPage", ["invalidateHome"]],
+  ["localization.setString", ["invalidateLocalization", "invalidateTranslationReview"]],
+  ["translationReview.decide", ["invalidateTranslationReview", "invalidateLocalization", "invalidateHome"]],
+] as const)(
+  "invalidates auditLogPage and domain caches for %s (#1088)",
+  async (operation, expectedSpies) => {
+    queue(
+      [
+        {
+          ...row(),
+          operation,
+          canDecide: true,
+          payload: SuperJSON.serialize({ id: "rec-1" }),
+        },
+      ],
+      true,
+      1,
+      true,
+    );
+    render(view(true));
+    fireEvent.change(
+      screen.getByLabelText(en.approvals.review.noteRequired, { exact: false }),
+      { target: { value: "Verified approval change" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+    const confirm = screen.queryByRole("button", {
+      name: "Confirm consequences",
+    });
+    if (confirm) fireEvent.click(confirm);
+    const qualConfirm = screen.queryByRole("button", {
+      name: "Confirm qualifications",
+    });
+    if (qualConfirm) fireEvent.click(qualConfirm);
+    await waitFor(() =>
+      expect(mocks.invalidateAuditLogPage).toHaveBeenCalledTimes(1),
+    );
+    for (const spyName of expectedSpies) {
+      expect(mocks[spyName]).toHaveBeenCalledTimes(1);
+    }
+  },
+);
+
+it("recovers from a failed post-decision cache refresh with a read-only Retry button", async () => {
+  mocks.invalidateNavCounts.mockRejectedValueOnce(
+    new Error("Transient nav badge failure"),
+  );
+  queue([row()], true);
+  render(view(true));
+  fireEvent.change(
+    screen.getByLabelText(en.approvals.review.noteRequired, { exact: false }),
+    {
+      target: { value: "Approved room update" },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: en.approvals.approve }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      en.managementRecovery.refreshFailed.replace(
+        "{section}",
+        en.approvals.title,
+      ),
+    ),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: en.approvals.approve })
+      .disabled,
+  ).toBe(true);
+  const retryButton = screen.getByRole("button", {
+    name: en.managementRecovery.retry.replace("{section}", en.approvals.title),
+  });
+  fireEvent.click(retryButton);
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.decide).toHaveBeenCalledTimes(1);
+  expect(mocks.invalidateNavCounts).toHaveBeenCalledTimes(2);
 });

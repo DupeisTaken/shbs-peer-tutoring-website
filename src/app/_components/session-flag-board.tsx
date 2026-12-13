@@ -11,6 +11,7 @@ import {
   type SessionFlagFilter,
 } from "~/lib/session-flag-state";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { useReadOnly } from "./read-only";
 import { Button, ChoiceButton } from "./ui/button";
@@ -38,6 +39,20 @@ const actions: {
   { action: "PENALIZE", key: "penalize" },
   { action: "ESCALATE", key: "escalate" },
 ];
+
+function formatFlagSummary(
+  flag: Pick<Flag, "expected" | "observed" | "decisionNote">,
+  t: ReturnType<typeof useTranslations<"admin.sessionFlags">>,
+) {
+  if (flag.expected < 0 || flag.observed < 0) {
+    const trimmed = flag.decisionNote?.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : t("submissionWarningFallback");
+  }
+  return t("discrepancy", {
+    observed: flag.observed,
+    expected: flag.expected,
+  });
+}
 
 /** Filters change reads only. Drafts and accepted locks live above filtered rows;
  * hiding a record cannot discard its decision or replay an accepted operation. */
@@ -79,7 +94,33 @@ export function SessionFlagBoard() {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await invalidateAndReport(utils.admin.sessionFlags);
+      await settleRefreshes([
+        () => invalidateAndReport(utils.admin.sessionFlags),
+        ...(utils.admin.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
+        ...(utils.admin.adjustments
+          ? [() => invalidateAndReport(utils.admin.adjustments)]
+          : []),
+        ...(utils.admin.periodSummary
+          ? [() => invalidateAndReport(utils.admin.periodSummary)]
+          : []),
+        ...(utils.admin.sessions
+          ? [() => invalidateAndReport(utils.admin.sessions)]
+          : []),
+        ...(utils.tutor?.myMonthlyTotal
+          ? [() => invalidateAndReport(utils.tutor.myMonthlyTotal)]
+          : []),
+        ...(utils.schoolHours
+          ? [() => invalidateAndReport(utils.schoolHours)]
+          : []),
+        ...(utils.monthlyHours
+          ? [() => invalidateAndReport(utils.monthlyHours)]
+          : []),
+      ]);
       setRefreshFailed(false);
       setEditing(null);
     } catch {
@@ -246,32 +287,37 @@ export function SessionFlagBoard() {
                     end: minToHm(flag.endMin),
                   })}
                 </p>
-                <p className="mt-1 text-sm">
-                  {flag.expected < 0
-                    ? (flag.decisionNote ?? t("submissionWarningFallback"))
-                    : t("discrepancy", {
-                        observed: flag.observed,
-                        expected: flag.expected,
-                      })}
-                </p>
+                <p className="mt-1 text-sm">{formatFlagSummary(flag, t)}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <TableDetails
                   longReader
                   title={`${tutorLabel(flag)} · ${flag.subject}`}
                 >
-                  <p>
-                    {flag.expected < 0
-                      ? (flag.decisionNote ?? t("submissionWarningFallback"))
-                      : t("discrepancy", {
-                          observed: flag.observed,
-                          expected: flag.expected,
-                        })}
-                  </p>
-                  <p>{t(`states.${flag.state}`)}</p>
-                  {flag.decisionNote && (
-                    <p className="whitespace-pre-wrap">{flag.decisionNote}</p>
-                  )}
+                  {(() => {
+                    const isSubmissionWarning =
+                      flag.expected < 0 || flag.observed < 0;
+                    const hasDecisionNote = Boolean(flag.decisionNote?.trim());
+                    return (
+                      <>
+                        <p
+                          className={
+                            isSubmissionWarning && hasDecisionNote
+                              ? "whitespace-pre-wrap"
+                              : undefined
+                          }
+                        >
+                          {formatFlagSummary(flag, t)}
+                        </p>
+                        <p>{t(`states.${flag.state}`)}</p>
+                        {!isSubmissionWarning && hasDecisionNote && (
+                          <p className="whitespace-pre-wrap">
+                            {flag.decisionNote}
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                   {flag.resolvedAt && (
                     <p>
                       {t("resolved", {
@@ -433,11 +479,7 @@ function SessionFlagDecisionModal({
     >
       <div className="space-y-4">
         <p>
-          {flag.subject} ·{" "}
-          {t("discrepancy", {
-            observed: flag.observed,
-            expected: flag.expected,
-          })}
+          {flag.subject} · {formatFlagSummary(flag, t)}
         </p>
         <fieldset
           disabled={pending || hasQueryError || isAccepted}

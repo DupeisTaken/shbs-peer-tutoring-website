@@ -19,6 +19,7 @@ import { queuedApprovalId } from "~/lib/approval-outcome";
 import { RoomOrderEditor } from "~/app/_components/room-order-editor";
 import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
 import { StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -104,24 +105,43 @@ function isValidTimeRange(start: string, end: string): boolean {
   );
 }
 
-function Notice({ feedback }: { feedback: Feedback }) {
+function Notice({
+  feedback,
+  onDismiss,
+}: {
+  feedback: Feedback;
+  onDismiss: () => void;
+}) {
   const t = useTranslations("admin.rooms");
   if (!feedback) return null;
+  if (feedback.requestId) {
+    return (
+      <StatusToast
+        tone="warning"
+        announcement="status"
+        onDismiss={onDismiss}
+        action={
+          <Link
+            className="link text-xs font-semibold"
+            href={`/admin/approvals?request=${encodeURIComponent(feedback.requestId)}`}
+            onClick={onDismiss}
+          >
+            {t("viewRequest")}
+          </Link>
+        }
+      >
+        {feedback.message}
+      </StatusToast>
+    );
+  }
   return (
-    <div
-      role={feedback.error ? "alert" : "status"}
-      className={`rounded-lg border p-3 text-sm ${feedback.error ? "border-red-200 bg-red-50 text-red-800" : "border-emerald-200 bg-emerald-50 text-emerald-900"}`}
+    <StatusToast
+      tone={feedback.error ? "error" : "success"}
+      announcement={feedback.error ? "alert" : "status"}
+      onDismiss={onDismiss}
     >
-      <p>{feedback.message}</p>
-      {feedback.requestId && (
-        <Link
-          className={`link mt-1 inline-flex items-center ${compact}`}
-          href={`/admin/approvals?request=${feedback.requestId}`}
-        >
-          {t("viewRequest")}
-        </Link>
-      )}
-    </div>
+      {feedback.message}
+    </StatusToast>
   );
 }
 
@@ -665,11 +685,7 @@ function SharedBlockedPeriodsCard({
         </div>
       )}
 
-      {feedback && (
-        <div className="border-t border-slate-200 p-4 sm:p-5">
-          <Notice feedback={feedback} />
-        </div>
-      )}
+      <Notice feedback={feedback} onDismiss={() => setFeedback(null)} />
     </section>
   );
 }
@@ -1461,7 +1477,7 @@ function RoomCard({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className={`btn-secondary text-red-700 ${control}`}
+                    className={`btn-danger ${control}`}
                     disabled={busy}
                     onClick={() => {
                       setFeedback(null);
@@ -1488,7 +1504,7 @@ function RoomCard({
                 </div>
               </div>
             )}
-            <Notice feedback={feedback} />
+            <Notice feedback={feedback} onDismiss={() => setFeedback(null)} />
           </div>
 
           {!readOnly && (
@@ -1702,7 +1718,7 @@ export default function RoomsPage() {
           </button>
         </form>
       )}
-      <Notice feedback={feedback} />
+      <Notice feedback={feedback} onDismiss={() => setFeedback(null)} />
       {(rooms.isLoading || me.isLoading) && (
         <p role="status" className="muted">
           {t("loading")}

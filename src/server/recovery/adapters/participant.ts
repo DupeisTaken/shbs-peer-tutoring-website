@@ -26,6 +26,7 @@ import type {
 import {
   eligibilityBlocker,
   fieldsOnly,
+  disbandedReservationRelease,
   participantIdentity,
   preservedCheckpointChange,
 } from "./shared";
@@ -258,6 +259,15 @@ function supported(
     typeof key.id === "string" &&
     pairingIds.has(key.id) &&
     fieldsOnly(change, "Pairing", ["roomVersion", "roomShortageKey"])
+  )
+    return true;
+  // Removal/lifecycle writers release reservations on emptied assignments (#1137).
+  // Restoring membership still fails closed on the changed schedule hash.
+  if (
+    originEvents.has(change.eventId) &&
+    (change.entity === "PairingGroup" ||
+      (typeof key.id === "string" && pairingIds.has(key.id))) &&
+    disbandedReservationRelease(change, pairingIds)
   )
     return true;
   if (
@@ -695,11 +705,14 @@ function create(kind: "TUTOR" | "TUTEE"): CheckpointAdapter {
           },
         });
       if (kind === "TUTOR")
-        for (const child of saved.children)
+        for (const child of saved.children) {
+          if (child.status === "ACTIVE" || child.status === "PENDING")
+            await preserveHistoricalAcademics(tx, "TUTEE", child.id);
           await tx.tutee.update({
             where: { id: child.id },
             data: { status: child.status },
           });
+        }
       const desired = saved.pairings.flatMap((row) =>
         row.tuteeIds
           .filter((tuteeId) => kind === "TUTOR" || tuteeId === id)

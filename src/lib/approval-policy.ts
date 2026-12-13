@@ -487,20 +487,21 @@ export function classifyApproval(
       operation === "admin.issueRegistrationCode" &&
       ["ADMIN", "COORDINATOR"].includes(String(value.kind));
     // The resolver still validates recipient ownership and interview eligibility.
-    // This only removes the extra reviewer: the resolver still requires the
-    // current assigned Admin/Head chair, all votes and atomic service evidence.
-    const chairApproval =
-      operation === "tutor.decideInterview" && value.accept === true;
+    // Only explicit rejection proposals (accept === false) admit recorded
+    // Tutor/Coordinator chairs into the Admin/Head review queue; acceptance and
+    // omitted/malformed payloads fail closed to Admin/Head only.
+    const chairRejectionProposal =
+      operation === "tutor.decideInterview" && value.accept === false;
     return {
       category: "ACCOUNT_ACCESS",
       directRoles: ["ADMIN", "HEAD"],
       requesterRoles: managementCode
         ? ["ADMIN", "HEAD"]
-        : chairApproval
-          ? ["ADMIN", "HEAD"]
-          : operation === "tutor.decideInterview"
+        : operation === "tutor.decideInterview"
+          ? chairRejectionProposal
             ? ["TUTOR", "COORDINATOR", "ADMIN", "HEAD"]
-            : ["COORDINATOR", "ADMIN", "HEAD"],
+            : ["ADMIN", "HEAD"]
+          : ["COORDINATOR", "ADMIN", "HEAD"],
       reviewerRoles: ["ADMIN", "HEAD"],
     };
   }

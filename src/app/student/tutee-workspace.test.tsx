@@ -4,6 +4,7 @@ import {
   fireEvent,
   render as renderUI,
   screen,
+  within,
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement } from "react";
@@ -49,6 +50,9 @@ vi.mock("~/app/_components/confirm-dialog", () => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
+    useUtils: () => ({
+      student: { me: { invalidate: vi.fn() } },
+    }),
     program: {
       calendar: { useQuery: () => ({ data: [] }) },
       schoolCalendar: { useQuery: mocks.calendar },
@@ -214,13 +218,23 @@ it("support paging is independent of a full attendance page", () => {
     data: {
       schedule: [],
       sessions: Array.from({ length: 20 }, () => ({})),
+      sessionsMore: true,
       cards: [],
+      cardsMore: false,
       appeals: [],
+      appealsMore: false,
     },
   });
   render(<StudentPortal view="support" />);
   expect(
-    screen.getByRole("button", { name: "next" }).hasAttribute("disabled"),
+    within(screen.getByRole("navigation", { name: "cards" }))
+      .getByRole("button", { name: "next" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  expect(
+    within(screen.getByRole("navigation", { name: "appeals" }))
+      .getByRole("button", { name: "next" })
+      .hasAttribute("disabled"),
   ).toBe(true);
   expect(screen.getByRole("heading", { name: "appeals" })).toBeTruthy();
 });
@@ -237,14 +251,17 @@ it("a full attendance page can move forward while retaining the selected section
         status: "PRESENT",
         feedback: null,
       })),
+      sessionsMore: true,
       cards: [],
+      cardsMore: false,
       appeals: [],
+      appealsMore: false,
     },
   });
   render(<StudentPortal view="attendance" />);
   fireEvent.click(screen.getByRole("button", { name: "next" }));
   expect(mocks.personal).toHaveBeenLastCalledWith(
-    { page: 1 },
+    { page: 1, cardsPage: 0, appealsPage: 0 },
     { enabled: true },
   );
   expect(screen.queryByRole("heading", { name: "cards" })).toBeNull();

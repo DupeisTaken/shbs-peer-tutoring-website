@@ -917,3 +917,127 @@ it.each(["split-same-subject", "multi-subject"] as const)(
     expect(correctionBlock).toHaveLength(2);
   },
 );
+
+it("applies the recurring schedule cutoff and materializes pre-cutover plans when rescheduling a confirmed group (#1062)", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    // Monday 2026-10-26 10:00 Asia/Shanghai (before Friday 22:00 cutoff) -> next Monday 2026-11-02.
+    vi.setSystemTime(new Date("2026-10-26T02:00:00Z"));
+    // First-time confirmation on Tuesday slot-two (unpassed Tue 2026-10-27 15:00) takes effect immediately.
+    await save(["a", "b"], "slot-two");
+    const confirmed = await db.pairing.findMany({
+      where: { id: { in: ["a", "b"] } },
+      orderBy: { id: "asc" },
+    });
+    expect(
+      confirmed.every(
+        (row) => row.scheduleConfirmed && row.scheduleEffectiveFrom === null,
+      ),
+    ).toBe(true);
+
+    // Reschedule the confirmed group to free Monday slot-one -> sets cutoff to 2026-11-02
+    // and materializes the kept Tue 2026-10-27 pre-cutover cohort on the old slot.
+    await save(["a", "b"], "slot-one");
+    const rescheduled = await db.pairing.findMany({
+      where: { id: { in: ["a", "b"] } },
+      orderBy: { id: "asc" },
+    });
+    expect(
+      rescheduled.every(
+        (row) =>
+          row.dayOfWeek === 1 &&
+          row.timeSlotId === "slot-one" &&
+          row.scheduleConfirmed &&
+          row.scheduleEffectiveFrom === "2026-11-02",
+      ),
+    ).toBe(true);
+
+    const cohorts = await db.sessionPlanCohort.findMany({
+      include: { plan: { include: { assignments: true } } },
+    });
+    const keptTueCohort = cohorts.find(
+      (cohort) =>
+        cohort.date === "2026-10-27" &&
+        cohort.startMin === 900 &&
+        cohort.status === "SCHEDULED",
+    );
+    expect(keptTueCohort).toBeDefined();
+    expect(
+      keptTueCohort!.plan.assignments.map((row) => row.pairingId).sort(),
+    ).toEqual(["a", "b"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("clears roomId on dissolved or unscheduled AUTO pairings while preserving FIXED roomId (#1062)", async () => {
+  await db.pairing.updateMany({
+    where: { id: { in: ["a", "b"] } },
+    data: { roomMode: "AUTO", roomId: null },
+  });
+  await save(["a", "b"], "slot-one");
+  const allocated = await db.pairing.findMany({
+    where: { id: { in: ["a", "b"] } },
+    orderBy: { id: "asc" },
+  });
+  expect(allocated.every((row) => row.roomId === roomId)).toBe(true);
+
+  // Returning the AUTO group to Awaiting schedule (slotId: null) clears roomId to null.
+  await save(["a", "b"], null);
+  const unscheduled = await db.pairing.findMany({
+    where: { id: { in: ["a", "b"] } },
+    orderBy: { id: "asc" },
+  });
+  expect(
+    unscheduled.every(
+      (row) =>
+        row.groupId !== null &&
+        row.scheduleConfirmed === false &&
+        row.roomId === null,
+    ),
+  ).toBe(true);
+
+  // Re-scheduling allocates roomId again, and dissolving the AUTO group clears roomId to null.
+  await save(["a", "b"], "slot-one");
+  const state = await mine();
+  await caller().pairingGroups.save({
+    snapshot: state.snapshot,
+    groups: [],
+  });
+  const dissolved = await db.pairing.findMany({
+    where: { id: { in: ["a", "b"] } },
+    orderBy: { id: "asc" },
+  });
+  expect(
+    dissolved.every(
+      (row) =>
+        row.groupId === null &&
+        row.scheduleConfirmed === false &&
+        row.roomId === null,
+    ),
+  ).toBe(true);
+
+  // FIXED pairings retain their explicit roomId when dissolved.
+  await db.pairing.updateMany({
+    where: { id: { in: ["a", "b"] } },
+    data: { roomMode: "FIXED", roomId },
+  });
+  await save(["a", "b"], "slot-one");
+  const fixedState = await mine();
+  await caller().pairingGroups.save({
+    snapshot: fixedState.snapshot,
+    groups: [],
+  });
+  const dissolvedFixed = await db.pairing.findMany({
+    where: { id: { in: ["a", "b"] } },
+    orderBy: { id: "asc" },
+  });
+  expect(
+    dissolvedFixed.every(
+      (row) =>
+        row.groupId === null &&
+        row.scheduleConfirmed === false &&
+        row.roomId === roomId,
+    ),
+  ).toBe(true);
+});

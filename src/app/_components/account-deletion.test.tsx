@@ -36,6 +36,17 @@ const state = vi.hoisted(() => ({
   fetching: false,
   refetch: vi.fn(),
   refresh: vi.fn(),
+  crewRefresh: vi.fn(),
+  crewSummaryRefresh: vi.fn(),
+  crewMutate:
+    vi.fn<
+      (input: {
+        userId: string;
+        fingerprint: string;
+        confirmPassword: string;
+        reason?: string;
+      }) => void
+    >(),
   mutate:
     vi.fn<
       (input: {
@@ -67,7 +78,13 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
-    useUtils: () => ({ admin: { accounts: { invalidate: state.refresh } } }),
+    useUtils: () => ({
+      admin: {
+        accounts: { invalidate: state.refresh },
+        crewRoster: { invalidate: state.crewRefresh },
+        crewSummary: { invalidate: state.crewSummaryRefresh },
+      },
+    }),
     admin: {
       previewDeleteUser: {
         useQuery: (_input: unknown, options: unknown) => {
@@ -84,6 +101,12 @@ vi.mock("~/trpc/react", () => ({
         useMutation: (callbacks: typeof state.callbacks) => {
           state.callbacks = callbacks;
           return { mutate: state.mutate, isPending: false };
+        },
+      },
+      deleteCrewMember: {
+        useMutation: (callbacks: typeof state.callbacks) => {
+          state.callbacks = callbacks;
+          return { mutate: state.crewMutate, isPending: false };
         },
       },
     },
@@ -560,4 +583,73 @@ it("releases the old target's lease after a rejected deletion without attaching 
   submit();
   expect(state.mutate).toHaveBeenCalledTimes(2);
   expect(state.mutate).toHaveBeenLastCalledWith(expect.objectContaining({ userId: "second" }));
+});
+
+it("displays retained email deliveries under Retained rather than Removed", () => {
+  state.data = {
+    ...preview(),
+    removed: { emails: 1, academicProfiles: 1 },
+    retained: { messages: 2, deliveries: 3, sessionNotices: 0 },
+  };
+  mount();
+  open();
+  const retainedHeading = screen.getByRole("heading", {
+    name: messages.accountDeletion.retained,
+  });
+  const removedHeading = screen.getByRole("heading", {
+    name: messages.accountDeletion.removed,
+  });
+  const retainedSection = retainedHeading.closest("section")!;
+  const removedSection = removedHeading.closest("section")!;
+  expect(retainedSection.textContent).toContain(
+    messages.accountDeletion.counts.deliveries,
+  );
+  expect(retainedSection.textContent).toContain("3");
+  expect(removedSection.textContent).not.toContain(
+    messages.accountDeletion.counts.deliveries,
+  );
+});
+
+it("renders the recoveryVoided blocker and disables confirmation", () => {
+  state.data = { ...preview(), blockers: ["recoveryVoided"] };
+  mount();
+  open();
+  expect(screen.getByRole("alert").textContent).toContain(
+    messages.accountDeletion.blockers.recoveryVoided,
+  );
+  expect(password().matches(":disabled")).toBe(true);
+  submit();
+  expect(state.mutate).not.toHaveBeenCalled();
+});
+
+it("uses deleteCrewMember and refreshes crewRoster + crewSummary in crew mode", async () => {
+  state.crewMutate.mockReset();
+  state.crewRefresh.mockReset().mockResolvedValue(undefined);
+  state.crewSummaryRefresh.mockReset().mockResolvedValue(undefined);
+  const onDeleted = vi.fn();
+  render(
+    <NextIntlClientProvider locale="en" messages={messages}>
+      <AccountDeletion
+        mode="crew"
+        target={{ id: "login", name: "Casey Brook" }}
+        onClose={vi.fn()}
+        onDeleted={onDeleted}
+      />
+    </NextIntlClientProvider>,
+  );
+  submit();
+  expect(state.crewMutate).toHaveBeenCalledExactlyOnceWith({
+    userId: "login",
+    fingerprint: "reviewed",
+    confirmPassword: "synthetic password",
+    reason: "Duplicate account cleanup",
+  });
+  expect(state.mutate).not.toHaveBeenCalled();
+  await act(async () => {
+    await state.callbacks!.onSuccess({}, state.crewMutate.mock.calls[0]![0]);
+    state.callbacks!.onSettled();
+  });
+  expect(onDeleted).toHaveBeenCalledWith("login");
+  expect(state.crewRefresh).toHaveBeenCalledOnce();
+  expect(state.crewSummaryRefresh).toHaveBeenCalledOnce();
 });

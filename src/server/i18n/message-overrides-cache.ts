@@ -3,22 +3,66 @@ import { databaseScope } from "~/server/db-scope";
 export type MessageOverrideRow = { key: string; value: string };
 
 const MESSAGE_OVERRIDES_CACHE_TTL_MS = 30_000;
+const MAX_LOCALE_GEN_ENTRIES = 256;
+const MESSAGE_OVERRIDES_CACHE_STATE_KEY = Symbol.for(
+  "shbs.server.messageOverridesCacheState",
+);
 
-let cacheEnabled = !process.env.VITEST && process.env.NODE_ENV !== "test";
-const overridesByLocale = new Map<
-  string,
-  { rows: readonly MessageOverrideRow[]; expiresAt: number }
->();
+type MessageOverridesCacheState = {
+  enabled: boolean;
+  generation: number;
+  allInvalidatedAtGen: number;
+  localeInvalidatedAtGen: Map<string, number>;
+  overridesByLocale: Map<
+    string,
+    { rows: readonly MessageOverrideRow[]; expiresAt: number }
+  >;
+};
+
+function getMessageOverridesCacheState(): MessageOverridesCacheState {
+  const g = globalThis as Record<
+    symbol,
+    MessageOverridesCacheState | undefined
+  >;
+  let state = g[MESSAGE_OVERRIDES_CACHE_STATE_KEY];
+  if (!state) {
+    state = {
+      enabled: !process.env.VITEST && process.env.NODE_ENV !== "test",
+      generation: 0,
+      allInvalidatedAtGen: 0,
+      localeInvalidatedAtGen: new Map(),
+      overridesByLocale: new Map(),
+    };
+    g[MESSAGE_OVERRIDES_CACHE_STATE_KEY] = state;
+  }
+  return state;
+}
+
+function latestInvalidationGenerationFor(
+  state: MessageOverridesCacheState,
+  locale: string,
+): number {
+  return Math.max(
+    state.allInvalidatedAtGen,
+    state.localeInvalidatedAtGen.get(locale) ?? 0,
+  );
+}
+
+/** Monotonic generation counter captured before an async override load starts. */
+export function getMessageOverridesCacheGeneration(): number {
+  return getMessageOverridesCacheState().generation;
+}
 
 /** Read cached DB translation overrides for a locale (null on miss, expiry, or scoped tx). */
 export function getCachedMessageOverrides(
   locale: string,
 ): readonly MessageOverrideRow[] | null {
-  if (!cacheEnabled || databaseScope.getStore()) return null;
-  const entry = overridesByLocale.get(locale);
+  const state = getMessageOverridesCacheState();
+  if (!state.enabled || databaseScope.getStore()) return null;
+  const entry = state.overridesByLocale.get(locale);
   if (!entry) return null;
   if (entry.expiresAt <= Date.now()) {
-    overridesByLocale.delete(locale);
+    state.overridesByLocale.delete(locale);
     return null;
   }
   return entry.rows;
@@ -28,22 +72,65 @@ export function getCachedMessageOverrides(
 export function setCachedMessageOverrides(
   locale: string,
   rows: readonly MessageOverrideRow[],
+  expectedGeneration?: number,
+  startedAt?: number,
 ): void {
-  if (!cacheEnabled || databaseScope.getStore()) return;
-  overridesByLocale.set(locale, {
+  const state = getMessageOverridesCacheState();
+  if (!state.enabled || databaseScope.getStore()) return;
+  if (
+    expectedGeneration !== undefined &&
+    expectedGeneration < latestInvalidationGenerationFor(state, locale)
+  ) {
+    return;
+  }
+  const now = Date.now();
+  const expiresAt = (startedAt ?? now) + MESSAGE_OVERRIDES_CACHE_TTL_MS;
+  if (expiresAt <= now) return;
+  state.overridesByLocale.set(locale, {
     rows: rows.map((row) => ({ key: row.key, value: row.value })),
-    expiresAt: Date.now() + MESSAGE_OVERRIDES_CACHE_TTL_MS,
+    expiresAt,
   });
+}
+
+/** Read or load DB translation overrides with generation-counter race protection. */
+export async function readCachedMessageOverrides(
+  locale: string,
+  loader: () => Promise<readonly MessageOverrideRow[]>,
+): Promise<readonly MessageOverrideRow[]> {
+  const cached = getCachedMessageOverrides(locale);
+  if (cached) return cached;
+  const generation = getMessageOverridesCacheGeneration();
+  const startedAt = Date.now();
+  const rows = await loader();
+  setCachedMessageOverrides(locale, rows, generation, startedAt);
+  return rows;
 }
 
 /** Clear cached overrides immediately after localization writes or language deletion. */
 export function invalidateMessageOverridesCache(locale?: string): void {
-  if (locale) overridesByLocale.delete(locale);
-  else overridesByLocale.clear();
+  const state = getMessageOverridesCacheState();
+  state.generation += 1;
+  if (locale) {
+    state.overridesByLocale.delete(locale);
+    if (
+      !state.localeInvalidatedAtGen.has(locale) &&
+      state.localeInvalidatedAtGen.size >= MAX_LOCALE_GEN_ENTRIES
+    ) {
+      state.allInvalidatedAtGen = state.generation;
+      state.localeInvalidatedAtGen.clear();
+    } else {
+      state.localeInvalidatedAtGen.set(locale, state.generation);
+    }
+  } else {
+    state.allInvalidatedAtGen = state.generation;
+    state.localeInvalidatedAtGen.clear();
+    state.overridesByLocale.clear();
+  }
 }
 
 /** Test-only toggle so dedicated cache tests can exercise TTL and invalidation explicitly. */
 export function setMessageOverridesCacheEnabledForTest(enabled: boolean): void {
-  cacheEnabled = enabled;
-  overridesByLocale.clear();
+  const state = getMessageOverridesCacheState();
+  state.enabled = enabled;
+  invalidateMessageOverridesCache();
 }

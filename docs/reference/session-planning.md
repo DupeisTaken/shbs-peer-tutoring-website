@@ -172,8 +172,8 @@ visible window. Existing attendance and historical durations are not rewritten.
 
 ### End-of-week recurring schedule cutoff
 
-Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`
-or `admin.updatePairing`) applies an end-of-week cutoff at **22:00** in the program
+Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`,
+`admin.updatePairing` or `pairingGroups.save`) applies an end-of-week cutoff at **22:00** in the program
 time zone on the **last Mon–Fri school day before the weekend** (resolved through
 `SchoolCalendarDay` overrides; when Thursday and Friday are closed, the cutoff
 shifts automatically to Wednesday 22:00, and an all-closed week falls back to
@@ -187,9 +187,11 @@ still takes effect immediately (`scheduleEffectiveFrom = null`).
 - Before overwriting an already-confirmed pairing, any missing upcoming regular
   session before `scheduleEffectiveFrom` is materialized on the old slot so kept
   sessions survive the edit. `reconcileOrdinaryPlans` preserves kept pre-cutover
-  cohorts (unless the school day closes or regular tutoring pauses), and
-  `evaluateOrdinaryCohorts` treats them as live so neither their room nor their
-  participants can be double-booked before those dates pass.
+  cohorts (unless the school day closes, a `SchoolCalendarDay` timetable-swap
+  override changes the day away from the original date's baseline weekday, or
+  regular tutoring pauses), and `evaluateOrdinaryCohorts` treats them as live
+  only while their original weekday still applies so neither their room nor
+  their participants can be double-booked or falsely held on swapped days.
 - Weekly conflict validation (`assertSessionPlanningWeeklyAvailable`) and dated
   room availability (`datedUnavailableRooms`) evaluate dated commitments on or
   after `scheduleEffectiveFrom`, while dated conflict checks (`validateTarget` and
@@ -578,8 +580,14 @@ For all-tutee requests, every required actor must agree to the same offer. Each
 person can reject once; a counteroffer supersedes others' old consent. A person
 whose rejection is spent may request a separate reschedule. This immediately
 freezes the group request and its timers. The tutor formalizes individual child
-requests; the recurring pairing group remains intact. Exact mutual agreement may
-carry forward only after the individual conflict checks pass.
+requests (optionally supplying per-learner target times or cancelling the split);
+the recurring pairing group remains intact. Exact mutual agreement may carry
+forward only when the child target matches the parent offer and individual
+conflict checks pass. When a parent offer can no longer be reused individually
+(e.g., it overlaps the original source window, lost its unheld slot, or started
+before the source session), formalizing skips un-reusable children or closes the
+parent request cleanly (`EXPIRED`/`STALE`) so participants can immediately
+propose fresh individual times without deadlock.
 New proposals capture their scheduled audience in stable participant-ID order,
 so an unordered database relation cannot change later split-child, recipient,
 audit or recovery write order. Existing requests retain their captured audience
@@ -645,14 +653,27 @@ unusually long duration over 135 minutes (3× a regular 45-minute session), a
 missing room, a stale cohort version, or roster/schedule drift). When a submission with review warnings is confirmed for a
 session of at least 5 minutes, its service hours are automatically held at `0`
 (`shFactor = 0`, `shCount = 0`), a `PENDING` `SessionFlag` is created for admin
-review on `/admin/session-flags`, and both management and the submitting tutor
+review on `/admin/session-flags` (which remains accessible in navigation, queue
+counts, Activity, and Reports even when the optional `CREW` module is disabled),
+and both management and the submitting tutor
 receive an `attendance_review_warning` notification; sessions shorter than 5
 minutes do not trigger admin review warnings. Dismissing a submission-warning
-flag restores the computed service hours on the session. Extra and rescheduled
+flag restores the computed service hours on the session, issues any automatic
+`RED` absence cards that the warning withheld (when `DISCIPLINE` is enabled and
+the tutor was present, then re-evaluating punishment removal under the canonical
+profile → catalogue → planning → `tutee:*` lock order), and re-runs the Crew
+headcount comparison. If that comparison finds an undercount, the dismissed
+warning is replaced by a new `PENDING` Crew flag with a new id, so a repeated
+dismiss of the old flag cannot close it. Patrol corrections reconsider only
+in-person sessions whose window (±15 minutes) overlaps an old or new
+observation. They never delete or reset submission-warning flags or their
+deductions; only explicit attendance corrections clear those. Extra and rescheduled
 provenance still comes from planning, while tutor/tutee attendance outcomes
 remain explicit. A cohort-based immutable receipt still prevents changed clocks
 from earning a second credit on an already-recorded cohort; exact retries replay
-the original result. Planned records do not inherit mutable catalog-slot links.
+the original result, even if the assignment has since been transferred.
+Non-cohort submissions on a superseded (transferred) assignment are rejected.
+Planned records do not inherit mutable catalog-slot links.
 
 Legacy attendance payloads and historical corrections remain compatible. They are
 not exposed as a generic future-planning form. Combining unrelated dated cohorts

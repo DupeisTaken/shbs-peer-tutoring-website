@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   attendanceCorrectionInput,
   correctAttendance,
+  planAutoAbsenceCardReconciliation,
 } from "~/server/corrections/attendance";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
@@ -256,38 +257,23 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
         const desired = saved.input.tutees.find(
           (row) => row.tuteeId === participant.record.id,
         )!;
-        const automatic = current.sessions
-          .flatMap((row) => row.cards)
-          .filter(
-            (card) =>
-              card.tuteeId === participant.record.id && card.source === "AUTO",
-          );
-        const previouslyUnexcused = current.sessions.some((session) =>
-          session.tutees.some(
-            (row) =>
-              row.tuteeId === participant.record.id &&
-              row.status === "UNEXCUSED_ABSENT",
-          ),
-        );
+        const cardPlan = planAutoAbsenceCardReconciliation({
+          tuteeId: participant.record.id,
+          nextTutorStatus: saved.input.tutorStatus,
+          nextTuteeStatus: desired.status,
+          disciplineEnabled: current.features.DISCIPLINE,
+          beforeSessions: current.sessions,
+        });
         const restoration = await inspectCorrectionRestoration(
           tx,
           before,
           participant,
           {
-            reviews:
-              desired.status === "UNEXCUSED_ABSENT"
-                ? []
-                : automatic.map((card) => ({
-                    id: card.id,
-                    reviewStatus: "INVALID" as const,
-                  })),
-            addedRed:
-              desired.status === "UNEXCUSED_ABSENT" &&
-              current.features.DISCIPLINE &&
-              !previouslyUnexcused &&
-              !automatic.some((card) => card.reviewStatus === "VALID")
-                ? 1
-                : 0,
+            reviews: cardPlan.invalidateIds.map((cardId) => ({
+              id: cardId,
+              reviewStatus: "INVALID" as const,
+            })),
+            addedRed: cardPlan.createCard ? 1 : 0,
           },
         );
         blockers.push(...restoration.blockers);
@@ -353,6 +339,8 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
           fieldsOnly(change, "DisciplinaryCard", [
             "reviewStatus",
             "reviewNote",
+            "reviewedById",
+            "reviewedAt",
             "updatedAt",
           ])
         );

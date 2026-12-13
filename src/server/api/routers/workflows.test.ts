@@ -3216,6 +3216,7 @@ it("interview scheduling rechecks chair authority after concurrent panel replace
   let pending: Promise<unknown> | undefined;
   await db
     .$transaction(async (tx) => {
+      await lockUsernameNamespace(tx);
       await lockEntity(tx, `interview:${app.id}`);
       // The row lock also holds the old implementation after its stale authority read,
       // making this regression deterministic without pausing production code.

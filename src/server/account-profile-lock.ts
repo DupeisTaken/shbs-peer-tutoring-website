@@ -13,6 +13,60 @@ export async function lockAccountProfile(tx: TransactionDb, userId: string) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
 }
 
+export interface AccountProfileLockPlan {
+  /** Sorted unique user IDs whose `account-profile:<id>` advisory lock is taken. */
+  profileLockIds: string[];
+  /** Sorted unique User row locks with `FOR UPDATE` winning over `FOR SHARE` on overlap. */
+  userRowLocks: Array<{ id: string; mode: "UPDATE" | "SHARE" }>;
+}
+
+/**
+ * Pure canonical lock planner for account-profile and User row locks:
+ * 1. `account-profile:<id>` advisory locks for every target in sorted ascending ID order.
+ * 2. `User` row locks in sorted ascending ID order across targets and distinct actors,
+ *    using `FOR UPDATE` for targets and `FOR SHARE` for distinct actors (preventing
+ *    `FOR SHARE -> FOR UPDATE` self-upgrades when an actor edits their own account).
+ */
+export function planAccountProfileLocks(
+  updateUserIds: readonly string[],
+  shareUserIds: readonly string[] = [],
+): AccountProfileLockPlan {
+  const updateSet = new Set(updateUserIds.filter((id) => id.length > 0));
+  const profileLockIds = [...updateSet].sort();
+  const allUserIds = [
+    ...new Set([...profileLockIds, ...shareUserIds.filter((id) => id.length > 0)]),
+  ].sort();
+  return {
+    profileLockIds,
+    userRowLocks: allUserIds.map((id) => ({
+      id,
+      mode: updateSet.has(id) ? "UPDATE" : "SHARE",
+    })),
+  };
+}
+
+/** Lock multiple accounts plus optional distinct actor rows in canonical two-phase order:
+ * username-namespace -> sorted account-profile:* advisory locks -> sorted User row locks
+ * (FOR UPDATE for updateUserIds, FOR SHARE for distinct shareUserIds). */
+export async function lockAccountProfilesWithActors(
+  tx: TransactionDb,
+  updateUserIds: readonly string[],
+  shareUserIds: readonly string[] = [],
+) {
+  await lockUsernameNamespace(tx);
+  const plan = planAccountProfileLocks(updateUserIds, shareUserIds);
+  for (const userId of plan.profileLockIds) {
+    await lockEntity(tx, `account-profile:${userId}`);
+  }
+  for (const row of plan.userRowLocks) {
+    if (row.mode === "UPDATE") {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR SHARE`;
+    }
+  }
+}
+
 /** Lock multiple accounts in canonical two-phase order: username-namespace -> sorted
  * account-profile:* advisory locks -> sorted User FOR UPDATE row locks (never interleaving
  * User row locks before another account's account-profile:* advisory lock). */
@@ -20,12 +74,5 @@ export async function lockAccountProfiles(
   tx: TransactionDb,
   userIds: readonly string[],
 ) {
-  await lockUsernameNamespace(tx);
-  const sorted = [...new Set(userIds)].sort();
-  for (const userId of sorted) {
-    await lockEntity(tx, `account-profile:${userId}`);
-  }
-  for (const userId of sorted) {
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
-  }
+  await lockAccountProfilesWithActors(tx, userIds);
 }

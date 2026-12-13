@@ -315,7 +315,9 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     ],
   });
   const gatedCounts = await callerFor("ADMIN", ADMIN_ID).admin.navQueueCounts();
-  expect(gatedCounts.sessionFlags).toBeUndefined();
+  // Session flags stay visible when CREW is off because attendance submission-warning flags
+  // still hold service hours unconditionally (#1030).
+  expect(gatedCounts.sessionFlags).toBe(1);
   expect(gatedCounts.crewReview).toBeUndefined();
   expect(gatedCounts.studentSupport).toBeUndefined();
   expect(gatedCounts).toEqual({
@@ -323,12 +325,15 @@ it("returns role- and feature-scoped queue counts matching Activity rules and bl
     tutorApplications: 1,
     tutorRequests: 1,
     tuteeRequests: 1,
+    sessionFlags: 1,
     approvals: 1,
-    activity: 7,
+    activity: 8,
   });
   const gatedTriage = await getDashboardTriage(db, "ADMIN");
-  expect(gatedTriage.totalOpen).toBe(7);
-  expect(gatedTriage.items.map((item) => item.key)).not.toContain("flags");
+  expect(gatedTriage.totalOpen).toBe(8);
+  expect(gatedTriage.items.map((item) => item.key)).toContain("flags");
+  expect(gatedTriage.items.map((item) => item.key)).not.toContain("crewApps");
+  expect(gatedTriage.items.map((item) => item.key)).not.toContain("crewReq");
   expect(gatedTriage.items.map((item) => item.key)).not.toContain("studentAppeals");
   expect(gatedTriage.items.map((item) => item.key)).not.toContain("unverified");
 });

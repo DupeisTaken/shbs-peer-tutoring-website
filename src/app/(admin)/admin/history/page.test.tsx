@@ -145,6 +145,14 @@ const preciseReport = {
       reason: "One-minute interview credit",
     },
   ],
+  crewStats: [
+    {
+      userId: "crew-1",
+      member: "Quarter-hour Crew",
+      patrols: 1,
+      hours: 0.75,
+    },
+  ],
 };
 
 const year = "2026–2027";
@@ -319,6 +327,15 @@ it.each(["en", "zh"] as const)(
         selector: "dt",
       }).nextElementSibling?.textContent,
     ).toBe(minuteHours.toString());
+
+    const crewTable = screen.getByRole("table", {
+      name: copy.sections.crewStats,
+    });
+    const crewRow = within(crewTable)
+      .getByText("Quarter-hour Crew")
+      .closest("tr")!;
+    expect(within(crewRow).getByText("0.75")).toBeTruthy();
+    expect(within(crewRow).queryByText("0.8")).toBeNull();
   },
 );
 
@@ -688,6 +705,82 @@ it("localizes enum columns and CSV exports across detailed and full report table
       "Tutor A",
       en.admin.tutorRequests.kind.OPT_OUT,
       en.auditEventDetails.presentation.enums.TutorRequestState.APPROVED,
+    ],
+  ]);
+});
+
+it("keeps submission-warning flags visible in Reports when CREW is disabled and renders em-dash instead of -1 in table and CSV (#1030)", async () => {
+  remote.features.mockResolvedValue({
+    CREW: false,
+    DISCIPLINE: true,
+    MEETINGS: true,
+    SERVICE_HOURS: true,
+  });
+  remote.report.mockResolvedValue({
+    ...report,
+    summary: {
+      ...report.summary,
+      counts: { ...report.summary.counts, flags: 1 },
+    },
+    flags: [
+      {
+        id: "warn-flag-1",
+        date: new Date("2026-09-12T00:00:00Z"),
+        tutor: "Tutor Warn",
+        subject: "Math",
+        expected: -1,
+        observed: -1,
+        state: "PENDING",
+      },
+    ],
+  });
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = vi.fn(() => "blob:report");
+      static revokeObjectURL = vi.fn();
+    },
+  );
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+    () => undefined,
+  );
+  mount("en");
+  await screen.findByRole("table", { name: en.admin.reports.sections.perTutor });
+  // Summary still surfaces flag count even when Crew group is hidden
+  expect(
+    screen.getByText(en.admin.reports.stat.flags, { selector: "p" })
+      .nextElementSibling?.textContent,
+  ).toBe("1");
+  expect(screen.queryByText(en.admin.reports.group.crew)).toBeNull();
+
+  fireEvent.change(
+    screen.getByRole("combobox", { name: en.admin.reports.depth }),
+    { target: { value: "detailed" } },
+  );
+  expect(
+    screen.queryByRole("table", { name: en.admin.reports.sections.crewStats }),
+  ).toBeNull();
+  const flagsTable = await screen.findByRole("table", {
+    name: en.admin.reports.sections.flags,
+  });
+  expect(flagsTable.textContent).toContain("Tutor Warn");
+  expect(flagsTable.textContent).toContain("—");
+  expect(flagsTable.textContent).not.toContain("-1");
+
+  fireEvent.click(
+    within(flagsTable.closest("section")!).getByRole("button", {
+      name: en.admin.reports.csv,
+    }),
+  );
+  expect(toCsv).toHaveBeenLastCalledWith([
+    ["Date", "Tutor", "Subject", "Expected", "Observed", "State"],
+    [
+      expect.any(String),
+      "Tutor Warn",
+      "Math",
+      "—",
+      "—",
+      en.admin.sessionFlags.state.PENDING,
     ],
   ]);
 });

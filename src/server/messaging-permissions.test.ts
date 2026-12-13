@@ -662,6 +662,7 @@ describe("eligibleMessageRecipients", () => {
         role: "STUDENT",
         departed: true,
         hasTutorLink: false,
+        tuteeMember: true,
         hasCurrentTuteePolicy: true,
       }),
     ).toBe(false);
@@ -670,6 +671,16 @@ describe("eligibleMessageRecipients", () => {
         role: "TUTOR",
         departed: true,
         hasTutorLink: true,
+        tuteeMember: true,
+        hasCurrentTuteePolicy: true,
+      }),
+    ).toBe(false);
+    expect(
+      canUseActiveTuteeMessaging({
+        role: "TUTOR",
+        departed: false,
+        hasTutorLink: true,
+        tuteeMember: false,
         hasCurrentTuteePolicy: true,
       }),
     ).toBe(false);

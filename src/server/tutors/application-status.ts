@@ -15,6 +15,10 @@ import {
 } from "~/server/request-invalidity";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { assertMutableProgramRecords } from "~/server/imported-records";
+import {
+  releaseDisbandedPairingReservations,
+  requeueStrandedActiveTermTutees,
+} from "~/server/participant-execution";
 
 /** Reconcile an application's grant and its inverse in the same transaction as its status. */
 export async function reconcileApplication(
@@ -114,40 +118,21 @@ export async function reconcileApplicationPrelocked(
       });
       const links = await tx.pairingTutee.findMany({
         where: { pairing: { tutorId, term: { active: true } } },
+        select: { pairingId: true, tuteeId: true },
       });
       await tx.pairingTutee.deleteMany({
         where: { pairing: { tutorId, term: { active: true } } },
       });
-      await tx.tutee.updateMany({
-        // Releasing one tutor is not evidence that an independently assigned
-        // student stopped participating. Only requeue requests with no survivor.
-        where: {
-          id: { in: links.map((l) => l.tuteeId) },
-          status: "ACTIVE",
-          pairings: {
-            none: {
-              pairing: {
-                term: { active: true },
-                tutor: {
-                  status: "ACTIVE",
-                  OR: [
-                    { user: null },
-                    {
-                      user: {
-                        tutorAccessRevoked: false,
-                        suspendedAt: null,
-                        mergedIntoId: null,
-                        recoveryVoidedAt: null,
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        },
-        data: { status: "PENDING" },
-      });
+      await releaseDisbandedPairingReservations(
+        tx,
+        links.map((l) => l.pairingId),
+      );
+      // Releasing one tutor is not evidence that an independently assigned
+      // student stopped participating. Only requeue requests with no eligible survivor.
+      await requeueStrandedActiveTermTutees(
+        tx,
+        links.map((l) => l.tuteeId),
+      );
     }
   });
 }

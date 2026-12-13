@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -67,9 +68,15 @@ echo "assessment=HEADROOM_OK"
     backupScript,
     `#!/usr/bin/env bash
 printf 'backup\\n' >> calls.log
-archive="$PWD/backups/fixture-daily-20261103-030000-AAAAAAAAAA.sql.gz"
+target_dir="\${BACKUP_DIR:-$PWD/backups}"
+mkdir -p "$target_dir"
+archive="$target_dir/fixture-daily-20261103-030000-AAAAAAAAAA.sql.gz"
 printf 'fake-gzip-backup' > "$archive"
-printf '[backup] Published validated local backup: %s\\n' "$archive"
+sha="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+printf '[backup] Published validated local backup: %s (sha256:%s)\\n' "$archive" "$sha"
+if [[ "$SCENARIO" = lock-before-ddl ]]; then
+  mkdir -p "$target_dir/.backup.lock"
+fi
 `,
   );
   chmodSync(backupScript, 0o755);
@@ -83,7 +90,7 @@ printf '[backup] Published validated local backup: %s\\n' "$archive"
   }
 
   const stubs = {};
-  for (const cmd of ["bash", "dirname", "mkdir", "rm", "mv", "chmod", "date", "sleep"]) {
+  for (const cmd of ["bash", "dirname", "mkdir", "rm", "rmdir", "mv", "chmod", "date", "sleep"]) {
     stubs[cmd] = `#!/bin/bash\nexec /usr/bin/${cmd} "$@"\n`;
   }
 
@@ -111,7 +118,7 @@ if [[ "$1" = compose ]]; then
     run)
       if [[ "$*" == *"migrate status"* ]]; then
         case "$SCENARIO" in
-          pending-migrations|migrate-fail|post-cutover-fail)
+          pending-migrations|migrate-fail|post-cutover-fail|lock-before-ddl)
             echo "Following migration have not yet been applied:"
             echo "20261103000000_add_ops"
             exit 1
@@ -139,6 +146,17 @@ if [[ "$1" = compose ]]; then
           echo "Missing PRISMA_MIGRATE_PGOPTIONS lock_timeout/statement_timeout" >&2
           exit 92
         fi
+        # Verify both .deploy.lock and .backup.lock are held during DDL migration.
+        if [[ ! -d "$PWD/.deploy.lock" ]]; then
+          echo "Missing .deploy.lock during migrate deploy" >&2
+          exit 96
+        fi
+        backup_lock="\${BACKUP_DIR:-$PWD/backups}/.backup.lock"
+        if [[ ! -d "$backup_lock" ]]; then
+          echo "Missing .backup.lock during migrate deploy" >&2
+          exit 97
+        fi
+        printf 'ddl-locks-held\\n' >> calls.log
         if [[ "$SCENARIO" = migrate-fail ]]; then
           echo "Error: lock timeout exceeded" >&2
           exit 1
@@ -168,12 +186,12 @@ if [[ "$1" = compose ]]; then
         exit 0
       fi
       if [[ "$*" == *"/api/internal/status"* ]]; then
-        # Verify the inline probe enforces strict HTTP 200 and healthy JSON.
-        if [[ "$*" != *"r.status !== 200"* || "$*" != *"d.ok === true"* || "$*" != *"d.degraded !== true"* ]]; then
+        # Verify the inline probe enforces HTTP 200, slot readiness (ready === true), and !shuttingDown.
+        if [[ "$*" != *"r.status !== 200"* || "$*" != *"d.ready === true"* || "$*" != *"d.shuttingDown !== true"* ]]; then
           echo "Internal status probe is not strict enough!" >&2
           exit 95
         fi
-        if [[ "$SCENARIO" = slot-status-degraded ]]; then
+        if [[ "$SCENARIO" = slot-status-degraded || "$SCENARIO" = slot-status-not-ready ]]; then
           exit 1
         fi
         exit 0
@@ -449,4 +467,94 @@ test("skips backup and migrate deploy when no pending migrations exist, and resp
     "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
   );
   assert.ok(calls.some((c) => c.includes(" stop --timeout 20 app-green")));
+});
+
+test("strips (sha256:...) suffix from backup.sh output so .hold targets the exact published archive even when a newer .sql.gz exists", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const decoyArchive = path.join(f.backupDir, "newer-unrelated.sql.gz");
+  writeFileSync(decoyArchive, "decoy");
+  // Set decoy mtime far into the future so fallback newest-file scan would wrongly pick it.
+  const future = new Date(Date.now() + 3_600_000);
+  utimesSync(decoyArchive, future, future);
+  const res = f.run([immutableShaRef], "pending-migrations");
+  assert.equal(res.status, 0, res.stderr);
+  assert.ok(
+    existsSync(
+      path.join(
+        f.backupDir,
+        "fixture-daily-20261103-030000-AAAAAAAAAA.sql.gz.hold",
+      ),
+    ),
+    "must attach .hold to the exact archive path parsed after stripping (sha256:...)",
+  );
+  assert.equal(
+    existsSync(`${decoyArchive}.hold`),
+    false,
+    "must not fall back to directory scan when real backup.sh output includes (sha256:...)",
+  );
+});
+
+test("acquires atomic .deploy.lock, blocks concurrent deploys without touching existing lock, and cleans up locks on success and failure", (t) => {
+  // Pre-existing .deploy.lock fails closed and is left untouched.
+  const f1 = fixture(t);
+  const deployLock = path.join(f1.directory, ".deploy.lock");
+  mkdirSync(deployLock);
+  writeFileSync(path.join(deployLock, "owner"), "pid=99999\n");
+  const blocked = f1.run([immutableShaRef]);
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /deploy lock found/i);
+  assert.deepEqual(f1.calls(), []);
+  assert.ok(existsSync(path.join(deployLock, "owner")));
+
+  // Successful migration deploy holds both locks during DDL and cleans both up on exit.
+  const f2 = fixture(t, { activeUpstream: "app-blue" });
+  const ok = f2.run([immutableShaRef], "pending-migrations");
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.ok(f2.calls().includes("ddl-locks-held"));
+  assert.equal(existsSync(path.join(f2.directory, ".deploy.lock")), false);
+  assert.equal(existsSync(path.join(f2.backupDir, ".backup.lock")), false);
+
+  // Failed migration releases both locks via EXIT trap.
+  const f3 = fixture(t, { activeUpstream: "app-blue" });
+  const failed = f3.run([immutableShaRef], "migrate-fail");
+  assert.notEqual(failed.status, 0);
+  assert.ok(f3.calls().includes("ddl-locks-held"));
+  assert.equal(existsSync(path.join(f3.directory, ".deploy.lock")), false);
+  assert.equal(existsSync(path.join(f3.backupDir, ".backup.lock")), false);
+
+  // If .backup.lock appears right before migrate deploy, DDL aborts and leaves .backup.lock intact while releasing .deploy.lock.
+  const f4 = fixture(t, { activeUpstream: "app-blue" });
+  const raced = f4.run([immutableShaRef], "lock-before-ddl");
+  assert.notEqual(raced.status, 0);
+  assert.match(raced.stderr, /Backup lock appeared/i);
+  assert.equal(f4.calls().some((c) => c.includes("migrate deploy")), false);
+  assert.equal(existsSync(path.join(f4.directory, ".deploy.lock")), false);
+  assert.equal(existsSync(path.join(f4.backupDir, ".backup.lock")), true);
+});
+
+test("inline status probe accepts ready:true even when degraded:true (business queue alerts) and rejects ready:false", () => {
+  const deploySource = readFileSync(path.join(root, "scripts/deploy.sh"), "utf8");
+  const probeMatch = /node -e "(const t = .*?)"/.exec(deploySource);
+  assert.ok(probeMatch, "expected inline /api/internal/status node probe in deploy.sh");
+  assert.match(probeMatch[1], /AbortSignal\.timeout\(10000\)/);
+
+  const evaluatePayload = (status, payload) => {
+    const script = probeMatch[1].replace(
+      "fetch('http://127.0.0.1:3000/api/internal/status', { headers: h, signal: AbortSignal.timeout(10000) })",
+      `Promise.resolve({ status: ${status}, json: async () => (${JSON.stringify(payload)}) })`,
+    );
+    return spawnSync(process.execPath, ["-e", script], { encoding: "utf8" }).status;
+  };
+
+  assert.equal(evaluatePayload(200, { ok: true, ready: true, degraded: false, shuttingDown: false }), 0);
+  // Business-queue alert (ready: true, degraded: true) must NOT block blue/green cutover.
+  assert.equal(evaluatePayload(200, { ok: false, ready: true, degraded: true, shuttingDown: false }), 0);
+  // Process/DB/worker readiness fault (ready: false) MUST block cutover.
+  assert.equal(evaluatePayload(200, { ok: false, ready: false, degraded: true, shuttingDown: false }), 1);
+  // Shutting down MUST block cutover even if HTTP 200.
+  assert.equal(evaluatePayload(200, { ok: false, ready: true, degraded: false, shuttingDown: true }), 1);
+  assert.equal(evaluatePayload(503, { ok: false, ready: false, degraded: true, shuttingDown: true }), 1);
+  // Backwards compatibility with older payloads lacking `ready`.
+  assert.equal(evaluatePayload(200, { ok: true, degraded: false, shuttingDown: false }), 0);
+  assert.equal(evaluatePayload(200, { ok: false, degraded: true, shuttingDown: false }), 1);
 });

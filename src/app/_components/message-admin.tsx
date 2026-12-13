@@ -10,6 +10,8 @@ import { ParticipantName } from "./participant-name";
 import { Button, ChoiceButton } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, FormActions } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { useActionReview } from "./ui/action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
@@ -135,11 +137,14 @@ function Supervision() {
   });
   const moderate = api.messaging.moderate.useMutation();
   const moderateReview = useActionReview();
-  const error =
-    rows.error ??
+  const supervisionApprovalId =
+    review.error?.data?.approvalId ??
+    (!moderateReview.alertActive ? moderate.error?.data?.approvalId : undefined);
+  const mutationError =
     (review.error?.data?.approvalId ? null : review.error) ??
-    (moderate.error?.data?.approvalId ? null : moderate.error);
-  const approvals = useTranslations("approvals");
+    (moderateReview.alertActive || moderate.error?.data?.approvalId
+      ? null
+      : moderate.error);
   if (denied)
     return <p role="alert">{rows.error?.message ?? ui("loadFailed")}</p>;
   return (
@@ -206,12 +211,24 @@ function Supervision() {
           </button>
         </div>
       )}
-      {(review.error?.data?.approvalId ?? moderate.error?.data?.approvalId) && (
-        <InlineNotice tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </InlineNotice>
+      {supervisionApprovalId && (
+        <QueuedApprovalNotice approvalId={supervisionApprovalId} />
       )}
-      {error && <p role="alert">{error.message}</p>}
+      {rows.error && <p role="alert">{rows.error.message}</p>}
+      {mutationError && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => {
+            if (review.error && !review.error.data?.approvalId)
+              review.reset?.();
+            if (moderate.error && !moderate.error.data?.approvalId)
+              moderate.reset?.();
+          }}
+        >
+          {mutationError.message}
+        </StatusToast>
+      )}
       {rows.isLoading && <p role="status">{t("loading")}</p>}
       {rows.data?.rows.length === 0 && (
         <p role="status" className="card muted p-5">
@@ -473,8 +490,8 @@ function UserPermission({
 }) {
   const t = useTranslations("messaging");
   const ui = useTranslations("uiPatterns");
-  const locale = useSafeLocale();
   const approvals = useTranslations("approvals");
+  const locale = useSafeLocale();
   const [reason, setReason] = useState("");
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<string | null>(null);
@@ -558,7 +575,7 @@ function UserPermission({
           restrictConflictRef.current = false;
           reloadErrorRef.current = null;
           restrictReview.revoke();
-          restrict.reset();
+          restrict.reset?.();
           return;
         }
         const message = err.message ?? ui("loadFailed");
@@ -580,7 +597,7 @@ function UserPermission({
       resetRestrictValidation();
       restrictConflictRef.current = false;
       reloadErrorRef.current = null;
-      restrict.reset();
+      restrict.reset?.();
       restrictReview.revoke();
     } catch (err) {
       const message = err instanceof Error ? err.message : ui("loadFailed");
@@ -769,7 +786,7 @@ function UserPermission({
               },
               refresh: async () => {
                 setReason("");
-                restrict.reset();
+                restrict.reset?.();
                 const result = await permission.refetch();
                 if (
                   result &&
@@ -797,17 +814,17 @@ function UserPermission({
         >
           {t(activeRestriction.restricted ? "allowAccess" : "restrictAccess")}
         </button>
-        {restrict.error?.data?.approvalId && (
-          <InlineNotice tone="warning" announcement="status">
-            {approvals("queuedBody")}
-          </InlineNotice>
+        {!restrictReview.alertActive && queuedApprovalId(restrict.error) && (
+          <QueuedApprovalNotice approvalId={queuedApprovalId(restrict.error)} />
         )}
-        {restrict.error && !restrict.error.data?.approvalId && (
-          <InlineNotice
-            tone="error"
-            announcement="alert"
-            action={
-              restrictConflict ? (
+        {!restrictReview.alertActive &&
+          restrict.error &&
+          !queuedApprovalId(restrict.error) &&
+          (restrictConflict ? (
+            <InlineNotice
+              tone="error"
+              announcement="alert"
+              action={
                 <Button
                   size="compact"
                   disabled={reloading}
@@ -815,16 +832,33 @@ function UserPermission({
                 >
                   {approvals("refresh")}
                 </Button>
-              ) : undefined
-            }
-          >
-            {localizeAccountError(restrict.error.message, locale)}
+              }
+            >
+              {localizeAccountError(restrict.error.message, locale)}
+            </InlineNotice>
+          ) : (
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => restrict.reset?.()}
+            >
+              {localizeAccountError(restrict.error.message, locale)}
+            </StatusToast>
+          ))}
+        {reloadError && !restrictReview.alertActive && (
+          <InlineNotice tone="error" announcement="alert">
+            {localizeAccountError(reloadError, locale)}
           </InlineNotice>
         )}
-        {reloadError && !restrictReview.alertActive && (
-          <p role="alert">{localizeAccountError(reloadError, locale)}</p>
+        {!restrictReview.alertActive && restrict.isSuccess && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => restrict.reset?.()}
+          >
+            {t("saved")}
+          </StatusToast>
         )}
-        {restrict.isSuccess && <p role="status">{t("saved")}</p>}
       </div>
     </div>
   );
@@ -986,7 +1020,7 @@ function PermissionEditor({
         };
         if (isUnavailableErrorCode(err.data?.code)) {
           setPostSaveRefreshFailed(false);
-          save.reset();
+          save.reset?.();
           return;
         }
         setReloadError(err.message ?? ui("loadFailed"));
@@ -996,7 +1030,7 @@ function PermissionEditor({
       setPostSaveRefreshFailed(false);
       setReason("");
       resetValidation();
-      save.reset();
+      save.reset?.();
     } catch (err) {
       setReloadError(err instanceof Error ? err.message : ui("loadFailed"));
     } finally {
@@ -1073,17 +1107,16 @@ function PermissionEditor({
           </Button>
         </FormActions>
       </fieldset>
-      {save.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </InlineNotice>
+      {queuedApprovalId(save.error) && (
+        <QueuedApprovalNotice approvalId={queuedApprovalId(save.error)} />
       )}
-      {save.error && !save.error.data?.approvalId && (
-        <InlineNotice
-          tone="error"
-          announcement="alert"
-          action={
-            saveConflict ? (
+      {save.error &&
+        !queuedApprovalId(save.error) &&
+        (saveConflict ? (
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
               <Button
                 size="compact"
                 disabled={reloading}
@@ -1091,12 +1124,19 @@ function PermissionEditor({
               >
                 {approvals("refresh")}
               </Button>
-            ) : undefined
-          }
-        >
-          {localizeAccountError(save.error.message, locale)}
-        </InlineNotice>
-      )}
+            }
+          >
+            {localizeAccountError(save.error.message, locale)}
+          </InlineNotice>
+        ) : (
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => save.reset?.()}
+          >
+            {localizeAccountError(save.error.message, locale)}
+          </StatusToast>
+        ))}
       {reloadError && (
         <InlineNotice
           tone={postSaveRefreshFailed ? "warning" : "error"}
@@ -1116,7 +1156,15 @@ function PermissionEditor({
           {localizeAccountError(reloadError, locale)}
         </InlineNotice>
       )}
-      {save.isSuccess && <p role="status">{t("saved")}</p>}
+      {save.isSuccess && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => save.reset?.()}
+        >
+          {t("saved")}
+        </StatusToast>
+      )}
     </form>
   );
 }

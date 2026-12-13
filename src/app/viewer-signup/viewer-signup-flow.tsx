@@ -132,6 +132,7 @@ function PublicViewerSignupFlow() {
   const [code, setCode] = useState("");
   const [invitationId, setInvitationId] = useState("");
   const [receipt, setReceipt] = useState<InvitationReceiptData | null>(null);
+  const sending = useRef(false);
   const verifying = useRef(false);
 
   const start = api.viewer.start.useMutation({
@@ -142,6 +143,9 @@ function PublicViewerSignupFlow() {
       verify.reset();
       resetCodeValidation();
       setStep("code");
+    },
+    onSettled: () => {
+      sending.current = false;
     },
   });
   const verify = api.viewer.verify.useMutation({
@@ -165,7 +169,7 @@ function PublicViewerSignupFlow() {
   const steps: Step[] = ["details", "code"];
   const titles = [flow("identityTitle"), flow("verifyTitle")];
   function returnTo(next: Step) {
-    if (busy) return;
+    if (busy || sending.current || verifying.current) return;
     // Details are restaged through viewer.start; a proof for the old identity
     // cannot authorize completion after editing.
     setInvitationId("");
@@ -178,20 +182,34 @@ function PublicViewerSignupFlow() {
     setStep(next);
   }
   function sendIdentityCode() {
-    if (busy || !namePolicyReady) return;
+    if (busy || !namePolicyReady || sending.current) return;
     if (!detailsValid) {
       markDetailsAttempted();
       return;
     }
-    void captcha.run((captchaGrant) =>
-      start.mutateAsync({
-        ...names,
-        name: name.trim(),
-        affiliation: affiliation.trim(),
-        email: email.trim(),
-        captchaGrant,
-      }),
-    );
+    sending.current = true;
+    let pendingRun: Promise<unknown>;
+    try {
+      pendingRun = Promise.resolve(
+        captcha.run((captchaGrant) =>
+          start.mutateAsync({
+            ...names,
+            name: name.trim(),
+            affiliation: affiliation.trim(),
+            email: email.trim(),
+            captchaGrant,
+          }),
+        ),
+      );
+    } catch (error) {
+      sending.current = false;
+      throw error;
+    }
+    void pendingRun
+      .catch(() => undefined)
+      .finally(() => {
+        sending.current = false;
+      });
   }
 
   if (invitationId && receipt)
@@ -237,6 +255,7 @@ function PublicViewerSignupFlow() {
               <input
                 id="obs-aff"
                 required
+                maxLength={200}
                 value={affiliation}
                 onChange={(e) => setAffiliation(e.target.value)}
                 aria-invalid={

@@ -37,8 +37,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
 import { useFormatter, useTranslations, useTimeZone } from "next-intl";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 
 import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
 import {
@@ -203,9 +209,27 @@ function CreateMeetingCard({
   } | null>(null);
 
   const invalidate = () =>
-    Promise.all([
-      utils.admin.meetings.invalidate(),
-      utils.admin.meetingPeriods.invalidate(),
+    settleRefreshes([
+      () => utils.admin.meetings.invalidate(),
+      () => utils.admin.meetingPeriods.invalidate(),
+      ...(utils.admin?.periodSummary
+        ? [() => utils.admin.periodSummary.invalidate()]
+        : []),
+      ...(utils.tutor?.myMeetings
+        ? [() => utils.tutor.myMeetings.invalidate()]
+        : []),
+      ...(utils.tutor?.meetingRecords
+        ? [() => utils.tutor.meetingRecords.invalidate()]
+        : []),
+      ...(utils.tutor?.meetingPeriods
+        ? [() => utils.tutor.meetingPeriods.invalidate()]
+        : []),
+      ...(utils.personalSchedule?.meetings
+        ? [() => utils.personalSchedule.meetings.invalidate()]
+        : []),
+      ...(utils.personalSchedule?.meetingDetail
+        ? [() => utils.personalSchedule.meetingDetail.invalidate()]
+        : []),
     ]);
 
   const create = api.admin.createMeeting.useMutation({
@@ -289,22 +313,27 @@ function CreateMeetingCard({
             markAttempted();
             return;
           }
+          let parsedDate: Date;
           try {
-            setInputError("");
-            setCreatedBanner(null);
-            resetValidation();
-            create.mutate({
-              title: title.trim(),
-              date: parseProgramDateTime(
-                `${date}T${time || "00:00"}`,
-                timeZone,
-              ),
-            });
+            parsedDate = parseProgramDateTime(
+              `${date}T${time || "00:00"}`,
+              timeZone,
+            );
           } catch (error) {
             setInputError(
-              error instanceof Error ? error.message : "Invalid date",
+              error instanceof Error
+                ? error.message
+                : t("workflows.invalidDate"),
             );
+            return;
           }
+          setInputError("");
+          setCreatedBanner(null);
+          resetValidation();
+          create.mutate({
+            title: title.trim(),
+            date: parsedDate,
+          });
         }}
       >
         {/* Preferred widths shrink to the form width at enlarged text sizes;
@@ -433,6 +462,12 @@ function MeetingPeriodPanel({
     settleRefreshes([
       () => invalidateAndReport(utils.admin.meetings),
       () => invalidateAndReport(utils.admin.meetingPeriods),
+      () => invalidateIfPresent(utils.admin?.periodSummary),
+      () => invalidateIfPresent(utils.tutor?.myMeetings),
+      () => invalidateIfPresent(utils.tutor?.meetingRecords),
+      () => invalidateIfPresent(utils.tutor?.meetingPeriods),
+      () => invalidateIfPresent(utils.personalSchedule?.meetings),
+      () => invalidateIfPresent(utils.personalSchedule?.meetingDetail),
     ]);
   const del = api.admin.deleteMeeting.useMutation();
   useMeetingPeriodBusy(del.isPending || review.busy);
@@ -560,13 +595,16 @@ function MeetingPeriodPanel({
 
       <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="card min-w-0 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
-            <h2 className="section-title">{t("admin.meetings.listTitle")}</h2>
-            {meetings.data !== undefined && (
-              <span className="muted text-xs">
-                {t("admin.meetings.countBadge", { count: meetingList.length })}
-              </span>
-            )}
+          <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="section-title">{t("admin.meetings.listTitle")}</h2>
+              {meetings.data !== undefined && (
+                <span className="muted text-xs">
+                  {t("admin.meetings.countBadge", { count: meetingList.length })}
+                </span>
+              )}
+            </div>
+            <AttendanceCodeLegend className="mt-2" />
           </div>
 
           {meetings.data?.length === 0 ? (
@@ -664,22 +702,62 @@ function MeetingPeriodPanel({
                               <span className="flex flex-wrap items-center gap-2 font-medium tabular-nums">
                                 {presentCount > 0 && (
                                   <span className="text-green-700">
-                                    {presentCount} P
+                                    <span aria-hidden="true">
+                                      {presentCount} P
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: presentCount,
+                                        status: t(
+                                          "admin.meetings.status.present",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                                 {excusedCount > 0 && (
                                   <span className="text-amber-700">
-                                    {excusedCount} EA
+                                    <span aria-hidden="true">
+                                      {excusedCount} EA
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: excusedCount,
+                                        status: t(
+                                          "admin.meetings.status.excusedAbsent",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                                 {unexcusedCount > 0 && (
                                   <span className="text-red-700">
-                                    {unexcusedCount} UA
+                                    <span aria-hidden="true">
+                                      {unexcusedCount} UA
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: unexcusedCount,
+                                        status: t(
+                                          "admin.meetings.status.unexcusedAbsent",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                                 {exemptCount > 0 && (
                                   <span className="text-slate-600">
-                                    {exemptCount} X
+                                    <span aria-hidden="true">
+                                      {exemptCount} X
+                                    </span>
+                                    <span className="sr-only">
+                                      {t("admin.meetings.countStatus", {
+                                        count: exemptCount,
+                                        status: t(
+                                          "admin.meetings.status.exempt",
+                                        ),
+                                      })}
+                                    </span>
                                   </span>
                                 )}
                               </span>
@@ -876,20 +954,7 @@ function TutorMeetingStats({
       <div className="border-b border-slate-100 px-4 py-3 sm:px-5">
         <h2 className="section-title">{t("admin.meetings.stats.title")}</h2>
         <p className="muted mt-0.5 text-xs">{t("admin.meetings.stats.help")}</p>
-        <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-          <span>
-            <strong className="font-semibold text-green-700">P</strong>:{" "}
-            {t("admin.meetings.status.present")}
-          </span>
-          <span>
-            <strong className="font-semibold text-amber-700">EA</strong>:{" "}
-            {t("admin.meetings.status.excusedAbsent")}
-          </span>
-          <span>
-            <strong className="font-semibold text-red-700">UA</strong>:{" "}
-            {t("admin.meetings.status.unexcusedAbsent")}
-          </span>
-        </p>
+        <AttendanceCodeLegend className="mt-2" />
       </div>
       {rows.length === 0 ? (
         <p className="muted px-4 py-6 text-sm sm:px-5">
@@ -901,15 +966,34 @@ function TutorMeetingStats({
             <tr>
               <th>{t("admin.meetings.stats.tutor")}</th>
               <th className="!px-2 text-right">
-                <abbr title={t("admin.meetings.status.present")}>P</abbr>
+                <abbr title={t("admin.meetings.status.present")} aria-hidden="true">
+                  P
+                </abbr>
+                <span className="sr-only">
+                  {t("admin.meetings.status.present")}
+                </span>
               </th>
               <th className="!px-2 text-right">
-                <abbr title={t("admin.meetings.status.excusedAbsent")}>EA</abbr>
+                <abbr
+                  title={t("admin.meetings.status.excusedAbsent")}
+                  aria-hidden="true"
+                >
+                  EA
+                </abbr>
+                <span className="sr-only">
+                  {t("admin.meetings.status.excusedAbsent")}
+                </span>
               </th>
               <th className="!px-2 text-right">
-                <abbr title={t("admin.meetings.status.unexcusedAbsent")}>
+                <abbr
+                  title={t("admin.meetings.status.unexcusedAbsent")}
+                  aria-hidden="true"
+                >
                   UA
                 </abbr>
+                <span className="sr-only">
+                  {t("admin.meetings.status.unexcusedAbsent")}
+                </span>
               </th>
               <th className="table-actions-heading">
                 {t("tablePatterns.actions")}
@@ -974,6 +1058,33 @@ function TutorMeetingStats({
   );
 }
 
+/** Visible legend explaining P/EA/UA/X attendance abbreviations in every meeting view. */
+function AttendanceCodeLegend({ className = "" }: { className?: string }) {
+  const t = useTranslations();
+  return (
+    <p
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 ${className}`.trim()}
+    >
+      <span>
+        <strong className="font-semibold text-green-700">P</strong>:{" "}
+        {t("admin.meetings.status.present")}
+      </span>
+      <span>
+        <strong className="font-semibold text-amber-700">EA</strong>:{" "}
+        {t("admin.meetings.status.excusedAbsent")}
+      </span>
+      <span>
+        <strong className="font-semibold text-red-700">UA</strong>:{" "}
+        {t("admin.meetings.status.unexcusedAbsent")}
+      </span>
+      <span>
+        <strong className="font-semibold text-slate-700">X</strong>:{" "}
+        {t("admin.meetings.status.exempt")}
+      </span>
+    </p>
+  );
+}
+
 /** Recorded evidence takes precedence over today's membership. Active tutors who
  *  did not yet have an account when a meeting occurred show as Exempt (X). */
 function MeetingSummary({
@@ -999,35 +1110,49 @@ function MeetingSummary({
     autoExemptReason: "inactive" | "no_account_at_meeting" | null,
   ) => {
     switch (status) {
-      case "EXEMPT":
+      case "EXEMPT": {
+        const label =
+          autoExemptReason === "no_account_at_meeting"
+            ? `${t("admin.meetings.status.exempt")} · ${t("admin.meetings.exemptNoAccount")}`
+            : t("admin.meetings.status.exempt");
         return {
           text: "X",
           cls: "text-slate-600",
-          title:
-            autoExemptReason === "no_account_at_meeting"
-              ? `${t("admin.meetings.exempt")} · ${t("admin.meetings.exemptNoAccount")}`
-              : t("admin.meetings.exempt"),
+          title: label,
+          label,
         };
-      case "PRESENT":
+      }
+      case "PRESENT": {
+        const label = t("admin.meetings.status.present");
         return {
           text: "P",
           cls: "text-green-700",
-          title: t("admin.meetings.status.present"),
+          title: label,
+          label,
         };
-      case "EXCUSED_ABSENT":
+      }
+      case "EXCUSED_ABSENT": {
+        const label = t("admin.meetings.status.excusedAbsent");
         return {
           text: "EA",
           cls: "text-amber-700",
-          title: t("admin.meetings.status.excusedAbsent"),
+          title: label,
+          label,
         };
-      case "UNEXCUSED_ABSENT":
+      }
+      case "UNEXCUSED_ABSENT": {
+        const label = t("admin.meetings.status.unexcusedAbsent");
         return {
           text: "UA",
           cls: "text-red-700",
-          title: t("admin.meetings.status.unexcusedAbsent"),
+          title: label,
+          label,
         };
-      default:
-        return { text: "·", cls: "text-slate-600", title: "—" };
+      }
+      default: {
+        const label = t("auditEventDetails.notRecorded");
+        return { text: "·", cls: "text-slate-600", title: label, label };
+      }
     }
   };
 
@@ -1035,24 +1160,7 @@ function MeetingSummary({
     <div className="card overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3 sm:px-5">
         <h3 className="section-title">{t("admin.meetings.summary.title")}</h3>
-        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-          <span>
-            <strong className="font-semibold text-green-700">P</strong>:{" "}
-            {t("admin.meetings.status.present")}
-          </span>
-          <span>
-            <strong className="font-semibold text-amber-700">EA</strong>:{" "}
-            {t("admin.meetings.status.excusedAbsent")}
-          </span>
-          <span>
-            <strong className="font-semibold text-red-700">UA</strong>:{" "}
-            {t("admin.meetings.status.unexcusedAbsent")}
-          </span>
-          <span>
-            <strong className="font-semibold text-slate-700">X</strong>:{" "}
-            {t("admin.meetings.exempt")}
-          </span>
-        </p>
+        <AttendanceCodeLegend />
       </div>
       <SummaryTable sortable label={t("admin.meetings.summary.show")}>
         <thead>
@@ -1109,7 +1217,8 @@ function MeetingSummary({
                     className={`text-center text-xs font-semibold ${c.cls}`}
                     title={c.title}
                   >
-                    {c.text}
+                    <span aria-hidden="true">{c.text}</span>
+                    <span className="sr-only">{c.label}</span>
                   </td>
                 );
               })}
@@ -1229,22 +1338,57 @@ function AttendanceEditor({
   const interventions = useTranslations("admin.interventions");
   const utils = api.useUtils();
   const overrideReview = useActionReview();
-  const [draft, setDraft] = useState<Record<string, MeetingStatus>>(
-    () => current as Record<string, MeetingStatus>,
-  );
+  // Store only unsaved local edits so incoming server updates (especially
+  // live self-excused EXCUSED_ABSENT rows) reconcile without clobbering
+  // unrelated dirty selections.
+  const [edits, setEdits] = useState<
+    Record<string, { status: MeetingStatus; base: string | undefined }>
+  >({});
+  const reconciledEdits = useMemo(() => {
+    const next: Record<string, MeetingStatus> = {};
+    for (const [id, entry] of Object.entries(edits)) {
+      if (
+        current[id] === "EXCUSED_ABSENT" ||
+        current[id] !== entry.base ||
+        current[id] === entry.status
+      ) {
+        continue;
+      }
+      next[id] = entry.status;
+    }
+    return next;
+  }, [edits, current]);
+  const effectiveStatus = (id: string): MeetingStatus | undefined =>
+    current[id] === "EXCUSED_ABSENT"
+      ? "EXCUSED_ABSENT"
+      : (reconciledEdits[id] ?? (current[id] as MeetingStatus | undefined));
   const correctsRecordedAttendance = Object.entries(current).some(
-    ([id, status]) => draft[id] && draft[id] !== status,
+    ([id, status]) => {
+      if (status === "EXCUSED_ABSENT") return false;
+      const next = effectiveStatus(id);
+      return !!next && next !== status;
+    },
   );
   const admitted = useRef(false);
   const refreshInFlight = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshAttendance = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.meetings),
+      () => invalidateIfPresent(utils.admin?.periodSummary),
+      () => invalidateIfPresent(utils.tutor?.myMeetings),
+      () => invalidateIfPresent(utils.tutor?.meetingRecords),
+      () => invalidateIfPresent(utils.personalSchedule?.meetings),
+      () => invalidateIfPresent(utils.personalSchedule?.meetingDetail),
+    ]);
   const refreshSaved = async () => {
     if (refreshInFlight.current) return;
     refreshInFlight.current = true;
     setRefreshing(true);
     try {
-      await invalidateAndReport(utils.admin.meetings);
+      await refreshAttendance();
+      setEdits({});
       setRefreshFailed(false);
       admitted.current = false;
     } catch {
@@ -1284,8 +1428,8 @@ function AttendanceEditor({
       (tu) =>
         tu.active &&
         !autoExemptNoAccountIds.has(tu.id) &&
-        draft[tu.id] !== "EXCUSED_ABSENT" &&
-        !draft[tu.id],
+        current[tu.id] !== "EXCUSED_ABSENT" &&
+        !effectiveStatus(tu.id),
     )
     .map((tu) => tu.id);
 
@@ -1316,10 +1460,11 @@ function AttendanceEditor({
             size="compact"
             disabled={pending || refreshFailed}
             onClick={() => {
-              setDraft((previous) => {
+              setEdits((previous) => {
                 const next = { ...previous };
                 for (const id of editableUnmarkedIds) {
-                  next[id] = "PRESENT";
+                  if (current[id] === "EXCUSED_ABSENT") continue;
+                  next[id] = { status: "PRESENT", base: current[id] };
                 }
                 return next;
               });
@@ -1388,9 +1533,9 @@ function AttendanceEditor({
             );
           }
 
-          const value = draft[tu.id];
+          const value = effectiveStatus(tu.id);
           // A self-excused tutor (EXCUSED_ABSENT) is shown as a read-only badge, not editable here.
-          if (value === "EXCUSED_ABSENT") {
+          if (current[tu.id] === "EXCUSED_ABSENT") {
             return (
               <div
                 key={tu.id}
@@ -1437,7 +1582,18 @@ function AttendanceEditor({
                     className="max-w-full [overflow-wrap:anywhere]"
                     disabled={readOnly || pending || refreshFailed}
                     onClick={() => {
-                      setDraft((d) => ({ ...d, [tu.id]: opt.value }));
+                      if (current[tu.id] === "EXCUSED_ABSENT") return;
+                      setEdits((previous) => {
+                        if (current[tu.id] === opt.value) {
+                          const rest = { ...previous };
+                          delete rest[tu.id];
+                          return rest;
+                        }
+                        return {
+                          ...previous,
+                          [tu.id]: { status: opt.value, base: current[tu.id] },
+                        };
+                      });
                       save.reset();
                     }}
                   >
@@ -1469,19 +1625,14 @@ function AttendanceEditor({
               const entries: { tutorId: string; status: MeetingStatus }[] = [];
               for (const tu of tutors) {
                 if (!tu.active) continue;
+                if (current[tu.id] === "EXCUSED_ABSENT") continue;
                 if (autoExemptNoAccountIds.has(tu.id)) {
                   // Persist the automatic exemption so tutor history and reports reflect it.
                   entries.push({ tutorId: tu.id, status: "EXEMPT" });
                   continue;
                 }
-                const status = draft[tu.id];
-                if (
-                  status &&
-                  !(
-                    status === "EXCUSED_ABSENT" &&
-                    current[tu.id] === "EXCUSED_ABSENT"
-                  )
-                ) {
+                const status = effectiveStatus(tu.id);
+                if (status && status !== "EXCUSED_ABSENT") {
                   entries.push({ tutorId: tu.id, status });
                 }
               }
@@ -1503,7 +1654,10 @@ function AttendanceEditor({
                   },
                   commit: (reason) =>
                     saveCorrection.mutateAsync({ meetingId, entries, reason }),
-                  refresh: () => invalidateAndReport(utils.admin.meetings),
+                  refresh: async () => {
+                    await refreshAttendance();
+                    setEdits({});
+                  },
                   approvalId: queuedApprovalId,
                   repeatAfterRefresh: true,
                 });
@@ -1530,7 +1684,7 @@ function AttendanceEditor({
           <Button
             disabled={pending || refreshFailed}
             onClick={() => {
-              setDraft(current as Record<string, MeetingStatus>);
+              setEdits({});
               save.reset();
             }}
           >

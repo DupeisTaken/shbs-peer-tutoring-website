@@ -166,7 +166,7 @@ it("retains scheduling, voting and decision drafts and pending/errors across col
   const vote = screen.getAllByLabelText<HTMLInputElement>(
     en.tutor.interviews.voteCommentPlaceholder,
   )[1]!;
-  const decision = screen.getAllByLabelText<HTMLInputElement>(
+  const decision = screen.getAllByPlaceholderText<HTMLInputElement>(
     en.tutor.interviews.decisionCommentPlaceholder,
   )[1]!;
   fireEvent.change(schedule, { target: { value: "2026-10-02T16:00" } });
