@@ -4,6 +4,7 @@ import {
   codeEmailCopy,
   emailDeadline,
   historyInvitationEmailCopy,
+  interviewScheduledEmailCopy,
   invitationEmailCopy,
   invitationVerificationEmailCopy,
   linkedEmailCopy,
@@ -395,6 +396,41 @@ describe("direct delivery copy", () => {
       expect(explicit.presentation.preview).toBe(
         locale === "en" ? "Finish mailbox verification." : "请完成邮箱验证。",
       );
+    },
+  );
+
+  it.each(["en", "zh"] as const)(
+    "formats %s initial and rescheduled candidate interview emails in program timezone",
+    (locale) => {
+      const scheduled = interviewScheduledEmailCopy({
+        startsAt: deadline.at,
+        timeZone: deadline.timeZone,
+        locale,
+      });
+      const rescheduled = interviewScheduledEmailCopy({
+        startsAt: deadline.at,
+        timeZone: deadline.timeZone,
+        rescheduled: true,
+        locale,
+      });
+      expect(scheduled.subject).toBe(
+        locale === "zh"
+          ? "你的辅导伙伴面试时间已安排"
+          : "Your tutor interview is scheduled",
+      );
+      expect(rescheduled.subject).toBe(
+        locale === "zh"
+          ? "你的辅导伙伴面试时间已更新"
+          : "Your tutor interview time was updated",
+      );
+      for (const copy of [scheduled, rescheduled]) {
+        expect(copy.text).toContain("Asia/Shanghai");
+        expect(copy.text).not.toContain(deadline.at.toISOString());
+        expect(copy.text).not.toMatch(/授课|在职/);
+        expect(copy.presentation.body).toContain(
+          locale === "zh" ? "2026年11月10日" : "November 10, 2026",
+        );
+      }
     },
   );
 });

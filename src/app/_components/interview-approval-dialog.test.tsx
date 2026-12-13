@@ -825,3 +825,126 @@ it("shows specific past-date and duration-range copy instead of requiredField fo
   ).toBeTruthy();
   expect(screen.queryByText(en.formValidation.requiredField)).toBeNull();
 });
+
+it("lets chairs select initial subject qualifications during approval and shows them in review", async () => {
+  render(
+    element({
+      ...record,
+      type: "INITIAL",
+      subjectIntents: [
+        {
+          subjectId: "s-phys",
+          grade: "A+",
+          subject: {
+            id: "s-phys",
+            name: "AP Physics 1",
+            active: true,
+            level: { name: "AP", active: true },
+          },
+        },
+        {
+          subjectId: "s-calc",
+          grade: "A",
+          subject: {
+            id: "s-calc",
+            name: "AP Calculus BC",
+            active: true,
+            level: { name: "AP", active: true },
+          },
+        },
+        {
+          subjectId: "s-inactive",
+          grade: null,
+          subject: {
+            id: "s-inactive",
+            name: "Archived Subject",
+            active: false,
+            level: { name: "AP", active: true },
+          },
+        },
+      ],
+    }),
+  );
+  expect(screen.getByText(en.interviewApproval.subjectsLabel)).toBeTruthy();
+  const physics = screen.getByLabelText<HTMLInputElement>(/AP Physics 1/);
+  const calc = screen.getByLabelText<HTMLInputElement>(/AP Calculus BC/);
+  expect(physics.checked).toBe(true);
+  expect(calc.checked).toBe(true);
+  expect(screen.queryByText("Archived Subject")).toBeNull();
+
+  // Uncheck Calculus, keep Physics
+  fireEvent.click(calc);
+  expect(calc.checked).toBe(false);
+
+  fill();
+  review();
+  expect(
+    within(confirmation()).getByText(
+      en.interviewApproval.subjectsReview.replace("{subjects}", "AP Physics 1"),
+    ),
+  ).toBeTruthy();
+  confirm();
+  await waitFor(() =>
+    expect(commit).toHaveBeenCalledExactlyOnceWith({
+      comment: "Panel evidence reviewed",
+      expectedUpdatedAt: record.updatedAt,
+      approvedSubjectIds: ["s-phys"],
+      completion: {
+        completedAt: new Date("2026-09-01T02:00:00Z"),
+        durationMin: 45,
+        attendedTutorIds: ["chair", "one"],
+      },
+    }),
+  );
+});
+
+it("keeps retryOnly subject checkboxes aligned with an empty-subject submission even after later local edits", async () => {
+  const initialRecord: InterviewApprovalEvidence = {
+    ...record,
+    type: "INITIAL",
+    subjectIntents: [
+      {
+        subjectId: "s-phys",
+        grade: "A+",
+        subject: {
+          id: "s-phys",
+          name: "AP Physics 1",
+          active: true,
+          level: { name: "AP", active: true },
+        },
+      },
+    ],
+  };
+  commit.mockRejectedValueOnce(new Error("Network lost"));
+  const view = render(element(initialRecord));
+  const physics = screen.getByLabelText<HTMLInputElement>(/AP Physics 1/);
+  fireEvent.click(physics); // uncheck all subjects before first submit
+  expect(physics.checked).toBe(false);
+  fill();
+  review();
+  confirm();
+  await screen.findByText("Network lost");
+  // Close confirmation, re-check Physics locally, then receive delayed ACCEPTED state.
+  fireEvent.click(
+    within(confirmation()).getByRole("button", {
+      name: en.actionReview.cancel,
+    }),
+  );
+  fireEvent.click(screen.getByLabelText<HTMLInputElement>(/AP Physics 1/));
+  expect(
+    screen.getByLabelText<HTMLInputElement>(/AP Physics 1/).checked,
+  ).toBe(true);
+  view.rerender(
+    element(
+      { ...initialRecord, updatedAt: new Date("2026-09-02T00:00:00Z") },
+      false,
+      true,
+      "en",
+      true,
+    ),
+  );
+  // retryOnly must display the exact submitted empty selection, not the later unsent edit.
+  expect(
+    screen.getByLabelText<HTMLInputElement>(/AP Physics 1/).checked,
+  ).toBe(false);
+});

@@ -2674,7 +2674,9 @@
       "meetingSection": "会议",
       "qualificationSection": "资格申请",
       "compactHelp": "在此查看待办事项。各项申请独立审核和保存。",
-      "confirmScheduleEffective": "将{subject}更改为“{slot}”？{date}前已安排的辅导保持不变，新时段将自{date}起生效。你可以在日程中将符合条件的近期辅导改用新时段。"
+      "confirmScheduleEffective": "将{subject}更改为“{slot}”？{date}前已安排的辅导保持不变，新时段将自{date}起生效。你可以在日程中将符合条件的近期辅导改用新时段。",
+      "awaitingVoteCount": "待你投票（{count}）",
+      "readyForDecisionCount": "待组长最终决定（{count}）"
     },
     "activate": {
       "title": "确认你的参与",
@@ -2836,7 +2838,7 @@
       "headSuffix": "（组长）",
       "scheduled": "已安排：{time}",
       "awaitingSchedule": "等待组长安排时间。",
-      "chairHelp": "你担任组长的面试。在此安排面试时间、查看评审投票并记录最终决定；你的个人投票请在日程中的面试事件里提交。",
+      "chairHelp": "你担任组长的面试。在此安排面试时间、提交个人投票、查看评审投票并记录最终决定。",
       "voteInSchedule": "前往日程投票",
       "updateVoteInSchedule": "在日程中修改投票"
     },
@@ -7079,6 +7081,11 @@
       "body": "已安排一场面试。请在日程中查看时间和详情。",
       "action": "查看面试"
     },
+    "interview_votes_ready": {
+      "title": "面试投票已完成",
+      "body": "你主持的面试中所有评审均已完成投票。请查看投票并记录最终决定。",
+      "action": "查看面试"
+    },
     "management_review_pending": {
       "title": "管理变更待审核",
       "body": "有一项管理变更提案正等待审核，批准后才会生效。",
@@ -7756,7 +7763,10 @@
     "unavailable": "你已无法批准此面试。",
     "waitingVotes": "所有评审均须投票后才能批准。",
     "changed": "面试资料已更改，请重新加载并核对最新信息。",
-    "retainedService": "此次批准将沿用已记录的面试完成、出席和服务时数信息，包括已授权的更正。当前评审小组可能与已记录的出席人员不同。此次批准不会增加或扣除服务时数。"
+    "retainedService": "此次批准将沿用已记录的面试完成、出席和服务时数信息，包括已授权的更正。当前评审小组可能与已记录的出席人员不同。此次批准不会增加或扣除服务时数。",
+    "subjectsLabel": "确认科目资格",
+    "subjectsHelp": "选中的科目将随本次批准立即生效，同课程组中的较低级别也会自动继承。未勾选的科目可稍后在“科目可用性”中确认。",
+    "subjectsReview": "将确认的科目：{subjects}"
   },
   "personPartition": {
     "refreshFailed": "拆分已保存，但目录尚未完成刷新。请只重试刷新。",

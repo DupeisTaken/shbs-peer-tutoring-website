@@ -19,6 +19,7 @@ export const notificationEvents = [
   "tutor_setup_needed",
   "interview_panel_assigned",
   "interview_scheduled",
+  "interview_votes_ready",
   "interview_upcoming",
   "meeting_upcoming",
   "tutoring_upcoming",

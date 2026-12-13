@@ -23,6 +23,7 @@ const taskTargets = new Set([
   "qualification-requests",
   "tutor-preferences",
   "room-schedule",
+  "chair-interviews",
 ]);
 const scheduleTargets = new Set([
   "attendance",
@@ -153,9 +154,28 @@ export function DashboardTasks({
   const pendingQualifications = (qualifications.data?.requests ?? []).filter(
     (request) => request.status === "PENDING" || request.status === "INTERVIEW",
   ).length;
-  const pendingInterviews = (interviews.data ?? []).filter(
+  const openInterviews = (interviews.data ?? []).filter(
     (interview) => !interview.isInvalid && isOpenInterview(interview),
+  );
+  const pendingInterviews = openInterviews.length;
+  const awaitingMyVote = openInterviews.filter(
+    (interview) => interview.status === "INTERVIEW" && interview.myVote === null,
   ).length;
+  const readyForDecision = openInterviews.filter(
+    (interview) =>
+      interview.canChair &&
+      interview.status === "INTERVIEW" &&
+      !!interview.panel?.length &&
+      !!interview.tally &&
+      interview.tally.accepts + interview.tally.rejects ===
+        interview.panel.length,
+  ).length;
+  const interviewDetail = [
+    ...(awaitingMyVote ? [t("awaitingVoteCount", { count: awaitingMyVote })] : []),
+    ...(readyForDecision
+      ? [t("readyForDecisionCount", { count: readyForDecision })]
+      : []),
+  ].join(" · ");
   const links = [
     ...(status === "PENDING"
       ? [{ id: "tutor-activation", label: t("activation") }]
@@ -183,8 +203,12 @@ export function DashboardTasks({
     ...(active && interviewsEnabled && pendingInterviews
       ? [
           {
-            id: "tutor-interviews",
+            id:
+              readyForDecision > 0 && awaitingMyVote === 0
+                ? "chair-interviews"
+                : "tutor-interviews",
             label: t("interviews", { count: pendingInterviews }),
+            ...(interviewDetail ? { detail: interviewDetail } : {}),
           },
         ]
       : []),

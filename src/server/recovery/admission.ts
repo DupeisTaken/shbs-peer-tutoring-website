@@ -970,6 +970,39 @@ async function apply(
             roomShortageKey: null,
           },
         });
+        // Remove qualifications first inserted by this admission's root transaction.
+        // Pre-existing qualifications on returning tutors have no INSERT change and stay intact.
+        const admissionEventIds = new Set(
+          g.events
+            .filter((event) => event.kind === "ADMISSION")
+            .map((event) => event.id),
+        );
+        const grantedSubjectIds = [
+          ...new Set(
+            g.changes.flatMap((change) => {
+              if (
+                change.entity !== "TutorQualification" ||
+                change.operation !== "INSERT" ||
+                !admissionEventIds.has(change.eventId)
+              )
+                return [];
+              const key = z
+                .object({ tutorId: z.string(), subjectId: z.string() })
+                .safeParse(change.recordKey);
+              return key.success && key.data.tutorId === g.tutor!.id
+                ? [key.data.subjectId]
+                : [];
+            }),
+          ),
+        ];
+        if (grantedSubjectIds.length) {
+          await tx.tutorQualification.deleteMany({
+            where: {
+              tutorId: g.tutor.id,
+              subjectId: { in: grantedSubjectIds },
+            },
+          });
+        }
         await tx.tutor.update({
           where: { id: g.tutor.id },
           data: {

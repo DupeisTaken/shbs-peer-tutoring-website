@@ -2674,7 +2674,9 @@
       "meetingSection": "Réunions",
       "qualificationSection": "Qualifications",
       "compactHelp": "Consultez ici les tâches en attente. Chaque demande conserve sa vérification et son enregistrement.",
-      "confirmScheduleEffective": "Changer {subject} pour « {slot} » ? Les séances prévues avant le {date} restent inchangées et le nouveau créneau prend effet à partir du {date}. Les prochaines séances éligibles peuvent être déplacées depuis l’Emploi du temps."
+      "confirmScheduleEffective": "Changer {subject} pour « {slot} » ? Les séances prévues avant le {date} restent inchangées et le nouveau créneau prend effet à partir du {date}. Les prochaines séances éligibles peuvent être déplacées depuis l’Emploi du temps.",
+      "awaitingVoteCount": "En attente de votre vote ({count})",
+      "readyForDecisionCount": "Prêts pour la décision de présidence ({count})"
     },
     "activate": {
       "title": "Confirmez votre disponibilité",
@@ -2844,7 +2846,7 @@
       "headSuffix": "(président)",
       "scheduled": "Planifié : {time}",
       "awaitingSchedule": "En attente que le président planifie une heure.",
-      "chairHelp": "Entretiens que vous présidez. Planifiez les horaires, consultez les votes du jury et enregistrez les décisions finales ici. Exprimez votre propre vote depuis l'événement d'entretien dans Planning.",
+      "chairHelp": "Entretiens que vous présidez. Planifiez les horaires, exprimez votre vote, consultez les votes du jury et enregistrez les décisions finales ici.",
       "voteInSchedule": "Voter dans Planning",
       "updateVoteInSchedule": "Modifier mon vote dans Planning"
     },
@@ -7079,6 +7081,11 @@
       "body": "Un entretien a été planifié. Consultez Emploi du temps pour l'horaire et les détails.",
       "action": "Voir l'entretien"
     },
+    "interview_votes_ready": {
+      "title": "Votes d'entretien complets",
+      "body": "Tous les membres du jury ont voté pour un entretien que vous présidez. Consultez les votes et enregistrez la décision finale.",
+      "action": "Consulter l'entretien"
+    },
     "management_review_pending": {
       "title": "Modification de gestion en attente d'examen",
       "body": "Une modification de gestion proposée attend votre approbation avant de prendre effet.",
@@ -7756,7 +7763,10 @@
     "unavailable": "Cet entretien n'est plus disponible pour votre approbation.",
     "waitingVotes": "Chaque membre du jury doit voter avant l'approbation.",
     "changed": "Les preuves d'entretien ont changé. Rechargez pour examiner les informations actuelles.",
-    "retainedService": "Cette approbation conserve la réalisation de l’entretien, les présences et les crédits d’heures enregistrés, y compris les corrections autorisées. Le jury actuel peut différer des personnes dont la présence est enregistrée. Cette approbation n’ajoute ni ne retire d’heures de service."
+    "retainedService": "Cette approbation conserve la réalisation de l’entretien, les présences et les crédits d’heures enregistrés, y compris les corrections autorisées. Le jury actuel peut différer des personnes dont la présence est enregistrée. Cette approbation n’ajoute ni ne retire d’heures de service.",
+    "subjectsLabel": "Confirmer les qualifications de matières",
+    "subjectsHelp": "Les matières sélectionnées sont confirmées immédiatement avec cette approbation ; les niveaux inférieurs du même groupe de cours sont hérités. Les matières non cochées pourront être confirmées plus tard dans Disponibilité des matières.",
+    "subjectsReview": "Matières à confirmer : {subjects}"
   },
   "personPartition": {
     "refreshFailed": "La séparation a été enregistrée, mais l'annuaire ne s'est pas actualisé. Réessayez uniquement la lecture.",

@@ -2674,7 +2674,9 @@
       "meetingSection": "Reuniones",
       "qualificationSection": "Cualificaciones",
       "compactHelp": "Revisa aquí las tareas pendientes. Cada solicitud conserva su propia revisión y guardado.",
-      "confirmScheduleEffective": "¿Cambiar {subject} a «{slot}»? Las sesiones programadas antes del {date} se mantienen sin cambios y el nuevo horario entra en vigor a partir del {date}. Las próximas sesiones elegibles se pueden mover desde Horario."
+      "confirmScheduleEffective": "¿Cambiar {subject} a «{slot}»? Las sesiones programadas antes del {date} se mantienen sin cambios y el nuevo horario entra en vigor a partir del {date}. Las próximas sesiones elegibles se pueden mover desde Horario.",
+      "awaitingVoteCount": "Pendientes de tu voto ({count})",
+      "readyForDecisionCount": "Listas para decisión de presidencia ({count})"
     },
     "activate": {
       "title": "Confirma tu disponibilidad",
@@ -2844,7 +2846,7 @@
       "headSuffix": "(presidente)",
       "scheduled": "Programada: {time}",
       "awaitingSchedule": "A la espera de que el presidente fije una hora.",
-      "chairHelp": "Entrevistas que presides. Programa horarios, revisa los votos del panel y registra las decisiones finales aquí. Emite tu propio voto desde el evento de entrevista en Horario.",
+      "chairHelp": "Entrevistas que presides. Programa horarios, emite tu voto, revisa los votos del panel y registra las decisiones finales aquí.",
       "voteInSchedule": "Votar en Horario",
       "updateVoteInSchedule": "Actualizar voto en Horario"
     },
@@ -7079,6 +7081,11 @@
       "body": "Se ha programado una entrevista. Consulta Horario para ver la hora y los detalles.",
       "action": "Ver entrevista"
     },
+    "interview_votes_ready": {
+      "title": "Votos de entrevista completos",
+      "body": "Todos los miembros del panel han votado en una entrevista que presides. Revisa los votos y registra la decisión final.",
+      "action": "Revisar entrevista"
+    },
     "management_review_pending": {
       "title": "Cambio de gestión pendiente de revisión",
       "body": "Un cambio de gestión propuesto espera tu aprobación antes de entrar en vigor.",
@@ -7756,7 +7763,10 @@
     "unavailable": "Esta entrevista ya no está disponible para tu aprobación.",
     "waitingVotes": "Todos los panelistas deben votar antes de la aprobación.",
     "changed": "La evidencia de la entrevista cambió. Recarga para revisar la información actual.",
-    "retainedService": "Esta aprobación conserva la finalización, la asistencia y los créditos de horas de servicio registrados, incluidas las correcciones autorizadas. El panel actual puede diferir de los asistentes registrados. Esta aprobación no añade ni elimina horas de servicio."
+    "retainedService": "Esta aprobación conserva la finalización, la asistencia y los créditos de horas de servicio registrados, incluidas las correcciones autorizadas. El panel actual puede diferir de los asistentes registrados. Esta aprobación no añade ni elimina horas de servicio.",
+    "subjectsLabel": "Confirmar cualificaciones de materias",
+    "subjectsHelp": "Las materias seleccionadas se confirman de inmediato con esta aprobación; los niveles inferiores del mismo grupo de curso se heredan. Las materias sin marcar se pueden confirmar más adelante en Disponibilidad de materias.",
+    "subjectsReview": "Materias por confirmar: {subjects}"
   },
   "personPartition": {
     "refreshFailed": "La separación se guardó, pero el directorio no se ha actualizado. Reintenta solo la lectura.",

@@ -62,6 +62,7 @@ const state = vi.hoisted(() => ({
   completedEvidence: false,
   pausedInterview: false,
   mixedInterviews: false,
+  customInterviews: undefined as Record<string, unknown>[] | undefined,
   empty: false,
   grouped: false,
   unscheduledGroup: false,
@@ -182,7 +183,7 @@ vi.mock("~/trpc/react", () => ({
           return {
             data: state.empty
               ? []
-              : [
+              : (state.customInterviews ?? [
                   {
                     status: state.interviewStatus,
                     isInvalid: state.pausedInterview,
@@ -195,7 +196,7 @@ vi.mock("~/trpc/react", () => ({
                   ...(state.mixedInterviews
                     ? [{ status: "PENDING", isInvalid: false }]
                     : []),
-                ],
+                ]),
           };
         },
       },
@@ -242,6 +243,7 @@ afterEach(() => {
   state.interviewStatus = "INTERVIEW";
   state.completedEvidence = false;
   state.mixedInterviews = false;
+  state.customInterviews = undefined;
   state.empty = false;
   state.grouped = false;
   state.unscheduledGroup = false;
@@ -744,5 +746,52 @@ it("refreshes interview attention from the shared result without treating comple
   view.rerender(updated());
   expect(
     screen.getByRole("link", { name: "Open interviews (1)" }),
+  ).toBeTruthy();
+});
+
+it("surfaces awaiting-vote and chair-decision cues and links chairs directly to #chair-interviews when ready", () => {
+  state.customInterviews = [
+    {
+      status: "INTERVIEW",
+      isInvalid: false,
+      canChair: true,
+      myVote: { accept: true, comment: "Ready" },
+      panel: [{ tutorId: "c" }, { tutorId: "p1" }, { tutorId: "p2" }],
+      tally: { accepts: 3, rejects: 0 },
+    },
+  ];
+  const view = show();
+  const link = screen.getByRole("link", { name: "Open interviews (1)" });
+  expect(link.getAttribute("href")).toBe("#chair-interviews");
+  expect(screen.getByText("Ready for chair decision (1)")).toBeTruthy();
+
+  // When another interview still awaits this user's vote, surface both cues.
+  state.customInterviews = [
+    ...state.customInterviews,
+    {
+      status: "INTERVIEW",
+      isInvalid: false,
+      canChair: false,
+      myVote: null,
+      panel: [{ tutorId: "c" }, { tutorId: "p1" }, { tutorId: "p2" }],
+      tally: { accepts: 1, rejects: 0 },
+    },
+  ];
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={messages}
+    >
+      <DashboardTasks
+        status="ACTIVE"
+        interviewsEnabled
+        meetingsEnabled
+        now={new Date("2026-10-01T17:00:00Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByText("Awaiting your vote (1) · Ready for chair decision (1)"),
   ).toBeTruthy();
 });
