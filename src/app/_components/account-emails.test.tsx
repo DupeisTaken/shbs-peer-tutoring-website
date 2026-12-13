@@ -860,6 +860,39 @@ it("lets admins enable immediately with the current value for conflict checking"
   });
 });
 
+it("keeps #associated-emails and #notification-preferences section anchors mounted during loading and denial (#1086)", () => {
+  mocks.data = undefined;
+  mocks.emailError = null;
+  const origPref = mocks.preferenceData;
+  (mocks as { preferenceData: unknown }).preferenceData = undefined;
+  try {
+    const rendered = view(
+      <>
+        <AccountEmails />
+        <EmailPreferences />
+      </>,
+    );
+    const emailsSection = document.getElementById("associated-emails");
+    const prefsSection = document.getElementById("notification-preferences");
+    expect(emailsSection?.tagName).toBe("SECTION");
+    expect(emailsSection?.className).toContain("scroll-mt-24");
+    expect(prefsSection?.tagName).toBe("SECTION");
+    expect(prefsSection?.className).toContain("scroll-mt-24");
+
+    mocks.emailError = { message: "Denied", data: { code: "FORBIDDEN" } };
+    rendered.rerender(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <AccountEmails />
+        <EmailPreferences />
+      </NextIntlClientProvider>,
+    );
+    expect(document.getElementById("associated-emails")).not.toBeNull();
+    expect(document.getElementById("notification-preferences")).not.toBeNull();
+  } finally {
+    (mocks as { preferenceData: unknown }).preferenceData = origPref;
+  }
+});
+
 it("focuses the detached Current password input when add-email submits with a valid email and empty password (#1119)", () => {
   view(<AccountEmails />);
   const emailInput = screen.getByLabelText<HTMLInputElement>(
