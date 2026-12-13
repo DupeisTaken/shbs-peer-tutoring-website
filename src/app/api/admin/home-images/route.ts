@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 
 import { trustedClientIp } from "~/server/auth/client-ip";
+import { toResponseBytes } from "~/server/binary-body";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { db } from "~/server/db";
@@ -153,7 +154,7 @@ export async function POST(req: NextRequest) {
         const boundedRequest = new Request(req.url, {
           method: "POST",
           headers: { "content-type": contentType },
-          body: new Uint8Array(bodyResult.body),
+          body: toResponseBytes(bodyResult.body),
         });
         form = await boundedRequest.formData();
       } catch {

@@ -14,6 +14,12 @@ services:
       - .env
     environment:
       NODE_ENV: production
+      # Cap V8 old-space heap and glibc malloc arenas inside the 1024 MiB cgroup limit
+      # so a 2 GiB host keeps ~320 MiB kernel/OS headroom across app + db + caddy.
+      NODE_OPTIONS: ${APP_NODE_OPTIONS:---max-old-space-size=640}
+      MALLOC_ARENA_MAX: "2"
+      # Leave PostgreSQL connection headroom for LISTEN/NOTIFY, migrations, backups, and blue/green overlap.
+      DATABASE_POOL_MAX: ${DATABASE_POOL_MAX:-15}
       # Let src/instrumentation.ts drain background workers and close DB/SMTP pools
       # on SIGTERM/SIGINT before exiting inside the 20s stop_grace_period.
       NEXT_MANUAL_SIG_HANDLE: "1"
@@ -23,6 +29,7 @@ services:
       AUTH_TRUST_HOST: "true"
       SIGNUP_TRUST_PROXY: "true"
       AUTH_URL: https://${DOMAIN}
+    mem_limit: ${APP_MEM_LIMIT:-1024m}
     expose:
       - "3000" # internal only — NOT published to the host
     healthcheck:
@@ -54,10 +61,26 @@ services:
 
   db:
     image: postgres:16-alpine
-    # Bound WAL growth, reclaim dead tuples promptly on a 40 GiB single-VPS disk,
-    # and enable slow-query / lock-wait observability.
+    mem_limit: ${DB_MEM_LIMIT:-512m}
+    shm_size: 128m
+    # Bound RAM for a 2 GiB single-VPS host, bound WAL growth and reclaim dead
+    # tuples promptly on a 40 GiB disk, and enable slow-query / lock-wait observability.
     command:
       - postgres
+      - -c
+      - max_connections=40
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - temp_buffers=8MB
+      - -c
+      - wal_buffers=4MB
       - -c
       - max_wal_size=256MB
       - -c
@@ -103,12 +126,15 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    mem_limit: ${CADDY_MEM_LIMIT:-192m}
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN}
+      GOMEMLIMIT: ${CADDY_GOMEMLIMIT:-140MiB}
+      GOGC: "50"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # certificates / ACME state
