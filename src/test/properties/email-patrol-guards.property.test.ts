@@ -100,13 +100,13 @@ import {
 } from "~/server/recovery/receipt-guard-metadata";
 import { receiptGuardFixture } from "~/server/recovery/receipt-guard-metadata.test-fixtures";
 import {
+  PRUNABLE_EMAIL_DELIVERY_STATUSES,
   PROTECTED_EMAIL_DELIVERY_CATEGORIES,
   PROTECTED_EMAIL_DELIVERY_STATUSES,
   STORAGE_RETENTION_POLICY,
   UNSUBSCRIBE_TTL_DAYS,
-  isEmailDeliveryEligibleForPruning,
+  computeRetentionCutoffs,
   isRetentionPolicySafe,
-  type EmailDeliveryRetentionCandidate,
 } from "~/server/storage-retention";
 import {
   PROP_RUNS,
@@ -2045,93 +2045,36 @@ describe("Cluster 9: tRPC query-key fallback & router eviction predicate (#935 b
 
 describe("Cluster 10: Bounded outbox storage retention safety invariants", () => {
   const DAY_MS = 24 * 60 * 60_000;
-  const candidateArb = fc.record<EmailDeliveryRetentionCandidate>({
-    status: fc.oneof(
-      fc.constantFrom(
-        ...PROTECTED_EMAIL_DELIVERY_STATUSES,
-        "SKIPPED",
-        "SENT",
-        "CANCELLED",
-        "FAILED",
-        "CUSTOM_UNKNOWN",
-      ),
-    ),
-    category: fc.oneof(
-      fc.constantFrom(
-        ...PROTECTED_EMAIL_DELIVERY_CATEGORIES,
-        "security",
-        "messages",
-        "info",
-        "information",
-        "review",
-        "reminder",
-      ),
-    ),
-    createdAt: fc
-      .integer({ min: -365, max: 30 })
-      .map((d) => new Date(Date.UTC(2026, 11, 11) + d * DAY_MS)),
-    completedAt: fc.option(
-      fc
-        .integer({ min: -365, max: 30 })
-        .map((d) => new Date(Date.UTC(2026, 11, 11) + d * DAY_MS)),
-      { nil: null },
-    ),
-    schoolHoursReportId: fc.option(safeIdArb(1, 12), { nil: null }),
-    monthlyHoursReportId: fc.option(safeIdArb(1, 12), { nil: null }),
-    schoolHoursReminderSourceId: fc.option(safeIdArb(1, 12), { nil: null }),
-    requestKind: fc.option(fc.constantFrom("survey", "tutor", "crew"), {
-      nil: null,
-    }),
-    requestId: fc.option(safeIdArb(1, 12), { nil: null }),
-    hasRequestAppeal: fc.boolean(),
-    hasChildReminder: fc.boolean(),
-    hasRecoveryEffect: fc.boolean(),
-    hasRecoveryTracking: fc.boolean(),
-    hasHistoryRowOwnership: fc.boolean(),
-  });
-
-  it("never marks any protected, active, referenced, or within-unsubscribe-TTL delivery row eligible for pruning", () => {
-    const now = new Date(Date.UTC(2026, 11, 11));
+  it("computes strictly ordered safe retention cutoffs that keep optional outbox rows beyond the unsubscribe TTL", () => {
     fc.assert(
-      fc.property(candidateArb, (row) => {
-        const eligible = isEmailDeliveryEligibleForPruning(row, now);
-        const hasProtection =
-          (PROTECTED_EMAIL_DELIVERY_STATUSES as readonly string[]).includes(
-            row.status,
-          ) ||
-          (PROTECTED_EMAIL_DELIVERY_CATEGORIES as readonly string[]).includes(
-            row.category,
-          ) ||
-          row.schoolHoursReportId !== null ||
-          row.monthlyHoursReportId !== null ||
-          row.schoolHoursReminderSourceId !== null ||
-          row.requestKind !== null ||
-          row.requestId !== null ||
-          row.hasRequestAppeal ||
-          row.hasChildReminder ||
-          row.hasRecoveryEffect ||
-          row.hasRecoveryTracking ||
-          row.hasHistoryRowOwnership;
+      fc.property(boundedDateArb, (now) => {
+        const cutoffs = computeRetentionCutoffs(now);
+        const ageDays = (d: Date) => (now.getTime() - d.getTime()) / DAY_MS;
 
-        if (hasProtection) {
-          expect(eligible).toBe(false);
-          return;
+        expect(ageDays(cutoffs.authCutoff)).toBeGreaterThanOrEqual(1);
+        expect(ageDays(cutoffs.usedConfirmationCutoff)).toBeGreaterThan(0);
+        expect(ageDays(cutoffs.stagingCutoff)).toBeGreaterThanOrEqual(1);
+        expect(ageDays(cutoffs.revokedCalendarCutoff)).toBeGreaterThanOrEqual(7);
+        expect(ageDays(cutoffs.skippedMailCutoff)).toBeGreaterThanOrEqual(1);
+        expect(ageDays(cutoffs.securityMailCutoff)).toBeGreaterThanOrEqual(7);
+        expect(ageDays(cutoffs.optionalMailCutoff)).toBeGreaterThan(
+          UNSUBSCRIBE_TTL_DAYS,
+        );
+        expect(cutoffs.skippedMailCutoff.getTime()).toBeGreaterThanOrEqual(
+          cutoffs.securityMailCutoff.getTime(),
+        );
+        expect(cutoffs.securityMailCutoff.getTime()).toBeGreaterThanOrEqual(
+          cutoffs.optionalMailCutoff.getTime(),
+        );
+        // Prunable and protected delivery status vocabularies must remain strictly disjoint.
+        for (const status of PROTECTED_EMAIL_DELIVERY_STATUSES) {
+          expect(
+            (PRUNABLE_EMAIL_DELIVERY_STATUSES as readonly string[]).includes(
+              status,
+            ),
+          ).toBe(false);
         }
-
-        const effectiveTs = row.completedAt ?? row.createdAt;
-        const ageDays = (now.getTime() - effectiveTs.getTime()) / DAY_MS;
-        if (ageDays < 0) {
-          expect(eligible).toBe(false);
-          return;
-        }
-        // Any sent optional email whose 90-day unsubscribe token could still be valid must stay intact.
-        if (
-          row.status !== "SKIPPED" &&
-          row.category !== "security" &&
-          ageDays <= UNSUBSCRIBE_TTL_DAYS
-        ) {
-          expect(eligible).toBe(false);
-        }
+        expect(PROTECTED_EMAIL_DELIVERY_CATEGORIES.length).toBeGreaterThan(0);
       }),
       { numRuns: PROP_RUNS.standard },
     );

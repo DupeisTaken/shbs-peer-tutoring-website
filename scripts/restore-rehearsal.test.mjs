@@ -51,8 +51,10 @@ function fixture(t) {
     stubs[command] = `#!/bin/bash\nexec /usr/bin/${command} "$@"\n`;
   }
   stubs.df = `#!/bin/bash
-if [[ "$SCENARIO" = low-disk ]]; then
-  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 41700000 100000 99%% /\\n'
+# Host df must NOT be used for PostgreSQL restore-volume headroom checks.
+printf 'host-df %s\\n' "$*" >> host-df.log
+if [[ "$SCENARIO" = host-low-disk ]]; then
+  printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 41900000 1000 99%% /\\n'
 else
   printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vda1 41943040 10000000 31943040 24%% /\\n'
 fi
@@ -67,6 +69,15 @@ printf '%s\\n' "$*" >> docker.log
 [[ "$1" = compose && "$2" = exec && "$3" = -T && "$4" = db ]] || exit 94
 cmd="$5"
 case "$cmd" in
+  sh)
+    [[ "$6" = -c && "$7" == *'df -Pk'* && "$7" == *'/var/lib/postgresql/data'* ]] || exit 96
+    if [[ "$SCENARIO" = low-disk ]]; then
+      printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdb1 41943040 41700000 100000 99%% /var/lib/postgresql/data\\n'
+    else
+      printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdb1 41943040 10000000 31943040 24%% /var/lib/postgresql/data\\n'
+    fi
+    exit 0
+    ;;
   createdb)
     [[ "$SCENARIO" != createdb-fail ]] || exit 2
     exit 0
@@ -108,13 +119,16 @@ esac
     }
     return file;
   }
-  function run(args, scenario = "normal", extraEnv = {}) {
+  function run(args, scenario = "normal", extraEnv = {}, runOptions = {}) {
     const quoted = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ");
+    const cwd = runOptions.cwd ?? directory;
+    const scriptPath = path.relative(cwd, path.join(directory, "scripts/restore-rehearsal.sh")).replaceAll("\\", "/");
+    const binPath = path.join(directory, "bin");
     const result = spawnSync(
       bash,
-      ["--noprofile", "--norc", "-c", `export PATH="$PWD/bin"; exec "$BASH" ./scripts/restore-rehearsal.sh ${quoted}`],
+      ["--noprofile", "--norc", "-c", `export PATH="$SHBS_STUB_BIN"; exec "$BASH" '${scriptPath}' ${quoted}`],
       {
-        cwd: directory,
+        cwd,
         encoding: "utf8",
         timeout: 15_000,
         env: {
@@ -127,6 +141,7 @@ esac
                 !name.startsWith("RESTORE_"),
             ),
           ),
+          SHBS_STUB_BIN: binPath,
           BASH_ENV: "",
           ENV: "",
           SCENARIO: scenario,
@@ -141,7 +156,11 @@ esac
     const logFile = path.join(directory, "docker.log");
     return existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split(/\r?\n/) : [];
   }
-  return { directory, makeArchive, run, dockerCalls };
+  function hostDfCalls() {
+    const logFile = path.join(directory, "host-df.log");
+    return existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split(/\r?\n/) : [];
+  }
+  return { directory, makeArchive, run, dockerCalls, hostDfCalls };
 }
 
 test("restore-rehearsal.sh keeps LF endings", () => {
@@ -172,7 +191,7 @@ test("refuses production or non-disposable target DB names before touching Docke
   }
 });
 
-test("fails closed on SHA-256 mismatch, malformed sidecar, bad gzip, or low disk before touching Docker", (t) => {
+test("fails closed on SHA-256 mismatch, malformed sidecar, bad gzip before Docker, and on low Postgres volume space before createdb", (t) => {
   const f = fixture(t);
   const tampered = f.makeArchive("tampered.sql.gz", gzipSync(validSql), "0".repeat(64));
   const r1 = f.run([tampered, "shbs_restore_test_1"]);
@@ -188,8 +207,31 @@ test("fails closed on SHA-256 mismatch, malformed sidecar, bad gzip, or low disk
   const good = f.makeArchive("good.sql.gz");
   const r3 = f.run([good, "shbs_restore_test_3"], "low-disk");
   assert.notEqual(r3.status, 0);
-  assert.match(r3.stderr, /Insufficient free disk space/);
-  assert.deepEqual(f.dockerCalls(), []);
+  assert.match(r3.stderr, /Insufficient free disk space on PostgreSQL data volume/);
+  // Checked free space inside the db container and aborted before createdb/psql/dropdb.
+  const calls = f.dockerCalls();
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /compose exec -T db sh -c .*df -Pk/);
+  assert.deepEqual(f.hostDfCalls(), []);
+});
+
+test("resolves caller-supplied relative backup paths before cd PROJECT_DIR and ignores low host space when Postgres volume has headroom", (t) => {
+  const f = fixture(t);
+  const archiveName = "prod_db-daily-20261211-030000-RELATIVE01.sql.gz";
+  f.makeArchive(archiveName);
+  const callerDir = path.join(f.directory, "backups");
+  // Caller invokes from inside backups/ with a bare relative filename while host df would report low disk.
+  const r1 = f.run([archiveName, "shbs_restore_test_rel_1"], "host-low-disk", {}, { cwd: callerDir });
+  assert.equal(r1.status, 0, r1.stderr);
+  assert.match(r1.stdout, /status=RESTORE_OK/);
+  assert.deepEqual(f.hostDfCalls(), []);
+
+  // Also works from a sibling directory with ../backups/<file>.
+  const siblingDir = path.join(f.directory, "caller-subdir");
+  mkdirSync(siblingDir);
+  const r2 = f.run([`../backups/${archiveName}`, "shbs_restore_test_rel_2"], "normal", {}, { cwd: siblingDir });
+  assert.equal(r2.status, 0, r2.stderr);
+  assert.match(r2.stdout, /status=RESTORE_OK/);
 });
 
 test("always drops the disposable database when restore or schema integrity fails", (t) => {

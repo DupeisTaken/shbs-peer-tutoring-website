@@ -314,26 +314,38 @@ it("blocks fresh read-only authority even with a dirty active snapshot and never
   expect(state.save).not.toHaveBeenCalled();
 });
 it("conceals and evicts revoked preference reads without an automatic retry loop", async () => {
-  mount();
-  await choose("4");
-  state.read.mockRejectedValue(
-    Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
-  );
-  await act(async () => {
-    await state.client!.invalidateQueries({ queryKey: ["preference"] });
-  });
-  await screen.findByText(
-    "You no longer have access to this workload preference.",
-  );
-  expect(
-    screen.queryByRole("group", { name: "Preferred session choices" }),
-  ).toBeNull();
-  expect(state.client!.getQueryData(["preference"])).toBeUndefined();
-  const reads = state.read.mock.calls.length;
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(state.read).toHaveBeenCalledTimes(reads);
+  vi.useFakeTimers();
+  try {
+    mount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      screen.getByRole("group", { name: "Preferred session choices" }),
+    ).toBeTruthy();
+    fireEvent.click(choice(4));
+    state.read.mockRejectedValue(
+      Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
+    );
+    await act(async () => {
+      await state.client!.invalidateQueries({ queryKey: ["preference"] });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(
+      screen.getByText("You no longer have access to this workload preference."),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("group", { name: "Preferred session choices" }),
+    ).toBeNull();
+    expect(state.client!.getQueryData(["preference"])).toBeUndefined();
+    const reads = state.read.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(state.read).toHaveBeenCalledTimes(reads);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 it("treats a freshly denied write as revoked authority and restores only after an explicit successful read", async () => {
   mount();

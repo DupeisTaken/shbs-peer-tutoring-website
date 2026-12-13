@@ -320,56 +320,67 @@ it("auto-selects the notifications tab for #notification-preferences and retains
 });
 
 it("evicts a denied shared query once per episode with an enabled sibling subscriber", async () => {
-  state.secondSubscriber = true;
-  render(ui());
-  const evict = vi.spyOn(state.client!, "removeQueries");
-  state.read.mockRejectedValue(
-    Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
-  );
-  await act(async () => {
-    await state.client!.invalidateQueries({ queryKey: ["account-identity"] });
-  });
-  await screen.findByText(en.participantRecovery.accessDenied);
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(evict).toHaveBeenCalledOnce();
-  expect(state.read.mock.calls.length).toBeLessThanOrEqual(2);
-  expect(screen.queryByLabelText("First Name Required")).toBeNull();
-  const beforeRetry = state.read.mock.calls.length;
-  fireEvent.click(
-    screen.getByRole("button", { name: en.participantRecovery.retry }),
-  );
-  await waitFor(() =>
+  vi.useFakeTimers();
+  try {
+    state.secondSubscriber = true;
+    render(ui());
+    const evict = vi.spyOn(state.client!, "removeQueries");
+    state.read.mockRejectedValue(
+      Object.assign(new Error("Denied"), { data: { code: "FORBIDDEN" } }),
+    );
+    await act(async () => {
+      await state.client!.invalidateQueries({ queryKey: ["account-identity"] });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(evict).toHaveBeenCalledOnce();
+    expect(state.read.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(screen.queryByLabelText("First Name Required")).toBeNull();
+    const beforeRetry = state.read.mock.calls.length;
+    fireEvent.click(
+      screen.getByRole("button", { name: en.participantRecovery.retry }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
     expect(
       screen
         .getByRole("button", { name: en.participantRecovery.retry })
         .matches(":disabled"),
-    ).toBe(false),
-  );
-  expect(evict).toHaveBeenCalledOnce();
-  expect(state.read.mock.calls.length).toBe(beforeRetry + 1);
-  state.snapshot = {
-    ...state.snapshot,
-    firstName: "Authorized",
-    profileVersion: 8,
-  };
-  state.read.mockResolvedValue(state.snapshot);
-  fireEvent.click(
-    screen.getByRole("button", { name: en.participantRecovery.retry }),
-  );
-  await waitFor(() => expect(first().value).toBe("Authorized"));
-  state.read.mockRejectedValue(
-    Object.assign(new Error("Denied again"), { data: { code: "FORBIDDEN" } }),
-  );
-  await act(async () => {
-    await state.client!.invalidateQueries({ queryKey: ["account-identity"] });
-  });
-  await screen.findByText(en.participantRecovery.accessDenied);
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(evict).toHaveBeenCalledTimes(2);
-  expect(screen.queryByLabelText("First Name Required")).toBeNull();
-  expect(state.save).not.toHaveBeenCalled();
+    ).toBe(false);
+    expect(evict).toHaveBeenCalledOnce();
+    expect(state.read.mock.calls.length).toBe(beforeRetry + 1);
+    state.snapshot = {
+      ...state.snapshot,
+      firstName: "Authorized",
+      profileVersion: 8,
+    };
+    state.read.mockResolvedValue(state.snapshot);
+    fireEvent.click(
+      screen.getByRole("button", { name: en.participantRecovery.retry }),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(first().value).toBe("Authorized");
+    state.read.mockRejectedValue(
+      Object.assign(new Error("Denied again"), { data: { code: "FORBIDDEN" } }),
+    );
+    await act(async () => {
+      await state.client!.invalidateQueries({ queryKey: ["account-identity"] });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(evict).toHaveBeenCalledTimes(2);
+    expect(screen.queryByLabelText("First Name Required")).toBeNull();
+    expect(state.save).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
