@@ -95,6 +95,12 @@ function TutorInterviewApproval({
           () => invalidateAndReport(utils.notification.unreadCount),
           () => utils.admin.registrationCodes.invalidate(),
           () => utils.admin.tutorApplications.invalidate(),
+          ...(utils.admin?.navQueueCounts
+            ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+            : []),
+          ...(utils.admin?.activitySummary
+            ? [() => invalidateAndReport(utils.admin.activitySummary)]
+            : []),
           () => utils.interviewManagement.options.invalidate(),
           async () => {
             // The dashboard total is server-rendered. Verify a fresh read, then
@@ -149,8 +155,18 @@ function HeadScheduler({
             : "",
         );
       }
-      void utils.tutor.myInterviews.invalidate();
-      void utils.personalSchedule?.interviews?.invalidate();
+      void settleRefreshes([
+        () => invalidateAndReport(utils.tutor.myInterviews),
+        ...(utils.personalSchedule?.interviews
+          ? [() => invalidateAndReport(utils.personalSchedule.interviews)]
+          : []),
+        ...(utils.admin?.tutorApplications
+          ? [() => invalidateAndReport(utils.admin.tutorApplications)]
+          : []),
+        ...(utils.interviewManagement?.options
+          ? [() => invalidateAndReport(utils.interviewManagement.options)]
+          : []),
+      ]).catch(() => undefined);
     },
   });
   const propUpdatedAt = new Date(updatedAt);
@@ -211,18 +227,23 @@ function HeadScheduler({
         className="btn-primary btn-sm min-h-11 lg:min-h-10"
         disabled={save.isPending || reloading}
         onClick={() => {
+          let interviewAt: Date | null;
           try {
-            setInputError("");
-            save.mutate({
-              applicationId,
-              interviewAt: value ? parseProgramDateTime(value, timeZone) : null,
-              expectedUpdatedAt: version,
-            });
+            interviewAt = value ? parseProgramDateTime(value, timeZone) : null;
           } catch (error) {
             setInputError(
-              error instanceof Error ? error.message : "Invalid date",
+              error instanceof Error
+                ? error.message
+                : t("workflows.invalidDate"),
             );
+            return;
           }
+          setInputError("");
+          save.mutate({
+            applicationId,
+            interviewAt,
+            expectedUpdatedAt: version,
+          });
         }}
       >
         {save.isPending
@@ -353,7 +374,7 @@ function VoteForm({
             })
           }
         >
-          👍 {t("tutor.interviews.accept")}
+          <span aria-hidden="true">👍</span> {t("tutor.interviews.accept")}
         </button>
         <button
           className={`btn-sm min-h-11 lg:min-h-8 ${myVote?.accept === false ? "btn-primary" : "btn-secondary"}`}
@@ -366,7 +387,7 @@ function VoteForm({
             })
           }
         >
-          👎 {t("tutor.interviews.reject")}
+          <span aria-hidden="true">👎</span> {t("tutor.interviews.reject")}
         </button>
         {myVote && (
           <span className="muted text-xs">
@@ -465,10 +486,31 @@ function HeadDecision({
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState("");
   const decide = api.tutor.decideInterview.useMutation({
-    onSuccess: () => {
-      void utils.tutor.myInterviews.invalidate();
-      void utils.personalSchedule?.interviews?.invalidate();
-    },
+    onSuccess: () =>
+      settleRefreshes([
+        () => invalidateAndReport(utils.tutor.myInterviews),
+        ...(utils.personalSchedule?.interviews
+          ? [() => invalidateAndReport(utils.personalSchedule.interviews)]
+          : []),
+        ...(utils.notification?.list
+          ? [() => invalidateAndReport(utils.notification.list)]
+          : []),
+        ...(utils.notification?.unreadCount
+          ? [() => invalidateAndReport(utils.notification.unreadCount)]
+          : []),
+        ...(utils.admin?.tutorApplications
+          ? [() => invalidateAndReport(utils.admin.tutorApplications)]
+          : []),
+        ...(utils.admin?.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin?.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
+        ...(utils.interviewManagement?.options
+          ? [() => invalidateAndReport(utils.interviewManagement.options)]
+          : []),
+      ]).catch(() => undefined),
     onError: () => utils.tutor.myInterviews.invalidate(),
   });
   const expectedTime = new Date(expectedUpdatedAt).getTime();
@@ -882,7 +924,16 @@ function InterviewRow({
         <ul className="mt-2 space-y-0.5">
           {votes.map((v) => (
             <li key={v.tutorId} className="text-xs text-slate-600">
-              {v.accept ? "👍" : "👎"} {v.tutor.englishName}
+              <span aria-hidden="true">{v.accept ? "👍" : "👎"}</span>
+              <span className="sr-only">
+                {t(
+                  v.accept
+                    ? "tutor.interviews.accept"
+                    : "tutor.interviews.reject",
+                )}
+                {": "}
+              </span>{" "}
+              {v.tutor.englishName}
               {v.comment ? ` — ${v.comment}` : ""}
             </li>
           ))}

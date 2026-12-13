@@ -121,6 +121,12 @@ export function TranslationReview({
         invalidateAndReport(utils.translationReview.list),
         invalidateAndReport(utils.localization.strings),
         invalidateAndReport(utils.home),
+        ...(utils.admin?.navQueueCounts
+          ? [invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin?.activitySummary
+          ? [invalidateAndReport(utils.admin.activitySummary)]
+          : []),
       ]);
       if (!ownerActive.current || !synchronizationAllowed.current)
         throw new Error(t("acceptedRefreshFailed"));
@@ -176,9 +182,9 @@ export function TranslationReview({
       admission.current = false;
     },
   });
-  const missingRead = [me, rows].some(
-    (query) => query.isSuccess && query.data == null,
-  );
+  const missingRead =
+    (me.isSuccess && me.data == null) ||
+    (rows.isSuccess && (rows.data == null || !Array.isArray(rows.data.items)));
   const readError =
     me.error ?? rows.error ?? (missingRead ? new Error(t("readFailed")) : null);
   useLayoutEffect(() => {
@@ -237,12 +243,13 @@ export function TranslationReview({
       const data = await utils.translationReview.list.fetch(scope, {
         staleTime: 0,
       });
-      if (data == null) throw new Error(t("readFailed"));
+      if (data == null || !Array.isArray(data.items))
+        throw new Error(t("readFailed"));
     };
     decide.mutate({ id, approve, expectedUpdatedAt });
   };
   const openRejectReview = (
-    draft: NonNullable<typeof rows.data>[number],
+    draft: NonNullable<typeof rows.data>["items"][number],
   ) => {
     if (
       !ownerActive.current ||
@@ -340,6 +347,8 @@ export function TranslationReview({
         )}
       </div>
     );
+  const items = rows.data?.items;
+  const hasMore = rows.data?.hasMore ?? false;
   const decisionError =
     decide.error?.data?.approvalId || decide.variables?.approve === false
       ? null
@@ -369,10 +378,10 @@ export function TranslationReview({
         </FilterToolbar>
       </div>
       {rows.isLoading && <p role="status">{t("loading")}</p>}
-      {!rows.isLoading && !rows.error && rows.data?.length === 0 && (
+      {!rows.isLoading && !rows.error && items?.length === 0 && (
         <p className="card p-6">{t("empty")}</p>
       )}
-      {rows.data?.map((draft) => {
+      {items?.map((draft) => {
         // A deletion discovered during a decision remains known even while the
         // cached list still carries its former title, or another draft is reviewed.
         const pageMissing =
@@ -576,10 +585,10 @@ export function TranslationReview({
           </button>
         </div>
       )}
-      {!!rows.data?.length && (
-        <Pager page={page} setPage={setPage} more={rows.data.length === 30} />
+      {!!items?.length && (
+        <Pager page={page} setPage={setPage} more={hasMore} />
       )}
-      {page > 0 && rows.data?.length === 0 && (
+      {page > 0 && items?.length === 0 && (
         <Pager page={page} setPage={setPage} more={false} />
       )}
       {review.dialog}
