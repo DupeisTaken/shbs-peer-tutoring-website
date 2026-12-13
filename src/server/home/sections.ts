@@ -87,23 +87,29 @@ export async function getSectionBySlug(
   locale: string;
   published: boolean;
 } | null> {
-  return readCachedHomeData(db, `section:${slug}:${locale}`, async () => {
-    const section = await db.landingSection.findUnique({
-      where: { slug },
-      select: {
-        published: true,
-        mode: true,
-        translations: { select: { locale: true, title: true, body: true } },
-      },
-    });
-    if (section?.mode !== "PAGE") return null;
-    const tr = pickTranslation(section.translations, locale);
-    if (!tr) return null;
-    return {
-      title: tr.title,
-      body: tr.body,
-      locale: tr.locale,
-      published: section.published,
-    };
-  });
+  return readCachedHomeData(
+    db,
+    `section:${slug}:${locale}`,
+    async () => {
+      const section = await db.landingSection.findUnique({
+        where: { slug },
+        select: {
+          published: true,
+          mode: true,
+          translations: { select: { locale: true, title: true, body: true } },
+        },
+      });
+      if (section?.mode !== "PAGE") return null;
+      const tr = pickTranslation(section.translations, locale);
+      if (!tr) return null;
+      return {
+        title: tr.title,
+        body: tr.body,
+        locale: tr.locale,
+        published: section.published,
+      };
+    },
+    // Never cache arbitrary 404 slugs so unauthenticated traffic cannot evict hot CMS entries.
+    { shouldCache: (value) => value !== null },
+  );
 }

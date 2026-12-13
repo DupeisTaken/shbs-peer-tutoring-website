@@ -21,8 +21,13 @@ export function NotificationBellWithTRPC({
   if (existingQueryClient) {
     return <NotificationBell settingsHref={settingsHref} />;
   }
+  // Never fall back to a placeholder identity (e.g. "signed-in") that will
+  // mismatch /api/session-identity and trigger an infinite reload loop.
+  if (!identity) {
+    return null;
+  }
   return (
-    <TRPCReactProvider identity={identity ?? "signed-in"}>
+    <TRPCReactProvider identity={identity}>
       <NotificationBell settingsHref={settingsHref} />
     </TRPCReactProvider>
   );

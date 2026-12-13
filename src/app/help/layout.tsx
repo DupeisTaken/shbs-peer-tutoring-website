@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 
 import { auth } from "~/server/auth";
+import { sessionIdentity } from "~/lib/session-identity";
 import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { getFeatures } from "~/server/program/features";
@@ -91,6 +92,7 @@ export default async function HelpLayout({
           switcherItems={nav.items}
           switcherLabels={workspaceSwitcherLabels(t)}
           skipLabel={t("common.skipToContent")}
+          sessionIdentity={sessionIdentity(session)}
           account={
             <UserAvatar
               name={displayName}

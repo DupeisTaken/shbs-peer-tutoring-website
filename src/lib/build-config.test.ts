@@ -72,3 +72,18 @@ it.each(["0", "-1", "1.5", "2abc", "NaN", "01", "Infinity"])(
     expect(config.experimental).toEqual({});
   },
 );
+
+it("does not mark unhashed /fonts or /report-assets paths as immutable (#1215)", async () => {
+  const { default: config } = await import("../../next.config.js");
+  const headerRules = (await config.headers?.()) ?? [];
+  for (const source of ["/fonts/:path*", "/report-assets/:path*"]) {
+    const rule = headerRules.find((entry) => entry.source === source);
+    expect(rule).toBeDefined();
+    const cacheControl = rule?.headers.find(
+      (header) => header.key === "Cache-Control",
+    )?.value;
+    expect(cacheControl).toBeTruthy();
+    expect(cacheControl).not.toContain("immutable");
+    expect(cacheControl).toContain("stale-while-revalidate");
+  }
+});

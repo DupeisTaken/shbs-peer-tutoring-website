@@ -17,6 +17,7 @@ import {
   signedInLandingLinkLabels,
   type SignedInLinkMap,
 } from "~/lib/signed-in-landing-links";
+import { sessionIdentity as computeSessionIdentity } from "~/lib/session-identity";
 import { UserAvatar } from "./user-avatar";
 import { WorkspaceHeader } from "./workspace-header";
 
@@ -70,6 +71,7 @@ export function renderSignedInWorkspaceHeader({
   title,
   currentArea = null,
   containerClassName = "mx-auto w-full max-w-7xl",
+  sessionIdentity,
 }: {
   account: SignedInHeaderAccount;
   crewEnabled: boolean;
@@ -78,6 +80,7 @@ export function renderSignedInWorkspaceHeader({
   title: string;
   currentArea?: WorkspaceArea | null;
   containerClassName?: string;
+  sessionIdentity?: string;
 }): ReactNode {
   const staff = ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
   const elevated = staff || account.role === "VIEWER";
@@ -143,6 +146,7 @@ export function renderSignedInWorkspaceHeader({
       switcherLabels={workspaceSwitcherLabels(t)}
       skipLabel={t("common.skipToContent")}
       containerClassName={containerClassName}
+      sessionIdentity={sessionIdentity}
       account={
         <UserAvatar
           name={displayName}
@@ -205,6 +209,7 @@ export async function getSignedInWorkspaceHeader({
     title,
     currentArea,
     containerClassName,
+    sessionIdentity: computeSessionIdentity(activeSession),
   });
 }
 
