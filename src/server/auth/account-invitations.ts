@@ -121,7 +121,7 @@ function invitationEvidence(row: AccountInvitation | null) {
     : { exists: false };
 }
 async function recordInvitationLifecycle(
-  tx: TransactionDb,
+  tx: DomainDb,
   row: AccountInvitation,
   operation: string,
   before: AccountInvitation | null,
@@ -989,43 +989,61 @@ export async function sendInvitationVerification(
       where: { id: row.id },
       data: { emailCodeHash: newEmailCodeHash, emailCodeExpiresAt: expiresAt },
     });
-    await recordInvitationLifecycle(
-      tx,
-      challenged,
-      "accountInvitation.challenge",
-      row,
-    );
+    if (!topLevel) {
+      await recordInvitationLifecycle(
+        tx,
+        challenged,
+        "accountInvitation.challenge",
+        row,
+      );
+    }
     return {
       invitationId: row.id,
       message,
       newEmailCodeHash,
       previousEmailCodeHash: row.emailCodeHash,
       previousEmailCodeExpiresAt: row.emailCodeExpiresAt,
+      previousVerifiedAt: row.verifiedAt,
+      previousLoginUsedAt: row.loginUsedAt,
+      previousRow: row,
+      challengedRow: challenged,
     };
   });
   if (topLevel) {
     // Perform SMTP I/O outside global PG advisory locks so slow/failing mail transport
-    // cannot stall period or username operations; conditionally restore prior challenge on error.
+    // cannot stall period or username operations; conditionally restore prior challenge
+    // under the per-invitation lock on transport error without leaving phantom audit logs.
     try {
       await emailSender.send(staged.message);
     } catch (error) {
       try {
-        await client.accountInvitation.updateMany({
-          where: {
-            id: staged.invitationId,
-            completedAt: null,
-            emailCodeHash: staged.newEmailCodeHash,
-          },
-          data: {
-            emailCodeHash: staged.previousEmailCodeHash,
-            emailCodeExpiresAt: staged.previousEmailCodeExpiresAt,
-          },
+        await inTransaction(client, async (tx) => {
+          await lockEntity(tx, `account-invitation-id:${staged.invitationId}`);
+          await tx.accountInvitation.updateMany({
+            where: {
+              id: staged.invitationId,
+              completedAt: null,
+              loginUsedAt: staged.previousLoginUsedAt,
+              verifiedAt: staged.previousVerifiedAt,
+              emailCodeHash: staged.newEmailCodeHash,
+            },
+            data: {
+              emailCodeHash: staged.previousEmailCodeHash,
+              emailCodeExpiresAt: staged.previousEmailCodeExpiresAt,
+            },
+          });
         });
       } catch {
         // Preserve the original delivery failure.
       }
       throw error;
     }
+    await recordInvitationLifecycle(
+      client,
+      staged.challengedRow,
+      "accountInvitation.challenge",
+      staged.previousRow,
+    );
   }
   return { invitationId: staged.invitationId };
 }

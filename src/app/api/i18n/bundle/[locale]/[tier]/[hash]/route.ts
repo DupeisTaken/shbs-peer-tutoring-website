@@ -12,10 +12,12 @@ const VALID_TIERS = new Set<ClientI18nTier>(["public", "signed-in", "admin"]);
 const LOCALE_PATTERN = /^[a-zA-Z0-9_-]{2,20}$/;
 const HASH_PATTERN = /^[a-f0-9]{16}$/;
 const BUNDLE_WINDOW_MS = 60_000;
-const BUNDLE_MAX_PER_IP = 120;
-const BUNDLE_MAX_GLOBAL = 1_200;
-const BUNDLE_MISS_MAX_PER_IP = 30;
-const BUNDLE_MISS_MAX_GLOBAL = 300;
+// A school shares one public IP; keep per-IP headroom for class cohorts and
+// rolling-deploy retries (up to 4 attempts per client in `useI18nBundle`).
+const BUNDLE_MAX_PER_IP = 600;
+const BUNDLE_MAX_GLOBAL = 2_400;
+const BUNDLE_MISS_MAX_PER_IP = 200;
+const BUNDLE_MISS_MAX_GLOBAL = 600;
 
 function throttledBundleResponse(retryAfterMs: number): Response {
   return new Response("Too many requests", {

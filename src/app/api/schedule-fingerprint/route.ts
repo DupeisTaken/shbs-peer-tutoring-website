@@ -14,7 +14,9 @@ import {
 } from "~/server/session-planning/poll-fingerprint";
 
 const FP_WINDOW_MS = 60_000;
-const FP_MAX_PER_IP = 240;
+// A school shares one public IP; keep per-IP headroom for fallback polling while
+// per-user and authenticated-global limits still bound individual and aggregate load.
+const FP_MAX_PER_IP = 600;
 const FP_MAX_GLOBAL = 2_400;
 const FP_MAX_PER_USER = 60;
 
@@ -55,14 +57,6 @@ export async function GET(request: Request) {
       windowMs: FP_WINDOW_MS,
     });
     if (!ipLimit.ok) return throttledFingerprintResponse(ipLimit.retryAfterMs);
-
-    const globalLimit = rateLimit("live-poll:fp:global", {
-      max: FP_MAX_GLOBAL,
-      windowMs: FP_WINDOW_MS,
-    });
-    if (!globalLimit.ok) {
-      return throttledFingerprintResponse(globalLimit.retryAfterMs);
-    }
 
     let actor:
       | {
@@ -106,6 +100,15 @@ export async function GET(request: Request) {
     });
     if (!userLimit.ok) {
       return throttledFingerprintResponse(userLimit.retryAfterMs);
+    }
+    // Charge global poll capacity only after session auth succeeds so unauthenticated
+    // cookie-less traffic cannot starve signed-in schedule polling.
+    const globalLimit = rateLimit("live-poll:fp:global", {
+      max: FP_MAX_GLOBAL,
+      windowMs: FP_WINDOW_MS,
+    });
+    if (!globalLimit.ok) {
+      return throttledFingerprintResponse(globalLimit.retryAfterMs);
     }
 
     const { searchParams } = new URL(request.url);

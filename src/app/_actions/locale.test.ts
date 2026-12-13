@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type CookieOptions = {
   path: string;
@@ -37,6 +37,7 @@ const EXPECTED_COOKIE_OPTIONS: CookieOptions = {
 };
 
 beforeEach(() => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   resetRateLimitsForTest();
   mocks.cookieSet.mockReset();
   mocks.headers
@@ -45,6 +46,11 @@ beforeEach(() => {
   mocks.listLanguages
     .mockReset()
     .mockResolvedValue([{ code: "en" }, { code: "zh" }]);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetRateLimitsForTest();
 });
 
 describe("setLocale", () => {
@@ -112,7 +118,7 @@ describe("setLocale", () => {
     },
   );
 
-  it("drops excessive per-IP locale changes before querying languages or mutating cookies", async () => {
+  it("drops excessive per-IP locale changes before querying languages or mutating cookies without starving other IPs", async () => {
     for (let i = 0; i < 120; i++) {
       await setLocale("zh");
     }
@@ -123,5 +129,17 @@ describe("setLocale", () => {
 
     expect(mocks.listLanguages).not.toHaveBeenCalled();
     expect(mocks.cookieSet).not.toHaveBeenCalled();
+
+    // Another client IP remains unaffected when SIGNUP_TRUST_PROXY is enabled.
+    mocks.headers.mockResolvedValueOnce(
+      new Headers({ "x-signup-client-ip": "203.0.113.11" }),
+    );
+    await setLocale("zh");
+    expect(mocks.listLanguages).toHaveBeenCalledOnce();
+    expect(mocks.cookieSet).toHaveBeenCalledExactlyOnceWith(
+      "NEXT_LOCALE",
+      "zh",
+      EXPECTED_COOKIE_OPTIONS,
+    );
   });
 });
