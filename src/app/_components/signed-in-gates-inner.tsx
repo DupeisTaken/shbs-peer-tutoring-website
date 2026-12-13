@@ -18,8 +18,11 @@ export function SignedInGatesInner({ identity }: { identity?: string }) {
     </>
   );
   if (existingQueryClient) return gates;
+  // Never synthesize a placeholder identity (e.g. "signed-in") that diverges from
+  // /api/session-identity and forces an infinite reload loop.
+  if (!identity) return null;
   return (
-    <TRPCReactProvider identity={identity ?? "signed-in"}>
+    <TRPCReactProvider identity={identity}>
       {gates}
     </TRPCReactProvider>
   );

@@ -11,6 +11,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import { RequestEmailStatus } from "./request-email-status";
+import { resetUserActivityForTest } from "./use-idle-poll";
+import { IDLE_POLL_THRESHOLD_MS } from "~/lib/idle-poll";
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   retry: vi.fn(),
@@ -110,7 +112,10 @@ beforeEach(() => {
   mocks.retry.mockResolvedValue({ queued: true });
   mocks.decline.mockResolvedValue({ ok: true });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 it("reads source-specific state without flag writes and shows honest transport acceptance", () => {
   query.data = { ...receipt, status: "SENT" };
   render(wrapper());
@@ -280,4 +285,117 @@ it("recovers a failed owning-queue refresh after a declined appeal without repla
   await screen.findByText(en.requestEmail.declined);
   expect(queueRefresh).toHaveBeenCalledTimes(2);
   expect(mocks.decline).toHaveBeenCalledOnce();
+});
+
+it("keeps in-flight backoff pinned across keystrokes/re-renders, steps only on completed polls, and refetches on idle resume (#1215)", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+  resetUserActivityForTest(Date.now());
+
+  let lastRefetchInterval:
+    | ((current: {
+        state: {
+          data?: { status?: string };
+          dataUpdatedAt?: number;
+          errorUpdatedAt?: number;
+        };
+      }) => number | false)
+    | undefined;
+  let currentDataUpdatedAt = 1_000;
+  let currentErrorUpdatedAt = 0;
+
+  query.data = {
+    ...receipt,
+    status: "PENDING",
+    attempts: 1,
+    requestAppeal: appeal,
+  };
+  mocks.query.mockImplementation(
+    (
+      _source: unknown,
+      options?: {
+        refetchInterval?: typeof lastRefetchInterval;
+      },
+    ) => {
+      lastRefetchInterval = options?.refetchInterval;
+      // Simulate TanStack Query's QueryObserver.setOptions() evaluating refetchInterval on every render.
+      lastRefetchInterval?.({
+        state: {
+          data: query.data,
+          dataUpdatedAt: currentDataUpdatedAt,
+          errorUpdatedAt: currentErrorUpdatedAt,
+        },
+      });
+      return query;
+    },
+  );
+
+  render(wrapper());
+
+  // Initial completed fetch starts at tier 0 (15s).
+  expect(
+    lastRefetchInterval?.({
+      state: { data: { status: "PENDING" }, dataUpdatedAt: currentDataUpdatedAt },
+    }),
+  ).toBe(15_000);
+
+  // Typing 10 characters into the decision-reason textarea triggers 10 re-renders
+  // (and 10 QueryObserver.setOptions evaluations) without advancing dataUpdatedAt.
+  const textarea = screen.getByRole("textbox");
+  for (let i = 1; i <= 10; i++) {
+    fireEvent.change(textarea, { target: { value: "x".repeat(i) } });
+  }
+  expect(
+    lastRefetchInterval?.({
+      state: { data: { status: "PENDING" }, dataUpdatedAt: currentDataUpdatedAt },
+    }),
+  ).toBe(15_000);
+
+  // Only completed polls with new dataUpdatedAt or errorUpdatedAt timestamps advance the backoff tiers.
+  currentDataUpdatedAt = 16_000;
+  expect(
+    lastRefetchInterval?.({
+      state: {
+        data: { status: "PENDING" },
+        dataUpdatedAt: currentDataUpdatedAt,
+        errorUpdatedAt: currentErrorUpdatedAt,
+      },
+    }),
+  ).toBe(30_000);
+  // A failed poll attempt (errorUpdatedAt advances while data stays PENDING) also backs off.
+  currentErrorUpdatedAt = 46_000;
+  expect(
+    lastRefetchInterval?.({
+      state: {
+        data: { status: "SENDING" },
+        dataUpdatedAt: currentDataUpdatedAt,
+        errorUpdatedAt: currentErrorUpdatedAt,
+      },
+    }),
+  ).toBe(60_000);
+  currentDataUpdatedAt = 106_000;
+  expect(
+    lastRefetchInterval?.({
+      state: {
+        data: { status: "SENDING" },
+        dataUpdatedAt: currentDataUpdatedAt,
+        errorUpdatedAt: currentErrorUpdatedAt,
+      },
+    }),
+  ).toBe(120_000);
+
+  // Going idle pauses polling; returning active immediately refetches in-flight status.
+  expect(mocks.refresh).not.toHaveBeenCalled();
+  act(() => {
+    vi.advanceTimersByTime(IDLE_POLL_THRESHOLD_MS + 1_000);
+  });
+  expect(
+    lastRefetchInterval?.({
+      state: { data: { status: "SENDING" }, dataUpdatedAt: currentDataUpdatedAt },
+    }),
+  ).toBe(false);
+  act(() => {
+    resetUserActivityForTest(Date.now());
+  });
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
 });
