@@ -1,6 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
+// Recheck origin/main immediately before mutating shared release tags or
+// dispatching downstream main-branch workflows so stale runs cannot clobber
+// newer commits or trigger redundant CI waves.
+export function assertCurrentMainSha(sha, run, action = "publish") {
+  const current = run("git", ["ls-remote", "origin", "refs/heads/main"])
+    .trim()
+    .split(/\s+/)[0];
+  if (current !== sha) {
+    throw new Error(
+      `Refusing to ${action} stale commit ${sha}; origin/main is ${current || "missing"}.`,
+    );
+  }
+}
+
 // Inject only the command boundary in tests: exercise promotion without Docker,
 // network access, registry credentials, or changes to the caller's Git checkout.
 export function publishImage(env, run) {
@@ -44,14 +58,7 @@ export function publishImage(env, run) {
   const image = `ghcr.io/${repository.toLowerCase()}`;
   for (const tag of [`${image}:sha-${sha.slice(0, 7)}`, `${image}:latest`]) {
     run("docker", ["tag", expectedId, tag]);
-    const current = run("git", ["ls-remote", "origin", "refs/heads/main"])
-      .trim()
-      .split(/\s+/)[0];
-    if (current !== sha) {
-      throw new Error(
-        `Refusing to publish stale commit ${sha}; origin/main is ${current || "missing"}.`,
-      );
-    }
+    assertCurrentMainSha(sha, run, "publish");
     run("docker", ["push", tag]);
   }
 }
