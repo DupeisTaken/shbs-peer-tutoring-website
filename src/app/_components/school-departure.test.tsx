@@ -54,6 +54,7 @@ const fixture = vi.hoisted(() => ({
   saveError: null as null | { message: string; data?: { code?: string; approvalId?: string } },
   requestError: null as null | { message: string; data?: { code?: string } },
   refetch: vi.fn(),
+  managementActionsProps: null as null | { reviewer: boolean; embedded?: boolean },
   useStateQuery: undefined as
     | undefined
     | ((input: { userId?: string }) => unknown),
@@ -73,7 +74,10 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("./management-actions", () => ({
-  ManagementActions: () => <div>My requests</div>,
+  ManagementActions: (props: { reviewer: boolean; embedded?: boolean }) => {
+    fixture.managementActionsProps = props;
+    return <div>My requests</div>;
+  },
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -770,4 +774,22 @@ it("reports active query GET failures through invalidateAndReport + settleRefres
     settleRefreshes([() => invalidateAndReport(target)]),
   ).rejects.toThrow("variant GET failed");
   client.clear();
+});
+
+it("embeds ManagementActions with embedded=true inside SchoolDeparturePanel requests disclosure (#1085)", async () => {
+  fixture.managementActionsProps = null;
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <SchoolDeparturePanel />
+    </NextIntlClientProvider>,
+  );
+  const summary = screen.getByText(messages.schoolDeparture.requests);
+  const details = summary.closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(await screen.findByText("My requests")).toBeTruthy();
+  expect(fixture.managementActionsProps).toEqual({
+    reviewer: false,
+    embedded: true,
+  });
 });

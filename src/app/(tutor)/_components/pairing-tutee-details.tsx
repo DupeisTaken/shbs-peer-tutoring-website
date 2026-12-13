@@ -8,6 +8,8 @@ import { TableAction } from "~/app/_components/ui/summary-table";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useDialogBusy } from "~/app/_components/ui/modal";
 import { useDialog } from "~/app/_components/confirm-dialog";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { settleRefreshes } from "~/lib/settle-refreshes";
 import { StudentScheduleAction } from "./student-schedule-action";
 
 type Props = {
@@ -50,15 +52,28 @@ export function PairingTuteeDetails(props: Props) {
   const [lastAction, setLastAction] = useState<"request" | "recall" | null>(
     null,
   );
+  const invalidateRemovalViews = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.tutor.myTuteeRemovalRequests),
+      ...(utils.admin?.tuteeRemovalRequests
+        ? [() => invalidateAndReport(utils.admin.tuteeRemovalRequests)]
+        : []),
+      ...(utils.admin?.navQueueCounts
+        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+        : []),
+      ...(utils.admin?.activitySummary
+        ? [() => invalidateAndReport(utils.admin.activitySummary)]
+        : []),
+    ]).catch(() => undefined);
   const request = api.tutor.requestTuteeRemoval.useMutation({
     onSuccess: async () => {
       setComposing(false);
       setReason("");
-      await utils.tutor.myTuteeRemovalRequests.invalidate();
+      await invalidateRemovalViews();
     },
   });
   const recall = api.tutor.recallTuteeRemoval.useMutation({
-    onSuccess: () => utils.tutor.myTuteeRemovalRequests.invalidate(),
+    onSuccess: invalidateRemovalViews,
   });
   const relayAllowed =
     active && props.ready && !props.failed && !row?.managed && !pendingRequest;

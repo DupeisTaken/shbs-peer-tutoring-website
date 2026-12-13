@@ -181,21 +181,24 @@ vi.mock("~/trpc/react", async () => {
           },
         ];
       if (name === "review")
-        return [
-          {
-            id: "private-draft",
-            operation: "localization.setString",
-            state: "PENDING",
-            payload: {
-              locale: "en",
-              key: "common.title",
-              value: "Private review text",
+        return {
+          items: [
+            {
+              id: "private-draft",
+              operation: "localization.setString",
+              state: "PENDING",
+              payload: {
+                locale: "en",
+                key: "common.title",
+                value: "Private review text",
+              },
+              createdAt: new Date("2026-10-01"),
+              updatedAt: new Date("2026-10-01"),
+              needsResubmission: false,
             },
-            createdAt: new Date("2026-10-01"),
-            updatedAt: new Date("2026-10-01"),
-            needsResubmission: false,
-          },
-        ];
+          ],
+          hasMore: false,
+        };
       return [];
     },
     retry: false,

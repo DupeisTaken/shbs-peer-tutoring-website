@@ -45,6 +45,7 @@ export const translationReviewRouter = createTRPCRouter({
         .default({ page: 0 }),
     )
     .query(async ({ ctx, input }) => {
+      const PAGE_SIZE = 30;
       const rows = await ctx.db.translationDraft.findMany({
         where: {
           state: input.state,
@@ -53,10 +54,12 @@ export const translationReviewRouter = createTRPCRouter({
             : { in: await accountHistoryIds(ctx.db, ctx.session.user.id) },
         },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: 30,
-        skip: input.page * 30,
+        take: PAGE_SIZE + 1,
+        skip: input.page * PAGE_SIZE,
       });
-      const visibleRows = rows.map((row) => ({
+      const hasMore = rows.length > PAGE_SIZE;
+      const pageRows = hasMore ? rows.slice(0, PAGE_SIZE) : rows;
+      const visibleRows = pageRows.map((row) => ({
         ...row,
         ...visibleTranslationPayload(row.payload),
       }));
@@ -79,7 +82,7 @@ export const translationReviewRouter = createTRPCRouter({
           })
         : [];
       const pagesById = new Map(pages.map((page) => [page.id, page]));
-      return visibleRows.map((row) => {
+      const items = visibleRows.map((row) => {
         let pageTarget: TranslationReviewPageTarget | null = null;
         if (
           row.operation === "home.setPageTitle" &&
@@ -95,6 +98,7 @@ export const translationReviewRouter = createTRPCRouter({
         }
         return { ...row, pageTarget };
       });
+      return { items, hasMore };
     }),
   decide: adminProcedure
     .input(translationReviewDecisionInput)

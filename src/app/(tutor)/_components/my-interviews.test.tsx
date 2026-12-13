@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import * as programTime from "~/lib/program-time";
 
 const state = vi.hoisted(() => ({
   status: "ACCEPTED",
@@ -11,6 +12,16 @@ const state = vi.hoisted(() => ({
   schedule: vi.fn(),
   vote: vi.fn(),
   decide: vi.fn(),
+  scheduleOnSuccess: null as null | ((updated?: unknown, vars?: unknown) => void),
+  decideOnSuccess: null as null | (() => Promise<void>),
+  invMyInterviews: vi.fn(),
+  invPersonalInterviews: vi.fn(),
+  invNotifList: vi.fn(),
+  invNotifUnread: vi.fn(),
+  invTutorApps: vi.fn(),
+  invNavCounts: vi.fn(),
+  invActivity: vi.fn(),
+  invOptions: vi.fn(),
 }));
 
 vi.mock("next-intl", () => ({
@@ -28,18 +39,41 @@ vi.mock("next-intl", () => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      tutor: { myInterviews: { invalidate: vi.fn() } },
+      tutor: { myInterviews: { invalidate: state.invMyInterviews } },
+      personalSchedule: {
+        interviews: { invalidate: state.invPersonalInterviews },
+      },
+      notification: {
+        list: { invalidate: state.invNotifList },
+        unreadCount: { invalidate: state.invNotifUnread },
+      },
+      admin: {
+        tutorApplications: { invalidate: state.invTutorApps },
+        navQueueCounts: { invalidate: state.invNavCounts },
+        activitySummary: { invalidate: state.invActivity },
+      },
+      interviewManagement: {
+        options: { invalidate: state.invOptions },
+      },
     }),
     tutor: {
-      setInterviewTime: { useMutation: () => ({ mutate: state.schedule }) },
+      setInterviewTime: {
+        useMutation: (opts?: { onSuccess?: typeof state.scheduleOnSuccess }) => {
+          state.scheduleOnSuccess = opts?.onSuccess ?? null;
+          return { mutate: state.schedule, reset: vi.fn(), isPending: false };
+        },
+      },
       decideInterview: {
-        useMutation: () => ({
-          mutate: state.decide,
-          reset: vi.fn(),
-          isPending: false,
-          isSuccess: false,
-          error: null,
-        }),
+        useMutation: (opts?: { onSuccess?: typeof state.decideOnSuccess }) => {
+          state.decideOnSuccess = opts?.onSuccess ?? null;
+          return {
+            mutate: state.decide,
+            reset: vi.fn(),
+            isPending: false,
+            isSuccess: false,
+            error: null,
+          };
+        },
       },
       castInterviewVote: {
         useMutation: () => ({
@@ -262,6 +296,64 @@ it("retains a final decision when its recorded chair no longer has chair authori
   expect(screen.queryByText("interviewReview.chairNeedsUpdate")).toBeNull();
 });
 
+it("labels panel vote emojis for assistive technology, localizes invalid-date errors, and invalidates cross-view caches (#1123)", async () => {
+  state.status = "INTERVIEW";
+  state.type = "INITIAL";
+  state.isHead = true;
+  state.canChair = true;
+  state.invMyInterviews.mockResolvedValue(undefined);
+  state.invPersonalInterviews.mockResolvedValue(undefined);
+  state.invNotifList.mockResolvedValue(undefined);
+  state.invNotifUnread.mockResolvedValue(undefined);
+  state.invTutorApps.mockResolvedValue(undefined);
+  state.invNavCounts.mockResolvedValue(undefined);
+  state.invActivity.mockResolvedValue(undefined);
+  state.invOptions.mockResolvedValue(undefined);
+
+  show();
+
+  // Panel vote emoji is aria-hidden and paired with localized sr-only text.
+  const voteItem = screen.getByText(/Panel Chair — Strong demo/).closest("li")!;
+  expect(
+    voteItem.querySelector('[aria-hidden="true"]')?.textContent,
+  ).toBe("👍");
+  expect(voteItem.querySelector(".sr-only")?.textContent).toContain(
+    "tutor.interviews.accept",
+  );
+
+  // Non-Error date parse throw falls back to localized workflows.invalidDate (never hardcoded "Invalid date").
+  const parseSpy = vi
+    .spyOn(programTime, "parseProgramDateTime")
+    .mockImplementationOnce(() => {
+      throw Object.create(null) as Error;
+    });
+  try {
+    const timeInput = screen.getByLabelText("tutor.interviews.setTime");
+    fireEvent.change(timeInput, { target: { value: "2026-10-01T12:00" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "tutor.interviews.setTime" }),
+    );
+    expect(screen.getByRole("alert").textContent).toBe("workflows.invalidDate");
+  } finally {
+    parseSpy.mockRestore();
+  }
+
+  // HeadScheduler onSuccess invalidates myInterviews, personalSchedule, tutorApplications, options.
+  state.scheduleOnSuccess?.(undefined, undefined);
+  await Promise.resolve();
+  expect(state.invMyInterviews).toHaveBeenCalled();
+  expect(state.invPersonalInterviews).toHaveBeenCalled();
+  expect(state.invTutorApps).toHaveBeenCalled();
+  expect(state.invOptions).toHaveBeenCalled();
+
+  // HeadDecision onSuccess invalidates notifications, admin queues, activity, applications, options.
+  await state.decideOnSuccess?.();
+  expect(state.invNotifList).toHaveBeenCalledTimes(1);
+  expect(state.invNotifUnread).toHaveBeenCalledTimes(1);
+  expect(state.invNavCounts).toHaveBeenCalledTimes(1);
+  expect(state.invActivity).toHaveBeenCalledTimes(1);
+});
+
 it("keeps chair Approve/Reject enabled with empty comment, validates via FieldError, uses visible label, and styles Reject as btn-danger (#1044, #1055, #1056)", () => {
   state.status = "INTERVIEW";
   state.type = "INITIAL";
@@ -281,9 +373,12 @@ it("keeps chair Approve/Reject enabled with empty comment, validates via FieldEr
   const approveBtn = screen.getByRole<HTMLButtonElement>("button", {
     name: "tutor.interviews.approve",
   });
-  const rejectBtn = screen.getByRole<HTMLButtonElement>("button", {
-    name: "tutor.interviews.reject",
-  });
+  const rejectBtn = within(approveBtn.parentElement!).getByRole<HTMLButtonElement>(
+    "button",
+    {
+      name: "tutor.interviews.reject",
+    },
+  );
   expect(rejectBtn.className).toContain("btn-danger");
   // Tally is 1 accept vs 0 reject with panelSize 1 -> Approve is eligible and enabled even when comment is empty
   expect(approveBtn.disabled).toBe(false);
