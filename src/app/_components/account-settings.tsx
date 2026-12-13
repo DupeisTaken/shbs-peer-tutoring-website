@@ -289,17 +289,6 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     version: number;
   } | null>(null);
   if (draft && me.data && draft.ownerId !== me.data.id) setDraft(null);
-  const [syncedProfile, setSyncedProfile] = useState<{
-    ownerId: string;
-    version: number;
-  } | null>(null);
-  if (syncedProfile && me.data && syncedProfile.ownerId !== me.data.id) {
-    setSyncedProfile(null);
-  }
-  const latestProfileVersion =
-    me.data && syncedProfile?.ownerId === me.data.id
-      ? Math.max(me.data.profileVersion, syncedProfile.version)
-      : me.data?.profileVersion;
   const isDraftClean =
     !!draft &&
     draft.names.firstName === draft.originalNames.firstName &&
@@ -311,7 +300,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
   const legacyName = draft
     ? draft.legacyName
     : me.data && unsplitLegacyName(me.data);
-  const nameDraftVersion = draft?.version ?? latestProfileVersion;
+  const nameDraftVersion = draft?.version ?? me.data?.profileVersion;
   const accountId = me.data?.id;
   const owner = useRef(accountId);
   const active = useRef(true);
@@ -354,15 +343,16 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     !!me.error;
   if (
     draft &&
-    latestProfileVersion !== undefined &&
-    latestProfileVersion > draft.version &&
+    me.data &&
+    me.data.profileVersion > draft.version &&
     isDraftClean &&
     !updateName.error &&
     !nameCommitted &&
     !updateName.isPending &&
     !nameReloading
   ) {
-    setDraft({ ...draft, version: latestProfileVersion });
+    // Discard the reverted clean draft so names and version both adopt fresh me.data atomically.
+    setDraft(null);
   }
   async function refreshIdentity(afterWrite = false) {
     if (nameReloading || (!afterWrite && nameSubmitting.current)) return;
@@ -678,7 +668,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                       names,
                       originalNames,
                       legacyName,
-                      version: latestProfileVersion ?? me.data.profileVersion,
+                      version: me.data.profileVersion,
                     });
                   }
                   nameSubmitting.current = true;
@@ -733,10 +723,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                         names: value,
                         originalNames,
                         legacyName,
-                        version:
-                          nameDraftVersion ??
-                          latestProfileVersion ??
-                          me.data.profileVersion,
+                        version: nameDraftVersion ?? me.data.profileVersion,
                       });
                       if (updateName.isSuccess) updateName.reset();
                     }}
@@ -785,21 +772,7 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
         )}
       </section>
 
-          <AcademicPanel
-            actions={<SchoolDepartureAction />}
-            profileVersion={latestProfileVersion}
-            onProfileVersionChange={(version) => {
-              if (!me.data) return;
-              setSyncedProfile((current) =>
-                current?.ownerId === me.data.id
-                  ? {
-                      ownerId: me.data.id,
-                      version: Math.max(current.version, version),
-                    }
-                  : { ownerId: me.data.id, version },
-              );
-            }}
-          />
+          <AcademicPanel actions={<SchoolDepartureAction />} />
         </div>
 
         <div hidden={section !== "security"} className="space-y-5">

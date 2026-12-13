@@ -367,6 +367,38 @@ export type SessionViewOptions<T extends ViewState> = {
 
 const VIEW_STORAGE_EVENT = "shbs:view-state-change";
 const emptyStorageSnapshot = () => null;
+const EMPTY_VIEW_EXTERNAL_SNAPSHOT: {
+  snapshot: string | null | undefined;
+  revision: number;
+} = {
+  snapshot: null,
+  revision: 0,
+};
+const emptyViewExternalSnapshot = () => EMPTY_VIEW_EXTERNAL_SNAPSHOT;
+function createViewExternalStore() {
+  let revision = 0;
+  let cache = EMPTY_VIEW_EXTERNAL_SNAPSHOT;
+  return {
+    bumpRevision() {
+      revision += 1;
+    },
+    read(canRestore: boolean, key: string) {
+      let nextSnapshot: string | null | undefined = null;
+      if (canRestore) {
+        try {
+          nextSnapshot = readViewStateSnapshot(window.sessionStorage, key);
+        } catch {
+          nextSnapshot = null;
+        }
+      }
+      const nextRevision = canRestore ? revision : 0;
+      if (cache.snapshot !== nextSnapshot || cache.revision !== nextRevision) {
+        cache = { snapshot: nextSnapshot, revision: nextRevision };
+      }
+      return cache;
+    },
+  };
+}
 function subscribeViewport(notify: () => void) {
   window.addEventListener("resize", notify);
   window.addEventListener("popstate", notify);
@@ -401,6 +433,7 @@ export function useSessionViewState<T extends ViewState>(
     latest.current = options;
   });
   const [writer] = useState(() => Symbol("view-state-writer"));
+  const [externalStore] = useState(createViewExternalStore);
   const canRestore = !!key && active && enabled && restoreReady;
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -413,6 +446,7 @@ export function useSessionViewState<T extends ViewState>(
         ).detail;
         if (detail?.writer === writer) return;
         if (detail?.key && detail.key !== key) return;
+        externalStore.bumpRevision();
         notify();
       };
       window.addEventListener("storage", onStorage);
@@ -422,22 +456,18 @@ export function useSessionViewState<T extends ViewState>(
         window.removeEventListener(VIEW_STORAGE_EVENT, onViewStorage);
       };
     },
-    [key, writer],
+    [key, writer, externalStore],
   );
-  const readSnapshot = useCallback(() => {
-    if (!canRestore) return null;
-    try {
-      return readViewStateSnapshot(window.sessionStorage, key);
-    } catch {
-      return null;
-    }
-  }, [key, canRestore]);
+  const readExternal = useCallback(
+    () => externalStore.read(canRestore, key),
+    [key, canRestore, externalStore],
+  );
   // Browser storage is an external source. The server snapshot stays empty so
   // hydration never renders another identity's remembered choice prematurely.
-  const snapshot = useSyncExternalStore(
+  const { snapshot, revision: siblingRevision } = useSyncExternalStore(
     subscribe,
-    readSnapshot,
-    emptyStorageSnapshot,
+    readExternal,
+    emptyViewExternalSnapshot,
   );
   type Selection = {
     key: string;
@@ -446,6 +476,7 @@ export function useSessionViewState<T extends ViewState>(
     enabled: boolean;
     restored: boolean;
     snapshot: string | null | undefined;
+    siblingRevision: number;
     persistence: "none" | "write" | "remove";
   };
   const initial: Selection = {
@@ -455,25 +486,33 @@ export function useSessionViewState<T extends ViewState>(
     enabled,
     restored: false,
     snapshot: null,
+    siblingRevision: 0,
     persistence: enabled ? "none" : "remove",
   };
   const [stored, setStored] = useState(initial);
   let selection = stored.key === key ? stored : initial;
+  const hasSiblingUpdate =
+    canRestore &&
+    selection.restored &&
+    siblingRevision !== selection.siblingRevision &&
+    snapshot !== null;
   if (!enabled) {
     selection = { ...initial, persistence: "remove" };
   } else if (
     canRestore &&
     (!selection.restored ||
+      hasSiblingUpdate ||
       (!selection.explicit &&
         snapshot !== null &&
         selection.snapshot !== snapshot))
   ) {
-    // An early explicit choice wins only within its original identity/path/scope.
-    // An absent snapshot cannot erase a mounted selection: optional storage may
-    // become unavailable or remove this entry after rejecting our normalized write.
-    const deliberate = selection.explicit
-      ? options.parse(selection.value)
-      : undefined;
+    // An early explicit choice wins over older storage on first restore, and
+    // deliberate local choices ignore cross-tab StorageEvent overwrites; same-tab
+    // sibling writes (VIEW_STORAGE_EVENT from another writer) always propagate.
+    const deliberate =
+      !hasSiblingUpdate && selection.explicit
+        ? options.parse(selection.value)
+        : undefined;
     let restored = options.parse(
       typeof snapshot === "string" ? JSON.parse(snapshot) : undefined,
     );
@@ -483,17 +522,21 @@ export function useSessionViewState<T extends ViewState>(
     selection = {
       ...selection,
       value: restoredValue,
-      explicit: deliberate !== undefined,
+      explicit: hasSiblingUpdate ? selection.explicit : deliberate !== undefined,
       persistence:
-        restored !== undefined
-          ? "write"
-          : snapshot === null
-            ? "none"
-            : "remove",
+        hasSiblingUpdate &&
+        restored !== undefined &&
+        JSON.stringify(restored) === snapshot
+          ? "none"
+          : restored !== undefined
+            ? "write"
+            : snapshot === null
+              ? "none"
+              : "remove",
     };
   }
   const nextSnapshot =
-    canRestore && selection.restored && selection.explicit
+    canRestore && selection.restored && selection.explicit && !hasSiblingUpdate
       ? selection.snapshot
       : snapshot;
   selection = {
@@ -501,6 +544,7 @@ export function useSessionViewState<T extends ViewState>(
     enabled,
     restored: canRestore,
     snapshot: nextSnapshot,
+    siblingRevision: canRestore ? siblingRevision : 0,
   };
   if (enabled && restoreReady) {
     const parsed = options.parse(selection.value);
@@ -524,6 +568,7 @@ export function useSessionViewState<T extends ViewState>(
     selection.enabled !== stored.enabled ||
     selection.restored !== stored.restored ||
     selection.snapshot !== stored.snapshot ||
+    selection.siblingRevision !== stored.siblingRevision ||
     selection.persistence !== stored.persistence ||
     (selection.value !== stored.value &&
       JSON.stringify(selection.value) !== JSON.stringify(stored.value));

@@ -1,19 +1,16 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
-import { formatWeekday, minToHm } from "~/lib/time";
-import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import { useDialogPending } from "~/app/_components/ui/modal";
-import { FormActions, StatePanel } from "~/app/_components/ui/patterns";
-import { StatusToast } from "~/app/_components/ui/top-toast";
-import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+import {
+  SlotAvailabilityEditor,
+  type AvailabilitySyncState,
+} from "~/app/_components/slot-availability-editor";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
-import { localizeAccountError } from "~/lib/account-error-message";
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
@@ -27,18 +24,13 @@ export function AvailabilityEditor({
   onPendingChange?: (pending: boolean) => void;
 } = {}) {
   const t = useTranslations();
-  // Localize presentation and group names; selected IDs stay catalog-owned.
-  const locale = useLocale();
   const query = api.tutor.myAvailability.useQuery();
   const utils = api.useUtils();
   const releaseRefresh = useRef(false);
-  const denied = useSessionAccessDenied(query);
   // Follow live server data until editing starts; background refetches must not
   // replace an unsaved selection or a draft retained after a failed request.
   const [draft, setDraft] = useState<string[] | null>(null);
-  const [sync, setSync] = useState<
-    { status: "idle" | "refreshing" } | { status: "failed"; message: string }
-  >({ status: "idle" });
+  const [sync, setSync] = useState<AvailabilitySyncState>({ status: "idle" });
   const selected = draft ?? query.data?.selectedSlotIds ?? [];
 
   const refreshSavedSelection = async () => {
@@ -72,6 +64,7 @@ export function AvailabilityEditor({
       });
     }
   };
+
   const save = api.tutor.setAvailability.useMutation({
     onSuccess: async (result) => {
       // A continuation release also changes mounted roster, agenda and workload
@@ -80,9 +73,16 @@ export function AvailabilityEditor({
       await refreshSavedSelection();
     },
   });
+
   // After a successful write, keep the submitted selection visible but prevent
   // another write or Cancel from restoring a stale cache until refresh succeeds.
   const ownPending = save.isPending || sync.status === "refreshing";
+  const denied = useSessionAccessDenied(query, {
+    error: save.error,
+    isSuccess: !save.error,
+    isFetching: ownPending,
+  });
+
   // Register only this form's write/sync so a dialog cannot dismiss mid-save while
   // independent sibling forms remain editable.
   useDialogPending(ownPending);
@@ -90,6 +90,7 @@ export function AvailabilityEditor({
     onPendingChange?.(ownPending);
     return () => onPendingChange?.(false);
   }, [onPendingChange, ownPending]);
+
   const locked =
     save.isPending ||
     sync.status !== "idle" ||
@@ -98,16 +99,6 @@ export function AvailabilityEditor({
     !query.data;
 
   const slots = useMemo(() => query.data?.slots ?? [], [query.data]);
-
-  const slotsByDay = useMemo(() => {
-    const map = new Map<number, typeof slots>();
-    for (const s of slots) {
-      const arr = map.get(s.dayOfWeek) ?? [];
-      arr.push(s);
-      map.set(s.dayOfWeek, arr);
-    }
-    return [...map.entries()].sort((a, b) => a[0] - b[0]);
-  }, [slots]);
 
   const toggle = (id: string) => {
     if (locked) return;
@@ -123,133 +114,47 @@ export function AvailabilityEditor({
   // Transport recovery keeps the draft; a latched access denial conceals its UI
   // until a fresh successful read establishes authority again.
   const retry = () => {
+    save.reset();
     if (sync.status !== "idle") void refreshSavedSelection();
     else void query.refetch();
   };
-  if (denied)
-    return (
-      <StatePanel
-        kind="denied"
-        title={t("participantRecovery.accessDenied")}
-        action={
-          <Button disabled={query.isFetching} onClick={retry}>
-            {t("uiPatterns.retry")}
-          </Button>
-        }
-      />
-    );
-  const feedback = (
-    <QueryFeedback
-      hasData={!!query.data}
-      loading={!query.data && !query.error}
-      error={!!query.error && sync.status === "idle"}
-      retrying={query.isFetching}
-      loadingTitle={t("tutor.availability.loading")}
-      errorTitle={t(
-        query.data
-          ? "participantRecovery.refreshFailed"
-          : "participantRecovery.loadFailed",
-      )}
-      retryLabel={t("uiPatterns.retry")}
-      onRetry={retry}
-    />
-  );
-  if (!query.data) return feedback;
-  if (slots.length === 0 && sync.status === "idle")
-    return (
-      <>
-        {feedback}
-        {!query.error && (
-          <p className="muted">{t("tutor.availability.empty")}</p>
-        )}
-      </>
-    );
 
   return (
-    <div
-      className="space-y-3"
-      aria-busy={save.isPending || sync.status === "refreshing"}
-    >
-      {feedback}
-      {slotsByDay.map(([day, daySlots]) => (
-        <div key={day}>
-          {/* Active grouping labels need body-text contrast, not disabled fading. */}
-          <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-            {formatWeekday(day, locale)}
-          </p>
-          <div
-            role="group"
-            aria-label={formatWeekday(day, locale)}
-            className="mt-1 flex flex-wrap gap-2"
-          >
-            {daySlots.map((s) => {
-              const checked = selected.includes(s.id);
-              return (
-                // The visible control owns focus and pressed state, including keyboard selection.
-                <ChoiceButton
-                  key={s.id}
-                  selected={checked}
-                  disabled={locked}
-                  onClick={() => toggle(s.id)}
-                >
-                  {s.label}{" "}
-                  <span
-                    className={
-                      checked
-                        ? "text-current opacity-90 forced-colors:opacity-100"
-                        : "text-slate-600 forced-colors:text-current"
-                    }
-                  >
-                    ({minToHm(s.startMin)}–{minToHm(s.endMin)})
-                  </span>
-                </ChoiceButton>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-
-      <FormActions>
-        <Button
-          variant="primary"
-          onClick={() => {
-            if (!locked) save.mutate({ slotIds: selected });
-          }}
-          disabled={locked}
-        >
-          {save.isPending || sync.status === "refreshing"
-            ? t("tutor.availability.saving")
-            : t("tutor.availability.save")}
-        </Button>
-        <Button
-          disabled={locked}
-          onClick={() => {
-            setDraft(null);
-            save.reset();
-          }}
-        >
-          {t("uiPatterns.cancel")}
-        </Button>
-        {save.isSuccess && sync.status === "idle" && (
-          <StatusToast tone="success" announcement="status">
-            {t("tutor.availability.saved")}
-          </StatusToast>
-        )}
-        {save.error && (
-          <StatusToast tone="error" announcement="alert">
-            {save.error.message}
-          </StatusToast>
-        )}
-      </FormActions>
-      {sync.status === "failed" && (
-        <div role="alert" className="space-y-2 text-sm text-red-700">
-          <p>{t("tutor.availability.refreshFailed")}</p>
-          <p>{localizeAccountError(sync.message, locale)}</p>
-          <Button onClick={refreshSavedSelection}>
-            {t("uiPatterns.retry")}
-          </Button>
-        </div>
-      )}
-    </div>
+    <SlotAvailabilityEditor
+      slots={slots}
+      hasData={!!query.data}
+      queryError={!!query.error}
+      isFetching={query.isFetching}
+      denied={denied}
+      selected={selected}
+      ownPending={ownPending}
+      locked={locked}
+      saved={save.isSuccess}
+      saveError={save.error?.message ?? null}
+      sync={sync}
+      labels={{
+        accessDenied: t("participantRecovery.accessDenied"),
+        loading: t("tutor.availability.loading"),
+        loadFailed: t("participantRecovery.loadFailed"),
+        refreshQueryFailed: t("participantRecovery.refreshFailed"),
+        empty: t("tutor.availability.empty"),
+        save: t("tutor.availability.save"),
+        saving: t("tutor.availability.saving"),
+        saved: t("tutor.availability.saved"),
+        cancel: t("uiPatterns.cancel"),
+        retry: t("uiPatterns.retry"),
+        refreshFailed: t("tutor.availability.refreshFailed"),
+      }}
+      onToggle={toggle}
+      onSave={() => {
+        if (!locked) save.mutate({ slotIds: selected });
+      }}
+      onCancel={() => {
+        setDraft(null);
+        save.reset();
+      }}
+      onRetry={retry}
+      onRetrySync={() => void refreshSavedSelection()}
+    />
   );
 }

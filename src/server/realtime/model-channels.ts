@@ -194,6 +194,7 @@ const USER_AUTH_REVOKE_FIELDS = new Set([
   "mergedIntoId",
   "recoveryVoidedAt",
   "historyAccessRevision",
+  "passwordHash",
   "mustChangePassword",
   "emailVerifiedAt",
 ]);

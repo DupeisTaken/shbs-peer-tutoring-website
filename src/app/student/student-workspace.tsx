@@ -340,8 +340,12 @@ function useCurrentRequests({
   const format = useFormatter();
   const t = useTranslations("workflow");
   const [editing, setEditing] = useState<Request | null>(null);
-  const [editingAvailability, setEditingAvailability] =
-    useState<Request | null>(null);
+  const [editingAvailabilityId, setEditingAvailabilityId] = useState<
+    string | null
+  >(null);
+  const editingAvailability = editingAvailabilityId
+    ? (rows.find((row) => row.id === editingAvailabilityId) ?? null)
+    : null;
   const [action, setAction] = useState<RequestAction | null>(null);
   const [subjectAction, setSubjectAction] = useState<SubjectAction | null>(
     null,
@@ -455,9 +459,12 @@ function useCurrentRequests({
   });
   // Reconcile denial before committing private children. An in-flight action
   // keeps its captured source/admission and accepted receipt in this owner.
-  if (concealed && (editing || editingAvailability || action || subjectAction)) {
+  if (
+    concealed &&
+    (editing || editingAvailabilityId || action || subjectAction)
+  ) {
     setEditing(null);
-    setEditingAvailability(null);
+    setEditingAvailabilityId(null);
     setAction(null);
     setSubjectAction(null);
   }
@@ -910,7 +917,7 @@ function useCurrentRequests({
               (unconfirmed.has(row.id) && !unconfirmed.get(row.id)?.notAccepted)
             )
               return;
-            setEditingAvailability(row);
+            setEditingAvailabilityId(row.id);
           }}
           onAction={(kind) => {
             if (
@@ -982,7 +989,7 @@ function useCurrentRequests({
           requestContext={context(editingAvailability)}
           initialSlotIds={editingAvailability.slots.map((slot) => slot.id)}
           currentVersion={editingAvailability.currentVersion}
-          onClose={() => setEditingAvailability(null)}
+          onClose={() => setEditingAvailabilityId(null)}
         />
       )}
       {subjectAction && (
