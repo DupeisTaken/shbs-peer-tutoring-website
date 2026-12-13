@@ -1593,7 +1593,8 @@
       "status": {
         "present": "出席",
         "excusedAbsent": "公欠",
-        "unexcusedAbsent": "無断欠席"
+        "unexcusedAbsent": "無断欠席",
+        "exempt": "免除"
       },
       "summary": {
         "show": "サマリーを表示",
@@ -1624,7 +1625,8 @@
       "exemptNoAccount": "開催時にアカウントなし",
       "exemptInactive": "非アクティブ",
       "markAllPresent": "未記録をすべて出席にする",
-      "periodCurrentBadge": "現在：{period}"
+      "periodCurrentBadge": "現在：{period}",
+      "countStatus": "{status}：{count}"
     },
     "timeslots": {
       "title": "タイムスロット",

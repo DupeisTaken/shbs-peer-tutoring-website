@@ -127,4 +127,38 @@ describe("useI18nBundle (#1035)", () => {
       JSON.stringify({ common: { ok: "Adopted" } }),
     );
   });
+
+  it("removes completed scripts on load and deduplicates concurrent hook mounts (#1149)", () => {
+    const bundleId = "test-hook:dedup-cleanup";
+    const scriptUrl = "/api/i18n/bundle/zh/public/dedup1149";
+
+    const first = render(<Probe bundleId={bundleId} scriptUrl={scriptUrl} />);
+    const second = render(<Probe bundleId={bundleId} scriptUrl={scriptUrl} />);
+
+    const scripts = bundleScripts(bundleId);
+    expect(scripts).toHaveLength(1);
+
+    // Unmounting one subscriber keeps the shared in-flight script alive.
+    first.unmount();
+    expect(bundleScripts(bundleId)).toHaveLength(1);
+
+    // Completing the load notifies the remaining subscriber and removes the script node.
+    const loadedScript = bundleScripts(bundleId)[0]!;
+    act(() => {
+      getI18nBundleRegistry()[bundleId] = { common: { ok: "Done" } };
+      loadedScript.onload?.(new Event("load"));
+    });
+
+    expect(bundleScripts(bundleId)).toHaveLength(0);
+    expect(loadedScript.onload).toBeNull();
+    expect(loadedScript.onerror).toBeNull();
+    expect(screen.getByTestId("messages").textContent).toBe(
+      JSON.stringify({ common: { ok: "Done" } }),
+    );
+    expect(screen.getByTestId("messages").getAttribute("data-current")).toBe(
+      "true",
+    );
+
+    second.unmount();
+  });
 });

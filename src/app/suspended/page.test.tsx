@@ -140,6 +140,9 @@ it.each(["en", "zh"])(
     expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe(
       "Keep this appeal",
     );
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").maxLength).toBe(
+      1000,
+    );
     expect(screen.getByRole("alert").textContent).toBe("Synthetic failure");
   },
 );

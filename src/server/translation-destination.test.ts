@@ -222,7 +222,7 @@ it("legacy proposals retain evidence, hide internal metadata and require explici
     },
   });
   await expect(approve(draft)).rejects.toThrow("older draft");
-  const rows = await admin().translationReview.list({ page: 0 });
+  const { items: rows } = await admin().translationReview.list({ page: 0 });
   expect(rows[0]!.needsResubmission).toBe(true);
   await admin().translationReview.decide({
     id: draft.id,
@@ -231,7 +231,7 @@ it("legacy proposals retain evidence, hide internal metadata and require explici
   });
   expect((await latest()).state).toBe("REJECTED");
   await write("message", "New proposal");
-  const fresh = (await admin().translationReview.list({ page: 0 }))[0]!;
+  const fresh = (await admin().translationReview.list({ page: 0 })).items[0]!;
   expect(fresh.payload).not.toHaveProperty(TRANSLATION_BASELINE);
   expect(fresh.needsResubmission).toBe(false);
   await approve(fresh);
@@ -251,7 +251,7 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"] as const)(
       data: { role, canTranslate: false },
     });
     const reviewer = user("translation-admin", role);
-    const rows = await reviewer.translationReview.list();
+    const { items: rows } = await reviewer.translationReview.list();
     expect(rows[0]).toMatchObject({
       id: draft.id,
       pageTarget: {
@@ -284,7 +284,7 @@ it("keeps current page labels distinct from submitted text and destination evide
       title: { en: "New English", zh: "当前标题" },
     },
   });
-  const rows = await admin().translationReview.list();
+  const { items: rows } = await admin().translationReview.list();
   expect(rows[0]?.pageTarget).toEqual({
     id: "translation-page",
     state: "current",
@@ -323,10 +323,10 @@ it("distinguishes identically titled pages while retaining author-scoped target 
     locale: "zh",
     value: "Other proposal",
   });
-  const own = await translator().translationReview.list();
+  const { items: own } = await translator().translationReview.list();
   expect(own).toHaveLength(1);
   expect(own[0]?.pageTarget?.id).toBe("translation-page");
-  const all = await admin().translationReview.list();
+  const { items: all } = await admin().translationReview.list();
   expect(all.map((row) => row.pageTarget?.title?.value)).toEqual([
     "Original",
     "Original",
@@ -344,15 +344,15 @@ it.each(["ADMIN", "HEAD"] as const)(
     await write("page", "Retained proposal");
     const draft = await latest();
     // The current page was visible when this review started; deletion races the click.
-    expect((await admin().translationReview.list())[0]?.pageTarget?.state).toBe(
-      "current",
-    );
+    expect(
+      (await admin().translationReview.list()).items[0]?.pageTarget?.state,
+    ).toBe("current");
     await db.customPage.delete({ where: { id: "translation-page" } });
     await db.user.update({
       where: { id: "translation-admin" },
       data: { role, canTranslate: false },
     });
-    const rows = await admin().translationReview.list();
+    const { items: rows } = await admin().translationReview.list();
     expect(rows[0]?.pageTarget).toEqual({
       id: "translation-page",
       state: "missing",
@@ -389,7 +389,7 @@ it("blocks a missing page at Coordinator queue admission and preserves queued re
   });
   const coordinator = user("translation-author", "COORDINATOR");
   expect(
-    (await coordinator.translationReview.list())[0]?.pageTarget?.state,
+    (await coordinator.translationReview.list()).items[0]?.pageTarget?.state,
   ).toBe("current");
   await db.customPage.delete({ where: { id: "translation-page" } });
   const input = {
@@ -480,9 +480,9 @@ it("distinguishes a deleted page from a legacy draft with a current blank-title 
     value: "New saved title",
   });
   const current = await latest();
-  expect((await admin().translationReview.list())[0]?.pageTarget).toMatchObject(
-    { state: "current", title: null },
-  );
+  expect(
+    (await admin().translationReview.list()).items[0]?.pageTarget,
+  ).toMatchObject({ state: "current", title: null });
   await approve(current);
   expect(await read("page")).toEqual({ zh: "New saved title" });
   const legacy = await db.translationDraft.create({
@@ -516,7 +516,9 @@ it("labels published history with current page details and keeps its original pr
     where: { id: "translation-page" },
     data: { slug: "later-address", title: { en: "Later saved title" } },
   });
-  const rows = await admin().translationReview.list({ state: "APPROVED" });
+  const { items: rows } = await admin().translationReview.list({
+    state: "APPROVED",
+  });
   expect(rows[0]?.pageTarget).toMatchObject({
     title: { value: "Later saved title", locale: "en" },
     address: "/p/later-address",
@@ -729,17 +731,18 @@ it("retains draft data and author scoping when filtering history", async () => {
     key: "tagline",
     value: "Other author",
   });
-  const own = await translator().translationReview.list({
+  const { items: own } = await translator().translationReview.list({
     page: 0,
     state: "PENDING",
   });
   expect(own).toHaveLength(1);
   expect(own[0]!.authorId).toBe("translation-author");
   expect(
-    await admin().translationReview.list({ page: 0, state: "PENDING" }),
+    (await admin().translationReview.list({ page: 0, state: "PENDING" })).items,
   ).toHaveLength(2);
   expect(
-    await translator().translationReview.list({ page: 0, state: "REJECTED" }),
+    (await translator().translationReview.list({ page: 0, state: "REJECTED" }))
+      .items,
   ).toMatchObject([{ id: rejected.id }]);
   expect(await db.translationDraft.count()).toBe(3);
   expect(await db.messageOverride.count()).toBe(0);
@@ -801,4 +804,35 @@ it("withdraws draft access immediately after suspension or Translator revocation
   });
   expect((await latest()).state).toBe("PENDING");
   expect(await db.messageOverride.count()).toBe(0);
+});
+
+it("reports exact hasMore pagination boundary for 30 vs 31 translation drafts (#1123)", async () => {
+  const baseTime = new Date("2026-10-01T00:00:00Z").getTime();
+  await db.translationDraft.createMany({
+    data: Array.from({ length: 30 }, (_, i) => ({
+      authorId: "translation-author",
+      operation: "localization.setString",
+      payload: { locale: "en", key: `common.k${i}`, value: `Val ${i}` },
+      createdAt: new Date(baseTime + i * 1000),
+    })),
+  });
+  const exact30 = await admin().translationReview.list({ page: 0 });
+  expect(exact30.items).toHaveLength(30);
+  expect(exact30.hasMore).toBe(false);
+
+  await db.translationDraft.create({
+    data: {
+      authorId: "translation-author",
+      operation: "localization.setString",
+      payload: { locale: "en", key: "common.k30", value: "Val 30" },
+      createdAt: new Date(baseTime + 30_000),
+    },
+  });
+  const page0 = await admin().translationReview.list({ page: 0 });
+  expect(page0.items).toHaveLength(30);
+  expect(page0.hasMore).toBe(true);
+
+  const page1 = await admin().translationReview.list({ page: 1 });
+  expect(page1.items).toHaveLength(1);
+  expect(page1.hasMore).toBe(false);
 });

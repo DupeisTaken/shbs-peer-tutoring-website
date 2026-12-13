@@ -1493,7 +1493,8 @@
       "status": {
         "present": "出席",
         "excusedAbsent": "请假缺席",
-        "unexcusedAbsent": "无故缺席"
+        "unexcusedAbsent": "无故缺席",
+        "exempt": "豁免"
       },
       "summary": {
         "show": "显示汇总表",
@@ -1524,7 +1525,8 @@
       "exemptNoAccount": "会议时无账号",
       "exemptInactive": "非参与中",
       "markAllPresent": "未记录者全部标为出席",
-      "periodCurrentBadge": "当前：{period}"
+      "periodCurrentBadge": "当前：{period}",
+      "countStatus": "{status}：{count}"
     },
     "timeslots": {
       "title": "时间段",
