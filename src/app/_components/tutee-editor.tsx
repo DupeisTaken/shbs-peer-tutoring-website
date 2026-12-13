@@ -151,7 +151,6 @@ function TuteeProfileForm({
           ? GRADUATED_GRADE
           : (latest.gradeLevel?.toString() ?? ""),
       );
-      setEmail(latest.user?.email ?? latest.email ?? "");
       // Reset only this form's uncontrolled contacts, choices and availability.
       setDraftKey((key) => key + 1);
       setRefreshFailed(false);

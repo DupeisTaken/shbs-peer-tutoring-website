@@ -76,9 +76,10 @@ export function PatrolOrderSection() {
   };
 
   const setOrder = api.admin.setPatrolOrder.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       orderDirty.current = false;
       setHasOrderChanges(false);
+      setExpectedRoomIds(variables.roomIds);
       await utils.admin.patrolOrder.invalidate();
     },
     onError: (error) => {

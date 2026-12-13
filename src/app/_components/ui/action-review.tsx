@@ -427,7 +427,7 @@ function ActionReview({
             aria-invalid={showReasonError ? true : undefined}
             aria-describedby={
               [
-                showReasonHint ? reasonHintId : null,
+                showReasonHint && !showReasonError ? reasonHintId : null,
                 showReasonError ? reasonErrorId : null,
               ]
                 .filter(Boolean)

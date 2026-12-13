@@ -135,7 +135,6 @@ function TutorProfileForm({
           ? GRADUATED_GRADE
           : (latest.gradeLevel?.toString() ?? ""),
       );
-      setEmail(latest.user?.email ?? latest.email ?? "");
       setStatus(latest.status);
       // Only primary uncontrolled fields remount; sibling drafts retain their lifetime.
       setDraftKey((key) => key + 1);

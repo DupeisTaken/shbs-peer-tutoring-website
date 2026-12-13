@@ -494,12 +494,12 @@ function SessionFlagDecisionModal({
           className="space-y-3"
         >
           <div className="space-y-1">
-            <label htmlFor={noteId} className="label">
-              {t("notePlaceholder")}
+            <div className="label flex items-baseline gap-1">
+              <label htmlFor={noteId}>{t("notePlaceholder")}</label>
               <FieldRequirement
                 state={highConsequence ? "required" : "optional"}
               />
-            </label>
+            </div>
             <textarea
               id={noteId}
               className="input min-h-24 w-full"
