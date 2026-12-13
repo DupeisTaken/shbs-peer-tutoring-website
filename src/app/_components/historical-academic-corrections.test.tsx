@@ -29,13 +29,19 @@ const mocks = vi.hoisted(() => ({
   preview: vi.fn(),
   apply: vi.fn(),
   refresh: vi.fn(),
+  auditRefetch: vi.fn(),
   // Refresh mocks keep the real asynchronous contract so settlement is testable.
   invalidate: vi.fn<() => Promise<void>>(),
   historicalInvalidate: vi.fn(),
   tuteesInvalidate: vi.fn(),
+  tutorsInvalidate: vi.fn(),
+  accountsInvalidate: vi.fn(),
   historyInvalidate: vi.fn(),
   pending: false,
   fetching: false,
+  listError: null as Error | null,
+  auditError: null as Error | null,
+  revision: 0,
   fingerprint: "a".repeat(64),
 }));
 const record = () => ({
@@ -50,7 +56,7 @@ const record = () => ({
     originalConfirmedAt: null,
   },
   current: { rawGrade: null, schoolYear: "24-25" },
-  revision: 0,
+  revision: mocks.revision,
   correction: null,
   ownershipConflict: false,
   owners: [],
@@ -59,15 +65,29 @@ vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
       historicalAcademics: { invalidate: mocks.historicalInvalidate },
-      admin: { tutees: { invalidate: mocks.tuteesInvalidate } },
+      admin: {
+        tutees: { invalidate: mocks.tuteesInvalidate },
+        tutors: { invalidate: mocks.tutorsInvalidate },
+        accounts: { invalidate: mocks.accountsInvalidate },
+      },
       tuteeHistory: { invalidate: mocks.historyInvalidate },
     }),
     historicalAcademics: {
       list: {
         useQuery: () => ({
           data: { records: [record()], hasNext: false },
+          error: mocks.listError,
           refetch: mocks.refresh,
           isFetching: mocks.fetching,
+        }),
+      },
+      audit: {
+        useQuery: () => ({
+          data: mocks.auditError ? undefined : { rows: [], hasNext: false },
+          error: mocks.auditError,
+          refetch: mocks.auditRefetch,
+          isLoading: false,
+          isFetching: false,
         }),
       },
       preview: {
@@ -109,10 +129,15 @@ beforeEach(() => {
   mocks.fingerprint = "a".repeat(64);
   mocks.pending = false;
   mocks.fetching = false;
+  mocks.listError = null;
+  mocks.auditError = null;
+  mocks.revision = 0;
   mocks.invalidate.mockResolvedValue(undefined);
   for (const invalidate of [
     mocks.historicalInvalidate,
     mocks.tuteesInvalidate,
+    mocks.tutorsInvalidate,
+    mocks.accountsInvalidate,
     mocks.historyInvalidate,
   ])
     invalidate.mockImplementation(() => mocks.invalidate());
@@ -567,6 +592,8 @@ it.each(["failure-first", "failure-last", "synchronous-failure"] as const)(
     for (const invalidate of [
       mocks.historicalInvalidate,
       mocks.tuteesInvalidate,
+      mocks.tutorsInvalidate,
+      mocks.accountsInvalidate,
       mocks.historyInvalidate,
     ])
       expect(invalidate).toHaveBeenCalledTimes(2);
@@ -634,4 +661,66 @@ it("reports a real QueryClient read error only after both active record variants
     stops.forEach((stop) => stop());
     client.clear();
   }
+});
+
+it("offers inline Retry controls for refreshFailed, list.error, and HistoricalCorrectionAudit errors (#1118)", async () => {
+  // 1. list.error Retry calls list.refetch()
+  mocks.listError = new Error("List offline");
+  const view = mount();
+  const listAlert = screen.getByRole("alert");
+  expect(listAlert.textContent).toContain(en.historicalAcademics.loadFailed);
+  fireEvent.click(within(listAlert).getByRole("button", { name: en.common.retry }));
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+
+  // 2. HistoricalCorrectionAudit error Retry calls audit.refetch()
+  mocks.listError = null;
+  mocks.revision = 1;
+  mocks.auditError = new Error("Audit offline");
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={en}
+      timeZone="Asia/Shanghai"
+    >
+      <HistoricalAcademicCorrections coordinator={false} />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.historicalAcademics.allCorrections }),
+  );
+  const dialog = screen.getByRole("dialog", {
+    name: en.historicalAcademics.allCorrections,
+  });
+  const auditAlert = within(dialog).getByRole("alert");
+  expect(auditAlert.textContent).toContain(en.historicalAcademics.loadFailed);
+  fireEvent.click(
+    within(auditAlert).getByRole("button", { name: en.common.retry }),
+  );
+  expect(mocks.auditRefetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+  // 3. refreshFailed inline Retry retries all 5 invalidations without replaying correctBatch
+  mocks.invalidate.mockRejectedValueOnce(new Error("Refresh offline"));
+  edit();
+  fireEvent.click(await applyPreview());
+  const refreshAlert = await screen.findByRole("alert");
+  expect(refreshAlert.textContent).toContain(
+    en.historicalAcademics.refreshFailed,
+  );
+  fireEvent.click(
+    within(refreshAlert).getByRole("button", { name: en.common.retry }),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole("alert")).toBeNull(),
+  );
+  for (const invalidate of [
+    mocks.historicalInvalidate,
+    mocks.tuteesInvalidate,
+    mocks.tutorsInvalidate,
+    mocks.accountsInvalidate,
+    mocks.historyInvalidate,
+  ]) {
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  }
+  expect(mocks.apply).toHaveBeenCalledTimes(1);
 });
