@@ -17,8 +17,8 @@
 		?X-Permitted-Cross-Domain-Policies "none"
 		?Origin-Agent-Cluster "?1"
 		# Dynamic HTML responses carry per-request nonce CSP from Next.js proxy;
-		# this fallback strictly enforces CSP on static assets, 404s, and upstream errors.
-		?Content-Security-Policy "default-src 'self'; script-src 'self' https://o.alicdn.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+		# this fallback strictly enforces CSP on static assets, 308 redirects, 404s, and upstream errors.
+		?Content-Security-Policy "default-src 'self'; script-src 'self' https://o.alicdn.com; style-src 'self' 'unsafe-inline' https://*.alicdn.com; img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com; font-src 'self' data: https://*.alicdn.com; connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com; frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
 		-X-Powered-By
 		-Server
 	}

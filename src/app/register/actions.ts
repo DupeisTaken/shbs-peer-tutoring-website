@@ -11,15 +11,31 @@ import {
   invitationEmailOwner,
   redeemAccountInvitation,
 } from "~/server/auth/account-invitations";
-import { rateLimit } from "~/server/rate-limit";
+import { peekRateLimit, rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 
 const REGISTER_ACTION_WINDOW_MS = 15 * 60_000;
-const REGISTER_ACTION_MAX_PER_IP = 60;
+// A school shares one public IP; keep per-IP headroom for onboarding cohorts while
+// per-verified-invitation and global limits still bound targeted and distributed abuse.
+const REGISTER_ACTION_MAX_PER_IP = 300;
 const REGISTER_ACTION_MAX_PER_INVITATION = 20;
-const REGISTER_ACTION_MAX_GLOBAL = 300;
+const REGISTER_ACTION_MAX_GLOBAL = 600;
+const RATE_LIMIT_ERROR =
+  "Too many attempts. Please wait a few minutes and try again.";
 
-async function enforceRegisterActionRateLimit(
+function invitationIdKey(
+  action: "remember" | "resolve" | "signin",
+  invitationId: string,
+): string {
+  return `register-action:${action}:id:${invitationId}`;
+}
+
+/**
+ * Enforce per-IP, existing-bucket peek, and global limits BEFORE touching Postgres.
+ * Never allocates a per-invitation bucket for unverified/attacker-chosen IDs, preventing
+ * both namespace exhaustion DoS and targeted lockout of victim invitation URLs.
+ */
+async function enforceRegisterActionPreRateLimit(
   action: "remember" | "resolve" | "signin",
   invitationId: string,
 ): Promise<void> {
@@ -29,27 +45,38 @@ async function enforceRegisterActionRateLimit(
     windowMs: REGISTER_ACTION_WINDOW_MS,
   });
   if (!ipLimit.ok) {
-    throw new Error(
-      "Too many attempts. Please wait a few minutes and try again.",
-    );
+    throw new Error(RATE_LIMIT_ERROR);
   }
-  const idLimit = rateLimit(`register-action:${action}:id:${invitationId}`, {
+  const existingIdLimit = peekRateLimit(invitationIdKey(action, invitationId), {
     max: REGISTER_ACTION_MAX_PER_INVITATION,
     windowMs: REGISTER_ACTION_WINDOW_MS,
   });
-  if (!idLimit.ok) {
-    throw new Error(
-      "Too many attempts. Please wait a few minutes and try again.",
-    );
+  if (!existingIdLimit.ok) {
+    throw new Error(RATE_LIMIT_ERROR);
   }
   const globalLimit = rateLimit(`register-action:${action}:global`, {
     max: REGISTER_ACTION_MAX_GLOBAL,
     windowMs: REGISTER_ACTION_WINDOW_MS,
   });
   if (!globalLimit.ok) {
-    throw new Error(
-      "Too many attempts. Please wait a few minutes and try again.",
-    );
+    throw new Error(RATE_LIMIT_ERROR);
+  }
+}
+
+/**
+ * Charge the per-invitation bucket ONLY after `inspectAccountInvitation` has verified
+ * that the invitation exists and the caller holds valid proof or matching session.
+ */
+function chargeVerifiedInvitationRateLimit(
+  action: "remember" | "resolve" | "signin",
+  invitationId: string,
+): void {
+  const idLimit = rateLimit(invitationIdKey(action, invitationId), {
+    max: REGISTER_ACTION_MAX_PER_INVITATION,
+    windowMs: REGISTER_ACTION_WINDOW_MS,
+  });
+  if (!idLimit.ok) {
+    throw new Error(RATE_LIMIT_ERROR);
   }
 }
 
@@ -69,8 +96,9 @@ export async function rememberInvitation(input: {
         proof: z.string().regex(/^[a-f0-9]{64}$/),
       })
       .parse(input);
-    await enforceRegisterActionRateLimit("remember", parsed.invitationId);
+    await enforceRegisterActionPreRateLimit("remember", parsed.invitationId);
     await inspectAccountInvitation(db, parsed);
+    chargeVerifiedInvitationRateLimit("remember", parsed.invitationId);
     (await cookies()).set(`invitation-${parsed.invitationId}`, parsed.proof, {
       httpOnly: true,
       sameSite: "lax",
@@ -97,11 +125,12 @@ export async function resolveRememberedInvitation(
     const proof = (await cookies()).get(`invitation-${parsed.data}`)?.value;
     if (!proof || !/^[a-f0-9]{64}$/.test(proof)) return null;
     try {
-      await enforceRegisterActionRateLimit("resolve", parsed.data);
+      await enforceRegisterActionPreRateLimit("resolve", parsed.data);
       await inspectAccountInvitation(db, {
         invitationId: parsed.data,
         proof,
       });
+      chargeVerifiedInvitationRateLimit("resolve", parsed.data);
       return proof;
     } catch {
       return null;
@@ -122,12 +151,13 @@ export async function invitationSignIn(input: {
         proof: z.string().regex(/^[a-f0-9]{64}$/),
       })
       .parse(input);
-    await enforceRegisterActionRateLimit("signin", parsed.invitationId);
+    await enforceRegisterActionPreRateLimit("signin", parsed.invitationId);
     const session = await auth();
     const details = await inspectAccountInvitation(db, {
       ...parsed,
       userId: session?.user.id,
     });
+    chargeVerifiedInvitationRateLimit("signin", parsed.invitationId);
     async function acceptedSession() {
       if (
         details.kind === "LOGIN" &&

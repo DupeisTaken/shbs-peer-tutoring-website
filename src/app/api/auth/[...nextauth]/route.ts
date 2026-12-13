@@ -7,10 +7,12 @@ import { withInFlightRequest } from "~/server/shutdown";
 
 const MAX_AUTH_POST_BYTES = 16 * 1024;
 const AUTH_ROUTE_WINDOW_MS = 60_000;
-const AUTH_GET_MAX_PER_IP = 300;
-const AUTH_GET_MAX_GLOBAL = 1_500;
-const AUTH_POST_MAX_PER_IP = 120;
-const AUTH_POST_MAX_GLOBAL = 600;
+// A school shares one public IP; keep per-IP headroom for bell-window sign-in cohorts
+// (compare `SIGNIN_MAX_PER_IP = 1000` in `credentials.ts`) while per-account limits protect credentials.
+const AUTH_GET_MAX_PER_IP = 600;
+const AUTH_GET_MAX_GLOBAL = 2_400;
+const AUTH_POST_MAX_PER_IP = 600;
+const AUTH_POST_MAX_GLOBAL = 1_800;
 
 function rejectAuthBody(
   status: number,

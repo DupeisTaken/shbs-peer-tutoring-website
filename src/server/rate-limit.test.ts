@@ -95,10 +95,10 @@ describe("rateLimit", () => {
       "auth-boundary",
     );
     expect(resolveRateLimitNamespace("signin-invitation:id:inv-1")).toBe(
-      "auth-boundary",
+      "invitation-auth",
     );
     expect(resolveRateLimitNamespace("register-action:signin:ip:192.0.2.1")).toBe(
-      "auth-boundary",
+      "invitation-auth",
     );
     expect(resolveRateLimitNamespace("live-poll:sse:ip:192.0.2.1")).toBe(
       "live-poll",
@@ -141,6 +141,34 @@ describe("rateLimit", () => {
     ).toBe(true);
     expect(
       rateLimit("password-confirmation:u-1", { max: 10, windowMs: 60_000 }).ok,
+    ).toBe(true);
+  });
+
+  it("isolates invitation-auth capacity floods from auth-boundary (/api/auth/*) traffic", () => {
+    for (let i = 0; i < 10_000; i++) {
+      expect(
+        rateLimit(`register-action:remember:ip:192.0.2.${i}`, {
+          max: 10,
+          windowMs: 15 * 60_000,
+        }).ok,
+      ).toBe(true);
+    }
+    expect(
+      rateLimit("signin-invitation:ip:overflow", {
+        max: 10,
+        windowMs: 15 * 60_000,
+      }).ok,
+    ).toBe(false);
+    // `/api/auth/[...nextauth]` sign-in/csrf/sign-out buckets remain completely unaffected.
+    expect(
+      rateLimit("auth-route:get:ip:198.51.100.1", { max: 10, windowMs: 60_000 })
+        .ok,
+    ).toBe(true);
+    expect(
+      rateLimit("auth-route:post:ip:198.51.100.1", {
+        max: 10,
+        windowMs: 60_000,
+      }).ok,
     ).toBe(true);
   });
 
