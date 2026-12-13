@@ -12,6 +12,7 @@ import { lockStudentRequestReview } from "./request-invalidity";
 import { lockAccountProfile } from "./account-profile";
 import { assertSignupEditPeriod } from "./student-signup-editor";
 import { consumeStudentAction } from "./student-workflow";
+import { pairingEvidenceIds } from "./participant-execution";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
 import {
   currentStudentSignupPayload,
@@ -328,11 +329,12 @@ export async function unassignStudentSignup(
           `${row.id}:${input.pairingId}`,
         );
         await releaseStudentRequestExecution(tx, row, { pairingId: input.pairingId, unassignedStatus: "PENDING" });
+        const relatedPairingIds = await pairingEvidenceIds(tx, [input.pairingId]);
         await tx.studentRequestReview.updateMany({
           where: {
             surveyId: row.id,
-            pairingId: input.pairingId,
-            kind: "SCHEDULE_CONFLICT",
+            pairingId: { in: relatedPairingIds },
+            kind: { in: ["SCHEDULE_CONFLICT", "SUBJECT_DROP"] },
             state: "PENDING",
           },
           data: {
