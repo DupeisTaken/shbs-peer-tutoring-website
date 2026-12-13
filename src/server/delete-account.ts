@@ -171,7 +171,6 @@ export async function previewDeleteAccount(
     emails,
     credentials,
     notifications,
-    deliveries,
     crewRequests,
     appeals,
     acknowledgements,
@@ -193,6 +192,7 @@ export async function previewDeleteAccount(
       ...(user.studentId ? [user.studentId] : []),
     ]).size,
     messages,
+    deliveries,
     policies,
     audits,
     approvals,
@@ -316,6 +316,20 @@ export async function deleteAccount(
     await tx.person.updateMany({
       where: { primaryUserId: input.userId },
       data: { primaryUserId: null },
+    });
+    // Settle unadmitted pending deliveries before detaching userId via ON DELETE SET NULL,
+    // so deleted accounts do not leave lingering PENDING rows when SMTP is disabled.
+    await tx.emailDelivery.updateMany({
+      where: {
+        userId: input.userId,
+        status: "PENDING",
+        attemptStartedAt: null,
+      },
+      data: {
+        status: "SKIPPED",
+        completedAt: new Date(),
+        leaseUntil: null,
+      },
     });
     await tx.user.delete({ where: { id: input.userId } });
     await recordAudit(

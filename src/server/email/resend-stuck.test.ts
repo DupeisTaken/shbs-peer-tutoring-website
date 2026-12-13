@@ -28,6 +28,7 @@ beforeEach(async () => {
 afterAll(async () => {
   try {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
+    await db.emailDelivery.deleteMany();
     await db.user.deleteMany({ where: { id: uid } });
     await db.auditLog.deleteMany({ where: { userId: uid } });
   } finally {
@@ -67,6 +68,8 @@ it("requeues only stuck unleased records without altering recipients, IDs or pay
     row("fresh", { status: "PENDING", attempts: 0 }),
     row("sent", { status: "SENT" }),
     row("skipped", { status: "SKIPPED" }),
+    row("detached-deleted-account", { userId: null }),
+    row("detached-deleted-security", { userId: null, category: "security" }),
   ];
   await db.emailDelivery.createMany({ data: rows });
   const before = await db.emailDelivery.findMany({ orderBy: { id: "asc" } });
