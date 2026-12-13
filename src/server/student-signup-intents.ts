@@ -158,7 +158,7 @@ export async function stageStudentSignupIntent(
     let account = await emailOwner(tx, posted.email);
     if (account) {
       await lockAccountProfile(tx, account.id);
-      account = await tx.user.findUnique({ where: { id: account.id } });
+      account = await tx.user.findUniqueOrThrow({ where: { id: account.id } });
     }
     await lockPolicy(tx, "tutee-policy");
     await lockCatalogue(tx);

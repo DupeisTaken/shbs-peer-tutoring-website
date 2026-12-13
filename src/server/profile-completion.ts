@@ -199,10 +199,14 @@ export async function completeRequiredAccountProfile(
     }
 
     if (input.availability !== undefined) {
+      const link = await tx.user.findUnique({
+        where: { id: userId },
+        select: { tutorId: true },
+      });
       await lockCatalogue(tx);
       await lockSessionPlanning(tx);
-      if (status.linkedTutorId) {
-        await lockTutorContinuationRequests(tx, status.linkedTutorId);
+      if (link?.tutorId) {
+        await lockTutorContinuationRequests(tx, link.tutorId);
       }
     }
 
