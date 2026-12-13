@@ -203,6 +203,44 @@ describe("direct delivery copy", () => {
     }
   });
 
+  it.each(["en", "zh"] as const)(
+    "clamps code expiry copy to verificationDue and omits the 24-hour claim when less than 24h remain (%s, #1013)",
+    (locale) => {
+      const verificationDue = {
+        at: new Date("2026-11-10T02:00:00.000Z"),
+        timeZone: "Asia/Shanghai",
+      };
+      const laterCodeDeadline = {
+        at: new Date("2026-11-11T00:00:00.000Z"),
+        timeZone: "Asia/Shanghai",
+      };
+      const copy = tutoringSignupEmailCopy({
+        locale,
+        code: "0012",
+        url,
+        deadline: laterCodeDeadline,
+        legacy: true,
+        verificationDue,
+      });
+      const expectedCodeExpiry = emailDeadline(
+        verificationDue,
+        { en: "Code expires", zh: "验证码有效期至" },
+        locale,
+      );
+      const expectedVerificationDue = emailDeadline(
+        verificationDue,
+        { en: "Verification deadline", zh: "验证截止时间" },
+        locale,
+      );
+      for (const content of [copy.text, copy.presentation.body]) {
+        expect(content).toContain(expectedCodeExpiry);
+        expect(content).toContain(expectedVerificationDue);
+        expect(content).not.toContain("24 hours");
+        expect(content).not.toContain("24 小时");
+      }
+    },
+  );
+
   it.each([true, false])(
     "preserves history scope and explicit claim without current participation (exact=%s)",
     (exact) => {

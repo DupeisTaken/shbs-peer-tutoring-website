@@ -3,7 +3,12 @@ import { createHmac, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import type { PrismaClient } from "../../generated/prisma";
 import { trustedClientIp } from "~/server/auth/client-ip";
-import { lockEntity } from "./transactions";
+import {
+  afterCommitDatabase,
+  auditCaptureScope,
+  databaseScope,
+} from "./db-scope";
+import { lockEntity, type DomainDb } from "./transactions";
 
 export type SignupLane = "mail" | "complete" | "read";
 export class SignupRetry extends Error {
@@ -210,6 +215,43 @@ export async function reserveSignupQuotas(
   }
 }
 
+type LeaseDb = Pick<PrismaClient, "$transaction" | "$executeRaw">;
+
+async function acquireSignupLeaseSlot(
+  db: LeaseDb,
+  lane: string,
+  owner: string,
+  slots: number,
+): Promise<string | null> {
+  // Serialize only allocation, never the protected work. Without this lock, two
+  // concurrent snapshots choose the same empty slot and reject despite spare capacity.
+  const leases = await db.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`signup-lease:${lane}`}, 0))`;
+      return tx.$queryRaw<
+        { slot: string }[]
+      >`INSERT INTO "SignupLease" ("slot", "owner", "expiresAt")
+    SELECT ${lane} || ':' || n::text, ${owner}, NOW() + INTERVAL '120 seconds'
+    FROM generate_series(1, ${slots}) n
+    WHERE NOT EXISTS (SELECT 1 FROM "SignupLease" l WHERE l."slot" = ${lane} || ':' || n::text AND l."expiresAt" > NOW())
+    ORDER BY n LIMIT 1
+    ON CONFLICT ("slot") DO UPDATE SET "owner" = EXCLUDED."owner", "expiresAt" = EXCLUDED."expiresAt"
+      WHERE "SignupLease"."expiresAt" <= NOW()
+    RETURNING "slot"`;
+    },
+    { maxWait: 1000, timeout: 3000 },
+  );
+  return leases[0]?.slot ?? null;
+}
+
+async function releaseSignupLeaseSlot(
+  db: LeaseDb,
+  slot: string,
+  owner: string,
+) {
+  await db.$executeRaw`DELETE FROM "SignupLease" WHERE "slot" = ${slot} AND "owner" = ${owner}`;
+}
+
 /** Durable, fixed-slot leases have no unbounded queue. Separate lanes reserve completion work.
  * Crash recovery expires a lease after 120 seconds; SMTP has a much shorter transport timeout.
  * A random owner prevents a late finally from releasing a newer process's lease. */
@@ -220,22 +262,7 @@ export async function withSignupLease<T>(
   slots = 8,
 ): Promise<T> {
   const owner = randomUUID();
-  // Serialize only allocation, never the protected work. Without this lock, two
-  // concurrent snapshots choose the same empty slot and reject despite spare capacity.
-  const leases = await db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`signup-lease:${lane}`}, 0))`;
-    return tx.$queryRaw<
-    { slot: string }[]
-  >`INSERT INTO "SignupLease" ("slot", "owner", "expiresAt")
-    SELECT ${lane} || ':' || n::text, ${owner}, NOW() + INTERVAL '120 seconds'
-    FROM generate_series(1, ${slots}) n
-    WHERE NOT EXISTS (SELECT 1 FROM "SignupLease" l WHERE l."slot" = ${lane} || ':' || n::text AND l."expiresAt" > NOW())
-    ORDER BY n LIMIT 1
-    ON CONFLICT ("slot") DO UPDATE SET "owner" = EXCLUDED."owner", "expiresAt" = EXCLUDED."expiresAt"
-      WHERE "SignupLease"."expiresAt" <= NOW()
-    RETURNING "slot"`;
-  }, { maxWait: 1000, timeout: 3000 });
-  const slot = leases[0]?.slot;
+  const slot = await acquireSignupLeaseSlot(db, lane, owner, slots);
   if (!slot) {
     signupMetric("busy");
     signupRejected(5);
@@ -243,7 +270,47 @@ export async function withSignupLease<T>(
   try {
     return await work();
   } finally {
-    await db.$executeRaw`DELETE FROM "SignupLease" WHERE "slot" = ${slot} AND "owner" = ${owner}`;
+    await releaseSignupLeaseSlot(db, slot, owner);
+  }
+}
+
+/**
+ * Non-throwing durable single-flight lease for post-commit / SMTP-spanning operations
+ * (e.g. verification link and code resends). Runs lease bookkeeping outside caller
+ * transaction/audit scopes so it never holds a DB transaction across SMTP or
+ * contaminates audit capture, and returns `{ acquired: false }` instead of throwing
+ * when another resend for the same target is already in flight.
+ */
+export async function tryWithSignupLease<T>(
+  db: DomainDb,
+  lane: string,
+  work: () => Promise<T>,
+  slots = 1,
+): Promise<{ acquired: true; value: T } | { acquired: false }> {
+  const rootDb = afterCommitDatabase(db);
+  // Never check out a second pooled connection for lease bookkeeping while an
+  // enclosing database transaction is already active, and gracefully fall back
+  // for lightweight mocked DBs in pure unit tests.
+  if (
+    databaseScope.getStore() ||
+    !("$transaction" in rootDb) ||
+    typeof rootDb.$transaction !== "function" ||
+    typeof rootDb.$executeRaw !== "function"
+  ) {
+    return { acquired: true, value: await work() };
+  }
+  const client: LeaseDb = rootDb;
+  const owner = randomUUID();
+  const slot = await auditCaptureScope.exit(() =>
+    acquireSignupLeaseSlot(client, lane, owner, slots),
+  );
+  if (!slot) return { acquired: false };
+  try {
+    return { acquired: true, value: await work() };
+  } finally {
+    await auditCaptureScope.exit(() =>
+      releaseSignupLeaseSlot(client, slot, owner),
+    );
   }
 }
 

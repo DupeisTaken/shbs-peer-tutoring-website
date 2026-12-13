@@ -955,7 +955,9 @@ export const protectedProcedure = t.procedure
       type === "mutation" &&
       !databaseScope.getStore() &&
       !approvalScope.getStore() &&
-      (path === "studentWorkflow.editAvailability" ||
+      (path === "tutee.submitSignedInSurvey" ||
+        path === "studentWorkflow.joinContinuation" ||
+        path === "studentWorkflow.editAvailability" ||
         path === "studentWorkflow.recall" ||
         path === "studentWorkflow.applyAbort" ||
         (path === "studentWorkflow.rejectSchedule" &&
