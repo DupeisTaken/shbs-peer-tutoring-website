@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const calls = vi.hoisted(() => ({ publication: vi.fn(), sweep: vi.fn(), notices: vi.fn() }));
+const calls = vi.hoisted(() => ({
+  publication: vi.fn(),
+  sweep: vi.fn(),
+  notices: vi.fn(),
+  emailConfigured: vi.fn(),
+}));
 vi.mock("~/server/db", () => ({ db: { $queryRaw: calls.notices } }));
-vi.mock("~/server/email/sender", () => ({ emailSender: { send: vi.fn() }, isEmailConfigured: vi.fn() }));
+vi.mock("~/server/email/sender", () => ({
+  emailSender: { send: vi.fn() },
+  isEmailConfigured: calls.emailConfigured,
+}));
 vi.mock("~/server/session-planning", () => ({
   ensureSessionPlanningWindow: calls.publication,
   sweepSessionPlanning: calls.sweep,
@@ -18,6 +26,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-10-26T00:00:00Z"));
+  calls.emailConfigured.mockReturnValue(true);
   calls.notices.mockResolvedValue([]);
   calls.sweep.mockResolvedValue(0);
 });

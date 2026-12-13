@@ -7,6 +7,10 @@ import {
   queuePublicationNotices,
   type PublicationNoticeInput,
 } from "./publication-notices";
+import {
+  SESSION_NOTICE_PRIORITY,
+  sessionNoticePriority,
+} from "./notice-priority";
 
 type Intent = Prisma.SessionNoticeCreateManyInput;
 function user(id: string, changes: Partial<User> = {}): User {
@@ -171,6 +175,7 @@ it("stores the exact legacy context and dedupe keys without overriding queue def
       recipientUserId: "tutor-user",
       recipientEmail: "tutor-user@example.test",
       event: "schedule_updated",
+      priority: SESSION_NOTICE_PRIORITY.INFORMATIONAL,
       context: { ...context, recipientRole: "tutor" },
     },
     {
@@ -178,9 +183,13 @@ it("stores the exact legacy context and dedupe keys without overriding queue def
       recipientUserId: "student-user",
       recipientEmail: "student-user@example.test",
       event: "schedule_updated",
+      priority: SESSION_NOTICE_PRIORITY.INFORMATIONAL,
       context: { ...context, recipientRole: "tutee" },
     },
   ]);
+  expect(SESSION_NOTICE_PRIORITY.INFORMATIONAL).toBeLessThan(
+    sessionNoticePriority("proposed", { isActionable: true }),
+  );
   for (const notice of stored.values()) {
     expect(notice).not.toHaveProperty("status");
     expect(notice).not.toHaveProperty("attempts");
@@ -231,6 +240,7 @@ it.each(["missing", "empty"])(
         recipientUserId: owner.id,
         recipientEmail: owner.email,
         event: "cancelled",
+        priority: SESSION_NOTICE_PRIORITY.INFORMATIONAL,
         context: {
           isActionable: false,
           recipientRole: "tutee",
