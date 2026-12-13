@@ -21,6 +21,7 @@ import { verifyPassword } from "./auth/password";
 import { hashPasswordForTest } from "~/test/password-fixture";
 import { resolveTutorLink } from "./auth/tutor-link";
 import { resetTestDatabase } from "~/test/db-reset";
+import { resetRateLimitsForTest } from "./rate-limit";
 
 const email = "alumni@example.test";
 const password = "History-test-password-206!";
@@ -59,6 +60,7 @@ beforeEach(async () => {
   )
     throw new Error("Requires isolated shbs_shipping_test");
   await resetTestDatabase(db);
+  resetRateLimitsForTest("registration");
   actorId = `history-manager-${sequence++}`;
   vi.stubEnv("AUTH_URL", "https://history.example.test");
   mail.send.mockReset().mockResolvedValue(undefined);
@@ -593,4 +595,27 @@ it("rolls back credentials and email ownership when the audit write fails, leavi
   await expect(completeHistoryAccount(db, input)).resolves.toEqual({
     ok: true,
   });
+});
+
+it("#1014 clamps startHistoryAccount setupCodeExpiresAt to parent invite.expiresAt, updates email copy/deadline, and enforces clamped resend cooldown", async () => {
+  const parentExpiresAt = new Date(Date.now() + 4 * 60_000 + 30_000);
+  await db.tuteeHistoryInvitation.update({
+    where: { tuteeId: "past" },
+    data: { expiresAt: parentExpiresAt },
+  });
+
+  await startHistoryAccount(db, { token, email }, "en");
+  const updated = await db.tuteeHistoryInvitation.findUniqueOrThrow({
+    where: { tuteeId: "past" },
+  });
+  expect(updated.setupCodeExpiresAt).toEqual(parentExpiresAt);
+  const message = mail.send.mock.lastCall![0];
+  expect(message.text).toContain("4 minutes");
+  expect(message.text).not.toContain("15 minutes");
+  expect(message.text).toContain("Code expires:");
+
+  // Immediate resend while clamped must still be blocked by the 60s cooldown.
+  await expect(startHistoryAccount(db, { token, email }, "en")).rejects.toThrow(
+    "HISTORY_RATE_LIMIT",
+  );
 });
