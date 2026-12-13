@@ -345,8 +345,10 @@ describe("Issue #910 crew & tutor router integrity fixes", () => {
       },
       interviewAssignment: {
         findUnique: vi.fn().mockResolvedValue({ tutorId: "tutor-1" }),
+        findMany: vi.fn().mockResolvedValue([{ tutorId: "tutor-1", isHead: false }]),
       },
       interviewVote: {
+        findUnique: vi.fn().mockResolvedValue(null),
         upsert: vi.fn().mockResolvedValue({
           applicationId: "app-1",
           tutorId: "tutor-1",

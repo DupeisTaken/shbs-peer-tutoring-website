@@ -1948,6 +1948,7 @@ it("notifies the panel chair once when the final missing non-chair panelist cast
   expect(notices).toHaveLength(1);
   expect(notices[0]).toMatchObject({
     userId: "chair",
+    category: "applications",
     link: "/dashboard#chair-interviews",
   });
 

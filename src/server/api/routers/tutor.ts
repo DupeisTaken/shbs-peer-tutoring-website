@@ -2239,6 +2239,7 @@ export const tutorRouter = createTRPCRouter({
             if (
               application.type !== "INITIAL" &&
               application.requestedTutorId &&
+              application.requestedTutorId !== ctx.session.tutorId &&
               !panel.some((p) => p.tutorId === application.requestedTutorId)
             ) {
               // Existing tutor requesting an additional subject or higher level.
@@ -2448,7 +2449,8 @@ export const tutorRouter = createTRPCRouter({
           chairUserId = proposal.requesterId;
         }
         // Canonical order: username-namespace -> account-profile:* (only on accept, matching
-        // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> application-review.
+        // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> course-catalogue
+        // (when confirming initial subjects) -> application-review.
         const prelockedProfileIds = input.accept
           ? await resolvePromotionProfileLockIds(tx, input.applicationId)
           : [];
@@ -2460,6 +2462,9 @@ export const tutorRouter = createTRPCRouter({
             : [ctx.session.user.id],
         );
         await lockPolicy(tx, "tutor-policy");
+        if (input.accept && (input.approvedSubjectIds?.length ?? 0) > 0) {
+          await lockCatalogue(tx);
+        }
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");
         if (reviewId) {
@@ -2687,7 +2692,6 @@ export const tutorRouter = createTRPCRouter({
           });
           if (promotedForQual.promotedTutorId) {
             confirmedQualificationTutorId = promotedForQual.promotedTutorId;
-            await lockCatalogue(tx);
             for (const subjectId of requestedQualifications) {
               await approveQualification(
                 tx,
