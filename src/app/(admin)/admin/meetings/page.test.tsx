@@ -63,8 +63,16 @@ const state = vi.hoisted(() => ({
     },
   ],
   createMeeting: vi.fn(),
+  deleteMeeting: vi.fn(),
   longName: "AlexandraMontgomeryWellingtonSyntheticTutor",
   refresh: vi.fn<() => Promise<void>>(),
+  invalidateMeetingPeriods: vi.fn<() => Promise<void>>(),
+  invalidatePeriodSummary: vi.fn<() => Promise<void>>(),
+  invalidateMyMeetings: vi.fn<() => Promise<void>>(),
+  invalidateMeetingRecords: vi.fn<() => Promise<void>>(),
+  invalidateTutorMeetingPeriods: vi.fn<() => Promise<void>>(),
+  invalidatePersonalMeetings: vi.fn<() => Promise<void>>(),
+  invalidatePersonalMeetingDetail: vi.fn<() => Promise<void>>(),
   completion: undefined as undefined | (() => Promise<void>),
 }));
 vi.mock("~/trpc/react", () => ({
@@ -72,7 +80,17 @@ vi.mock("~/trpc/react", () => ({
     useUtils: () => ({
       admin: {
         meetings: { invalidate: state.refresh },
-        meetingPeriods: { invalidate: vi.fn() },
+        meetingPeriods: { invalidate: state.invalidateMeetingPeriods },
+        periodSummary: { invalidate: state.invalidatePeriodSummary },
+      },
+      tutor: {
+        myMeetings: { invalidate: state.invalidateMyMeetings },
+        meetingRecords: { invalidate: state.invalidateMeetingRecords },
+        meetingPeriods: { invalidate: state.invalidateTutorMeetingPeriods },
+      },
+      personalSchedule: {
+        meetings: { invalidate: state.invalidatePersonalMeetings },
+        meetingDetail: { invalidate: state.invalidatePersonalMeetingDetail },
       },
     }),
     admin: {
@@ -136,8 +154,25 @@ vi.mock("~/trpc/react", () => ({
           ],
         }),
       },
-      createMeeting: { useMutation: () => ({ mutate: state.createMeeting }) },
-      deleteMeeting: { useMutation: () => ({ mutate: vi.fn() }) },
+      createMeeting: {
+        useMutation: (options?: {
+          onSuccess?: (created?: { title?: string }) => Promise<void> | void;
+        }) => ({
+          mutate: (input: { title?: string }) => {
+            state.createMeeting(input);
+            void options?.onSuccess?.({ title: input.title });
+          },
+        }),
+      },
+      deleteMeeting: {
+        useMutation: () => ({
+          mutate: state.deleteMeeting,
+          mutateAsync: async (input: unknown) => {
+            state.deleteMeeting(input);
+            return { ok: true };
+          },
+        }),
+      },
       recordMeetingAttendance: {
         useMutation: (options?: { onSuccess?: () => Promise<void> }) => ({
           mutate: (input: unknown) => {
@@ -171,6 +206,17 @@ beforeEach(() => {
   state.pending = false;
   state.error = null;
   state.refresh.mockResolvedValue(undefined);
+  for (const spy of [
+    state.invalidateMeetingPeriods,
+    state.invalidatePeriodSummary,
+    state.invalidateMyMeetings,
+    state.invalidateMeetingRecords,
+    state.invalidateTutorMeetingPeriods,
+    state.invalidatePersonalMeetings,
+    state.invalidatePersonalMeetingDetail,
+  ]) {
+    spy.mockResolvedValue(undefined);
+  }
   state.completion = undefined;
 });
 
@@ -931,4 +977,109 @@ it("auto-marks tutors without an account at the meeting date as read-only Exempt
   });
   const noAccountRow = within(matrix).getByText("No Account Tutor").closest("tr")!;
   expect(within(noAccountRow).getAllByText("X")).toHaveLength(2);
+});
+
+it("reconciles live server EXCUSED_ABSENT updates in AttendanceEditor without clobbering unrelated drafts (#1088)", async () => {
+  state.extraTutors = [
+    { id: "tutor-b", englishName: "Tutor Bravo", status: "ACTIVE" },
+  ];
+  const view = render(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <ReadOnlyProvider value={false}>
+        <MeetingsPage />
+      </ReadOnlyProvider>
+    </NextIntlClientProvider>,
+  );
+
+  // Admin opens the meeting and edits both tutors before Tutor Bravo self-excuses on the server.
+  fireEvent.click(screen.getByRole("button", { name: /^Synthetic briefing/ }));
+  const activeGroup = screen.getByRole("group", {
+    name: `Attendance for ${state.longName}`,
+  });
+  const bravoGroup = screen.getByRole("group", {
+    name: "Attendance for Tutor Bravo",
+  });
+  fireEvent.click(
+    within(activeGroup).getByRole("button", {
+      name: messages.admin.meetings.status.present,
+    }),
+  );
+  fireEvent.click(
+    within(bravoGroup).getByRole("button", {
+      name: messages.admin.meetings.status.unexcusedAbsent,
+    }),
+  );
+
+  // Server refetch arrives with Tutor Bravo now EXCUSED_ABSENT.
+  state.attendances = [
+    {
+      tutorId: "tutor-b",
+      status: "EXCUSED_ABSENT",
+      excusedAt: new Date("2026-09-29T03:00:00Z"),
+      reason: "Sick",
+      tutor: { englishName: "Tutor Bravo" },
+    },
+  ];
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <ReadOnlyProvider value={false}>
+        <MeetingsPage />
+      </ReadOnlyProvider>
+    </NextIntlClientProvider>,
+  );
+
+  // Tutor Bravo is now read-only EXCUSED_ABSENT (no editable choice group),
+  // no override warning triggers, and the other tutor's unsaved Present draft survives.
+  expect(
+    screen.queryByRole("group", { name: "Attendance for Tutor Bravo" }),
+  ).toBeNull();
+  expect(
+    screen.queryByText(messages.admin.interventions.staffMeetingOverrideWarning),
+  ).toBeNull();
+  expect(
+    within(
+      screen.getByRole("group", { name: `Attendance for ${state.longName}` }),
+    )
+      .getByRole("button", { name: messages.admin.meetings.status.present })
+      .getAttribute("aria-pressed"),
+  ).toBe("true");
+
+  // Saving excludes the self-excused tutor and invalidates cross-view caches.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.meetings.saveAttendance }),
+  );
+  expect(state.save).toHaveBeenCalledWith({
+    meetingId: "meeting",
+    entries: [{ tutorId: "active", status: "PRESENT" }],
+  });
+  await act(async () => {
+    await state.completion?.();
+  });
+  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(state.invalidatePeriodSummary).toHaveBeenCalledTimes(1);
+  expect(state.invalidateMyMeetings).toHaveBeenCalledTimes(1);
+  expect(state.invalidatePersonalMeetings).toHaveBeenCalledTimes(1);
+});
+
+it("invalidates tutor.myMeetings, personalSchedule.meetings, and admin.periodSummary on createMeeting (#1088)", async () => {
+  mount();
+  fireEvent.change(
+    screen.getByLabelText(messages.admin.meetings.titlePlaceholder),
+    { target: { value: "October All-Hands" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.meetings.create }),
+  );
+  expect(state.createMeeting).toHaveBeenCalledOnce();
+  expect(state.invalidatePeriodSummary).toHaveBeenCalledTimes(1);
+  expect(state.invalidateMyMeetings).toHaveBeenCalledTimes(1);
+  expect(state.invalidatePersonalMeetings).toHaveBeenCalledTimes(1);
 });
