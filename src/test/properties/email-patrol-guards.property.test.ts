@@ -63,6 +63,8 @@ import {
 } from "~/server/crew/patrol-credit";
 import {
   codeEmailCopy,
+  codeValidityPhrasing,
+  emailDeadline,
   invitationEmailCopy,
 } from "~/server/email/direct-email-copy";
 import {
@@ -2733,6 +2735,80 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
           cyclic.set(terminal, chain[0]!);
           for (const node of chain) {
             expect(resolveMergedSurvivorId(node, cyclic)).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1014 codeValidityPhrasing never overstates remaining validity, avoids zero units, and preserves locale purity across clamped TTLs", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 1, max: 60 * 60_000 }),
+        emailLocaleArb,
+        ianaTimeZoneArb,
+        (now, remainingMs, locale, timeZone) => {
+          const expiresAt = new Date(now.getTime() + remainingMs);
+          const phrasing = codeValidityPhrasing(now, expiresAt, locale);
+          const deadline = emailDeadline(
+            { at: expiresAt, timeZone },
+            { en: "Code expires", zh: "验证码有效期至" },
+            locale,
+          );
+
+          // Never emits zero-unit copy.
+          expect(phrasing.within).not.toMatch(
+            /\b0\s+(minute|minutes|second|seconds)\b|\b0\s*(分钟|秒)/,
+          );
+          expect(phrasing.expiresIn).not.toMatch(
+            /\b0\s+(minute|minutes|second|seconds)\b|\b0\s*(分钟|秒)/,
+          );
+
+          // Locale purity: EN contains no CJK; ZH contains no EN duration prose.
+          if (locale === "en") {
+            expect(phrasing.within).not.toMatch(/[\u4e00-\u9fff]/);
+            expect(phrasing.expiresIn).not.toMatch(/[\u4e00-\u9fff]/);
+            expect(deadline).toContain("Code expires:");
+          } else {
+            expect(phrasing.within).not.toMatch(/within|minutes?|seconds?/i);
+            expect(phrasing.expiresIn).not.toMatch(/expires in|minutes?|seconds?/i);
+            expect(deadline).toContain("验证码有效期至：");
+          }
+          expect(deadline).toContain(timeZone);
+
+          // Never overstates validity (conservative floor rounding).
+          if (remainingMs >= 60_000) {
+            const expectedMin = Math.floor(remainingMs / 60_000);
+            expect(expectedMin * 60_000).toBeLessThanOrEqual(remainingMs);
+            if (locale === "en") {
+              const unit = expectedMin === 1 ? "1 minute" : `${expectedMin} minutes`;
+              expect(phrasing.within).toBe(`within ${unit}`);
+              expect(phrasing.expiresIn).toBe(`expires in ${unit}`);
+            } else {
+              expect(phrasing.within).toBe(`请在 ${expectedMin} 分钟内`);
+              expect(phrasing.expiresIn).toBe(`${expectedMin} 分钟内有效`);
+            }
+          } else if (remainingMs >= 1_000) {
+            const expectedSec = Math.floor(remainingMs / 1_000);
+            expect(expectedSec * 1_000).toBeLessThanOrEqual(remainingMs);
+            if (locale === "en") {
+              const unit = expectedSec === 1 ? "1 second" : `${expectedSec} seconds`;
+              expect(phrasing.within).toBe(`within ${unit}`);
+              expect(phrasing.expiresIn).toBe(`expires in ${unit}`);
+            } else {
+              expect(phrasing.within).toBe(`请在 ${expectedSec} 秒内`);
+              expect(phrasing.expiresIn).toBe(`${expectedSec} 秒内有效`);
+            }
+          } else {
+            if (locale === "en") {
+              expect(phrasing.within).toBe("in under 1 second");
+              expect(phrasing.expiresIn).toBe("expires in less than 1 second");
+            } else {
+              expect(phrasing.within).toBe("请在不到 1 秒内");
+              expect(phrasing.expiresIn).toBe("有效期不足 1 秒");
+            }
           }
         },
       ),

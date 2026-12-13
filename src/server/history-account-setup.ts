@@ -14,8 +14,15 @@ import { hashesEqual } from "./auth/timing-safe";
 import { hashPasswordAsync } from "./auth/password";
 import { lockUsernameNamespace } from "./auth/username";
 import { emailSender, isEmailDeliveryAvailable } from "./email/sender";
-import { codeEmailCopy } from "./email/direct-email-copy";
+import {
+  codeEmailCopy,
+  codeValidityPhrasing,
+  emailDeadline,
+} from "./email/direct-email-copy";
 import { accountEmailLocale } from "./email/recipient-locale";
+import { getProgramTimeZone } from "./program/time-zone-reader";
+import { clearRateLimitKey, peekRateLimit, rateLimit } from "./rate-limit";
+import { databaseScope } from "./db-scope";
 import {
   historyTokenDigest,
   requireHistoryManager,
@@ -37,10 +44,16 @@ import {
 } from "./transactions";
 
 const MAX_ATTEMPTS = 6;
+const HISTORY_CODE_TTL_MINUTES = 15;
+const HISTORY_RESEND_COOLDOWN_MS = 60_000;
 const invalid = () =>
   new TRPCError({ code: "NOT_FOUND", message: "HISTORY_INVITATION_INVALID" });
 const taken = () =>
   new TRPCError({ code: "CONFLICT", message: "HISTORY_EMAIL_TAKEN" });
+
+function isTopLevelClient(client: DomainDb): boolean {
+  return !databaseScope.getStore() && "$transaction" in client;
+}
 
 /** No public name search: the staff-reviewed token and recipient address must both match.
  * Recheck issuer, record freshness and ownership on every step, including retries. */
@@ -129,21 +142,50 @@ export async function startHistoryAccount(
       code: "PRECONDITION_FAILED",
       message: "HISTORY_EMAIL_UNAVAILABLE",
     });
-  return inTransaction(db, async (tx) => {
+  const topLevel = isTopLevelClient(db);
+  let recordedClampedCooldownKey: string | null = null;
+  let staged;
+  try {
+    staged = await inTransaction(db, async (tx) => {
     const value = await setupInvitation(tx, input.token, input.email);
     const { invite } = value;
     if (invite.setupUserId) throw taken();
-    // A persisted cooldown limits delivery even across app instances. Failed mail rolls back,
-    // preserving the previous challenge; resending deliberately invalidates its completion proof.
-    if (
+    const now = new Date();
+    const rawExpiresAt = new Date(
+      now.getTime() + HISTORY_CODE_TTL_MINUTES * 60_000,
+    );
+    const setupCodeExpiresAt =
+      invite.expiresAt < rawExpiresAt ? invite.expiresAt : rawExpiresAt;
+    if (setupCodeExpiresAt <= now) throw invalid();
+    // A persisted cooldown limits delivery across app instances when unclamped.
+    // When clamped to the parent invitation's expiry, enforce the same 60s window
+    // per token so near-expiry resends cannot bypass the cooldown.
+    const persistedCooldownActive = Boolean(
       invite.setupCodeExpiresAt &&
-      +invite.setupCodeExpiresAt - 14 * 60000 > Date.now()
-    )
+        +invite.setupCodeExpiresAt -
+          (HISTORY_CODE_TTL_MINUTES * 60_000 - HISTORY_RESEND_COOLDOWN_MS) >
+          now.getTime(),
+    );
+    const previousWasClamped = Boolean(
+      invite.setupCodeHash &&
+        invite.setupCodeExpiresAt &&
+        +invite.setupCodeExpiresAt >= +invite.expiresAt,
+    );
+    const clampedCooldownKey = `history-setup-cooldown:${invite.tokenHash}`;
+    const clampedCooldownActive =
+      previousWasClamped &&
+      !peekRateLimit(clampedCooldownKey, {
+        max: 1,
+        windowMs: HISTORY_RESEND_COOLDOWN_MS,
+        namespace: "registration",
+      }).ok;
+    if (persistedCooldownActive || clampedCooldownActive)
       throw new TRPCError({
         code: "TOO_MANY_REQUESTS",
         message: "HISTORY_RATE_LIMIT",
       });
     const code = freshEmailCode([invite.setupCodeHash]);
+    const stagedHash = hashCode(code);
     const fallbackLocale = normalizeEmailLocale(
       invite.setupCodeHash ? invite.emailLocale : pageLocale,
     );
@@ -152,14 +194,21 @@ export async function startHistoryAccount(
       value.kind === "EXACT"
         ? await accountEmailLocale(tx, value.invite.recipientId, fallbackLocale)
         : fallbackLocale;
-    await emailSender.send({
+    const timeZone = await getProgramTimeZone(tx);
+    const validity = codeValidityPhrasing(now, setupCodeExpiresAt, locale);
+    const deadline = emailDeadline(
+      { at: setupCodeExpiresAt, timeZone },
+      { en: "Code expires", zh: "验证码有效期至" },
+      locale,
+    );
+    const message = {
       category: "SECURITY",
       to: invite.email,
       ...codeEmailCopy({
         locale,
         preview: emailText(locale, {
-          en: "Enter this 4-digit code within 15 minutes to set up historical record access.",
-          zh: "请在 15 分钟内输入 4 位验证码以设置历史记录访问账号。",
+          en: `Enter this 4-digit code ${validity.within} to set up historical record access.`,
+          zh: `${validity.within}输入 4 位验证码以设置历史记录访问账号。`,
         }),
         subject: emailText(locale, {
           en: "Verify historical access",
@@ -170,21 +219,113 @@ export async function startHistoryAccount(
           en: "EMAIL VERIFICATION",
           zh: "邮箱验证",
         }),
-        body: emailText(locale, {
-          en: "Enter this 4-digit code to create a history-only account for viewing your past tutoring records. It does not enroll you in the current program, and expires in 15 minutes.\n\nDidn't request this? Ignore this email.",
-          zh: "输入此 4 位验证码以创建仅查看历史辅导记录的账号，不会加入当前项目。验证码 15 分钟内有效。\n\n如非本人申请，忽略此邮件即可。",
-        }),
+        body: [
+          emailText(locale, {
+            en: `Enter this 4-digit code to create a history-only account for viewing your past tutoring records. It does not enroll you in the current program, and ${validity.expiresIn}.`,
+            zh: `输入此 4 位验证码以创建仅查看历史辅导记录的账号，不会加入当前项目。验证码${validity.expiresIn.startsWith("有效期") ? "" : " "}${validity.expiresIn}。`,
+          }),
+          deadline,
+          emailText(locale, {
+            en: "Didn't request this? Ignore this email.",
+            zh: "如非本人申请，忽略此邮件即可。",
+          }),
+        ].join("\n\n"),
       }),
-    });
+    } as const;
+    const isClamped = +setupCodeExpiresAt >= +invite.expiresAt;
+    const prior = {
+      emailLocale: invite.emailLocale,
+      setupCodeHash: invite.setupCodeHash,
+      setupCodeExpiresAt: invite.setupCodeExpiresAt,
+      setupAttempts: invite.setupAttempts,
+      setupVerifiedAt: invite.setupVerifiedAt,
+    };
+    if (!topLevel) {
+      // Enclosing caller owns the transaction boundary; preserve inline rollback semantics.
+      await emailSender.send(message);
+    }
     await updateSetup(tx, value, {
       emailLocale: locale,
-      setupCodeHash: hashCode(code),
-      setupCodeExpiresAt: new Date(Date.now() + 15 * 60000),
+      setupCodeHash: stagedHash,
+      setupCodeExpiresAt,
       setupAttempts: 0,
       setupVerifiedAt: null,
     });
-    return { ok: true };
+    // Record clamped cooldown while still holding the invitation lock so a
+    // concurrent resend during post-commit SMTP I/O cannot bypass the 60s window.
+    if (isClamped) {
+      rateLimit(clampedCooldownKey, {
+        max: 1,
+        windowMs: HISTORY_RESEND_COOLDOWN_MS,
+        namespace: "registration",
+      });
+      recordedClampedCooldownKey = clampedCooldownKey;
+    }
+    if (!topLevel) {
+      return { sent: true as const };
+    }
+    return {
+      sent: false as const,
+      kind: value.kind,
+      key:
+        value.kind === "EXACT"
+          ? value.invite.scopeKey
+          : value.invite.tuteeId,
+      tokenHash: invite.tokenHash,
+      stagedHash,
+      isClamped,
+      clampedCooldownKey,
+      prior,
+      message,
+    };
   });
+  } catch (error) {
+    if (recordedClampedCooldownKey) {
+      clearRateLimitKey(recordedClampedCooldownKey, "registration");
+    }
+    throw error;
+  }
+  if (staged.sent) return { ok: true };
+  try {
+    await emailSender.send(staged.message);
+  } catch (error) {
+    // Compensate outside global locks only if our exact staged challenge is still untouched
+    // so concurrent verification, completion, or staff replacement is never clobbered.
+    try {
+      const restored =
+        staged.kind === "EXACT"
+          ? await db.historicalRecordInvitation.updateMany({
+              where: {
+                scopeKey: staged.key,
+                tokenHash: staged.tokenHash,
+                setupCodeHash: staged.stagedHash,
+                setupVerifiedAt: null,
+                setupUserId: null,
+                setupAttempts: 0,
+                claimedAt: null,
+              },
+              data: staged.prior,
+            })
+          : await db.tuteeHistoryInvitation.updateMany({
+              where: {
+                tuteeId: staged.key,
+                tokenHash: staged.tokenHash,
+                setupCodeHash: staged.stagedHash,
+                setupVerifiedAt: null,
+                setupUserId: null,
+                setupAttempts: 0,
+              },
+              data: staged.prior,
+            });
+      if (staged.isClamped && restored.count === 1) {
+        clearRateLimitKey(staged.clampedCooldownKey, "registration");
+      }
+    } catch {
+      // Preserve the original delivery failure.
+    }
+    throw error;
+  }
+  return { ok: true };
 }
 
 export async function verifyHistoryAccount(

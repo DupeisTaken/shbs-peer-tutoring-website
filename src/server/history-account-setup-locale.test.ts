@@ -6,6 +6,7 @@ const fixture = vi.hoisted(() => ({
   exact: vi.fn(),
   send: vi.fn<(message: EmailMessage) => Promise<void>>(),
   user: { findUnique: vi.fn() },
+  programSettings: { findUnique: vi.fn(async () => null) },
   historicalRecordInvitation: { update: vi.fn() },
 }));
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -37,11 +38,15 @@ import { startHistoryAccount } from "./history-account-setup";
 
 const invite = {
   scopeKey: "reviewed-scope",
+  tokenHash: "synthetic-digest",
   email: "bound@example.test",
   recipientId: "reviewed-recipient",
+  expiresAt: new Date(Date.now() + 7 * 86_400_000),
   setupUserId: null,
   setupCodeHash: null,
   setupCodeExpiresAt: null,
+  setupAttempts: 0,
+  setupVerifiedAt: null,
   emailLocale: "en",
 };
 beforeEach(() => {

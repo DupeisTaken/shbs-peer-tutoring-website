@@ -390,6 +390,19 @@ export function peekRateLimit(
   return { ok: true, remaining: opts.max - activeCount, retryAfterMs: 0 };
 }
 
+/** Remove a single key from its namespace (e.g., rolling back a clamped cooldown on send failure). */
+export function clearRateLimitKey(
+  key: string,
+  namespace?: RateLimitNamespace,
+): void {
+  const ns = namespace ?? resolveRateLimitNamespace(key);
+  const bucket = namespaces.get(ns);
+  if (!bucket) return;
+  if (bucket.entries.delete(normalizeKey(key))) {
+    bucket.soonestExpiresAt = 0;
+  }
+}
+
 /** Clear all rate-limit buckets (for isolated unit tests). */
 export function resetRateLimitsForTest(namespace?: RateLimitNamespace): void {
   if (namespace) {

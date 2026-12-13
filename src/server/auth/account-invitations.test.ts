@@ -2310,3 +2310,53 @@ it("a first valid verified-alias survey preserves canonical credentials and subm
     before.submittedAt,
   );
 });
+
+it("#1014 refreshes an expired displayed survey invitation while the 24h survey is still valid, but keeps attempt-exhausted envelopes locked", async () => {
+  const token = await stagedSurvey(email);
+  const first = await anonymous().accountInvitation.fromSurvey({ token });
+  expect(first.code).toMatch(/^[0-9A-Z]{5}$/);
+
+  // Expire the 15-minute displayed AccountInvitation while the 24-hour StudentSurvey stays valid
+  // (also clear the 60s mail:cooldown SignupQuota to simulate >15 minutes elapsing).
+  await db.accountInvitation.update({
+    where: { id: first.invitationId },
+    data: { expiresAt: new Date(Date.now() - 60_000) },
+  });
+  await db.signupQuota.deleteMany();
+
+  const refreshed = await anonymous().accountInvitation.fromSurvey({ token });
+  expect(refreshed.invitationId).toBe(first.invitationId);
+  expect(refreshed.code).toMatch(/^[0-9A-Z]{5}$/);
+  expect(refreshed.code).not.toBe(first.code);
+  expect(refreshed.proof).not.toBe(first.proof);
+  await expect(
+    inspectAccountInvitation(db, {
+      invitationId: refreshed.invitationId,
+      proof: refreshed.proof!,
+    }),
+  ).resolves.toMatchObject({ kind: "TUTEE", completed: false });
+
+  // Once attempts reach MAX_ATTEMPTS (6), inspect, consumeInvitationLogin, and displayed refresh all reject.
+  await db.accountInvitation.update({
+    where: { id: refreshed.invitationId },
+    data: { attempts: 6, expiresAt: new Date(Date.now() + 600_000) },
+  });
+  await expect(
+    inspectAccountInvitation(db, {
+      invitationId: refreshed.invitationId,
+      proof: refreshed.proof!,
+    }),
+  ).rejects.toThrow("INVITATION_INVALID");
+  await expect(
+    consumeInvitationLogin(refreshed.invitationId, refreshed.proof!),
+  ).resolves.toBeNull();
+
+  await db.accountInvitation.update({
+    where: { id: refreshed.invitationId },
+    data: { expiresAt: new Date(Date.now() - 60_000) },
+  });
+  await db.signupQuota.deleteMany();
+  await expect(
+    anonymous().accountInvitation.fromSurvey({ token }),
+  ).rejects.toThrow("INVITATION_INVALID");
+});

@@ -27,6 +27,56 @@ export function emailDeadline(
   });
 }
 
+/** Pure remaining-validity phrasing for short-lived verification codes.
+ * Rounds down so email copy never overstates a clamped or parent-bounded TTL. */
+export function codeValidityPhrasing(
+  now: Date,
+  expiresAt: Date,
+  locale: EmailLocale = DEFAULT_EMAIL_LOCALE,
+): {
+  within: string;
+  expiresIn: string;
+} {
+  const language = normalizeEmailLocale(locale);
+  const remainingMs = Math.max(0, expiresAt.getTime() - now.getTime());
+  if (remainingMs >= 60_000) {
+    const minutes = Math.floor(remainingMs / 60_000);
+    return {
+      within: emailText(language, {
+        en: `within ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
+        zh: `请在 ${minutes} 分钟内`,
+      }),
+      expiresIn: emailText(language, {
+        en: `expires in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
+        zh: `${minutes} 分钟内有效`,
+      }),
+    };
+  }
+  if (remainingMs >= 1_000) {
+    const seconds = Math.floor(remainingMs / 1_000);
+    return {
+      within: emailText(language, {
+        en: `within ${seconds} ${seconds === 1 ? "second" : "seconds"}`,
+        zh: `请在 ${seconds} 秒内`,
+      }),
+      expiresIn: emailText(language, {
+        en: `expires in ${seconds} ${seconds === 1 ? "second" : "seconds"}`,
+        zh: `${seconds} 秒内有效`,
+      }),
+    };
+  }
+  return {
+    within: emailText(language, {
+      en: "in under 1 second",
+      zh: "请在不到 1 秒内",
+    }),
+    expiresIn: emailText(language, {
+      en: "expires in less than 1 second",
+      zh: "有效期不足 1 秒",
+    }),
+  };
+}
+
 /** One escaped HTML body, one full code panel; text-only delivery keeps code and URL.
  * Callers provide maintained localized prose, never an assembled bilingual string to parse. */
 export function codeEmailCopy(input: {
