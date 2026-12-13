@@ -541,10 +541,9 @@ test("production Compose enforces bounded log rotation and least-privilege servi
   assert.match(bluegreen, /MALLOC_ARENA_MAX:\s*"2"/);
   assert.match(bluegreen, /DATABASE_POOL_MAX:\s*\$\{DATABASE_POOL_MAX:-15\}/);
 
-  const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
-  const runnerStage = dockerfile.split(/^FROM .+ AS runner\s*$/m)[1] ?? "";
-  assert.match(runnerStage, /NODE_OPTIONS="--max-old-space-size=640"/);
-  assert.match(runnerStage, /MALLOC_ARENA_MAX=2/);
+  const entrypoint = readFileSync(path.join(root, "entrypoint.sh"), "utf8");
+  assert.match(entrypoint, /^export NODE_OPTIONS="\$\{NODE_OPTIONS---max-old-space-size=640\}"$/m);
+  assert.match(entrypoint, /^export MALLOC_ARENA_MAX="\$\{MALLOC_ARENA_MAX-2\}"$/m);
 
   const nextConfig = readFileSync(path.join(root, "next.config.js"), "utf8");
   assert.match(nextConfig, /cacheMaxMemorySize:\s*8 \* 1024 \* 1024/);
