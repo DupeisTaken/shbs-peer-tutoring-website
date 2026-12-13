@@ -859,16 +859,18 @@ function RequestCard({
   const detailsId = useId();
   const choicesId = useId();
   const droppedSubjects = row.droppedSubjects ?? [];
+  const activeSubjects = row.subjects.filter(
+    (subject) =>
+      !droppedSubjects.some(
+        (drop) =>
+          drop.subjectId === subject.id || drop.subjectName === subject.name,
+      ),
+  );
   const fulfilled =
     row.state === "OPEN" &&
-    row.subjects.length > 0 &&
-    row.subjects.every(
-      (subject) =>
-        row.pairings.some((pairing) => pairing.subject === subject.name) ||
-        droppedSubjects.some(
-          (drop) =>
-            drop.subjectId === subject.id || drop.subjectName === subject.name,
-        ),
+    activeSubjects.length > 0 &&
+    activeSubjects.every((subject) =>
+      row.pairings.some((pairing) => pairing.subject === subject.name),
     );
   const [collapsed, setCollapsed] = useState(fulfilled);
   const [previousFulfilled, setPreviousFulfilled] = useState(fulfilled);

@@ -1,5 +1,6 @@
 import type { NavQueueCounts } from "~/lib/admin-nav-counts";
 import { requestEmailStatus } from "~/lib/request-email-status";
+import { bySignupPriority } from "~/lib/signup-request-groups";
 import { activeDroppedSubjectIds } from "~/lib/subject-drop";
 import { getFeatures } from "~/server/program/features";
 import { currentStudentSignupPayload } from "~/server/student-signup-answers";
@@ -29,6 +30,7 @@ export type PendingSignupIntakeRow = {
   name: string;
   username: string | null;
   submittedAt: Date;
+  priorityAt: Date | null;
   subjects: { id: string; name: string }[];
 };
 
@@ -73,6 +75,7 @@ export async function getPendingSignupSummary(
             confirmedAt: true,
             invalidatedAt: true,
             submittedAt: true,
+            priorityAt: true,
             payload: true,
             currentPayload: true,
             reviews: {
@@ -170,6 +173,7 @@ export async function getPendingSignupSummary(
       tuteeId: string | null;
       name: string;
       submittedAt: Date;
+      priorityAt: Date | null;
       subjects: { id: string; name: string }[];
     }[] = [];
 
@@ -199,18 +203,21 @@ export async function getPendingSignupSummary(
           .map((id) => subjectById.get(id)?.name)
           .filter((name): name is string => name !== undefined),
       );
-      const hasUnmatchedSubject = requestedSubjects.some(
+      const activeSubjects = requestedSubjects.filter(
         (subject) =>
-          !assignedSubjects.has(subject.name) &&
           !droppedSubjectIds.has(subject.id) &&
           !droppedSubjectNames.has(subject.name),
       );
+      const hasUnmatchedSubject =
+        activeSubjects.length === 0 ||
+        activeSubjects.some((subject) => !assignedSubjects.has(subject.name));
       if (hasUnmatchedSubject) {
         matchingCandidates.push({
           id: row.id,
           tuteeId: row.tuteeId,
           name: input.englishName,
           submittedAt: row.submittedAt,
+          priorityAt: row.priorityAt ?? null,
           subjects: requestedSubjects,
         });
       }
@@ -232,13 +239,16 @@ export async function getPendingSignupSummary(
       }
     }
 
-    const matching: PendingSignupIntakeRow[] = matchingCandidates.map((row) => ({
-      id: row.id,
-      name: row.name,
-      username: row.tuteeId ? (usernameByTuteeId.get(row.tuteeId) ?? null) : null,
-      submittedAt: row.submittedAt,
-      subjects: row.subjects,
-    }));
+    const matching: PendingSignupIntakeRow[] = bySignupPriority(
+      matchingCandidates.map((row) => ({
+        id: row.id,
+        name: row.name,
+        username: row.tuteeId ? (usernameByTuteeId.get(row.tuteeId) ?? null) : null,
+        submittedAt: row.submittedAt,
+        priorityAt: row.priorityAt,
+        subjects: row.subjects,
+      })),
+    );
 
     let legacyPending = 0;
     let unverifiedLegacyCount = 0;
@@ -264,10 +274,7 @@ export async function getPendingSignupSummary(
     };
   };
 
-  if ("$transaction" in db && typeof db.$transaction === "function") {
-    return inTransaction(db, compute, { isolationLevel: "RepeatableRead" });
-  }
-  return compute(db);
+  return inTransaction(db, compute, { isolationLevel: "RepeatableRead" });
 }
 
 type RawQueueCountRow = {
@@ -299,89 +306,31 @@ async function getStaffQueueBreakdown(db: DomainDb, role: string) {
     getPendingSignupSummary(db),
   ]);
 
-  let tutorApplications: number;
-  let tutorRequests: number;
-  let tuteeRequests: number;
-  let accountAppeals: number;
-  let translationDrafts: number;
-  let studentSupport: number | undefined;
-  let pendingCards: number | undefined;
-  let sessionFlags: number;
-  let crewApplications: number | undefined;
-  let crewRequests: number | undefined;
-  let approvals: number | undefined;
-
-  if ("$queryRaw" in db && typeof db.$queryRaw === "function") {
-    const [counts] = await db.$queryRaw<RawQueueCountRow[]>`
-      SELECT
-        (SELECT COUNT(*)::int FROM "TutorApplication" WHERE "invalidatedAt" IS NULL AND status IN ('PENDING', 'INTERVIEW')) AS "tutorApplications",
-        (SELECT COUNT(*)::int FROM "TutorStatusRequest" WHERE state = 'PENDING') AS "tutorRequests",
-        (SELECT COUNT(*)::int FROM "TuteeRemovalRequest" WHERE kind = 'VOLUNTARY' AND state = 'PENDING') AS "tuteeRequests",
-        (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
-        (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
-        (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') ELSE 0 END) AS "studentSupport",
-        (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "DisciplinaryCard" WHERE "reviewStatus" = 'PENDING') ELSE 0 END) AS "pendingCards",
-        (SELECT COUNT(*)::int FROM "SessionFlag" WHERE state = 'PENDING') AS "sessionFlags",
-        (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "CrewApplication" WHERE status = 'PENDING') ELSE 0 END) AS "crewApplications",
-        (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "CrewStatusRequest" WHERE state = 'PENDING') ELSE 0 END) AS "crewRequests",
-        (CASE WHEN ${isAdminTier} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvals"
-    `;
-    tutorApplications = counts?.tutorApplications ?? 0;
-    tutorRequests = counts?.tutorRequests ?? 0;
-    tuteeRequests = counts?.tuteeRequests ?? 0;
-    accountAppeals = counts?.accountAppeals ?? 0;
-    translationDrafts = counts?.translationDrafts ?? 0;
-    studentSupport = features.DISCIPLINE ? (counts?.studentSupport ?? 0) : undefined;
-    pendingCards = features.DISCIPLINE ? (counts?.pendingCards ?? 0) : undefined;
-    sessionFlags = counts?.sessionFlags ?? 0;
-    crewApplications = features.CREW ? (counts?.crewApplications ?? 0) : undefined;
-    crewRequests = features.CREW ? (counts?.crewRequests ?? 0) : undefined;
-    approvals = isAdminTier ? (counts?.approvals ?? 0) : undefined;
-  } else {
-    [
-      tutorApplications,
-      tutorRequests,
-      tuteeRequests,
-      accountAppeals,
-      translationDrafts,
-      studentSupport,
-      pendingCards,
-      sessionFlags,
-      crewApplications,
-      crewRequests,
-      approvals,
-    ] = await Promise.all([
-      db.tutorApplication.count({
-        where: {
-          invalidatedAt: null,
-          status: { in: ["PENDING", "INTERVIEW"] },
-        },
-      }),
-      db.tutorStatusRequest.count({ where: { state: "PENDING" } }),
-      db.tuteeRemovalRequest.count({
-        where: { kind: "VOLUNTARY", state: "PENDING" },
-      }),
-      db.accountAppeal.count({ where: { state: "PENDING" } }),
-      db.translationDraft.count({ where: { state: "PENDING" } }),
-      features.DISCIPLINE
-        ? db.studentAppeal.count({ where: { state: "PENDING" } })
-        : Promise.resolve(undefined),
-      features.DISCIPLINE
-        ? db.disciplinaryCard.count({ where: { reviewStatus: "PENDING" } })
-        : Promise.resolve(undefined),
-      db.sessionFlag.count({ where: { state: "PENDING" } }),
-      features.CREW
-        ? db.crewApplication.count({ where: { status: "PENDING" } })
-        : Promise.resolve(undefined),
-      features.CREW
-        ? db.crewStatusRequest.count({ where: { state: "PENDING" } })
-        : Promise.resolve(undefined),
-      // Coordinators track only their own proposals and cannot review the collective queue.
-      isAdminTier
-        ? db.approvalRequest.count({ where: { state: "PENDING" } })
-        : Promise.resolve(undefined),
-    ]);
-  }
+  const [counts] = await db.$queryRaw<RawQueueCountRow[]>`
+    SELECT
+      (SELECT COUNT(*)::int FROM "TutorApplication" WHERE "invalidatedAt" IS NULL AND status IN ('PENDING', 'INTERVIEW')) AS "tutorApplications",
+      (SELECT COUNT(*)::int FROM "TutorStatusRequest" WHERE state = 'PENDING') AS "tutorRequests",
+      (SELECT COUNT(*)::int FROM "TuteeRemovalRequest" WHERE kind = 'VOLUNTARY' AND state = 'PENDING') AS "tuteeRequests",
+      (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
+      (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
+      (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') ELSE 0 END) AS "studentSupport",
+      (CASE WHEN ${features.DISCIPLINE} THEN (SELECT COUNT(*)::int FROM "DisciplinaryCard" WHERE "reviewStatus" = 'PENDING') ELSE 0 END) AS "pendingCards",
+      (SELECT COUNT(*)::int FROM "SessionFlag" WHERE state = 'PENDING') AS "sessionFlags",
+      (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "CrewApplication" WHERE status = 'PENDING') ELSE 0 END) AS "crewApplications",
+      (CASE WHEN ${features.CREW} THEN (SELECT COUNT(*)::int FROM "CrewStatusRequest" WHERE state = 'PENDING') ELSE 0 END) AS "crewRequests",
+      (CASE WHEN ${isAdminTier} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvals"
+  `;
+  const tutorApplications = counts?.tutorApplications ?? 0;
+  const tutorRequests = counts?.tutorRequests ?? 0;
+  const tuteeRequests = counts?.tuteeRequests ?? 0;
+  const accountAppeals = counts?.accountAppeals ?? 0;
+  const translationDrafts = counts?.translationDrafts ?? 0;
+  const studentSupport = features.DISCIPLINE ? (counts?.studentSupport ?? 0) : undefined;
+  const pendingCards = features.DISCIPLINE ? (counts?.pendingCards ?? 0) : undefined;
+  const sessionFlags = counts?.sessionFlags ?? 0;
+  const crewApplications = features.CREW ? (counts?.crewApplications ?? 0) : undefined;
+  const crewRequests = features.CREW ? (counts?.crewRequests ?? 0) : undefined;
+  const approvals = isAdminTier ? (counts?.approvals ?? 0) : undefined;
 
   // Unverified signups stay hidden by default on /admin/requests and must not
   // appear as notification badges or inflate Action Queue / Activity totals.
