@@ -31,10 +31,16 @@ import {
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { useActionReview } from "~/app/_components/ui/action-review";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+
+const invalidateIfPresent = (target?: InvalidationTarget) =>
+  target ? invalidateAndReport(target) : Promise.resolve();
 
 const EMPTY = { label: "", dayOfWeek: 1, startTime: "15:30", endTime: "16:30" };
 
@@ -134,6 +140,7 @@ export default function TimeSlotsPage() {
   const invalidate = () =>
     settleRefreshes([
       () => invalidateAndReport(utils.admin.timeSlots),
+      () => invalidateIfPresent(utils.admin?.rooms),
       () => invalidateAndReport(utils.admin.pairings),
       () => invalidateAndReport(utils.tutor.myPairings),
       () => invalidateAndReport(utils.tutor.schedule),
@@ -142,10 +149,7 @@ export default function TimeSlotsPage() {
       () => invalidateAndReport(utils.notification.unreadCount),
       () => invalidateAndReport(utils.studentWorkflow.mine),
       () => invalidateAndReport(utils.pairingGroups.mine),
-      () =>
-        utils.sessionPlanning?.agenda
-          ? invalidateAndReport(utils.sessionPlanning.agenda)
-          : Promise.resolve(),
+      () => invalidateIfPresent(utils.sessionPlanning?.agenda),
       () => invalidateWorkloads(utils, true),
     ]);
   // Catalogue edits can allocate several rooms. An accepted write must never
@@ -286,8 +290,9 @@ export default function TimeSlotsPage() {
         return (
         <ProfileDialog
           title={t("admin.timeslots.addSlot")}
-          pending={create.isPending}
+          pending={create.isPending || synchronizing}
           onClose={() => {
+            if (create.isPending || synchronizing) return;
             resetCreateValidation();
             setCreateOpen(false);
           }}
@@ -429,7 +434,7 @@ export default function TimeSlotsPage() {
         );
       })()}
       {!readOnly && !proposalId && (create.error ?? update.error) && (
-        <p className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-red-600">
           {(create.error ?? update.error)?.message}
         </p>
       )}
@@ -516,35 +521,7 @@ export default function TimeSlotsPage() {
                                 </p>
                               ),
                               commit: () => del.mutateAsync({ id: s.id }),
-                              refresh: () =>
-                                settleRefreshes([
-                                  () =>
-                                    invalidateAndReport(utils.admin.timeSlots),
-                                  () =>
-                                    invalidateAndReport(utils.admin.pairings),
-                                  () =>
-                                    invalidateAndReport(utils.tutor.myPairings),
-                                  () =>
-                                    invalidateAndReport(utils.tutor.schedule),
-                                  () => invalidateWorkloads(utils, true),
-                                  () => invalidateAndReport(utils.student.me),
-                                  () =>
-                                    invalidateAndReport(
-                                      utils.studentWorkflow.mine,
-                                    ),
-                                  () =>
-                                    invalidateAndReport(
-                                      utils.pairingGroups.mine,
-                                    ),
-                                  () =>
-                                    invalidateAndReport(
-                                      utils.notification.list,
-                                    ),
-                                  () =>
-                                    invalidateAndReport(
-                                      utils.notification.unreadCount,
-                                    ),
-                                ]),
+                              refresh: invalidate,
                               approvalId: queuedApprovalId,
                             });
                           }}
@@ -582,8 +559,9 @@ export default function TimeSlotsPage() {
         <Modal
           title={`${t("admin.timeslots.edit")}: ${editing.label}`}
           wide
-          busy={update.isPending}
+          busy={update.isPending || synchronizing}
           onClose={() => {
+            if (update.isPending || synchronizing) return;
             update.reset();
             resetEditValidation();
             setEditing(null);
@@ -592,8 +570,9 @@ export default function TimeSlotsPage() {
             <>
               <Button
                 data-dialog-autofocus
-                disabled={update.isPending}
+                disabled={update.isPending || synchronizing}
                 onClick={() => {
+                  if (update.isPending || synchronizing) return;
                   update.reset();
                   resetEditValidation();
                   setEditing(null);
@@ -625,7 +604,7 @@ export default function TimeSlotsPage() {
                 }}
               >
                 {t(
-                  update.isPending
+                  update.isPending || synchronizing
                     ? "admin.timeslots.saving"
                     : "admin.timeslots.save",
                 )}
