@@ -102,6 +102,9 @@ function TutorInterviewApproval({
             ? [() => invalidateAndReport(utils.admin.activitySummary)]
             : []),
           () => utils.interviewManagement.options.invalidate(),
+          ...(utils.subjectAvailability?.options
+            ? [() => utils.subjectAvailability.options.invalidate()]
+            : []),
           async () => {
             // The dashboard total is server-rendered. Verify a fresh read, then
             // replace that payload while preserving independent client drafts.
@@ -322,7 +325,9 @@ function VoteForm({
       // pages. Wait for every active variant before releasing this vote owner.
       await settleRefreshes([
         () => invalidateAndReport(utils.tutor.myInterviews),
-        () => invalidateAndReport(utils.personalSchedule.interviews),
+        ...(utils.personalSchedule?.interviews
+          ? [() => invalidateAndReport(utils.personalSchedule.interviews)]
+          : []),
       ]);
       setSyncFailed(false);
     } catch {
@@ -879,7 +884,7 @@ function InterviewRow({
           {t("interviewReview.decisionPending")}
         </p>
       )}
-      {/* Member voting belongs in Schedule; the chair workspace links there instead. */}
+      {/* Panelists and chairs can vote directly here; Schedule links remain when showVote is false. */}
       {showVote ? (
         voteForm ?? (
           <VoteForm
@@ -1225,7 +1230,7 @@ export function MyInterviews({
             <InterviewRow
               key={a.id}
               interview={a}
-              showVote={!chairOnly}
+              showVote
               hidden={!isOpenInterview(a) && !historyOpen}
               approvalBlocked={!!approval}
               onApprove={(comment, version) =>

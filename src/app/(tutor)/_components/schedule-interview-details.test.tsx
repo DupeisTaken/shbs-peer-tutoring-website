@@ -450,24 +450,21 @@ it("separates chair duties from member voting in the chair workspace and links t
   expect(screen.getByText("Applicant chair-legacy")).toBeTruthy();
   expect(screen.queryByText("Applicant panelist")).toBeNull();
   expect(screen.getByText("interviewReview.chairNeedsUpdate")).toBeTruthy();
-  // Strict split: no member vote form in the chair workspace.
+  // Chairs can cast or update their vote directly inside the chair workspace.
   expect(
-    screen.queryByLabelText("tutor.interviews.voteCommentPlaceholder"),
+    screen.getAllByLabelText("tutor.interviews.voteCommentPlaceholder"),
+  ).toHaveLength(2);
+  expect(
+    screen.getAllByRole("button", { name: /tutor.interviews.accept/ }),
+  ).toHaveLength(2);
+  expect(
+    screen.queryByRole("link", { name: "tutor.interviews.voteInSchedule" }),
   ).toBeNull();
   expect(
-    screen.queryByRole("button", { name: /tutor.interviews.accept/ }),
+    screen.queryByRole("link", {
+      name: "tutor.interviews.updateVoteInSchedule",
+    }),
   ).toBeNull();
-  // Dated chair interview links to its calendar event; unscheduled links to Schedule's interview dialog.
-  expect(
-    screen
-      .getByRole("link", { name: "tutor.interviews.voteInSchedule" })
-      .getAttribute("href"),
-  ).toBe("#interview-chair-dated");
-  expect(
-    screen
-      .getByRole("link", { name: "tutor.interviews.updateVoteInSchedule" })
-      .getAttribute("href"),
-  ).toBe("#tutor-appointments");
   // Live chair authority still gates scheduling/decision controls.
   expect(screen.getAllByLabelText("tutor.interviews.setTime")).toHaveLength(1);
 });

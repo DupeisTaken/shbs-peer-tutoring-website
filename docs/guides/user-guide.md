@@ -222,7 +222,7 @@ See the [tutee policy draft](../../prisma/policies/tutee-policy.en.md) or [中�
 | Tab | What it holds |
 | --- | --- |
 | **Schedule** | **My Agenda** (dated tutoring, assigned interviews, personal meetings), **Needs Attention** summary, and collapsed **Room Schedule** disclosure |
-| **Interview Chair** *(when chairing)* | Chair **Interviews to Conduct** (scheduling times, reviewing panel votes, manual **Refresh**, final decisions, links back to **Schedule** to cast your own vote, and collapsed **Completed interviews**) |
+| **Interview Chair** *(when chairing)* | Chair **Interviews to Conduct** (scheduling times, casting your own vote inline, reviewing panel votes, manual **Refresh**, final decisions with initial subject confirmation, and collapsed **Completed interviews**) |
 | **Pairings** | **My Pairings** recurring assignment cards, schedule setup, tutee **Details**, and **Combine groups** / **Split this group** |
 | **Preferences** | Entrance cards (**Edit availability ↗**, **Edit willingness ↗**, **Request qualification ↗**) opening modal editors that retain drafts across close/reopen |
 | **History & Hours** | **Service Hours** period totals and breakdowns, **Crew Hours** (separate if applicable), **Meeting History**, and past records |
@@ -246,8 +246,8 @@ Pending tutors must confirm whether to participate before tutoring actions appea
 
 **Interviews (Schedule tab, Interview Chair tab & Tutor Applications):**
 
-- Every assigned panelist—including the chair—casts and updates their own vote from the interview event in **Schedule** (or via **Interviews & History** for unscheduled or past interviews).
-- Chairs manage scheduling, panel-vote review (with a manual **Refresh** button), and final decisions in the separate **Interview Chair** tab (expanded by default, earliest/overdue first, with a collapsed **Completed interviews** section and links back to **Schedule** to vote; drafts survive tab switches and refreshes).
+- Every assigned panelist can cast and update their vote from the interview event in **Schedule** (or via **Interviews & History** for unscheduled or past interviews); chairs can also vote directly inside **Interview Chair**.
+- Chairs manage scheduling (which notifies panelists, notifies existing-tutor qualification applicants in-app, and emails initial applicants the confirmed time), inline chair voting, panel-vote review (with an in-app alert when all panel votes are in plus a manual **Refresh** button), and final decisions in the **Interview Chair** tab (expanded by default, earliest/overdue first, with a collapsed **Completed interviews** section; drafts survive tab switches and refreshes).
 - Panels require **3–8** active distinct tutors (at least one qualified in a requested subject) and an **Admin** or **Head** chair (Coordinators may vote but cannot chair). Collapsed and expanded application cards display `{accepts} accept · {rejects} reject` once votes exist.
 - Every panelist must vote before a final decision; majority decides, with the chair breaking ties.
 - **Approving an initial application** does not restore tutoring access previously revoked by management—Admin/Head must restore access in **Users & Roles** first. Ordinary archived tutors without a restriction can return normally.
@@ -263,7 +263,7 @@ In **Tutor Applications**, open an initial request (pending or interview stage, 
 ### Start tutoring
 
 1. Click **Become a Tutor** (`/tutor` → `/tutor-signup`), choose up to three subjects, explain your qualifications, sign the current policy, and submit. (Retrying while an application is under review keeps the original submission without duplicating notifications.)
-2. After panel voting, the assigned Admin/Head chair clicks **Approve**, records completion time, duration, and attending panelists, and confirms **Approve & award hours**. One transaction accepts the applicant, credits `minutes / 60` hours per attendee, prepares the registration code (or links a verified account), and notifies Admin/Head. Initial acceptance does not wait for a second Head approval.
+2. After panel voting, the assigned Admin/Head chair clicks **Approve**, records completion time, duration, and attending panelists, optionally confirms which applied subjects to grant immediately (inheriting lower levels in the same course group), and confirms **Approve & award hours**. One transaction accepts the applicant, confirms selected initial subject qualifications, credits `minutes / 60` hours per attendee, prepares the registration code (or links a verified account), and notifies Admin/Head. Initial acceptance does not wait for a second Head approval.
    - For rejected interviews, legacy records, or separate completion entry, staff use **Tutor Applications → Interview Records → Record completion & award hours** (or **Correct completion & hours** using original evidenced physical-panel candidates with version checks to replace source-owned automatic credits while keeping historical chair and period).
    - For completed additional-subject/higher-level approvals—including after an audited open-panel repair that replaced ineligible panelists while preserving recorded completion and earned service—the chair confirms **Review qualification approval → Approve qualification**, reusing that recorded service unchanged.
 3. Redeem your emailed registration code or setup link at `/register-account`, verify your email, set a password, and accept the current tutor policy on your workspace.

@@ -414,3 +414,70 @@ export function signupAppealEmailCopy(input: {
     presentation: { locale, preview, body, eyebrow },
   };
 }
+
+/** Applicant-facing interview schedule notice. Shares only the confirmed instant and timezone,
+ * never internal panelist names, votes, or review notes. */
+export function interviewScheduledEmailCopy(input: {
+  startsAt: Date;
+  timeZone: string;
+  rescheduled?: boolean;
+  locale?: EmailLocale;
+}) {
+  const locale = normalizeEmailLocale(input.locale);
+  const time = new Intl.DateTimeFormat(locale, {
+    dateStyle: "long",
+    timeStyle: "short",
+    timeZone: input.timeZone,
+  }).format(input.startsAt);
+  const eyebrow = emailText(locale, {
+    en: "TUTOR INTERVIEW",
+    zh: "辅导伙伴面试",
+  });
+  const subject = emailText(
+    locale,
+    input.rescheduled
+      ? {
+          en: "Your tutor interview time was updated",
+          zh: "你的辅导伙伴面试时间已更新",
+        }
+      : {
+          en: "Your tutor interview is scheduled",
+          zh: "你的辅导伙伴面试时间已安排",
+        },
+  );
+  const preview = emailText(
+    locale,
+    input.rescheduled
+      ? {
+          en: `Updated interview time: ${time} (${input.timeZone}).`,
+          zh: `更新后的面试时间：${time}（${input.timeZone}）。`,
+        }
+      : {
+          en: `Scheduled interview time: ${time} (${input.timeZone}).`,
+          zh: `面试时间：${time}（${input.timeZone}）。`,
+        },
+  );
+  const body = [
+    emailText(
+      locale,
+      input.rescheduled
+        ? {
+            en: `Your peer tutor interview time has been updated to ${time} (${input.timeZone}).`,
+            zh: `你的辅导伙伴面试时间已更新为 ${time}（${input.timeZone}）。`,
+          }
+        : {
+            en: `Your peer tutor interview is scheduled for ${time} (${input.timeZone}).`,
+            zh: `你的辅导伙伴面试已安排在 ${time}（${input.timeZone}）。`,
+          },
+    ),
+    emailText(locale, {
+      en: "Please plan to attend at this time. If you need to reschedule, contact the program team.",
+      zh: "请按时参加。如需调整时间，请联系项目团队。",
+    }),
+  ].join("\n\n");
+  return {
+    subject,
+    text: body,
+    presentation: { locale, preview, body, eyebrow },
+  };
+}

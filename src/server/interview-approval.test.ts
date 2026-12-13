@@ -12,6 +12,10 @@ import { interviewHoursId } from "~/server/interview-hours";
 import { lockAccountProfile } from "~/server/account-profile";
 import { promoteApplicantToTutor } from "~/server/tutors/promote";
 import { reconcileApplication } from "~/server/tutors/application-status";
+import {
+  applyAdmissionRecovery,
+  inspectAdmissionRecovery,
+} from "~/server/recovery/admission";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -1818,3 +1822,176 @@ it.each(["COORDINATOR", "TUTOR"] as const)(
     });
   },
 );
+
+it("atomically confirms selected initial subject qualifications during interview approval and enforces idempotency", async () => {
+  await db.subject.create({
+    data: { id: "unapplied-subject", name: "Unapplied Chemistry" },
+  });
+  const { app, input } = await fixture();
+  await expect(
+    caller().tutor.decideInterview({
+      ...input,
+      approvedSubjectIds: ["unapplied-subject"],
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+  const withSubjects = { ...input, approvedSubjectIds: ["subject"] };
+  await caller().tutor.decideInterview(withSubjects);
+  const saved = await outcome(app.id);
+  expect(saved.app.promotedTutorId).toBeTruthy();
+  const promotedTutorId = saved.app.promotedTutorId!;
+  const quals = await db.tutorQualification.findMany({
+    where: { tutorId: promotedTutorId },
+    include: { grants: true },
+  });
+  expect(quals).toHaveLength(1);
+  expect(quals[0]).toMatchObject({
+    subjectId: "subject",
+    status: "APPROVED",
+    approvedById: "chair",
+  });
+  expect(quals[0]?.grants.map((g) => g.subjectId)).toEqual(["subject"]);
+  const auditCount = await db.auditLog.count({
+    where: {
+      operation: "tutor.decideInterview",
+      entity: "TutorQualification",
+    },
+  });
+  expect(auditCount).toBe(1);
+
+  // Exact retry succeeds without duplicating qualifications.
+  await caller().tutor.decideInterview(withSubjects);
+  expect(
+    await db.tutorQualification.count({
+      where: { tutorId: promotedTutorId },
+    }),
+  ).toBe(1);
+
+  // Mismatched subject list on retry is rejected as CONFLICT.
+  await expect(
+    caller().tutor.decideInterview(input),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // Real Postgres recovery capture validates TutorQualification and QualificationGrant rows.
+  const recoveryAction = await db.recoveryAction.findFirstOrThrow({
+    where: { applicationId: app.id },
+  });
+  const plan = await inspectAdmissionRecovery(db, {
+    actionId: recoveryAction.id,
+  });
+  expect(plan.blockers).toEqual([]);
+  expect(plan.coverage).toBe("COMPLETE");
+  expect(plan.websiteEligible).toBe(true);
+
+  // Applying admission recovery deletes the newly inserted qualification and grants cleanly.
+  await applyAdmissionRecovery(
+    db,
+    {
+      actionId: recoveryAction.id,
+      expectedFingerprint: plan.fingerprint,
+      reason: "Audit regression check for initial qualification recovery",
+      clientKey: "11111111-1111-4111-8111-111111111111",
+    },
+    { id: "head" },
+  );
+  expect(
+    await db.tutorQualification.count({
+      where: { tutorId: promotedTutorId },
+    }),
+  ).toBe(0);
+  expect(
+    await db.qualificationGrant.count({
+      where: { tutorId: promotedTutorId },
+    }),
+  ).toBe(0);
+});
+
+it("notifies the panel chair once when the final missing non-chair panelist casts a vote", async () => {
+  const app = await db.tutorApplication.create({
+    data: {
+      name: "Synthetic Voting Candidate",
+      email: "voting@example.test",
+      status: "INTERVIEW",
+      subjectIntents: { create: { subjectId: "subject" } },
+      interviewers: {
+        create: [
+          { tutorId: "chair-tutor", isHead: true },
+          { tutorId: "head-tutor" },
+          { tutorId: "member-tutor" },
+        ],
+      },
+      votes: {
+        create: [{ tutorId: "chair-tutor", accept: true, comment: "Strong" }],
+      },
+    },
+  });
+
+  // Second vote: still 1 missing, so no interview_votes_ready notice yet.
+  await caller("head").tutor.castInterviewVote({
+    applicationId: app.id,
+    accept: true,
+    comment: "Good demo",
+  });
+  expect(
+    await db.notification.count({ where: { event: "interview_votes_ready" } }),
+  ).toBe(0);
+
+  // Final missing vote: chair receives interview_votes_ready once.
+  await caller("member").tutor.castInterviewVote({
+    applicationId: app.id,
+    accept: true,
+    comment: "Agreed",
+  });
+  const notices = await db.notification.findMany({
+    where: { event: "interview_votes_ready" },
+  });
+  expect(notices).toHaveLength(1);
+  expect(notices[0]).toMatchObject({
+    userId: "chair",
+    category: "applications",
+    link: "/dashboard#chair-interviews",
+  });
+
+  // Re-voting after voting does not emit a duplicate ready notice.
+  await caller("member").tutor.castInterviewVote({
+    applicationId: app.id,
+    accept: false,
+    comment: "Changed mind",
+  });
+  expect(
+    await db.notification.count({ where: { event: "interview_votes_ready" } }),
+  ).toBe(1);
+});
+
+it("notifies qualification applicants in-app when the chair sets or changes an interview time", async () => {
+  const app = await db.tutorApplication.create({
+    data: {
+      type: "ADDITIONAL_SUBJECT",
+      name: "Synthetic coordinator",
+      email: "coordinator@example.test",
+      requestedTutorId: "coordinator-tutor",
+      requestedSubjectId: "subject",
+      qualificationReason: "Completed AP course",
+      status: "INTERVIEW",
+      subjectIntents: { create: { subjectId: "subject" } },
+      interviewers: {
+        create: [
+          { tutorId: "chair-tutor", isHead: true },
+          { tutorId: "head-tutor" },
+          { tutorId: "member-tutor" },
+        ],
+      },
+    },
+  });
+  const scheduledAt = new Date("2026-11-15T08:00:00.000Z");
+  await caller("chair").tutor.setInterviewTime({
+    applicationId: app.id,
+    interviewAt: scheduledAt,
+    expectedUpdatedAt: app.updatedAt,
+  });
+  const applicantNotices = await db.notification.findMany({
+    where: { userId: "coordinator", event: "interview_scheduled" },
+  });
+  expect(applicantNotices).toHaveLength(1);
+  expect(applicantNotices[0]?.link).toBe("/dashboard#qualification-requests");
+});

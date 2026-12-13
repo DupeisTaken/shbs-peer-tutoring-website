@@ -22,7 +22,10 @@ import {
   lockTutorContinuationRequests,
   reconcileTutorContinuations,
 } from "~/server/student-continuation-assignment";
-import { lockCatalogue } from "~/server/qualifications";
+import { approveQualification, lockCatalogue } from "~/server/qualifications";
+import { normalizeEmailLocale } from "~/lib/email-locale";
+import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
+import { interviewScheduledEmailCopy } from "~/server/email/direct-email-copy";
 import {
   notificationList,
   notificationCard,
@@ -1986,9 +1989,17 @@ export const tutorRouter = createTRPCRouter({
             decidedByTutor: { select: { englishName: true } },
             subjectIntents: {
               select: {
+                subjectId: true,
                 taken: true,
                 grade: true,
-                subject: { select: { name: true } },
+                subject: {
+                  select: {
+                    id: true,
+                    name: true,
+                    active: true,
+                    level: { select: { name: true, active: true } },
+                  },
+                },
               },
             },
             interviewers: {
@@ -2092,8 +2103,17 @@ export const tutorRouter = createTRPCRouter({
         expectedUpdatedAt: z.coerce.date().optional(),
       }),
     )
-    .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
+    .mutation(async ({ ctx, input }) => {
+      let candidateEmail:
+        | {
+            to: string;
+            startsAt: Date;
+            timeZone: string;
+            rescheduled: boolean;
+            locale: ReturnType<typeof normalizeEmailLocale>;
+          }
+        | undefined;
+      const updated = await inTransaction(ctx.db, async (tx) => {
         // Canonical order: username-namespace -> User FOR SHARE -> policy:tutor-policy
         // -> application-review. Holding username-namespace also serializes Notification
         // inserts with account deletion; panel replacement uses this same lock, so recheck
@@ -2145,7 +2165,16 @@ export const tutorRouter = createTRPCRouter({
         await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
         const application = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
-          select: { status: true, invalidatedAt: true, updatedAt: true },
+          select: {
+            status: true,
+            invalidatedAt: true,
+            updatedAt: true,
+            interviewAt: true,
+            type: true,
+            email: true,
+            emailLocale: true,
+            requestedTutorId: true,
+          },
         });
         assertRequestProcessable(application);
         if (application.status === "RECALLED")
@@ -2170,11 +2199,11 @@ export const tutorRouter = createTRPCRouter({
             message:
               "This interview changed since you loaded it. Reload and try again.",
           });
-        const updated = await tx.tutorApplication.update({
+        const saved = await tx.tutorApplication.update({
           where: { id: input.applicationId },
           data: { interviewAt: input.interviewAt },
         });
-        // Tell the rest of the panel when a time is set (it shows on their dashboard).
+        // Tell the rest of the panel (and the candidate) when a time is set or changed.
         if (input.interviewAt) {
           const panel = await tx.interviewAssignment.findMany({
             where: {
@@ -2194,8 +2223,8 @@ export const tutorRouter = createTRPCRouter({
                   timeZone: tz,
                 },
                 {
-                  en: `Interview scheduled for ${updated.name} on ${notificationInstant(input.interviewAt, tz, "en")}.`,
-                  zh: `已为 ${updated.name} 安排面试，时间：${notificationInstant(input.interviewAt, tz, "zh")}。`,
+                  en: `Interview scheduled for ${saved.name} on ${notificationInstant(input.interviewAt, tz, "en")}.`,
+                  zh: `已为 ${saved.name} 安排面试，时间：${notificationInstant(input.interviewAt, tz, "zh")}。`,
                 },
               ),
               title: "Interview scheduled",
@@ -2204,10 +2233,75 @@ export const tutorRouter = createTRPCRouter({
             },
             tx,
           );
+          const timeChanged =
+            application.interviewAt?.getTime() !== input.interviewAt.getTime();
+          if (timeChanged) {
+            if (
+              application.type !== "INITIAL" &&
+              application.requestedTutorId &&
+              application.requestedTutorId !== ctx.session.tutorId &&
+              !panel.some((p) => p.tutorId === application.requestedTutorId)
+            ) {
+              // Existing tutor requesting an additional subject or higher level.
+              await notifyTutors(
+                [application.requestedTutorId],
+                {
+                  ...notificationInAppEvent(
+                    "interview_scheduled",
+                    {
+                      startsAt: input.interviewAt.toISOString(),
+                      timeZone: tz,
+                    },
+                    {
+                      en: `Your qualification interview is scheduled for ${notificationInstant(input.interviewAt, tz, "en")}.`,
+                      zh: `你的科目资格面试已安排在 ${notificationInstant(input.interviewAt, tz, "zh")}。`,
+                    },
+                  ),
+                  title: "Interview scheduled",
+                  body: `Your qualification interview is scheduled for ${new Intl.DateTimeFormat("en", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }).format(input.interviewAt)}.`,
+                  link: "/dashboard#qualification-requests",
+                },
+                tx,
+              );
+            } else if (application.type === "INITIAL") {
+              const email = application.email.trim().toLowerCase();
+              if (
+                z.string().email().safeParse(email).success &&
+                isEmailDeliveryAvailable("PROGRAM")
+              ) {
+                candidateEmail = {
+                  to: email,
+                  startsAt: input.interviewAt,
+                  timeZone: tz,
+                  rescheduled: application.interviewAt !== null,
+                  locale: normalizeEmailLocale(application.emailLocale),
+                };
+              }
+            }
+          }
         }
-        return updated;
-      }),
-    ),
+        return saved;
+      });
+      // Send applicant interview notice post-commit best-effort so transient SMTP failures
+      // never roll back the saved schedule.
+      if (candidateEmail) {
+        try {
+          await emailSender.send({
+            category: "PROGRAM",
+            to: candidateEmail.to,
+            ...interviewScheduledEmailCopy({
+              startsAt: candidateEmail.startsAt,
+              timeZone: candidateEmail.timeZone,
+              rescheduled: candidateEmail.rescheduled,
+              locale: candidateEmail.locale,
+            }),
+          });
+        } catch {
+          /* Best-effort candidate email; schedule update already committed. */
+        }
+      }
+      return updated;
+    }),
 
   /**
    * Cast (or update) the caller's interview vote for an application. Any assigned panelist
@@ -2258,7 +2352,16 @@ export const tutorRouter = createTRPCRouter({
         }
         await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
         const comment = input.comment?.trim() ? input.comment.trim() : null;
-        return tx.interviewVote.upsert({
+        const existingVote = await tx.interviewVote.findUnique({
+          where: {
+            applicationId_tutorId: {
+              applicationId: input.applicationId,
+              tutorId: ctx.session.tutorId,
+            },
+          },
+          select: { tutorId: true },
+        });
+        const vote = await tx.interviewVote.upsert({
           where: {
             applicationId_tutorId: {
               applicationId: input.applicationId,
@@ -2273,6 +2376,43 @@ export const tutorRouter = createTRPCRouter({
             comment,
           },
         });
+        // Notify the chair once when the final missing panelist submits their vote.
+        if (!existingVote) {
+          const panel = await tx.interviewAssignment.findMany({
+            where: { applicationId: input.applicationId },
+            select: { tutorId: true, isHead: true },
+          });
+          const chair = panel.find((person) => person.isHead);
+          if (chair && chair.tutorId !== ctx.session.tutorId) {
+            const votedCount = await tx.interviewVote.count({
+              where: {
+                applicationId: input.applicationId,
+                tutorId: { in: panel.map((person) => person.tutorId) },
+              },
+            });
+            if (panel.length > 0 && votedCount === panel.length) {
+              const link =
+                app.type === "INITIAL"
+                  ? "/dashboard#chair-interviews"
+                  : `/admin/applications#application-${app.id}`;
+              await notifyTutors(
+                [chair.tutorId],
+                {
+                  ...notificationInAppEvent("interview_votes_ready", undefined, {
+                    en: `All panel votes are in for ${app.name}. Open the interview to record the final decision.`,
+                    zh: `${app.name} 的面试小组已全部完成投票，可前往记录最终决定。`,
+                  }),
+                  title: "Interview ready for decision",
+                  body: `All panel votes are in for ${app.name}.`,
+                  link,
+                  inAppOnly: true,
+                },
+                tx,
+              );
+            }
+          }
+        }
+        return vote;
       }),
     ),
 
@@ -2288,6 +2428,7 @@ export const tutorRouter = createTRPCRouter({
         comment: z.string().trim().min(1, "Add a brief comment").max(500),
         expectedUpdatedAt,
         completion: interviewServiceInput.optional(),
+        approvedSubjectIds: z.array(z.string().min(1)).max(10).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) =>
@@ -2308,7 +2449,8 @@ export const tutorRouter = createTRPCRouter({
           chairUserId = proposal.requesterId;
         }
         // Canonical order: username-namespace -> account-profile:* (only on accept, matching
-        // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> application-review.
+        // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> course-catalogue
+        // (when confirming initial subjects) -> application-review.
         const prelockedProfileIds = input.accept
           ? await resolvePromotionProfileLockIds(tx, input.applicationId)
           : [];
@@ -2320,6 +2462,9 @@ export const tutorRouter = createTRPCRouter({
             : [ctx.session.user.id],
         );
         await lockPolicy(tx, "tutor-policy");
+        if (input.accept && (input.approvedSubjectIds?.length ?? 0) > 0) {
+          await lockCatalogue(tx);
+        }
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");
         if (reviewId) {
@@ -2405,13 +2550,34 @@ export const tutorRouter = createTRPCRouter({
 
         const before = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
-          include: { interviewers: true },
+          include: {
+            interviewers: true,
+            subjectIntents: { select: { subjectId: true } },
+          },
         });
         if (before.type !== "INITIAL" || before.status === "RECALLED")
           throw new TRPCError({
             code: "CONFLICT",
             message: "This application cannot receive this interview decision.",
           });
+        const requestedQualifications = input.accept
+          ? [...new Set(input.approvedSubjectIds ?? [])]
+          : [];
+        if (requestedQualifications.length > 0) {
+          const appliedSubjectIds = new Set(
+            before.subjectIntents.map((intent) => intent.subjectId),
+          );
+          if (
+            requestedQualifications.some(
+              (subjectId) => !appliedSubjectIds.has(subjectId),
+            )
+          )
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "Only subjects requested on this application can be confirmed during interview approval.",
+            });
+        }
         if (input.accept) {
           // Only a previously queued, Head-reviewed payload may omit completion.
           // A new direct approval can never recreate the former decision-only path.
@@ -2432,7 +2598,35 @@ export const tutorRouter = createTRPCRouter({
               before.id,
               before.interviewers.map((p) => p.tutorId),
             );
+            const confirmedLogs = before.promotedTutorId
+              ? await tx.auditLog.findMany({
+                  where: {
+                    operation: "tutor.decideInterview",
+                    entity: "TutorQualification",
+                    entityId: before.promotedTutorId,
+                  },
+                  select: { details: true },
+                })
+              : [];
+            const confirmedSet = new Set<string>();
+            for (const entry of confirmedLogs) {
+              const details = entry.details as {
+                applicationId?: unknown;
+                subjectId?: unknown;
+              } | null;
+              if (
+                details?.applicationId === before.id &&
+                typeof details.subjectId === "string"
+              )
+                confirmedSet.add(details.subjectId);
+            }
+            const qualificationsMatch =
+              confirmedSet.size === requestedQualifications.length &&
+              requestedQualifications.every((subjectId) =>
+                confirmedSet.has(subjectId),
+              );
             if (
+              qualificationsMatch &&
               sameInterviewCompletionEvidence(before, credits, input.completion)
             )
               return { ok: true };
@@ -2479,16 +2673,55 @@ export const tutorRouter = createTRPCRouter({
 
         // On the transition to ACCEPTED, issue a registration code so the applicant can
         // self-register a verified account (see promoteApplicantToTutor).
+        const chairActorName =
+          currentChair.name ?? currentChair.username ?? null;
         await reconcileApplicationPrelocked(
           tx,
           input.applicationId,
           prelockedProfileIds,
           {
             id: chairUserId,
-            name: currentChair.name ?? currentChair.username ?? null,
+            name: chairActorName,
           },
         );
+        let confirmedQualificationTutorId: string | null = null;
+        if (input.accept && requestedQualifications.length > 0) {
+          const promotedForQual = await tx.tutorApplication.findUniqueOrThrow({
+            where: { id: before.id },
+            select: { promotedTutorId: true },
+          });
+          if (promotedForQual.promotedTutorId) {
+            confirmedQualificationTutorId = promotedForQual.promotedTutorId;
+            for (const subjectId of requestedQualifications) {
+              await approveQualification(
+                tx,
+                promotedForQual.promotedTutorId,
+                subjectId,
+                chairUserId,
+              );
+            }
+          }
+        }
         await finishAdmissionRecoveryCapture(tx, recoveryActionId);
+        if (confirmedQualificationTutorId) {
+          for (const subjectId of requestedQualifications) {
+            await tx.auditLog.create({
+              data: {
+                userId: chairUserId,
+                userName: chairActorName,
+                operation: "tutor.decideInterview",
+                entity: "TutorQualification",
+                entityId: confirmedQualificationTutorId,
+                action: `Confirmed subject qualification during interview approval: ${subjectId}`,
+                details: {
+                  applicationId: before.id,
+                  subjectId,
+                  qualified: true,
+                },
+              },
+            });
+          }
+        }
         if (input.accept && input.completion) {
           // Reconciliation owns provisioning. Verify its exact outcome rather than
           // claiming success if a malformed legacy code prevented valid issuance.

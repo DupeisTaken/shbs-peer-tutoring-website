@@ -445,14 +445,26 @@ authorized decision interfaces and policy rules.
 
 ### interview_scheduled
 
-- Recipient: Accounts linked to panel tutors other than the scheduling chair.
-- Trigger: Chair sets a non-null interview time; repeated setting/rescheduling uses the same event. [Emitter](../../src/server/api/routers/tutor.ts).
-- Authorized destination: /schedule#tutor-interviews.
+- Recipient: Accounts linked to panel tutors other than the scheduling chair, plus the applying tutor on existing-tutor qualification requests (`ADDITIONAL_SUBJECT` / `HIGHER_LEVEL`). Initial external applicants (`INITIAL`) also receive a best-effort program email with the confirmed interview time and timezone when `interviewAt` is set or changed.
+- Trigger: Chair sets or changes a non-null interview time; repeated rescheduling uses the same event. [Emitter](../../src/server/api/routers/tutor.ts).
+- Authorized destination: /schedule#tutor-interviews (panelists) or /dashboard#qualification-requests (qualification applicants).
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
 | English | Interview Scheduled | An interview has been scheduled. Check Schedule for the time and details. | View interview |
 | 中文 | 面试时间已确定 | 已安排一场面试。请在日程中查看时间和详情。 | 查看面试 |
+
+### interview_votes_ready
+
+- Recipient: Account linked to the interview panel chair (when another panelist casts the final missing vote).
+- Trigger: Final unvoted panelist casts a vote on an open `INTERVIEW` application so every assigned panel member has voted. Re-voting after voting does not re-emit. [Emitter](../../src/server/api/routers/tutor.ts).
+- Delivery: In-app only; no optional email copy.
+- Authorized destination: /dashboard#chair-interviews (initial tutor applications) or /admin/applications#application-{applicationId} (qualification requests).
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Interview Votes Complete | All panel members have voted on an interview you chair. Review the votes and record the final decision. | Review interview |
+| 中文 | 面试投票已完成 | 你主持的面试中所有评审均已完成投票。请查看投票并记录最终决定。 | 查看面试 |
 
 ### interview_approved
 
