@@ -71,14 +71,20 @@ export async function GET(
         namespace: "public-endpoints",
       });
       if (!ipLimit.ok) return rateLimitedResponse(ipLimit.retryAfterMs, isZh);
-      const [session, access] = await Promise.all([auth(), getHelpAccess()]);
+      const session = await auth();
+      const access = await getHelpAccess(session);
       if (!access.downloadableAudiences.includes(audience as HelpAudience))
         return new Response("Forbidden", {
           status: 403,
           headers: helpPrivateHeaders,
         });
-      if (session?.user?.id) {
-        const userLimit = rateLimit(`help-pdf:user:${session.user.id}`, {
+      // Only verified, live, non-suspended accounts receive isolated per-user rate limits
+      // and the reserved authenticated PDF concurrency slot; downgraded sessions stay in
+      // the shared public buckets.
+      const authenticatedUserId =
+        access.authenticated && session?.user?.id ? session.user.id : null;
+      if (authenticatedUserId) {
+        const userLimit = rateLimit(`help-pdf:user:${authenticatedUserId}`, {
           max: USER_PDF_MAX_PER_USER,
           windowMs: USER_PDF_WINDOW_MS,
           namespace: "authenticated",
@@ -94,9 +100,9 @@ export async function GET(
         if (!globalPublicLimit.ok)
           return rateLimitedResponse(globalPublicLimit.retryAfterMs, isZh);
       }
-      const isPublicRender = !session?.user?.id;
-      const renderIdentity = session?.user?.id
-        ? `user:${session.user.id}`
+      const isPublicRender = authenticatedUserId === null;
+      const renderIdentity = authenticatedUserId
+        ? `user:${authenticatedUserId}`
         : `ip:${ip}`;
       if (
         activePdfRenders >= MAX_CONCURRENT_PDF_RENDERS ||
