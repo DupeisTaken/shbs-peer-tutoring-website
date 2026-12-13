@@ -166,3 +166,145 @@ it("lockedOwnedSignup follows canonical lock order (period -> account-profile ->
     expect(findSurveyUnique).not.toHaveBeenCalled();
   }
 });
+
+it("stamps reopenedAt without resetting priorityAt when headEditSignup replaces a dropped subject (#1013)", async () => {
+  const initialPayload = {
+    firstName: "Synthetic",
+    lastName: "Learner",
+    englishName: "Synthetic Learner",
+    preferredContact: "Synthetic contact",
+    gradeLevel: "10",
+    firstChoiceId: "subj-math",
+    secondChoiceId: "subj-econ",
+    slotIds: ["slot-mon"],
+  };
+  const row = {
+    id: "synthetic-survey",
+    email: "learner@example.test",
+    tuteeId: "synthetic-learner",
+    state: "OPEN",
+    intakeTermId: "term-active",
+    confirmedAt: new Date("2026-10-01T00:00:00Z"),
+    verificationDueAt: null,
+    currentVersion: 1,
+    payload: initialPayload,
+    currentPayload: initialPayload,
+    editedAt: null,
+    priorityAt: null,
+  };
+  const reviewUpdateMany = vi.fn<
+    (args: {
+      where: Record<string, unknown>;
+      data: Record<string, unknown>;
+    }) => Promise<{ count: number }>
+  >(async () => ({ count: 1 }));
+  const surveyUpdate = vi.fn<
+    (args: { data: Record<string, unknown> }) => Promise<typeof row>
+  >(async () => row);
+  const auditCreate = vi.fn<
+    (args: {
+      data: { details?: { effects?: Record<string, unknown> } };
+    }) => Promise<{ id: string }>
+  >(async () => ({ id: "audit-1" }));
+  const consumeAction = vi.fn(async () => undefined);
+  const tx = {
+    $executeRaw: vi.fn(async () => 1),
+    $queryRaw: vi.fn(async () => []),
+    studentSurvey: {
+      findUnique: vi.fn(async () => row),
+      findUniqueOrThrow: vi.fn(async () => row),
+      update: surveyUpdate,
+    },
+    user: {
+      findUniqueOrThrow: vi.fn(async () => ({
+        id: "head-actor",
+        name: "Head Admin",
+        role: "HEAD",
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        schoolDeparture: null,
+      })),
+    },
+    studentSignupRevision: {
+      findUnique: vi.fn(async () => null),
+      create: vi.fn(async () => ({ id: "rev-2" })),
+    },
+    term: { findUnique: vi.fn(async () => ({ active: true })) },
+    programSettings: { findUnique: vi.fn(async () => null) },
+    subject: {
+      findMany: vi.fn(async () => [
+        { id: "subj-math", name: "Math", active: true },
+        { id: "subj-econ", name: "Econ", active: true },
+        { id: "subj-phys", name: "Physics", active: true },
+      ]),
+      count: vi.fn(async () => 2),
+    },
+    timeSlot: {
+      findMany: vi.fn(async () => [{ id: "slot-mon", active: true }]),
+      count: vi.fn(async () => 1),
+    },
+    studentRequestExecutionAssignment: { findMany: vi.fn(async () => []) },
+    pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+    participantConsolidation: { findMany: vi.fn(async () => []) },
+    pairingTutee: { findMany: vi.fn(async () => []) },
+    pairing: { findMany: vi.fn(async () => []) },
+    studentRequestReview: {
+      findMany: vi.fn(async () => [
+        {
+          id: "drop-review-math",
+          subjectId: "subj-math",
+          reopenEligibleAt: new Date(Date.now() + 7 * 86_400_000),
+        },
+      ]),
+      updateMany: reviewUpdateMany,
+    },
+    tutee: { update: vi.fn(async () => ({})) },
+    tuteeAvailability: {
+      deleteMany: vi.fn(async () => ({ count: 1 })),
+      createMany: vi.fn(async () => ({ count: 1 })),
+    },
+    auditLog: { create: auditCreate },
+  } as unknown as TransactionDb;
+
+  const result = await editStudentSignupAnswers(
+    tx,
+    "head-actor",
+    {
+      id: row.id,
+      expectedVersion: 1,
+      clientKey: "00000000-0000-4000-8000-000000000002",
+      answers: {
+        ...initialPayload,
+        firstChoiceId: "subj-phys",
+      },
+    },
+    {
+      signedTicket: "head-ticket",
+      releaseChangedAssignments: true,
+      reason: "Replace dropped Math with Physics",
+    },
+    consumeAction,
+  );
+
+  expect(result).toEqual({ ok: true, version: 2 });
+  expect(consumeAction).toHaveBeenCalledOnce();
+  const reopenCall = reviewUpdateMany.mock.calls.find(
+    ([args]) => args.where.state === "APPROVED",
+  )?.[0];
+  expect(reopenCall?.where).toMatchObject({
+    id: { in: ["drop-review-math"] },
+    surveyId: row.id,
+    kind: "SUBJECT_DROP",
+    state: "APPROVED",
+    reopenedAt: null,
+  });
+  expect(reopenCall?.data.reopenedAt).toBeInstanceOf(Date);
+  const surveyUpdateArg = surveyUpdate.mock.calls[0]?.[0];
+  expect(surveyUpdateArg?.data.priorityAt).toBeUndefined();
+  const auditCreateArg = auditCreate.mock.calls[0]?.[0];
+  expect(auditCreateArg?.data.details?.effects?.reopenedDroppedSubjectIds).toEqual([
+    "subj-math",
+  ]);
+  expect(auditCreateArg?.data.details?.effects?.priorityReset).toBeUndefined();
+});

@@ -125,6 +125,7 @@ describe("recoveryVoidedAt guards (#1046, #1047)", () => {
         count: vi.fn(async () => 0),
       },
       studentSurvey: { count: vi.fn(async () => 0) },
+      term: { findFirst: vi.fn(async () => ({ id: "term-active" })) },
       approvalRequest: { findMany: vi.fn(async () => []) },
       crewStatusRequest: { count: vi.fn(async () => 0) },
       studentRequestReview: { count: vi.fn(async () => 0) },
@@ -530,6 +531,9 @@ describe("recoveryVoidedAt guards (#1046, #1047)", () => {
       studentSignupIntent: {
         findUnique: vi.fn(async () => null),
         create: intentCreate,
+      },
+      studentSurvey: {
+        findMany: vi.fn(async () => []),
       },
       signupLease: {
         findFirst: vi.fn(async () => null),

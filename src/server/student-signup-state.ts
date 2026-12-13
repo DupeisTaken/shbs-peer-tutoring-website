@@ -534,9 +534,13 @@ export async function editStudentSignupAnswers(
         message:
           "Keep at least one active subject on your request, or apply to leave this quarter.",
       });
-    const changedDroppedEntries = !management
+    // Replacing a dropped subject always closes its APPROVED SUBJECT_DROP review
+    // (including management edits) so switching back later cannot silently re-lock
+    // it. Priority reset remains student-only.
+    const changedDroppedEntries = !management?.recoveryActionId
       ? dropped.entries.filter((entry) => !selected.includes(entry.subjectId))
       : [];
+    const shouldResetPriority = !management && changedDroppedEntries.length > 0;
     const removedPairingIds: string[] = [];
     if (management) {
       if (!management.recoveryActionId) await requireSignupActionConsumer(consumeManagementAction)(
@@ -637,7 +641,7 @@ export async function editStudentSignupAnswers(
         currentPayload: answers,
         currentVersion: version,
         editedAt: nextStudentSignupEditedAt(row, answers),
-        ...(changedDroppedEntries.length > 0 ? { priorityAt: now } : {}),
+        ...(shouldResetPriority ? { priorityAt: now } : {}),
       },
     });
     if (row.tuteeId)
@@ -683,7 +687,7 @@ export async function editStudentSignupAnswers(
               reopenedDroppedSubjectIds: changedDroppedEntries.map(
                 (entry) => entry.subjectId,
               ),
-              priorityReset: true,
+              ...(shouldResetPriority ? { priorityReset: true } : {}),
             }
           : {}),
       },

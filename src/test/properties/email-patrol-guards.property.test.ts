@@ -46,6 +46,7 @@ import {
   codeValidityPhrasing,
   emailDeadline,
   invitationEmailCopy,
+  tutoringSignupEmailCopy,
 } from "~/server/email/direct-email-copy";
 import {
   notificationEmailContent,
@@ -1892,6 +1893,48 @@ describe("Cluster 8: Direct email copy & prototype-safe invitation purpose label
               ? "此为此前签发的邀请码，请按显示内容完整输入。"
               : "Previously issued code: enter the complete code as shown.",
           );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("tutoringSignupEmailCopy clamps code expiry to verificationDue and omits 24-hour prose whenever an explicit code deadline is provided (#1013)", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("en" as const, "zh" as const),
+        fc.constantFrom("UTC", "Asia/Shanghai", "America/New_York"),
+        fc.integer({ min: 0, max: 9999 }).map((n) => String(n).padStart(4, "0")),
+        boundedDateArb,
+        boundedDateArb,
+        fc.boolean(),
+        (locale, timeZone, code, codeAt, verificationDueAt, legacy) => {
+          const url = "https://school.example.test/tutee/account?token=synthetic";
+          const copy = tutoringSignupEmailCopy({
+            locale,
+            code,
+            url,
+            legacy,
+            deadline: { at: codeAt, timeZone },
+            verificationDue: { at: verificationDueAt, timeZone },
+          });
+          const clampedAt = new Date(Math.min(+codeAt, +verificationDueAt));
+          const expectedCodeExpiry = emailDeadline(
+            { at: clampedAt, timeZone },
+            { en: "Code expires", zh: "验证码有效期至" },
+            locale,
+          );
+          const expectedVerificationDue = emailDeadline(
+            { at: verificationDueAt, timeZone },
+            { en: "Verification deadline", zh: "验证截止时间" },
+            locale,
+          );
+          for (const content of [copy.text, copy.presentation.body]) {
+            expect(content).toContain(expectedCodeExpiry);
+            expect(content).toContain(expectedVerificationDue);
+            expect(content).not.toContain("24 hours");
+            expect(content).not.toContain("24 小时");
+          }
         },
       ),
       { numRuns: PROP_RUNS.fast },

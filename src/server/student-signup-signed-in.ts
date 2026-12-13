@@ -47,6 +47,7 @@ import {
   assertIntakeEligibility,
   materializeStudent,
 } from "./student-survey";
+import { expireStudentRequests } from "./student-request-state";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 
 type SignedInAnswers = z.infer<typeof signedInSurveyAnswersInput>;
@@ -111,6 +112,7 @@ export async function submitSignedInStudentSignup(
   const answersInput = signedInSurveyAnswersInput.parse(rawAnswers);
   const keyHash = hashKey(clientKey);
   const digest = signedInDigest(answersInput);
+  await expireStudentRequests(db);
 
   return inTransaction(db, async (tx) => {
     // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE

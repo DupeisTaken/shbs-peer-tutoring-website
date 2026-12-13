@@ -10,10 +10,15 @@ import {
   ensureNameFallbackForRole,
 } from "~/server/program/name-fields";
 import { requestInvalidity } from "~/server/request-invalidity";
-import { currentStudentSignupPayload } from "./student-signup-answers";
+import {
+  currentStudentSignupPayload,
+  STUDENT_SIGNUP_INTENT_TTL_MS,
+  studentSignupIntentExpiresAt,
+} from "./student-signup-answers";
+import { isOverdueUnconfirmedSurvey } from "./live-unconfirmed-survey";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import { emailOrigin as publicEmailOrigin } from "~/server/email/urls";
-import { signupMetric } from "~/server/signup-admission";
+import { signupMetric, tryWithSignupLease } from "~/server/signup-admission";
 import {
   linkedEmailCopy,
   tutoringSignupEmailCopy,
@@ -235,6 +240,7 @@ async function deliver(
   origin: string,
   deadline?: Date | null,
   locale: EmailLocale = "en",
+  codeExpiresAt?: Date,
 ) {
   try {
     const timeZone = await getProgramTimeZone(db);
@@ -247,6 +253,7 @@ async function deliver(
         code: surveyEmailCode(digest(token)),
         url: `${origin}/tutee/account?token=${token}`,
         legacy: true,
+        ...(codeExpiresAt ? { deadline: { at: codeExpiresAt, timeZone } } : {}),
         ...(deadline ? { verificationDue: { at: deadline, timeZone } } : {}),
       }),
     });
@@ -502,91 +509,115 @@ async function sendSurveyReplacement(
   await expireStudentRequests(db);
   const origin = emailOrigin();
   if (!isEmailDeliveryAvailable("PROGRAM")) return false;
-  const updated = await inTransaction(db, async (tx) => {
-    await lockEntity(tx, "program:period");
-    await lockEntity(tx, `student-survey:${email}`);
-    const term = await activeIntake(tx);
-    if (!term) return "missing";
-    const existing = await tx.studentSurvey.findFirst({
-      where: { email, intakeTermId: term.id, state: "OPEN" },
-      orderBy: { submittedAt: "desc" },
-    });
-    if (existing?.invalidatedAt) return "missing";
-    if (existing?.confirmedAt) return { confirmed: existing };
-    return existing ?? "missing";
-  });
-  if (typeof updated === "object" && "confirmed" in updated) {
-    const locale = await surveyDeliveryLocale(db, updated.confirmed);
-    try {
-      await emailSender.send({
-        category: "PROGRAM",
-        signup: true,
-        to: email,
-        ...linkedEmailCopy({
-          locale,
-          preview: emailText(locale, {
-            en: "No extra verification needed—sign in to view your tutoring request.",
-            zh: "无需重复验证，登录后即可查看你的辅导申请。",
-          }),
-          subject: emailText(locale, {
-            en: "Tutoring request already confirmed",
-            zh: "辅导申请已确认",
-          }),
-          eyebrow: emailText(locale, { en: "TUTORING SIGNUP", zh: "辅导报名" }),
-          body: emailText(locale, {
-            en: "Your tutoring request is already confirmed, and your original place in line hasn't changed.\n\nSign in to check your request or reach out to the program team if you need help.",
-            zh: "你的辅导申请此前已确认，原本的排队顺序没有变化。\n\n你可以登录查看申请，或联系项目团队获取帮助。",
-          }),
-          action: {
-            label: emailText(locale, { en: "Sign in", zh: "登录" }),
-            url: `${origin}/signin`,
-          },
-        }),
-      });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  // Give the same public response for unknown addresses to avoid exposing accounts.
-  if (updated === "missing") return missingIsSuccess;
-  const token = freshSurveyToken(updated.tokenHash, updated.emailCodeVersion);
-  const sent = await deliver(
+  // Serialize resends per survey email across SMTP without holding a DB transaction
+  // so concurrent resends cannot deliver a competing code that loses CAS and arrives dead-on-arrival.
+  const lease = await tryWithSignupLease(
     db,
-    email,
-    token,
-    origin,
-    updated.verificationDueAt,
-    await surveyDeliveryLocale(db, updated),
+    `survey-resend:${digest(email.trim().toLowerCase())}`,
+    async () => {
+      const updated = await inTransaction(db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockEntity(tx, `student-survey:${email}`);
+        const term = await activeIntake(tx);
+        if (!term) return { kind: "missing" as const };
+        const now = new Date();
+        const existing = await tx.studentSurvey.findFirst({
+          where: { email, intakeTermId: term.id, state: "OPEN" },
+          orderBy: { submittedAt: "desc" },
+        });
+        if (existing?.invalidatedAt) return { kind: "missing" as const };
+        if (existing?.confirmedAt)
+          return { kind: "confirmed" as const, confirmed: existing };
+        if (!existing || isOverdueUnconfirmedSurvey(existing, now))
+          return { kind: "missing" as const };
+        return { kind: "open" as const, survey: existing, now };
+      });
+      if (updated.kind === "confirmed") {
+        const locale = await surveyDeliveryLocale(db, updated.confirmed);
+        try {
+          await emailSender.send({
+            category: "PROGRAM",
+            signup: true,
+            to: email,
+            ...linkedEmailCopy({
+              locale,
+              preview: emailText(locale, {
+                en: "No extra verification needed—sign in to view your tutoring request.",
+                zh: "无需重复验证，登录后即可查看你的辅导申请。",
+              }),
+              subject: emailText(locale, {
+                en: "Tutoring request already confirmed",
+                zh: "辅导申请已确认",
+              }),
+              eyebrow: emailText(locale, {
+                en: "TUTORING SIGNUP",
+                zh: "辅导报名",
+              }),
+              body: emailText(locale, {
+                en: "Your tutoring request is already confirmed, and your original place in line hasn't changed.\n\nSign in to check your request or reach out to the program team if you need help.",
+                zh: "你的辅导申请此前已确认，原本的排队顺序没有变化。\n\n你可以登录查看申请，或联系项目团队获取帮助。",
+              }),
+              action: {
+                label: emailText(locale, { en: "Sign in", zh: "登录" }),
+                url: `${origin}/signin`,
+              },
+            }),
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      // Give the same public response for unknown/expired addresses to avoid exposing accounts.
+      if (updated.kind === "missing") return missingIsSuccess;
+      const { survey, now } = updated;
+      const token = freshSurveyToken(survey.tokenHash, survey.emailCodeVersion);
+      const expiresAt = studentSignupIntentExpiresAt(now, survey);
+      const clamped =
+        Boolean(survey.verificationDueAt) &&
+        +expiresAt < +now + STUDENT_SIGNUP_INTENT_TTL_MS;
+      const sent = await deliver(
+        db,
+        email,
+        token,
+        origin,
+        survey.verificationDueAt,
+        await surveyDeliveryLocale(db, survey),
+        clamped ? expiresAt : undefined,
+      );
+      if (sent) {
+        const publishNow = new Date();
+        // Publish only successfully delivered replacements. Failed/concurrent retries cannot
+        // invalidate the previous link, and confirmation during delivery cannot resurrect it.
+        const published = await db.studentSurvey.updateMany({
+          where: {
+            id: survey.id,
+            tokenHash: survey.tokenHash,
+            confirmedAt: null,
+            state: "OPEN",
+            invalidatedAt: null,
+            OR: [
+              { verificationDueAt: null },
+              { verificationDueAt: { gt: publishNow } },
+            ],
+          },
+          data: {
+            lastLinkSentAt: publishNow,
+            tokenHash: digest(token),
+            emailCodeVersion: 1,
+            verificationAttempts: 0,
+            expiresAt,
+          },
+        });
+        // An accepted but superseded link is unusable. Never overwrite the winning
+        // challenge or claim that this request delivered a usable replacement.
+        return published.count === 1;
+      }
+      return sent;
+    },
+    1,
   );
-  if (sent) {
-    // Publish only successfully delivered replacements. Failed/concurrent retries cannot
-    // invalidate the previous link, and confirmation during delivery cannot resurrect it.
-    const published = await db.studentSurvey.updateMany({
-      where: {
-        id: updated.id,
-        tokenHash: updated.tokenHash,
-        confirmedAt: null,
-        state: "OPEN",
-        invalidatedAt: null,
-        OR: [
-          { verificationDueAt: null },
-          { verificationDueAt: { gt: new Date() } },
-        ],
-      },
-      data: {
-        lastLinkSentAt: new Date(),
-        tokenHash: digest(token),
-        emailCodeVersion: 1,
-        verificationAttempts: 0,
-        expiresAt: new Date(Date.now() + 24 * 3600000),
-      },
-    });
-    // An accepted but superseded link is unusable. Never overwrite the winning
-    // challenge or claim that this request delivered a usable replacement.
-    return published.count === 1;
-  }
-  return sent;
+  return lease.acquired ? lease.value : false;
 }
 
 export async function validSurvey(

@@ -3,6 +3,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { type DomainDb } from "./transactions";
 import { effectiveMessagePermission } from "./messaging-permissions";
+import { liveUnconfirmedSurveyWhere } from "./live-unconfirmed-survey";
 
 export const combineInput = z.object({
   survivorId: z.string().min(1).max(128),
@@ -72,23 +73,28 @@ export async function previewCombine(db: DomainDb, input: Pair) {
     conflicts.push(
       "Accounts with school-departure history require a reviewed data migration before combining; preserve their departure decisions and observer access.",
     );
+  const now = new Date();
+  const activeTerm = await db.term.findFirst({
+    where: { active: true },
+    orderBy: { createdAt: "desc" },
+    select: { id: true },
+  });
+  const duplicateEmails = [
+    ...new Set(
+      [
+        duplicate.email,
+        ...duplicate.emails.map((address) => address.email),
+      ].filter((address): address is string => Boolean(address)),
+    ),
+  ];
   if (
-    await db.studentSurvey.count({
-      where: {
-        email: {
-          in: [
-            ...new Set(
-              [
-                duplicate.email,
-                ...duplicate.emails.map((address) => address.email),
-              ].filter((address): address is string => Boolean(address)),
-            ),
-          ],
-        },
-        state: "OPEN",
-        confirmedAt: null,
-      },
-    })
+    activeTerm &&
+    duplicateEmails.length > 0 &&
+    (await db.studentSurvey.count({
+      where: liveUnconfirmedSurveyWhere(activeTerm.id, now, {
+        email: { in: duplicateEmails },
+      }),
+    }))
   )
     conflicts.push(
       "Complete or withdraw the duplicate account's unconfirmed student intake before combining; its email-bound confirmation link will be retired.",
