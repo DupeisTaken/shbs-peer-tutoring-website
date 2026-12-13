@@ -14,7 +14,10 @@ type ActivitySnapshot = {
 
 type ActivityListener = () => void;
 
+const RESUME_REFETCH_THROTTLE_MS = 5_000;
+
 let installed = false;
+let activityInitialized = false;
 let lastActivityAt = Date.now();
 let hiddenState =
   typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -28,6 +31,7 @@ function handleUserInteraction() {
   const now = Date.now();
   // Throttle noisy events (wheel/pointer) to at most once per second.
   if (now - lastActivityAt < 1_000 && !hiddenState) return;
+  activityInitialized = true;
   lastActivityAt = now;
   hiddenState =
     typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -38,6 +42,7 @@ function handleVisibilityChange() {
   hiddenState =
     typeof document !== "undefined" && document.visibilityState === "hidden";
   if (!hiddenState) {
+    activityInitialized = true;
     lastActivityAt = Date.now();
   }
   emitActivity();
@@ -46,7 +51,10 @@ function handleVisibilityChange() {
 function ensureGlobalActivityListeners() {
   if (installed || typeof window === "undefined") return;
   installed = true;
-  lastActivityAt = Date.now();
+  if (!activityInitialized) {
+    activityInitialized = true;
+    lastActivityAt = Date.now();
+  }
   hiddenState =
     typeof document !== "undefined" && document.visibilityState === "hidden";
   window.addEventListener("pointerdown", handleUserInteraction, {
@@ -83,6 +91,7 @@ function getActivitySnapshot(): ActivitySnapshot {
 
 /** Test-only reset for deterministic idle-timer tests. */
 export function resetUserActivityForTest(now = Date.now()): void {
+  activityInitialized = true;
   lastActivityAt = now;
   hiddenState =
     typeof document !== "undefined" && document.visibilityState === "hidden";
@@ -98,9 +107,13 @@ export function useUserActivityState(
 ): { idle: boolean; hidden: boolean } {
   const [state, setState] = useState<{ idle: boolean; hidden: boolean }>(() => {
     const snap = getActivitySnapshot();
+    const idle =
+      snap.hidden ||
+      ((installed || activityInitialized) &&
+        Date.now() - snap.lastActivityAt >= idleAfterMs);
     return {
       hidden: snap.hidden,
-      idle: snap.hidden || Date.now() - snap.lastActivityAt >= idleAfterMs,
+      idle,
     };
   });
 
@@ -125,8 +138,10 @@ export function useUserActivityState(
       }
     };
 
-    sync();
+    // Subscribe first so global listeners initialize `lastActivityAt` before the
+    // initial `sync()` computes elapsed inactivity on a cold chunk mount.
     const unsubscribe = subscribeGlobalActivity(sync);
+    sync();
     return () => {
       clearTimeout(idleTimer);
       unsubscribe();
@@ -139,21 +154,19 @@ export function useUserActivityState(
 /**
  * Returns a React Query `refetchInterval` that pauses completely (`false`) while
  * the tab is hidden or the user is idle, cutting idle background polling to 0 req/hr.
- * When the user returns from idle or hidden state, invokes `onResume` once (throttled
- * and optionally coalesced across sibling tabs via BroadcastChannel).
+ * When the user returns from idle or hidden state, invokes `onResume` once
+ * (locally throttled per tab so each tab refreshes its own in-memory cache).
  */
 export function useIdlePollInterval({
   enabled = true,
   activeIntervalMs = IDLE_POLL_ACTIVE_INTERVAL_MS,
   idleAfterMs = IDLE_POLL_THRESHOLD_MS,
   onResume,
-  channelKey,
 }: {
   enabled?: boolean;
   activeIntervalMs?: number;
   idleAfterMs?: number;
   onResume?: () => void;
-  channelKey?: string;
 } = {}): number | false {
   const { idle, hidden } = useUserActivityState(idleAfterMs);
   const wasInactiveRef = useRef(idle || hidden);
@@ -161,33 +174,7 @@ export function useIdlePollInterval({
   useEffect(() => {
     onResumeRef.current = onResume;
   }, [onResume]);
-  const lastRemoteSyncRef = useRef(0);
-
-  useEffect(() => {
-    if (!channelKey || typeof BroadcastChannel !== "function") return;
-    let channel: BroadcastChannel | null = null;
-    try {
-      channel = new BroadcastChannel(`shbs-poll:${channelKey}`);
-      channel.onmessage = (event: MessageEvent<unknown>) => {
-        const data = event.data as { at?: unknown } | null;
-        if (typeof data?.at === "number") {
-          lastRemoteSyncRef.current = Math.max(
-            lastRemoteSyncRef.current,
-            data.at,
-          );
-        }
-      };
-    } catch {
-      channel = null;
-    }
-    return () => {
-      try {
-        channel?.close();
-      } catch {
-        // Ignore close errors.
-      }
-    };
-  }, [channelKey]);
+  const lastResumeAtRef = useRef(-Infinity);
 
   const inactive = idle || hidden;
   useEffect(() => {
@@ -197,21 +184,12 @@ export function useIdlePollInterval({
     // never when `enabled` itself toggles (e.g., explicit access-denial recovery).
     if (wasInactive && !inactive && enabled) {
       const now = Date.now();
-      if (now - lastRemoteSyncRef.current >= 5_000) {
-        lastRemoteSyncRef.current = now;
-        if (channelKey && typeof BroadcastChannel === "function") {
-          try {
-            const ch = new BroadcastChannel(`shbs-poll:${channelKey}`);
-            ch.postMessage({ at: now });
-            ch.close();
-          } catch {
-            // Ignore BroadcastChannel errors.
-          }
-        }
+      if (now - lastResumeAtRef.current >= RESUME_REFETCH_THROTTLE_MS) {
+        lastResumeAtRef.current = now;
         onResumeRef.current?.();
       }
     }
-  }, [inactive, enabled, channelKey]);
+  }, [inactive, enabled]);
 
   return computeIdlePollInterval({
     enabled,

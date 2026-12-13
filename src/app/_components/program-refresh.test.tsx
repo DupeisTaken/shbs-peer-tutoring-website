@@ -14,6 +14,8 @@ import type { ComponentProps } from "react";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { ProgramRefresh } from "./program-refresh";
+import { resetUserActivityForTest } from "./use-idle-poll";
+import { IDLE_POLL_THRESHOLD_MS } from "~/lib/idle-poll";
 import type { NextRecruitmentSettingsData } from "./next-recruitment-settings";
 import type { Schedule, ScheduleData } from "./scheduled-program-refresh";
 import { createTestQueryClient } from "~/test/query-client";
@@ -30,6 +32,13 @@ const mocks = vi.hoisted(() => ({
   scheduleCancel: vi.fn(),
   refetch: vi.fn(),
   scheduleRefetch: vi.fn(),
+  lastScheduleOptions: undefined as
+    | {
+        refetchInterval?: (query: {
+          state: { data: ScheduleData | undefined };
+        }) => number | false;
+      }
+    | undefined,
   data: undefined as NextRecruitmentSettingsData | undefined,
   error: null as Error | null,
   scheduleData: undefined as ScheduleData | undefined,
@@ -75,12 +84,24 @@ vi.mock("~/trpc/react", () => ({
         useMutation: () => ({ mutateAsync: mocks.cancelWrite }),
       },
       refreshSchedule: {
-        useQuery: () => ({
-          data: mocks.scheduleData,
-          error: mocks.scheduleError,
-          isFetching: false,
-          refetch: mocks.scheduleRefetch,
-        }),
+        useQuery: (
+          input?: { id?: string },
+          options?: {
+            refetchInterval?: (query: {
+              state: { data: ScheduleData | undefined };
+            }) => number | false;
+          },
+        ) => {
+          if (!input) {
+            mocks.lastScheduleOptions = options;
+          }
+          return {
+            data: mocks.scheduleData,
+            error: mocks.scheduleError,
+            isFetching: false,
+            refetch: mocks.scheduleRefetch,
+          };
+        },
       },
     },
   },
@@ -229,6 +250,7 @@ beforeEach(() => {
   mocks.error = null;
   mocks.scheduleData = schedulePayload();
   mocks.scheduleError = null;
+  mocks.lastScheduleOptions = undefined;
   mocks.write.mockResolvedValue(result);
   mocks.fetch.mockResolvedValue(afterRefresh());
   mocks.currentFetch.mockResolvedValue(activatedPeriod);
@@ -246,7 +268,10 @@ beforeEach(() => {
     this.removeAttribute("open");
   };
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 it("exposes one single refresh entrance defaulting to scheduled refresh and embeds next openings", () => {
   render(
@@ -594,4 +619,78 @@ it("wraps the Program Refresh section and both scheduled and immediate review di
   const { dialog: immediateDialog } = openImmediate();
   expect(immediateDialog.getAttribute("data-tone")).toBe("warning");
   expect(immediateDialog.className).toContain("warning-surface");
+});
+
+it("wakes across the 5-minute scheduled-refresh boundary, refetches at executeAt, and refetches on idle resume (#1215)", () => {
+  vi.useFakeTimers();
+  const baseNow = new Date("2026-10-30T01:00:00Z");
+  vi.setSystemTime(baseNow);
+  resetUserActivityForTest(baseNow.getTime());
+
+  const executeAt = new Date(baseNow.getTime() + 10 * 60_000);
+  const scheduledRow: Schedule = {
+    id: "sched-1",
+    version: 1,
+    state: "SCHEDULED",
+    executeAt,
+    timeZone: "Asia/Shanghai",
+    ...target,
+    blockedReason: null,
+    completedAt: null,
+    attempts: 0,
+  };
+  mocks.scheduleData = schedulePayload(scheduledRow);
+  mocks.scheduleRefetch.mockResolvedValue({ data: mocks.scheduleData });
+
+  render(tree());
+
+  // At T = 0 (10 min away), interval polling is paused (false) to save traffic.
+  expect(
+    mocks.lastScheduleOptions?.refetchInterval?.({
+      state: { data: mocks.scheduleData },
+    }),
+  ).toBe(false);
+  expect(mocks.scheduleRefetch).not.toHaveBeenCalled();
+
+  // Keep the user active as time crosses the 5-minute window boundary (T + 5 min).
+  for (let minute = 1; minute <= 5; minute++) {
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      if (minute < 5) {
+        resetUserActivityForTest(Date.now());
+      }
+    });
+  }
+  // Crossing executeAt - 5 min triggers boundary wakeup refetch AND engages 30s polling.
+  expect(mocks.scheduleRefetch).toHaveBeenCalledTimes(1);
+  expect(
+    mocks.lastScheduleOptions?.refetchInterval?.({
+      state: { data: mocks.scheduleData },
+    }),
+  ).toBe(30_000);
+
+  // Keep active until executeAt (another 5 min): fires prompt refetch right at execution time.
+  for (let minute = 1; minute <= 5; minute++) {
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      if (minute < 5) {
+        resetUserActivityForTest(Date.now());
+      }
+    });
+  }
+  expect(mocks.scheduleRefetch).toHaveBeenCalledTimes(2);
+
+  // Let the tab go idle, then return to active: must refetch immediately on resume.
+  act(() => {
+    vi.advanceTimersByTime(IDLE_POLL_THRESHOLD_MS + 1_000);
+  });
+  expect(
+    mocks.lastScheduleOptions?.refetchInterval?.({
+      state: { data: mocks.scheduleData },
+    }),
+  ).toBe(false);
+  act(() => {
+    resetUserActivityForTest(Date.now());
+  });
+  expect(mocks.scheduleRefetch).toHaveBeenCalledTimes(3);
 });

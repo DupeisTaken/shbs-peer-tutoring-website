@@ -5,6 +5,9 @@ import {
   readCachedHomeData,
   setHomeCacheEnabledForTest,
 } from "./cache";
+import { getCustomPageBySlug } from "./pages";
+import { getSectionBySlug } from "./sections";
+import { DEFAULT_LAYOUT, getLandingLayout, getLayout } from "./blocks";
 
 describe("public home/about CMS TTL cache", () => {
   const rootDb = { $connect: vi.fn() };
@@ -150,5 +153,93 @@ describe("public home/about CMS TTL cache", () => {
       v: 20,
     });
     expect(otherLoader).toHaveBeenCalledTimes(1);
+  });
+
+  it("never evicts hot CMS entries on unauthenticated 404 customPage/section slug lookups (#1215)", async () => {
+    const hotLoaders = {
+      overrides: vi.fn(async () => ({ hero: "Welcome" })),
+      news: vi.fn(async () => [{ id: "n1" }]),
+      sections: vi.fn(async () => [{ id: "s1" }]),
+      navPages: vi.fn(async () => [{ slug: "about-us", label: "About" }]),
+    };
+
+    const cmsDb = {
+      $connect: vi.fn(),
+      customPage: { findUnique: vi.fn(async () => null) },
+      landingSection: { findUnique: vi.fn(async () => null) },
+    };
+
+    // Populate hot CMS keys first.
+    await readCachedHomeData(cmsDb, "overrides:en", hotLoaders.overrides, 30_000);
+    await readCachedHomeData(cmsDb, "news:en", hotLoaders.news, 30_000);
+    await readCachedHomeData(cmsDb, "sections:en", hotLoaders.sections, 30_000);
+    await readCachedHomeData(cmsDb, "navPages:en", hotLoaders.navPages, 30_000);
+
+    // Flood with 300 distinct nonexistent /p/<slug> lookups (both customPage & section miss).
+    for (let i = 0; i < 300; i++) {
+      expect(await getCustomPageBySlug(cmsDb as never, `missing-${i}`, "en")).toBeNull();
+      expect(await getSectionBySlug(cmsDb as never, `missing-${i}`, "en")).toBeNull();
+    }
+
+    // All hot CMS entries must still be cache hits with zero reloads.
+    expect(
+      await readCachedHomeData(cmsDb, "overrides:en", hotLoaders.overrides, 30_000),
+    ).toEqual({ hero: "Welcome" });
+    expect(
+      await readCachedHomeData(cmsDb, "news:en", hotLoaders.news, 30_000),
+    ).toEqual([{ id: "n1" }]);
+    expect(
+      await readCachedHomeData(cmsDb, "sections:en", hotLoaders.sections, 30_000),
+    ).toEqual([{ id: "s1" }]);
+    expect(
+      await readCachedHomeData(cmsDb, "navPages:en", hotLoaders.navPages, 30_000),
+    ).toEqual([{ slug: "about-us", label: "About" }]);
+
+    expect(hotLoaders.overrides).toHaveBeenCalledTimes(1);
+    expect(hotLoaders.news).toHaveBeenCalledTimes(1);
+    expect(hotLoaders.sections).toHaveBeenCalledTimes(1);
+    expect(hotLoaders.navPages).toHaveBeenCalledTimes(1);
+  });
+
+  it("protects recently-hit hot entries via LRU eviction when >256 distinct non-null entries are cached (#1215)", async () => {
+    const hotLoader = vi.fn(async () => "hot-value");
+    await readCachedHomeData(rootDb, "hot:key", hotLoader, 30_000);
+
+    for (let i = 0; i < 300; i++) {
+      // Touch the hot key periodically so LRU retains it ahead of cold entries.
+      if (i % 100 === 0) {
+        expect(await readCachedHomeData(rootDb, "hot:key", hotLoader, 30_000)).toBe(
+          "hot-value",
+        );
+      }
+      await readCachedHomeData(rootDb, `cold:${i}`, async () => `v-${i}`, 30_000);
+    }
+
+    expect(await readCachedHomeData(rootDb, "hot:key", hotLoader, 30_000)).toBe(
+      "hot-value",
+    );
+    expect(hotLoader).toHaveBeenCalledTimes(1);
+  });
+
+  it("isolates caller fallbacks in getLayout without caching one caller's fallback under the shared ownerKey (#1215)", async () => {
+    const layoutDb = {
+      $connect: vi.fn(),
+      pageLayout: {
+        findUnique: vi.fn(async () => null),
+      },
+    };
+
+    // First call passes empty default fallback []; second call (getLandingLayout) passes DEFAULT_LAYOUT.
+    expect(await getLayout(layoutDb as never, "landing", [])).toEqual([]);
+    expect(await getLandingLayout(layoutDb as never)).toEqual(DEFAULT_LAYOUT);
+    // Reverse order check with another custom fallback.
+    const customFallback = [
+      { id: "custom-1", type: "RICH_TEXT" as const, text: { en: "Hi" } },
+    ];
+    expect(await getLayout(layoutDb as never, "landing", customFallback)).toEqual(
+      customFallback,
+    );
+    // All three calls share the single cached `null` miss row.
+    expect(layoutDb.pageLayout.findUnique).toHaveBeenCalledTimes(1);
   });
 });

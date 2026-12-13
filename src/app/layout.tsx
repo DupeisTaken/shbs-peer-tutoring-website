@@ -15,6 +15,7 @@ import { SignedInGates } from "~/app/_components/signed-in-gates";
 import { NavigationHistoryTracker } from "~/app/_components/back-button";
 import { auth } from "~/server/auth";
 import { sessionIdentity } from "~/lib/session-identity";
+import { TRPCReactProvider } from "~/trpc/react";
 import { TranslationIntentRecoveryLink } from "~/app/_components/translation-intent-recovery-link";
 import { prepareRootClientI18nBundle } from "~/server/i18n/client-bundle";
 import { listLanguages } from "~/server/i18n/languages";
@@ -75,16 +76,19 @@ export default async function RootLayout({
           <BrandingProvider branding={BRANDING}>
             <NavigationHistoryTracker />
             {session?.user?.id ? (
-              <>
+              <TRPCReactProvider identity={identity}>
                 <TranslationIntentRecoveryLink actorId={session.user.id} />
                 <Suspense fallback={null}>
                   <SignedInGates identity={identity} />
                 </Suspense>
-              </>
+                {children}
+              </TRPCReactProvider>
             ) : (
-              <AnonymousIdentityGuard />
+              <>
+                <AnonymousIdentityGuard />
+                {children}
+              </>
             )}
-            {children}
           </BrandingProvider>
         </IntlProvider>
       </body>
