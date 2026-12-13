@@ -1552,3 +1552,34 @@ test("unpack-help-assets falls back to public HTTPS release download when gh is 
   });
   assert.deepEqual(missingFallback, { status: "missing-release", count: 0 });
 });
+
+test("every Python test script under scripts/ is wired into docker-build.yml checks", () => {
+  const pythonTests = [];
+  function walk(dir, prefix) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "__pycache__") continue;
+        walk(full, rel);
+      } else if (entry.isFile() && /^test_.*\.py$/.test(entry.name)) {
+        pythonTests.push(`scripts/${rel}`);
+      }
+    }
+  }
+  walk(path.join(root, "scripts"), "");
+  assert.ok(pythonTests.length >= 4, `Expected Python script tests, found ${pythonTests.join(", ")}`);
+  const runCommands = (checks.steps ?? [])
+    .map((step) => step.run)
+    .filter((run) => typeof run === "string");
+  for (const scriptPath of pythonTests.sort()) {
+    assert.ok(
+      runCommands.some(
+        (cmd) =>
+          cmd.includes(`python3 ${scriptPath}`) ||
+          cmd.includes(`python3 -B ${scriptPath}`),
+      ),
+      `Unwired Python test script in docker-build.yml checks: ${scriptPath}`,
+    );
+  }
+});

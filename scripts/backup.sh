@@ -353,35 +353,43 @@ done < "$RETENTION_LIST"
 
 # Optional local byte-budget cap: after verified off-host upload and age rotation,
 # prune oldest owned unheld daily archives until total bytes fit BACKUP_MAX_LOCAL_MIB.
-# Always preserves the current publication and every .hold archive.
+# Requires at least one configured off-host remote (all configured uploads already
+# succeeded above) and always preserves the current publication and every .hold archive.
 if ((10#$BACKUP_MAX_LOCAL_MIB > 0)); then
-  max_bytes=$((10#$BACKUP_MAX_LOCAL_MIB * 1048576))
-  total_bytes=0
-  : > "$BUDGET_LIST"
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -print0 > "$RETENTION_LIST"
-  while IFS= read -r -d '' candidate; do
-    name="${candidate##*/}"
-    [[ "$name" == "${POSTGRES_DB}-daily-"* ]] || continue
-    suffix="${name#"${POSTGRES_DB}-daily-"}"
-    [[ "$suffix" =~ ^[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{10}\.sql\.gz$ ]] || continue
-    [[ ! -e "$candidate.hold" && ! -L "$candidate.hold" ]] || continue
-    size="$(wc -c < "$candidate" | awk '{ print $1 }')"
-    [[ "$size" =~ ^[0-9]+$ ]] || continue
-    total_bytes=$((total_bytes + 10#$size))
-    if [[ "$candidate" != "$FILE" ]]; then
-      printf '%s\t%s\t%s\n' "$suffix" "$size" "$candidate" >> "$BUDGET_LIST"
-    fi
-  done < "$RETENTION_LIST"
-  if ((total_bytes > max_bytes)) && [[ -s "$BUDGET_LIST" ]]; then
-    while IFS=$'\t' read -r _suffix size candidate; do
-      ((total_bytes > max_bytes)) || break
-      is_owned_unheld_rotatable "$candidate" || continue
-      rm -- "$candidate"
-      if [[ -f "$candidate.sha256" && ! -L "$candidate.sha256" ]]; then
-        rm -- "$candidate.sha256"
+  if [[ -z "${BACKUP_RCLONE_REMOTE:-}" && -z "${BACKUP_S3_URI:-}" && -z "${BACKUP_SCP_DEST:-}" ]]; then
+    echo "[backup] Warning: BACKUP_MAX_LOCAL_MIB is set but no off-host remote (BACKUP_RCLONE_REMOTE, BACKUP_S3_URI, BACKUP_SCP_DEST) is configured; skipping local byte-budget pruning." >&2
+  else
+    max_bytes=$((10#$BACKUP_MAX_LOCAL_MIB * 1048576))
+    total_bytes=0
+    : > "$BUDGET_LIST"
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -print0 > "$RETENTION_LIST"
+    while IFS= read -r -d '' candidate; do
+      name="${candidate##*/}"
+      [[ "$name" == "${POSTGRES_DB}-daily-"* ]] || continue
+      suffix="${name#"${POSTGRES_DB}-daily-"}"
+      [[ "$suffix" =~ ^[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{10}\.sql\.gz$ ]] || continue
+      [[ ! -e "$candidate.hold" && ! -L "$candidate.hold" ]] || continue
+      size="$(wc -c < "$candidate" | awk '{ print $1 }')"
+      [[ "$size" =~ ^[0-9]+$ ]] || continue
+      total_bytes=$((total_bytes + 10#$size))
+      if [[ "$candidate" != "$FILE" ]]; then
+        # Store only the validated ASCII suffix and byte size so unusual characters
+        # (spaces, tabs, newlines) in BACKUP_DIR or POSTGRES_DB stay NUL-safe.
+        printf '%s %s\n' "$suffix" "$size" >> "$BUDGET_LIST"
       fi
-      total_bytes=$((total_bytes - 10#$size))
-    done < <(LC_ALL=C sort "$BUDGET_LIST")
+    done < "$RETENTION_LIST"
+    if ((total_bytes > max_bytes)) && [[ -s "$BUDGET_LIST" ]]; then
+      while IFS=' ' read -r suffix size; do
+        ((total_bytes > max_bytes)) || break
+        candidate="${BACKUP_DIR%/}/${POSTGRES_DB}-daily-${suffix}"
+        is_owned_unheld_rotatable "$candidate" || continue
+        rm -- "$candidate"
+        if [[ -f "$candidate.sha256" && ! -L "$candidate.sha256" ]]; then
+          rm -- "$candidate.sha256"
+        fi
+        total_bytes=$((total_bytes - 10#$size))
+      done < <(LC_ALL=C sort "$BUDGET_LIST")
+    fi
   fi
 fi
 

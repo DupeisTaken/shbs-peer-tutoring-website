@@ -41,7 +41,9 @@ The [CI workflow](../../.github/workflows/docker-build.yml) runs `checks`
 migrations, `npm run docs:check`, `npm run test:ci`, `npm run test:lint-glob`,
 `npm run test:pr-size`, `npm run test:deployment`,
 `python3 scripts/test_image_storage_metrics.py`,
-`python3 -B scripts/test_help_font.py`, `npm run test:recovery`, `npm audit`,
+`python3 -B scripts/test_help_font.py`,
+`python3 -B scripts/test_export_policy_pdfs.py`,
+`python3 -B scripts/scheduling-profile/test_resume_extract.py`, `npm run test:recovery`, `npm audit`,
 plus recovery rehearsal scope detection), three parallel test shards, `image`
 (unpacking CI-baked Help screenshots via `scripts/unpack-help-assets.mjs`,
 production Docker build, Trivy scan for fixable `HIGH`/`CRITICAL` OS CVEs, and
@@ -249,7 +251,7 @@ Use the smallest test tier that actually proves the changed contract, reuse shar
 - **Isolated DB resets:** Use `resetTestDatabase(db)` from [`src/test/db-reset.ts`](../../src/test/db-reset.ts) in `beforeEach` instead of hand-writing dynamic `pg_tables` `TRUNCATE ... CASCADE` loops. It enforces `assertIsolatedTestDatabase`, caches table discovery, checks `EXISTS` server-side, truncates only non-empty tables, and preserves `ProgramCalendarDay` → `ProgramCalendarPolicyRevision` trigger semantics. Batch multi-row `beforeEach` seeds with `createMany` / `Promise.all` rather than sequential `await db.*.create()` loops.
 - **Password hashing:** Use `hashPasswordForTest()` from [`src/test/password-fixture.ts`](../../src/test/password-fixture.ts) in any test that needs realistic `scrypt$` user fixtures without testing password hashing itself. Reserve direct `hashPassword()` calls for password/credential tests.
 - **React Query in `jsdom`:** Use `createTestQueryClient()` from [`src/test/query-client.ts`](../../src/test/query-client.ts) (`retry: false, gcTime: Infinity`) so tests neither wait on production retry backoff nor schedule 5-minute GC timers while keeping inactive-cache assertions intact. Use production `createQueryClient()` (`src/trpc/query-client.ts`) only when explicitly testing production `QueryCache`/`MutationCache` hooks (read-receipts, denial latching, save notifications).
-- **Tailwind CSS compilation:** Use `getCachedTailwindCompiler()` or `getGlobalsTailwindCompiler()` from [`src/test/tailwind-compiler.ts`](../../src/test/tailwind-compiler.ts) instead of calling `tailwindcss`'s `compile()` inside test bodies or `it.each()`. Assert custom rules in `globals.css` or CSS modules rather than recompiling Tailwind to verify standard utility classes.
+- **Tailwind CSS compilation:** Use `getCachedTailwindCompiler()` from [`src/test/tailwind-compiler.ts`](../../src/test/tailwind-compiler.ts) instead of calling `tailwindcss`'s `compile()` inside test bodies or `it.each()`. Assert custom rules in `globals.css` or CSS modules rather than recompiling Tailwind to verify standard utility classes.
 - **Deterministic timing:** Avoid unconditional wall-clock sleeps (`setTimeout(..., 50)`, `pg_sleep`) and unmocked heavy encoders inside rate-limit loops. Prefer `vi.useFakeTimers()`, explicit lock/event barriers, or `setTimeout(resolve, 0)` macrotask yields.
 - **Retiring historical & redundant tests:** Retire one-off rehearsals of already-applied historical SQL migrations once no live feature depends on them, while retaining live-DB schema/index/trigger invariants (such as [tutoring-policy-migration.test.ts](../../src/server/program/tutoring-policy-migration.test.ts)). When removing or renaming test files, prune stale entries from [ci-shard-timings.json](../../scripts/ci-shard-timings.json) and run `npm run test:ci`.
 
