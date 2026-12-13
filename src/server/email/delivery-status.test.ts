@@ -46,9 +46,30 @@ it("reports category outages independently and reads only safe queue aggregates"
     failed: 2,
     uncertain: 4,
   });
+  const activeRecipient = {
+    OR: [
+      { userId: { not: null } },
+      { category: { in: ["request_service", "school_hours"] } },
+    ],
+  };
+  const retryable = {
+    AND: [
+      {
+        OR: [
+          { attemptStartedAt: null },
+          {
+            category: {
+              in: ["security", "request_service", "monthly_hours", "school_hours"],
+            },
+          },
+        ],
+      },
+      activeRecipient,
+    ],
+  };
   expect(count.mock.calls).toEqual([
-    [{ where: { status: "PENDING", attempts: { gt: 0 }, OR: [{ attemptStartedAt: null }, { category: { in: ["security", "request_service", "monthly_hours", "school_hours"] } }] } }],
-    [{ where: { status: "FAILED", OR: [{ attemptStartedAt: null }, { category: { in: ["security", "request_service", "monthly_hours", "school_hours"] } }] } }],
+    [{ where: { status: "PENDING", attempts: { gt: 0 }, ...retryable } }],
+    [{ where: { status: "FAILED", ...retryable } }],
     [{ where: { OR: [
       { status: { in: ["UNCERTAIN", "UNCERTAIN_RECOVERY"] } },
       { status: { in: ["PENDING", "FAILED"] }, category: { notIn: ["security", "request_service", "monthly_hours", "school_hours"] }, attemptStartedAt: { not: null } },

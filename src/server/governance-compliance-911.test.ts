@@ -341,6 +341,7 @@ describe("Issue #911 governance & compliance guards", () => {
     };
     const studentActionDeleteMany = vi.fn().mockResolvedValue({ count: 1 });
     const personUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const emailDeliveryUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
     const userDelete = vi.fn().mockResolvedValue({ id: targetId });
     const zeroCount = () => ({ count: vi.fn().mockResolvedValue(0) });
     const baseDb = (overrides?: {
@@ -395,7 +396,10 @@ describe("Issue #911 governance & compliance guards", () => {
           deleteMany: studentActionDeleteMany,
         },
         sessionCalendarToken: zeroCount(),
-        emailDelivery: zeroCount(),
+        emailDelivery: {
+          count: vi.fn().mockResolvedValue(0),
+          updateMany: emailDeliveryUpdateMany,
+        },
         crewStatusRequest: zeroCount(),
         accountAppeal: zeroCount(),
         announcementAck: zeroCount(),
@@ -546,6 +550,18 @@ describe("Issue #911 governance & compliance guards", () => {
     expect(personUpdateMany).toHaveBeenCalledWith({
       where: { primaryUserId: targetId },
       data: { primaryUserId: null },
+    });
+    expect(emailDeliveryUpdateMany).toHaveBeenCalledWith({
+      where: {
+        userId: targetId,
+        status: "PENDING",
+        attemptStartedAt: null,
+      },
+      data: {
+        status: "SKIPPED",
+        completedAt: expect.any(Date) as Date,
+        leaseUntil: null,
+      },
     });
     expect(userDelete).toHaveBeenCalledWith({ where: { id: targetId } });
   });
