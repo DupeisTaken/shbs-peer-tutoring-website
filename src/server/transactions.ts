@@ -60,6 +60,11 @@ export function withIsolationScope<T>(
   return isolationScope.run(level, work);
 }
 
+/** Return true when executing inside an `inTransaction` or `withIsolationScope` transaction boundary. */
+export function hasActiveTransactionScope(): boolean {
+  return Boolean(isolationScope.getStore());
+}
+
 export function assertCompatibleIsolation(
   requested?: Prisma.TransactionIsolationLevel,
 ): void {
