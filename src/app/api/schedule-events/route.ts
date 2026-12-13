@@ -19,7 +19,9 @@ export const dynamic = "force-dynamic";
 const HEARTBEAT_INTERVAL_MS = 50_000;
 const SAFETY_AUTH_RECHECK_MS = 30 * 60_000;
 const SSE_CONNECT_WINDOW_MS = 60_000;
-const SSE_CONNECT_MAX_PER_IP = 120;
+// A school shares one public IP; allow classroom reconnect bursts after deploys while
+// per-user and authenticated-global caps still bound individual and aggregate churn.
+const SSE_CONNECT_MAX_PER_IP = 600;
 const SSE_CONNECT_MAX_GLOBAL = 1_200;
 const SSE_CONNECT_MAX_PER_USER = 30;
 
@@ -55,19 +57,14 @@ export async function GET(request: Request) {
     });
   }
 
-  // Bound SSE connection attempts per network and globally before running JWT/DB auth.
+  // Bound SSE connection attempts per network before running JWT/DB auth; global SSE
+  // capacity is charged only after auth succeeds so unauthenticated traffic cannot starve signed-in users.
   const ip = trustedClientIp(request.headers);
   const ipLimit = rateLimit(`live-poll:sse:ip:${ip}`, {
     max: SSE_CONNECT_MAX_PER_IP,
     windowMs: SSE_CONNECT_WINDOW_MS,
   });
   if (!ipLimit.ok) return rateLimitedSseResponse(ipLimit.retryAfterMs);
-
-  const globalLimit = rateLimit("live-poll:sse:global", {
-    max: SSE_CONNECT_MAX_GLOBAL,
-    windowMs: SSE_CONNECT_WINDOW_MS,
-  });
-  if (!globalLimit.ok) return rateLimitedSseResponse(globalLimit.retryAfterMs);
 
   type SseAuthOutcome =
     | {
@@ -136,12 +133,19 @@ export async function GET(request: Request) {
     requireSessionVersion,
   } = authResult;
 
-  // Prevent rapid connect/disconnect churn by an authenticated client.
+  // Prevent rapid connect/disconnect churn by an authenticated client, then enforce
+  // the shared global authenticated SSE connect budget.
   const userLimit = rateLimit(`live-poll:sse:user:${userId}`, {
     max: SSE_CONNECT_MAX_PER_USER,
     windowMs: SSE_CONNECT_WINDOW_MS,
   });
   if (!userLimit.ok) return rateLimitedSseResponse(userLimit.retryAfterMs);
+
+  const globalLimit = rateLimit("live-poll:sse:global", {
+    max: SSE_CONNECT_MAX_GLOBAL,
+    windowMs: SSE_CONNECT_WINDOW_MS,
+  });
+  if (!globalLimit.ok) return rateLimitedSseResponse(globalLimit.retryAfterMs);
 
   const encoder = new TextEncoder();
   const streamAbort = new AbortController();

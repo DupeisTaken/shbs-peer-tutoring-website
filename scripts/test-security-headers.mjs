@@ -23,11 +23,11 @@ assert.equal(
 const EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES = [
   "default-src 'self'",
   "script-src 'self' https://o.alicdn.com",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "frame-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://*.alicdn.com",
+  "img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com",
+  "font-src 'self' data: https://*.alicdn.com",
+  "connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
+  "frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -38,7 +38,21 @@ const EXPECTED_FALLBACK_ENFORCED_CSP_DIRECTIVES = [
 const NONCE_SCRIPT_SRC_RE =
   /^script-src 'self' 'nonce-[A-Za-z0-9+/=]{24}' 'strict-dynamic' https:\/\/o\.alicdn\.com$/;
 
-const STATIC_FALLBACK_ROUTES = new Set(["/icon.png"]);
+// Static public assets and `next.config.js` permanent redirects execute before
+// `src/proxy.ts`, so they receive Caddy's static fallback CSP rather than a proxy nonce.
+const NEXT_CONFIG_REDIRECT_ROUTES = new Map([
+  ["/signup", "/tutee-signup"],
+  ["/register", "/register-account"],
+  ["/tutee", "/tutee-signup"],
+  ["/tutor", "/tutor-signup"],
+  ["/viewer", "/viewer-signup"],
+  ["/crew", "/crew-signup"],
+]);
+
+const STATIC_FALLBACK_ROUTES = new Set([
+  "/icon.png",
+  ...NEXT_CONFIG_REDIRECT_ROUTES.keys(),
+]);
 
 const routes = [
   "/",
@@ -119,7 +133,19 @@ for (const route of routes) {
       }
       assert.equal(h.get("x-powered-by"), null);
       assert.equal(h.get("server"), null);
-      if (response.status >= 300 && response.status < 400) {
+      const expectedRedirectTarget = NEXT_CONFIG_REDIRECT_ROUTES.get(route);
+      if (expectedRedirectTarget) {
+        assert.equal(
+          response.status,
+          308,
+          `${route} must return Next.js 308 permanent redirect`,
+        );
+        const location = h.get("location");
+        assert.ok(location, "Redirect must supply Location");
+        const resolved = new URL(location, base);
+        assert.equal(resolved.origin, base.origin);
+        assert.equal(resolved.pathname, expectedRedirectTarget);
+      } else if (response.status >= 300 && response.status < 400) {
         const location = h.get("location");
         assert.ok(location, "Redirect must supply Location");
         assert.equal(new URL(location, base).origin, base.origin);

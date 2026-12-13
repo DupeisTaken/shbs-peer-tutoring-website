@@ -22,6 +22,7 @@ export type RateLimitNamespace =
   | "authenticated"
   | "signin"
   | "auth-boundary"
+  | "invitation-auth"
   | "recovery"
   | "registration"
   | "public-endpoints"
@@ -92,11 +93,10 @@ const AUTHENTICATED_PREFIXES = [
   "departure:",
 ];
 const SIGNIN_PREFIXES = ["signin:", "signin-2fa:", "signin-2fa-resend:"];
-const AUTH_BOUNDARY_PREFIXES = [
-  "auth-route:",
-  "signin-invitation:",
-  "register-action:",
-];
+// Isolate `/api/auth/[...nextauth]` HTTP boundary buckets from invitation actions so
+// unauthenticated invitation traffic can never exhaust `/api/auth/*` slots.
+const AUTH_BOUNDARY_PREFIXES = ["auth-route:"];
+const INVITATION_AUTH_PREFIXES = ["signin-invitation:", "register-action:"];
 const RECOVERY_PREFIXES = ["pwreset:"];
 const REGISTRATION_PREFIXES = ["reg:", "survey:"];
 const PUBLIC_ENDPOINT_PREFIXES = [
@@ -122,6 +122,9 @@ export function resolveRateLimitNamespace(key: string): RateLimitNamespace {
   if (SIGNIN_PREFIXES.some((p) => key.startsWith(p))) return "signin";
   if (AUTH_BOUNDARY_PREFIXES.some((p) => key.startsWith(p))) {
     return "auth-boundary";
+  }
+  if (INVITATION_AUTH_PREFIXES.some((p) => key.startsWith(p))) {
+    return "invitation-auth";
   }
   if (RECOVERY_PREFIXES.some((p) => key.startsWith(p))) return "recovery";
   if (REGISTRATION_PREFIXES.some((p) => key.startsWith(p))) {

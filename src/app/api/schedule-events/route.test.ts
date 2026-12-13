@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  peekRateLimit,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 import {
   dispatchLocalNotify,
   resetNotifyBusForTest,
@@ -257,10 +260,10 @@ describe("GET /api/schedule-events (SSE push)", () => {
     expect(capped!.headers.get("cache-control")).toBe("private, no-store");
   });
 
-  it("rate-limits unauthenticated SSE connect floods per IP before running auth/DB checks", async () => {
+  it("rate-limits unauthenticated SSE connect floods per IP before running auth/DB checks without consuming live-poll:sse:global", async () => {
     vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
     mocks.auth.mockResolvedValue(null);
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 600; i++) {
       const res = await GET(
         new Request("http://localhost/api/schedule-events", {
           headers: { "x-signup-client-ip": "192.0.2.70" },
@@ -278,5 +281,37 @@ describe("GET /api/schedule-events (SSE push)", () => {
     expect(blocked.headers.get("retry-after")).toBeTruthy();
     expect(blocked.headers.get("x-content-type-options")).toBe("nosniff");
     expect(mocks.auth).not.toHaveBeenCalled();
+
+    // Multi-IP unauthenticated cookie-less traffic must never consume `live-poll:sse:global`.
+    for (let ip = 1; ip <= 5; ip++) {
+      for (let j = 0; j < 250; j++) {
+        const res = await GET(
+          new Request("http://localhost/api/schedule-events", {
+            headers: { "x-signup-client-ip": `198.51.100.${ip}` },
+          }),
+        );
+        expect(res.status).toBe(401);
+      }
+    }
+    expect(
+      peekRateLimit("live-poll:sse:global", { max: 1_200, windowMs: 60_000 }),
+    ).toEqual({ ok: true, remaining: 1_200, retryAfterMs: 0 });
+
+    // An authenticated user on a clean IP still connects normally.
+    mocks.auth.mockResolvedValueOnce({
+      user: { id: "user-sse-1" },
+      sessionVersion: 3,
+      historyAccessRevision: 0,
+    });
+    const authed = await GET(
+      new Request("http://localhost/api/schedule-events", {
+        headers: { "x-signup-client-ip": "203.0.113.50" },
+      }),
+    );
+    expect(authed.status).toBe(200);
+    expect(
+      peekRateLimit("live-poll:sse:global", { max: 1_200, windowMs: 60_000 })
+        .remaining,
+    ).toBe(1_199);
   });
 });

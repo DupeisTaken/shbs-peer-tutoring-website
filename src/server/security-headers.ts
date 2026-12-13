@@ -22,19 +22,34 @@ export const BOUNDARY_SECURITY_HEADERS: Readonly<Record<string, string>> = {
 /** Fallback enforced CSP for non-document/API responses without their own stricter CSP. */
 export const API_ENFORCED_CSP = "default-src 'none'; frame-ancestors 'none'";
 
-/** Static enforced CSP fallback (used by Caddy for static assets, 404s, and upstream errors). */
-export const STATIC_FALLBACK_ENFORCED_CSP = [
+/**
+ * Non-script CSP resource directives shared by per-request HTML responses (`buildEnforcedCsp`)
+ * and Caddy's static fallback (`STATIC_FALLBACK_ENFORCED_CSP`).
+ *
+ * `'strict-dynamic'` only propagates `script-src`; Aliyun CAPTCHA 2.0 Web/H5 V2 also loads
+ * stylesheets/icons (`https://*.alicdn.com`), puzzle/slider images (`https://*.alicdn.com`,
+ * `https://*.aliyuncs.com`), XHR/fetch validation calls (`https://*.aliyuncs.com`,
+ * `https://*.alicdn.com`), and optional challenge frames (`https://*.aliyuncs.com`,
+ * `https://*.alicdn.com`). Keep these aligned with `Caddyfile` and `Caddyfile.bluegreen`.
+ */
+export const SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES: readonly string[] = [
   "default-src 'self'",
-  "script-src 'self' https://o.alicdn.com",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self'",
-  "connect-src 'self'",
-  "frame-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://*.alicdn.com",
+  "img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com",
+  "font-src 'self' data: https://*.alicdn.com",
+  "connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
+  "frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
+];
+
+/** Static enforced CSP fallback (used by Caddy for static assets, 308 redirects, 404s, and upstream errors). */
+export const STATIC_FALLBACK_ENFORCED_CSP = [
+  SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES[0],
+  "script-src 'self' https://o.alicdn.com",
+  ...SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES.slice(1),
   "upgrade-insecure-requests",
 ].join("; ");
 
@@ -61,6 +76,8 @@ export interface BuildEnforcedCspOptions {
  *   third-party scripts.
  * - `'self' https://o.alicdn.com` remain as CSP Level 2 fallbacks (ignored by CSP3 browsers
  *   when `'strict-dynamic'` is present).
+ * - Non-script directives explicitly permit Aliyun CAPTCHA 2.0 resource origins (`*.alicdn.com`,
+ *   `*.aliyuncs.com`) because `'strict-dynamic'` applies only to `script-src`.
  * - `'unsafe-eval'` is added strictly when `isDev` is true for React dev stack reconstruction.
  * - `upgrade-insecure-requests` is enabled on HTTPS requests so plain HTTP localhost dev works.
  */
@@ -78,17 +95,9 @@ export function buildEnforcedCsp({
   ].join(" ");
 
   const directives = [
-    "default-src 'self'",
+    SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES[0],
     `script-src ${scriptSrc}`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self'",
-    "connect-src 'self'",
-    "frame-src 'self'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
+    ...SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES.slice(1),
     ...(upgradeInsecureRequests ? ["upgrade-insecure-requests"] : []),
   ];
   return directives.join("; ");

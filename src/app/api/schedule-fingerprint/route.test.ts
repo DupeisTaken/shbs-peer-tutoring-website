@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
-import { resetRateLimitsForTest } from "~/server/rate-limit";
+import {
+  peekRateLimit,
+  resetRateLimitsForTest,
+} from "~/server/rate-limit";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
@@ -162,5 +165,42 @@ describe("GET /api/schedule-fingerprint", () => {
     expect(userThrottled.status).toBe(429);
     expect(userThrottled.headers.get("retry-after")).toBeTruthy();
     expect(mocks.readSchedulePollFingerprint).not.toHaveBeenCalled();
+  });
+
+  it("does not consume live-poll:fp:global on unauthenticated cookie-less traffic from multiple IPs", async () => {
+    vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+    mocks.auth.mockResolvedValue(null);
+
+    // 2,500 unauthenticated requests across 5 IPs (> 2,400 global cap) must leave global untouched.
+    for (let ip = 1; ip <= 5; ip++) {
+      for (let j = 0; j < 500; j++) {
+        const res = await GET(
+          new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+            headers: { "x-signup-client-ip": `198.51.100.${ip}` },
+          }),
+        );
+        expect(res.status).toBe(401);
+      }
+    }
+    expect(
+      peekRateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 }),
+    ).toEqual({ ok: true, remaining: 2_400, retryAfterMs: 0 });
+
+    // Authenticated polling succeeds normally and charges global exactly once.
+    mocks.auth.mockResolvedValueOnce({
+      user: { id: "user-1" },
+      tutorId: "tutor-1",
+      historyAccessRevision: 2,
+    });
+    const ok = await GET(
+      new Request("http://localhost/api/schedule-fingerprint?role=tutor", {
+        headers: { "x-signup-client-ip": "203.0.113.51" },
+      }),
+    );
+    expect(ok.status).toBe(200);
+    expect(
+      peekRateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 })
+        .remaining,
+    ).toBe(2_399);
   });
 });

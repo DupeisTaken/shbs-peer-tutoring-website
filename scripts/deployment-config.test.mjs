@@ -783,11 +783,11 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   const expectedEnforcedFallbackDirectives = [
     "default-src 'self'",
     "script-src 'self' https://o.alicdn.com",
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob:",
-    "font-src 'self'",
-    "connect-src 'self'",
-    "frame-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://*.alicdn.com",
+    "img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com",
+    "font-src 'self' data: https://*.alicdn.com",
+    "connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
+    "frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -796,6 +796,18 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   ];
   const caddyCspMatch = /\?Content-Security-Policy "([^"]+)"/.exec(caddy);
   assert.ok(caddyCspMatch, "Caddyfile must declare enforced ?Content-Security-Policy");
+  const caddyBluegreenCspMatch = /\?Content-Security-Policy "([^"]+)"/.exec(
+    caddyBluegreen,
+  );
+  assert.ok(
+    caddyBluegreenCspMatch,
+    "Caddyfile.bluegreen must declare enforced ?Content-Security-Policy",
+  );
+  assert.equal(
+    caddyBluegreenCspMatch[1],
+    caddyCspMatch[1],
+    "Caddyfile.bluegreen enforced ?Content-Security-Policy must match Caddyfile",
+  );
   const caddyCspDirectives = caddyCspMatch[1]
     .split(";")
     .map((directive) => directive.trim())
@@ -831,6 +843,53 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
     securityHeadersProbe,
     /h\.get\("content-security-policy-report-only"\),\s*null/,
   );
+
+  // Every `next.config.js` permanent redirect probed by `scripts/test-security-headers.mjs`
+  // bypasses `src/proxy.ts` and must be classified as a static-fallback redirect route.
+  const nextConfigSource = readFileSync(
+    path.join(root, "next.config.js"),
+    "utf8",
+  );
+  const nextRedirectsBlock = /redirects\(\)\s*\{[\s\S]*?return\s*\[([\s\S]*?)\];/.exec(
+    nextConfigSource,
+  );
+  assert.ok(nextRedirectsBlock, "next.config.js must declare redirects()");
+  const nextRedirects = new Map(
+    [
+      ...nextRedirectsBlock[1].matchAll(
+        /source:\s*"([^"]+)"[\s\S]*?destination:\s*"([^"]+)"/g,
+      ),
+    ].map((match) => [match[1], match[2]]),
+  );
+  const probeRoutesBlock = /const routes = \[([\s\S]*?)\];/.exec(
+    securityHeadersProbe,
+  );
+  assert.ok(probeRoutesBlock, "scripts/test-security-headers.mjs must declare routes");
+  const probeRoutes = [...probeRoutesBlock[1].matchAll(/"([^"]+)"/g)].map(
+    (match) => match[1],
+  );
+  const probeRedirectsBlock =
+    /const NEXT_CONFIG_REDIRECT_ROUTES = new Map\(\[([\s\S]*?)\]\);/.exec(
+      securityHeadersProbe,
+    );
+  assert.ok(
+    probeRedirectsBlock,
+    "scripts/test-security-headers.mjs must declare NEXT_CONFIG_REDIRECT_ROUTES",
+  );
+  const probeRedirectMap = new Map(
+    [...probeRedirectsBlock[1].matchAll(/\["([^"]+)",\s*"([^"]+)"\]/g)].map(
+      (match) => [match[1], match[2]],
+    ),
+  );
+  for (const route of probeRoutes) {
+    if (nextRedirects.has(route)) {
+      assert.equal(
+        probeRedirectMap.get(route),
+        nextRedirects.get(route),
+        `scripts/test-security-headers.mjs must classify next.config.js redirect ${route} -> ${nextRedirects.get(route)} as a static-fallback redirect`,
+      );
+    }
+  }
 
   const docCspMatch = /\| Content Security Policy \|([^\n]+)\|/.exec(
     policySection,

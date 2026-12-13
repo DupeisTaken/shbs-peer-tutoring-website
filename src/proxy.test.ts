@@ -524,6 +524,10 @@ it("enforces per-request nonce CSP, overwrites client-spoofed x-nonce, and sets 
   expect(nonce1).not.toBe(nonce2);
   expect(nonce1).not.toBe("attacker-spoofed-nonce");
   expect(csp1).toContain(`script-src 'self' 'nonce-${nonce1}' 'strict-dynamic' https://o.alicdn.com`);
+  expect(csp1).toContain("style-src 'self' 'unsafe-inline' https://*.alicdn.com");
+  expect(csp1).toContain("img-src 'self' data: blob: https://*.alicdn.com https://*.aliyuncs.com");
+  expect(csp1).toContain("connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com");
+  expect(csp1).toContain("frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com");
   expect(csp1).toContain("upgrade-insecure-requests");
   expect(csp1).not.toContain("'unsafe-eval'");
   expect(csp1).toContain("object-src 'none'");
