@@ -362,6 +362,7 @@ export const managementReadModels = {
     ),
   ),
   "admin.auditLog": list(audit),
+  "admin.auditLogPage": summary("hasMore", { entries: list(audit) }),
   "admin.pendingSignupCount": summary("count"),
   "admin.auditFilterOptions": summary("", {
     users: list(summary("id label username former")),

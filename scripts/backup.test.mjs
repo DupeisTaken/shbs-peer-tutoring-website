@@ -205,7 +205,14 @@ fi
     return {
       cwd: directory,
       env: {
-        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("BASH_FUNC_"))),
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name]) =>
+              !name.startsWith("BASH_FUNC_") &&
+              !name.startsWith("POSTGRES_") &&
+              !name.startsWith("BACKUP_"),
+          ),
+        ),
         BASH_ENV: "",
         ENV: "",
         SCENARIO: scenario,
@@ -709,4 +716,22 @@ test("rotates paired .sha256 sidecars with expired archives and enforces optiona
   assert.equal(existsSync(held), true);
   assert.equal(existsSync(`${held}.sha256`), true);
   assertClean(f);
+});
+
+test("preserves caller-supplied BACKUP_DIR override instead of letting .env clobber it", (t) => {
+  const f = fixture(t);
+  const customDir = path.join(f.directory, "caller-override-backups");
+  mkdirSync(customDir);
+  const result = f.run("normal", { BACKUP_DIR: customDir });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.files().length, 0, ".env BACKUP_DIR must not receive the archive");
+  const customFiles = readdirSync(customDir).filter((name) =>
+    name.endsWith(".sql.gz"),
+  );
+  assert.equal(customFiles.length, 1);
+  assert.match(
+    result.stdout,
+    /\[backup\] Published validated local backup: .*caller-override-backups.* \(sha256:[0-9a-f]{64}\)/,
+  );
+  assert.equal(existsSync(path.join(customDir, ".backup.lock")), false);
 });

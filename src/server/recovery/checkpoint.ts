@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { recordAudit } from "~/server/audit/record";
-import { auditActorScope, databaseScope } from "~/server/db-scope";
+import {
+  auditActorScope,
+  databaseScope,
+  runWithAfterCommitScope,
+} from "~/server/db-scope";
 import {
   inTransaction,
   isSerializationOrSnapshotConflict,
@@ -37,16 +41,19 @@ import {
 } from "./adapters/student-workflow";
 import { studentQuarterWithdrawalCheckpointAdapter } from "./adapters/student-quarter-withdrawal";
 import { resolveQuarterWithdrawalProfileLockIds } from "~/server/student-quarter-withdrawal";
-import { programRefreshCheckpointAdapter } from "./adapters/program-refresh";
 import {
-  participantIdentity,
-  preservedCheckpointChange,
-} from "./adapters/shared";
+  programRefreshCheckpointAdapter,
+  programRefreshOwnerIds,
+} from "./adapters/program-refresh";
+import { preservedCheckpointChange } from "./adapters/shared";
 import {
   cancelRecoveryDeliveryEffects,
   inspectRecoveryDeliveryEffects,
   recoveryDeliveryRootIds,
 } from "./delivery-effects";
+
+import { lockCheckpointActorAndProfiles } from "./checkpoint-locks";
+export { lockCheckpointActorAndProfiles };
 
 const adapters: Record<CheckpointAdapterId, CheckpointAdapter> = {
   PARTICIPANT_TUTOR: tutorCheckpointAdapter,
@@ -79,12 +86,6 @@ const scopeSchema = z
       .strict(),
   )
   .max(1000);
-
-const programRefreshOwnerSnapshotSchema = z.object({
-  tutors: z.array(z.object({ id: z.string() })).default([]),
-  tutees: z.array(z.object({ id: z.string() })).default([]),
-  departures: z.array(z.object({ userId: z.string() })).default([]),
-});
 
 export async function resolveCheckpointProfileLockIds(
   tx: TransactionDb,
@@ -124,99 +125,47 @@ export async function resolveCheckpointProfileLockIds(
     return resolveQuarterWithdrawalProfileLockIds(tx, sourceId, raw);
   }
   if (adapterId === "PROGRAM_REFRESH") {
-    const [tutors, links] = await Promise.all([
-      tx.tutor.findMany({
-        where: { status: { in: ["ACTIVE", "PENDING"] } },
-        select: { id: true },
-        orderBy: { id: "asc" },
-        take: 1001,
-      }),
-      tx.pairingTutee.findMany({
-        where: { pairing: { termId: sourceId } },
+    return programRefreshOwnerIds(tx, sourceId, raw);
+  }
+  if (adapterId === "CARD" || adapterId === "ATTENDANCE") {
+    // Card/attendance corrections may remove or reinstate tutees through
+    // syncPunishmentRemoval(..., { prelockedProfiles: true }). Pre-lock the same
+    // raw + consolidated owner set correctCardReview/correctAttendance would lock,
+    // before adapter.lock takes catalogue -> planning -> tutee:* (#1105).
+    const rawTuteeIds: string[] = [];
+    if (adapterId === "CARD") {
+      if (typeof tx.disciplinaryCard?.findUnique !== "function") return [];
+      const card = await tx.disciplinaryCard.findUnique({
+        where: { id: sourceId },
         select: { tuteeId: true },
-        orderBy: [{ pairingId: "asc" }, { tuteeId: "asc" }],
-        take: 401,
-      }),
-    ]);
-    const tutees = await tx.tutee.findMany({
-      where: {
-        OR: [
-          { status: { in: ["ACTIVE", "PENDING"] } },
-          { id: { in: links.map((link) => link.tuteeId) } },
-        ],
-      },
-      select: { id: true },
-      orderBy: { id: "asc" },
-      take: 1001,
-    });
-    const parsed =
-      raw !== undefined
-        ? programRefreshOwnerSnapshotSchema.safeParse(raw)
-        : null;
-    const saved = parsed?.success ? parsed.data : null;
-    const tutorIds = [
-      ...new Set([
-        ...tutors.map((row) => row.id),
-        ...(saved?.tutors.map((row) => row.id) ?? []),
-      ]),
-    ].sort();
-    const tuteeIds = [
-      ...new Set([
-        ...tutees.map((row) => row.id),
-        ...(saved?.tutees.map((row) => row.id) ?? []),
-      ]),
-    ].sort();
-    const ownerIds = new Set<string>(
-      saved?.departures.map((row) => row.userId) ?? [],
-    );
-    for (const tutorId of tutorIds) {
-      const exists = await tx.tutor.findUnique({
-        where: { id: tutorId },
-        select: { id: true },
       });
-      if (!exists) continue;
-      for (const ownerId of (await participantIdentity(tx, "TUTOR", tutorId))
-        .ownerIds)
-        ownerIds.add(ownerId);
-    }
-    for (const tuteeId of tuteeIds) {
-      const exists = await tx.tutee.findUnique({
-        where: { id: tuteeId },
-        select: { id: true },
+      if (card) rawTuteeIds.push(card.tuteeId);
+    } else {
+      if (
+        typeof tx.session?.findUnique !== "function" ||
+        typeof tx.session?.findMany !== "function"
+      )
+        return [];
+      const session = await tx.session.findUnique({
+        where: { id: sourceId },
+        select: { id: true, mergeGroupId: true },
       });
-      if (!exists) continue;
-      for (const ownerId of (await participantIdentity(tx, "TUTEE", tuteeId))
-        .ownerIds)
-        ownerIds.add(ownerId);
+      if (session) {
+        const primaryId = session.mergeGroupId ?? session.id;
+        const block = await tx.session.findMany({
+          where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
+          select: { tutees: { select: { tuteeId: true } } },
+        });
+        for (const row of block)
+          for (const tt of row.tutees) rawTuteeIds.push(tt.tuteeId);
+      }
     }
-    return [...ownerIds].sort();
+    if (!rawTuteeIds.length) return [];
+    const { resolveTuteeLockPlan } = await import("~/server/corrections/card");
+    return (await resolveTuteeLockPlan(tx, actorId ?? "", rawTuteeIds))
+      .profileLockUserIds;
   }
   return [];
-}
-
-/** Pre-lock target account-profile:* advisory locks in sorted order, then lock
- * [actorId, ...targetIds] User rows in ascending ID order (FOR UPDATE for targets,
- * FOR SHARE only if actorId is not a target) so adapters never upgrade FOR SHARE -> FOR UPDATE. */
-export async function lockCheckpointActorAndProfiles(
-  tx: TransactionDb,
-  actorId: string | null,
-  targetOwnerIds: readonly string[],
-) {
-  const sortedTargets = [...new Set(targetOwnerIds)].sort();
-  for (const targetId of sortedTargets) {
-    await lockEntity(tx, `account-profile:${targetId}`);
-  }
-  const targetSet = new Set(sortedTargets);
-  const rowLockIds = [
-    ...new Set([...(actorId ? [actorId] : []), ...sortedTargets]),
-  ].sort();
-  for (const userId of rowLockIds) {
-    if (targetSet.has(userId)) {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR UPDATE`;
-    } else {
-      await tx.$queryRaw`SELECT id FROM "User" WHERE id=${userId} FOR SHARE`;
-    }
-  }
 }
 
 async function currentActor(
@@ -295,9 +244,9 @@ async function captureCheckpoint(
     db,
     async (tx) => {
       if (input.adapter === "ATTENDANCE") await lockAttendanceSchedule(tx);
-      await lockEntity(tx, "program:period");
-      await lockUsernameNamespace(tx);
       if (!options?.prelockedProfiles) {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
         const targetOwnerIds = await resolveCheckpointProfileLockIds(
           tx,
           input.adapter,
@@ -740,9 +689,10 @@ async function apply(
   channel: "WEBSITE" | "OPERATOR",
 ) {
   const input = restoreCheckpointInput.parse(raw);
-  return inTransaction(
-    db,
-    async (tx) => {
+  return runWithAfterCommitScope(db, () =>
+    inTransaction(
+      db,
+      async (tx) => {
       const checkpoint =
         typeof tx.recoveryCheckpoint?.findUnique === "function"
           ? await tx.recoveryCheckpoint.findUnique({
@@ -955,7 +905,7 @@ async function apply(
         cause,
       });
     throw cause;
-  });
+  }));
 }
 export const applyRecoveryCheckpoint = (
   db: DomainDb,

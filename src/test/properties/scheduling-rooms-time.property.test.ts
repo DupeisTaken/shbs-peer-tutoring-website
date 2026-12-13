@@ -25,6 +25,10 @@ import {
 } from "~/lib/pairing-group-selection";
 import { pairingEntries, type GroupablePairing } from "~/lib/pairing-groups";
 import {
+  isCombinedGroupRestorationEligible,
+  type CombinedGroupRestorationMember,
+} from "~/server/discipline/removal";
+import {
   pairingScheduleSortValue,
   pairingScheduleText,
 } from "~/lib/pairing-schedule";
@@ -88,6 +92,16 @@ import {
   upcomingPreview,
   type SchedulePreviewItem,
 } from "~/lib/schedule-overview";
+import {
+  baselineCalendarWeekday,
+  timetableWeekdayMatchesPlan,
+} from "~/server/session-planning/room-occupancy";
+import {
+  findParticipantScheduleConflict,
+  scheduleParticipantKeys,
+  type ParticipantIdentityMaps,
+  type ParticipantPlannedSchedule,
+} from "~/server/tutor-scheduling";
 import {
   createSchoolCalendarSnapshot,
   groupSchoolCalendarHolidays,
@@ -3640,6 +3654,176 @@ describe("10. Awaiting schedules, mutual availability, RFC 5545 ICS folding, rec
       { numRuns: PROP_RUNS.fast },
     );
   });
+
+  // Regression invariant (#1104): atomic combined-group restoration never restores
+  // a partial subset into needsRepair, rejects any failed requested member or newly
+  // joined uncovered subject, and accepts every coherent eligible combined group.
+  it("#1104 isCombinedGroupRestorationEligible preserves group eligibility and atomicity", () => {
+    const subjectArb = fc.constantFrom("Math", "Physics", "Chemistry", "English");
+    const peerArb = fc.constantFrom("peer-1", "peer-2", "peer-3");
+
+    // Property 1: Soundness — whenever true, simulated post-restoration group is
+    // eligible, non-needsRepair, and omits zero requested live members.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 7 }),
+        fc.array(
+          fc.record({
+            subject: subjectArb,
+            peers: fc.uniqueArray(peerArb, { maxLength: 3 }),
+            scheduleConfirmed: fc.boolean(),
+            startMin: fc.constantFrom(540, 600),
+            requested: fc.boolean(),
+            eligible: fc.boolean(),
+          }),
+          { minLength: 1, maxLength: 7 },
+        ),
+        (count, specs) => {
+          const slice = specs.slice(0, Math.max(1, Math.min(count, specs.length)));
+          const liveMembers: CombinedGroupRestorationMember[] = slice.map(
+            (spec, idx) => ({
+              id: `p-${idx}`,
+              groupId: "g-1",
+              tutorId: "tutor-1",
+              termId: "term-1",
+              subject: spec.subject,
+              scheduleConfirmed: spec.scheduleConfirmed,
+              dayOfWeek: 1,
+              startMin: spec.startMin,
+              endMin: spec.startMin + 45,
+              roomId: spec.scheduleConfirmed ? "room-1" : null,
+              timeSlotId: spec.scheduleConfirmed ? "slot-1" : null,
+              group: { primaryPairingId: "p-0" },
+              tutees: spec.peers.map((tuteeId) => ({ tuteeId })),
+            }),
+          );
+          const requestedPairingIds = new Set(
+            liveMembers
+              .filter((_, idx) => slice[idx]!.requested)
+              .map((m) => m.id),
+          );
+          const eligibleCandidateIds = new Set(
+            liveMembers
+              .filter((_, idx) => slice[idx]!.requested && slice[idx]!.eligible)
+              .map((m) => m.id),
+          );
+
+          const ok = isCombinedGroupRestorationEligible({
+            tuteeId: "restored-tutee",
+            requestedPairingIds,
+            eligibleCandidateIds,
+            liveMembers,
+          });
+
+          if (ok) {
+            expect(liveMembers.length).toBeGreaterThanOrEqual(2);
+            expect(liveMembers.length).toBeLessThanOrEqual(6);
+            for (const reqId of requestedPairingIds) {
+              expect(eligibleCandidateIds.has(reqId)).toBe(true);
+            }
+            const post = liveMembers.map((member) =>
+              eligibleCandidateIds.has(member.id)
+                ? {
+                    ...member,
+                    tutees: [...member.tutees, { tuteeId: "restored-tutee" }],
+                  }
+                : member,
+            );
+            expect(pairingGroupEligibility(post).eligible).toBe(true);
+            const entries = pairingEntries(post);
+            expect(entries).toHaveLength(1);
+            expect(entries[0]!.groupStatus).not.toBe("needsRepair");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Property 2 & 3: Coherent 2..6-member groups accept full restoration, reject
+    // any partial member failure, and reject when a fresh uncovered subject joins.
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.constantFrom("Math", "Physics", "Chemistry", "Biology", "History"), {
+          minLength: 2,
+          maxLength: 5,
+        }),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 4 }),
+        (subjects, scheduled, dropIdxRaw) => {
+          const dropIdx = dropIdxRaw % subjects.length;
+          const liveMembers: CombinedGroupRestorationMember[] = subjects.map(
+            (subject, idx) => ({
+              id: `p-${idx}`,
+              groupId: "g-1",
+              tutorId: "tutor-1",
+              termId: "term-1",
+              subject,
+              scheduleConfirmed: scheduled,
+              dayOfWeek: 1,
+              startMin: 540,
+              endMin: 585,
+              roomId: scheduled ? "room-1" : null,
+              timeSlotId: scheduled ? "slot-1" : null,
+              group: { primaryPairingId: "p-0" },
+              tutees: [{ tuteeId: "peer-1" }],
+            }),
+          );
+          const allIds = new Set(liveMembers.map((m) => m.id));
+
+          // Complete restoration succeeds
+          expect(
+            isCombinedGroupRestorationEligible({
+              tuteeId: "restored-tutee",
+              requestedPairingIds: allIds,
+              eligibleCandidateIds: allIds,
+              liveMembers,
+            }),
+          ).toBe(true);
+
+          // Partial member failure always fails atomically
+          const partialIds = new Set(allIds);
+          partialIds.delete(`p-${dropIdx}`);
+          expect(
+            isCombinedGroupRestorationEligible({
+              tuteeId: "restored-tutee",
+              requestedPairingIds: allIds,
+              eligibleCandidateIds: partialIds,
+              liveMembers,
+            }),
+          ).toBe(false);
+
+          // Fresh uncovered subject joining while removed always fails atomically
+          const withAddedSubject: CombinedGroupRestorationMember[] = [
+            ...liveMembers,
+            {
+              id: "p-added",
+              groupId: "g-1",
+              tutorId: "tutor-1",
+              termId: "term-1",
+              subject: "NewUncoveredSubject",
+              scheduleConfirmed: scheduled,
+              dayOfWeek: 1,
+              startMin: 540,
+              endMin: 585,
+              roomId: scheduled ? "room-1" : null,
+              timeSlotId: scheduled ? "slot-1" : null,
+              group: { primaryPairingId: "p-0" },
+              tutees: [{ tuteeId: "peer-1" }],
+            },
+          ];
+          expect(
+            isCombinedGroupRestorationEligible({
+              tuteeId: "restored-tutee",
+              requestedPairingIds: allIds,
+              eligibleCandidateIds: allIds,
+              liveMembers: withAddedSubject,
+            }),
+          ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
 });
 
 // ============================================================================
@@ -4027,6 +4211,120 @@ describe("19. Session notice routing, pairing-group cutoff/release, dirty routes
           expect(followUpScheduled).toBe(false);
         }
       }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 20. Round-2 regression properties: pre-cutover timetable swaps (#1082) &
+//     cross-role/shared-tutee weekly pairing conflict invariants (#1099)
+// ============================================================================
+describe("20. Round-2 scheduling invariants (#1082, #1099)", () => {
+  it("timetableWeekdayMatchesPlan enforces baseline weekday on pre-cutover plans and suppresses closed/swapped days (#1082)", () => {
+    fc.assert(
+      fc.property(
+        isoDateKeyArb,
+        fc.option(weekdayArb, { nil: null }),
+        fc.option(weekdayArb, { nil: null }),
+        fc.boolean(),
+        (originalDate, effectiveWeekday, scheduleDayOfWeek, preCutover) => {
+          const baseline = baselineCalendarWeekday(originalDate);
+          expect(baseline).toBeGreaterThanOrEqual(1);
+          expect(baseline).toBeLessThanOrEqual(7);
+
+          const matched = timetableWeekdayMatchesPlan(
+            effectiveWeekday,
+            originalDate,
+            scheduleDayOfWeek,
+            preCutover,
+          );
+
+          // Closed days (effectiveTimetableWeekday === null) are always suppressed.
+          if (effectiveWeekday === null) {
+            expect(matched).toBe(false);
+            return;
+          }
+
+          if (preCutover) {
+            // Pre-cutover plans ignore the pairing's future post-cutover weekday
+            // and MUST match the original date's baseline weekday; any swap away
+            // from baseline suppresses the session regardless of scheduleDayOfWeek.
+            expect(matched).toBe(effectiveWeekday === baseline);
+          } else {
+            expect(matched).toBe(
+              scheduleDayOfWeek !== null && effectiveWeekday === scheduleDayOfWeek,
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("findParticipantScheduleConflict is symmetric and catches shared-tutee and dual-role User overlaps (#1099)", () => {
+    const unitArb = fc
+      .record({
+        id: safeIdArb(2, 10),
+        termId: fc.constantFrom("term-1", "term-2"),
+        tutorId: fc.constantFrom("t1", "t2", "t3"),
+        tuteeIds: fc.uniqueArray(fc.constantFrom("s1", "s2", "s3", "s4"), {
+          minLength: 0,
+          maxLength: 3,
+        }),
+        dayOfWeek: weekdayArb,
+        startMin: fc.integer({ min: 0, max: 1380 }),
+        duration: fc.integer({ min: 15, max: 60 }),
+        scheduleConfirmed: fc.boolean(),
+      })
+      .map(
+        ({ duration, ...rest }): ParticipantPlannedSchedule => ({
+          ...rest,
+          endMin: Math.min(1440, rest.startMin + duration),
+        }),
+      );
+
+    const keysArb: fc.Arbitrary<ParticipantIdentityMaps> = fc
+      .tuple(
+        fc.option(fc.constantFrom("u-dual-1", "u-dual-2"), { nil: undefined }),
+        fc.option(fc.constantFrom("u-dual-1", "u-dual-2"), { nil: undefined }),
+      )
+      .map(([uForT1, uForS2]) => ({
+        tutor: new Map(uForT1 ? [["t1", `user:${uForT1}`]] : []),
+        tutee: new Map(uForS2 ? [["s2", `user:${uForS2}`]] : []),
+      }));
+
+    fc.assert(
+      fc.property(
+        unitArb,
+        unitArb,
+        keysArb,
+        (a, b, keys) => {
+          const bDistinct: ParticipantPlannedSchedule = {
+            ...b,
+            id: b.id === a.id ? `${b.id}-b` : b.id,
+          };
+          const ab = findParticipantScheduleConflict(a, [bDistinct], [], keys);
+          const ba = findParticipantScheduleConflict(bDistinct, [a], [], keys);
+          expect(Boolean(ab)).toBe(Boolean(ba));
+
+          // Excluding the peer always suppresses the conflict.
+          expect(
+            findParticipantScheduleConflict(a, [bDistinct], [bDistinct.id], keys),
+          ).toBeUndefined();
+
+          const aKeys = scheduleParticipantKeys(a, keys);
+          const bKeys = scheduleParticipantKeys(bDistinct, keys);
+          const sharesParticipant = [...aKeys].some((k) => bKeys.has(k));
+          const expectedConflict =
+            a.scheduleConfirmed &&
+            bDistinct.scheduleConfirmed &&
+            a.termId === bDistinct.termId &&
+            plannedIntervalsOverlap(a, bDistinct) &&
+            sharesParticipant;
+          expect(Boolean(ab)).toBe(expectedConflict);
+        },
+      ),
       { numRuns: PROP_RUNS.standard },
     );
   });

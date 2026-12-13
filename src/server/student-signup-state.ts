@@ -67,12 +67,15 @@ export async function lockedOwnedSignup(
   userId: string,
   id: string,
   management = false,
+  options?: { prelockedActor?: boolean },
 ) {
-  // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE
+  // Canonical order: program:period -> username-namespace -> account-profile + User
   // -> actor guards (before touching studentSurvey, avoiding survey-ID existence leakage)
   // -> policy:tutee-policy (when !management) -> course-catalogue -> student-survey.
-  await lockEntity(tx, "program:period");
-  await lockAccountProfile(tx, userId);
+  if (!options?.prelockedActor) {
+    await lockEntity(tx, "program:period");
+    await lockAccountProfile(tx, userId);
+  }
   const user = await tx.user.findUniqueOrThrow({
     where: { id: userId },
     include: { schoolDeparture: { select: { reason: true } } },
@@ -414,6 +417,9 @@ export async function editStudentSignupAnswers(
       userId,
       input.id,
       !!management,
+      // Both paths hold Tier 2-4 locks via pre-lock (!management) or withAutomaticRecoveryCheckpoint (management);
+      // skipping lockAccountProfile here prevents a FOR SHARE -> FOR UPDATE upgrade on management actors.
+      { prelockedActor: true },
     );
     if (management && !["ADMIN", "HEAD"].includes(user.role))
       throw new TRPCError({

@@ -29,12 +29,14 @@ export function AccountEmails() {
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
   const validationText = useTranslations("formValidation");
+  // Span the prerequisite Current password field and the add-email form so
+  // validation focus reaches whichever invalid input needs attention.
   const {
-    containerRef: addFormRef,
+    containerRef: addValidationRef,
     attempted: addAttempted,
     markAttempted: markAddAttempted,
     resetValidation: resetAddValidation,
-  } = useFormValidation<HTMLFormElement>();
+  } = useFormValidation<HTMLDivElement>();
   const {
     containerRef: verifyFormRef,
     attempted: verifyAttempted,
@@ -120,19 +122,40 @@ export function AccountEmails() {
       onRetry={retry}
     />
   );
-  if (denied)
+  if (denied || !settings.data) {
     return (
-      <StatePanel
-        kind="denied"
-        title={recovery("accessDenied")}
-        action={
-          <Button onClick={retry} disabled={settings.isFetching || refreshing}>
-            {ui("retry")}
-          </Button>
-        }
-      />
+      <section
+        id="associated-emails"
+        className="card scroll-mt-24 overflow-hidden"
+        aria-labelledby="account-emails-heading"
+      >
+        <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-3.5 sm:px-5">
+          <h2 id="account-emails-heading" className="section-title">
+            {t("title")}
+          </h2>
+          <p className="muted mt-1 text-sm">{t("help")}</p>
+        </div>
+        <div className="p-4 sm:p-5">
+          {denied ? (
+            <StatePanel
+              kind="denied"
+              title={recovery("accessDenied")}
+              action={
+                <Button
+                  onClick={retry}
+                  disabled={settings.isFetching || refreshing}
+                >
+                  {ui("retry")}
+                </Button>
+              }
+            />
+          ) : (
+            feedback
+          )}
+        </div>
+      </section>
     );
-  if (!settings.data) return feedback;
+  }
   const busy =
     request.isPending ||
     confirm.isPending ||
@@ -174,27 +197,28 @@ export function AccountEmails() {
                 {t("bindingDisabled")}
               </p>
             )}
-            {(data.secondaryEmailBindingEnabled ||
-              data.emails.some((address) => address.email !== data.email)) && (
-              <div className="space-y-1 border-b border-slate-100 pb-4">
-                <label className="block space-y-1">
-                  <span className="label">{t("password")}</span>
-                  <input
-                    type="password"
-                    aria-label={t("password")}
-                    aria-invalid={addAttempted && !password ? true : undefined}
-                    aria-describedby={
-                      addAttempted && !password
-                        ? "associated-email-password-help associated-email-password-error"
-                        : "associated-email-password-help"
-                    }
-                    autoComplete="current-password"
-                    maxLength={PASSWORD_MAX_LENGTH}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="input min-h-11 sm:max-w-sm lg:min-h-10"
-                  />
-                </label>
+            <div ref={addValidationRef} className="space-y-4">
+              {(data.secondaryEmailBindingEnabled ||
+                data.emails.some((address) => address.email !== data.email)) && (
+                <div className="space-y-1 border-b border-slate-100 pb-4">
+                  <label className="block space-y-1">
+                    <span className="label">{t("password")}</span>
+                    <input
+                      type="password"
+                      aria-label={t("password")}
+                      aria-invalid={addAttempted && !password ? true : undefined}
+                      aria-describedby={
+                        addAttempted && !password
+                          ? "associated-email-password-help associated-email-password-error"
+                          : "associated-email-password-help"
+                      }
+                      autoComplete="current-password"
+                      maxLength={PASSWORD_MAX_LENGTH}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="input min-h-11 sm:max-w-sm lg:min-h-10"
+                    />
+                  </label>
                 <span
                   id="associated-email-password-help"
                   className="muted block text-xs"
@@ -288,7 +312,6 @@ export function AccountEmails() {
             )}
             {data.secondaryEmailBindingEnabled && (
               <form
-                ref={addFormRef}
                 noValidate
                 className="space-y-1.5"
                 onSubmit={(e) => {
@@ -349,6 +372,7 @@ export function AccountEmails() {
                 </p>
               </form>
             )}
+            </div>
             {selected && data.secondaryEmailBindingEnabled && (
               <form
                 ref={verifyFormRef}
@@ -527,19 +551,35 @@ export function EmailPreferences() {
       onRetry={retry}
     />
   );
-  if (denied)
+  if (denied || !settings.data) {
     return (
-      <StatePanel
-        kind="denied"
-        title={recovery("accessDenied")}
-        action={
-          <Button onClick={retry} disabled={settings.isFetching || refreshing}>
-            {ui("retry")}
-          </Button>
-        }
-      />
+      <section
+        id="notification-preferences"
+        className="card scroll-mt-24 space-y-4 p-4 sm:p-5"
+      >
+        <div>
+          <h2 className="section-title">{t("title")}</h2>
+          <p className="muted mt-1 text-sm">{t("help")}</p>
+        </div>
+        {denied ? (
+          <StatePanel
+            kind="denied"
+            title={recovery("accessDenied")}
+            action={
+              <Button
+                onClick={retry}
+                disabled={settings.isFetching || refreshing}
+              >
+                {ui("retry")}
+              </Button>
+            }
+          />
+        ) : (
+          feedback
+        )}
+      </section>
     );
-  if (!settings.data) return feedback;
+  }
   const data = settings.data;
   const preferences = draft ?? {
     categories: data.categories.map(

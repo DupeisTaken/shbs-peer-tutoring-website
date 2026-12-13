@@ -1757,6 +1757,7 @@ async function notifyLegacySchedule(
     where: {
       suspendedAt: null,
       mergedIntoId: null,
+      recoveryVoidedAt: null,
       OR: [
         { id: { in: managers.map((manager) => manager.id) } },
         { id: tutorUserId },

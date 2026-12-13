@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { academicSummary } from "~/lib/academics";
 import { nameAccountType } from "~/lib/name-field-policy";
-import { nameDraft } from "~/lib/person-name";
+import { nameDraft, unsplitLegacyName } from "~/lib/person-name";
 import { portalAccess } from "~/lib/portal-access";
 import {
   completeRequiredProfileInput,
@@ -50,6 +50,7 @@ export async function getProfileCompletionStatus(
           profileVersion: true,
           suspendedAt: true,
           mergedIntoId: true,
+          recoveryVoidedAt: true,
           tutorId: true,
           tutorAccessRevoked: true,
           schoolDeparture: true,
@@ -93,6 +94,7 @@ export async function getProfileCompletionStatus(
     !user ||
     user.suspendedAt ||
     user.mergedIntoId ||
+    user.recoveryVoidedAt ||
     user.schoolDeparture?.reason
   ) {
     return null;
@@ -103,6 +105,7 @@ export async function getProfileCompletionStatus(
   const currentSchoolYear = term?.schoolYear ?? null;
   const academic = academicSummary(user.academicProfile, currentSchoolYear);
   const names = nameDraft(user);
+  const legacyName = unsplitLegacyName(user);
 
   const isActiveTutor = Boolean(
     user.tutor &&
@@ -119,7 +122,7 @@ export async function getProfileCompletionStatus(
     role: user.role,
     username: user.username,
     names,
-    legacyName: user.legacyName,
+    legacyName,
     nameFieldPolicy: rolePolicy,
     academic,
     currentSchoolYear,
@@ -140,7 +143,7 @@ export async function getProfileCompletionStatus(
     username: user.username,
     suggestedUsername: user.tutor?.username ?? null,
     names,
-    legacyName: user.legacyName,
+    legacyName,
     nameFieldPolicy: rolePolicy,
     academic,
     currentSchoolYear,
@@ -169,12 +172,12 @@ export async function completeRequiredAccountProfile(
   const input = completeRequiredProfileInput.parse(rawInput);
 
   return inTransaction(db, async (tx) => {
-    // Follow the repository's canonical lock order (period -> account-profile/User
-    // -> optional policy:tutor-policy -> catalogue -> session-planning -> continuations)
+    // Follow the repository's canonical lock order (program:period -> username-namespace
+    // -> account-profile:${userId} (+ User FOR UPDATE) -> optional policy:tutor-policy
+    // -> course-catalogue -> session-planning -> tutor continuation requests)
     // so concurrent refreshes, policy edits, continuation assignments and profile edits cannot deadlock.
     await lockEntity(tx, "program:period");
     await lockAccountProfile(tx, userId);
-
     const status = await getProfileCompletionStatus(tx, userId);
     if (!status) {
       throw new TRPCError({
@@ -287,10 +290,15 @@ export async function completeRequiredAccountProfile(
     }
 
     if (input.name !== undefined) {
-      const updated = await updateAccountProfile(tx, userId, {
-        ...input.name,
-        expectedProfileVersion: currentProfileVersion,
-      });
+      const updated = await updateAccountProfile(
+        tx,
+        userId,
+        {
+          ...input.name,
+          expectedProfileVersion: currentProfileVersion,
+        },
+        { skipLock: true },
+      );
       currentProfileVersion = updated.profileVersion;
     }
 
@@ -304,7 +312,7 @@ export async function completeRequiredAccountProfile(
           expectedSchoolYear: input.academics.expectedSchoolYear,
           expectedProfileVersion: currentProfileVersion,
         },
-        { actorId: userId, source: "SELF_SERVICE" },
+        { actorId: userId, source: "SELF_SERVICE", skipLock: true },
       );
       currentProfileVersion += 1;
     }
@@ -363,7 +371,13 @@ export async function completeRequiredAccountProfile(
     }
 
     const after = await getProfileCompletionStatus(tx, userId);
-    if (after && !after.complete) {
+    if (!after) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "This account cannot complete profile requirements right now.",
+      });
+    }
+    if (!after.complete) {
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Complete all required profile fields before continuing.",

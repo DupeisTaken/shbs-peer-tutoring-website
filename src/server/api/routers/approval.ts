@@ -494,13 +494,15 @@ async function resolveProgramRefreshProfileLockIds(
       ...savedTutees.map((row) => row.id),
     ]),
   ];
-  const ids = await resolveParticipantOwnerUserIds(tx, tutorIds, tuteeIds);
-  for (const userId of [...new Set(savedDepartures.map((row) => row.userId))]) {
-    ids.push(userId);
+  const ownerIds = new Set<string>([
+    ...(await resolveParticipantOwnerUserIds(tx, tutorIds, tuteeIds)),
+    ...savedDepartures.map((row) => row.userId),
+  ]);
+  for (const userId of [...ownerIds].sort()) {
     const readerId = await accountHistoryReaderId(tx, userId);
-    if (readerId) ids.push(readerId);
+    if (readerId) ownerIds.add(readerId);
   }
-  return ids;
+  return [...ownerIds].sort();
 }
 
 /** Mirror promoteApplicantToTutor owner discovery so approval replay pre-locks
@@ -1186,7 +1188,7 @@ export const approvalRouter = createTRPCRouter({
           requesterId: z.string().optional(),
           requestId: z.string().optional(),
           ownOnly: z.boolean().optional(),
-          page: z.number().int().min(0).default(0),
+          page: z.number().int().min(0).max(10_000).default(0),
         })
         .default({ page: 0 }),
     )

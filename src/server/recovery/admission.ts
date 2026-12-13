@@ -28,6 +28,11 @@ import {
   cancelRecoveryDeliveryEffects,
   lockRecoveryDeliveryRoots,
 } from "./delivery-effects";
+import {
+  requeueStrandedActiveTermTutees,
+  supersededPairingIds,
+  survivingActiveTermPairingWhere,
+} from "~/server/participant-execution";
 
 const role = z.enum([
   "STUDENT",
@@ -780,34 +785,30 @@ async function apply(
       // The shared journal fence closes the preview/apply race, including raw SQL descendants.
       await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
-      const source = await tx.recoveryAction.findUniqueOrThrow({
+      const source = await tx.recoveryAction.findUnique({
         where: { id: input.actionId },
       });
-      if (source.kind !== "INITIAL_ADMISSION" || !source.applicationId)
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message:
-            "This recovery source is not an admission. Use its typed checkpoint route.",
-        });
-      const targetAccountIds = await resolveAdmissionRecoveryProfileLockIds(
-        tx,
-        input.actionId,
-      );
-      const sortedAccountIds = [
-        ...new Set([actor.id, ...targetAccountIds]),
-      ].sort();
-      for (const id of sortedAccountIds) {
+      const targetAccountIds =
+        source?.kind === "INITIAL_ADMISSION" && source.applicationId
+          ? await resolveAdmissionRecoveryProfileLockIds(tx, input.actionId)
+          : [];
+      const sortedTargetIds = [...new Set(targetAccountIds)].sort();
+      for (const id of sortedTargetIds) {
         await lockEntity(tx, `account-profile:${id}`);
       }
-      for (const id of sortedAccountIds) {
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+      const targetSet = new Set(sortedTargetIds);
+      const rowLockIds = [
+        ...new Set([actor.id, ...sortedTargetIds]),
+      ].sort();
+      for (const id of rowLockIds) {
+        if (targetSet.has(id)) {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR UPDATE`;
+        } else {
+          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${id} FOR SHARE`;
+        }
       }
-      await lockEntity(tx, `interview:${source.applicationId}`);
-      await tx.$queryRaw`SELECT id FROM "TutorApplication" WHERE id = ${source.applicationId} FOR UPDATE`;
-      await lockRecoveryDeliveryRoots(tx, input.actionId);
-      // A row-version write rejects an old Serializable snapshot even when it
-      // waited on the advisory fence after a descendant committed.
-      await tx.$executeRaw`INSERT INTO "RecoveryFence"("actionId","revision") VALUES(${input.actionId},1) ON CONFLICT ("actionId") DO UPDATE SET revision="RecoveryFence".revision+1`;
+      // Lock and verify live actor BEFORE disclosing recoveryAction existence or kind
+      // so demoted/suspended/retired/voided callers cannot probe action IDs.
       const principal = await tx.user.findUnique({
         where: { id: actor.id },
         select: {
@@ -830,6 +831,23 @@ async function apply(
           code: "FORBIDDEN",
           message: "A current Admin or Head must authorize recovery.",
         });
+      if (!source)
+        throw new TRPCError({
+          code: "NOT_FOUND",
+          message: "Recovery action not found.",
+        });
+      if (source.kind !== "INITIAL_ADMISSION" || !source.applicationId)
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message:
+            "This recovery source is not an admission. Use its typed checkpoint route.",
+        });
+      await lockEntity(tx, `interview:${source.applicationId}`);
+      await tx.$queryRaw`SELECT id FROM "TutorApplication" WHERE id = ${source.applicationId} FOR UPDATE`;
+      await lockRecoveryDeliveryRoots(tx, input.actionId);
+      // A row-version write rejects an old Serializable snapshot even when it
+      // waited on the advisory fence after a descendant committed.
+      await tx.$executeRaw`INSERT INTO "RecoveryFence"("actionId","revision") VALUES(${input.actionId},1) ON CONFLICT ("actionId") DO UPDATE SET revision="RecoveryFence".revision+1`;
       const inputHash = recoveryHash(input);
       const previous = await tx.recoveryReceipt.findUnique({
         where: {
@@ -874,6 +892,14 @@ async function apply(
             "Two or more later dependent events require the operator CLI.",
         });
       const before = beforeSchema.parse(g.action.before);
+      const [settings] = await tx.$queryRaw<
+        Array<{ compensating: string | null }>
+      >`SELECT current_setting('shbs.recovery_compensating',true) AS compensating`;
+      if (settings?.compensating)
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Nested recovery compensation is unsupported.",
+        });
       // Only this root is compensated. Other live roots must retain these writes
       // as new conflict evidence, and independent scheduling triggers still run.
       await tx.$queryRaw`SELECT set_config('shbs.recovery_compensating',${input.actionId},true)`;
@@ -912,27 +938,13 @@ async function apply(
           if (!remainingAssignments && !historicalSessions)
             await tx.messageTutorAssignment.deleteMany({ where: key });
         }
+        const superseded =
+          g.clockRestores.size > 0 ? await supersededPairingIds(tx) : [];
         for (const restore of g.clockRestores.values()) {
           const surviving = await tx.pairingTutee.count({
             where: {
               tuteeId: restore.before.tuteeId,
-              pairing: {
-                term: { active: true },
-                tutor: {
-                  status: "ACTIVE",
-                  OR: [
-                    { user: null },
-                    {
-                      user: {
-                        tutorAccessRevoked: false,
-                        suspendedAt: null,
-                        mergedIntoId: null,
-                        recoveryVoidedAt: null,
-                      },
-                    },
-                  ],
-                },
-              },
+              ...survivingActiveTermPairingWhere(superseded),
             },
           });
           if (!surviving)
@@ -946,34 +958,7 @@ async function apply(
               },
             });
         }
-        await tx.tutee.updateMany({
-          where: {
-            id: { in: plan.effects.tuteeIds },
-            status: "ACTIVE",
-            pairings: {
-              none: {
-                pairing: {
-                  term: { active: true },
-                  tutor: {
-                    status: "ACTIVE",
-                    OR: [
-                      { user: null },
-                      {
-                        user: {
-                          tutorAccessRevoked: false,
-                          suspendedAt: null,
-                          mergedIntoId: null,
-                          recoveryVoidedAt: null,
-                        },
-                      },
-                    ],
-                  },
-                },
-              },
-            },
-          },
-          data: { status: "PENDING" },
-        });
+        await requeueStrandedActiveTermTutees(tx, plan.effects.tuteeIds);
         // Pairing records stay as historical planning evidence; their recurring
         // reservations are removed atomically with the dependent student links.
         await tx.pairing.updateMany({
@@ -982,6 +967,7 @@ async function apply(
             scheduleConfirmed: false,
             roomId: null,
             roomNeedsAssignment: false,
+            roomShortageKey: null,
           },
         });
         await tx.tutor.update({
@@ -1087,6 +1073,7 @@ async function apply(
         { actionId: input.actionId, eventIds: g.compensatedEventIds },
         input.clientKey,
       );
+      await tx.$queryRaw`SELECT set_config('shbs.recovery_compensating','',true)`;
       const receipt = await tx.recoveryReceipt.create({
         data: {
           actionId: input.actionId,

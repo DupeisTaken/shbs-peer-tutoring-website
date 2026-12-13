@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   confirmed: true,
   readOnly: true,
   mutate: vi.fn(),
+  mutateAsync: vi.fn(),
   queryError: null as null | { message: string; data?: { code: string } },
   pendingRead: false,
 }));
@@ -56,7 +57,10 @@ vi.mock("~/trpc/react", () => ({
       {},
       {
         get: (_target, key) => ({
-          useMutation: () => ({ mutate: state.mutate }),
+          useMutation: () => ({
+            mutate: state.mutate,
+            mutateAsync: state.mutateAsync,
+          }),
           useQuery: () => ({
             isSuccess: !(key === "pairings" && state.pendingRead),
             error: key === "tutees" ? state.queryError : null,
@@ -207,6 +211,7 @@ afterEach(() => {
   state.confirmed = true;
   state.readOnly = true;
   state.mutate.mockClear();
+  state.mutateAsync.mockReset();
   state.queryError = null;
   state.pendingRead = false;
   window.history.replaceState(null, "", "/");
@@ -1227,6 +1232,34 @@ it.each(["active", "pending", "needsRoom"] as const)(
     expect(scroll).toHaveBeenCalledOnce();
   },
 );
+
+it("announces pairing editor save errors with role=alert (#1119)", async () => {
+  state.readOnly = false;
+  state.rows = [
+    {
+      id: "pairing",
+      tutorId: "tutor-1",
+      subject: "Synthetic subject",
+      roomMode: "AUTO",
+      tutees: [],
+    },
+  ];
+  state.mutateAsync.mockRejectedValueOnce(new Error("Room conflict"));
+  mount("en");
+  fireEvent.click(
+    screen.getByRole("button", { name: new RegExp(`^${en.admin.pairings.edit}`) }),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(
+    within(dialog).getByLabelText(en.roomAllocation.modeLabel),
+    { target: { value: "NONE" } },
+  );
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.admin.pairings.saveChanges }),
+  );
+  const alert = await within(dialog).findByRole("alert");
+  expect(alert.textContent).toContain("Room conflict");
+});
 
 it("opens Retry Room Allocation in a neutral modal with primary confirm button (#1055)", () => {
   state.readOnly = false;

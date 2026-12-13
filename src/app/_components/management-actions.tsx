@@ -27,6 +27,10 @@ import {
 import { useRouter, useSearchParams } from "next/navigation";
 import { useFormatter, useTranslations } from "next-intl";
 import SuperJSON from "superjson";
+import {
+  invalidateAndReport,
+  type InvalidationTarget,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { proposalConfirmation } from "~/lib/approval-policy";
@@ -48,12 +52,16 @@ function RequestCard({
   request,
   canReview,
   canCancel,
+  embedded = false,
+  refreshBlocked,
   onChanged,
   onEmailRetryNeeded,
 }: {
   request: Request;
   canReview: boolean;
   canCancel: boolean;
+  embedded?: boolean;
+  refreshBlocked: boolean;
   onChanged: (operation?: string) => Promise<void>;
   onEmailRetryNeeded: () => void;
 }) {
@@ -93,7 +101,7 @@ function RequestCard({
     onSuccess: () => onChanged(request.operation),
   });
   const pending = request.state === "PENDING";
-  const busy = decision.isPending || cancel.isPending;
+  const busy = decision.isPending || cancel.isPending || refreshBlocked;
   const payload: unknown = SuperJSON.deserialize(
     request.payload as unknown as Parameters<typeof SuperJSON.deserialize>[0],
   );
@@ -174,17 +182,26 @@ function RequestCard({
       <div className="space-y-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold text-slate-900">
-              <Link
-                className="hover:underline"
-                href={`/admin/approvals?request=${encodeURIComponent(request.id)}`}
-              >
+            {embedded ? (
+              <h5 className="text-base font-semibold text-slate-900">
                 {eventTitle(titles, {
                   operation: request.operation,
                   kind: "SUBMISSION",
                 })}
-              </Link>
-            </h2>
+              </h5>
+            ) : (
+              <h2 className="text-lg font-semibold text-slate-900">
+                <Link
+                  className="hover:underline"
+                  href={`/admin/approvals?request=${encodeURIComponent(request.id)}`}
+                >
+                  {eventTitle(titles, {
+                    operation: request.operation,
+                    kind: "SUBMISSION",
+                  })}
+                </Link>
+              </h2>
+            )}
             <p className="mt-1 text-sm text-slate-500">
               {t("review.requestedBy", { name: request.requesterName })} ·{" "}
               {format.dateTime(new Date(request.createdAt), {
@@ -259,9 +276,15 @@ function RequestCard({
               ref={reviewContainerRef}
               className="space-y-3 border-t border-slate-100 pt-4"
             >
-              <h3 className="text-sm font-semibold text-slate-800">
-                {t("review.yourDecision")}
-              </h3>
+              {embedded ? (
+                <h6 className="text-sm font-semibold text-slate-800">
+                  {t("review.yourDecision")}
+                </h6>
+              ) : (
+                <h3 className="text-sm font-semibold text-slate-800">
+                  {t("review.yourDecision")}
+                </h3>
+              )}
               <p className="text-sm text-slate-600">
                 {t(
                   payload &&
@@ -405,7 +428,7 @@ function RequestCard({
               />
             </p>
           )}
-          {canReview && (
+          {canReview && !embedded && (
             <Link
               href={`/admin/audit?approval=${request.id}`}
               className="link text-xs"
@@ -423,19 +446,24 @@ function ApprovalQueue({
   reviewer,
   requestId,
   allStatuses,
+  embedded = false,
+  searchParams,
+  onReplaceUrl,
 }: {
   reviewer: boolean;
   requestId?: string;
   allStatuses: boolean;
+  embedded?: boolean;
+  searchParams?: URLSearchParams;
+  onReplaceUrl?: (url: string) => void;
 }) {
   const t = useTranslations("approvals");
   const recovery = useTranslations("managementRecovery");
   const common = useTranslations("common");
-  const router = useRouter();
   const [emailRetryNotice, setEmailRetryNotice] = useState(false);
-  const params = useSearchParams();
-  const selectedStatus = params.get("status");
-  const selectedPage = Number(params.get("page") ?? 0);
+  const paramsString = embedded ? "" : (searchParams?.toString() ?? "");
+  const selectedStatus = embedded ? null : (searchParams?.get("status") ?? null);
+  const selectedPage = embedded ? 0 : Number(searchParams?.get("page") ?? 0);
   const urlState: State | "" =
     selectedStatus &&
     ["PENDING", "APPROVED", "REJECTED", "CANCELLED"].includes(selectedStatus)
@@ -444,10 +472,13 @@ function ApprovalQueue({
         ? ""
         : "PENDING";
   const explicit =
-    params.has("status") ||
-    params.has("page") ||
-    params.has("requester") ||
-    !!requestId;
+    !embedded &&
+    (Boolean(
+      (searchParams?.has("status") ?? false) ||
+        (searchParams?.has("page") ?? false) ||
+        (searchParams?.has("requester") ?? false),
+    ) ||
+      !!requestId);
   const urlPage = viewPage(selectedPage) ?? 0;
   const [knownRequesterKey, setKnownRequesterKey] = useState<string | null>(
     null,
@@ -458,6 +489,15 @@ function ApprovalQueue({
       : (JSON.parse(knownRequesterKey) as string[]);
   const [accessDenied, setAccessDenied] = useState(false);
   const verified = useSessionViewVerified();
+  const [embeddedView, setEmbeddedView] = useState<{
+    state: State | "";
+    page: number;
+    requesterId: string;
+  }>({
+    state: reviewer ? "PENDING" : "",
+    page: 0,
+    requesterId: "",
+  });
   const [remembered, setRemembered] = useSessionViewState<{
     state: State | "";
     page: number;
@@ -470,7 +510,7 @@ function ApprovalQueue({
       requesterId: "",
     },
     scope: reviewer ? "reviewer" : "own",
-    enabled: !accessDenied,
+    enabled: !embedded && !accessDenied,
     parse: viewFields({
       state: viewEnum(["", "PENDING", "APPROVED", "REJECTED", "CANCELLED"]),
       page: viewPage,
@@ -485,7 +525,8 @@ function ApprovalQueue({
             : viewEnum(["", ...requesters])(value),
     }),
   });
-  const rawRequester = reviewer ? (params.get("requester") ?? "") : "";
+  const rawRequester =
+    !embedded && reviewer ? (searchParams?.get("requester") ?? "") : "";
   const urlRequester =
     requesters !== null && !requesters.includes(rawRequester)
       ? ""
@@ -496,27 +537,23 @@ function ApprovalQueue({
   } | null>(null);
   // Keep a control's immediate response while Next commits router.replace. A
   // different URL (including a banner link) always starts with its explicit values.
-  const current =
-    pendingUrlView?.query === params.toString()
+  const current = embedded
+    ? embeddedView
+    : pendingUrlView?.query === paramsString
       ? pendingUrlView.value
       : explicit
         ? { state: urlState, page: urlPage, requesterId: urlRequester }
         : remembered;
   const { state, page, requesterId } = current;
-  const setState = (value: State | "") =>
-    setRemembered((old) => ({ ...old, state: value }));
-  const setPage = (value: number) =>
-    setRemembered((old) => ({ ...old, page: value }));
-  const setRequesterId = (value: string) =>
-    setRemembered((old) => ({ ...old, requesterId: value }));
   useEffect(() => {
-    if (explicit && verified && !requestId)
+    if (!embedded && explicit && verified && !requestId)
       setRemembered({
         state: urlState,
         page: urlPage,
         requesterId: urlRequester,
       });
   }, [
+    embedded,
     explicit,
     verified,
     requestId,
@@ -525,18 +562,21 @@ function ApprovalQueue({
     urlRequester,
     setRemembered,
   ]);
-  // Persist list state in the URL so clicking the banner from a filtered or older
-  // page really returns to the full first page, even within the same route.
+  // Persist list state in the URL on the standalone route; embedded mode stays strictly local.
   const navigateList = (
     change: Partial<{ state: State | ""; page: number; requesterId: string }>,
   ) => {
+    if (embedded) {
+      setEmbeddedView((old) => ({ ...old, ...change }));
+      return;
+    }
     const next = { state, page, requesterId, ...change };
-    setPendingUrlView({ query: params.toString(), value: next });
+    setPendingUrlView({ query: paramsString, value: next });
     setRemembered(next);
     const search = new URLSearchParams({ status: next.state || "all" });
     if (next.page) search.set("page", String(next.page));
     if (next.requesterId) search.set("requester", next.requesterId);
-    router.replace(`/admin/approvals?${search.toString()}`, { scroll: false });
+    onReplaceUrl?.(`/admin/approvals?${search.toString()}`);
   };
   const utils = api.useUtils();
   const queryClient = useContext(QueryClientContext);
@@ -573,20 +613,33 @@ function ApprovalQueue({
     id: "approvals",
     scope: JSON.stringify([requestId ?? "all", state, page, requesterId]),
     ready: !!queue.data,
-    enabled: !denied,
+    enabled: !embedded && !denied,
   });
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const refreshInFlight = useRef(false);
+  const lastRefreshOperation = useRef<string | undefined>(undefined);
   const refresh = async (operation?: string) => {
+    if (refreshInFlight.current) return;
+    refreshInFlight.current = true;
+    lastRefreshOperation.current = operation;
     const reads: (() => Promise<unknown>)[] = [
       async () => {
-        await queue.refetch();
+        const result = await queue.refetch({ throwOnError: true });
+        if (result?.error) {
+          throw result.error instanceof Error
+            ? result.error
+            : new Error(result.error.message);
+        }
       },
     ];
-    const add = (target?: { invalidate?: () => Promise<unknown> }) => {
-      if (target?.invalidate) reads.push(() => target.invalidate!());
+    const add = (target?: InvalidationTarget) => {
+      if (target?.invalidate) reads.push(() => invalidateAndReport(target));
     };
     add(utils.admin?.navQueueCounts);
     add(utils.admin?.activitySummary);
     add(utils.admin?.auditLog);
+    add(utils.admin?.auditLogPage);
     add(utils.notification);
     // An applied/rejected/cancelled proposal changes domain caches and task counts
     // across inactive tabs as well as the current approval queue.
@@ -594,36 +647,97 @@ function ApprovalQueue({
     if (entity === "TutorApplication") {
       add(utils.tutor?.myInterviews);
       add(utils.interviewManagement?.options);
+      add(utils.personalSchedule?.interviews);
       add(utils.admin?.tutorApplications);
+      add(utils.admin?.tutors);
       add(utils.admin?.registrationCodes);
+      add(utils.admin?.adjustments);
+      add(utils.admin?.periodSummary);
     } else if (entity === "Room" || entity === "RoomUnavailability") {
       add(utils.admin?.rooms);
       add(utils.admin?.patrolOrder);
+      add(utils.admin?.pairings);
+      add(utils.tutor?.rooms);
+      add(utils.tutor?.schedule);
+      add(utils.sessionPlanning?.agenda);
     } else if (entity === "Tutor" || entity === "TutorStatusRequest") {
       add(utils.admin?.tutors);
       add(utils.admin?.tutorRequests);
+      add(utils.admin?.tutees);
+      add(utils.admin?.pairings);
+      add(utils.admin?.accounts);
+      add(utils.admin?.assignmentWorkloads);
+      add(utils.admin?.pendingSignupCount);
+      add(utils.admin?.subjectEligibility);
+      add(utils.subjectAvailability);
+      add(utils.qualificationApplication?.mine);
+      add(utils.interviewManagement?.options);
+      add(utils.tutorDetails);
+      add(utils.studentWorkflow);
+      add(utils.student?.me);
+      add(utils.tutor?.me);
+      add(utils.tutor?.myStatusRequest);
+      add(utils.tutor?.myPairings);
+      add(utils.tutor?.workloadPreference);
     } else if (
       entity === "Tutee" ||
       entity === "StudentSurvey" ||
       entity === "TuteeRemovalRequest" ||
-      entity === "StudentRequestReview"
+      entity === "StudentRequestReview" ||
+      entity === "StudentSignupAppeal"
     ) {
       add(utils.admin?.tutees);
+      add(utils.admin?.tuteeStats);
       add(utils.admin?.tuteeRemovalRequests);
       add(utils.admin?.pendingSignupCount);
+      add(utils.admin?.pairings);
+      add(utils.admin?.accounts);
+      add(utils.admin?.assignmentWorkloads);
+      add(utils.tuteeHistory);
       add(utils.studentWorkflow);
+      add(utils.student?.me);
+      add(utils.tutor?.myPairings);
+      add(utils.tutor?.workloadPreference);
     } else if (entity === "Pairing" || entity === "PairingGroup") {
       add(utils.admin?.pairings);
+      add(utils.admin?.assignmentWorkloads);
+      add(utils.tutor?.myPairings);
+      add(utils.tutor?.schedule);
+      add(utils.tutor?.workloadPreference);
+      add(utils.student?.me);
+      add(utils.studentWorkflow);
+      add(utils.pairingGroups);
+      add(utils.sessionPlanning?.agenda);
     } else if (entity === "TutorMeeting" || entity === "MeetingAttendance") {
       add(utils.admin?.meetings);
       add(utils.admin?.meetingPeriods);
+      add(utils.admin?.periodSummary);
+      add(utils.tutor?.myMeetings);
+      add(utils.tutor?.meetingRecords);
+      add(utils.tutor?.meetingPeriods);
+      add(utils.personalSchedule?.meetings);
+      add(utils.personalSchedule?.meetingDetail);
     } else if (entity === "ServiceHourAdjustment") {
       add(utils.admin?.adjustments);
       add(utils.admin?.periodSummary);
+      add(utils.tutor?.myMonthlyTotal);
+      add(utils.schoolHours);
+      add(utils.monthlyHours);
     } else if (entity === "Announcement") {
       add(utils.admin?.announcements);
+      add(utils.tutor?.myAnnouncements);
     } else if (entity === "TimeSlot") {
       add(utils.admin?.timeSlots);
+      add(utils.admin?.rooms);
+      add(utils.admin?.pairings);
+      add(utils.admin?.assignmentWorkloads);
+      add(utils.tutor?.myPairings);
+      add(utils.tutor?.schedule);
+      add(utils.tutor?.workloadPreference);
+      add(utils.student?.me);
+      add(utils.studentWorkflow?.mine);
+      add(utils.pairingGroups?.mine);
+      add(utils.sessionPlanning?.agenda);
     } else if (
       entity === "Subject" ||
       entity === "SubjectLevel" ||
@@ -632,33 +746,160 @@ function ApprovalQueue({
       add(utils.admin?.subjects);
       add(utils.admin?.courseGroups);
       add(utils.admin?.subjectLevels);
+      add(utils.admin?.subjectEligibility);
+      add(utils.subjectAvailability);
     } else if (entity === "PolicyDocument") {
       add(utils.admin?.policies);
       add(utils.admin?.policyArchives);
+      add(utils.student?.policy);
+      add(utils.studentWorkflow?.policyStatus);
     } else if (entity === "DisciplinaryCard" || entity === "StudentAppeal") {
       add(utils.admin?.disciplinaryCards);
+      add(utils.admin?.tutees);
+      add(utils.admin?.tuteeStats);
+      add(utils.admin?.tuteeRemovalRequests);
+      add(utils.student?.appeals);
+      add(utils.student?.me);
+      add(utils.tutor?.myTuteeDiscipline);
     } else if (
       entity === "User" ||
       entity === "CrewStatusRequest" ||
       entity === "CrewApplication"
     ) {
       add(utils.admin?.accounts);
+      add(utils.admin?.tutors);
+      add(utils.admin?.tutees);
+      add(utils.admin?.appeals);
       add(utils.admin?.crewRoster);
       add(utils.admin?.crewRequests);
       add(utils.admin?.crewApplications);
       add(utils.admin?.crewSummary);
-    } else if (entity === "ProgramSettings" || entity === "Term") {
+      add(utils.admin?.crewIssuedCodes);
+      add(utils.admin?.registrationCodes);
+      add(utils.account?.me);
+      add(utils.messaging?.permission);
+      add(utils.messaging?.userPermission);
+    } else if (
+      entity === "ProgramSettings" ||
+      entity === "Term" ||
+      entity === "ProgramFeature" ||
+      entity === "NextRecruitmentPreparation"
+    ) {
       add(utils.program);
       add(utils.admin?.terms);
       add(utils.admin?.currentPeriod);
+      add(utils.admin?.refreshSchedule);
+    } else if (entity === "ScheduledProgramRefresh") {
+      add(utils.admin?.refreshSchedule);
+      add(utils.admin?.currentPeriod);
+      add(utils.program?.nextRecruitment);
+    } else if (entity === "ProgramCalendarDay") {
+      add(utils.program);
+      add(utils.sessionPlanning);
+      add(utils.tutor?.schedule);
+    } else if (entity === "SchoolCalendarDay") {
+      add(utils.student?.calendar);
+      add(utils.program?.schoolCalendar);
+      add(utils.sessionPlanning);
+      add(utils.student?.me);
+    } else if (entity === "SchoolHoursSchedule") {
+      add(utils.schoolHours);
+      add(utils.monthlyHours);
+      add(utils.admin?.periodSummary);
+    } else if (entity === "Session") {
+      add(utils.admin?.sessions);
+      add(utils.admin?.sessionFlags);
+      add(utils.admin?.periodSummary);
+      add(utils.admin?.disciplinaryCards);
+      add(utils.corrections);
+      add(utils.tutor?.mySessions);
+      add(utils.tutor?.myMonthlyTotal);
+      add(utils.student?.me);
+      add(utils.schoolHours);
+      add(utils.monthlyHours);
+    } else if (entity === "Patrol") {
+      add(utils.corrections);
+      add(utils.admin?.sessionFlags);
+      add(utils.admin?.crewRoster);
+      add(utils.admin?.crewSummary);
+      add(utils.tutor?.myCrew);
+    } else if (entity === "SessionFlag") {
+      add(utils.admin?.sessionFlags);
+      add(utils.admin?.sessions);
+      add(utils.admin?.adjustments);
+      add(utils.admin?.periodSummary);
+      add(utils.tutor?.myMonthlyTotal);
+      add(utils.schoolHours);
+      add(utils.monthlyHours);
+    } else if (entity === "RegistrationCode") {
+      add(utils.admin?.registrationCodes);
+      add(utils.admin?.tutorApplications);
+      add(utils.admin?.crewApplications);
+      add(utils.admin?.crewIssuedCodes);
+    } else if (entity === "Language") {
+      add(utils.i18n);
+      add(utils.localization);
+    } else if (entity === "MessagePermission" || entity === "DirectMessage") {
+      add(utils.messaging);
+    } else if (entity === "HistoricalAcademicRecord") {
+      add(utils.historicalAcademics);
+      add(utils.admin?.accounts);
+      add(utils.admin?.tutees);
+      add(utils.admin?.tutors);
+      add(utils.tuteeHistory);
+    } else if (entity === "AccountAppeal") {
+      add(utils.admin?.appeals);
+      add(utils.admin?.accounts);
+    } else if (
+      entity === "HomeContent" ||
+      entity === "NewsPost" ||
+      entity === "LandingSection" ||
+      entity === "CustomPage" ||
+      entity === "HomeImage" ||
+      entity === "PageLayout"
+    ) {
+      add(utils.home);
+    } else if (entity === "MessageOverride") {
+      add(utils.localization);
+      add(utils.translationReview);
+    } else if (entity === "TranslationDraft") {
+      add(utils.translationReview);
+      add(utils.localization);
+      add(utils.home);
+    } else if (entity === "StudentSettings") {
+      add(utils.student?.feedbackSettings);
+      add(utils.student?.feedbackList);
+      add(utils.student?.feedbackListPage);
+    } else if (
+      entity === "RecoveryAction" ||
+      entity === "RecoveryCheckpoint"
+    ) {
+      add(utils.recovery);
+      add(utils.admin?.tutorApplications);
+      add(utils.admin?.tutors);
+      add(utils.admin?.tutees);
+      add(utils.admin?.pairings);
+      add(utils.admin?.accounts);
+      add(utils.admin?.registrationCodes);
+    } else if (entity === "AuditLog") {
+      add(utils.admin?.auditFilterOptions);
     }
-    await settleRefreshes(reads);
+    setRefreshing(true);
+    try {
+      await settleRefreshes(reads);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      refreshInFlight.current = false;
+      setRefreshing(false);
+    }
   };
   if (denied)
     return (
       <StatePanel
         kind="denied"
-        as="h1"
+        as={embedded ? "h4" : "h1"}
         title={recovery("denied", { section: t("title") })}
       >
         {queue.error?.message}
@@ -666,16 +907,44 @@ function ApprovalQueue({
     );
   return (
     <div className="space-y-6">
-      <header>
-        <h1 className="page-title">{t("title")}</h1>
-        <p className="mt-2 text-sm font-semibold text-slate-800">
-          {t(reviewer ? "reviewQueue" : "myRequests")}
-        </p>
-        <p className="muted mt-2 max-w-2xl">
-          {t(reviewer ? "subtitle" : "ownSubtitle")}
-        </p>
-        <p className="muted mt-2 max-w-2xl text-sm">{t("reviewPermissions")}</p>
-      </header>
+      {embedded ? (
+        <div>
+          <h4 className="text-base font-semibold text-slate-900">
+            {t(reviewer ? "reviewQueue" : "myRequests")}
+          </h4>
+          <p className="muted mt-1 text-sm">
+            {t(reviewer ? "subtitle" : "ownSubtitle")}
+          </p>
+        </div>
+      ) : (
+        <header>
+          <h1 className="page-title">{t("title")}</h1>
+          <p className="mt-2 text-sm font-semibold text-slate-800">
+            {t(reviewer ? "reviewQueue" : "myRequests")}
+          </p>
+          <p className="muted mt-2 max-w-2xl">
+            {t(reviewer ? "subtitle" : "ownSubtitle")}
+          </p>
+          <p className="muted mt-2 max-w-2xl text-sm">{t("reviewPermissions")}</p>
+        </header>
+      )}
+      {refreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={refreshing}
+              onClick={() => void refresh(lastRefreshOperation.current)}
+            >
+              {recovery("retry", { section: t("title") })}
+            </Button>
+          }
+        >
+          {recovery("refreshFailed", { section: t("title") })}
+        </InlineNotice>
+      )}
       <div className="card p-4">
         <FilterToolbar
           label={t("status")}
@@ -699,18 +968,14 @@ function ApprovalQueue({
                 <ChoiceButton
                   key={value}
                   selected={state === value}
-                  onClick={() => {
-                    setState(value);
-                    setPage(0);
-                    navigateList({ state: value, page: 0 });
-                  }}
+                  onClick={() => navigateList({ state: value, page: 0 })}
                 >
                   {value ? t(`states.${value}`) : t("allStates")}
                 </ChoiceButton>
               ))}
             </div>
           )}
-          {queue.data?.canReview && !requestId && (
+          {queue.data?.canReview && !requestId && (!embedded || reviewer) && (
             <label className="min-w-48">
               <span className="label">{t("requester")}</span>
               {/* Native inputs declare their own padding/min-height after shared
@@ -718,11 +983,9 @@ function ApprovalQueue({
               <select
                 className="select control-compact mt-1 block w-full lg:min-h-8 lg:py-1"
                 value={requesterId}
-                onChange={(e) => {
-                  setRequesterId(e.target.value);
-                  setPage(0);
-                  navigateList({ requesterId: e.target.value, page: 0 });
-                }}
+                onChange={(e) =>
+                  navigateList({ requesterId: e.target.value, page: 0 })
+                }
               >
                 <option value="">{t("allUsers")}</option>
                 {queue.data.requesters.map((u) => (
@@ -740,10 +1003,10 @@ function ApprovalQueue({
           >
             {t("refresh")}
           </Button>
-          {queue.data?.canReview && !queue.error && (
+          {queue.data?.canReview && !queue.error && (!embedded || reviewer) && (
             <ReviewerNotificationRefresh />
           )}
-          {requestId && (
+          {requestId && !embedded && (
             <Link className="link" href="/admin/approvals?status=all">
               {t("allRequests")}
             </Link>
@@ -771,26 +1034,30 @@ function ApprovalQueue({
         loading={queue.isLoading}
         error={!!queue.error}
         retrying={queue.isFetching}
+        headingAs={embedded ? "p" : "h2"}
         loadingTitle={t("loading")}
         errorTitle={recovery("loadFailed", { section: t("title") })}
         errorDetail={queue.error?.message}
         retryLabel={recovery("retry", { section: t("title") })}
-        onRetry={() => void refresh()}
+        onRetry={() => void queue.refetch()}
       />
       {queue.data?.rows.map((request) => (
         <RequestCard
           key={request.id}
           request={request}
+          embedded={embedded}
           canReview={
+            (!embedded || reviewer) &&
             // The server evaluates payload-dependent reversals and live reviewer authority.
-            request.canDecide ??
-            (queue.data.canReview &&
-              (request.requesterId !== queue.data.viewerId ||
-                queue.data.headReviewer) &&
-              (!HEAD_APPROVAL_OPERATIONS.has(request.operation) ||
-                queue.data.headReviewer))
+            (request.canDecide ??
+              (queue.data.canReview &&
+                (request.requesterId !== queue.data.viewerId ||
+                  queue.data.headReviewer) &&
+                (!HEAD_APPROVAL_OPERATIONS.has(request.operation) ||
+                  queue.data.headReviewer)))
           }
           canCancel={request.requesterId === queue.data.viewerId}
+          refreshBlocked={refreshing || refreshFailed}
           onChanged={refresh}
           onEmailRetryNeeded={() => setEmailRetryNotice(true)}
         />
@@ -807,7 +1074,7 @@ function ApprovalQueue({
                   : "ownEmptyHint",
             )}
           </p>
-          {requestId && (
+          {requestId && !embedded && (
             <Link
               className="link mt-3 inline-block"
               href="/admin/approvals?status=all"
@@ -824,20 +1091,14 @@ function ApprovalQueue({
           <button
             className="btn-secondary"
             disabled={page === 0 || queue.isFetching}
-            onClick={() => {
-              setPage(page - 1);
-              navigateList({ page: page - 1 });
-            }}
+            onClick={() => navigateList({ page: page - 1 })}
           >
             {t("previous")}
           </button>
           <button
             className="btn-secondary"
             disabled={(page + 1) * 25 >= queue.data.total || queue.isFetching}
-            onClick={() => {
-              setPage(page + 1);
-              navigateList({ page: page + 1 });
-            }}
+            onClick={() => navigateList({ page: page + 1 })}
           >
             {t("next")}
           </button>
@@ -901,6 +1162,7 @@ function ReviewerNotificationRefresh() {
 }
 
 function LinkedQueue({ reviewer }: { reviewer: boolean }) {
+  const router = useRouter();
   const params = useSearchParams();
   // A banner or detail link starts a fresh list view rather than retaining hidden filters.
   return (
@@ -909,12 +1171,25 @@ function LinkedQueue({ reviewer }: { reviewer: boolean }) {
       reviewer={reviewer}
       requestId={params.get("request") ?? undefined}
       allStatuses={params.get("status") === "all"}
+      searchParams={params}
+      onReplaceUrl={(url) => router.replace(url, { scroll: false })}
     />
   );
 }
 
-export function ManagementActions({ reviewer }: { reviewer: boolean }) {
+export function ManagementActions({
+  reviewer,
+  embedded = false,
+}: {
+  reviewer: boolean;
+  embedded?: boolean;
+}) {
   const t = useTranslations("approvals");
+  if (embedded) {
+    return (
+      <ApprovalQueue reviewer={reviewer} allStatuses={!reviewer} embedded />
+    );
+  }
   return (
     <Suspense
       fallback={
