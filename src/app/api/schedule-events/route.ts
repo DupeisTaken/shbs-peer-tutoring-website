@@ -229,6 +229,11 @@ export async function GET(request: Request) {
         streamController = controller;
         if (closed || request.signal.aborted || streamAbort.signal.aborted) {
           closeStream();
+          try {
+            controller.close();
+          } catch {
+            // Already closed.
+          }
           return;
         }
         sendFrame(SSE_READY_FRAME);

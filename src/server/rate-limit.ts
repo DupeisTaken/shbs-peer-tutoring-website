@@ -208,6 +208,9 @@ function sweepExpired(bucket: NamespaceBucket, now: number): void {
 }
 
 function maybeSweep(bucket: NamespaceBucket, now: number, force = false): void {
+  // `soonestExpiresAt` is a strict lower bound across live entries; when it is still
+  // in the future, zero entries can be expired, avoiding O(N) scans under floods.
+  if (bucket.soonestExpiresAt > now) return;
   if (!force && now - bucket.lastSweep < SWEEP_INTERVAL_MS) return;
   sweepExpired(bucket, now);
 }

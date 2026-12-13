@@ -76,6 +76,27 @@ describe("home image cache & zero-copy binary helper", () => {
     expect(reload).toHaveBeenCalledTimes(2);
   });
 
+  it("fences in-flight loads against concurrent delete invalidation", async () => {
+    let release!: () => void;
+    const staleLoader = vi.fn(
+      () =>
+        new Promise<CachedHomeImage>((resolve) => {
+          release = () => resolve(makeImage(2048));
+        }),
+    );
+    const pending = readHomeImageWithCache("img_race", staleLoader);
+    // Admin deletes the image while the DB read is still in flight.
+    invalidateHomeImageCache("img_race");
+    release();
+    await pending;
+
+    // Cache must NOT retain the stale in-flight payload after invalidation.
+    expect(homeImageCacheStatsForTest().entries).toBe(0);
+    const freshLoader = vi.fn(async () => null);
+    expect(await readHomeImageWithCache("img_race", freshLoader)).toBeNull();
+    expect(freshLoader).toHaveBeenCalledTimes(1);
+  });
+
   it("toResponseBytes creates a zero-copy view sharing the underlying ArrayBuffer", () => {
     const buf = Buffer.from([1, 2, 3, 4, 5, 6]);
     const view = toResponseBytes(buf);

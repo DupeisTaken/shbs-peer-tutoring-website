@@ -1049,11 +1049,17 @@ export async function renderHelpPdfToStream(
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "shbs-help-pdf-"));
   const tempFile = path.join(tempDir, "handbook.pdf");
   const removeTempDir = () => {
-    void rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+    void rm(tempDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 3,
+      retryDelay: 50,
+    }).catch(() => undefined);
   };
 
+  let writer: ReturnType<typeof createWriteStream> | null = null;
   try {
-    const writer = createWriteStream(tempFile, { mode: 0o600 });
+    writer = createWriteStream(tempFile, { mode: 0o600 });
     try {
       await writeHelpPdfToStream(
         writer,
@@ -1069,6 +1075,7 @@ export async function renderHelpPdfToStream(
     const { size: byteLength } = await stat(tempFile);
 
     let reader: ReturnType<typeof createReadStream> | null = null;
+    let streamClosed = false;
     let cleanupScheduled = false;
     const scheduleCleanup = () => {
       if (cleanupScheduled) return;
@@ -1086,6 +1093,7 @@ export async function renderHelpPdfToStream(
           highWaterMark: PDF_STREAM_CHUNK_BYTES,
         });
         reader.on("data", (chunk: string | Buffer) => {
+          if (streamClosed) return;
           const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
           controller.enqueue(
             new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
@@ -1095,18 +1103,25 @@ export async function renderHelpPdfToStream(
           }
         });
         reader.once("end", () => {
-          controller.close();
+          if (!streamClosed) {
+            streamClosed = true;
+            controller.close();
+          }
           scheduleCleanup();
         });
         reader.once("error", (err) => {
-          controller.error(err);
+          if (!streamClosed) {
+            streamClosed = true;
+            controller.error(err);
+          }
           scheduleCleanup();
         });
       },
       pull() {
-        reader?.resume();
+        if (!streamClosed) reader?.resume();
       },
       cancel() {
+        streamClosed = true;
         reader?.destroy();
         scheduleCleanup();
       },
@@ -1114,7 +1129,11 @@ export async function renderHelpPdfToStream(
 
     return { stream, byteLength };
   } catch (error) {
-    removeTempDir();
+    if (writer && !writer.closed) {
+      writer.once("close", removeTempDir);
+    } else {
+      removeTempDir();
+    }
     throw error;
   }
 }

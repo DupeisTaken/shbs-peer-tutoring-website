@@ -87,6 +87,11 @@ const burstLastSweep: Record<SignupLane, number> = {
   complete: 0,
   read: 0,
 };
+const burstSoonestUntil: Record<SignupLane, number> = {
+  mail: Number.POSITIVE_INFINITY,
+  complete: Number.POSITIVE_INFINITY,
+  read: Number.POSITIVE_INFINITY,
+};
 export function resetSignupBurstsForTest() {
   bursts.mail.clear();
   bursts.complete.clear();
@@ -94,13 +99,22 @@ export function resetSignupBurstsForTest() {
   burstLastSweep.mail = 0;
   burstLastSweep.complete = 0;
   burstLastSweep.read = 0;
+  burstSoonestUntil.mail = Number.POSITIVE_INFINITY;
+  burstSoonestUntil.complete = Number.POSITIVE_INFINITY;
+  burstSoonestUntil.read = Number.POSITIVE_INFINITY;
 }
 function sweepBurstStore(lane: SignupLane, now: number) {
   const store = bursts[lane];
   burstLastSweep[lane] = now;
+  let soonest = Number.POSITIVE_INFINITY;
   for (const [key, value] of store) {
-    if (value.until <= now) store.delete(key);
+    if (value.until <= now) {
+      store.delete(key);
+    } else if (value.until < soonest) {
+      soonest = value.until;
+    }
   }
+  burstSoonestUntil[lane] = soonest;
 }
 export function signupBurst(
   lane: SignupLane,
@@ -109,8 +123,9 @@ export function signupBurst(
 ) {
   const store = bursts[lane];
   if (
-    store.size >= BURST_EAGER_SWEEP_THRESHOLD ||
-    now - burstLastSweep[lane] >= BURST_SWEEP_INTERVAL_MS
+    burstSoonestUntil[lane] <= now &&
+    (store.size >= BURST_EAGER_SWEEP_THRESHOLD ||
+      now - burstLastSweep[lane] >= BURST_SWEEP_INTERVAL_MS)
   ) {
     sweepBurstStore(lane, now);
   }
@@ -128,7 +143,11 @@ export function signupBurst(
     if (raw && !existing) store.delete(key);
     const entry = existing ?? { count: 0, until: now + 60_000 };
     if (!existing) newKeys++;
-    if (!existing && store.size + newKeys > BURST_MAX_ENTRIES) {
+    if (
+      !existing &&
+      store.size + newKeys > BURST_MAX_ENTRIES &&
+      burstSoonestUntil[lane] <= now
+    ) {
       sweepBurstStore(lane, now);
     }
     if ((!existing && store.size + newKeys > BURST_MAX_ENTRIES) || entry.count >= max) {
@@ -140,6 +159,9 @@ export function signupBurst(
   for (const [key, entry] of entries) {
     entry.count++;
     store.set(key, entry);
+    if (entry.until < burstSoonestUntil[lane]) {
+      burstSoonestUntil[lane] = entry.until;
+    }
   }
 }
 
