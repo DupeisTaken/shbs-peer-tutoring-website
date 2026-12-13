@@ -485,6 +485,7 @@ export async function inspectRecoveryAssignmentEligibility(
           ...pairing,
           id: pairing.id,
           excludePairingIds: sameGroup ? group.map((row) => row.id) : [],
+          tuteeIds: tuteeSourceIds,
         }),
       () =>
         assertPlannedRoomAvailable(tx, {

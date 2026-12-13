@@ -264,6 +264,7 @@ export async function restorationPairings(
         await assertTutorScheduleAvailable(tx, {
           ...pairing,
           excludePairingIds,
+          tuteeIds: [tuteeId],
         });
         await assertPlannedRoomAvailable(tx, {
           ...pairing,

@@ -197,6 +197,7 @@ export async function readPublicationValidationSnapshot(
       JOIN "SessionPlan" plan ON plan.id=assignment."planId"
       CROSS JOIN parameters a
       WHERE plan.kind='REGULAR' AND plan."originalDate"=a.date
+        AND COALESCE(plan."sourceScheduleFingerprint", '') <> 'invalidated'
     UNION ALL SELECT 'room', jsonb_build_object(
       'exists', a."roomId" IS NULL OR EXISTS(SELECT 1 FROM "Room" r WHERE r.id=a."roomId"),
       'blocked', false
