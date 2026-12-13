@@ -162,13 +162,10 @@ export async function applyPendingFeatures(
     changed.push(row.key);
   }
   if (changed.length > 0) {
-    if (
-      !deferUntilCommit(async () => {
-        invalidateFeaturesCache();
-      }) &&
-      !databaseScope.getStore() &&
-      "$connect" in db
-    ) {
+    const deferred = deferUntilCommit(async () => {
+      invalidateFeaturesCache();
+    });
+    if (!deferred && "$connect" in db && !databaseScope.getStore()) {
       invalidateFeaturesCache();
     }
   }
