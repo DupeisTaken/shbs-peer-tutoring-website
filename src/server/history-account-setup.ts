@@ -10,6 +10,7 @@ import {
   freshEmailCode,
   registrationCompletionProof,
 } from "./auth/registration";
+import { hashesEqual } from "./auth/timing-safe";
 import { hashPasswordAsync } from "./auth/password";
 import { lockUsernameNamespace } from "./auth/username";
 import { emailSender, isEmailDeliveryAvailable } from "./email/sender";
@@ -201,7 +202,7 @@ export async function verifyHistoryAccount(
       return { error: "HISTORY_CODE_EXPIRED" } as const;
     if (invite.setupAttempts >= MAX_ATTEMPTS)
       return { error: "HISTORY_CODE_ATTEMPTS" } as const;
-    if (invite.setupCodeHash !== hashCode(input.code)) {
+    if (!hashesEqual(invite.setupCodeHash, hashCode(input.code))) {
       await updateSetup(tx, value, { setupAttempts: { increment: 1 } });
       return { error: "HISTORY_CODE_MISMATCH" } as const;
     }
@@ -252,12 +253,15 @@ export async function completeHistoryAccount(
       !invite.setupCodeExpiresAt ||
       invite.setupCodeExpiresAt <= new Date() ||
       invite.setupAttempts >= MAX_ATTEMPTS ||
-      registrationCompletionProof(
-        "history",
-        invite.tokenHash,
-        invite.setupCodeHash,
-        invite.setupVerifiedAt,
-      ) !== input.completionProof
+      !hashesEqual(
+        registrationCompletionProof(
+          "history",
+          invite.tokenHash,
+          invite.setupCodeHash,
+          invite.setupVerifiedAt,
+        ),
+        input.completionProof,
+      )
     )
       throw new TRPCError({
         code: "BAD_REQUEST",

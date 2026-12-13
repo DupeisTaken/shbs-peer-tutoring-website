@@ -135,9 +135,9 @@ export async function declineRequestAppeal(
         "Historical survey appeals are read-only. Use the current signup appeal review.",
     });
   return inTransaction(client, async (tx) => {
+    await assertRequestNoticeManager(tx, actor.id);
     await lockRequestNoticeSource(tx, input);
     await lockEntity(tx, `request-notice:${input.kind}:${input.id}`);
-    await assertRequestNoticeManager(tx, actor.id);
     const appeal = await tx.requestInvalidityAppeal.findUnique({
       where: { id: input.appealId },
       include: { notice: true },

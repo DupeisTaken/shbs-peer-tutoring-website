@@ -244,6 +244,20 @@ export async function changeSchoolDeparture(
           },
         });
       }
+      if (user.crewStatus === "ACTIVE") {
+        await tx.user.update({
+          where: { id: user.id },
+          data: { crewStatus: "INACTIVE", profileVersion: { increment: 1 } },
+        });
+      }
+      await tx.crewStatusRequest.updateMany({
+        where: { userId: user.id, state: "PENDING" },
+        data: {
+          state: "DENIED",
+          decidedAt: now,
+          decidedByName: "School departure",
+        },
+      });
       const ids = await ownedStudentIds(tx, user.id);
       // Only current-term membership changes. Old pairing rows remain usable as history.
       const studentLinks = await tx.pairingTutee.findMany({
@@ -271,15 +285,26 @@ export async function changeSchoolDeparture(
         },
         select: { id: true },
       });
-      await tx.studentSurvey.updateMany({
-        where: { id: { in: surveys.map((s) => s.id) } },
-        data: { state: "ABORTED", resolvedAt: now },
-      });
+      const surveyIds = surveys.map((s) => s.id);
+      if (surveyIds.length > 0) {
+        await tx.studentSurvey.updateMany({
+          where: { id: { in: surveyIds } },
+          data: { state: "ABORTED", resolvedAt: now },
+        });
+        await tx.studentSignupAppeal.updateMany({
+          where: { surveyId: { in: surveyIds }, state: "PENDING" },
+          data: {
+            state: "REJECTED",
+            resolvedAt: now,
+            resolvedByUserId: actorId,
+          },
+        });
+      }
       await tx.studentRequestReview.updateMany({
         where: {
           state: "PENDING",
           OR: [
-            { surveyId: { in: surveys.map((s) => s.id) } },
+            { surveyId: { in: surveyIds } },
             { legacyTuteeId: { in: ids } },
           ],
         },
