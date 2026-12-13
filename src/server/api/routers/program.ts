@@ -41,6 +41,7 @@ import {
   runWithAfterCommitScope,
 } from "~/server/db-scope";
 import { inTransaction, lockEntity } from "~/server/transactions";
+import { staleConflict } from "~/server/concurrency";
 import { prepareNextRecruitmentSchema } from "~/lib/next-recruitment";
 import {
   advanceNextRecruitmentFence,
@@ -778,7 +779,13 @@ export const programRouter = createTRPCRouter({
   /** Admin/Head stage a feature change. It activates at the next program refresh. Setting the
    *  target back to the current effective value clears any pending change. */
   setFeaturePending: adminOnlyProcedure
-    .input(z.object({ key: featureKey, enabled: z.boolean() }))
+    .input(
+      z.object({
+        key: featureKey,
+        enabled: z.boolean(),
+        expectedRevision: z.number().int().nonnegative().optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         if (
@@ -802,8 +809,14 @@ export const programRouter = createTRPCRouter({
         ]);
         const existing = await tx.programFeature.findUnique({
           where: { key: input.key },
-          select: { enabled: true, pendingEnabled: true },
+          select: { enabled: true, pendingEnabled: true, revision: true },
         });
+        if (
+          input.expectedRevision !== undefined &&
+          (existing?.revision ?? 0) !== input.expectedRevision
+        ) {
+          staleConflict();
+        }
         const current = existing?.enabled ?? DEFAULT_FEATURES[input.key];
         const pendingEnabled = input.enabled === current ? null : input.enabled;
         const changed = (existing?.pendingEnabled ?? null) !== pendingEnabled;

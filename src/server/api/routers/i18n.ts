@@ -22,9 +22,12 @@ import {
   invalidateLanguagesCache,
   listLanguages,
   listManagedLanguages,
+  mergeLanguages,
 } from "~/server/i18n/languages";
 import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
 import { translationAccess } from "~/lib/translation-access";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { inTransaction, lockEntity } from "~/server/transactions";
 
 function schedulePostCommit(effect: () => void): void {
   if (
@@ -123,22 +126,18 @@ export const i18nRouter = createTRPCRouter({
     }),
 
   setLanguageEnabled: adminProcedure
-    .input(z.object({ code: z.string(), enabled: z.boolean() }))
+    .input(
+      z.object({
+        code: z.string(),
+        enabled: z.boolean(),
+        expectedEnabled: z.boolean().optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       if (input.code === DEFAULT_LOCALE && !input.enabled) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "English is the required fallback and can't be hidden.",
-        });
-      }
-
-      const existing = await ctx.db.language.findUnique({
-        where: { code: input.code },
-      });
-      if (!existing && !isLocale(input.code)) {
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Language not found.",
         });
       }
       if (input.enabled && !isValidIntlLocale(input.code)) {
@@ -148,25 +147,57 @@ export const i18nRouter = createTRPCRouter({
         });
       }
 
-      await ctx.db.language.upsert({
-        where: { code: input.code },
-        update: { enabled: input.enabled },
-        create: {
-          code: input.code,
-          label: isLocale(input.code)
-            ? (LOCALE_LABELS[input.code] ?? input.code)
-            : input.code,
-          sortOrder: 1000,
-          builtIn: isLocale(input.code),
-          enabled: input.enabled,
-        },
+      await inTransaction(ctx.db, async (tx) => {
+        if (typeof tx.$executeRaw === "function") {
+          await lockUsernameNamespace(tx);
+          await lockEntity(tx, "translation:destinations");
+          await lockEntity(tx, "i18n:languages");
+        }
+        const existing = await tx.language.findUnique({
+          where: { code: input.code },
+        });
+        if (!existing && !isLocale(input.code)) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Language not found.",
+          });
+        }
+        if (input.expectedEnabled !== undefined) {
+          const currentEnabled =
+            existing?.enabled ?? isDefaultEnabledLocale(input.code);
+          if (currentEnabled !== input.expectedEnabled) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Language visibility changed. Reload and try again.",
+            });
+          }
+        }
+
+        await tx.language.upsert({
+          where: { code: input.code },
+          update: { enabled: input.enabled },
+          create: {
+            code: input.code,
+            label: isLocale(input.code)
+              ? (LOCALE_LABELS[input.code] ?? input.code)
+              : input.code,
+            sortOrder: 1000,
+            builtIn: isLocale(input.code),
+            enabled: input.enabled,
+          },
+        });
       });
       schedulePostCommit(invalidateLanguagesCache);
       return { ok: true };
     }),
 
   reorderLanguages: adminProcedure
-    .input(z.object({ codes: z.array(z.string()).min(1).max(50) }))
+    .input(
+      z.object({
+        codes: z.array(z.string()).min(1).max(50),
+        expectedCodes: z.array(z.string()).max(50).optional(),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       if (new Set(input.codes).size !== input.codes.length) {
         throw new TRPCError({
@@ -175,7 +206,38 @@ export const i18nRouter = createTRPCRouter({
         });
       }
       // Only reorder existing Language rows and valid built-in locales; never upsert arbitrary codes.
-      await ctx.db.$transaction(async (tx) => {
+      await inTransaction(ctx.db, async (tx) => {
+        if (typeof tx.$executeRaw === "function") {
+          await lockUsernameNamespace(tx);
+          await lockEntity(tx, "translation:destinations");
+          await lockEntity(tx, "i18n:languages");
+        }
+        if (input.expectedCodes !== undefined) {
+          const storedRows = await tx.language.findMany({
+            orderBy: [{ sortOrder: "asc" }, { code: "asc" }],
+          });
+          const currentCodes = mergeLanguages(storedRows, {
+            includeDisabled: true,
+          }).map((row) => row.code);
+          if (
+            JSON.stringify(currentCodes) !== JSON.stringify(input.expectedCodes)
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Languages changed. Reload before reordering.",
+            });
+          }
+          if (
+            input.codes.length !== currentCodes.length ||
+            new Set(input.codes).size !== currentCodes.length ||
+            currentCodes.some((code) => !input.codes.includes(code))
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "Languages changed. Reload before reordering.",
+            });
+          }
+        }
         const existing = await tx.language.findMany({
           where: { code: { in: input.codes } },
           select: { code: true },
