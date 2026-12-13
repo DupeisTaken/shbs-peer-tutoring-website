@@ -6,6 +6,36 @@
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo 'Usage: bash scripts/restore-rehearsal.sh BACKUP_FILE [shbs_restore_test_<suffix>]' >&2
+  exit 64
+fi
+
+BACKUP_FILE="$1"
+if [[ -z "$BACKUP_FILE" || "$BACKUP_FILE" == */ ]]; then
+  echo "[restore-rehearsal] Backup file must be a readable regular file: $BACKUP_FILE" >&2
+  exit 64
+fi
+# Resolve caller-supplied relative backup paths before switching to PROJECT_DIR.
+# Preserve the final path component without dereferencing it so symlinked backup
+# files are still rejected by the -L guard below.
+if [[ "$BACKUP_FILE" != /* && ! "$BACKUP_FILE" =~ ^[A-Za-z]:[/\\] ]]; then
+  if [[ "$BACKUP_FILE" == */* ]]; then
+    backup_dir="${BACKUP_FILE%/*}"
+    backup_base="${BACKUP_FILE##*/}"
+  else
+    backup_dir="."
+    backup_base="$BACKUP_FILE"
+  fi
+  if [[ ! -d "$backup_dir" ]]; then
+    echo "[restore-rehearsal] Backup file must be a readable regular file: $BACKUP_FILE" >&2
+    exit 64
+  fi
+  resolved_dir="$(cd -- "$backup_dir" && pwd)"
+  BACKUP_FILE="${resolved_dir%/}/${backup_base}"
+fi
+
 cd "$PROJECT_DIR"
 
 parse_env_file() {
@@ -44,12 +74,6 @@ if [ -f .env ]; then
   parse_env_file .env
 fi
 
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo 'Usage: bash scripts/restore-rehearsal.sh BACKUP_FILE [shbs_restore_test_<suffix>]' >&2
-  exit 64
-fi
-
-BACKUP_FILE="$1"
 if [[ ! -f "$BACKUP_FILE" || -L "$BACKUP_FILE" ]]; then
   echo "[restore-rehearsal] Backup file must be a readable regular file: $BACKUP_FILE" >&2
   exit 64
@@ -111,11 +135,14 @@ if ! gzip -cd -- "$BACKUP_FILE" | awk '
   exit 1
 fi
 
-# 3. Verify host headroom before allocating a full disposable database copy.
+# 3. Verify PostgreSQL data-volume headroom before allocating a full disposable database copy.
 if ((10#$BACKUP_MIN_FREE_MIB > 0)); then
-  avail_kib="$(df -Pk -- "$(dirname "$BACKUP_FILE")" | awk 'NR==2 { print $4 }')"
+  avail_kib="$(
+    docker compose exec -T db sh -c 'df -Pk -- "${PGDATA:-/var/lib/postgresql/data}"' |
+      awk 'NR==2 { print $4 }'
+  )"
   if [[ ! "$avail_kib" =~ ^[0-9]+$ ]] || ((10#$avail_kib < 10#$BACKUP_MIN_FREE_MIB * 1024)); then
-    echo "[restore-rehearsal] Insufficient free disk space for safe restore rehearsal." >&2
+    echo "[restore-rehearsal] Insufficient free disk space on PostgreSQL data volume for safe restore rehearsal." >&2
     exit 1
   fi
 fi

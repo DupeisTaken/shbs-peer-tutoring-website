@@ -694,8 +694,8 @@ test("preflight headroom check refuses to dump when free disk space is below BAC
   assertClean(f);
 });
 
-test("rotates paired .sha256 sidecars with expired archives and enforces optional BACKUP_MAX_LOCAL_MIB budget", (t) => {
-  const f = fixture(t);
+test("rotates paired .sha256 sidecars with expired archives and enforces optional BACKUP_MAX_LOCAL_MIB budget after verified off-host upload", (t) => {
+  const f = fixture(t, { uploads: ["aws"] });
   const envFile = path.join(f.directory, ".env");
   writeFileSync(envFile, readFileSync(envFile, "utf8") + "BACKUP_MAX_LOCAL_MIB=1\n");
   const bigPayload = Buffer.alloc(700_000, 0x61);
@@ -708,6 +708,7 @@ test("rotates paired .sha256 sidecars with expired archives and enforces optiona
   writeFileSync(`${held}.sha256`, `${"c".repeat(64)}  fixture-daily-20261031-030000-CCCCCCCCCC.sql.gz\n`);
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);
+  assert.ok(f.calls().includes("aws"), "Expected verified off-host upload before budget pruning");
   // Oldest unheld archive + sidecar pruned to fit 1 MiB budget; newer + current + held remain.
   assert.equal(existsSync(oldest), false);
   assert.equal(existsSync(`${oldest}.sha256`), false);
@@ -717,6 +718,48 @@ test("rotates paired .sha256 sidecars with expired archives and enforces optiona
   assert.equal(existsSync(`${held}.sha256`), true);
   assertClean(f);
 });
+
+test("refuses BACKUP_MAX_LOCAL_MIB local pruning when no off-host remote is configured", (t) => {
+  const f = fixture(t);
+  const envFile = path.join(f.directory, ".env");
+  writeFileSync(envFile, readFileSync(envFile, "utf8") + "BACKUP_MAX_LOCAL_MIB=1\n");
+  const bigPayload = Buffer.alloc(700_000, 0x61);
+  const oldest = f.seed("fixture-daily-20261101-030000-AAAAAAAAAA.sql.gz", 2 * day, bigPayload);
+  writeFileSync(`${oldest}.sha256`, `${"a".repeat(64)}  fixture-daily-20261101-030000-AAAAAAAAAA.sql.gz\n`);
+  const newer = f.seed("fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz", 1 * day, bigPayload);
+  writeFileSync(`${newer}.sha256`, `${"b".repeat(64)}  fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz\n`);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /no off-host remote .* skipping local byte-budget pruning/);
+  assert.equal(existsSync(oldest), true);
+  assert.equal(existsSync(`${oldest}.sha256`), true);
+  assert.equal(existsSync(newer), true);
+  assert.equal(existsSync(`${newer}.sha256`), true);
+  assertClean(f);
+});
+
+test(
+  "preserves NUL-safe BACKUP_MAX_LOCAL_MIB rotation when BACKUP_DIR contains tabs and newlines",
+  { skip: process.platform === "win32" && "Windows paths forbid tab and newline characters" },
+  (t) => {
+    const f = fixture(t, { uploads: ["aws"] });
+    const weirdDir = path.join(f.directory, "backups\twith\nnewline");
+    mkdirSync(weirdDir);
+    const bigPayload = Buffer.alloc(700_000, 0x61);
+    const oldest = path.join(weirdDir, "fixture-daily-20261101-030000-AAAAAAAAAA.sql.gz");
+    writeFileSync(oldest, bigPayload);
+    writeFileSync(`${oldest}.sha256`, `${"a".repeat(64)}  fixture-daily-20261101-030000-AAAAAAAAAA.sql.gz\n`);
+    const newer = path.join(weirdDir, "fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz");
+    writeFileSync(newer, bigPayload);
+    writeFileSync(`${newer}.sha256`, `${"b".repeat(64)}  fixture-daily-20261102-030000-BBBBBBBBBB.sql.gz\n`);
+    const result = f.run("normal", { BACKUP_DIR: weirdDir, BACKUP_MAX_LOCAL_MIB: "1" });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(oldest), false);
+    assert.equal(existsSync(`${oldest}.sha256`), false);
+    assert.equal(existsSync(newer), true);
+    assert.equal(existsSync(`${newer}.sha256`), true);
+  },
+);
 
 test("preserves caller-supplied BACKUP_DIR override instead of letting .env clobber it", (t) => {
   const f = fixture(t);

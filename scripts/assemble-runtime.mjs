@@ -125,14 +125,19 @@ export function isPrunedRuntimeNodeModuleFile(posixRelative) {
 }
 
 /**
- * Audit predicate for `compare-runtime-images.mjs`: only paths strictly under
- * `node_modules/` may be pruned relative to a legacy full-`npm-prune` baseline image.
- * Application code, static assets, public fonts, generated Prisma client, migrations,
- * operator CLIs, and `entrypoint.sh` must remain 100% present and byte-identical.
+ * Audit predicate for `compare-runtime-images.mjs`: only explicitly pruned bloat
+ * paths strictly under `node_modules/` (matching `isPrunedRuntimeNodeModuleFile`
+ * or excluded scope directories such as `node_modules/@types`) may be removed.
+ * Retained runtime dependencies, application code, static assets, public fonts,
+ * generated Prisma client, migrations, operator CLIs, and `entrypoint.sh` must
+ * remain 100% present and byte-identical.
  */
 export function isAllowlistedRemovedRuntimePath(posixAppPath) {
   if (!posixAppPath.startsWith("node_modules/")) return false;
-  return true;
+  const rel = posixAppPath.slice("node_modules/".length);
+  if (!rel) return false;
+  if (rel === "@types") return true;
+  return isPrunedRuntimeNodeModuleFile(rel);
 }
 
 function contains(parent, candidate) {
@@ -504,6 +509,108 @@ function operatorEntriesFor(operatorRoot) {
   return entries;
 }
 
+/**
+ * Compute the disjoint app and dependency entry maps that `assembleRuntime`
+ * materializes, without writing to disk. Exported so deployment tests verify
+ * the real assembler plan directly against the repository instead of duplicating
+ * its file list.
+ */
+export function planRuntimeAssembly(
+  standalonePath,
+  productionModulesPath,
+  options = {},
+) {
+  const standalone = sourceDirectory(standalonePath);
+  const productionModules = sourceDirectory(productionModulesPath);
+  const appRoot = options.appRoot ? sourceDirectory(options.appRoot) : null;
+  const staticSourceRoot = options.staticSourceRoot
+    ? sourceDirectory(options.staticSourceRoot)
+    : appRoot;
+  let operatorRoot = null;
+  if (options?.includeOperatorCli !== undefined) {
+    if (
+      typeof options.includeOperatorCli !== "string" ||
+      options.includeOperatorCli.length === 0
+    )
+      throw new Error("Operator CLI root must be a non-empty directory path");
+    operatorRoot = sourceDirectory(options.includeOperatorCli);
+  }
+  if (overlaps(standalone, productionModules))
+    throw new Error("Source and output trees must not overlap");
+
+  const source = inventory(standalone);
+  const app = new Map();
+  const tracedModules = new Map();
+  for (const [relative, entry] of source) {
+    if (relative === "node_modules") {
+      if (entry.type !== "directory")
+        throw new Error("Standalone node_modules must be a real directory");
+      tracedModules.set("", entry);
+    } else if (relative.startsWith(`node_modules${path.sep}`)) {
+      const modRel = relative.slice("node_modules".length + 1);
+      if (appRoot && isPrunedRuntimeNodeModuleFile(toPosix(modRel))) continue;
+      tracedModules.set(modRel, entry);
+    } else {
+      app.set(relative, entry);
+    }
+  }
+  let finalApp = app;
+  let dependencies;
+  let selectedPackages = null;
+  if (appRoot) {
+    const operatorGraph = requiredOperatorGraph(appRoot);
+    const rootPackages = new Set([
+      ...MIGRATION_AND_RUNTIME_ROOT_PACKAGES,
+      ...operatorGraph.packages,
+    ]);
+    selectedPackages = resolveRuntimePackageClosure(
+      productionModules,
+      rootPackages,
+    );
+    const prunedProduction = collectSelectedProductionModules(
+      productionModules,
+      selectedPackages,
+    );
+    dependencies = pruneEmptyDirectories(overlay(tracedModules, prunedProduction));
+
+    // Consolidate static assets, public files, Prisma artifacts, operator CLI
+    // sources, and executable entrypoint into one deduplicated app tree.
+    addSubtree(app, staticSourceRoot, ".next/static");
+    addSubtree(app, appRoot, "public");
+    addSubtree(app, appRoot, "generated");
+    addSubtree(app, appRoot, "prisma");
+    addFileEntry(app, appRoot, "prisma.config.ts");
+    addFileEntry(app, appRoot, "package.json");
+    addFileEntry(app, appRoot, "tsconfig.json");
+    addFileEntry(app, appRoot, "entrypoint.sh", 0o755);
+    for (const file of [...operatorGraph.files].sort()) {
+      if (
+        file === "package.json" ||
+        file === "tsconfig.json" ||
+        file.startsWith("generated/")
+      ) {
+        continue;
+      }
+      regularRuntimeSource(appRoot, file);
+      addFileEntry(app, appRoot, file);
+    }
+  } else {
+    if (operatorRoot !== null) {
+      finalApp = overlay(app, operatorEntriesFor(operatorRoot));
+    }
+    dependencies = overlay(tracedModules, inventory(productionModules));
+  }
+  return {
+    standalone,
+    productionModules,
+    appRoot,
+    operatorRoot,
+    app: finalApp,
+    dependencies,
+    selectedPackages,
+  };
+}
+
 /** Assemble fresh disjoint trees; production dependencies win file collisions.
  * When `options.appRoot` is provided, performs consolidated production staging:
  * - Prunes dev/studio/build/non-Postgres bloat from `node_modules` while keeping
@@ -546,75 +653,14 @@ export function assembleRuntime(
   )
     throw new Error("Source and output trees must not overlap");
 
-  const source = inventory(standalone);
-  const app = new Map();
-  const tracedModules = new Map();
-  for (const [relative, entry] of source) {
-    if (relative === "node_modules") {
-      if (entry.type !== "directory")
-        throw new Error("Standalone node_modules must be a real directory");
-      tracedModules.set("", entry);
-    } else if (relative.startsWith(`node_modules${path.sep}`)) {
-      const modRel = relative.slice("node_modules".length + 1);
-      if (appRoot && isPrunedRuntimeNodeModuleFile(toPosix(modRel))) continue;
-      tracedModules.set(modRel, entry);
-    } else {
-      app.set(relative, entry);
-    }
-  }
-  let finalApp = app;
-  let dependencies;
-  let selectedPackages = null;
-  if (appRoot) {
-    const operatorGraph = requiredOperatorGraph(appRoot);
-    const rootPackages = new Set([
-      ...MIGRATION_AND_RUNTIME_ROOT_PACKAGES,
-      ...operatorGraph.packages,
-    ]);
-    selectedPackages = resolveRuntimePackageClosure(
-      productionModules,
-      rootPackages,
-    );
-    const prunedProduction = collectSelectedProductionModules(
-      productionModules,
-      selectedPackages,
-    );
-    dependencies = pruneEmptyDirectories(overlay(tracedModules, prunedProduction));
-
-    // Consolidate static assets, public files, Prisma artifacts, operator CLI
-    // sources, and executable entrypoint into one deduplicated app tree.
-    addSubtree(app, appRoot, ".next/static");
-    addSubtree(app, appRoot, "public");
-    addSubtree(app, appRoot, "generated");
-    addSubtree(app, appRoot, "prisma");
-    addFileEntry(app, appRoot, "prisma.config.ts");
-    addFileEntry(app, appRoot, "package.json");
-    addFileEntry(app, appRoot, "tsconfig.json");
-    addFileEntry(app, appRoot, "entrypoint.sh", 0o755);
-    for (const file of [...operatorGraph.files].sort()) {
-      if (
-        file === "package.json" ||
-        file === "tsconfig.json" ||
-        file.startsWith("generated/")
-      ) {
-        continue;
-      }
-      regularRuntimeSource(appRoot, file);
-      addFileEntry(app, appRoot, file);
-    }
-  } else {
-    if (operatorRoot !== null) {
-      finalApp = overlay(app, operatorEntriesFor(operatorRoot));
-    }
-    dependencies = overlay(tracedModules, inventory(productionModules));
-  }
+  const plan = planRuntimeAssembly(standalone, productionModules, options);
   mkdirSync(output);
   const appPath = path.join(output, "app");
   const dependenciesPath = path.join(output, "dependencies", "node_modules");
   mkdirSync(path.dirname(dependenciesPath));
-  materialize(finalApp, appPath);
-  materialize(dependencies, dependenciesPath);
-  return { appPath, dependenciesPath, selectedPackages };
+  materialize(plan.app, appPath);
+  materialize(plan.dependencies, dependenciesPath);
+  return { appPath, dependenciesPath, selectedPackages: plan.selectedPackages };
 }
 
 function parseCliArgs(argv) {

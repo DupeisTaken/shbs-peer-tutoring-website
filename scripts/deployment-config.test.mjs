@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,7 +14,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import yaml from "js-yaml";
-import { requiredOperatorFiles, runtimeImports, runtimeCliGraph as inspectRuntimeCliGraph } from "./runtime-cli-graph.mjs";
+import { planRuntimeAssembly } from "./assemble-runtime.mjs";
+import { runtimeImports, runtimeCliGraph as inspectRuntimeCliGraph } from "./runtime-cli-graph.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const bash = process.env.SHBS_TEST_BASH ?? "bash";
@@ -53,6 +55,43 @@ test("image context omits GitHub help derivatives while retaining CI-baked captu
   assert.match(qrIncludes, /["']\.\/public\/fonts\/public-qr\/shbs-public-qr\.otf["']/);
 });
 
+const cachedPlans = new Map();
+
+/**
+ * Execute the real `assemble-runtime.mjs` planner against the actual repository
+ * tree (and real `node_modules`) so operator-CLI completeness checks inspect
+ * what `assemble-runtime.mjs` actually stages rather than a self-synthesized list.
+ */
+function realRuntimePlan(mode) {
+  let plan = cachedPlans.get(mode);
+  if (!plan) {
+    const scratch = mkdtempSync(path.join(tmpdir(), "shbs-deploy-plan-"));
+    try {
+      const standalone = path.join(scratch, "standalone");
+      const staticSource = path.join(scratch, "static-root");
+      mkdirSync(standalone, { recursive: true });
+      mkdirSync(path.join(staticSource, ".next", "static", "chunks"), {
+        recursive: true,
+      });
+      writeFileSync(path.join(standalone, "server.js"), "// synthetic standalone\n");
+      writeFileSync(
+        path.join(staticSource, ".next", "static", "chunks", "app.js"),
+        "// synthetic chunk\n",
+      );
+      const productionModules = realpathSync(path.join(root, "node_modules"));
+      const options =
+        mode === "app-root"
+          ? { appRoot: root, staticSourceRoot: staticSource }
+          : { includeOperatorCli: root };
+      plan = planRuntimeAssembly(standalone, productionModules, options);
+      cachedPlans.set(mode, plan);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+  return plan;
+}
+
 function runtimeSourceCopies(dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8")) {
   const runner = dockerfile.split(/^FROM .+ AS runner\s*$/m)[1];
   assert.ok(runner, "the final runtime stage must be inspected");
@@ -74,20 +113,27 @@ function runtimeSourceCopies(dockerfile = readFileSync(path.join(root, "Dockerfi
       prepared,
     )
   ) {
-    for (const file of requiredOperatorFiles(root)) {
-      direct.push({ source: file, target: file });
+    const plan = realRuntimePlan("app-root");
+    let hasGeneratedPrismaFiles = false;
+    for (const [relative, entry] of plan.app) {
+      if (entry.type !== "file" || !relative) continue;
+      const posix = relative.split(path.sep).join("/");
+      if (posix.startsWith("generated/prisma/")) hasGeneratedPrismaFiles = true;
+      direct.push({ source: posix, target: posix });
     }
-    for (const baseAsset of ["generated", "prisma", "prisma.config.ts", "public", ".next/static", "entrypoint.sh"]) {
-      direct.push({ source: baseAsset, target: baseAsset });
+    if (hasGeneratedPrismaFiles) {
+      direct.push({ source: "generated/prisma", target: "generated/prisma" });
     }
   } else if (
     /^RUN node scripts\/assemble-runtime\.mjs \.next\/standalone \/runtime-production\/node_modules \/runtime-output --include-operator-cli \/app\s*$/m.test(
       prepared,
     )
   ) {
-    for (const file of requiredOperatorFiles(root)) {
-      if (file.startsWith("generated/")) continue;
-      direct.push({ source: file, target: file });
+    const plan = realRuntimePlan("include-operator-cli");
+    for (const [relative, entry] of plan.app) {
+      if (entry.type !== "file" || !relative) continue;
+      const posix = relative.split(path.sep).join("/");
+      direct.push({ source: posix, target: posix });
     }
   }
   for (const line of prepared.split(/\r?\n/)) {
@@ -104,18 +150,35 @@ function missingRuntimeFiles(graph, copies) {
   ));
 }
 
-test("operator CLI source graphs ship completely with production dependencies and no application environment", () => {
+test("operator CLI source graphs ship completely via assemble-runtime with production dependencies and no application environment", () => {
   const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   const copies = runtimeSourceCopies();
+  const plan = realRuntimePlan("app-root");
+  assert.equal(
+    plan.app.get("entrypoint.sh")?.modeOverride,
+    0o755,
+    "consolidated runtime plan must stage executable entrypoint.sh",
+  );
   for (const command of ["admin:create", "identity:reconcile", "recovery"]) {
     const match = /^tsx (scripts\/[\w-]+\.ts)$/.exec(manifest.scripts[command]);
     assert.ok(match, `Review the runtime launcher for ${command}`);
     const graph = runtimeCliGraph(match[1]);
     assert.deepEqual(missingRuntimeFiles(graph, copies), [], command);
-    for (const dependency of graph.packages)
+    for (const dependency of graph.packages) {
       assert.ok(Object.hasOwn(manifest.dependencies, dependency), `${command} requires production dependency ${dependency}`);
+      assert.ok(
+        plan.selectedPackages?.has(dependency),
+        `assemble-runtime selectedPackages must retain ${command} dependency ${dependency}`,
+      );
+    }
     for (const forbidden of ["src/env.js", "src/server/db.ts"])
       assert.ok(!graph.files.has(forbidden), `${command} must keep its database-only environment contract: ${forbidden}`);
+  }
+  for (const requiredRuntimePkg of ["prisma", "@prisma/client", "@prisma/adapter-pg", "pg", "dotenv"]) {
+    assert.ok(
+      plan.selectedPackages?.has(requiredRuntimePkg),
+      `assemble-runtime must retain runtime migration package ${requiredRuntimePkg}`,
+    );
   }
 });
 

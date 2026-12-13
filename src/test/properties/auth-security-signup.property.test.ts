@@ -959,6 +959,50 @@ describe("Cluster 2: Registration codes, email codes & signed capability tokens 
       { numRuns: PROP_RUNS.standard },
     );
   });
+
+  it("request-appeal tokens invalidate after AUTH_SECRET rotation, fail closed on missing secret, and reject invalid IDs", () => {
+    const created = new Date("2026-10-01T00:00:00.000Z");
+    try {
+      vi.stubEnv("AUTH_SECRET", "synthetic-appeal-secret-v1");
+      const token = requestAppealToken("notice_123", created);
+      expect(verifyRequestAppealToken(token, created.getTime())).toBe(
+        "notice_123",
+      );
+
+      // Secret rotation invalidates previously issued tokens and changes newly issued tokens.
+      vi.stubEnv("AUTH_SECRET", "synthetic-appeal-secret-v2");
+      expect(verifyRequestAppealToken(token, created.getTime())).toBeNull();
+      expect(requestAppealToken("notice_123", created)).not.toBe(token);
+
+      // Missing/blank AUTH_SECRET fails closed on both issue and verify.
+      for (const missing of [undefined, "", "   "]) {
+        vi.stubEnv("AUTH_SECRET", missing);
+        expect(() => requestAppealToken("notice_123", created)).toThrow(
+          "Configure AUTH_SECRET",
+        );
+        expect(() =>
+          verifyRequestAppealToken(token, created.getTime()),
+        ).toThrow("Configure AUTH_SECRET");
+      }
+
+      // Invalid notice IDs are rejected before signing.
+      vi.stubEnv("AUTH_SECRET", "synthetic-appeal-secret-v1");
+      for (const badId of [
+        "",
+        "email@example.test",
+        "../notice",
+        "bad.id",
+        "notice\n123",
+        "a".repeat(129),
+      ]) {
+        expect(() => requestAppealToken(badId, created)).toThrow(
+          "Invalid request notice identifier",
+        );
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 // ===========================================================================
