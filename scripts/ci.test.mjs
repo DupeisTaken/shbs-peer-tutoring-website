@@ -6,6 +6,11 @@ import vm from "node:vm";
 import yaml from "js-yaml";
 import { publishImage } from "./ci-publish.mjs";
 import {
+  collectHelpAssetReleaseFiles,
+  dispatchDockerBuild,
+  publishHelpAssetsRelease,
+} from "./ci-publish-help-assets.mjs";
+import {
   evaluateRehearsalScope,
   matchedRecoveryRehearsalFiles,
   needsRecoveryRehearsal,
@@ -1271,7 +1276,12 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     "src/server/help/**",
     "messages/en.json",
     "messages/zh.json",
+    "prisma/policies.ts",
+    "prisma/default-subject-levels.ts",
     "scripts/capture-help-screenshots.ts",
+    "scripts/ci-publish.mjs",
+    "scripts/ci-publish-help-assets.mjs",
+    ".github/help-playwright/**",
     ".github/workflows/help-assets.yml",
   ]) {
     assert.ok(
@@ -1303,6 +1313,72 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     helpWorkflow.jobs.bake.outputs?.["pdf-artifact-id"],
     "${{ steps.upload-pdfs.outputs.artifact-id }}",
   );
+
+  // Scope the 6 GiB Node heap strictly to `npm run build` inside `bake` so main builds do not OOM.
+  const helpBuildSteps = helpWorkflow.jobs.bake.steps.filter(
+    (step) => step.run === "npm run build",
+  );
+  assert.equal(helpBuildSteps.length, 1);
+  const [helpBuildStep] = helpBuildSteps;
+  assert.deepEqual(helpBuildStep.env, {
+    SHBS_BUILD_CPUS: "2",
+    NODE_OPTIONS: "--max-old-space-size=6144",
+  });
+  assert.equal(helpWorkflow.env?.NODE_OPTIONS, undefined);
+  for (const [jobName, job] of Object.entries(helpWorkflow.jobs)) {
+    assert.equal(job.env?.NODE_OPTIONS, undefined, `help-assets ${jobName} job heap scope`);
+    for (const step of job.steps ?? []) {
+      if (step === helpBuildStep) continue;
+      assert.equal(
+        step.env?.NODE_OPTIONS,
+        undefined,
+        `help-assets ${jobName}: ${step.name} heap scope`,
+      );
+    }
+  }
+
+  // Install Playwright strictly from its dedicated lockfile with --ignore-scripts.
+  const playwrightStep = helpWorkflow.jobs.bake.steps.find((step) =>
+    step.name?.includes("Install Playwright Chromium runtime"),
+  );
+  assert.ok(playwrightStep);
+  assert.doesNotMatch(
+    playwrightStep.run,
+    /\bnpm\b[^\n]*\binstall\b/,
+    "Playwright installation must use locked npm ci instead of unpinned npm install",
+  );
+  assert.match(
+    playwrightStep.run,
+    /\.github\/help-playwright\/package\.json \.github\/help-playwright\/package-lock\.json/,
+  );
+  assert.match(
+    playwrightStep.run,
+    /npm --prefix \/tmp\/help-playwright ci --ignore-scripts/,
+  );
+  const playwrightPkg = JSON.parse(
+    readFileSync(path.join(root, ".github/help-playwright/package.json"), "utf8"),
+  );
+  const playwrightLock = JSON.parse(
+    readFileSync(
+      path.join(root, ".github/help-playwright/package-lock.json"),
+      "utf8",
+    ),
+  );
+  assert.match(
+    playwrightPkg.dependencies?.playwright ?? "",
+    /^\d+\.\d+\.\d+$/,
+    "Playwright dependency must be pinned to an exact version",
+  );
+  assert.equal(playwrightLock.lockfileVersion, 3);
+  assert.match(
+    playwrightLock.packages?.["node_modules/playwright"]?.integrity ?? "",
+    /^sha512-/,
+  );
+  assert.match(
+    playwrightLock.packages?.["node_modules/playwright-core"]?.integrity ?? "",
+    /^sha512-/,
+  );
+
   const verifyStep = helpWorkflow.jobs.bake.steps.find((step) =>
     step.name.includes("Verify baked screenshot manifest"),
   );
@@ -1342,14 +1418,241 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     step.name?.includes("Publish rolling help-assets-latest release"),
   );
   assert.ok(releaseStep);
+  assert.equal(
+    releaseStep.run,
+    "node scripts/ci-publish-help-assets.mjs release",
+  );
   const rebuildStep = helpPublish.steps.find((step) =>
     step.name?.includes("Trigger image build with updated help assets"),
   );
   assert.ok(rebuildStep);
-  assert.match(
+  assert.equal(
     rebuildStep.run,
-    /gh workflow run docker-build\.yml --ref main --repo "\$GITHUB_REPOSITORY"/,
+    "node scripts/ci-publish-help-assets.mjs dispatch",
   );
+});
+
+const helpPublishEnv = {
+  GITHUB_REF: "refs/heads/main",
+  GITHUB_EVENT_NAME: "push",
+  GITHUB_SHA: sha,
+  GITHUB_REPOSITORY: "Example/School",
+  INPUT_CROP_MODE: "focused",
+  INPUT_MAX_IMAGE_KB: "110",
+  INPUT_QUALITY: "85",
+};
+
+function makeHelpFsOps({
+  missingRequired = null,
+  pdfs = ["shbs-help-public-zh.pdf", "shbs-help-public-en.pdf"],
+} = {}) {
+  const existing = new Set([
+    ".validation/help-assets-bundle/help-assets-baked.tar.gz",
+    ".validation/help-assets-bundle/help-assets-baked.tar.gz.sha256",
+    ".validation/help-assets-bundle/captures.json",
+  ]);
+  if (missingRequired) existing.delete(missingRequired);
+  if (pdfs !== null) existing.add(".validation/help-handbooks-pdf");
+  return {
+    existsSync: (target) => existing.has(target),
+    readdirSync: () => pdfs ?? [],
+  };
+}
+
+function runHelpRelease(options = {}) {
+  const calls = [];
+  let remoteReads = 0;
+  const run = (command, args) => {
+    calls.push([command, ...args]);
+    if (options.fail === `${command} ${args[0]}` || options.fail === `${command} ${args[0]} ${args[1]}`) {
+      const err = new Error(options.failMessage ?? "Command failed");
+      if (options.failStderr) err.stderr = options.failStderr;
+      throw err;
+    }
+    if (command === "git") {
+      return `${(options.heads ?? [sha, sha])[remoteReads++] ?? ""}\trefs/heads/main\n`;
+    }
+    return "";
+  };
+  let error;
+  try {
+    publishHelpAssetsRelease({ ...helpPublishEnv, ...options.env }, run, {
+      fsOps: options.fsOps ?? makeHelpFsOps(),
+    });
+  } catch (caught) {
+    error = caught;
+  }
+  return {
+    calls,
+    error,
+    mutations: calls.filter(
+      (call) =>
+        call[0] === "gh" &&
+        call[1] === "release" &&
+        ["upload", "edit", "create"].includes(call[2]),
+    ),
+  };
+}
+
+for (const event of ["push", "workflow_dispatch"]) {
+  test(`help-assets ${event}: verifies origin/main before updating existing help-assets-latest release`, () => {
+    const result = runHelpRelease({ env: { GITHUB_EVENT_NAME: event } });
+    assert.ifError(result.error);
+    assert.deepEqual(result.calls, [
+      ["git", "ls-remote", "origin", "refs/heads/main"],
+      ["gh", "release", "view", "help-assets-latest", "--repo", "Example/School"],
+      ["git", "ls-remote", "origin", "refs/heads/main"],
+      [
+        "gh",
+        "release",
+        "upload",
+        "help-assets-latest",
+        ".validation/help-assets-bundle/help-assets-baked.tar.gz",
+        ".validation/help-assets-bundle/help-assets-baked.tar.gz.sha256",
+        ".validation/help-assets-bundle/captures.json",
+        ".validation/help-handbooks-pdf/shbs-help-public-en.pdf",
+        ".validation/help-handbooks-pdf/shbs-help-public-zh.pdf",
+        "--clobber",
+        "--repo",
+        "Example/School",
+      ],
+      [
+        "gh",
+        "release",
+        "edit",
+        "help-assets-latest",
+        "--target",
+        sha,
+        "--notes",
+        `Automatically baked Help screenshots and Geist PDF handbooks from \`${sha.slice(0, 12)}\` (crop_mode=focused, max_image_kb=110, quality=85).`,
+        "--repo",
+        "Example/School",
+      ],
+    ]);
+  });
+}
+
+test("help-assets release creates help-assets-latest when missing (404) and propagates other view errors", () => {
+  const created = runHelpRelease({
+    fail: "gh release view",
+    failStderr: "release not found",
+    fsOps: makeHelpFsOps({ pdfs: null }),
+  });
+  assert.ifError(created.error);
+  assert.equal(created.mutations.length, 1);
+  assert.equal(created.mutations[0][2], "create");
+  assert.ok(created.mutations[0].includes("--prerelease"));
+
+  const authErr = runHelpRelease({
+    fail: "gh release view",
+    failStderr: "HTTP 502 Bad Gateway",
+  });
+  assert.ok(authErr.error);
+  assert.deepEqual(authErr.mutations, []);
+});
+
+test("help-assets release rejects non-main refs, malformed inputs, missing files, and stale origin/main", () => {
+  for (const env of [
+    { GITHUB_EVENT_NAME: "pull_request" },
+    { GITHUB_REF: "refs/heads/feature" },
+    { GITHUB_SHA: "not-a-sha" },
+    { GITHUB_REPOSITORY: "" },
+    { INPUT_CROP_MODE: "invalid" },
+    { INPUT_MAX_IMAGE_KB: "0" },
+    { INPUT_QUALITY: "49" },
+    { INPUT_QUALITY: "99" },
+  ]) {
+    const result = runHelpRelease({ env });
+    assert.ok(result.error, JSON.stringify(env));
+    assert.deepEqual(result.calls, []);
+  }
+
+  assert.throws(
+    () =>
+      collectHelpAssetReleaseFiles(
+        makeHelpFsOps({
+          missingRequired: ".validation/help-assets-bundle/captures.json",
+        }),
+      ),
+    /Missing required help-assets release file/,
+  );
+
+  for (const options of [
+    { heads: ["c".repeat(40)] },
+    { heads: [""] },
+    { fail: "git ls-remote" },
+  ]) {
+    const result = runHelpRelease(options);
+    assert.ok(result.error);
+    assert.deepEqual(result.mutations, []);
+    assert.equal(
+      result.calls.filter((call) => call[0] === "gh").length,
+      0,
+      "stale commit must make zero gh calls",
+    );
+  }
+
+  // Main advancing between gh release view and gh release upload must block clobbering.
+  const raced = runHelpRelease({ heads: [sha, "c".repeat(40)] });
+  assert.match(raced.error?.message ?? "", /stale commit/);
+  assert.deepEqual(raced.mutations, []);
+});
+
+test("help-assets docker-build dispatch verifies origin/main and blocks stale commits", () => {
+  const runDispatch = (options = {}) => {
+    const calls = [];
+    const run = (command, args) => {
+      calls.push([command, ...args]);
+      if (options.fail === `${command} ${args[0]}`) {
+        throw new Error("Command failed");
+      }
+      if (command === "git") {
+        return `${options.head ?? sha}\trefs/heads/main\n`;
+      }
+      return "";
+    };
+    let error;
+    try {
+      dispatchDockerBuild({ ...helpPublishEnv, ...options.env }, run);
+    } catch (caught) {
+      error = caught;
+    }
+    return { calls, error };
+  };
+
+  for (const event of ["push", "workflow_dispatch"]) {
+    const ok = runDispatch({ env: { GITHUB_EVENT_NAME: event } });
+    assert.ifError(ok.error);
+    assert.deepEqual(ok.calls, [
+      ["git", "ls-remote", "origin", "refs/heads/main"],
+      [
+        "gh",
+        "workflow",
+        "run",
+        "docker-build.yml",
+        "--ref",
+        "main",
+        "--repo",
+        "Example/School",
+      ],
+    ]);
+  }
+
+  for (const options of [
+    { env: { GITHUB_EVENT_NAME: "pull_request" } },
+    { env: { GITHUB_REF: "refs/heads/feature" } },
+    { head: "c".repeat(40) },
+    { head: "" },
+    { fail: "git ls-remote" },
+  ]) {
+    const blocked = runDispatch(options);
+    assert.ok(blocked.error, JSON.stringify(options));
+    assert.equal(
+      blocked.calls.filter((call) => call[0] === "gh").length,
+      0,
+      "stale or non-main run must never dispatch docker-build.yml",
+    );
+  }
 });
 
 test("all CI workflows and composite actions enforce SHA-pinned actions, non-persisted checkout credentials, explicit permissions, and zero inline expression injection", () => {

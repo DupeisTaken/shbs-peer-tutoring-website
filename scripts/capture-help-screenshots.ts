@@ -319,6 +319,7 @@ type PlaywrightLocator = {
   count: () => Promise<number>;
   first: () => PlaywrightLocator;
   nth: (index: number) => PlaywrightLocator;
+  locator: (sel: string) => PlaywrightLocator;
   boundingBox: (opts?: { timeout?: number }) => Promise<{
     x: number;
     y: number;
@@ -428,7 +429,63 @@ async function signIn(
   }
 }
 
-function normalizeCalloutBounds(
+export function boxIntersectsFrame(
+  box: { x: number; y: number; width: number; height: number },
+  frameOriginX: number,
+  frameOriginY: number,
+  frameWidth: number,
+  frameHeight: number,
+): boolean {
+  if (
+    ![
+      box.x,
+      box.y,
+      box.width,
+      box.height,
+      frameOriginX,
+      frameOriginY,
+      frameWidth,
+      frameHeight,
+    ].every(Number.isFinite) ||
+    box.width <= 0 ||
+    box.height <= 0 ||
+    frameWidth <= 0 ||
+    frameHeight <= 0
+  ) {
+    return false;
+  }
+  return (
+    box.x + box.width > frameOriginX &&
+    box.x < frameOriginX + frameWidth &&
+    box.y + box.height > frameOriginY &&
+    box.y < frameOriginY + frameHeight
+  );
+}
+
+export function projectedEncodedDimensions(
+  width: number,
+  height: number,
+  maxWidth: number,
+): { width: number; height: number } {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return { width, height };
+  }
+  if (!Number.isFinite(maxWidth) || maxWidth <= 0 || width <= maxWidth) {
+    return { width: Math.round(width), height: Math.round(height) };
+  }
+  const scale = maxWidth / width;
+  return {
+    width: Math.round(maxWidth),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+export function normalizeCalloutBounds(
   box: { x: number; y: number; width: number; height: number },
   frameOriginX: number,
   frameOriginY: number,
@@ -453,9 +510,126 @@ function normalizeCalloutBounds(
   };
 }
 
+export async function measureFrameCallouts(
+  page: Pick<PlaywrightPage, "locator">,
+  recipe: Pick<CaptureRecipe, "callouts">,
+  stepTitle: { en: string; zh: string },
+  frame: { x: number; y: number; width: number; height: number },
+): Promise<
+  Array<{
+    bounds: { x: number; y: number; width: number; height: number };
+    label: { en: string; zh: string };
+  }>
+> {
+  const result: Array<{
+    bounds: { x: number; y: number; width: number; height: number };
+    label: { en: string; zh: string };
+  }> = [];
+  for (const calloutDef of recipe.callouts ?? []) {
+    const box = await page
+      .locator(calloutDef.selector)
+      .first()
+      .boundingBox({ timeout: 500 })
+      .catch(() => null);
+    if (
+      box &&
+      boxIntersectsFrame(box, frame.x, frame.y, frame.width, frame.height)
+    ) {
+      result.push({
+        bounds: normalizeCalloutBounds(
+          box,
+          frame.x,
+          frame.y,
+          frame.width,
+          frame.height,
+        ),
+        label: calloutDef.label,
+      });
+    }
+  }
+  if (result.length === 0) {
+    for (const fallbackSelector of [
+      "main h1",
+      "h1",
+      "main form button[type='submit']",
+      "main button",
+      "main input",
+    ]) {
+      const box = await page
+        .locator(fallbackSelector)
+        .first()
+        .boundingBox({ timeout: 500 })
+        .catch(() => null);
+      if (
+        box &&
+        box.width > 12 &&
+        box.height > 12 &&
+        boxIntersectsFrame(box, frame.x, frame.y, frame.width, frame.height)
+      ) {
+        result.push({
+          bounds: normalizeCalloutBounds(
+            box,
+            frame.x,
+            frame.y,
+            frame.width,
+            frame.height,
+          ),
+          label: { en: stepTitle.en, zh: stepTitle.zh },
+        });
+        break;
+      }
+    }
+  }
+  if (result.length === 0) {
+    result.push({
+      bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
+      label: { en: stepTitle.en, zh: stepTitle.zh },
+    });
+  }
+  return result;
+}
+
+export function canLayoutCalloutsForDimensions(
+  step: (typeof helpArticles)[number]["steps"][number],
+  params: {
+    id: string;
+    route: string;
+    locale: HelpLocale;
+    role: string;
+    width: number;
+    height: number;
+    clip?: { x: number; y: number; width: number; height: number };
+    callouts: Array<{
+      bounds: { x: number; y: number; width: number; height: number };
+      label: { en: string; zh: string };
+    }>;
+  },
+): boolean {
+  const probe = {
+    id: params.id,
+    file: `${params.id}.${params.locale}.jpg`,
+    route: params.route,
+    locale: params.locale,
+    capturedAt: new Date().toISOString(),
+    viewport: { width: params.width, height: params.height },
+    captureMode: params.clip ? ("cropped" as const) : ("viewport" as const),
+    ...(params.clip ? { crop: params.clip } : {}),
+    role: params.role,
+    sha256: "0".repeat(64),
+    callouts: params.callouts,
+  };
+  try {
+    layoutHelpCallouts(step, probe, "en");
+    layoutHelpCallouts(step, probe, "zh");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Complete the mandatory ProfileCompletionGate dialog once on the disposable
  * demo DB so signed-in demo accounts render clean workspaces without blocking modals. */
-async function ensureProfileComplete(
+export async function ensureProfileComplete(
   page: PlaywrightPage,
   baseUrl: string,
   accountKey: string,
@@ -486,17 +660,17 @@ async function ensureProfileComplete(
   }
 
   // In each choice group / section with ChoiceButtons (e.g., Preferred Sessions, Availability),
-  // pick a non-zero option if nothing is pressed yet.
+  // pick a non-zero option if nothing is pressed yet. Scope through sections.nth(i)
+  // rather than per-parent CSS :nth-of-type() so nested wrapper elements still match.
   const sections = page.locator("dialog[open] section");
   const sectionCount = await sections.count();
   for (let i = 0; i < sectionCount; i++) {
-    const pressed = await page
-      .locator(`dialog[open] section:nth-of-type(${i + 1}) button[aria-pressed="true"]`)
+    const section = sections.nth(i);
+    const pressed = await section
+      .locator('button[aria-pressed="true"]')
       .count();
     if (pressed > 0) continue;
-    const choices = page.locator(
-      `dialog[open] section:nth-of-type(${i + 1}) button[aria-pressed="false"]`,
-    );
+    const choices = section.locator('button[aria-pressed="false"]');
     const choiceCount = await choices.count();
     if (choiceCount > 0) {
       // Prefer index 2 ("2" sessions) when available, otherwise the first option.
@@ -715,126 +889,111 @@ async function run() {
               }
             }
 
-            const measureFrameCallouts = async (
-              originX: number,
-              originY: number,
-              fWidth: number,
-              fHeight: number,
+            const captureAndEncode = async (
+              activeClip:
+                | { x: number; y: number; width: number; height: number }
+                | undefined,
             ) => {
-              const result: Array<{
-                bounds: { x: number; y: number; width: number; height: number };
-                label: { en: string; zh: string };
-              }> = [];
-              for (const calloutDef of recipe.callouts ?? []) {
-                const box = await page
-                  .locator(calloutDef.selector)
-                  .first()
-                  .boundingBox({ timeout: 500 })
-                  .catch(() => null);
-                if (box && box.width > 0 && box.height > 0) {
-                  result.push({
-                    bounds: normalizeCalloutBounds(
-                      box,
-                      originX,
-                      originY,
-                      fWidth,
-                      fHeight,
-                    ),
-                    label: calloutDef.label,
-                  });
-                }
-              }
-              if (result.length === 0) {
-                for (const fallbackSelector of [
-                  "main h1",
-                  "h1",
-                  "main form button[type='submit']",
-                  "main button",
-                  "main input",
-                ]) {
-                  const box = await page
-                    .locator(fallbackSelector)
-                    .first()
-                    .boundingBox({ timeout: 500 })
-                    .catch(() => null);
-                  if (
-                    box &&
-                    box.width > 12 &&
-                    box.height > 12 &&
-                    box.y + box.height > originY &&
-                    box.y < originY + fHeight
-                  ) {
-                    result.push({
-                      bounds: normalizeCalloutBounds(
-                        box,
-                        originX,
-                        originY,
-                        fWidth,
-                        fHeight,
-                      ),
-                      label: { en: step.title.en, zh: step.title.zh },
-                    });
-                    break;
-                  }
-                }
-              }
-              if (result.length === 0) {
-                result.push({
-                  bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
-                  label: { en: step.title.en, zh: step.title.zh },
-                });
-              }
-              return result;
+              const frameWidth = activeClip?.width ?? viewport.width;
+              const frameHeight = activeClip?.height ?? viewport.height;
+              const rawPng = await page.screenshot({
+                type: "png",
+                ...(activeClip ? { clip: activeClip } : { fullPage: false }),
+              });
+              const { bytes, quality } = await encodeWithinBudget(
+                (q) =>
+                  sharp(rawPng)
+                    .resize({ width: budget.maxWidth, withoutEnlargement: true })
+                    .jpeg({ quality: q, mozjpeg: true })
+                    .toBuffer(),
+                budget,
+              );
+              const meta = await sharp(bytes).metadata();
+              return {
+                bytes,
+                quality,
+                encodedWidth: meta.width ?? frameWidth,
+                encodedHeight: meta.height ?? frameHeight,
+              };
             };
 
             let measuredCallouts = await measureFrameCallouts(
-              clip?.x ?? 0,
-              clip?.y ?? 0,
-              clip?.width ?? viewport.width,
-              clip?.height ?? viewport.height,
+              page,
+              recipe,
+              step.title,
+              {
+                x: clip?.x ?? 0,
+                y: clip?.y ?? 0,
+                width: clip?.width ?? viewport.width,
+                height: clip?.height ?? viewport.height,
+              },
             );
             if (clip) {
-              const probe = {
-                id: recipe.id,
-                file: `${recipe.id}.${locale}.jpg`,
-                route: recipe.route,
-                locale,
-                capturedAt: new Date().toISOString(),
-                viewport: { width: clip.width, height: clip.height },
-                role: recipe.role,
-                sha256: "0".repeat(64),
-                callouts: measuredCallouts,
-              };
-              try {
-                layoutHelpCallouts(step, probe, "en");
-                layoutHelpCallouts(step, probe, "zh");
-              } catch {
-                // Fall back to full viewport if a focused crop cannot fit inline labels.
+              // Probe against the projected post-resize dimensions so downscaled
+              // crops that cannot fit inline labels fall back before encoding.
+              const projected = projectedEncodedDimensions(
+                clip.width,
+                clip.height,
+                budget.maxWidth,
+              );
+              if (
+                !canLayoutCalloutsForDimensions(step, {
+                  id: recipe.id,
+                  route: recipe.route,
+                  locale,
+                  role: recipe.role,
+                  width: projected.width,
+                  height: projected.height,
+                  clip,
+                  callouts: measuredCallouts,
+                })
+              ) {
                 clip = undefined;
                 measuredCallouts = await measureFrameCallouts(
-                  0,
-                  0,
-                  viewport.width,
-                  viewport.height,
+                  page,
+                  recipe,
+                  step.title,
+                  {
+                    x: 0,
+                    y: 0,
+                    width: viewport.width,
+                    height: viewport.height,
+                  },
                 );
               }
             }
-            const frameWidth = clip?.width ?? viewport.width;
-            const frameHeight = clip?.height ?? viewport.height;
 
-            const rawPng = await page.screenshot({
-              type: "png",
-              ...(clip ? { clip } : { fullPage: false }),
-            });
-            const { bytes, quality } = await encodeWithinBudget(
-              (q) =>
-                sharp(rawPng)
-                  .resize({ width: budget.maxWidth, withoutEnlargement: true })
-                  .jpeg({ quality: q, mozjpeg: true })
-                  .toBuffer(),
-              budget,
-            );
-            const meta = await sharp(bytes).metadata();
+            let encoded = await captureAndEncode(clip);
+            if (
+              clip &&
+              !canLayoutCalloutsForDimensions(step, {
+                id: recipe.id,
+                route: recipe.route,
+                locale,
+                role: recipe.role,
+                width: encoded.encodedWidth,
+                height: encoded.encodedHeight,
+                clip,
+                callouts: measuredCallouts,
+              })
+            ) {
+              // Re-verify against the actual post-encode bitmap dimensions so
+              // sharp resize rounding cannot slip past layoutHelpCallouts.
+              clip = undefined;
+              measuredCallouts = await measureFrameCallouts(
+                page,
+                recipe,
+                step.title,
+                {
+                  x: 0,
+                  y: 0,
+                  width: viewport.width,
+                  height: viewport.height,
+                },
+              );
+              encoded = await captureAndEncode(undefined);
+            }
+            const { bytes, quality, encodedWidth, encodedHeight } = encoded;
             const filename = `${recipe.id}.${locale}.jpg`;
             await fs.writeFile(path.join(imagesDir, filename), bytes);
             totalBytes += bytes.length;
@@ -847,8 +1006,8 @@ async function run() {
               locale,
               capturedAt,
               viewport: {
-                width: meta.width ?? frameWidth,
-                height: meta.height ?? frameHeight,
+                width: encodedWidth,
+                height: encodedHeight,
               },
               browserViewport: viewport,
               captureMode: clip ? "cropped" : "viewport",

@@ -123,7 +123,7 @@ main-branch runs, manual campaigns and other repos share the same pool.
 - **Shard sequencer:** [ci-shard-sequencer.ts](../../scripts/ci-shard-sequencer.ts)
   places the longest files first onto the lightest of 3 shards using measured
   durations from [ci-shard-timings.json](../../scripts/ci-shard-timings.json)
-  (11 s default for unmeasured files; tie-break by path then shard index). Refresh
+  (4 s default for unmeasured files; tie-break by path then shard index). Refresh
   timings after major fixture or dependency changes and run `npm run test:ci` to
   confirm every test file is assigned to exactly one shard.
 - **Dependency audit & overrides:** Keep `npm audit` enabled and fix advisories by
