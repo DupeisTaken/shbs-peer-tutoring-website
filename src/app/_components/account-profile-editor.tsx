@@ -24,6 +24,7 @@ import { AcademicPanel } from "./academic-profile";
 import { AccountUsernameEditor } from "./account-username-editor";
 import type { AccountMembership } from "~/lib/account-membership";
 import { useRef, useState, type ComponentProps } from "react";
+import { useVersionedDraft } from "./use-versioned-snapshot";
 import { useDialogPending } from "./ui/modal";
 import { useTranslations } from "next-intl";
 import { ProfilePolicyError } from "~/app/_components/profile-policy";
@@ -57,15 +58,6 @@ export function AccountProfileEditor({
 }) {
   const t = useTranslations("accountProfile");
   const interventions = useTranslations("admin.interventions");
-  const [liveProfileVersion, setLiveProfileVersion] = useState(
-    profile.profileVersion,
-  );
-  if (profile.profileVersion > liveProfileVersion) {
-    setLiveProfileVersion(profile.profileVersion);
-  }
-  const handleProfileVersionChange = (version: number) => {
-    setLiveProfileVersion((current) => Math.max(current, version));
-  };
   return (
     <ProfileDialog title={t("editProfile")} tone="warning" onClose={onClose}>
       <div className="mb-4">
@@ -75,8 +67,6 @@ export function AccountProfileEditor({
       </div>
       <AccountProfileForm
         profile={profile}
-        liveProfileVersion={liveProfileVersion}
-        onProfileVersionChange={handleProfileVersionChange}
         membership={membership}
         isHead={isHead}
         canApply={canApply}
@@ -89,16 +79,11 @@ export function AccountProfileEditor({
 /** Run the form inside its dialog so both submission and completion see sibling writes. */
 function AccountProfileForm({
   profile,
-  liveProfileVersion,
-  onProfileVersionChange,
   membership,
   isHead,
   canApply = !!isHead,
   canPropose = false,
-}: Omit<ComponentProps<typeof AccountProfileEditor>, "onClose"> & {
-  liveProfileVersion: number;
-  onProfileVersionChange?: (version: number) => void;
-}) {
+}: Omit<ComponentProps<typeof AccountProfileEditor>, "onClose">) {
   const t = useTranslations("accountProfile");
   const common = useTranslations("uiPatterns");
   const approvals = useTranslations("approvals");
@@ -111,16 +96,8 @@ function AccountProfileForm({
   const reloadFocus = useProfileReloadFocus(formRef, reloading);
   const [reloadError, setReloadError] = useState<string | null>(null);
   const reloadPending = useRef(false);
-  const [names, setNames] = useState(() => nameDraft(profile));
   const nameFields = useNameFieldPresentation();
   const [validationAttempted, setValidationAttempted] = useState(false);
-  const [originalNames, setOriginalNames] = useState(() => nameDraft(profile));
-  const [legacyName, setLegacyName] = useState(unsplitLegacyName(profile));
-  const identity = personNameEdit(names, originalNames, legacyName);
-  const name = identity.name;
-  const [expectedProfileVersion, setExpectedProfileVersion] = useState(
-    profile.profileVersion,
-  );
 
   const utils = api.useUtils();
   // Guard the interval before mutation state renders, so one request owns this draft.
@@ -138,21 +115,35 @@ function AccountProfileForm({
     },
   });
   const busy = useDialogPending(save.isPending);
-  const isIdentityClean =
-    names.firstName === originalNames.firstName &&
-    names.lastName === originalNames.lastName &&
-    names.preferredName === originalNames.preferredName &&
-    names.alternativeNames === originalNames.alternativeNames;
-  if (
-    liveProfileVersion > expectedProfileVersion &&
-    isIdentityClean &&
-    !save.error &&
-    !needsRefresh &&
-    !save.isPending &&
-    !reloading
-  ) {
-    setExpectedProfileVersion(liveProfileVersion);
-  }
+  const incomingIdentity = {
+    names: nameDraft(profile),
+    legacyName: unsplitLegacyName(profile),
+  };
+  const identityDraft = useVersionedDraft({
+    incomingVersion: profile.profileVersion,
+    incomingValue: incomingIdentity,
+    canAdopt: !save.error && !needsRefresh && !save.isPending && !reloading,
+    isDraftClean: (draft, base) =>
+      draft.names.firstName === base.names.firstName &&
+      draft.names.lastName === base.names.lastName &&
+      draft.names.preferredName === base.names.preferredName &&
+      draft.names.alternativeNames === base.names.alternativeNames,
+    onAdopted: () => {
+      setValidationAttempted(false);
+    },
+  });
+  const names = identityDraft.value.names;
+  const originalNames = identityDraft.baseline.names;
+  const legacyName = identityDraft.baseline.legacyName;
+  const expectedProfileVersion = identityDraft.version;
+  const identity = personNameEdit(names, originalNames, legacyName);
+  const name = identity.name;
+  const setNames = (nextNames: ReturnType<typeof nameDraft>) => {
+    identityDraft.setDraft({
+      names: nextNames,
+      legacyName: identityDraft.baseline.legacyName,
+    });
+  };
   const refreshIdentity = async (afterSave: boolean) => {
     reloadPending.current = true;
     setReloading(true);
@@ -168,6 +159,9 @@ function AccountProfileForm({
           ...(utils.admin?.accountAcademics
             ? [() => invalidateAndReport(utils.admin.accountAcademics)]
             : []),
+          ...(utils.admin?.accountDetails
+            ? [() => invalidateAndReport(utils.admin.accountDetails)]
+            : []),
         ]);
       }
       const accounts = await utils.admin.accounts.fetch(undefined, {
@@ -181,12 +175,11 @@ function AccountProfileForm({
         ));
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Adopt only a complete, matching read; failed reads never replace the draft.
-      setNames(nameDraft(latest));
-      setOriginalNames(nameDraft(latest));
-      setLegacyName(unsplitLegacyName(latest));
-      setExpectedProfileVersion(latest.profileVersion);
+      identityDraft.adoptSnapshot(latest.profileVersion, {
+        names: nameDraft(latest),
+        legacyName: unsplitLegacyName(latest),
+      });
       setValidationAttempted(false);
-      onProfileVersionChange?.(latest.profileVersion);
       setRefreshFailed(false);
       setNeedsRefresh(false);
       committed.current = false;
@@ -319,20 +312,14 @@ function AccountProfileForm({
         </ProfileEditSection>
       </form>
       <div className="mt-5">
-        <AcademicPanel
-          userId={profile.userId}
-          canApply={canApply}
-          profileVersion={liveProfileVersion}
-          onProfileVersionChange={onProfileVersionChange}
-        />
+        <AcademicPanel userId={profile.userId} canApply={canApply} />
       </div>
       {(canApply || canPropose) && (
         <AccountUsernameEditor
           userId={profile.userId}
           username={profile.username}
-          profileVersion={liveProfileVersion}
+          profileVersion={profile.profileVersion}
           canApply={canApply}
-          onProfileVersionChange={onProfileVersionChange}
         />
       )}
       {membership && (canApply || membership.rank === "NONE") && (

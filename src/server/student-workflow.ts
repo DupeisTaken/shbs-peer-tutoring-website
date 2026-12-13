@@ -436,7 +436,7 @@ export async function editStudentAvailability(
   userId: string,
   id: string,
   slotIds: string[],
-  expectedVersion?: number,
+  expectedVersion: number,
 ) {
   await expireStudentRequests(db);
   return inTransaction(db, async (tx) => {
@@ -456,16 +456,16 @@ export async function editStudentAvailability(
       })) !== ids.length
     )
       fail("Choose active availability slots.");
+    if (row.currentVersion !== expectedVersion)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This changed since you loaded it — refresh and try again.",
+      });
     const old = await tx.tuteeAvailability.findMany({
       where: { tuteeId: row.tuteeId! },
     });
     if (old.length === ids.length && old.every((s) => ids.includes(s.slotId)))
       return { ok: true, currentVersion: row.currentVersion };
-    if (expectedVersion !== undefined && row.currentVersion !== expectedVersion)
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "This changed since you loaded it — refresh and try again.",
-      });
     await tx.tuteeAvailability.deleteMany({ where: { tuteeId: row.tuteeId! } });
     await tx.tuteeAvailability.createMany({
       data: ids.map((slotId) => ({ tuteeId: row.tuteeId!, slotId })),

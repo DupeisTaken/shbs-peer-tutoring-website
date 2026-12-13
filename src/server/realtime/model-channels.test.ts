@@ -69,6 +69,7 @@ describe("notificationsForModelMutation auth-revoke filtering", () => {
       { mergedIntoId: "user-2" },
       { recoveryVoidedAt: new Date("2026-10-26T08:00:00Z") },
       { historyAccessRevision: { increment: 1 } },
+      { passwordHash: "$2b$10$newhash" },
       { mustChangePassword: true },
       { emailVerifiedAt: null },
       { emailVerifiedAt: new Date("2026-10-26T08:00:00Z") },

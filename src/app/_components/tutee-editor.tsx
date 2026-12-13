@@ -28,7 +28,13 @@ import {
   ProfilePolicyHint,
   OfferedGradeSelect,
 } from "./profile-policy";
-import { useRef, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { useDialogPending } from "./ui/modal";
 import { TuteeHistoryLinkForm } from "./tutee-history";
 import { invalidateTuteeViews } from "~/lib/tutee-cache";
@@ -115,6 +121,29 @@ function TuteeProfileForm({
   const slots = api.admin.timeSlots.useQuery();
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
+  const mountedRef = useRef(true);
+  const editGenerationRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const applySnapshot = (latest: typeof row) => {
+    setRow(latest);
+    setExpectedUpdatedAt(latest.updatedAt);
+    setNames(nameDraft(latest));
+    setOriginalNames(nameDraft(latest));
+    setLegacyName(unsplitLegacyName(latest));
+    setGrade(
+      latest.academicallyGraduated
+        ? GRADUATED_GRADE
+        : (latest.gradeLevel?.toString() ?? ""),
+    );
+    // Reset only this form's uncontrolled contacts, choices and availability.
+    setDraftKey((key) => key + 1);
+    setValidationAttempted(false);
+  };
   /** Recover committed saves with reads only, preserving independent sibling drafts. */
   const refreshProfile = async (afterSave = true) => {
     reloadPending.current = true;
@@ -136,21 +165,9 @@ function TuteeProfileForm({
       const rows = await utils.admin.tutees.fetch(undefined, { staleTime: 0 });
       const latest = rows.find((item) => item.id === row.id);
       if (!latest) throw new Error(common("uiPatterns.loadFailed"));
-      setRow(latest);
-      setExpectedUpdatedAt(latest.updatedAt);
-      setNames(nameDraft(latest));
-      setOriginalNames(nameDraft(latest));
-      setLegacyName(unsplitLegacyName(latest));
-      setGrade(
-        latest.academicallyGraduated
-          ? GRADUATED_GRADE
-          : (latest.gradeLevel?.toString() ?? ""),
-      );
-      // Reset only this form's uncontrolled contacts, choices and availability.
-      setDraftKey((key) => key + 1);
+      applySnapshot(latest);
       setRefreshFailed(false);
       setNeedsRefresh(false);
-      setValidationAttempted(false);
       committed.current = false;
       return true;
     } catch (error) {
@@ -216,30 +233,55 @@ function TuteeProfileForm({
       return false;
     return true;
   };
+  const liveSyncRef = useRef({
+    rowId: row.id,
+    busy,
+    needsRefresh,
+    hasSaveError: Boolean(save.error),
+    isFormClean: isTuteeFormClean,
+  });
+  useLayoutEffect(() => {
+    liveSyncRef.current = {
+      rowId: row.id,
+      busy,
+      needsRefresh,
+      hasSaveError: Boolean(save.error),
+      isFormClean: isTuteeFormClean,
+    };
+  });
   const syncAfterAcademicSave = async () => {
+    const before = liveSyncRef.current;
     if (
-      busy ||
+      before.busy ||
       submitting.current ||
       committed.current ||
       reloadPending.current ||
-      needsRefresh ||
-      save.error ||
-      !isTuteeFormClean() ||
+      before.needsRefresh ||
+      before.hasSaveError ||
+      !before.isFormClean() ||
       !utils.admin?.tutees?.fetch
     )
       return;
+    const generationBeforeFetch = editGenerationRef.current;
     try {
       const rows = await utils.admin.tutees.fetch(undefined, { staleTime: 0 });
-      const latest = rows.find((item) => item.id === row.id);
+      if (!mountedRef.current) return;
+      const after = liveSyncRef.current;
+      const latest = rows.find((item) => item.id === after.rowId);
       if (
         !latest ||
+        after.busy ||
+        after.needsRefresh ||
+        after.hasSaveError ||
         submitting.current ||
         committed.current ||
-        !isTuteeFormClean()
+        reloadPending.current ||
+        editGenerationRef.current !== generationBeforeFetch ||
+        !after.isFormClean()
       )
         return;
-      setRow(latest);
-      setExpectedUpdatedAt(latest.updatedAt);
+      // Atomically adopt both controlled fields, uncontrolled inputs (draftKey), and fence.
+      applySnapshot(latest);
     } catch {
       // Best-effort sync; explicit Reload on CONFLICT remains available.
     }
@@ -281,7 +323,11 @@ function TuteeProfileForm({
           key={draftKey}
           noValidate
           className="mt-3 max-w-3xl"
+          onInputCapture={() => {
+            editGenerationRef.current += 1;
+          }}
           onChangeCapture={() => {
+            editGenerationRef.current += 1;
             if (!committed.current) setSaved(false);
           }}
           onSubmit={(e) => {
@@ -383,7 +429,10 @@ function TuteeProfileForm({
                 management
                 showValidation={validationAttempted}
                 value={names}
-                onChange={setNames}
+                onChange={(next) => {
+                  editGenerationRef.current += 1;
+                  setNames(next);
+                }}
                 legacyName={legacyName}
                 originalValue={originalNames}
               />
@@ -406,7 +455,10 @@ function TuteeProfileForm({
                     <OfferedGradeSelect
                       name="grade"
                       value={grade}
-                      onChange={setGrade}
+                      onChange={(next) => {
+                        editGenerationRef.current += 1;
+                        setGrade(next);
+                      }}
                       offeredGrades={policy.offeredGrades}
                       preserveLegacy
                       includeGraduated
@@ -552,7 +604,6 @@ function TuteeProfileForm({
           <AcademicPanel
             userId={siblingRow.user.id}
             canApply={canApply}
-            profileVersion={row.user?.profileVersion}
             onSaved={() => void syncAfterAcademicSave()}
           />
         </div>

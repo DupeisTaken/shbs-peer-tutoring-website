@@ -5,15 +5,15 @@ import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
-import { localizeAccountError } from "~/lib/account-error-message";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
-import { Button, ChoiceButton } from "~/app/_components/ui/button";
+import { Button } from "~/app/_components/ui/button";
 import { useDialogPending } from "~/app/_components/ui/modal";
-import { FormActions } from "~/app/_components/ui/patterns";
-import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
+import {
+  SlotAvailabilityEditor,
+  type AvailabilitySyncState,
+} from "~/app/_components/slot-availability-editor";
 
 /**
  * Focused time-availability editor for an open tutee request.
@@ -65,16 +65,38 @@ function TuteeAvailabilityEditorForm({
   const t = useTranslations("tuteePortal.availability");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
-  const locale = useLocale();
+  const editingText = useTranslations("signupEditing");
   const utils = api.useUtils();
   const options = api.tutee.signupOptions.useQuery();
 
-  const [draft, setDraft] = useState<string[] | null>(null);
-  const [version, setVersion] = useState(currentVersion);
-  const [sync, setSync] = useState<
-    { status: "idle" | "refreshing" } | { status: "failed"; message: string }
-  >({ status: "idle" });
+  // Retain the last confirmed save until the parent live query catches up so an
+  // open dialog never snaps checkboxes back to a pre-save snapshot after saving.
+  const [committed, setCommitted] = useState<{
+    slotIds: string[];
+    version: number;
+  } | null>(null);
+  // Capture the version atomically when editing begins so background refreshes
+  // never advance expectedVersion underneath an unsaved dirty selection.
+  const [draft, setDraft] = useState<{
+    slotIds: string[];
+    version: number;
+  } | null>(null);
+  const [sync, setSync] = useState<AvailabilitySyncState>({ status: "idle" });
   const admitted = useRef(false);
+  const submittedSlotIds = useRef<string[]>([]);
+
+  if (committed && currentVersion >= committed.version) {
+    setCommitted(null);
+  }
+
+  const effectiveVersion =
+    committed && committed.version > currentVersion
+      ? committed.version
+      : currentVersion;
+  const effectiveSlotIds =
+    committed && committed.version > currentVersion
+      ? committed.slotIds
+      : initialSlotIds;
 
   const slots = useMemo(() => options.data?.slots ?? [], [options.data]);
   const activeSlotIds = useMemo(
@@ -85,29 +107,24 @@ function TuteeAvailabilityEditorForm({
   const baseSelected = useMemo(
     () =>
       options.data
-        ? initialSlotIds.filter((slotId) => activeSlotIds.has(slotId))
-        : initialSlotIds,
-    [options.data, initialSlotIds, activeSlotIds],
+        ? effectiveSlotIds.filter((slotId) => activeSlotIds.has(slotId))
+        : effectiveSlotIds,
+    [options.data, effectiveSlotIds, activeSlotIds],
   );
-  const selected = draft ?? baseSelected;
+  const selected = draft ? draft.slotIds : baseSelected;
+  const expectedVersion = draft ? draft.version : effectiveVersion;
 
-  const slotsByDay = useMemo(() => {
-    const map = new Map<number, typeof slots>();
-    for (const slot of slots) {
-      const arr = map.get(slot.dayOfWeek) ?? [];
-      arr.push(slot);
-      map.set(slot.dayOfWeek, arr);
-    }
-    return [...map.entries()].sort((a, b) => a[0] - b[0]);
-  }, [slots]);
+  const refreshViews = async () => {
+    await settleRefreshes([
+      () => invalidateAndReport(utils.studentWorkflow.mine),
+      () => invalidateAndReport(utils.tutee.signupOptions),
+    ]);
+  };
 
   const refreshSaved = async () => {
     setSync({ status: "refreshing" });
     try {
-      await settleRefreshes([
-        () => invalidateAndReport(utils.studentWorkflow.mine),
-        () => invalidateAndReport(utils.tutee.signupOptions),
-      ]);
+      await refreshViews();
       setDraft(null);
       setSync({ status: "idle" });
     } catch (error) {
@@ -118,12 +135,44 @@ function TuteeAvailabilityEditorForm({
     }
   };
 
+  const reloadConflict = async () => {
+    if (admitted.current || sync.status === "refreshing") return;
+    setSync({ status: "refreshing" });
+    try {
+      await refreshViews();
+      setCommitted(null);
+      setDraft(null);
+      save.reset();
+      setSync({ status: "idle" });
+    } catch (error) {
+      setSync({
+        status: "failed",
+        message: error instanceof Error ? error.message : ui("loadFailed"),
+      });
+    }
+  };
+
   const save = api.studentWorkflow.editAvailability.useMutation({
-    onSuccess: async (result) => {
-      if (typeof result?.currentVersion === "number") {
-        setVersion(result.currentVersion);
-      }
+    onSuccess: async (result, variables) => {
+      const nextVersion =
+        typeof result?.currentVersion === "number"
+          ? result.currentVersion
+          : expectedVersion + 1;
+      setCommitted({
+        slotIds: variables?.slotIds ?? submittedSlotIds.current,
+        version: nextVersion,
+      });
       await refreshSaved();
+    },
+    onError: (error) => {
+      if (error.data?.code === "CONFLICT") {
+        // Refresh cached views in the background; keep the conflicting draft
+        // visible until the user explicitly reloads.
+        void Promise.allSettled([
+          utils.studentWorkflow.mine.invalidate(),
+          utils.tutee.signupOptions.invalidate(),
+        ]);
+      }
     },
     onSettled: () => {
       admitted.current = false;
@@ -131,136 +180,93 @@ function TuteeAvailabilityEditorForm({
   });
 
   const ownPending = save.isPending || sync.status === "refreshing";
+  const denied = useSessionAccessDenied(options, {
+    error: save.error,
+    isSuccess: !save.error,
+    isFetching: ownPending,
+  });
   useDialogPending(ownPending);
 
   const locked =
-    ownPending || sync.status !== "idle" || !!options.error || !options.data;
+    ownPending ||
+    sync.status !== "idle" ||
+    denied ||
+    !!options.error ||
+    !options.data;
 
   const toggle = (slotId: string) => {
     if (locked) return;
     setDraft((current) => {
-      const currentSelection = current ?? baseSelected;
-      return currentSelection.includes(slotId)
+      const currentSelection = current?.slotIds ?? baseSelected;
+      const version = current?.version ?? effectiveVersion;
+      const nextSlots = currentSelection.includes(slotId)
         ? currentSelection.filter((id) => id !== slotId)
         : [...currentSelection, slotId];
+      return { slotIds: nextSlots, version };
     });
     save.reset();
   };
 
-  const feedback = (
-    <QueryFeedback
-      hasData={!!options.data}
-      loading={!options.data && !options.error}
-      error={!!options.error && sync.status === "idle"}
-      retrying={options.isFetching}
-      loadingTitle={t("loading")}
-      errorTitle={recovery(options.data ? "refreshFailed" : "loadFailed")}
-      retryLabel={ui("retry")}
-      onRetry={() => void options.refetch()}
-    />
-  );
-
-  if (!options.data) return feedback;
-  if (slots.length === 0 && sync.status === "idle") {
-    return (
-      <>
-        {feedback}
-        {!options.error && <p className="muted text-sm">{t("empty")}</p>}
-      </>
-    );
-  }
+  const retry = () => {
+    save.reset();
+    if (sync.status !== "idle") void refreshSaved();
+    else void options.refetch();
+  };
 
   return (
-    <div className="space-y-4" aria-busy={ownPending}>
-      {feedback}
-      {slotsByDay.map(([day, daySlots]) => (
-        <div key={day}>
-          <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-            {formatWeekday(day, locale)}
-          </p>
-          <div
-            role="group"
-            aria-label={formatWeekday(day, locale)}
-            className="mt-1 flex flex-wrap gap-2"
-          >
-            {daySlots.map((slot) => {
-              const checked = selected.includes(slot.id);
-              return (
-                <ChoiceButton
-                  key={slot.id}
-                  selected={checked}
-                  disabled={locked}
-                  onClick={() => toggle(slot.id)}
-                >
-                  {slot.label}{" "}
-                  <span
-                    className={
-                      checked
-                        ? "text-current opacity-90 forced-colors:opacity-100"
-                        : "text-slate-600 forced-colors:text-current"
-                    }
-                  >
-                    ({minToHm(slot.startMin)}–{minToHm(slot.endMin)})
-                  </span>
-                </ChoiceButton>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-
-      {selected.length === 0 && (
-        <p role="alert" className="text-sm text-red-700">
-          {t("selectAtLeastOne")}
-        </p>
-      )}
-
-      <FormActions>
-        <Button
-          variant="primary"
-          disabled={locked || selected.length === 0}
-          onClick={() => {
-            if (locked || selected.length === 0 || admitted.current) return;
-            admitted.current = true;
-            save.mutate({
-              id: requestId,
-              slotIds: selected,
-              expectedVersion: version,
-            });
-          }}
-        >
-          {ownPending ? t("saving") : t("save")}
-        </Button>
-        <Button
-          disabled={ownPending}
-          onClick={() => {
-            setDraft(null);
-            save.reset();
-            onClose();
-          }}
-        >
-          {ui("cancel")}
-        </Button>
-        {save.isSuccess && sync.status === "idle" && (
-          <StatusToast tone="success" announcement="status">
-            {t("saved")}
-          </StatusToast>
-        )}
-        {save.error && (
-          <StatusToast tone="error" announcement="alert">
-            {localizeAccountError(save.error.message, locale)}
-          </StatusToast>
-        )}
-      </FormActions>
-
-      {sync.status === "failed" && (
-        <div role="alert" className="space-y-2 text-sm text-red-700">
-          <p>{t("refreshFailed")}</p>
-          <p>{localizeAccountError(sync.message, locale)}</p>
-          <Button onClick={() => void refreshSaved()}>{ui("retry")}</Button>
-        </div>
-      )}
-    </div>
+    <SlotAvailabilityEditor
+      slots={slots}
+      hasData={!!options.data}
+      queryError={!!options.error}
+      isFetching={options.isFetching}
+      denied={denied}
+      selected={selected}
+      minSelected={1}
+      ownPending={ownPending}
+      locked={locked}
+      cancelDisabled={ownPending}
+      saved={save.isSuccess}
+      saveError={save.error?.message ?? null}
+      saveErrorCode={save.error?.data?.code ?? null}
+      localizeSaveError
+      sync={sync}
+      className="space-y-4"
+      emptyClassName="muted text-sm"
+      labels={{
+        accessDenied: recovery("accessDenied"),
+        loading: t("loading"),
+        loadFailed: recovery("loadFailed"),
+        refreshQueryFailed: recovery("refreshFailed"),
+        empty: t("empty"),
+        selectAtLeastOne: t("selectAtLeastOne"),
+        save: t("save"),
+        saving: t("saving"),
+        saved: t("saved"),
+        cancel: ui("cancel"),
+        retry: ui("retry"),
+        reload: editingText("reload"),
+        refreshFailed: t("refreshFailed"),
+      }}
+      onToggle={toggle}
+      onSave={() => {
+        if (locked || selected.length === 0 || admitted.current) return;
+        admitted.current = true;
+        submittedSlotIds.current = selected;
+        save.mutate({
+          id: requestId,
+          slotIds: selected,
+          expectedVersion,
+        });
+      }}
+      onCancel={() => {
+        setDraft(null);
+        save.reset();
+        onClose();
+      }}
+      onRetry={retry}
+      onRetrySync={() => void refreshSaved()}
+      onReloadConflict={() => void reloadConflict()}
+    />
   );
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import type { FieldState } from "~/lib/signup-fields";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
@@ -35,10 +35,6 @@ function FieldDialogBody({
   const approvals = useTranslations("approvals");
   const fieldsetRef = useRef<HTMLFieldSetElement>(null);
   const actionRef = useRef(false);
-  const busyRef = useRef(busy);
-  useLayoutEffect(() => {
-    busyRef.current = busy;
-  }, [busy]);
   const [state, setState] = useState(initial);
   useEffect(() => {
     if (!busy) actionRef.current = false;
@@ -64,14 +60,17 @@ function FieldDialogBody({
         "then" in result &&
         typeof result.then === "function"
       ) {
-        void Promise.resolve(result).finally(() => {
-          actionRef.current = false;
-        });
-      } else {
-        queueMicrotask(() => {
-          if (!busyRef.current) actionRef.current = false;
-        });
+        void Promise.resolve(result).then(
+          () => {
+            actionRef.current = false;
+          },
+          () => {
+            actionRef.current = false;
+          },
+        );
       }
+      // For void-returning mutations (e.g. tRPC `mutate`), keep actionRef locked
+      // until `busy` cycles back to false or `error`/`approvalId` updates.
     } catch (failure) {
       actionRef.current = false;
       throw failure;

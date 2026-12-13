@@ -126,10 +126,15 @@ export function SignupForm({
       !options.isError &&
       !!transition?.current,
   );
+  const [hasEnteredDraft, setHasEnteredDraft] = useState(() =>
+    Boolean(recoveryDraft),
+  );
+  const [agreedRevision, setAgreedRevision] = useState<string | null>(null);
   const [reviewingPeriod, setReviewingPeriod] = useState(false);
   const [periodReadFailed, setPeriodReadFailed] = useState(false);
-  // Adopt the first fresh post-mount period once so a stale cached visit never
-  // locks a blank form as "period changed", while later mid-draft changes still prompt review.
+  // Adopt the first fresh post-mount period only while the form is untouched;
+  // if the user already started entering answers or agreed to policy under a
+  // different cached term, lock onto that draft term and surface periodChanged.
   if (
     !draftTermConfirmed &&
     options.isFetchedAfterMount &&
@@ -137,7 +142,12 @@ export function SignupForm({
     !options.isError &&
     transition?.current
   ) {
-    setDraftTerm(transition.current);
+    const termDiffered =
+      !!draftTerm && draftTerm.termId !== transition.current.termId;
+    if (!termDiffered || (!hasEnteredDraft && agreedRevision === null)) {
+      setDraftTerm(transition.current);
+      if (termDiffered && agreedRevision !== null) setAgreedRevision(null);
+    }
     setDraftTermConfirmed(true);
   }
   const periodChanged =
@@ -418,7 +428,6 @@ export function SignupForm({
     hasAccountAvailability && availabilityMode === "account";
   const effectiveSlotIds = useAccountAvailability ? accountSlotIds : slotIds;
   const [signatureName, setSignatureName] = useState("");
-  const [agreedRevision, setAgreedRevision] = useState<string | null>(null);
   const agreed =
     !!policy.data?.revision && agreedRevision === policy.data.revision;
 
@@ -772,6 +781,12 @@ export function SignupForm({
         ref={containerRef}
         noValidate
         className="card space-y-6 p-6"
+        onInputCapture={() => {
+          if (!hasEnteredDraft) setHasEnteredDraft(true);
+        }}
+        onChangeCapture={() => {
+          if (!hasEnteredDraft) setHasEnteredDraft(true);
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           if (systemBlocked || !policy.data || !draftTerm) return;

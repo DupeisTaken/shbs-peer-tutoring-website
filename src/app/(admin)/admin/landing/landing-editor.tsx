@@ -1912,7 +1912,6 @@ function ImageAltField({
           value={value}
           onChange={(e) => {
             const next = e.target.value;
-            setSavedAlt(null);
             setDraft(next === baseline ? null : next);
           }}
           maxLength={300}

@@ -28,7 +28,13 @@ import {
   ProfilePolicyHint,
   OfferedGradeSelect,
 } from "./profile-policy";
-import { useRef, useState, type ComponentProps } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { useDialogPending } from "./ui/modal";
 import { useActionReview } from "./ui/action-review";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
@@ -100,6 +106,30 @@ function TutorProfileForm({
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
   const reviewOwned = useRef(false);
+  const mountedRef = useRef(true);
+  const editGenerationRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const applySnapshot = (latest: typeof row) => {
+    setRow(latest);
+    setExpectedUpdatedAt(latest.updatedAt);
+    setNames(nameDraft(latest));
+    setOriginalNames(nameDraft(latest));
+    setLegacyName(unsplitLegacyName(latest));
+    setGrade(
+      latest.academicallyGraduated
+        ? GRADUATED_GRADE
+        : (latest.gradeLevel?.toString() ?? ""),
+    );
+    setStatus(latest.status);
+    // Only primary uncontrolled fields remount; sibling drafts retain their lifetime.
+    setDraftKey((key) => key + 1);
+    setValidationAttempted(false);
+  };
   /** A committed write is never replayed: recovery reads and replaces only this form. */
   const refreshProfile = async (afterSave = true) => {
     reloadPending.current = true;
@@ -120,22 +150,9 @@ function TutorProfileForm({
       const rows = await utils.admin.tutors.fetch(undefined, { staleTime: 0 });
       const latest = rows.find((item) => item.id === row.id);
       if (!latest) throw new Error(t("uiPatterns.loadFailed"));
-      setRow(latest);
-      setExpectedUpdatedAt(latest.updatedAt);
-      setNames(nameDraft(latest));
-      setOriginalNames(nameDraft(latest));
-      setLegacyName(unsplitLegacyName(latest));
-      setGrade(
-        latest.academicallyGraduated
-          ? GRADUATED_GRADE
-          : (latest.gradeLevel?.toString() ?? ""),
-      );
-      setStatus(latest.status);
-      // Only primary uncontrolled fields remount; sibling drafts retain their lifetime.
-      setDraftKey((key) => key + 1);
+      applySnapshot(latest);
       setRefreshFailed(false);
       setNeedsRefresh(false);
-      setValidationAttempted(false);
       committed.current = false;
       return true;
     } catch (error) {
@@ -185,30 +202,55 @@ function TutorProfileForm({
     if (str("status") !== row.status) return false;
     return true;
   };
+  const liveSyncRef = useRef({
+    rowId: row.id,
+    busy,
+    needsRefresh,
+    hasSaveError: Boolean(save.error),
+    isFormClean: isTutorFormClean,
+  });
+  useLayoutEffect(() => {
+    liveSyncRef.current = {
+      rowId: row.id,
+      busy,
+      needsRefresh,
+      hasSaveError: Boolean(save.error),
+      isFormClean: isTutorFormClean,
+    };
+  });
   const syncAfterAcademicSave = async () => {
+    const before = liveSyncRef.current;
     if (
-      busy ||
+      before.busy ||
       submitting.current ||
       committed.current ||
       reloadPending.current ||
-      needsRefresh ||
-      save.error ||
-      !isTutorFormClean() ||
+      before.needsRefresh ||
+      before.hasSaveError ||
+      !before.isFormClean() ||
       !utils.admin?.tutors?.fetch
     )
       return;
+    const generationBeforeFetch = editGenerationRef.current;
     try {
       const rows = await utils.admin.tutors.fetch(undefined, { staleTime: 0 });
-      const latest = rows.find((item) => item.id === row.id);
+      if (!mountedRef.current) return;
+      const after = liveSyncRef.current;
+      const latest = rows.find((item) => item.id === after.rowId);
       if (
         !latest ||
+        after.busy ||
+        after.needsRefresh ||
+        after.hasSaveError ||
         submitting.current ||
         committed.current ||
-        !isTutorFormClean()
+        reloadPending.current ||
+        editGenerationRef.current !== generationBeforeFetch ||
+        !after.isFormClean()
       )
         return;
-      setRow(latest);
-      setExpectedUpdatedAt(latest.updatedAt);
+      // Atomically adopt both controlled fields, uncontrolled inputs (draftKey), and fence.
+      applySnapshot(latest);
     } catch {
       // Background sync is best-effort; explicit Reload on CONFLICT remains available.
     }
@@ -224,7 +266,11 @@ function TutorProfileForm({
         ref={formRef}
         key={draftKey}
         noValidate
+        onInputCapture={() => {
+          editGenerationRef.current += 1;
+        }}
         onChangeCapture={() => {
+          editGenerationRef.current += 1;
           if (!committed.current) setSaved(false);
         }}
         onSubmit={(event) => {
@@ -377,7 +423,10 @@ function TutorProfileForm({
               management
               showValidation={validationAttempted}
               value={names}
-              onChange={setNames}
+              onChange={(next) => {
+                editGenerationRef.current += 1;
+                setNames(next);
+              }}
               legacyName={legacyName}
               originalValue={originalNames}
             />
@@ -402,7 +451,10 @@ function TutorProfileForm({
                   <OfferedGradeSelect
                     name="grade"
                     value={grade}
-                    onChange={setGrade}
+                    onChange={(next) => {
+                      editGenerationRef.current += 1;
+                      setGrade(next);
+                    }}
                     offeredGrades={policy.offeredGrades}
                     preserveLegacy
                     includeGraduated
@@ -434,9 +486,10 @@ function TutorProfileForm({
               className="select w-full"
               name="status"
               value={status}
-              onChange={(event) =>
-                setStatus(event.target.value as typeof row.status)
-              }
+              onChange={(event) => {
+                editGenerationRef.current += 1;
+                setStatus(event.target.value as typeof row.status);
+              }}
             >
               {(
                 [
@@ -500,7 +553,6 @@ function TutorProfileForm({
           <AcademicPanel
             userId={siblingRow.user.id}
             canApply={canApply}
-            profileVersion={row.user?.profileVersion}
             onSaved={() => void syncAfterAcademicSave()}
           />
         </div>
