@@ -172,3 +172,48 @@ it("rechecks a legacy coordinator chair before accepting a decision", async () =
     message: "Select an Admin or Head panelist as chair.",
   });
 });
+
+it("rejects a recovery-voided panelist in validatePanel (#1112)", async () => {
+  const { tx, mocks, ids } = panelFixture(["HEAD", "ADMIN", "TUTOR"]);
+  const panel = await mocks.tutor.findMany();
+  (panel[2]!.user as Record<string, unknown>).recoveryVoidedAt = new Date();
+  await expect(
+    validatePanel(tx, "application", ids, ids[0]!),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+});
+
+it("admits recorded Tutor/Coordinator chairs only for queued rejection decisions (#1112)", async () => {
+  for (const role of ["COORDINATOR", "TUTOR"]) {
+    const { tx, mocks, ids } = panelFixture([role, "ADMIN", "TUTOR"]);
+    mocks.interviewVote.findMany.mockResolvedValue(
+      ids.map((tutorId) => ({ tutorId, accept: false })),
+    );
+    await expect(
+      validateInterviewDecision(tx, "application", false, ids[0]!, {
+        chairEligibility: "recorded",
+      }),
+    ).resolves.toBeUndefined();
+    await expect(
+      validateInterviewDecision(tx, "application", false, ids[0]!),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    mocks.interviewVote.findMany.mockResolvedValue(
+      ids.map((tutorId) => ({ tutorId, accept: true })),
+    );
+    await expect(
+      validateInterviewDecision(tx, "application", true, ids[0]!, {
+        chairEligibility: "recorded",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  }
+  for (const role of ["STUDENT", "CREW", "VIEWER"]) {
+    const { tx, mocks, ids } = panelFixture([role, "ADMIN", "TUTOR"]);
+    mocks.interviewVote.findMany.mockResolvedValue(
+      ids.map((tutorId) => ({ tutorId, accept: false })),
+    );
+    await expect(
+      validateInterviewDecision(tx, "application", false, ids[0]!, {
+        chairEligibility: "recorded",
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  }
+});
