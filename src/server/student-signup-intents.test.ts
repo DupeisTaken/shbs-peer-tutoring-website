@@ -1082,3 +1082,71 @@ it("allows issued OPEN-request review after intake closes while refusing new pub
   await complete(accepted.intent.id, user.id);
   await expect(stageStudentSignupIntent(db, await answers({ email: "new-demand@example.test" }), randomUUID())).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
 });
+
+it("enforces single-subject drop cooldown, stamps reopenedAt, and resets priorityAt on /tutee-signup intent completion (#1108)", async () => {
+  const { user, row, payload } = await existing();
+  const originalPriorityAt = new Date("2026-09-01T00:00:00.000Z");
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { priorityAt: originalPriorityAt },
+  });
+  const activeCooldownDrop = await db.studentRequestReview.create({
+    data: {
+      surveyId: row.id,
+      kind: "SUBJECT_DROP",
+      requestedByUserId: user.id,
+      state: "APPROVED",
+      subjectId: "science",
+      reason: "Dropped science",
+      resolvedAt: new Date(),
+      reopenEligibleAt: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+    },
+  });
+  // Attempting to swap the cooldown-locked dropped subject must fail closed.
+  const blocked = await staged({ ...payload, secondChoiceId: "writing" });
+  const blockedInvite = await invitation(blocked.intent.id);
+  await expect(
+    redeemAccountInvitation(db, { ...profile, ...blockedInvite }, user.id),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "SIGNUP_ASSIGNED_SUBJECT_LOCKED",
+  });
+  expect(
+    await db.studentRequestReview.findUniqueOrThrow({
+      where: { id: activeCooldownDrop.id },
+    }),
+  ).toMatchObject({ reopenedAt: null });
+
+  // Keeping the dropped subject unchanged succeeds without reopening or resetting priorityAt.
+  const keepSame = await staged({ ...payload, phone: "555-9999" });
+  await complete(keepSame.intent.id, user.id);
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } })).priorityAt,
+  ).toEqual(originalPriorityAt);
+  expect(
+    (
+      await db.studentRequestReview.findUniqueOrThrow({
+        where: { id: activeCooldownDrop.id },
+      })
+    ).reopenedAt,
+  ).toBeNull();
+
+  // After cooldown expires, replacing the dropped subject stamps reopenedAt and resets priorityAt.
+  await db.studentRequestReview.update({
+    where: { id: activeCooldownDrop.id },
+    data: { reopenEligibleAt: new Date(Date.now() - 1000) },
+  });
+  const afterCooldown = await staged({ ...payload, secondChoiceId: "writing" });
+  await complete(afterCooldown.intent.id, user.id);
+  const updatedReview = await db.studentRequestReview.findUniqueOrThrow({
+    where: { id: activeCooldownDrop.id },
+  });
+  expect(updatedReview.reopenedAt).not.toBeNull();
+  const updatedSurvey = await db.studentSurvey.findUniqueOrThrow({
+    where: { id: row.id },
+  });
+  expect(updatedSurvey.priorityAt).not.toBeNull();
+  expect(updatedSurvey.priorityAt!.getTime()).toBeGreaterThan(
+    originalPriorityAt.getTime(),
+  );
+});
