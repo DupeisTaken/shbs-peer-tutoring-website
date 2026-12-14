@@ -95,7 +95,7 @@ it("honors a changed account preference without reusing the invitation's older l
   );
   expect(fixture.send.mock.lastCall![0].presentation?.locale).toBe("en");
   expect(fixture.send.mock.lastCall![0].subject).toBe(
-    "Verify historical access",
+    "Verify Historical Access",
   );
 });
 

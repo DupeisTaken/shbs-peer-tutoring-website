@@ -14,6 +14,8 @@ export const UNUSUAL_SESSION_DURATION_MAX_MIN = PLANNED_SESSION_MINUTES * 3;
 export const NORMAL_TUTORING_START_MIN = 6 * 60;
 export const NORMAL_TUTORING_END_MIN = 22 * 60;
 export const SESSION_REFRESH_BOUNDARY_ERROR = "SESSION_REFRESH_BOUNDARY";
+export const PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR =
+  "Every participating tutee must read and accept the current tutee policy before formal scheduling.";
 export const RESPONSE_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const RECURRING_CUTOFF_TIME = "22:00";
 

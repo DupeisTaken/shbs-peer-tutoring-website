@@ -92,7 +92,10 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
     });
   const [slotWorking, setSlotWorking] = useState(false);
   const [slotOutcome, setSlotOutcome] = useState<string>();
+  const [slotOutcomeSeq, setSlotOutcomeSeq] = useState(0);
+  const [groupSavedSeq, setGroupSavedSeq] = useState(0);
   const [slotRefreshFailed, setSlotRefreshFailed] = useState(false);
+  const [slotRefreshSaved, setSlotRefreshSaved] = useState(false);
 
   // Inline group selection for combining (hidden until triggered), plus the focused review dialog owner.
   const [selectingToCombine, setSelectingToCombine] = useState(false);
@@ -131,10 +134,12 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
         () => invalidateAndReport(utils.notification.unreadCount),
       ]);
       slotAdmitted.current = false;
+      setSlotRefreshSaved(false);
       if (slotAccepted.current && slotTarget.current)
         clearSlotDraft(slotTarget.current);
     } catch {
       setSlotRefreshFailed(true);
+      setSlotRefreshSaved(slotAccepted.current);
     } finally {
       setSlotWorking(false);
     }
@@ -145,6 +150,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
     onSuccess: async (result) => {
       slotAccepted.current = true;
       setSlotOutcome(result.roomOutcome);
+      setSlotOutcomeSeq((value) => value + 1);
       await refreshSlot();
     },
     onError: () => {
@@ -1015,22 +1021,36 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
         <PairingGroupActionDialog
           action={groupAction}
           active={groupControlsReady}
+          suppressSavedToast
           onClose={() => setGroupAction(null)}
           onSaved={() => {
             setSelectedEntryIds([]);
             setAutoSelectedIds([]);
             setSelectingToCombine(false);
+            setGroupSavedSeq((value) => value + 1);
           }}
         />
       )}
 
+      {groupSavedSeq > 0 && (
+        <StatusToast
+          key={`group-saved-${groupSavedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setGroupSavedSeq(0)}
+        >
+          {t("pairingGroups.saved")}
+        </StatusToast>
+      )}
       {slotOutcome && (
-        <InlineNotice
+        <StatusToast
+          key={`slot-${slotOutcomeSeq}`}
           tone={slotOutcome === "UNAVAILABLE" ? "warning" : "success"}
           announcement="status"
+          onDismiss={() => setSlotOutcome(undefined)}
         >
           {a(`outcome.${slotOutcome}`)}
-        </InlineNotice>
+        </StatusToast>
       )}
       {slotRefreshFailed && (
         <InlineNotice
@@ -1042,7 +1062,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
             </Button>
           }
         >
-          {a(slotOutcome !== undefined ? "savedRefreshFailed" : "readFailed")}
+          {a(slotRefreshSaved ? "savedRefreshFailed" : "readFailed")}
         </InlineNotice>
       )}
       {(pairings.error ?? availability.error) && !slotRefreshFailed && (
@@ -1059,13 +1079,15 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
         </InlineNotice>
       )}
       {feedback?.error && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => {
+            setLastAction(null);
+            setSlot.reset?.();
+          }}
+        >
           {feedback.error.message}
-        </StatusToast>
-      )}
-      {feedback?.isSuccess && lastAction !== "slot" && (
-        <StatusToast tone="success" announcement="status">
-          {t("workflows.saved")}
         </StatusToast>
       )}
     </>

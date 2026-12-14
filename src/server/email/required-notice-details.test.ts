@@ -3,6 +3,7 @@ import {
   historyInvitationScope,
   invitationPurpose,
   verificationPurposeLabels,
+  verificationSubjectLabels,
 } from "./required-notice-details";
 
 describe("required email action details", () => {
@@ -13,6 +14,22 @@ describe("required email action details", () => {
     expect(verificationPurposeLabels.EMAIL_CHANGE.zh).toBe("更改主邮箱");
     expect(
       new Set(Object.values(verificationPurposeLabels).map((value) => value.en))
+        .size,
+    ).toBe(5);
+    expect(
+      new Set(Object.values(verificationPurposeLabels).map((value) => value.zh))
+        .size,
+    ).toBe(5);
+    expect(verificationSubjectLabels.PASSWORD_CHANGE.en).toBe(
+      "Password Change Code",
+    );
+    expect(verificationSubjectLabels.EMAIL_CHANGE.zh).toBe("更改主邮箱验证码");
+    expect(
+      new Set(Object.values(verificationSubjectLabels).map((value) => value.en))
+        .size,
+    ).toBe(5);
+    expect(
+      new Set(Object.values(verificationSubjectLabels).map((value) => value.zh))
         .size,
     ).toBe(5);
   });

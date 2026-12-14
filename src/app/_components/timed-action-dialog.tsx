@@ -31,6 +31,7 @@ function TimedActionInstance({
   tone,
   returnFocusFallback,
   suppressErrorAlert = false,
+  hideInlineError = false,
   onPrepareErrorChange,
   onAlertStateChange,
 }: {
@@ -57,6 +58,8 @@ function TimedActionInstance({
   returnFocusFallback?: () => HTMLElement | null;
   /** Downgrade error alert announcement when another coordinated alert owns role="alert". */
   suppressErrorAlert?: boolean;
+  /** Hide the caller's inline `error` paragraph when the caller displays it in a top-layer `StatusToast` while retaining `error` for admission release. */
+  hideInlineError?: boolean;
   /** Report whether ticket preparation currently holds an error so callers can downgrade overlapping read alerts. */
   onPrepareErrorChange?: (hasError: boolean) => void;
   /** Report whether the dialog currently displays an error alert (action error or preparation error). */
@@ -91,7 +94,8 @@ function TimedActionInstance({
     reportPrepareError(hasPrepareError);
   }, [hasPrepareError]);
   useEffect(() => () => reportPrepareError(false), []);
-  const hasAlert = Boolean(error) || Boolean(prepare.error);
+  const hasAlert =
+    (!hideInlineError && Boolean(error)) || Boolean(prepare.error);
   const reportAlertState = useEffectEvent((active: boolean) => {
     onAlertStateChange?.(active);
   });
@@ -199,7 +203,8 @@ function TimedActionInstance({
               </p>
             )}
             {(() => {
-              const alertMessage = error ?? prepare.error?.message;
+              const alertMessage =
+                (hideInlineError ? undefined : error) ?? prepare.error?.message;
               if (!alertMessage) return null;
               return (
                 <p
@@ -207,7 +212,7 @@ function TimedActionInstance({
                   role={suppressErrorAlert ? undefined : "alert"}
                   className="my-3 text-sm text-red-700"
                 >
-                  {error && errorLocalized
+                  {!hideInlineError && error && errorLocalized
                     ? error
                     : localizeAccountErrorOrFallback(
                         alertMessage,

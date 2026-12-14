@@ -266,7 +266,7 @@ it("dispatches a notification with one scoped link while keeping individual inst
   expect(fixture.send).toHaveBeenCalledTimes(1);
   const message = fixture.send.mock.calls[0]![0];
   expect(message.to).toBe(recipient);
-  expect(message.subject).toBe("October 2026 school-hours report · Revision 1");
+  expect(message.subject).toBe("Oct 2026 Hours Report");
   expect(message.html).toContain(">View Month Report</a>");
   expect(message.html).toContain('class="canvas"');
   expect(message.html).toContain('class="footer-icon"');
@@ -311,7 +311,7 @@ it.each(["primary", "verified secondary"] as const)("uses the current account la
     const message = fixture.send.mock.lastCall![0];
     expect(message.to).toBe(recipient);
     expect(message.html).toContain('lang="zh"');
-    expect(message.subject).toContain("学校服务时数报告");
+    expect(message.subject).toContain("服务时数报告");
     expect(message.text).not.toContain("View Month Report");
     expect(await delivery()).toMatchObject({ status: "SENT", userId: null });
     const after = await db.schoolHoursReport.findUniqueOrThrow({ where: { id: reportId } });
@@ -332,7 +332,7 @@ it("reads a changed account preference after the report was queued", async () =>
     await deliverNotifications();
     expect(fixture.send).toHaveBeenCalledTimes(1);
     const message = fixture.send.mock.lastCall![0];
-    expect(message.subject).toBe("October 2026 school-hours report · Revision 1");
+    expect(message.subject).toBe("Oct 2026 Hours Report");
     expect(message.html).toContain('lang="en"');
     expect(await delivery()).toMatchObject({ id: queued.id, userId: null, status: "SENT" });
   } finally {
@@ -357,7 +357,7 @@ it.each(["unverified primary", "pending secondary", "unrelated account"] as cons
     expect(fixture.send).toHaveBeenCalledTimes(1);
     const message = fixture.send.mock.lastCall![0];
     expect(message.to).toBe(recipient);
-    expect(message.subject).toBe("October 2026 school-hours report · Revision 1");
+    expect(message.subject).toBe("Oct 2026 Hours Report");
     expect(message.html).toContain('lang="en"');
     expect(await delivery()).toMatchObject({ status: "SENT", userId: null });
   } finally {

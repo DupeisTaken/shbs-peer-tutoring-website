@@ -101,7 +101,7 @@ export async function issueAccountVerification(
         en: "Verify your email and choose a password within 7 days.",
         zh: "请在 7 天内验证邮箱并设置登录密码。",
       }),
-      subject: emailText(recipient.locale, { en: "Finish setting up your account", zh: "完成账号验证与设置" }),
+      subject: emailText(recipient.locale, { en: "Finish Account Setup", zh: "完成账号设置" }),
       eyebrow: emailText(recipient.locale, { en: "ACCOUNT SETUP", zh: "账号设置" }),
       body: emailText(recipient.locale, {
         en: "The program team sent you this link to verify your email and choose a password. Your existing tutor or tutee participation stays the same. This link expires in 7 days.\n\nIf you weren't expecting this, ignore this email.",
@@ -390,8 +390,8 @@ async function deliverResetLink(
       subject: emailText(
         locale,
         isSetup
-          ? { en: "Finish setting up your account", zh: "完成账号验证与设置" }
-          : { en: "Reset your password", zh: "重置密码" },
+          ? { en: "Finish Account Setup", zh: "完成账号设置" }
+          : { en: "Reset Your Password", zh: "重置密码" },
       ),
       eyebrow: emailText(
         locale,

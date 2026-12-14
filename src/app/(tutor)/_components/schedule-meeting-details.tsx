@@ -82,62 +82,68 @@ export function ScheduleMeetingDetails({
 
   // The controller lives outside the modal, preserving independent drafts and
   // read-only recovery through Close/reopen and selected/full-source switches.
-  return !open ? null : (
-    <ProfileDialog
-      title={t("tutor.meetings.title")}
-      pending={controller.pending}
-      onClose={() => {
-        if (controller.canClose()) onClose();
-      }}
-    >
-      {showAll && (
-        <div className="space-y-4">
-          <QueryFeedback
-            hasData={!browserDenied && browserAccess.data !== undefined}
-            loading={browserAccess.isLoading}
-            error={!!browserAccess.error || browserDenied}
-            retrying={browserAccess.isFetching}
-            loadingTitle={t("tutor.tasks.loading")}
-            errorTitle={t(
-              browserDenied ? "meetingPeriods.denied" : "uiPatterns.loadFailed",
-            )}
-            retryLabel={t("tutor.tasks.retry")}
-            onRetry={() => void browserAccess.refetch()}
-          />
-          {!browserDenied && browserAccess.data && (
-            <TutorMeetingBrowser
-              controller={controller}
-              readable={!browserAccess.error && !browserAccess.isLoading}
-              embedded
-            />
+  return (
+    <>
+      {enabled && controller.toastFeedback}
+      {open ? (
+        <ProfileDialog
+          title={t("tutor.meetings.title")}
+          pending={controller.pending}
+          onClose={() => {
+            if (controller.canClose()) onClose();
+          }}
+        >
+          {showAll && (
+            <div className="space-y-4">
+              <QueryFeedback
+                hasData={!browserDenied && browserAccess.data !== undefined}
+                loading={browserAccess.isLoading}
+                error={!!browserAccess.error || browserDenied}
+                retrying={browserAccess.isFetching}
+                loadingTitle={t("tutor.tasks.loading")}
+                errorTitle={t(
+                  browserDenied ? "meetingPeriods.denied" : "uiPatterns.loadFailed",
+                )}
+                retryLabel={t("tutor.tasks.retry")}
+                onRetry={() => void browserAccess.refetch()}
+              />
+              {!browserDenied && browserAccess.data && (
+                <TutorMeetingBrowser
+                  controller={controller}
+                  readable={!browserAccess.error && !browserAccess.isLoading}
+                  embedded
+                  suppressToastFeedback
+                />
+              )}
+            </div>
           )}
-        </div>
-      )}
-      {meetingId && !showAll && (
-        <div className="space-y-4">
-          <QueryFeedback
-            hasData={!hideDetail && selectedDetail !== undefined}
-            loading={detail.isLoading}
-            error={!!detail.error || hideDetail}
-            retrying={detail.isFetching}
-            loadingTitle={t("tutor.tasks.loading")}
-            errorTitle={t(
-              hideDetail ? "meetingPeriods.denied" : "uiPatterns.loadFailed",
-            )}
-            retryLabel={t("tutor.tasks.retry")}
-            onRetry={() => void detail.refetch()}
-          />
-          {!hideDetail &&
-            selectedDetail &&
-            controller.render(
-              [selectedDetail],
-              false,
-              !detail.error && !detail.isLoading,
-              effectiveNow,
-            )}
-          {!hideDetail && controller.feedback}
-        </div>
-      )}
-    </ProfileDialog>
+          {meetingId && !showAll && (
+            <div className="space-y-4">
+              <QueryFeedback
+                hasData={!hideDetail && selectedDetail !== undefined}
+                loading={detail.isLoading}
+                error={!!detail.error || hideDetail}
+                retrying={detail.isFetching}
+                loadingTitle={t("tutor.tasks.loading")}
+                errorTitle={t(
+                  hideDetail ? "meetingPeriods.denied" : "uiPatterns.loadFailed",
+                )}
+                retryLabel={t("tutor.tasks.retry")}
+                onRetry={() => void detail.refetch()}
+              />
+              {!hideDetail &&
+                selectedDetail &&
+                controller.render(
+                  [selectedDetail],
+                  false,
+                  !detail.error && !detail.isLoading,
+                  effectiveNow,
+                )}
+              {!hideDetail && controller.inlineRecovery}
+            </div>
+          )}
+        </ProfileDialog>
+      ) : null}
+    </>
   );
 }

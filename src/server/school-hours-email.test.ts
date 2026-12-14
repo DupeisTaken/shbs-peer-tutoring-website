@@ -706,8 +706,8 @@ it.each(["en", "zh"] as const)(
       expect(doc.documentElement.lang).toBe(locale);
       expect(email.subject).toBe(
         locale === "zh"
-          ? `2026年10月学校服务时数报告${revision > 1 ? "更新" : ""} · 第\u00a0${revision}\u00a0版`
-          : `October 2026 school-hours report${revision > 1 ? " updated" : ""} · Revision ${revision}`,
+          ? `2026年10月服务时数报告${revision > 1 ? `（第\u00a0${revision}\u00a0版）` : ""}`
+          : `Oct 2026 Hours Report${revision > 1 ? ` (Rev ${revision})` : ""}`,
       );
       expect(doc.querySelectorAll("a")).toHaveLength(2);
       const action = doc.querySelector(".body a");

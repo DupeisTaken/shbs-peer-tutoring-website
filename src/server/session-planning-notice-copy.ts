@@ -83,69 +83,71 @@ const descriptions = {
 } as const;
 
 // Event identities are storage contracts, never recipient-facing subject copy.
+// Keep subjects short and outcome-first so inbox previews and the email H1 stay scannable;
+// course/subject context is already included in the message details block.
 const subjects: Record<keyof typeof descriptions, { en: string; zh: string }> =
   {
-    suggestion: { en: "Tutoring time suggested", zh: "辅导时间建议" },
+    suggestion: { en: "Time Suggested", zh: "辅导时间建议" },
     schedule_updated: {
-      en: "Tutoring timetable updated",
-      zh: "辅导课表已更新",
+      en: "Schedule Updated",
+      zh: "辅导安排已更新",
     },
     proposed: {
-      en: "Reply to a tutoring time proposal",
+      en: "Reply Needed: Time Proposal",
       zh: "请回复辅导时间提议",
     },
     cancellation_proposed: {
-      en: "Reply to an extra-session cancellation",
-      zh: "请回复额外辅导取消提议",
+      en: "Reply Needed: Cancel Session",
+      zh: "请回复取消辅导提议",
     },
     cancellation_response_accepted: {
-      en: "A participant agreed to cancel an extra session",
-      zh: "一位参与者已同意取消额外辅导",
+      en: "Cancel Reply Received",
+      zh: "已有成员同意取消辅导",
     },
     cancellation_response_autoaccepted: {
-      en: "Cancellation response accepted automatically",
-      zh: "取消回复已自动接受",
+      en: "Cancel Reply Auto-Accepted",
+      zh: "取消辅导回复已自动接受",
     },
     cancellation_rejected: {
-      en: "Extra-session cancellation declined",
-      zh: "额外辅导取消提议已被拒绝",
+      en: "Cancellation Declined",
+      zh: "取消辅导提议已拒绝",
     },
     countered: {
-      en: "Reply to an alternative tutoring time",
-      zh: "请回复替代辅导时间提议",
+      en: "Reply Needed: New Time",
+      zh: "请回复新辅导时间",
     },
     response_accepted: {
-      en: "A participant agreed to a tutoring time",
-      zh: "一位参与者已同意辅导时间",
+      en: "Time Reply Received",
+      zh: "已有成员同意辅导时间",
     },
     response_autoaccepted: {
-      en: "Tutoring response accepted automatically",
+      en: "Time Reply Auto-Accepted",
       zh: "辅导时间回复已自动接受",
     },
-    accepted: { en: "Tutoring time agreed", zh: "辅导时间已达成一致" },
+    accepted: { en: "Session Time Confirmed", zh: "辅导时间已确认" },
     autoaccepted: {
-      en: "Tutoring time accepted automatically",
+      en: "Session Time Auto-Accepted",
       zh: "辅导时间已自动接受",
     },
     split_requested: {
-      en: "Separate tutoring times requested",
-      zh: "已申请单独辅导时间",
+      en: "Separate Times Requested",
+      zh: "已申请单独安排辅导时间",
     },
     split: {
-      en: "Individual tutoring scheduling started",
-      zh: "已开始个人辅导安排",
+      en: "Group Session Split",
+      zh: "小组辅导已拆分",
     },
-    cancelled: { en: "Tutoring session cancelled", zh: "该次辅导已取消" },
+    cancelled: { en: "Session Cancelled", zh: "辅导已取消" },
     expired: {
-      en: "Tutoring schedule request expired",
-      zh: "辅导时间请求已到期",
+      en: "Time Request Expired",
+      zh: "辅导时间请求已过期",
     },
     deadline_missed: {
-      en: "Tutoring response deadline needs review",
+      en: "Response Deadline Missed",
       zh: "请核对辅导回复期限",
     },
     stale: {
-      en: "Tutoring schedule request no longer current",
+      en: "Time Request Inactive",
       zh: "辅导时间请求已失效",
     },
   };
@@ -424,7 +426,9 @@ export function sessionPlanningNoticeCopy(
         ),
   );
   return {
-    subject: `${obsolete ? t("Earlier tutoring update", "历史辅导通知") : pauseRange ? t("Tutoring pause — regular session cancelled", "常规辅导暂停：本次安排已取消") : emailText(language, subjects[key])}${safe.subjectLabel ? ` — ${safe.subjectLabel}` : ""}`,
+    subject: obsolete
+      ? t("Outdated Session Notice", "历史辅导通知")
+      : emailText(language, subjects[key]),
     text: lines.join("\n\n"),
     presentation: {
       locale: language,

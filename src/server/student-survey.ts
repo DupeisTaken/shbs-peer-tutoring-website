@@ -546,7 +546,7 @@ async function sendSurveyReplacement(
                 zh: "无需重复验证，登录后即可查看你的辅导申请。",
               }),
               subject: emailText(locale, {
-                en: "Tutoring request already confirmed",
+                en: "Request Already Confirmed",
                 zh: "辅导申请已确认",
               }),
               eyebrow: emailText(locale, {

@@ -8,6 +8,7 @@ import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import styles from "./subject-willingness.module.css";
 import {
   useSessionAccessDenied,
@@ -85,11 +86,13 @@ function WillingnessEditor() {
   });
   // A click owns one write until settlement, including the render before isPending updates.
   const submitting = useRef(false);
+  const [savedSeq, setSavedSeq] = useState(0);
   const save = api.subjectAvailability.setMine.useMutation({
     onSettled: () => {
       submitting.current = false;
     },
     onSuccess: async () => {
+      setSavedSeq((value) => value + 1);
       await Promise.all([
         utils.subjectAvailability.mySubjects.invalidate(),
         utils.subjectAvailability.mine.invalidate(),
@@ -174,9 +177,23 @@ function WillingnessEditor() {
         <p className={styles.description}>{t("readOnly")}</p>
       )}
       {save.error && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => save.reset?.()}
+        >
           {save.error.message}
-        </p>
+        </StatusToast>
+      )}
+      {save.isSuccess && !save.isPending && !save.error && (
+        <StatusToast
+          key={`willingness-saved-${savedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => save.reset?.()}
+        >
+          {workflow("saved")}
+        </StatusToast>
       )}
       <div className={styles.list}>
         {rows.map((row) => (
@@ -257,16 +274,21 @@ function WillingnessEditor() {
       <div className={styles.footer}>
         <p>{t("scheduleSeparate")}</p>
         {/* A permanent status slot prevents rows moving when a save starts or completes. */}
-        <p role="status" className={styles.saveStatus}>
+        <p
+          role={
+            save.isSuccess && !save.isPending && !save.error
+              ? undefined
+              : "status"
+          }
+          className={styles.saveStatus}
+        >
           {save.isPending
             ? t("saving")
             : save.error
               ? ""
-              : save.isSuccess
-                ? workflow("saved")
-                : query.data.canEdit
-                  ? t("savesAutomatically")
-                  : ""}
+              : query.data.canEdit
+                ? t("savesAutomatically")
+                : ""}
         </p>
       </div>
     </div>

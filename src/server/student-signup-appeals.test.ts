@@ -307,7 +307,7 @@ it.each(["token", "owner"] as const)(
     expect(events).toEqual(
       ["ADMIN"].map((userId) => ({
         userId,
-        title: "Invalid Request Appeal Awaiting Review",
+        title: "Request Appeal Pending",
         event: "request_invalidity_appeal_pending",
         link: "/admin/requests#request-survey-source",
         body: null,

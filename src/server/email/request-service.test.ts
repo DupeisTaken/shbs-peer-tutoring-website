@@ -589,7 +589,7 @@ it("takes the current bound application owner's preference after queueing while 
   await deliverNotifications();
   const mail = transport.send.mock.calls[0]![0] as EmailMessage;
   expect(mail.presentation?.locale).toBe("zh");
-  expect(mail.subject).toBe("辅导伙伴申请已标记为无效");
+  expect(mail.subject).toBe("辅导伙伴申请已标记无效");
   expect(mail.text).toContain(privateReason);
   expect((await currentRequestNotice(db, notice)).verified).toBe(true);
 });

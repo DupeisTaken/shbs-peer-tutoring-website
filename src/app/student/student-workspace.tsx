@@ -344,6 +344,7 @@ function useCurrentRequests({
 }) {
   const format = useFormatter();
   const t = useTranslations("workflow");
+  const workflows = useTranslations("workflows");
   const [editing, setEditing] = useState<Request | null>(null);
   const [editingAvailabilityId, setEditingAvailabilityId] = useState<
     string | null
@@ -358,6 +359,8 @@ function useCurrentRequests({
   const [reason, setReason] = useState("");
   const [subjectReason, setSubjectReason] = useState("");
   const [subjectToast, setSubjectToast] = useState<string | null>(null);
+  const [requestToast, setRequestToast] = useState<string | null>(null);
+  const [toastSeq, setToastSeq] = useState(0);
   const [subjectRefreshFailed, setSubjectRefreshFailed] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -585,6 +588,8 @@ function useCurrentRequests({
         setRecoveries((previous) => [...previous, attempt.selected]);
         try {
           await onRefresh();
+          setRequestToast(workflows("saved"));
+          setToastSeq((value) => value + 1);
         } catch {
           /* Exact accepted receipt retains read-only refresh. */
         }
@@ -687,6 +692,8 @@ function useCurrentRequests({
       setAction(null);
       try {
         await onRefresh();
+        setRequestToast(workflows("saved"));
+        setToastSeq((value) => value + 1);
       } catch {
         // Keep read-only recovery until the exact accepted result is observed.
       }
@@ -767,6 +774,25 @@ function useCurrentRequests({
           onDismiss={() => setSubjectToast(null)}
         >
           {subjectToast}
+        </StatusToast>
+      )}
+      {requestToast && (
+        <StatusToast
+          key={`request-toast-${toastSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setRequestToast(null)}
+        >
+          {requestToast}
+        </StatusToast>
+      )}
+      {failure && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setFailure(null)}
+        >
+          {failure}
         </StatusToast>
       )}
       {subjectRefreshFailed && (
@@ -1028,12 +1054,16 @@ function useCurrentRequests({
           }
           busy={busy}
           error={failure ?? undefined}
+          hideInlineError
           canConfirm={
             !readBlocked &&
             (subjectAction.kind === "REOPEN" || !!subjectReason.trim())
           }
           onCancel={() => {
-            if (!admitted.current && !busy) setSubjectAction(null);
+            if (!admitted.current && !busy) {
+              setFailure(null);
+              setSubjectAction(null);
+            }
           }}
           onConfirm={confirmSubjectAction}
         >
@@ -1070,9 +1100,13 @@ function useCurrentRequests({
           )}
           busy={busy}
           error={failure ?? undefined}
+          hideInlineError
           canConfirm={actionAllowed}
           onCancel={() => {
-            if (!admitted.current && !busy) setAction(null);
+            if (!admitted.current && !busy) {
+              setFailure(null);
+              setAction(null);
+            }
           }}
           onConfirm={confirm}
         >
