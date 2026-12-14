@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import type { PolicySlug } from "~/lib/policy-evidence";
+import {
+  CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+  type PolicySlug,
+} from "~/lib/policy-evidence";
 import { accountHistoryIds, accountRetirementChain } from "./account-history";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 
@@ -66,13 +69,14 @@ export async function requirePolicy(
   tx: TransactionDb,
   userId: string,
   slug: string,
+  options?: { message?: string },
 ) {
   const policy = await currentPolicy(tx, slug);
   const accepted = await findAccountPolicy(tx, userId, slug, policy.revision);
   if (!accepted)
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "Read and accept the current policy before participating.",
+      message: options?.message ?? CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
     });
 }
 
