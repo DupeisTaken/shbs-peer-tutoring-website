@@ -431,3 +431,93 @@ it("rejects recovery-voided accounts for status checks and unsubscribe mutations
     }),
   ).rejects.toThrow("rollback recovery-voided fixture");
 });
+
+it.each([
+  {
+    category: "messages",
+    topic: "messages" as const,
+    flag: "emailMessages" as const,
+  },
+  {
+    category: "review",
+    topic: "reviews" as const,
+    flag: "emailReviewRequests" as const,
+  },
+  {
+    category: "reminder",
+    topic: "reminders" as const,
+    flag: "emailEventReminders" as const,
+  },
+])(
+  "category unsubscribe on topic-tagged $topic also disables legacy $flag and skips pending null-topic rows (#1015)",
+  async ({ category, topic, flag }) => {
+    const { row: tagged, token } = await delivery(category, primary, topic);
+    const { row: legacy } = await delivery(category, secondary, null);
+    const { row: unrelated } = await delivery("info", primary, null);
+
+    expect(await unsubscribeFromEmail(token, "category")).toEqual({
+      status: "unsubscribed",
+      category: topic,
+      unsubscribedCategories: [topic],
+    });
+
+    const user = await db.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: { notificationPreferences: true },
+    });
+    expect(user[flag]).toBe(false);
+    expect(user.emailInfo).toBe(true);
+    expect(
+      user.notificationPreferences.find((pref) => pref.category === topic),
+    ).toMatchObject({ emailEnabled: false });
+    expect(
+      (await db.emailDelivery.findUniqueOrThrow({ where: { id: tagged.id } }))
+        .status,
+    ).toBe("SKIPPED");
+    expect(
+      (await db.emailDelivery.findUniqueOrThrow({ where: { id: legacy.id } }))
+        .status,
+    ).toBe("SKIPPED");
+    expect(
+      (
+        await db.emailDelivery.findUniqueOrThrow({
+          where: { id: unrelated.id },
+        })
+      ).status,
+    ).toBe("PENDING");
+  },
+);
+
+it("category unsubscribe on a topic-tagged info sub-topic preserves legacy emailInfo and pending null-topic info rows (#1015)", async () => {
+  const { row: tagged, token } = await delivery(
+    "info",
+    primary,
+    "announcements",
+  );
+  const { row: legacyInfo } = await delivery("info", primary, null);
+
+  expect(await unsubscribeFromEmail(token, "category")).toEqual({
+    status: "unsubscribed",
+    category: "announcements",
+    unsubscribedCategories: ["announcements"],
+  });
+
+  const user = await db.user.findUniqueOrThrow({
+    where: { id: userId },
+    include: { notificationPreferences: true },
+  });
+  expect(user.emailInfo).toBe(true);
+  expect(
+    user.notificationPreferences.find(
+      (pref) => pref.category === "announcements",
+    ),
+  ).toMatchObject({ emailEnabled: false });
+  expect(
+    (await db.emailDelivery.findUniqueOrThrow({ where: { id: tagged.id } }))
+      .status,
+  ).toBe("SKIPPED");
+  expect(
+    (await db.emailDelivery.findUniqueOrThrow({ where: { id: legacyInfo.id } }))
+      .status,
+  ).toBe("PENDING");
+});

@@ -115,6 +115,56 @@ function recordNotifyEntries(
   }
 }
 
+/**
+ * Buffer PG NOTIFY entries into the active `scopedDatabase` transaction or
+ * `afterCommitScope` so raw-SQL writes emit strictly after commit and never on
+ * rollback. Returns `true` when buffered into a commit-owned scope.
+ */
+export function recordTxNotifications(
+  entries: readonly NotifyEntry[],
+  fallbackDatabase?: unknown,
+): boolean {
+  if (!entries.length || !shouldTrackNotify()) return true;
+  const collector = txNotifyScope.getStore();
+  if (collector) {
+    recordNotifyEntries(collector, entries);
+    return true;
+  }
+  const commitQueue = afterCommitScope.getStore();
+  if (commitQueue && !commitQueue.committed) {
+    const target = commitQueue.database ?? fallbackDatabase;
+    deferUntilCommit(() => publishPgNotifications(target, entries));
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Emit PG NOTIFY entries strictly after commit. Inside a `scopedDatabase`
+ * transaction or `afterCommitScope`, buffers until commit; outside any active
+ * transaction scope on a root client (never a caller-owned TransactionDb),
+ * publishes immediately when notify tracking is active.
+ */
+export function notifyAfterCommit(
+  database: unknown,
+  entries: readonly NotifyEntry[],
+): void {
+  if (!entries.length || !shouldTrackNotify()) return;
+  if (recordTxNotifications(entries, database)) return;
+  if (databaseScope.getStore()) return;
+  // Never publish immediately for a caller-owned transaction client that lacks
+  // a root `$transaction` boundary (commit/rollback has not settled yet).
+  if (
+    !database ||
+    typeof database !== "object" ||
+    !("$transaction" in database)
+  ) {
+    return;
+  }
+  const base = databaseBases.get(database as PrismaClient) ?? database;
+  void publishPgNotifications(base, entries);
+}
+
 function wrapDelegateWithNotify(
   modelName: string,
   delegate: object,

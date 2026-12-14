@@ -589,6 +589,15 @@ it("blocks academic, crew, messaging and identifier conflicts without writes", a
 });
 
 it("blocks unconfirmed intake that would lose its email-bound confirmation route", async () => {
+  await db.term.create({
+    data: {
+      id: "intake",
+      name: "Active Intake",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      active: true,
+    },
+  });
   await db.studentSurvey.create({
     data: {
       email: "retire190@example.test",
@@ -604,6 +613,56 @@ it("blocks unconfirmed intake that would lose its email-bound confirmation route
     /unconfirmed student intake/,
   );
   await expect(combine()).rejects.toMatchObject({ code: "CONFLICT" });
+});
+
+it("does not block previewCombine or combine on ended-term or overdue unconfirmed StudentSurvey rows (#1010)", async () => {
+  await db.term.createMany({
+    data: [
+      {
+        id: "ended-term",
+        name: "Ended Term",
+        schoolYear: "25-26",
+        quarter: "Q4",
+        active: false,
+      },
+      {
+        id: "active-term",
+        name: "Active Term",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        active: true,
+      },
+    ],
+  });
+  await db.studentSurvey.createMany({
+    data: [
+      {
+        email: "retire190@example.test",
+        intakeTermId: "ended-term",
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: "ended-combine-intake",
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+      {
+        email: "retire190@example.test",
+        intakeTermId: "active-term",
+        payload: {},
+        policyRevision: "original",
+        policySnapshot: {},
+        tokenHash: "overdue-combine-intake",
+        expiresAt: new Date(Date.now() + 60_000),
+        verificationDueAt: new Date(Date.now() - 60_000),
+      },
+    ],
+  });
+  expect((await previewCombine(db, pair())).conflicts).toEqual([]);
+  await combine();
+  expect(
+    (await db.user.findUniqueOrThrow({ where: { id: duplicateId } }))
+      .mergedIntoId,
+  ).toBe(survivorId);
 });
 it("rejects stale preview, self merge and credential revival while preserving retired families", async () => {
   await expect(

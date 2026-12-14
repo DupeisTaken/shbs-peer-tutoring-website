@@ -190,6 +190,7 @@ it("unions civil/prior/new weekdays and prior recipients, plus the actual dated 
       id: { in: ["tutor", "student", "dated-tutor", "earlier-recipient"] },
       suspendedAt: null,
       mergedIntoId: null,
+      recoveryVoidedAt: null,
     },
   });
   expect(mock.notification.createMany).toHaveBeenCalledWith({

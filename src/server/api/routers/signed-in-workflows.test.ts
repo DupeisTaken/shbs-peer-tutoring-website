@@ -217,6 +217,55 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
       }),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
   });
+
+  it("eagerly expires an overdue unconfirmed survey via trpc.ts allowlist before accepting a fresh signed-in signup (#1013)", async () => {
+    const { term, math, physics, slot, user, policy, session } =
+      await seedTuteeIntakeFixture();
+    const overdue = await db.studentSurvey.create({
+      data: {
+        email: user.email,
+        intakeTermId: term.id,
+        payload: {
+          englishName: user.name!,
+          email: user.email,
+          preferredContact: "Old contact",
+          gradeLevel: "10",
+          firstChoiceId: math.id,
+          slotIds: [slot.id],
+          signatureName: user.name!,
+          agreed: true,
+          policyRevision: policy.revision,
+        },
+        policyRevision: policy.revision,
+        policySnapshot: [],
+        tokenHash: "overdue-signed-in-token-1013",
+        expiresAt: new Date(Date.now() - 60_000),
+        verificationDueAt: new Date(Date.now() - 60_000),
+      },
+    });
+    const receipt = await callerFor(session).tutee.submitSignedInSurvey({
+      expectedTermId: term.id,
+      preferredContact: "Discord @jordan-fresh",
+      gradeLevel: "10",
+      firstChoiceId: math.id,
+      secondChoiceId: physics.id,
+      slotIds: [slot.id],
+      signatureName: "Jordan Lee",
+      agreed: true,
+      policyRevision: policy.revision,
+      clientKey: randomUUID(),
+    });
+    expect(receipt.ok).toBe(true);
+    expect(receipt.surveyId).not.toBe(overdue.id);
+    expect(
+      await db.studentSurvey.findUniqueOrThrow({ where: { id: overdue.id } }),
+    ).toMatchObject({ state: "DISQUALIFIED", confirmedAt: null });
+    expect(
+      await db.studentSurvey.findUniqueOrThrow({
+        where: { id: receipt.surveyId },
+      }),
+    ).toMatchObject({ state: "OPEN" });
+  });
 });
 
 describe("signed-in crew intake (crew.myApplication, crew.submitSignedInApplication, crew.claimMyInvitation)", () => {

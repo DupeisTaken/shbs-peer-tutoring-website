@@ -17,6 +17,7 @@ import { participantSourceRestrictions } from "./participant-source-restrictions
 import { standingFromCounts } from "~/lib/discipline";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import { lockStudentRequestExecution, recordStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
+import { isLiveUnconfirmedSurvey } from "./live-unconfirmed-survey";
 
 const id = z.string().min(1).max(128);
 const ids = z.array(id).max(100).refine((rows) => new Set(rows).size === rows.length, "Select distinct sources.");
@@ -106,7 +107,8 @@ async function plan(db: DomainDb, raw: Selection) {
   });
   const previousReaders = await db.user.findMany({ where: { id: { in: accessChanges.flatMap((row) => row.previousReaderUserId ? [row.previousReaderUserId] : []) } }, orderBy: { id: "asc" } });
   const executionPlanIds = [...new Set([...mappedParticipants.map((row) => row.planId), ...planExecutions.filter((row) => input.tutorIds.includes(row.tutorId) || executionAssignments.parse(row.assignments).some((mapping) => pairings.some((pairing) => pairing.id === mapping.targetPairingId))).map((row) => row.planId)])];
-  const activeTerm = await db.term.findFirst({ where: { active: true }, select: { id: true } });
+  const now = new Date();
+  const activeTerm = await db.term.findFirst({ where: { active: true }, orderBy: { createdAt: "desc" }, select: { id: true } });
   const learnerOwners = input.tuteeIds.length ? await db.studentProfileOwnership.findMany({ where: { tuteeId: { in: input.tuteeIds } }, select: { userId: true } }) : [];
   const applicableAccounts = input.tuteeIds.length ? [...new Set([retained.id, ...tutees.flatMap((row) => row.user ? [row.user.id] : []), ...learnerOwners.map((row) => row.userId)])] : [];
   const blockAccountPredicates = await Promise.all(applicableAccounts.map((userId) => quarterBlockAccountWhere(db, userId)));
@@ -146,7 +148,7 @@ async function plan(db: DomainDb, raw: Selection) {
   for (const row of pendingTutor) blockers.push({ code: "TUTOR_REQUEST", kind: "TUTOR_REQUEST", id: row.id, reason: "Resolve the original lifecycle request without resetting its cooldown." });
   for (const row of pendingRemoval) blockers.push({ code: "TUTEE_REMOVAL_REQUEST", kind: "TUTEE_REMOVAL_REQUEST", id: row.id, reason: "Resolve the original removal request before changing its execution profile." });
   for (const row of restrictions) blockers.push({ code: "STUDENT_QUARTER_BLOCK", kind: "STUDENT_QUARTER_BLOCK", id: row.id, reason: "A current withdrawal restriction needs its owning workflow review." });
-  for (const row of surveys) if (row.tuteeId && cardSources.has(row.tuteeId) && row.state === "OPEN" && !row.confirmedAt) blockers.push({ code: "UNCONFIRMED_SURVEY", kind: "STUDENT_SURVEY", id: row.id, reason: "Complete original mailbox proof; transfer cannot confirm intake." });
+  for (const row of surveys) if (row.tuteeId && cardSources.has(row.tuteeId) && isLiveUnconfirmedSurvey(row, activeTerm?.id ?? null, now)) blockers.push({ code: "UNCONFIRMED_SURVEY", kind: "STUDENT_SURVEY", id: row.id, reason: "Complete original mailbox proof; transfer cannot confirm intake." });
   for (const row of mappings.filter((mapping) => mapping.active && mapping.sourceId !== (mapping.kind === "TUTOR" ? input.activeTutorId : input.activeTuteeId))) blockers.push({ code: "ALREADY_CONSOLIDATED", kind: row.kind, id: row.sourceId, reason: "This source already executes through another active profile. Select its current target." });
   for (const qualification of qualifications.filter((row) => sourceTutors.includes(row.tutorId) && row.status === "APPROVED")) {
     const current = qualifications.find((row) => row.tutorId === input.activeTutorId && row.subjectId === qualification.subjectId);
@@ -222,7 +224,7 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     const profileLockIds = [...new Set([actorId, ...initial.users.map((row) => row.id), ...initial.previousReaders.map((row) => row.id), ...initial.sourceRestrictions.flatMap((row) => row.sourceUserIds)])].sort();
     for (const userId of profileLockIds) await lockEntity(tx, `account-profile:${userId}`);
     // Take table fences before User row locks, avoiding a ROW EXCLUSIVE -> SHARE ROW EXCLUSIVE upgrade inversion.
-    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
+    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "Term", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ANY(${profileLockIds}::text[]) ORDER BY id FOR UPDATE`;
     await lockCatalogue(tx);
     await lockSessionPlanning(tx);

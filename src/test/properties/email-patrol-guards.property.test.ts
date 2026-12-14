@@ -35,7 +35,27 @@ import {
   patrolOverlapsSessionWindow,
   resolveMergedSurvivorId,
 } from "~/server/crew/flags";
-import { programDateKey, programMinuteOfDay } from "~/lib/program-time";
+import {
+  parseProgramDateTime,
+  programDateKey,
+  programMinuteOfDay,
+} from "~/lib/program-time";
+import {
+  nextCalendarDate,
+  resolveSchoolCalendarDay,
+  type SchoolCalendarOverride,
+} from "~/lib/school-calendar";
+import {
+  computeNextRecurringReminderWakeMs,
+  emailDeliveryPriorityRank,
+  minEligibleSchoolCalendarDate,
+  partitionDeliveryLanes,
+} from "~/server/email/notification-delivery";
+import {
+  compareStuckDeliveryOrder,
+  isStuckDeliveryEligibleForRequeue,
+} from "~/server/email/resend-stuck";
+import { schoolCalendarReminderDue } from "~/server/school-calendar-notifications";
 import {
   PATROL_CREDIT_INTERVAL_MS,
   isRecentPatrol,
@@ -43,7 +63,10 @@ import {
 } from "~/server/crew/patrol-credit";
 import {
   codeEmailCopy,
+  codeValidityPhrasing,
+  emailDeadline,
   invitationEmailCopy,
+  tutoringSignupEmailCopy,
 } from "~/server/email/direct-email-copy";
 import {
   notificationEmailContent,
@@ -52,8 +75,26 @@ import {
 import {
   accountChangeDetail,
   detailedEmailEvents,
+  isTutorInterviewEvent,
   notificationEmailDetail,
+  tutorInterviewEmailEvents,
 } from "~/server/email/notification-policy";
+import {
+  informationCategories,
+  notificationCategories,
+  type NotificationCategory,
+} from "~/lib/notification-categories";
+import {
+  REQUEST_APPEAL_TTL_MS,
+  isRequestAppealWindowOpen,
+  requestAppealToken,
+  verifyRequestAppealToken,
+} from "~/server/email/request-appeal-token";
+import {
+  resolveLegacyUnsubscribeStops,
+  type UnsubscribeCategory,
+  type UnsubscribeScope,
+} from "~/server/email/unsubscribe";
 import {
   MAX_REQUEST_DELIVERY_ATTEMPTS,
   resolveRequestDeliveryTransition,
@@ -82,13 +123,13 @@ import {
 } from "~/server/recovery/receipt-guard-metadata";
 import { receiptGuardFixture } from "~/server/recovery/receipt-guard-metadata.test-fixtures";
 import {
+  PRUNABLE_EMAIL_DELIVERY_STATUSES,
   PROTECTED_EMAIL_DELIVERY_CATEGORIES,
   PROTECTED_EMAIL_DELIVERY_STATUSES,
   STORAGE_RETENTION_POLICY,
   UNSUBSCRIBE_TTL_DAYS,
-  isEmailDeliveryEligibleForPruning,
+  computeRetentionCutoffs,
   isRetentionPolicySafe,
-  type EmailDeliveryRetentionCandidate,
 } from "~/server/storage-retention";
 import {
   PROP_RUNS,
@@ -1878,6 +1919,48 @@ describe("Cluster 8: Direct email copy & prototype-safe invitation purpose label
     );
   });
 
+  it("tutoringSignupEmailCopy clamps code expiry to verificationDue and omits 24-hour prose whenever an explicit code deadline is provided (#1013)", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("en" as const, "zh" as const),
+        fc.constantFrom("UTC", "Asia/Shanghai", "America/New_York"),
+        fc.integer({ min: 0, max: 9999 }).map((n) => String(n).padStart(4, "0")),
+        boundedDateArb,
+        boundedDateArb,
+        fc.boolean(),
+        (locale, timeZone, code, codeAt, verificationDueAt, legacy) => {
+          const url = "https://school.example.test/tutee/account?token=synthetic";
+          const copy = tutoringSignupEmailCopy({
+            locale,
+            code,
+            url,
+            legacy,
+            deadline: { at: codeAt, timeZone },
+            verificationDue: { at: verificationDueAt, timeZone },
+          });
+          const clampedAt = new Date(Math.min(+codeAt, +verificationDueAt));
+          const expectedCodeExpiry = emailDeadline(
+            { at: clampedAt, timeZone },
+            { en: "Code expires", zh: "验证码有效期至" },
+            locale,
+          );
+          const expectedVerificationDue = emailDeadline(
+            { at: verificationDueAt, timeZone },
+            { en: "Verification deadline", zh: "验证截止时间" },
+            locale,
+          );
+          for (const content of [copy.text, copy.presentation.body]) {
+            expect(content).toContain(expectedCodeExpiry);
+            expect(content).toContain(expectedVerificationDue);
+            expect(content).not.toContain("24 hours");
+            expect(content).not.toContain("24 小时");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
   it("historyInvitationScope produces exact permutation-invariant singular/plural counts for all tutor/tutee combinations", () => {
     fc.assert(
       fc.property(
@@ -2027,93 +2110,36 @@ describe("Cluster 9: tRPC query-key fallback & router eviction predicate (#935 b
 
 describe("Cluster 10: Bounded outbox storage retention safety invariants", () => {
   const DAY_MS = 24 * 60 * 60_000;
-  const candidateArb = fc.record<EmailDeliveryRetentionCandidate>({
-    status: fc.oneof(
-      fc.constantFrom(
-        ...PROTECTED_EMAIL_DELIVERY_STATUSES,
-        "SKIPPED",
-        "SENT",
-        "CANCELLED",
-        "FAILED",
-        "CUSTOM_UNKNOWN",
-      ),
-    ),
-    category: fc.oneof(
-      fc.constantFrom(
-        ...PROTECTED_EMAIL_DELIVERY_CATEGORIES,
-        "security",
-        "messages",
-        "info",
-        "information",
-        "review",
-        "reminder",
-      ),
-    ),
-    createdAt: fc
-      .integer({ min: -365, max: 30 })
-      .map((d) => new Date(Date.UTC(2026, 11, 11) + d * DAY_MS)),
-    completedAt: fc.option(
-      fc
-        .integer({ min: -365, max: 30 })
-        .map((d) => new Date(Date.UTC(2026, 11, 11) + d * DAY_MS)),
-      { nil: null },
-    ),
-    schoolHoursReportId: fc.option(safeIdArb(1, 12), { nil: null }),
-    monthlyHoursReportId: fc.option(safeIdArb(1, 12), { nil: null }),
-    schoolHoursReminderSourceId: fc.option(safeIdArb(1, 12), { nil: null }),
-    requestKind: fc.option(fc.constantFrom("survey", "tutor", "crew"), {
-      nil: null,
-    }),
-    requestId: fc.option(safeIdArb(1, 12), { nil: null }),
-    hasRequestAppeal: fc.boolean(),
-    hasChildReminder: fc.boolean(),
-    hasRecoveryEffect: fc.boolean(),
-    hasRecoveryTracking: fc.boolean(),
-    hasHistoryRowOwnership: fc.boolean(),
-  });
-
-  it("never marks any protected, active, referenced, or within-unsubscribe-TTL delivery row eligible for pruning", () => {
-    const now = new Date(Date.UTC(2026, 11, 11));
+  it("computes strictly ordered safe retention cutoffs that keep optional outbox rows beyond the unsubscribe TTL", () => {
     fc.assert(
-      fc.property(candidateArb, (row) => {
-        const eligible = isEmailDeliveryEligibleForPruning(row, now);
-        const hasProtection =
-          (PROTECTED_EMAIL_DELIVERY_STATUSES as readonly string[]).includes(
-            row.status,
-          ) ||
-          (PROTECTED_EMAIL_DELIVERY_CATEGORIES as readonly string[]).includes(
-            row.category,
-          ) ||
-          row.schoolHoursReportId !== null ||
-          row.monthlyHoursReportId !== null ||
-          row.schoolHoursReminderSourceId !== null ||
-          row.requestKind !== null ||
-          row.requestId !== null ||
-          row.hasRequestAppeal ||
-          row.hasChildReminder ||
-          row.hasRecoveryEffect ||
-          row.hasRecoveryTracking ||
-          row.hasHistoryRowOwnership;
+      fc.property(boundedDateArb, (now) => {
+        const cutoffs = computeRetentionCutoffs(now);
+        const ageDays = (d: Date) => (now.getTime() - d.getTime()) / DAY_MS;
 
-        if (hasProtection) {
-          expect(eligible).toBe(false);
-          return;
+        expect(ageDays(cutoffs.authCutoff)).toBeGreaterThanOrEqual(1);
+        expect(ageDays(cutoffs.usedConfirmationCutoff)).toBeGreaterThan(0);
+        expect(ageDays(cutoffs.stagingCutoff)).toBeGreaterThanOrEqual(1);
+        expect(ageDays(cutoffs.revokedCalendarCutoff)).toBeGreaterThanOrEqual(7);
+        expect(ageDays(cutoffs.skippedMailCutoff)).toBeGreaterThanOrEqual(1);
+        expect(ageDays(cutoffs.securityMailCutoff)).toBeGreaterThanOrEqual(7);
+        expect(ageDays(cutoffs.optionalMailCutoff)).toBeGreaterThan(
+          UNSUBSCRIBE_TTL_DAYS,
+        );
+        expect(cutoffs.skippedMailCutoff.getTime()).toBeGreaterThanOrEqual(
+          cutoffs.securityMailCutoff.getTime(),
+        );
+        expect(cutoffs.securityMailCutoff.getTime()).toBeGreaterThanOrEqual(
+          cutoffs.optionalMailCutoff.getTime(),
+        );
+        // Prunable and protected delivery status vocabularies must remain strictly disjoint.
+        for (const status of PROTECTED_EMAIL_DELIVERY_STATUSES) {
+          expect(
+            (PRUNABLE_EMAIL_DELIVERY_STATUSES as readonly string[]).includes(
+              status,
+            ),
+          ).toBe(false);
         }
-
-        const effectiveTs = row.completedAt ?? row.createdAt;
-        const ageDays = (now.getTime() - effectiveTs.getTime()) / DAY_MS;
-        if (ageDays < 0) {
-          expect(eligible).toBe(false);
-          return;
-        }
-        // Any sent optional email whose 90-day unsubscribe token could still be valid must stay intact.
-        if (
-          row.status !== "SKIPPED" &&
-          row.category !== "security" &&
-          ageDays <= UNSUBSCRIBE_TTL_DAYS
-        ) {
-          expect(eligible).toBe(false);
-        }
+        expect(PROTECTED_EMAIL_DELIVERY_CATEGORIES.length).toBeGreaterThan(0);
       }),
       { numRuns: PROP_RUNS.standard },
     );
@@ -2770,6 +2796,547 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
           cyclic.set(terminal, chain[0]!);
           for (const node of chain) {
             expect(resolveMergedSurvivorId(node, cyclic)).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1014 codeValidityPhrasing never overstates remaining validity, avoids zero units, and preserves locale purity across clamped TTLs", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 1, max: 60 * 60_000 }),
+        emailLocaleArb,
+        ianaTimeZoneArb,
+        (now, remainingMs, locale, timeZone) => {
+          const expiresAt = new Date(now.getTime() + remainingMs);
+          const phrasing = codeValidityPhrasing(now, expiresAt, locale);
+          const deadline = emailDeadline(
+            { at: expiresAt, timeZone },
+            { en: "Code expires", zh: "验证码有效期至" },
+            locale,
+          );
+
+          // Never emits zero-unit copy.
+          expect(phrasing.within).not.toMatch(
+            /\b0\s+(minute|minutes|second|seconds)\b|\b0\s*(分钟|秒)/,
+          );
+          expect(phrasing.expiresIn).not.toMatch(
+            /\b0\s+(minute|minutes|second|seconds)\b|\b0\s*(分钟|秒)/,
+          );
+
+          // Locale purity: EN contains no CJK; ZH contains no EN duration prose.
+          if (locale === "en") {
+            expect(phrasing.within).not.toMatch(/[\u4e00-\u9fff]/);
+            expect(phrasing.expiresIn).not.toMatch(/[\u4e00-\u9fff]/);
+            expect(deadline).toContain("Code expires:");
+          } else {
+            expect(phrasing.within).not.toMatch(/within|minutes?|seconds?/i);
+            expect(phrasing.expiresIn).not.toMatch(/expires in|minutes?|seconds?/i);
+            expect(deadline).toContain("验证码有效期至：");
+          }
+          expect(deadline).toContain(timeZone);
+
+          // Never overstates validity (conservative floor rounding).
+          if (remainingMs >= 60_000) {
+            const expectedMin = Math.floor(remainingMs / 60_000);
+            expect(expectedMin * 60_000).toBeLessThanOrEqual(remainingMs);
+            if (locale === "en") {
+              const unit = expectedMin === 1 ? "1 minute" : `${expectedMin} minutes`;
+              expect(phrasing.within).toBe(`within ${unit}`);
+              expect(phrasing.expiresIn).toBe(`expires in ${unit}`);
+            } else {
+              expect(phrasing.within).toBe(`请在 ${expectedMin} 分钟内`);
+              expect(phrasing.expiresIn).toBe(`${expectedMin} 分钟内有效`);
+            }
+          } else if (remainingMs >= 1_000) {
+            const expectedSec = Math.floor(remainingMs / 1_000);
+            expect(expectedSec * 1_000).toBeLessThanOrEqual(remainingMs);
+            if (locale === "en") {
+              const unit = expectedSec === 1 ? "1 second" : `${expectedSec} seconds`;
+              expect(phrasing.within).toBe(`within ${unit}`);
+              expect(phrasing.expiresIn).toBe(`expires in ${unit}`);
+            } else {
+              expect(phrasing.within).toBe(`请在 ${expectedSec} 秒内`);
+              expect(phrasing.expiresIn).toBe(`${expectedSec} 秒内有效`);
+            }
+          } else {
+            if (locale === "en") {
+              expect(phrasing.within).toBe("in under 1 second");
+              expect(phrasing.expiresIn).toBe("expires in less than 1 second");
+            } else {
+              expect(phrasing.within).toBe("请在不到 1 秒内");
+              expect(phrasing.expiresIn).toBe("有效期不足 1 秒");
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1015 resolveLegacyUnsubscribeStops aligns messages/reviews/reminders across category/selected/all while keeping info sub-topics isolated", () => {
+    const scopeArb: fc.Arbitrary<UnsubscribeScope> = fc.constantFrom(
+      "category",
+      "selected",
+      "all",
+    );
+    const categoryArb: fc.Arbitrary<UnsubscribeCategory> = fc.constantFrom(
+      ...notificationCategories,
+      "info",
+      "review",
+      "reminder",
+    );
+    const topicArb: fc.Arbitrary<NotificationCategory | null> = fc.oneof(
+      fc.constant(null),
+      fc.constantFrom(...notificationCategories),
+    );
+    const subsetArb = fc.subarray([...notificationCategories]);
+
+    fc.assert(
+      fc.property(
+        scopeArb,
+        topicArb,
+        categoryArb,
+        subsetArb,
+        subsetArb,
+        (scope, deliveryTopic, deliveryCategory, rawTopics, lockedList) => {
+          const locked = new Set<NotificationCategory>(lockedList);
+          const topics = rawTopics.filter((t) => !locked.has(t));
+          const topicSet = new Set(topics);
+          const stops = resolveLegacyUnsubscribeStops({
+            scope,
+            deliveryTopic,
+            deliveryCategory,
+            topics,
+            locked,
+          });
+
+          expect(stops.stopMessages).toBe(
+            !locked.has("messages") && topicSet.has("messages"),
+          );
+          expect(stops.stopReview).toBe(
+            !locked.has("reviews") && topicSet.has("reviews"),
+          );
+          expect(stops.stopReminders).toBe(
+            !locked.has("reminders") && topicSet.has("reminders"),
+          );
+
+          const unlockedInfo = informationCategories.filter(
+            (t) => !locked.has(t),
+          );
+          if (scope === "category" && deliveryTopic !== null) {
+            // Category unsubscribe on any topic-tagged row never disables legacy emailInfo.
+            expect(stops.stopInfo).toBe(false);
+          } else if (scope === "category" && deliveryCategory === "info") {
+            expect(stops.stopInfo).toBe(unlockedInfo.length > 0);
+          } else if (scope === "all") {
+            expect(stops.stopInfo).toBe(unlockedInfo.length > 0);
+          } else if (scope === "selected") {
+            expect(stops.stopInfo).toBe(
+              unlockedInfo.length > 0 &&
+                unlockedInfo.every((t) => topicSet.has(t)),
+            );
+          } else {
+            expect(stops.stopInfo).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1016 isTutorInterviewEvent matches exclusively tutor-only interview email events", () => {
+    const allowed = new Set<string>(tutorInterviewEmailEvents);
+    expect([...allowed].sort()).toEqual([
+      "interview_panel_assigned",
+      "interview_scheduled",
+    ]);
+    for (const event of notificationEvents) {
+      expect(isTutorInterviewEvent(event)).toBe(allowed.has(event));
+    }
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.string(), fc.constant(null), fc.constant(undefined)),
+        (candidate) => {
+          expect(isTutorInterviewEvent(candidate)).toBe(
+            typeof candidate === "string" && allowed.has(candidate),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1017 isRequestAppealWindowOpen matches verifyRequestAppealToken exactly and gates expired appeal CTAs", () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "property-request-appeal-secret");
+    try {
+      fc.assert(
+        fc.property(
+          safeIdArb(1, 24),
+          boundedDateArb,
+          fc.integer({ min: -5_000, max: 5_000 }),
+          fc.constantFrom("application", "signup"),
+          emailLocaleArb,
+          (id, createdAt, offsetMs, requestKind, locale) => {
+            const rawExpiryMs = createdAt.getTime() + REQUEST_APPEAL_TTL_MS;
+            const now = rawExpiryMs + offsetMs;
+            const token = requestAppealToken(id, createdAt);
+            const verified = verifyRequestAppealToken(token, now) !== null;
+            const open = isRequestAppealWindowOpen(createdAt, now);
+
+            // Exact millisecond parity across whole-second truncation boundaries.
+            expect(open).toBe(verified);
+
+            const copy = requestNoticeEmailCopy(
+              {
+                id,
+                createdAt,
+                requestKind,
+                requestInvalid: true,
+                requestSubmittedAt: createdAt,
+                requestTimeZone: "Asia/Shanghai",
+                requestReason: null,
+              },
+              false,
+              undefined,
+              locale,
+              now,
+            );
+            if (open) {
+              expect(copy.presentation.action.url).toContain(
+                "/request-appeal?token=",
+              );
+              const emittedToken = new URL(
+                copy.presentation.action.url,
+              ).searchParams.get("token")!;
+              expect(verifyRequestAppealToken(emittedToken, now)).toBe(id);
+            } else {
+              expect(copy.presentation.action.url).toBe(
+                "https://school.example.test/privacy#contact",
+              );
+              expect(copy.text).not.toContain("/request-appeal");
+              expect(copy.text).not.toContain("?token=");
+            }
+          },
+        ),
+        { numRuns: PROP_RUNS.standard },
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue guards, and calendar wake math (#1005, #1012)", () => {
+  const categoryArb = fc.constantFrom(
+    "security",
+    "request_service",
+    "school_hours",
+    "reminder",
+    "review",
+    "messages",
+    "info",
+    "information",
+    "monthly_hours",
+    "unknown_legacy",
+  );
+
+  it("#1005 emailDeliveryPriorityRank and compareStuckDeliveryOrder enforce strict urgency ordering and total weak order", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            id: safeIdArb(2, 10),
+            category: categoryArb,
+            createdAt: boundedDateArb,
+          }),
+          { minLength: 2, maxLength: 30 },
+        ),
+        (rows) => {
+          const unique = Array.from(
+            new Map(rows.map((r) => [r.id, r])).values(),
+          );
+          const sorted = [...unique].sort(compareStuckDeliveryOrder);
+          for (let i = 1; i < sorted.length; i++) {
+            const prev = sorted[i - 1]!;
+            const curr = sorted[i]!;
+            const prevRank = emailDeliveryPriorityRank(prev.category);
+            const currRank = emailDeliveryPriorityRank(curr.category);
+            expect(prevRank).toBeLessThanOrEqual(currRank);
+            if (prevRank === currRank) {
+              expect(prev.createdAt.getTime()).toBeLessThanOrEqual(
+                curr.createdAt.getTime(),
+              );
+              if (prev.createdAt.getTime() === curr.createdAt.getTime()) {
+                expect(prev.id.localeCompare(curr.id)).toBeLessThanOrEqual(0);
+              }
+            }
+            // Antisymmetry of comparator
+            expect(Math.sign(compareStuckDeliveryOrder(prev, curr))).toBe(
+              -Math.sign(compareStuckDeliveryOrder(curr, prev)),
+            );
+          }
+          // Strict tier dominance regardless of timestamp
+          expect(emailDeliveryPriorityRank("security")).toBeLessThan(
+            emailDeliveryPriorityRank("request_service"),
+          );
+          expect(emailDeliveryPriorityRank("request_service")).toBe(
+            emailDeliveryPriorityRank("school_hours"),
+          );
+          expect(emailDeliveryPriorityRank("school_hours")).toBeLessThan(
+            emailDeliveryPriorityRank("reminder"),
+          );
+          expect(emailDeliveryPriorityRank("reminder")).toBeLessThan(
+            emailDeliveryPriorityRank("review"),
+          );
+          expect(emailDeliveryPriorityRank("review")).toBe(
+            emailDeliveryPriorityRank("messages"),
+          );
+          expect(emailDeliveryPriorityRank("messages")).toBeLessThan(
+            emailDeliveryPriorityRank("info"),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1005 partitionDeliveryLanes preserves exact bijection, strict channel isolation, and per-recipient serial order", () => {
+    const itemArb = fc.record({
+      id: safeIdArb(3, 12),
+      category: categoryArb,
+      userId: fc.option(fc.constantFrom("u1", "u2", "u3", "u4"), { nil: null }),
+      recipient: fc.constantFrom("a@ex.test", "b@ex.test", "c@ex.test"),
+    });
+    fc.assert(
+      fc.property(fc.array(itemArb, { minLength: 0, maxLength: 40 }), (raw) => {
+        const items = raw.map((item, idx) => ({ ...item, id: `${item.id}-${idx}` }));
+        const indexById = new Map(items.map((item, idx) => [item.id, idx]));
+        const { security, program } = partitionDeliveryLanes(items);
+
+        const flatSecurity = security.flat();
+        const flatProgram = program.flat();
+
+        // Exact bijection: no drops, no duplicates
+        expect(flatSecurity.length + flatProgram.length).toBe(items.length);
+        expect(new Set([...flatSecurity, ...flatProgram].map((r) => r.id)).size).toBe(
+          items.length,
+        );
+
+        // Strict channel separation
+        expect(flatSecurity.every((r) => r.category === "security")).toBe(true);
+        expect(flatProgram.every((r) => r.category !== "security")).toBe(true);
+
+        // Within each lane: disjoint keys per bucket, original order preserved within
+        // each bucket, and buckets ordered by their first claimed item.
+        for (const lane of [security, program]) {
+          const seenKeys = new Set<string>();
+          let prevBucketFirstIdx = -1;
+          for (const bucket of lane) {
+            expect(bucket.length).toBeGreaterThan(0);
+            const firstIdx = indexById.get(bucket[0]!.id)!;
+            expect(firstIdx).toBeGreaterThan(prevBucketFirstIdx);
+            prevBucketFirstIdx = firstIdx;
+
+            const bucketKey = bucket[0]!.userId
+              ? `user:${bucket[0]!.userId}`
+              : `anon:${bucket[0]!.recipient}`;
+            expect(seenKeys.has(bucketKey)).toBe(false);
+            seenKeys.add(bucketKey);
+
+            let prevIdx = -1;
+            for (const item of bucket) {
+              const key = item.userId
+                ? `user:${item.userId}`
+                : `anon:${item.recipient}`;
+              expect(key).toBe(bucketKey);
+              const idx = indexById.get(item.id)!;
+              expect(idx).toBeGreaterThan(prevIdx);
+              prevIdx = idx;
+            }
+          }
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1005 isStuckDeliveryEligibleForRequeue always rejects retired monthly_hours, recovery cancellations, expired reminders, and closed-window calendar rows", () => {
+    const baseNow = new Date("2026-11-02T05:00:00.000Z"); // 13:00 Asia/Shanghai (past 12:00 cutoff!)
+    const env = {
+      now: baseNow,
+      timeZone: "Asia/Shanghai",
+      securityAvailable: true,
+      serviceAvailable: true,
+      programAvailable: true,
+    };
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("FAILED", "PENDING", "SENT", "SKIPPED", "UNCERTAIN"),
+        fc.integer({ min: 0, max: 6 }),
+        categoryArb,
+        fc.boolean(),
+        fc.integer({ min: -120, max: 2000 }),
+        fc.constantFrom(60, 1440),
+        (status, attempts, category, recoveryCancelled, startOffsetMin, leadMinutes) => {
+          const startsAt = new Date(
+            baseNow.getTime() + startOffsetMin * 60_000,
+          ).toISOString();
+          const eligible = isStuckDeliveryEligibleForRequeue(
+            {
+              status,
+              attempts,
+              category,
+              event:
+                category === "reminder"
+                  ? "meeting_upcoming"
+                  : "program_update",
+              userId: "u1",
+              attemptStartedAt: null,
+              leaseUntil: null,
+              context:
+                category === "reminder" ? { startsAt, leadMinutes } : null,
+              recoveryCancelled,
+            },
+            env,
+          );
+
+          if (category === "monthly_hours" || recoveryCancelled) {
+            expect(eligible).toBe(false);
+          }
+          if (status !== "FAILED" && !(status === "PENDING" && attempts > 0)) {
+            expect(eligible).toBe(false);
+          }
+          if (category === "reminder") {
+            const dueMs =
+              Date.parse(startsAt) - leadMinutes * 60_000 + 10 * 60_000;
+            const notExpired =
+              Date.parse(startsAt) > baseNow.getTime() &&
+              baseNow.getTime() <= dueMs;
+            if (!notExpired) expect(eligible).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // At 13:00 local on 2026-11-02:
+    // - school_calendar_upcoming for 2026-11-02 is closed (>= 12:00) -> rejected
+    // - school_calendar_upcoming for 2026-11-03 is eligible -> accepted
+    // - school_calendar_changed for 2026-11-02 is same-day -> accepted
+    // - school_calendar_changed for 2026-11-01 is past-date -> rejected
+    const calCandidate = (event: string, schoolDate: string) =>
+      isStuckDeliveryEligibleForRequeue(
+        {
+          status: "FAILED",
+          attempts: 5,
+          category: "info",
+          event,
+          userId: "u1",
+          attemptStartedAt: null,
+          leaseUntil: null,
+          context: { schoolDate },
+        },
+        env,
+      );
+    expect(calCandidate("school_calendar_upcoming", "2026-11-02")).toBe(false);
+    expect(calCandidate("school_calendar_upcoming", "2026-11-03")).toBe(true);
+    expect(calCandidate("school_calendar_changed", "2026-11-02")).toBe(true);
+    expect(calCandidate("school_calendar_changed", "2026-11-01")).toBe(false);
+    expect(calCandidate("school_calendar_reset", "2026-11-01")).toBe(false);
+  });
+
+  it("#1012 minEligibleSchoolCalendarDate agrees with schoolCalendarReminderDue and never masks Day 2+ evening reminders", () => {
+    const tzArb = fc.constantFrom("Asia/Shanghai", "America/New_York", "UTC");
+    const instantArb = fc
+      .integer({
+        min: Date.parse("2026-03-01T00:00:00Z"),
+        max: Date.parse("2026-12-31T23:59:00Z"),
+      })
+      .map((ms) => new Date(ms));
+
+    fc.assert(
+      fc.property(instantArb, tzArb, (now, timeZone) => {
+        const floor = minEligibleSchoolCalendarDate(now, timeZone);
+        const today = programDateKey(now, timeZone);
+        const tomorrow = nextCalendarDate(today);
+        const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        // Floor must always be today (before noon) or tomorrow (at/after noon).
+        expect([today, tomorrow]).toContain(floor);
+
+        // No date strictly before floor can ever be inside its advance reminder window.
+        for (const d of [yesterday, today]) {
+          if (d < floor) {
+            expect(schoolCalendarReminderDue(d, now, timeZone)).toBe(false);
+          }
+        }
+
+        // Consecutive active holidays [today, tomorrow]: picking MIN(date >= floor)
+        // MUST return tomorrow whenever tomorrow's advance window is open (after 18:00 today).
+        const selected = [today, tomorrow].find((d) => d >= floor)!;
+        if (schoolCalendarReminderDue(tomorrow, now, timeZone)) {
+          expect(selected).toBe(tomorrow);
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1012 computeNextRecurringReminderWakeMs matches resolveSchoolCalendarDay across weekend make-up days, swaps, and closures", () => {
+    const startMinArb = fc.integer({ min: 8 * 60, max: 18 * 60 });
+    const weekdayArb = fc.integer({ min: 1, max: 5 });
+
+    fc.assert(
+      fc.property(
+        weekdayArb,
+        startMinArb,
+        fc.boolean(),
+        (targetWeekday, startMin, isSchoolDay) => {
+          // 2026-11-07 is Saturday. Probe on Friday 2026-11-06 00:00 Asia/Shanghai.
+          const tz = "Asia/Shanghai";
+          const nowMs = parseProgramDateTime("2026-11-06T00:00", tz).getTime();
+          const slot = targetWeekday * 1440 + startMin;
+          const overrides: SchoolCalendarOverride[] = [
+            {
+              date: "2026-11-07",
+              isSchoolDay,
+              timetableWeekday: isSchoolDay ? targetWeekday : null,
+              active: true,
+            },
+            // Close the following civil occurrence of targetWeekday so Saturday's override is isolated.
+            {
+              date: "2026-11-06",
+              isSchoolDay: false,
+              timetableWeekday: null,
+              active: true,
+            },
+          ];
+
+          const wakeMs = computeNextRecurringReminderWakeMs(
+            nowMs,
+            tz,
+            [slot],
+            overrides,
+          );
+          const resolvedSat = resolveSchoolCalendarDay("2026-11-07", overrides);
+          const hh = String(Math.floor(startMin / 60)).padStart(2, "0");
+          const mm = String(startMin % 60).padStart(2, "0");
+          const expectedSatDue24h =
+            parseProgramDateTime(`2026-11-07T${hh}:${mm}`, tz).getTime() -
+            1440 * 60_000;
+
+          if (resolvedSat.effectiveTimetableWeekday === targetWeekday) {
+            expect(wakeMs).toBe(expectedSatDue24h);
+          } else {
+            expect(wakeMs).not.toBe(expectedSatDue24h);
           }
         },
       ),

@@ -7,6 +7,7 @@ import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { recordAudit } from "./audit/log";
 import { schedulingNoticeRetentionMessage } from "./session-planning/deletion-guards";
+import { liveUnconfirmedSurveyWhere } from "./live-unconfirmed-survey";
 
 export const deleteAccountInput = z.object({
   userId: z.string().cuid(),
@@ -47,19 +48,34 @@ export async function previewDeleteAccount(
       code: "NOT_FOUND",
       message: "An account no longer exists.",
     });
-  const person = user.personId
-    ? await db.person.findUnique({
-        where: { id: user.personId },
-        select: {
-          id: true,
-          revision: true,
-          resolutionState: true,
-          _count: {
-            select: { users: true, tutors: true, tutees: true, receipts: true },
+  const now = new Date();
+  const [person, activeTerm] = await Promise.all([
+    user.personId
+      ? db.person.findUnique({
+          where: { id: user.personId },
+          select: {
+            id: true,
+            revision: true,
+            resolutionState: true,
+            _count: {
+              select: { users: true, tutors: true, tutees: true, receipts: true },
+            },
           },
-        },
-      })
-    : null;
+        })
+      : Promise.resolve(null),
+    db.term.findFirst({
+      where: { active: true },
+      orderBy: { createdAt: "desc" },
+      select: { id: true },
+    }),
+  ]);
+  const intakeEmails = [
+    ...new Set(
+      [user.email, ...user.emails.map((address) => address.email)].filter(
+        (address): address is string => Boolean(address),
+      ),
+    ),
+  ];
   const [
     combined,
     tutors,
@@ -128,22 +144,14 @@ export async function previewDeleteAccount(
     db.studentRequestReview.count({ where: { requestedByUserId: userId } }),
     db.studentQuarterBlock.count({ where: { userId } }),
     // This is the existing email-bound intake dependency, not historical ownership.
-    db.studentSurvey.count({
-      where: {
-        email: {
-          in: [
-            ...new Set(
-              [
-                user.email,
-                ...user.emails.map((address) => address.email),
-              ].filter((address): address is string => Boolean(address)),
-            ),
-          ],
-        },
-        state: "OPEN",
-        confirmedAt: null,
-      },
-    }),
+    // Ended-term and overdue unconfirmed surveys are no longer confirmable.
+    activeTerm && intakeEmails.length
+      ? db.studentSurvey.count({
+          where: liveUnconfirmedSurveyWhere(activeTerm.id, now, {
+            email: { in: intakeEmails },
+          }),
+        })
+      : Promise.resolve(0),
     db.sessionNotice.count({ where: { recipientUserId: userId } }),
   ]);
   const blockers: (keyof typeof blockerMessages)[] = [];
@@ -252,7 +260,7 @@ export async function deleteAccount(
     for (const id of accountIds) await lockEntity(tx, `account-profile:${id}`);
     // Take fences before row locks, avoiding a row/table upgrade inversion. Counted
     // scalar evidence lacks FK guards; the same fence protects concurrent additions.
-    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey" IN SHARE ROW EXCLUSIVE MODE`;
+    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey", "Term" IN SHARE ROW EXCLUSIVE MODE`;
     for (const id of accountIds) await lockAccountProfile(tx, id);
     const actor = await tx.user.findUnique({ where: { id: actorId } });
     if (

@@ -460,6 +460,21 @@ test("probes active blue/green Compose service from .caddy-state/upstream.caddy 
   assert.ok(calls[0].includes("signal: AbortSignal.timeout(10000)"));
 });
 
+test("ignores dead legacy .caddy-upstream.conf and falls back to default app service when .caddy-state/upstream.caddy is absent", (t) => {
+  const f = fixture(t);
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  writeFileSync(
+    path.join(f.directory, ".caddy-upstream.conf"),
+    "reverse_proxy app-green:3000\n",
+  );
+  const res = f.run({ STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()) });
+  assert.equal(res.status, 0, res.stderr);
+  const calls = f.dockerCalls();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].includes("docker-compose.bluegreen.yml"), false);
+  assert.ok(calls[0].includes("exec -T app "));
+});
+
 test("bounds Compose-exec status probe with AbortSignal.timeout and host timeout, reporting app_unreachable on stall", async (t) => {
   const f = fixture(t, {
     webhookUrl: "https://alerts.invalid/hook",

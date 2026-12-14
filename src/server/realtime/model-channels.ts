@@ -111,7 +111,7 @@ export const SCHEDULING_DIRTY_SOURCE_MODELS = [
 
 const BASE_WORKER_ROUTES: Record<string, readonly string[]> = {
   // Operational session_planning queues/state (outside source triggers)
-  sessionNotice: ["session_planning"],
+  sessionNotice: ["session_planning_delivery"],
   schedulingDirtyEvent: ["session_planning"],
   schedulingMaintenanceState: ["session_planning"],
   // Shared session_planning + other workers
@@ -143,7 +143,7 @@ const BASE_WORKER_ROUTES: Record<string, readonly string[]> = {
   // scheduled_refresh & school_hours
   nextRecruitmentPreparation: ["scheduled_refresh"],
   programFeature: ["scheduled_refresh", "school_hours"],
-  user: ["scheduled_refresh"],
+  user: ["scheduled_refresh", "notifications"],
   schoolHoursSchedule: ["school_hours"],
   schoolHoursReport: ["school_hours"],
 };
@@ -230,6 +230,67 @@ function shouldEmitAuthRevoke(
   );
 }
 
+/**
+ * Suppress worker self-echoes on `SessionNotice` delivery-lifecycle mutations
+ * (lease release, unconfigured-transport defer, admission, completion, failure
+ * backoff, cancel, or block). New inserts/upserts and explicit clean requeues
+ * (`status: "PENDING"` without `lastError`, e.g. `retrySessionNotice`) still wake
+ * `session_planning_delivery`.
+ */
+function isSessionNoticeDeliveryLifecycleUpdate(
+  method: string,
+  args: unknown[],
+): boolean {
+  if (method === "delete" || method === "deleteMany") return true;
+  if (
+    method !== "update" &&
+    method !== "updateMany" &&
+    method !== "updateManyAndReturn"
+  ) {
+    return false;
+  }
+  const first = args[0];
+  if (!isPlainObject(first)) return false;
+  const data = first.data;
+  if (!isPlainObject(data)) return false;
+  if (
+    data.status === "PENDING" &&
+    (data.lastError === null || data.lastError === undefined)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Suppress worker self-echoes when `markSessionResponseDelivered` stamps only
+ * `deliveredAt` and/or `deadline` on `SessionPlanningResponse` during delivery.
+ * Participant decisions and empty/unknown payloads continue waking `session_planning`.
+ */
+function isSessionPlanningResponseDeliveryStamp(
+  method: string,
+  args: unknown[],
+): boolean {
+  if (
+    method !== "update" &&
+    method !== "updateMany" &&
+    method !== "updateManyAndReturn"
+  ) {
+    return false;
+  }
+  const first = args[0];
+  if (!isPlainObject(first)) return false;
+  const data = first.data;
+  if (!isPlainObject(data)) return false;
+  const definedKeys = Object.keys(data).filter(
+    (key) => data[key] !== undefined,
+  );
+  return (
+    definedKeys.length > 0 &&
+    definedKeys.every((key) => key === "deliveredAt" || key === "deadline")
+  );
+}
+
 function extractTargetUserId(modelName: string, args: unknown[]): string {
   const first = args[0];
   if (!first || typeof first !== "object") return "*";
@@ -281,6 +342,20 @@ export function notificationsForModelMutation(
   const workers = WORKER_ROUTES[modelName];
   if (workers) {
     for (const worker of workers) {
+      if (
+        worker === "session_planning_delivery" &&
+        modelName === "sessionNotice" &&
+        isSessionNoticeDeliveryLifecycleUpdate(method, args)
+      ) {
+        continue;
+      }
+      if (
+        worker === "session_planning" &&
+        modelName === "sessionPlanningResponse" &&
+        isSessionPlanningResponseDeliveryStamp(method, args)
+      ) {
+        continue;
+      }
       entries.push({ channel: "shbs_workers", payload: worker });
     }
   }

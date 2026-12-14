@@ -210,4 +210,25 @@ describe("login 2FA codes", () => {
       txSpy.mockRestore();
     }
   });
+
+  it("#1014 reflects clamped maxExpiresAt accurately in EN and ZH email copy with explicit deadline instead of hardcoded 10 minutes", async () => {
+    const ceilingEn = new Date(Date.now() + 4 * 60_000 + 30_000);
+    const enRes = await issueLoginCode(USER_ID, 0, { maxExpiresAt: ceilingEn });
+    expect(enRes.expiresAt).toEqual(ceilingEn);
+    const enMessage = send.mock.calls.at(-1)![0];
+    expect(enMessage.text).toContain("4 minutes");
+    expect(enMessage.text).not.toContain("10 minutes");
+    expect(enMessage.text).toContain("Code expires:");
+    expect(enMessage.presentation?.preview).toContain("4 minutes");
+
+    await db.user.update({ where: { id: USER_ID }, data: { emailLocale: "zh" } });
+    const ceilingZh = new Date(Date.now() + 45_000);
+    const zhRes = await issueLoginCode(USER_ID, 0, { maxExpiresAt: ceilingZh });
+    expect(zhRes.expiresAt).toEqual(ceilingZh);
+    const zhMessage = send.mock.calls.at(-1)![0];
+    expect(zhMessage.text).toMatch(/\d+ 秒内有效/);
+    expect(zhMessage.text).not.toContain("10 分钟");
+    expect(zhMessage.text).not.toContain("0 分钟");
+    expect(zhMessage.text).toContain("验证码有效期至：");
+  });
 });

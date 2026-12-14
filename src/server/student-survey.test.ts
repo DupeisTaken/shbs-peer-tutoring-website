@@ -18,8 +18,10 @@ import {
   inspectSurvey,
   pendingSurveys,
   resendSurvey,
+  resendSurveyResult,
   surveyInput,
 } from "./student-survey";
+import { approvalScope } from "./db-scope";
 import { verifyPassword } from "~/server/auth/password";
 import { hashPasswordForTest } from "~/test/password-fixture";
 import { createCallerFactory } from "~/server/api/trpc";
@@ -2307,6 +2309,78 @@ it("preserves all four name fields when staff materialize an intake before accou
       .payload,
   ).toEqual(row.payload);
   expect(await db.user.findUnique({ where: { email } })).toBeNull();
+});
+
+it("blocks pre-send resend delivery when verificationDueAt <= now even if expiry sweeper is suppressed (#1013)", async () => {
+  await submitSurvey(db, input());
+  const row = await db.studentSurvey.findFirstOrThrow();
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { verificationDueAt: new Date(Date.now() - 60_000) },
+  });
+  send.mockClear();
+  const publicResult = await approvalScope.run("suppressed", () =>
+    resendSurvey(db, email, false),
+  );
+  const staffResult = await approvalScope.run("suppressed", () =>
+    resendSurveyResult(db, email, false),
+  );
+  expect(publicResult).toBe(true);
+  expect(staffResult).toEqual({ emailSent: false });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("clamps expiresAt and email copy when less than 24h remain before verificationDueAt (#1013)", async () => {
+  await submitSurvey(db, input());
+  const row = await db.studentSurvey.findFirstOrThrow();
+  const dueSoon = new Date(Date.now() + 2 * 3_600_000);
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { verificationDueAt: dueSoon },
+  });
+  send.mockClear();
+  expect(await resendSurvey(db, email, false)).toBe(true);
+  const updated = await db.studentSurvey.findUniqueOrThrow({
+    where: { id: row.id },
+  });
+  expect(updated.expiresAt.getTime()).toBeLessThanOrEqual(dueSoon.getTime());
+  const message = send.mock.lastCall![0];
+  const timeZone = await getProgramTimeZone(db);
+  expect(message.text).not.toContain("24 hours");
+  expect(message.text).toContain(
+    emailDeadline(
+      { at: dueSoon, timeZone },
+      { en: "Code expires", zh: "验证码有效期至" },
+      "en",
+    ),
+  );
+});
+
+it("serializes concurrent resends so no competing code arrives dead-on-arrival (#1013)", async () => {
+  await submitSurvey(db, input());
+  send.mockClear();
+  let releaseFirstSend!: () => void;
+  const firstSendStarted = new Promise<void>((resolve) => {
+    send.mockImplementationOnce(async () => {
+      resolve();
+      await new Promise<void>((done) => {
+        releaseFirstSend = done;
+      });
+    });
+  });
+  const firstPromise = resendSurvey(db, email, false);
+  await firstSendStarted;
+  const secondResult = await resendSurvey(db, email, false);
+  releaseFirstSend();
+  const firstResult = await firstPromise;
+
+  expect(firstResult).toBe(true);
+  expect(secondResult).toBe(false);
+  expect(send).toHaveBeenCalledTimes(1);
+  // The newest (and only) delivered token must confirm the survey cleanly.
+  await expect(confirmSurvey(db, lastToken(), password)).resolves.toEqual({
+    ok: true,
+  });
 });
 import { emailDeadline } from "./email/direct-email-copy";
 import { getProgramTimeZone } from "./program/time-zone-reader";

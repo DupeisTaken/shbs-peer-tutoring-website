@@ -10,7 +10,7 @@ import {
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { plannedWindow } from "~/lib/session-planning";
-import { readSessionRefreshSchedules, readSessionRequestSources, sessionExceedsRefresh, sessionRefreshSuppressed, sessionRequestSourceSuppressed } from "./refresh-boundary";
+import { isPendingOfferHoldLive, readSessionRefreshSchedules, readSessionRequestSources, sessionRefreshSuppressed } from "./refresh-boundary";
 
 export type OrdinaryCohortCandidate = {
   id: string;
@@ -396,11 +396,21 @@ export async function datedUnavailableRooms(
   }
   for (const request of requests) {
     if (schedule.preservedPlanIds?.includes(request.planId)) continue;
-    if (sessionRequestSourceSuppressed(requestSources.get(request.cohortId), refreshSchedules, now)) continue;
     const offer = request.offers.find(
       (row) => row.id === request.currentOfferId,
     );
-    if (offer?.roomId && !sessionExceedsRefresh(offer, refreshSchedules.get(request.plan.termId)) && applies(offer.date, offer.startMin, offer.endMin))
+    if (
+      offer?.roomId &&
+      isPendingOfferHoldLive({
+        requestKind: "kind" in request ? request.kind : undefined,
+        offer,
+        source: requestSources.get(request.cohortId),
+        termId: request.plan.termId,
+        schedules: refreshSchedules,
+        now,
+      }) &&
+      applies(offer.date, offer.startMin, offer.endMin)
+    )
       blocked.add(offer.roomId);
   }
   return blocked;
@@ -512,9 +522,14 @@ export async function assertDatedRoomBlackoutAvailable(
       );
       return (
         offer?.roomId === blackout.roomId &&
-        !sessionRequestSourceSuppressed(requestSources.get(request.cohortId), refreshSchedules, now) &&
-        !sessionExceedsRefresh(offer, refreshSchedules.get(request.plan.termId)) &&
-        offer.cutoffAt > now &&
+        isPendingOfferHoldLive({
+          requestKind: "kind" in request ? request.kind : undefined,
+          offer,
+          source: requestSources.get(request.cohortId),
+          termId: request.plan.termId,
+          schedules: refreshSchedules,
+          now,
+        }) &&
         overlaps(offer.date, offer.startMin, offer.endMin)
       );
     })

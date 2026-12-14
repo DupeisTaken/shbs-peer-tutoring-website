@@ -285,6 +285,9 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) =>
         fn(tx),
       ),
+      studentSurvey: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
     };
 
     // Case 1: SMTP fails while our staged codeHash is still current -> restores prior row.
@@ -338,6 +341,9 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
       $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) =>
         fn(tx),
       ),
+      studentSurvey: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
     };
 
     await expect(continuationStatus(db as never, "viewer-1")).rejects.toMatchObject({

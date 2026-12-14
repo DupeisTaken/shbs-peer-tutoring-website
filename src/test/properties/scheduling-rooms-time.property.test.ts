@@ -192,7 +192,16 @@ import {
 import {
   resolveSessionNoticeDestination,
   resolveSessionNoticeRecipientRole,
+  resolveSessionPlanningWakeAfterTick,
 } from "~/server/session-planning-delivery";
+import {
+  SESSION_NOTICE_PRIORITY,
+  sessionNoticePriority,
+} from "~/server/session-planning/notice-priority";
+import {
+  effectiveOfferCutoffAt,
+  isPendingOfferHoldLive,
+} from "~/server/session-planning/refresh-boundary";
 import {
   sessionNoticeContext,
   sessionPlanningNoticeCopy,
@@ -4598,6 +4607,308 @@ describe("20. Round-2 scheduling invariants (#1082, #1099)", () => {
             plannedIntervalsOverlap(a, bDistinct) &&
             sharesParticipant;
           expect(Boolean(ab)).toBe(expectedConflict);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 21. SessionNotice priority, delivery self-echo suppression, worker wake
+//     arbitration, effective offer cutoff, and live hold predicates (#1007, #1009)
+// ============================================================================
+describe("21. SessionNotice priority, worker wakes, self-echo suppression, and offer hold guards (#1007, #1009)", () => {
+  it("sessionNoticePriority strictly ranks actionable consent > standard updates > bulk informational notices (#1007)", () => {
+    const actionableEventArb = fc.constantFrom(
+      "proposed",
+      "countered",
+      "cancellation_proposed",
+    );
+    const standardEventArb = fc.constantFrom(
+      "accepted",
+      "autoaccepted",
+      "response_accepted",
+      "response_autoaccepted",
+      "cancellation_response_accepted",
+      "cancellation_response_autoaccepted",
+      "cancellation_rejected",
+      "split_requested",
+      "split",
+      "deadline_missed",
+      "suggestion",
+    );
+    const bulkEventArb = fc.constantFrom(
+      "schedule_updated",
+      "cancelled",
+      "expired",
+      "stale",
+    );
+
+    fc.assert(
+      fc.property(
+        actionableEventArb,
+        standardEventArb,
+        bulkEventArb,
+        fc.string({ minLength: 1, maxLength: 24 }),
+        (actionableEvent, standardEvent, bulkEvent, arbitraryEvent) => {
+          const actionablePrio = sessionNoticePriority(actionableEvent, {
+            isActionable: true,
+          });
+          const defaultActionablePrio = sessionNoticePriority(actionableEvent);
+          const nonActionableCopyPrio = sessionNoticePriority(actionableEvent, {
+            isActionable: false,
+          });
+          const standardPrio = sessionNoticePriority(standardEvent, {
+            isActionable: false,
+          });
+          const bulkPrio = sessionNoticePriority(bulkEvent, {
+            isActionable: false,
+          });
+
+          expect(actionablePrio).toBe(SESSION_NOTICE_PRIORITY.ACTIONABLE);
+          expect(defaultActionablePrio).toBe(SESSION_NOTICE_PRIORITY.ACTIONABLE);
+          expect(nonActionableCopyPrio).toBe(SESSION_NOTICE_PRIORITY.STANDARD);
+          expect(standardPrio).toBe(SESSION_NOTICE_PRIORITY.STANDARD);
+          expect(bulkPrio).toBe(SESSION_NOTICE_PRIORITY.INFORMATIONAL);
+          expect(actionablePrio).toBeGreaterThan(standardPrio);
+          expect(standardPrio).toBeGreaterThan(bulkPrio);
+
+          // Any notice explicitly marked isActionable: true gets highest priority.
+          expect(
+            sessionNoticePriority(arbitraryEvent, { isActionable: true }),
+          ).toBe(SESSION_NOTICE_PRIORITY.ACTIONABLE);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveSessionPlanningWakeAfterTick matches worker wake-arbitration invariants and never loses wakes (#1007)", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 50 }),
+        fc.integer({ min: 0, max: 50 }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 10_000_000 }),
+        (
+          tickWakeGeneration,
+          delta,
+          wakePending,
+          shutdown,
+          hasWorker,
+          tickFailed,
+          computedNextIdleProbeAt,
+        ) => {
+          const res = resolveSessionPlanningWakeAfterTick({
+            tickWakeGeneration,
+            currentWakeGeneration: tickWakeGeneration + delta,
+            wakePending,
+            shutdown,
+            hasWorker,
+            tickFailed,
+            computedNextIdleProbeAt,
+          });
+
+          expect(res.wokeDuringTick).toBe(delta > 0);
+          if (delta > 0 || tickFailed) {
+            expect(res.applyComputedBackoff).toBe(false);
+            expect(res.nextIdleProbeAt).toBe(0);
+          } else {
+            expect(res.applyComputedBackoff).toBe(true);
+            expect(res.nextIdleProbeAt).toBe(computedNextIdleProbeAt);
+          }
+          expect(res.scheduleFollowUp).toBe(
+            !tickFailed && !shutdown && hasWorker && wakePending,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("notificationsForModelMutation suppresses SessionNotice lifecycle self-echoes and SessionPlanningResponse delivery stamps while preserving creates, retries, and decisions (#1007)", () => {
+    const lifecycleStatusArb = fc.constantFrom(
+      "SENDING",
+      "SENT",
+      "FAILED",
+      "BLOCKED",
+      "CANCELLED",
+    );
+    const updateMethodArb = fc.constantFrom(
+      "update",
+      "updateMany",
+      "updateManyAndReturn",
+    );
+    const createMethodArb = fc.constantFrom(
+      "create",
+      "createMany",
+      "createManyAndReturn",
+      "upsert",
+    );
+    const decisionStateArb = fc.constantFrom("PENDING", "ACCEPTED", "REJECTED");
+
+    fc.assert(
+      fc.property(
+        lifecycleStatusArb,
+        updateMethodArb,
+        createMethodArb,
+        decisionStateArb,
+        fc.boolean(),
+        (lifecycleStatus, updateMethod, createMethod, decisionState, includeDeadline) => {
+          // SessionNotice creates/upserts wake delivery only (never prep).
+          const created = notificationsForModelMutation("sessionNotice", createMethod, [
+            { data: { event: "proposed" } },
+          ]);
+          expect(created).toContainEqual({
+            channel: "shbs_workers",
+            payload: "session_planning_delivery",
+          });
+          expect(created).not.toContainEqual({
+            channel: "shbs_workers",
+            payload: "session_planning",
+          });
+
+          // SessionNotice lifecycle transitions emit no worker self-echo.
+          const lifecycle = notificationsForModelMutation("sessionNotice", updateMethod, [
+            { where: { id: "n1" }, data: { status: lifecycleStatus, leaseUntil: null } },
+          ]);
+          expect(lifecycle.filter((e) => e.channel === "shbs_workers")).toEqual([]);
+          expect(lifecycle).toContainEqual({
+            channel: "shbs_schedule",
+            payload: "sessionNotice",
+          });
+
+          // SessionPlanningResponse delivery-only stamp suppresses session_planning wake.
+          const stampData = includeDeadline
+            ? { deliveredAt: new Date(1_700_000_000_000), deadline: new Date(1_700_086_400_000) }
+            : { deadline: null };
+          const stamped = notificationsForModelMutation(
+            "sessionPlanningResponse",
+            updateMethod,
+            [{ where: { id: "r1" }, data: stampData }],
+          );
+          expect(stamped.filter((e) => e.channel === "shbs_workers")).toEqual([]);
+
+          // SessionPlanningResponse state transitions always wake session_planning.
+          const decided = notificationsForModelMutation(
+            "sessionPlanningResponse",
+            updateMethod,
+            [{ where: { id: "r1" }, data: { state: decisionState } }],
+          );
+          expect(decided).toContainEqual({
+            channel: "shbs_workers",
+            payload: "session_planning",
+          });
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("effectiveOfferCutoffAt and isPendingOfferHoldLive enforce cutoff clamping, CANCEL exclusion, expiry, and refresh boundaries (#1009)", () => {
+    const baseMs = Date.parse("2026-11-01T00:00:00Z");
+    const offsetDateArb = fc
+      .integer({ min: -72 * 60, max: 72 * 60 })
+      .map((minutes) => new Date(baseMs + minutes * 60_000));
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("RESCHEDULE", "EXTRA", "CANCEL"),
+        offsetDateArb,
+        offsetDateArb,
+        offsetDateArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.option(offsetDateArb, { nil: undefined }),
+        (
+          requestKind,
+          offerCutoffAt,
+          offerStartsAt,
+          sourceStartsAt,
+          hasSource,
+          sourceRefreshSuppressedFlag,
+          refreshExecuteAt,
+        ) => {
+          const now = new Date(baseMs);
+          const effective = effectiveOfferCutoffAt(
+            offerCutoffAt,
+            offerStartsAt,
+            sourceStartsAt,
+          );
+          expect(effective.getTime()).toBeLessThanOrEqual(offerCutoffAt.getTime());
+          expect(effective.getTime()).toBeLessThanOrEqual(offerStartsAt.getTime());
+          expect(effective.getTime()).toBeLessThanOrEqual(sourceStartsAt.getTime());
+          expect(effective.getTime()).toBe(
+            Math.min(
+              offerCutoffAt.getTime(),
+              offerStartsAt.getTime(),
+              sourceStartsAt.getTime(),
+            ),
+          );
+
+          const offer = {
+            cutoffAt: offerCutoffAt,
+            startsAt: offerStartsAt,
+            endsAt: new Date(offerStartsAt.getTime() + 45 * 60_000),
+          };
+          const source = hasSource
+            ? {
+                startsAt: sourceStartsAt,
+                endsAt: new Date(sourceStartsAt.getTime() + 45 * 60_000),
+                refreshSuppressed: sourceRefreshSuppressedFlag,
+                plan: { termId: "term-1" },
+              }
+            : undefined;
+          const schedules = new Map(
+            refreshExecuteAt
+              ? [
+                  [
+                    "term-1",
+                    {
+                      sourceTermId: "term-1",
+                      state: "SCHEDULED",
+                      executeAt: refreshExecuteAt,
+                      version: 1,
+                      updatedAt: new Date(baseMs - 3_600_000),
+                    },
+                  ],
+                ]
+              : [],
+          );
+
+          const live = isPendingOfferHoldLive({
+            requestKind,
+            offer,
+            source,
+            termId: "term-1",
+            schedules,
+            now,
+          });
+
+          const sourceExpired = hasSource && sourceStartsAt <= now;
+          const offerExpired = offerCutoffAt <= now || offerStartsAt <= now;
+          const sourceRefreshBlocked =
+            hasSource &&
+            (sourceRefreshSuppressedFlag ||
+              (refreshExecuteAt !== undefined &&
+                source!.endsAt > refreshExecuteAt &&
+                (sourceStartsAt > now ||
+                  new Date(baseMs - 3_600_000) < sourceStartsAt)));
+          const offerRefreshBlocked =
+            refreshExecuteAt !== undefined && offer.endsAt > refreshExecuteAt;
+
+          const expectedLive =
+            requestKind !== "CANCEL" &&
+            !offerExpired &&
+            !sourceExpired &&
+            !sourceRefreshBlocked &&
+            !offerRefreshBlocked;
+
+          expect(live).toBe(expectedLive);
         },
       ),
       { numRuns: PROP_RUNS.standard },

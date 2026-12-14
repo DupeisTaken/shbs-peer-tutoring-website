@@ -535,57 +535,60 @@ describe("overlapping real-sender retries", () => {
     const release = gate();
     let calls = 0;
     transport(async (message) => {
-      if (++calls === 2) started.open();
+      if (++calls === 1) started.open();
       await release.promise;
       return rejected(message);
     });
-    const requests = [
-      actor().studentWorkflow.resend({ id: survey.id }),
-      actor().studentWorkflow.resend({ id: survey.id }),
-    ];
-    const work = Promise.all(requests);
-    const settled = Promise.allSettled([...requests, work]);
+    const first = actor().studentWorkflow.resend({ id: survey.id });
+    const settled = Promise.allSettled([first]);
+    let secondResult: { emailSent: boolean | null } | undefined;
     try {
       await entered(started.promise);
+      // Single-flight resend lease prevents a competing SMTP delivery while the first is in flight.
+      secondResult = await actor().studentWorkflow.resend({ id: survey.id });
     } finally {
       release.open();
       await settled;
     }
-    expect(await work).toEqual([{ emailSent: false }, { emailSent: false }]);
+    expect([await first, secondResult]).toEqual([
+      { emailSent: false },
+      { emailSent: false },
+    ]);
+    expect(calls).toBe(1);
     expect(await challenge(survey.id)).toEqual(previous);
     await confirmSurvey(db, token, "DeliveryStudentPassword42");
     expect((await row(survey.id)).confirmedAt).not.toBeNull();
   });
 
-  it("publishes only the accepted replacement when concurrent delivery is mixed", async () => {
+  it("publishes only the accepted replacement when concurrent resends overlap (#1013)", async () => {
     const { survey, token } = await signup();
     const started = gate();
     const release = gate();
     let calls = 0;
     let winner = "";
     transport(async (message) => {
-      const index = ++calls;
-      if (index === 1) winner = mailToken(message);
-      if (index === 2) started.open();
+      if (++calls === 1) {
+        winner = mailToken(message);
+        started.open();
+      }
       await release.promise;
-      return index === 1 ? accepted(message) : rejected(message);
+      return accepted(message);
     });
-    const requests = [
-      actor().studentWorkflow.resend({ id: survey.id }),
-      actor().studentWorkflow.resend({ id: survey.id }),
-    ];
-    const work = Promise.all(requests);
-    const settled = Promise.allSettled([...requests, work]);
+    const first = actor().studentWorkflow.resend({ id: survey.id });
+    const settled = Promise.allSettled([first]);
+    let secondResult: { emailSent: boolean | null } | undefined;
     try {
       await entered(started.promise);
+      secondResult = await actor().studentWorkflow.resend({ id: survey.id });
     } finally {
       release.open();
       await settled;
     }
-    expect((await work).map((result) => result.emailSent).sort()).toEqual([
-      false,
-      true,
+    expect([await first, secondResult]).toEqual([
+      { emailSent: true },
+      { emailSent: false },
     ]);
+    expect(calls).toBe(1);
     expect((await challenge(survey.id)).tokenHash).toBe(digest(winner));
     await expect(inspectSurvey(db, token)).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -594,19 +597,18 @@ describe("overlapping real-sender retries", () => {
     expect((await row(survey.id)).confirmedAt).not.toBeNull();
   });
 
-  it("reports a slow accepted resend as superseded without overwriting the winner", async () => {
-    const { survey } = await signup();
+  it("serializes a slow accepted resend without sending a competing dead-on-arrival replacement (#1013)", async () => {
+    const { survey, token } = await signup();
     const started = gate();
     const release = gate();
     let calls = 0;
-    let stale = "";
     let winner = "";
     transport(async (message) => {
       if (++calls === 1) {
-        stale = mailToken(message);
+        winner = mailToken(message);
         started.open();
         await release.promise;
-      } else winner = mailToken(message);
+      }
       return accepted(message);
     });
     let receiptReturned = false;
@@ -617,25 +619,26 @@ describe("overlapping real-sender retries", () => {
         return result;
       });
     const settled = Promise.allSettled([slow]);
-    let winningChallenge: Awaited<ReturnType<typeof challenge>>;
     try {
       await entered(started.promise);
       // The database audit has committed, but the API must still wait for its
       // owner's queued send/publication rather than exposing a pending receipt.
       await durableAudit("studentWorkflow.resend");
       expect(receiptReturned).toBe(false);
+      // A competing resend while SMTP is in flight must not send a second code that
+      // would leave the slower email dead-on-arrival.
       await expect(
         actor().studentWorkflow.resend({ id: survey.id }),
-      ).resolves.toEqual({ emailSent: true });
-      winningChallenge = await challenge(survey.id);
-      expect(winningChallenge.tokenHash).toBe(digest(winner));
+      ).resolves.toEqual({ emailSent: false });
+      expect(calls).toBe(1);
     } finally {
       release.open();
       await settled;
     }
-    await expect(slow).resolves.toEqual({ emailSent: false });
-    expect(await challenge(survey.id)).toEqual(winningChallenge);
-    await expect(inspectSurvey(db, stale)).rejects.toMatchObject({
+    await expect(slow).resolves.toEqual({ emailSent: true });
+    expect(calls).toBe(1);
+    expect((await challenge(survey.id)).tokenHash).toBe(digest(winner));
+    await expect(inspectSurvey(db, token)).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
     await confirmSurvey(db, winner, "DeliveryStudentPassword42");

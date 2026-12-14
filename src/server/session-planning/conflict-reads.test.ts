@@ -349,4 +349,81 @@ describe("fresh overlapping conflict reads", () => {
       ).toEqual([]);
     });
   });
+
+  it("excludes unswept expired offers (cutoffAt <= now, offer.startsAt <= now, source.startsAt <= now) (#1009)", async () => {
+    await withFixture(async (tx, f) => {
+      const futureSource = await tx.sessionPlanCohort.create({
+        data: {
+          planId: f.planId,
+          date,
+          startMin: 1000,
+          endMin: 1045,
+          startsAt: instant(1000),
+          endsAt: instant(1045),
+          roomId: f.roomId,
+        },
+      });
+      const pastSource = await tx.sessionPlanCohort.create({
+        data: {
+          planId: f.planId,
+          date,
+          startMin: 800,
+          endMin: 845,
+          startsAt: instant(800),
+          endsAt: instant(845),
+          roomId: f.roomId,
+        },
+      });
+
+      const makePending = async (
+        suffix: string,
+        cohortId: string,
+        offerStartMin: number,
+        cutoffMin: number,
+      ) => {
+        const req = await tx.sessionPlanningRequest.create({
+          data: {
+            id: `${f.prefix}-${suffix}`,
+            planId: f.planId,
+            cohortId,
+            kind: "EXTRA",
+            scope: "ONE",
+            participantIds: [f.tuteeIds[0]!],
+            status: "PENDING",
+          },
+        });
+        const offer = await tx.sessionPlanningOffer.create({
+          data: {
+            requestId: req.id,
+            sequence: 1,
+            authorKey: `tutor:${f.tutorId}`,
+            date,
+            startMin: offerStartMin,
+            endMin: offerStartMin + 45,
+            startsAt: instant(offerStartMin),
+            endsAt: instant(offerStartMin + 45),
+            roomId: f.roomId,
+            cutoffAt: instant(cutoffMin),
+          },
+        });
+        await tx.sessionPlanningRequest.update({
+          where: { id: req.id },
+          data: { currentOfferId: offer.id },
+        });
+        return req.id;
+      };
+
+      const liveId = await makePending("live", futureSource.id, 900, 900);
+      const expiredCutoffId = await makePending("expired-cutoff", futureSource.id, 900, 850);
+      const startedOfferId = await makePending("started-offer", futureSource.id, 860, 950);
+      const startedSourceId = await makePending("started-source", pastSource.id, 900, 900);
+      const owned = new Set([liveId, expiredCutoffId, startedOfferId, startedSourceId]);
+
+      const now = instant(870);
+      const holds = (
+        await readOverlappingHolds(tx, instant(860), instant(945), undefined, now)
+      ).filter((row) => owned.has(row.id));
+      expect(holds.map((row) => row.id)).toEqual([liveId]);
+    });
+  });
 });

@@ -4,6 +4,22 @@ import { notificationInAppEvent } from "~/lib/notification-details";
 export { eligibleReviewRecipient, reviewNotificationEvents } from "~/lib/notification-categories";
 import { reviewNotificationEvents } from "~/lib/notification-categories";
 
+/** Tutor-only interview notices carry applicant details and must not be delivered
+ * once a recipient's tutor access has been revoked. */
+export const tutorInterviewEmailEvents = [
+  "interview_scheduled",
+  "interview_panel_assigned",
+] as const;
+
+export function isTutorInterviewEvent(
+  event: string | null | undefined,
+): boolean {
+  return (
+    typeof event === "string" &&
+    (tutorInterviewEmailEvents as readonly string[]).includes(event)
+  );
+}
+
 /** Explicitly approved factual snapshots only. Private text/account changes stay generic. */
 export const detailedEmailEvents = [
   ...reviewNotificationEvents,

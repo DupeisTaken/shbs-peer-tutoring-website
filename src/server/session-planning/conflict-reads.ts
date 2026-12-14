@@ -81,6 +81,7 @@ export async function readOverlappingHolds(
   startsAt: Date,
   endsAt: Date,
   excludeRequestId?: string,
+  now = new Date(),
 ): Promise<OverlappingHold[]> {
   // Empty identifiers historically mean no exclusion, like an omitted value.
   const excluded = excludeRequestId?.length ? excludeRequestId : null;
@@ -109,15 +110,19 @@ export async function readOverlappingHolds(
     LEFT JOIN "SessionPlanExecution" executor ON executor."planId"=p.id
     JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId" AND o."requestId"=r.id
     WHERE r.status='PENDING' AND r.kind<>'CANCEL'
+      AND o."cutoffAt">${now} AND o."startsAt">${now}
       AND NOT EXISTS (SELECT 1 FROM "ScheduledProgramRefresh" refresh
         WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
           AND o."endsAt">refresh."executeAt")
       AND NOT EXISTS (SELECT 1 FROM "SessionPlanCohort" source
-        WHERE source.id=r."cohortId" AND (source."refreshSuppressed" OR EXISTS (
-          SELECT 1 FROM "ScheduledProgramRefresh" refresh
-          WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
-            AND source."endsAt">refresh."executeAt"
-            AND (source."startsAt">${new Date()} OR source."startsAt">refresh."updatedAt"))))
+        WHERE source.id=r."cohortId" AND (
+          source."startsAt"<=${now}
+          OR source."refreshSuppressed"
+          OR EXISTS (
+            SELECT 1 FROM "ScheduledProgramRefresh" refresh
+            WHERE refresh."sourceTermId"=p."termId" AND refresh.state='SCHEDULED'
+              AND source."endsAt">refresh."executeAt"
+              AND (source."startsAt">${now} OR source."startsAt">refresh."updatedAt"))))
       AND o."startsAt"<${endsAt} AND o."endsAt">${startsAt}
       AND (${excluded}::text IS NULL OR r.id<>${excluded})
   `;

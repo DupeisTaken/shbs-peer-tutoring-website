@@ -19,6 +19,10 @@ import {
   normalizeEmailLocale,
   type EmailLocale,
 } from "~/lib/email-locale";
+import {
+  isRequestAppealWindowOpen,
+  requestAppealUrl,
+} from "./request-appeal-token";
 
 export const requestNoticeSource = z.object({
   kind: z.enum(["application", "survey", "signup"]),
@@ -221,6 +225,7 @@ export async function currentRequestNotice(
     const current =
       !!source &&
       source.type === "INITIAL" &&
+      (source.status === "PENDING" || source.status === "INTERVIEW") &&
       source.email === row.recipient &&
       source.invalidityVersion === row.requestVersion &&
       !!source.invalidatedAt === row.requestInvalid;
@@ -252,18 +257,6 @@ export async function currentRequestNotice(
     const source = await tx.studentSurvey.findUnique({
       where: { id: row.requestId },
     });
-    const modernCapability = row.requestInvalid
-      ? await tx.studentSignupNotice.findUnique({
-          where: {
-            surveyId_invalidityVersion_kind: {
-              surveyId: row.requestId,
-              invalidityVersion: row.requestVersion,
-              kind: "INVALID_FLAGGED",
-            },
-          },
-          select: { id: true },
-        })
-      : null;
     const owner = source?.tuteeId
       ? await tx.studentProfileOwnership.findUnique({
           where: { tuteeId: source.tuteeId },
@@ -279,7 +272,7 @@ export async function currentRequestNotice(
     return {
       current:
         !!source &&
-        (!modernCapability || source.state === "OPEN") &&
+        source.state === "OPEN" &&
         source.email === row.recipient &&
         source.invalidityVersion === row.requestVersion &&
         !!source.invalidatedAt === row.requestInvalid,
@@ -289,13 +282,18 @@ export async function currentRequestNotice(
     };
   }
   if (row.requestKind === "signup") {
-    const source = await tx.tutee.findUnique({ where: { id: row.requestId } });
+    const source = await tx.tutee.findUnique({
+      where: { id: row.requestId },
+      include: { legacySignupDecline: { select: { tuteeId: true } } },
+    });
     const review = await tx.tuteeRequestInvalidity.findUnique({
       where: { tuteeId: row.requestId },
     });
     const current =
       !!source &&
       source.signupSource === "SELF_SERVICE" &&
+      source.status !== "INACTIVE" &&
+      !source.legacySignupDecline &&
       source.email === row.recipient &&
       review?.invalidityVersion === row.requestVersion &&
       !!review?.invalidatedAt === row.requestInvalid;
@@ -636,19 +634,22 @@ export async function admitRequestDelivery(
       return null;
     }
     const locale = await requestNoticeLocale(tx, row);
+    const admittedAt = new Date();
     const admitted = await tx.emailDelivery.update({
       where: { id },
       data: {
         status: "SENDING",
         attemptId: randomUUID(),
-        attemptStartedAt: new Date(),
+        attemptStartedAt: admittedAt,
         attempts: { increment: 1 },
       },
     });
     // Resolve only this receipt's captured flag version. Historical survey
-    // receipts never fall back to a generic appeal with different consequences.
-    const appealUrl =
-      source.kind === "survey" && row.requestInvalid
+    // receipts never fall back to a generic appeal with different consequences,
+    // and expired 90-day application/signup appeal links are never signed.
+    const appealUrl = !row.requestInvalid
+      ? null
+      : source.kind === "survey"
         ? await (
             await import("../student-signup-appeals")
           ).modernSignupAppealUrl(
@@ -657,7 +658,9 @@ export async function admitRequestDelivery(
             row.requestVersion!,
             row.recipient,
           )
-        : undefined;
+        : isRequestAppealWindowOpen(admitted.createdAt, admittedAt.getTime())
+          ? requestAppealUrl(admitted.id, admitted.createdAt)
+          : null;
     return { row: admitted, verified: current.verified, appealUrl, locale };
   });
 }

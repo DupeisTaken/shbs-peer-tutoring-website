@@ -76,11 +76,20 @@ describe("client-required notification primitives", () => {
       event: "tutor_optout_requested", context: {} }] });
   });
 
-  it("resolves tutor login identities without substituting participant IDs as recipients", async () => {
+  it("resolves active tutor login identities while excluding revoked, suspended, merged, and recovery-voided accounts (#1016)", async () => {
     const { client, createMany, findMany } = fixture();
     findMany.mockResolvedValue([{ id: "login" }]);
     await notifyTutors(["tutor", "tutor", ""], { title: "Participant update" }, client);
-    expect(findMany).toHaveBeenCalledWith({ where: { tutorId: { in: ["tutor"] } }, select: { id: true } });
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        tutorId: { in: ["tutor"] },
+        tutorAccessRevoked: false,
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+      },
+      select: { id: true },
+    });
     expect(createMany).toHaveBeenCalledWith({ data: [{ userId: "login", title: "Participant update", body: null, link: null }] });
   });
 

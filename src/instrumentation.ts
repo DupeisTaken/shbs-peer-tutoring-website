@@ -319,6 +319,8 @@ export async function register() {
         subscribeNotifyChannel("shbs_workers", (target) => {
           if (target === "session_planning" || target === "*") {
             wakeSessionPlanning?.({ immediate: true });
+          } else if (target === "session_planning_delivery") {
+            wakeSessionPlanning?.({ immediate: true, prep: false });
           }
           if (target === "notifications" || target === "*") {
             wakeNotification?.({ immediate: true });
@@ -389,6 +391,10 @@ export async function register() {
             "unhandled_rejection",
             extractSafeErrorMeta(reason),
           );
+          // Preserve Node 22's fail-fast crash behavior: attaching an
+          // unhandledRejection listener suppresses Node's default termination,
+          // so exit non-zero after logging sanitized error metadata.
+          process.exit(1);
         });
       } catch {
         /* Ignore optional unhandledRejection logger setup failure. */

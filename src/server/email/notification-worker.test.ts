@@ -1,31 +1,40 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { db } from "~/server/db";
+import { setPgListenerConnectedForTest } from "~/server/realtime/notify-bus";
 import {
+  computeNextRecurringReminderWakeMs,
   deliverNotifications,
   drainNotificationQueue,
+  emailDeliveryPriorityRank,
+  minEligibleSchoolCalendarDate,
+  partitionDeliveryLanes,
   startNotificationWorker,
   stopNotificationWorker,
+  wakeNotificationWorker,
 } from "./notification-delivery";
 
 const mocks = vi.hoisted(() => ({
-  available: true,
+  available: vi.fn<(category?: string) => boolean>(() => true),
   lease: vi.fn(),
   findUniqueOrThrow: vi.fn(),
   update: vi.fn(),
   send: vi.fn(),
   remindSchoolCalendar: vi.fn(),
   queueEventReminders: vi.fn(),
+  validateEventReminder: vi.fn(async () => true),
   admitIdentityNotice: vi.fn(),
   admitReminderNotice: vi.fn(),
   finishIdentityNotice: vi.fn(),
+  programSettingsFindUnique: vi.fn(async () => ({
+    emailNotificationsEnabled: true,
+    timeZone: "Asia/Shanghai",
+    notificationLocks: {},
+  })),
 }));
 vi.mock("~/server/db", () => ({
   db: {
     programSettings: {
-      findUnique: async () => ({
-        emailNotificationsEnabled: true,
-        timeZone: "Asia/Shanghai",
-        notificationLocks: {},
-      }),
+      findUnique: mocks.programSettingsFindUnique,
     },
     $queryRaw: mocks.lease,
     emailDelivery: {
@@ -36,11 +45,11 @@ vi.mock("~/server/db", () => ({
 }));
 vi.mock("./sender", () => ({
   emailSender: { send: mocks.send },
-  isEmailDeliveryAvailable: () => mocks.available,
+  isEmailDeliveryAvailable: (category?: string) => mocks.available(category),
 }));
 vi.mock("./event-reminders", () => ({
   queueEventReminders: mocks.queueEventReminders,
-  validateEventReminder: vi.fn(async () => true),
+  validateEventReminder: mocks.validateEventReminder,
 }));
 vi.mock("../school-calendar-notifications", () => ({
   remindUpcomingSchoolCalendar: mocks.remindSchoolCalendar,
@@ -53,19 +62,38 @@ vi.mock("./identity-notice-admission", () => ({
 }));
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.available = true;
+  mocks.available.mockReset().mockReturnValue(true);
+  mocks.programSettingsFindUnique.mockReset().mockResolvedValue({
+    emailNotificationsEnabled: true,
+    timeZone: "Asia/Shanghai",
+    notificationLocks: {},
+  });
   mocks.remindSchoolCalendar.mockResolvedValue(undefined);
-  mocks.queueEventReminders.mockResolvedValue(undefined);
+  mocks.queueEventReminders.mockResolvedValue(0);
+  mocks.validateEventReminder.mockResolvedValue(true);
   mocks.update.mockResolvedValue({ count: 0 });
   mocks.lease.mockResolvedValue([]);
+  setPgListenerConnectedForTest(false);
 });
 afterEach(async () => {
   await stopNotificationWorker();
-  (
-    globalThis as typeof globalThis & {
-      notificationWorkerShutdown?: boolean;
-    }
-  ).notificationWorkerShutdown = false;
+  const mutableDelivery = db.emailDelivery as unknown as Record<string, unknown>;
+  delete mutableDelivery.findMany;
+  delete mutableDelivery.findFirst;
+  setPgListenerConnectedForTest(false);
+  const g = globalThis as typeof globalThis & {
+    notificationWorkerShutdown?: boolean;
+    notificationWorkerRunning?: boolean;
+    notificationWakePending?: boolean;
+    notificationFollowUpTimer?: ReturnType<typeof setTimeout>;
+  };
+  g.notificationWorkerShutdown = false;
+  g.notificationWorkerRunning = false;
+  g.notificationWakePending = false;
+  if (g.notificationFollowUpTimer) {
+    clearTimeout(g.notificationFollowUpTimer);
+    g.notificationFollowUpTimer = undefined;
+  }
   vi.restoreAllMocks();
 });
 
@@ -94,7 +122,7 @@ describe("bounded notification queue draining", () => {
   });
 
   it("returns zero without leasing when both transports are unavailable", async () => {
-    mocks.available = false;
+    mocks.available.mockReturnValue(false);
     expect(await drainNotificationQueue()).toBe(0);
     expect(mocks.lease).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
@@ -542,5 +570,464 @@ describe("startNotificationWorker lifecycle and fault containment", () => {
     expect(mocks.queueEventReminders).toHaveBeenCalledTimes(1);
     expect(mocks.lease).toHaveBeenCalledTimes(2);
     expect(errorSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves an immediate wake arriving during an in-flight combined probe without overwriting nextProbeAt (#1012)", async () => {
+    setPgListenerConnectedForTest(true);
+    const mutableDelivery = db.emailDelivery as unknown as Record<string, unknown>;
+    mutableDelivery.findFirst = vi.fn(async () => null);
+    let resolveProbe: ((rows: unknown[]) => void) | undefined;
+    mocks.lease
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveProbe = resolve;
+          }),
+      )
+      .mockResolvedValue([
+        {
+          timeZone: "Asia/Shanghai",
+          emailEnabled: true,
+          drainDue: false,
+          nextDrainAt: null,
+          earliestCalDate: null,
+          nextNonRecurringDueAt: null,
+          recurringSlots: [],
+          calendarOverrides: [],
+        },
+      ]);
+
+    startNotificationWorker();
+    expect(mocks.lease).toHaveBeenCalledTimes(1);
+
+    // Concurrent wake arrives while the probe is still in flight.
+    wakeNotificationWorker({ immediate: true });
+    expect(mocks.lease).toHaveBeenCalledTimes(1);
+
+    // First probe returns idle (would otherwise sleep 60 minutes).
+    resolveProbe?.([
+      {
+        timeZone: "Asia/Shanghai",
+        emailEnabled: true,
+        drainDue: false,
+        nextDrainAt: null,
+        earliestCalDate: null,
+        nextNonRecurringDueAt: null,
+        recurringSlots: [],
+        calendarOverrides: [],
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Follow-up probe runs immediately via 0ms timer rather than sleeping 60 minutes.
+    expect(mocks.lease).toHaveBeenCalledTimes(2);
+  });
+
+  it("suppresses a pending immediate wake when stopNotificationWorker is called mid-tick (#1012)", async () => {
+    let releaseCalendar: (() => void) | undefined;
+    mocks.remindSchoolCalendar.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseCalendar = resolve;
+        }),
+    );
+
+    let stopping: Promise<void> | undefined;
+    try {
+      startNotificationWorker();
+      expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(1);
+      wakeNotificationWorker({ immediate: true });
+      stopping = stopNotificationWorker();
+      releaseCalendar?.();
+      releaseCalendar = undefined;
+      await stopping;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(mocks.remindSchoolCalendar).toHaveBeenCalledTimes(1);
+      expect(mocks.lease).not.toHaveBeenCalled();
+    } finally {
+      releaseCalendar?.();
+      await Promise.allSettled(stopping ? [stopping] : []);
+    }
+  });
+});
+
+describe("batching, channel isolation, and wake math (#1005, #1012)", () => {
+  function sampleRow(
+    id: string,
+    overrides: Partial<{
+      category: string;
+      userId: string;
+      recipient: string;
+      event: string;
+      createdAt: Date;
+    }> = {},
+  ) {
+    const email = overrides.recipient ?? `${id}@example.test`;
+    return {
+      id,
+      status: "PENDING",
+      category: overrides.category ?? "info",
+      event: overrides.event ?? "program_update",
+      context: null,
+      destination: "/dashboard",
+      recipient: email,
+      preferenceTopic: null,
+      previousPrimary: false,
+      attempts: 0,
+      userId: overrides.userId ?? `user-${id}`,
+      createdAt: overrides.createdAt ?? new Date("2026-10-28T07:30:00Z"),
+      user: {
+        id: overrides.userId ?? `user-${id}`,
+        email,
+        role: "TUTOR",
+        emailLocale: "en",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        emailSecondaryRecipients: true,
+        emailReviewRequests: true,
+        emailEventReminders: true,
+        emailMessages: true,
+        emailInfo: true,
+        emails: [{ email, verifiedAt: new Date("2026-10-01T00:00:00Z") }],
+        notificationPreferences: [],
+      },
+    };
+  }
+
+  it("batches claimed EmailDelivery reads, reuses programSettings once, and isolates SECURITY from slow PROGRAM SMTP (#1005)", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret");
+    const leaseUntil = new Date("2026-10-28T07:35:00Z");
+    const secRow = sampleRow("sec-1", {
+      category: "security",
+      event: "security_changed",
+      userId: "u-sec",
+    });
+    const progRow1 = sampleRow("prog-1", {
+      category: "info",
+      userId: "u-prog-1",
+    });
+    const progRow2 = sampleRow("prog-2", {
+      category: "info",
+      userId: "u-prog-1",
+      recipient: "prog-1-secondary@example.test",
+    });
+    progRow2.user.email = progRow1.recipient;
+    progRow2.user.emails = [
+      { email: progRow1.recipient, verifiedAt: new Date("2026-10-01T00:00:00Z") },
+      { email: progRow2.recipient, verifiedAt: new Date("2026-10-01T00:00:00Z") },
+    ];
+    const findMany = vi.fn(async () => [progRow1, progRow2, secRow]);
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = findMany;
+    mocks.lease.mockResolvedValueOnce([
+      { id: "sec-1", leaseUntil, attemptId: null },
+      { id: "prog-1", leaseUntil, attemptId: null },
+      { id: "prog-2", leaseUntil, attemptId: null },
+    ]);
+    mocks.admitIdentityNotice.mockResolvedValue("attempt-token");
+    mocks.finishIdentityNotice.mockResolvedValue(undefined);
+
+    const events: string[] = [];
+    let releaseSlowProgram: (() => void) | undefined;
+    mocks.send.mockImplementation(async (message: { category: string; to: string }) => {
+      events.push(`start:${message.category}:${message.to}`);
+      if (message.to === progRow1.recipient) {
+        await new Promise<void>((resolve) => {
+          releaseSlowProgram = resolve;
+        });
+      }
+      events.push(`end:${message.category}:${message.to}`);
+    });
+
+    try {
+      const delivering = deliverNotifications(10);
+      // SECURITY must finish while PROGRAM row 1 is still stalled, and same-user
+      // PROGRAM row 2 must NOT start until PROGRAM row 1 completes.
+      await vi.waitFor(() => {
+        expect(events).toContain(`end:SECURITY:${secRow.recipient}`);
+        expect(events).toContain(`start:PROGRAM:${progRow1.recipient}`);
+      });
+      expect(events).not.toContain(`start:PROGRAM:${progRow2.recipient}`);
+
+      releaseSlowProgram?.();
+      releaseSlowProgram = undefined;
+      expect(await delivering).toBe(3);
+
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(mocks.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(mocks.programSettingsFindUnique).toHaveBeenCalledTimes(1);
+      expect(events.indexOf(`end:PROGRAM:${progRow1.recipient}`)).toBeLessThan(
+        events.indexOf(`start:PROGRAM:${progRow2.recipient}`),
+      );
+    } finally {
+      releaseSlowProgram?.();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not run duplicate pre-admission validateEventReminder before admitReminderNotice (#1005)", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret");
+    const leaseUntil = new Date("2026-10-28T07:35:00Z");
+    const reminderRow = sampleRow("rem-1", {
+      category: "reminder",
+      event: "meeting_upcoming",
+    });
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [reminderRow],
+    );
+    mocks.lease.mockResolvedValueOnce([
+      { id: "rem-1", leaseUntil, attemptId: null },
+    ]);
+    mocks.admitReminderNotice.mockResolvedValueOnce("attempt-rem");
+    mocks.send.mockResolvedValueOnce(undefined);
+    mocks.finishIdentityNotice.mockResolvedValueOnce(undefined);
+    try {
+      expect(await deliverNotifications(10)).toBe(1);
+      expect(mocks.validateEventReminder).not.toHaveBeenCalled();
+      expect(mocks.admitReminderNotice).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("checks actionable availability/lease bounds in the idle guard so retrying rows allow idle backoff (#1012)", async () => {
+    const findFirst = vi.fn(async () => null);
+    (db.emailDelivery as unknown as Record<string, unknown>).findFirst =
+      findFirst;
+
+    expect(await deliverNotifications(10)).toBe(0);
+    expect(findFirst).toHaveBeenCalledTimes(1);
+    expect(mocks.lease).not.toHaveBeenCalled();
+    const whereArg = (findFirst.mock.calls as unknown[][])[0]?.[0] as {
+      where?: { OR?: unknown[] };
+    };
+    expect(JSON.stringify(whereArg)).toContain("availableAt");
+    expect(JSON.stringify(whereArg)).toContain("leaseUntil");
+    expect(JSON.stringify(whereArg)).toContain("attemptStartedAt");
+  });
+
+  it("computes minEligibleSchoolCalendarDate across the 12:00 noon cutoff so Day 2 reminders are not masked (#1012)", () => {
+    expect(
+      minEligibleSchoolCalendarDate(
+        new Date("2026-11-01T03:59:00Z"), // 11:59 Asia/Shanghai
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-11-01");
+    expect(
+      minEligibleSchoolCalendarDate(
+        new Date("2026-11-01T04:00:00Z"), // 12:00 Asia/Shanghai
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-11-02");
+    expect(
+      minEligibleSchoolCalendarDate(
+        new Date("2026-11-01T10:00:00Z"), // 18:00 Asia/Shanghai
+        "Asia/Shanghai",
+      ),
+    ).toBe("2026-11-02");
+  });
+
+  it("honors SchoolCalendarDay weekend make-up days, weekday swaps, and holiday closures in computeNextRecurringReminderWakeMs (#1012)", () => {
+    // 2026-11-07 is Saturday (civil 6). Override makes it follow Monday (1) timetable.
+    const monday1500Slot = 1 * 1440 + 15 * 60; // Monday 15:00
+    const friMorningUtc = Date.parse("2026-11-06T01:00:00Z"); // Fri 09:00 Asia/Shanghai
+    const wakeMakeup = computeNextRecurringReminderWakeMs(
+      friMorningUtc,
+      "Asia/Shanghai",
+      [monday1500Slot],
+      [
+        {
+          date: "2026-11-07",
+          isSchoolDay: true,
+          timetableWeekday: 1,
+          active: true,
+        },
+      ],
+    );
+    // 24h before Saturday 2026-11-07 15:00 Asia/Shanghai = Friday 2026-11-06 15:00 Asia/Shanghai (07:00Z)
+    expect(wakeMakeup).toBe(Date.parse("2026-11-06T07:00:00Z"));
+
+    // Without the override, the next Monday slot is Monday 2026-11-09 15:00 (24h lead = Sun 2026-11-08 07:00Z).
+    const wakeNormal = computeNextRecurringReminderWakeMs(
+      friMorningUtc,
+      "Asia/Shanghai",
+      [monday1500Slot],
+      [],
+    );
+    expect(wakeNormal).toBe(Date.parse("2026-11-08T07:00:00Z"));
+
+    // If Monday 2026-11-09 is closed (holiday), wake skips it cleanly (returns null within 8-day window).
+    const wakeHoliday = computeNextRecurringReminderWakeMs(
+      friMorningUtc,
+      "Asia/Shanghai",
+      [monday1500Slot],
+      [
+        {
+          date: "2026-11-09",
+          isSchoolDay: false,
+          timetableWeekday: null,
+          active: true,
+        },
+      ],
+    );
+    expect(wakeHoliday).toBeNull();
+  });
+
+  it("exposes strict priority tiers and deterministic channel lane partitioning (#1005)", () => {
+    expect(emailDeliveryPriorityRank("security")).toBeLessThan(
+      emailDeliveryPriorityRank("request_service"),
+    );
+    expect(emailDeliveryPriorityRank("request_service")).toBe(
+      emailDeliveryPriorityRank("school_hours"),
+    );
+    expect(emailDeliveryPriorityRank("school_hours")).toBeLessThan(
+      emailDeliveryPriorityRank("reminder"),
+    );
+    expect(emailDeliveryPriorityRank("reminder")).toBeLessThan(
+      emailDeliveryPriorityRank("review"),
+    );
+    expect(emailDeliveryPriorityRank("review")).toBe(
+      emailDeliveryPriorityRank("messages"),
+    );
+    expect(emailDeliveryPriorityRank("messages")).toBeLessThan(
+      emailDeliveryPriorityRank("info"),
+    );
+
+    const lanes = partitionDeliveryLanes([
+      { id: "s1", category: "security", userId: "u1", recipient: "a@x" },
+      { id: "p1", category: "info", userId: "u1", recipient: "a@x" },
+      { id: "p2", category: "info", userId: "u2", recipient: "b@x" },
+      { id: "p3", category: "info", userId: "u1", recipient: "a2@x" },
+    ]);
+    expect(lanes.security.map((b) => b.map((r) => r.id))).toEqual([["s1"]]);
+    expect(lanes.program.map((b) => b.map((r) => r.id))).toEqual([
+      ["p1", "p3"],
+      ["p2"],
+    ]);
+  });
+
+  it("stops dispatching remaining rows and releases their leases on post-SMTP completionError even without shutdown (#1005)", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret");
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const leaseUntil = new Date("2026-10-28T07:35:00Z");
+    const row1 = sampleRow("comp-1", { userId: "same-user", recipient: "u1@example.test" });
+    const row2 = sampleRow("comp-2", { userId: "same-user", recipient: "u2@example.test" });
+    row2.user.email = row1.recipient;
+    row2.user.emails = [
+      { email: row1.recipient, verifiedAt: new Date("2026-10-01T00:00:00Z") },
+      { email: row2.recipient, verifiedAt: new Date("2026-10-01T00:00:00Z") },
+    ];
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [row1, row2],
+    );
+    const leases = [
+      { id: "comp-1", leaseUntil, attemptId: null },
+      { id: "comp-2", leaseUntil, attemptId: null },
+    ];
+    mocks.lease.mockResolvedValueOnce(leases);
+    mocks.admitIdentityNotice.mockResolvedValue("attempt-1");
+    mocks.send.mockResolvedValue(undefined);
+    mocks.finishIdentityNotice.mockRejectedValueOnce(new Error("DB finish failed"));
+
+    try {
+      await expect(deliverNotifications(10)).rejects.toThrow(
+        "Email completion failed; retained admitted delivery evidence.",
+      );
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+      expect(mocks.update).toHaveBeenCalledWith({
+        where: {
+          status: { in: ["PENDING", "SENDING"] },
+          OR: [leases[1]],
+        },
+        data: { leaseUntil: null },
+      });
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("backs off all claimed leases cleanly when batched findMany fails without double-releasing in finally (#1005)", async () => {
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const leaseUntil = new Date("2026-10-28T07:35:00Z");
+    const leases = [
+      { id: "b-1", leaseUntil, attemptId: null },
+      { id: "b-2", leaseUntil, attemptId: null },
+    ];
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => {
+        throw new Error("Transient batch read failure");
+      },
+    );
+    mocks.lease.mockResolvedValueOnce(leases);
+
+    const before = Date.now();
+    expect(await deliverNotifications(10)).toBe(0);
+    expect(errorSpy).toHaveBeenCalled();
+    const leaseReleaseUpdates = (
+      mocks.update.mock.calls as Array<
+        [{ where?: Record<string, unknown>; data?: { status?: string; leaseUntil?: null; availableAt?: Date } }]
+      >
+    ).filter(
+      ([arg]) =>
+        arg?.data?.leaseUntil === null &&
+        arg?.data?.status === undefined &&
+        arg?.where?.OR,
+    );
+    expect(leaseReleaseUpdates).toHaveLength(1);
+    expect(leaseReleaseUpdates[0]![0].data?.availableAt?.getTime()).toBeGreaterThanOrEqual(
+      before + 59_000,
+    );
+  });
+
+  it("counts terminally skipped reminders toward processed while leaving contention deferrals at 0 (#1005)", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "synthetic-secret");
+    const leaseUntil = new Date("2026-10-28T07:35:00Z");
+    const expiredRow = sampleRow("rem-expired", {
+      category: "reminder",
+      event: "meeting_upcoming",
+      userId: "u-exp",
+    });
+    const busyRow = sampleRow("rem-busy", {
+      category: "reminder",
+      event: "meeting_upcoming",
+      userId: "u-busy",
+    });
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [expiredRow, busyRow],
+    );
+    mocks.lease.mockResolvedValueOnce([
+      { id: "rem-expired", leaseUntil, attemptId: null },
+      { id: "rem-busy", leaseUntil, attemptId: null },
+    ]);
+    mocks.admitReminderNotice.mockImplementation(
+      async (
+        _db: unknown,
+        id: string,
+        _lease: unknown,
+        _attempt: unknown,
+        _row: unknown,
+        outcome?: { terminal?: boolean; deferred?: boolean },
+      ) => {
+        if (id === "rem-expired" && outcome) outcome.terminal = true;
+        if (id === "rem-busy" && outcome) outcome.deferred = true;
+        return null;
+      },
+    );
+
+    try {
+      expect(await deliverNotifications(10)).toBe(1);
+      expect(mocks.send).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

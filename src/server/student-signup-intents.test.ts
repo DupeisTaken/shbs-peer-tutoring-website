@@ -1150,3 +1150,85 @@ it("enforces single-subject drop cooldown, stamps reopenedAt, and resets priorit
     originalPriorityAt.getTime(),
   );
 });
+
+it("eagerly expires an overdue unconfirmed survey in stageStudentSignupIntent and accepts a fresh signup (#1013)", async () => {
+  const { row, payload } = await existing({ confirmed: false });
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { verificationDueAt: new Date(Date.now() - 60_000) },
+  });
+  const fresh = await staged({
+    ...payload,
+    preferredContact: "Fresh request after overdue expiry",
+  });
+  expect(fresh.intent.surveyId).not.toBe(row.id);
+  expect(
+    await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } }),
+  ).toMatchObject({ state: "DISQUALIFIED" });
+  expect(
+    await db.studentSurvey.findUniqueOrThrow({
+      where: { id: fresh.intent.surveyId },
+    }),
+  ).toMatchObject({ state: "OPEN" });
+});
+
+it("serializes concurrent resendStudentSignupIntent calls so the newest delivered code is never dead-on-arrival (#1013)", async () => {
+  const payload = await answers();
+  const accepted = await staged(payload);
+  fixtures.send.mockClear();
+  let releaseFirstSend!: () => void;
+  const firstSendStarted = new Promise<void>((resolve) => {
+    fixtures.send.mockImplementationOnce(async () => {
+      resolve();
+      await new Promise<void>((done) => {
+        releaseFirstSend = done;
+      });
+    });
+  });
+  const firstPromise = resendStudentSignupIntent(db, accepted.intent.id, email);
+  await firstSendStarted;
+  const secondResult = await resendStudentSignupIntent(
+    db,
+    accepted.intent.id,
+    email,
+  );
+  releaseFirstSend();
+  const firstResult = await firstPromise;
+
+  expect(firstResult).toEqual({ emailSent: true });
+  expect(secondResult).toEqual({ emailSent: false });
+  expect(fixtures.send).toHaveBeenCalledTimes(1);
+  const deliveredCode = fixtures.send.mock.lastCall![0].presentation!.code!;
+  const verified = await verifyStudentSignupIntent(
+    db,
+    accepted.intent.id,
+    email,
+    deliveredCode,
+  );
+  expect(verified.intent.id).toBe(accepted.intent.id);
+});
+
+it("rejects completing a public signup intent that drops the only remaining active subject (#1013)", async () => {
+  const { user, row, payload } = await existing();
+  await db.studentRequestReview.create({
+    data: {
+      surveyId: row.id,
+      kind: "SUBJECT_DROP",
+      requestedByUserId: user.id,
+      state: "APPROVED",
+      subjectId: "math",
+      reason: "Dropped math",
+      resolvedAt: new Date(),
+      reopenEligibleAt: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+    },
+  });
+  const zeroActive = await staged({
+    ...payload,
+    firstChoiceId: "math",
+    secondChoiceId: undefined,
+  });
+  const invite = await invitation(zeroActive.intent.id);
+  await expect(
+    redeemAccountInvitation(db, { ...profile, ...invite }, user.id),
+  ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+});

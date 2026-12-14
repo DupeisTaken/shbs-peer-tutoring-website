@@ -36,6 +36,7 @@ vi.mock("~/server/transactions", async (importOriginal) => {
 
 import {
   assertRequestNoticeManager,
+  currentRequestNotice,
   requestNoticeLocale,
   retryRequestNotice,
 } from "./request-notice";
@@ -47,6 +48,8 @@ function makeTx(overrides?: {
   alias?: Record<string, unknown> | null;
   survey?: Record<string, unknown> | null;
   application?: Record<string, unknown> | null;
+  tutee?: Record<string, unknown> | null;
+  tuteeReview?: Record<string, unknown> | null;
   regCode?: Record<string, unknown> | null;
   ownership?: Record<string, unknown> | null;
 }) {
@@ -86,7 +89,11 @@ function makeTx(overrides?: {
       findUnique: vi.fn(async () => overrides?.ownership ?? null),
     },
     tutee: {
+      findUnique: vi.fn(async () => overrides?.tutee ?? null),
       count: vi.fn(async () => 0),
+    },
+    tuteeRequestInvalidity: {
+      findUnique: vi.fn(async () => overrides?.tuteeReview ?? null),
     },
     emailDelivery: {
       findFirst: vi.fn(async () => null),
@@ -237,5 +244,138 @@ describe("request-notice and request-appeal guards (#1092)", () => {
       },
       select: { id: true },
     });
+  });
+
+  it.each(["RECALLED", "DISQUALIFIED", "ABORTED", "INVALID_REJECTED"] as const)(
+    "supersedes survey notices when StudentSurvey.state is terminal %s for both invalid and cleared notices (#1017)",
+    async (state) => {
+      for (const requestInvalid of [true, false]) {
+        const tx = makeTx({
+          survey: {
+            id: "survey-1",
+            state,
+            email: "student@example.test",
+            invalidityVersion: 2,
+            invalidatedAt: requestInvalid ? new Date() : null,
+            confirmedAt: new Date(),
+            tuteeId: null,
+          },
+        });
+        expect(
+          await currentRequestNotice(tx as unknown as DomainDb, {
+            requestKind: "survey",
+            requestId: "survey-1",
+            requestVersion: 2,
+            requestInvalid,
+            recipient: "student@example.test",
+          }),
+        ).toMatchObject({ current: false });
+      }
+    },
+  );
+
+  it.each(["ACCEPTED", "REJECTED", "RECALLED"] as const)(
+    "supersedes application notices when TutorApplication.status is decided/terminal %s (#1017)",
+    async (status) => {
+      for (const requestInvalid of [true, false]) {
+        const tx = makeTx({
+          application: {
+            id: "app-1",
+            type: "INITIAL",
+            status,
+            email: "applicant@example.test",
+            invalidityVersion: 2,
+            invalidatedAt: requestInvalid ? new Date() : null,
+          },
+        });
+        expect(
+          await currentRequestNotice(tx as unknown as DomainDb, {
+            requestKind: "application",
+            requestId: "app-1",
+            requestVersion: 2,
+            requestInvalid,
+            recipient: "applicant@example.test",
+          }),
+        ).toMatchObject({ current: false });
+      }
+    },
+  );
+
+  it.each(["PENDING", "INTERVIEW"] as const)(
+    "keeps application notices current while TutorApplication.status is %s (#1017)",
+    async (status) => {
+      const tx = makeTx({
+        application: {
+          id: "app-1",
+          type: "INITIAL",
+          status,
+          email: "applicant@example.test",
+          invalidityVersion: 1,
+          invalidatedAt: new Date(),
+        },
+      });
+      expect(
+        await currentRequestNotice(tx as unknown as DomainDb, {
+          requestKind: "application",
+          requestId: "app-1",
+          requestVersion: 1,
+          requestInvalid: true,
+          recipient: "applicant@example.test",
+        }),
+      ).toEqual({ current: true, verified: false });
+    },
+  );
+
+  it("supersedes legacy signup notices when Tutee is INACTIVE or has a LegacySignupDecline (#1017)", async () => {
+    const baseReview = { invalidityVersion: 2, invalidatedAt: null };
+    const row = {
+      requestKind: "signup",
+      requestId: "tutee-1",
+      requestVersion: 2,
+      requestInvalid: false,
+      recipient: "legacy@example.test",
+    };
+
+    const inactiveTx = makeTx({
+      tutee: {
+        id: "tutee-1",
+        signupSource: "SELF_SERVICE",
+        status: "INACTIVE",
+        email: "legacy@example.test",
+        legacySignupDecline: null,
+      },
+      tuteeReview: baseReview,
+    });
+    expect(
+      await currentRequestNotice(inactiveTx as unknown as DomainDb, row),
+    ).toEqual({ current: false, verified: false });
+
+    const declinedTx = makeTx({
+      tutee: {
+        id: "tutee-1",
+        signupSource: "SELF_SERVICE",
+        status: "PENDING",
+        email: "legacy@example.test",
+        legacySignupDecline: { tuteeId: "tutee-1" },
+      },
+      tuteeReview: baseReview,
+    });
+    expect(
+      await currentRequestNotice(declinedTx as unknown as DomainDb, row),
+    ).toEqual({ current: false, verified: false });
+
+    const activeTx = makeTx({
+      tutee: {
+        id: "tutee-1",
+        signupSource: "SELF_SERVICE",
+        status: "PENDING",
+        email: "legacy@example.test",
+        legacySignupDecline: null,
+      },
+      tuteeReview: baseReview,
+    });
+    expect(
+      await currentRequestNotice(activeTx as unknown as DomainDb, row),
+    ).toEqual({ current: true, verified: false });
   });
 });

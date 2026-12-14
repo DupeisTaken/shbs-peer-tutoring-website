@@ -180,18 +180,26 @@ async function tutoringAllowed(
   }));
 }
 
+type PreloadedReminderCohort = NonNullable<
+  Awaited<ReturnType<typeof readCurrentSessionReminderCohort>>
+>;
+
 async function datedOccurrence(
   client: DomainDb,
   sourceId: string,
   startsAt: Date,
   timeZone: string,
   readOnly = false,
+  preloadedCohort?: PreloadedReminderCohort | null,
 ): Promise<Occurrence | null> {
-  const cohort = await readCurrentSessionReminderCohort(
-    client,
-    sourceId,
-    readOnly ? { readOnly: true } : undefined,
-  );
+  const cohort =
+    preloadedCohort?.id === sourceId
+      ? preloadedCohort
+      : await readCurrentSessionReminderCohort(
+          client,
+          sourceId,
+          readOnly ? { readOnly: true } : undefined,
+        );
   if (
     cohort?.startsAt.getTime() !== startsAt.getTime() ||
     cohort.plan.timeZone !== timeZone
@@ -361,6 +369,7 @@ async function occurrence(
   startsAt: Date,
   timeZone: string,
   readOnly = false,
+  preloadedCohort?: PreloadedReminderCohort | null,
 ): Promise<Occurrence | null> {
   if (kind === "interview" || kind === "meeting") {
     const features = await getFeatures(client);
@@ -435,31 +444,55 @@ async function occurrence(
   }
   if (!(await tutoringAllowed(client, startsAt, timeZone, kind === "tutoring_cohort"))) return null;
   if (kind === "tutoring_cohort")
-    return datedOccurrence(client, sourceId, startsAt, timeZone, readOnly);
-  const pairings = await client.pairing.findMany({
-    where: { AND: [
-      kind === "tutoring_group" ? { groupId: sourceId } : { id: sourceId, groupId: null },
-      { id: { notIn: await supersededPairingIds(client) } },
-    ] },
-    orderBy: { id: "asc" },
-    include: {
-      term: true,
-      tutor: { select: { status: true, englishName: true } },
-      room: { select: { name: true } },
-      tutees: {
-        include: {
-          tutee: {
-            select: {
-              id: true,
-              englishName: true,
-              status: true,
-              user: { select: { id: true } },
-            },
+    return datedOccurrence(
+      client,
+      sourceId,
+      startsAt,
+      timeZone,
+      readOnly,
+      preloadedCohort,
+    );
+  const pairingInclude = {
+    term: true,
+    tutor: { select: { status: true, englishName: true } },
+    room: { select: { name: true } },
+    tutees: {
+      include: {
+        tutee: {
+          select: {
+            id: true,
+            englishName: true,
+            status: true,
+            user: { select: { id: true } },
           },
         },
       },
     },
-  });
+  } satisfies Prisma.PairingInclude;
+  let pairings: Prisma.PairingGetPayload<{ include: typeof pairingInclude }>[];
+  if (kind === "tutoring") {
+    const superseded = await supersededPairingIds(client, [sourceId]);
+    if (superseded.includes(sourceId)) return null;
+    pairings = await client.pairing.findMany({
+      where: { id: sourceId, groupId: null },
+      orderBy: { id: "asc" },
+      include: pairingInclude,
+    });
+  } else {
+    const candidates = await client.pairing.findMany({
+      where: { groupId: sourceId },
+      orderBy: { id: "asc" },
+      include: pairingInclude,
+    });
+    if (!candidates.length) return null;
+    const superseded = new Set(
+      await supersededPairingIds(
+        client,
+        candidates.map((row) => row.id),
+      ),
+    );
+    pairings = candidates.filter((row) => !superseded.has(row.id));
+  }
   if (!pairings.length) return null;
   const wall = programDateTimeInput(startsAt, timeZone);
   const date = wall.slice(0, 10);
@@ -678,8 +711,8 @@ async function enqueueOccurrence(
       take: PAGE_SIZE,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
-    for (const user of users) {
-      const deliveries = due.flatMap((leadMinutes) => {
+    const pageDeliveries = users.flatMap((user) =>
+      due.flatMap((leadMinutes) => {
         const context: ReminderContext = {
           kind,
           sourceId,
@@ -713,45 +746,77 @@ async function enqueueOccurrence(
                   : "/schedule#tutor-meetings",
           availableAt: now,
         }));
-      });
-      const createdCount = deliveries.length
-        ? (
-            await client.emailDelivery.createMany({
-              data: deliveries,
-              skipDuplicates: true,
-            })
-          ).count
-        : 0;
-      queued += createdCount;
-      if (createdCount < deliveries.length) {
-        for (const delivery of deliveries) {
-          // Refresh obsolete unsent snapshots at the same occurrence, but never
-          // mutate a leased/in-flight or accepted message and never resend SENT.
-          queued += (
-            await client.emailDelivery.updateMany({
-              where: {
-                reminderKey: delivery.reminderKey,
-                status: { in: ["PENDING", "SKIPPED"] },
-                leaseUntil: null,
-                NOT: {
-                  context: {
-                    path: ["fingerprint"],
-                    equals: delivery.context.fingerprint,
-                  },
+      }),
+    );
+    const createdCount = pageDeliveries.length
+      ? (
+          await client.emailDelivery.createMany({
+            data: pageDeliveries,
+            skipDuplicates: true,
+          })
+        ).count
+      : 0;
+    queued += createdCount;
+    if (createdCount < pageDeliveries.length) {
+      // Refresh only unsent, unleased snapshots whose fingerprint actually changed.
+      // One indexed lookup avoids N per-delivery UPDATE queries on repeat sweeps
+      // during the 10-minute grace window when the occurrence is unchanged.
+      let toRefresh = pageDeliveries;
+      if (typeof client.emailDelivery.findMany === "function") {
+        const staleRows = await client.emailDelivery.findMany({
+          where: {
+            reminderKey: {
+              in: pageDeliveries.map((delivery) => delivery.reminderKey),
+            },
+            status: { in: ["PENDING", "SKIPPED"] },
+            leaseUntil: null,
+            NOT: {
+              context: {
+                path: ["fingerprint"],
+                equals: current.fingerprint,
+              },
+            },
+          },
+          select: { reminderKey: true },
+        });
+        const staleKeys = new Set(
+          staleRows
+            .map((row) => row.reminderKey)
+            .filter((key): key is string => typeof key === "string"),
+        );
+        toRefresh = staleKeys.size
+          ? pageDeliveries.filter((delivery) =>
+              staleKeys.has(delivery.reminderKey),
+            )
+          : [];
+      }
+      for (const delivery of toRefresh) {
+        // Refresh obsolete unsent snapshots at the same occurrence, but never
+        // mutate a leased/in-flight or accepted message and never resend SENT.
+        queued += (
+          await client.emailDelivery.updateMany({
+            where: {
+              reminderKey: delivery.reminderKey,
+              status: { in: ["PENDING", "SKIPPED"] },
+              leaseUntil: null,
+              NOT: {
+                context: {
+                  path: ["fingerprint"],
+                  equals: delivery.context.fingerprint,
                 },
               },
-              data: {
-                context: delivery.context,
-                destination: delivery.destination,
-                status: "PENDING",
-                completedAt: null,
-                availableAt: now,
-                attempts: 0,
-                lastError: null,
-              },
-            })
-          ).count;
-        }
+            },
+            data: {
+              context: delivery.context,
+              destination: delivery.destination,
+              status: "PENDING",
+              completedAt: null,
+              availableAt: now,
+              attempts: 0,
+              lastError: null,
+            },
+          })
+        ).count;
       }
     }
     cursor = users.length === PAGE_SIZE ? users.at(-1)!.id : undefined;
@@ -1038,6 +1103,7 @@ export async function validateEventReminder(
     reminderKey?: string | null;
   },
   now = new Date(),
+  options?: { preloadedCohort?: PreloadedReminderCohort | null },
 ) {
   const parsed = contextSchema.safeParse(row.context);
   if (!parsed.success || !row.userId) return false;
@@ -1063,6 +1129,8 @@ export async function validateEventReminder(
     context.sourceId,
     new Date(context.startsAt),
     context.timeZone,
+    false,
+    options?.preloadedCohort,
   );
   if (current?.fingerprint !== context.fingerprint) return false;
   if (JSON.stringify(current.recurrence) !== JSON.stringify(context.recurrence))
