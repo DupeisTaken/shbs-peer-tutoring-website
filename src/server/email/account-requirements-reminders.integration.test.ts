@@ -364,7 +364,7 @@ it("skips delivery during pre-SMTP admission if the member finishes their missin
   const tuteeRow = await db.emailDelivery.findFirstOrThrow({
     where: { userId: tuteeUserId },
   });
-  const leaseUntil = new Date(mondayNoon.getTime() + 5 * 60_000);
+  const leaseUntil = new Date(Date.now() + 5 * 60_000);
   await db.emailDelivery.update({
     where: { id: tuteeRow.id },
     data: { leaseUntil },

@@ -22,7 +22,6 @@ import {
   computeMissingProfileFields,
   type RequiredProfileField,
 } from "~/lib/profile-completion";
-import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { db } from "~/server/db";
 import {
   findAccountPolicy,
@@ -646,9 +645,15 @@ export async function queueAccountRequirementsReminders(
   return queued;
 }
 
-async function tryProtocol(tx: TransactionDb, key: string) {
+/**
+ * Acquire a shared non-blocking transaction advisory lock on a protocol key.
+ * All domain writers acquire exclusive locks on these keys, so a shared try-lock
+ * still fails fast (and defers 30s) on any active writer while allowing parallel
+ * PROGRAM-lane workers to admit reminders for distinct users concurrently.
+ */
+async function trySharedProtocol(tx: TransactionDb, key: string) {
   const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
-    SELECT pg_try_advisory_xact_lock(hashtextextended(${key}, 0)) AS locked`;
+    SELECT pg_try_advisory_xact_lock_shared(hashtextextended(${key}, 0)) AS locked`;
   if (!result?.locked) throw new ReminderSourceBusy();
 }
 
@@ -757,13 +762,14 @@ export async function admitAccountRequirementsDelivery(
             // Canonical lock order: program:period -> identity:username-namespace
             // -> email-notifications-setting -> ProgramSettings -> ProgramFeature
             // -> User -> AccountEmail -> SchoolDeparture -> Tutor -> EmailDelivery.
-            await tryProtocol(client, "program:period");
-            await tryProtocol(client, "identity:username-namespace");
-            await lockUsernameNamespace(client);
-            await tryProtocol(client, "email-notifications-setting");
+            // Shared protocol/row locks fail fast against any concurrent writer
+            // while allowing parallel PROGRAM-lane deliveries for distinct users.
+            await trySharedProtocol(client, "program:period");
+            await trySharedProtocol(client, "identity:username-namespace");
+            await trySharedProtocol(client, "email-notifications-setting");
             await client.$queryRaw`SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT`;
             await client.$queryRaw`SELECT key FROM "ProgramFeature" WHERE key = 'CREW' FOR SHARE NOWAIT`;
-            await client.$queryRaw`SELECT id FROM "User" WHERE id=${row.userId} FOR UPDATE NOWAIT`;
+            await client.$queryRaw`SELECT id FROM "User" WHERE id=${row.userId} FOR SHARE NOWAIT`;
             await client.$queryRaw`SELECT email FROM "AccountEmail" WHERE "userId"=${row.userId} ORDER BY email FOR SHARE NOWAIT`;
             await client.$queryRaw`SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=${row.userId} FOR SHARE NOWAIT`;
             const account = await client.user.findUnique({
