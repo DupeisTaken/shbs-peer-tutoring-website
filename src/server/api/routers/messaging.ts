@@ -840,13 +840,15 @@ export const messagingRouter = createTRPCRouter({
               createdAt: Date;
               hiddenAt: Date | null;
             }[]
-          >`
-            SELECT m.id, m."senderId", m."recipientId", m."createdAt", m."hiddenAt"
-            FROM "DirectMessage" m
-            WHERE ${Prisma.join(conditions, " AND ")}
-            ORDER BY m."createdAt" DESC, m.id DESC
-            LIMIT 31 OFFSET ${input.page * 30}
-          `;
+          >(
+            Prisma.sql`
+              SELECT m.id, m."senderId", m."recipientId", m."createdAt", m."hiddenAt"
+              FROM "DirectMessage" m
+              WHERE ${Prisma.join(conditions, " AND ")}
+              ORDER BY m."createdAt" DESC, m.id DESC
+              LIMIT 31 OFFSET ${input.page * 30}
+            `,
+          );
           const pageRows = rows.slice(0, 30);
           const participantIds = [
             ...new Set(pageRows.flatMap((r) => [r.senderId, r.recipientId])),

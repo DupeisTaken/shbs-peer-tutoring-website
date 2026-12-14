@@ -40,8 +40,11 @@ import { SessionCalendarSubscription } from "./session-calendar-subscription";
 import { programDateKey } from "~/lib/program-time";
 import {
   isOddSessionTime,
+  PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
   SESSION_REFRESH_BOUNDARY_ERROR,
 } from "~/lib/session-planning";
+import { CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR } from "~/lib/policy-evidence";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
@@ -343,6 +346,20 @@ export function SessionAgenda({
     working ||
     receipt === "savedRefreshFailed" ||
     receipt === "refreshedRefreshFailed";
+  function openEditor(next: Editor) {
+    setError(null);
+    setEditor(next);
+  }
+  function formatActionError(failure: unknown, fallback: string) {
+    if (!(failure instanceof Error)) return fallback;
+    if (failure.message === SESSION_REFRESH_BOUNDARY_ERROR) {
+      return t("refreshBoundary");
+    }
+    if (failure.message === t("refreshFailed")) {
+      return failure.message;
+    }
+    return localizeAccountErrorOrFallback(failure.message, locale, fallback);
+  }
   function beginDecision(
     request: PlanningRequest,
     decision: "ACCEPT" | "REJECT" | "SPLIT" | "FORMALIZE_SPLIT",
@@ -444,13 +461,7 @@ export function SessionAgenda({
       setReceipt("refreshed");
       await refreshScheduleQueries();
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message === SESSION_REFRESH_BOUNDARY_ERROR
-            ? t("refreshBoundary")
-            : failure.message
-          : t("refreshSchedulingFailed"),
-      );
+      setError(formatActionError(failure, t("refreshSchedulingFailed")));
     } finally {
       admission.current = false;
       setWorking(false);
@@ -478,13 +489,7 @@ export function SessionAgenda({
       await refreshAccepted(refreshTarget);
       return true;
     } catch (failure) {
-      setError(
-        failure instanceof Error
-          ? failure.message === SESSION_REFRESH_BOUNDARY_ERROR
-            ? t("refreshBoundary")
-            : failure.message
-          : t("loadFailed"),
-      );
+      setError(formatActionError(failure, t("loadFailed")));
       return false;
     } finally {
       admission.current = false;
@@ -919,7 +924,7 @@ export function SessionAgenda({
             )}
           </InlineNotice>
         )}
-        {error && (
+        {error && !editor && !decisionReview && !newScheduleReview && (
           <InlineNotice tone="error" announcement="alert">
             {error}
           </InlineNotice>
@@ -1072,7 +1077,7 @@ export function SessionAgenda({
                                   cohort.unavailable
                                 }
                                 onClick={() =>
-                                  setEditor({
+                                  openEditor({
                                     mode: "propose",
                                     cohort: cohort.tutoringPaused ? { ...cohort, tutees: cohort.pausedTutees ?? [] } : cohort,
                                     pausedOnly: cohort.tutoringPaused,
@@ -1110,7 +1115,7 @@ export function SessionAgenda({
                               )}
                               {cohort.canArrangeException && !cohort.tutoringPaused && (
                                 <Button size="compact" disabled={blocked || cohort.startsAt <= now || cohort.unavailable}
-                                  onClick={() => setEditor({ mode: "propose", cohort: { ...cohort, tutees: cohort.pausedTutees ?? [] }, kind: "RESCHEDULE", pausedOnly: true })}>
+                                  onClick={() => openEditor({ mode: "propose", cohort: { ...cohort, tutees: cohort.pausedTutees ?? [] }, kind: "RESCHEDULE", pausedOnly: true })}>
                                   {t("arrangeException")}
                                 </Button>
                               )}
@@ -1123,7 +1128,7 @@ export function SessionAgenda({
                                     cohort.unavailable
                                   }
                                   onClick={() =>
-                                    setEditor({
+                                    openEditor({
                                       mode: "propose",
                                       cohort,
                                       kind: "EXTRA",
@@ -1145,7 +1150,7 @@ export function SessionAgenda({
                                       cohort.unavailable
                                     }
                                     onClick={() =>
-                                      setEditor({ mode: "cancel", cohort })
+                                      openEditor({ mode: "cancel", cohort })
                                     }
                                   >
                                     {t("cancelExtra")}
@@ -1162,7 +1167,7 @@ export function SessionAgenda({
                                 cohort.unavailable
                               }
                               onClick={() =>
-                                setEditor({ mode: "suggest", cohort: cohort.tutoringPaused ? { ...cohort, tutees: cohort.pausedTutees ?? [] } : cohort, pausedOnly: cohort.tutoringPaused })
+                                openEditor({ mode: "suggest", cohort: cohort.tutoringPaused ? { ...cohort, tutees: cohort.pausedTutees ?? [] } : cohort, pausedOnly: cohort.tutoringPaused })
                               }
                             >
                               {t("suggest")}
@@ -1398,7 +1403,7 @@ export function SessionAgenda({
                             )
                               beginDecision(request, "REJECT");
                             else if (cohort)
-                              setEditor({
+                              openEditor({
                                 mode: "alternative",
                                 request,
                                 cohort,
@@ -1468,7 +1473,7 @@ export function SessionAgenda({
                   <Button
                     disabled={blocked}
                     onClick={() =>
-                      setEditor({
+                      openEditor({
                         mode: "propose",
                         cohort,
                         suggestion,
@@ -1515,7 +1520,7 @@ export function SessionAgenda({
                     disabled={!canAddExtra}
                     onClick={() => {
                       setExtraPicker(false);
-                      setEditor({ mode: "propose", cohort, kind: "EXTRA", pausedOnly: cohort.pausedOnly });
+                      openEditor({ mode: "propose", cohort, kind: "EXTRA", pausedOnly: cohort.pausedOnly });
                     }}
                   >
                     {cohort.tutoringPaused ? t("arrangeException") : u("chooseSession")}
@@ -1556,10 +1561,14 @@ export function SessionAgenda({
             working={working}
             error={error}
             readFailed={!!agenda.error}
+            onClearError={() => setError(null)}
             onRetry={() => void agenda.refetch()}
             onReload={() => void reloadEditor()}
             onClose={() => {
-              if (!working) setEditor(null);
+              if (!working) {
+                setEditor(null);
+                setError(null);
+              }
             }}
             onCommit={(value) =>
               commit(() => {
@@ -1636,13 +1645,19 @@ export function SessionAgenda({
             )}
             busy={working}
             onClose={() => {
-              if (!working) setDecisionReview(null);
+              if (!working) {
+                setDecisionReview(null);
+                setError(null);
+              }
             }}
             footer={
               <>
                 <Button
                   disabled={working}
-                  onClick={() => setDecisionReview(null)}
+                  onClick={() => {
+                    setDecisionReview(null);
+                    setError(null);
+                  }}
                 >
                   {t("cancel")}
                 </Button>
@@ -1762,13 +1777,19 @@ export function SessionAgenda({
             title={t("useNewSlotTitle")}
             busy={working}
             onClose={() => {
-              if (!working) setNewScheduleReview(null);
+              if (!working) {
+                setNewScheduleReview(null);
+                setError(null);
+              }
             }}
             footer={
               <>
                 <Button
                   disabled={working}
-                  onClick={() => setNewScheduleReview(null)}
+                  onClick={() => {
+                    setNewScheduleReview(null);
+                    setError(null);
+                  }}
                 >
                   {t("cancel")}
                 </Button>
@@ -1917,6 +1938,7 @@ function SessionPlanningEditor({
   working,
   error,
   readFailed,
+  onClearError,
   onRetry,
   onReload,
   onClose,
@@ -1930,12 +1952,14 @@ function SessionPlanningEditor({
   working: boolean;
   error: string | null;
   readFailed: boolean;
+  onClearError: () => void;
   onRetry: () => void;
   onReload: () => void;
   onClose: () => void;
   onCommit: (value: EditorValue) => Promise<boolean>;
 }) {
   const t = useTranslations("sessionPlanning");
+  const locale = useLocale();
   const format = useFormatter();
   const utils = api.useUtils();
   const scopeHelpId = useId();
@@ -1986,6 +2010,7 @@ function SessionPlanningEditor({
   }, []);
   async function reviewProposal() {
     if (blocked || !valid || previewGuard.current) return;
+    onClearError();
     // Cancellation reviews the captured commitment; it allocates no new room or time.
     if (editor.mode === "cancel") {
       setReview(true);
@@ -2026,8 +2051,23 @@ function SessionPlanningEditor({
       );
       setOddTimeConfirmed(false);
       setReview(true);
-    } catch {
-      if (mounted.current) setPreviewError(t("allocationFailed"));
+    } catch (failure) {
+      if (mounted.current) {
+        const message =
+          failure instanceof Error &&
+          failure.message === SESSION_REFRESH_BOUNDARY_ERROR
+            ? t("refreshBoundary")
+            : failure instanceof Error &&
+                (failure.message === CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR ||
+                  failure.message === PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR)
+              ? localizeAccountErrorOrFallback(
+                  failure.message,
+                  locale,
+                  t("allocationFailed"),
+                )
+              : t("allocationFailed");
+        setPreviewError(message);
+      }
     } finally {
       previewGuard.current = false;
       if (mounted.current) setPreviewing(false);
@@ -2223,7 +2263,13 @@ function SessionPlanningEditor({
           }
           actions={
             <>
-              <Button disabled={working} onClick={() => setReview(false)}>
+              <Button
+                disabled={working}
+                onClick={() => {
+                  onClearError();
+                  setReview(false);
+                }}
+              >
                 {t("back")}
               </Button>
               <Button

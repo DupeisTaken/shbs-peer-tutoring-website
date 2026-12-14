@@ -91,3 +91,34 @@ it("acquires the canonical slug-scoped advisory lock in lockPolicy", async () =>
   expect(executeRaw).toHaveBeenCalledOnce();
   expect(executeRaw.mock.calls[0]?.[1]).toBe("policy:tutor-policy");
 });
+
+it("defaults requirePolicy to the self-directed message and supports custom third-party messages", async () => {
+  const tx = {
+    policyDocument: {
+      findMany: vi
+        .fn()
+        .mockResolvedValue([
+          { locale: "en", body: "Published policy", title: "Policy", version: "1" },
+        ]),
+    },
+    accountHistoryLink: { findMany: vi.fn().mockResolvedValue([]) },
+    user: { findUnique: vi.fn().mockResolvedValue(null) },
+    policyAcceptance: { findFirst: vi.fn().mockResolvedValue(null) },
+  } as unknown as TransactionDb;
+
+  await expect(requirePolicy(tx, "user-1", "tutee-policy")).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "Read and accept the current policy before participating.",
+  });
+
+  await expect(
+    requirePolicy(tx, "user-1", "tutee-policy", {
+      message:
+        "Every participating tutee must read and accept the current tutee policy before formal scheduling.",
+    }),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message:
+      "Every participating tutee must read and accept the current tutee policy before formal scheduling.",
+  });
+});

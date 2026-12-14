@@ -105,7 +105,13 @@ const config = {
   // Pin the output file-tracing root to this project (good hygiene for standalone output and
   // to keep the tracer from wandering above the project directory).
   outputFileTracingRoot: workspaceRoot,
-  serverExternalPackages: ["pdfkit"],
+  // Externalize pdfkit (AFM font files on disk) and Prisma's runtime utils so
+  // every Next.js server entry bundle (instrumentation, Route Handlers, RSC/SSR)
+  // shares one canonical @prisma/client-runtime-utils instance via Node's module
+  // cache. Without this, Turbopack inlines duplicate Sql/Error/NullTypes classes
+  // into separate server chunks, breaking `instanceof Sql` (and error/null checks)
+  // against the singleton PrismaClient cached on globalThis in production.
+  serverExternalPackages: ["pdfkit", "@prisma/client-runtime-utils"],
   // QR text uses the website's Geist package plus its portable Chinese fallback.
   // Include both explicitly for standalone deployments as well as Docker.
   outputFileTracingIncludes: {
