@@ -17,7 +17,6 @@ import {
   publishedPolicy,
   requirePolicy,
 } from "~/server/policy-acceptance";
-import { Prisma } from "../../../../generated/prisma";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import {
@@ -1121,7 +1120,9 @@ export const studentRouter = createTRPCRouter({
           });
         } catch (error) {
           if (
-            error instanceof Prisma.PrismaClientKnownRequestError &&
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
             error.code === "P2002"
           ) {
             throw new TRPCError({
