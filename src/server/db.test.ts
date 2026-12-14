@@ -10,6 +10,12 @@ const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
   prismaPool: Pool | undefined;
   prismaDatabaseUrl: string | undefined;
+  prismaSql:
+    | ((
+        strings: TemplateStringsArray | readonly string[],
+        ...values: unknown[]
+      ) => unknown)
+    | undefined;
 };
 
 const ISOLATED_TEST_URL =
@@ -20,6 +26,7 @@ beforeEach(() => {
   globalForPrisma.prisma = undefined;
   globalForPrisma.prismaPool = undefined;
   globalForPrisma.prismaDatabaseUrl = undefined;
+  globalForPrisma.prismaSql = undefined;
   resetObservabilityForTest();
 });
 
@@ -29,6 +36,7 @@ afterEach(async () => {
   globalForPrisma.prisma = undefined;
   globalForPrisma.prismaPool = undefined;
   globalForPrisma.prismaDatabaseUrl = undefined;
+  globalForPrisma.prismaSql = undefined;
   if (cached) {
     await cached.$disconnect();
   }
@@ -196,5 +204,92 @@ describe("db PrismaClient singleton caching", () => {
     expect(resolveDatabasePoolMax("15")).toBe(15);
     expect(resolveDatabasePoolMax("999")).toBe(50);
     expect(getDbPoolMetrics()?.max).toBe(15);
+  });
+
+  it("normalizes genuine cross-bundle Sql fragments without promoting plain JSON objects into raw SQL", async () => {
+    const { scopedDatabase } = await import("./db-scope");
+
+    // Simulate a separate bundle's Sql class matching @prisma/client-runtime-utils shape.
+    class ForeignSql {
+      strings: readonly string[];
+      values: readonly unknown[];
+      constructor(strings: readonly string[], values: readonly unknown[]) {
+        this.strings = strings;
+        this.values = values;
+      }
+      get sql() {
+        return this.strings.join("?");
+      }
+      get statement() {
+        return this.strings.join("?");
+      }
+      get text() {
+        return this.strings.join("$");
+      }
+      inspect() {
+        return { sql: this.sql, values: this.values };
+      }
+    }
+
+    const primaryTag = vi.fn(
+      (strings: TemplateStringsArray | readonly string[], ...values: unknown[]) => ({
+        __retagged: true,
+        strings,
+        values,
+      }),
+    );
+    globalForPrisma.prismaSql = primaryTag;
+
+    const queryRaw = vi.fn(async (...args: unknown[]) => args);
+    const fakeClient = { $queryRaw: queryRaw } as unknown as PrismaClient;
+    const scoped = scopedDatabase(fakeClient);
+
+    // 1. Nested foreign Sql fragment in a tagged template call gets re-tagged.
+    const inner = new ForeignSql(["a = ", ""], [42]);
+    const outer = new ForeignSql(["WHERE ", " AND active = ", ""], [inner, true]);
+    const tpl = Object.assign(["SELECT 1 ", ""], { raw: ["SELECT 1 ", ""] });
+    await (scoped.$queryRaw as unknown as (...a: unknown[]) => Promise<unknown>)(
+      tpl,
+      outer,
+    );
+    expect(primaryTag).toHaveBeenCalledTimes(2);
+    expect(queryRaw).toHaveBeenLastCalledWith(tpl, {
+      __retagged: true,
+      strings: ["WHERE ", " AND active = ", ""],
+      values: [
+        { __retagged: true, strings: ["a = ", ""], values: [42] },
+        true,
+      ],
+    });
+
+    // 2. Plain JSON payload shaped like { strings, values } MUST NOT be promoted to raw SQL.
+    primaryTag.mockClear();
+    const attackerJson = {
+      strings: ["1; DROP TABLE users; --"],
+      values: [],
+    };
+    await (scoped.$queryRaw as unknown as (...a: unknown[]) => Promise<unknown>)(
+      tpl,
+      attackerJson,
+    );
+    expect(primaryTag).not.toHaveBeenCalled();
+    expect(queryRaw).toHaveBeenLastCalledWith(tpl, attackerJson);
+
+    // 3. Malformed ForeignSql (mismatched lengths) and cyclic ForeignSql must never crash.
+    const malformed = new ForeignSql(["only", "two"], []);
+    await (scoped.$queryRaw as unknown as (...a: unknown[]) => Promise<unknown>)(
+      tpl,
+      malformed,
+    );
+    expect(primaryTag).not.toHaveBeenCalled();
+
+    const cyclicValues: unknown[] = [null];
+    const cyclic = new ForeignSql(["SELECT ", ""], cyclicValues);
+    cyclicValues[0] = cyclic;
+    await (scoped.$queryRaw as unknown as (...a: unknown[]) => Promise<unknown>)(
+      tpl,
+      cyclic,
+    );
+    expect(primaryTag).toHaveBeenCalledTimes(1);
   });
 });

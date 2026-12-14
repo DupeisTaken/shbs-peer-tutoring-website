@@ -1,0 +1,1202 @@
+import { helpText as t, type HelpText } from "./types";
+
+export const HELP_ACCOUNT_SETUP_HANDBOOK = "account-setup" as const;
+
+export const accountSetupHandbookTitle: HelpText = t(
+  "Account Setup & Program Conventions",
+  "账号设置与项目规范指南",
+);
+
+export const accountSetupHandbookSummary: HelpText = t(
+  "All 8 account paths, tutor onboarding deep dive, attendance hours formula, and program conventions.",
+  "涵盖全角色 8 种账号路径、辅导伙伴上手全流程、考勤服务时数公式与核心项目规范。",
+);
+
+export type AccountPathMatrixRow = {
+  role: HelpText;
+  entryRoute: HelpText;
+  grantMethod: HelpText;
+  workspace: HelpText;
+  keyRule: HelpText;
+};
+
+export type CodeTypeComparison = {
+  id: "green" | "blue";
+  badge: HelpText;
+  title: HelpText;
+  placeholder: string;
+  format: HelpText;
+  ttlAndLimits: HelpText;
+  usedFor: HelpText;
+  browserNote: HelpText;
+};
+
+export type GuideSubBlock = {
+  heading: HelpText;
+  summary?: HelpText;
+  bullets: HelpText[];
+  callout?: {
+    tone: "accent" | "emerald" | "amber";
+    title: HelpText;
+    body: HelpText;
+  };
+  figureId?: string;
+  figureCaption?: HelpText;
+};
+
+export type TutorControlCard = {
+  number: string;
+  title: HelpText;
+  tag: HelpText;
+  summary: HelpText;
+  bullets: HelpText[];
+};
+
+export type HoursExampleRow = {
+  scenario: HelpText;
+  duration: HelpText;
+  presentTutees: HelpText;
+  roundedDuration: HelpText;
+  serviceHours: HelpText;
+  reason: HelpText;
+};
+
+export type RoleWalkthroughCard = {
+  role: HelpText;
+  route: HelpText;
+  summary: HelpText;
+  steps: HelpText[];
+  watchOut: HelpText;
+};
+
+export type ConventionBlock = {
+  title: HelpText;
+  myth: HelpText;
+  reality: HelpText;
+  details: HelpText[];
+};
+
+export type AccountSetupGuideContent = {
+  cover: {
+    kicker: HelpText;
+    title: HelpText;
+    subtitle: HelpText;
+    audienceNote: HelpText;
+    provenanceNote: HelpText;
+  };
+  toc: {
+    id: string;
+    number: string;
+    title: HelpText;
+    subtitle: HelpText;
+  }[];
+  matrixSection: {
+    id: string;
+    kicker: HelpText;
+    title: HelpText;
+    intro: HelpText;
+    headers: {
+      role: HelpText;
+      entryRoute: HelpText;
+      grantMethod: HelpText;
+      workspace: HelpText;
+      keyRule: HelpText;
+    };
+    rows: AccountPathMatrixRow[];
+    callout: {
+      title: HelpText;
+      body: HelpText;
+    };
+  };
+  section1: {
+    id: string;
+    kicker: HelpText;
+    title: HelpText;
+    intro: HelpText;
+    codeComparisonTitle: HelpText;
+    codeComparisonIntro: HelpText;
+    codeTypes: [CodeTypeComparison, CodeTypeComparison];
+    codeLabels: {
+      format: HelpText;
+      limits: HelpText;
+      usedFor: HelpText;
+      browser: HelpText;
+    };
+    blocks: GuideSubBlock[];
+  };
+  section2: {
+    id: string;
+    kicker: HelpText;
+    title: HelpText;
+    intro: HelpText;
+    onboardingHeading: HelpText;
+    onboardingIntro: HelpText;
+    onboardingSteps: {
+      step: string;
+      title: HelpText;
+      detail: HelpText;
+      figureId?: string;
+      figureCaption?: HelpText;
+    }[];
+    controlsHeading: HelpText;
+    controlsIntro: HelpText;
+    controls: TutorControlCard[];
+    controlsCallout: {
+      title: HelpText;
+      body: HelpText;
+    };
+    controlsFigureId: string;
+    controlsFigureCaption: HelpText;
+    dailyBlocks: GuideSubBlock[];
+    hoursSection: {
+      heading: HelpText;
+      intro: HelpText;
+      formulaLabel: HelpText;
+      formula: HelpText;
+      roundingRule: HelpText;
+      tableHeaders: {
+        scenario: HelpText;
+        duration: HelpText;
+        presentTutees: HelpText;
+        roundedDuration: HelpText;
+        serviceHours: HelpText;
+        reason: HelpText;
+      };
+      examples: HoursExampleRow[];
+      bucketsHeading: HelpText;
+      buckets: {
+        title: HelpText;
+        rule: HelpText;
+      }[];
+      figureId?: string;
+      figureCaption?: HelpText;
+    };
+  };
+  section3: {
+    id: string;
+    kicker: HelpText;
+    title: HelpText;
+    intro: HelpText;
+    roles: RoleWalkthroughCard[];
+  };
+  section4: {
+    id: string;
+    kicker: HelpText;
+    title: HelpText;
+    intro: HelpText;
+    mythLabel: HelpText;
+    realityLabel: HelpText;
+    conventions: ConventionBlock[];
+  };
+};
+
+export const accountSetupGuideContent: AccountSetupGuideContent = {
+  cover: {
+    kicker: t("SHBS PEER TUTORING · OFFICIAL GUIDE", "SHBS 同伴辅导 · 项目指南"),
+    title: accountSetupHandbookTitle,
+    subtitle: t(
+      "Complete onboarding reference for all 8 account types, with a Tutor deep dive and key program rules.",
+      "涵盖全部 8 种账号路径的完整上手参考，重点解析辅导伙伴日常规范与核心项目规则。",
+    ),
+    audienceNote: t(
+      "Public reference edition — safe to share with applicants, new participants, tutors, Crew members, alumni, and staff.",
+      "公开参考版本 — 可直接分享给申请人、新参与者、辅导伙伴、巡查成员、往届校友及工作人员。",
+    ),
+    provenanceNote: t(
+      "Reading this guide explains how the website works and never grants permissions on its own. Actual controls depend on your live account access and school settings.",
+      "阅读本指南仅说明网站运作方式，本身不会授予任何权限。实际可见控件取决于你当前的实时账号权限与学校配置。",
+    ),
+  },
+  toc: [
+    {
+      id: "quick-reference",
+      number: "00",
+      title: t("All 8 Account Paths at a Glance", "全部 8 种账号路径一览表"),
+      subtitle: t(
+        "Entry routes, grant methods, workspaces, and the #1 rule for each role.",
+        "各角色的入口路径、授权方式、主要工作区与关键规则。",
+      ),
+    },
+    {
+      id: "setup-essentials",
+      number: "01",
+      title: t("Universal Setup Essentials & Two Code Types", "通用账号设置要点与两类验证码"),
+      subtitle: t(
+        "Green 5-character invitation codes vs. Blue 4-digit email verification codes, first-login ProfileCompletionGate, passwords, 2FA, and emails.",
+        "绿色 5 位邀请码与蓝色 4 位邮箱验证码对比、首次登录资料补全、密码、双重验证与关联邮箱。",
+      ),
+    },
+    {
+      id: "tutor-deep-dive",
+      number: "02",
+      title: t("Tutor Setup, Onboarding & Daily Conventions", "辅导伙伴账号设置、上手与日常规范（重点）"),
+      subtitle: t(
+        "Interview-to-dashboard flow, the 3 separate tutor controls, pairing groups, reschedules, holidays/pauses, attendance flags, and the exact service hours formula.",
+        "从申请面试到工作台的完整流程、三项独立控制项、合并分组、改期与暂停、考勤标记及精确服务时数公式。",
+      ),
+    },
+    {
+      id: "other-roles",
+      number: "03",
+      title: t("Setup Walkthroughs for Every Other Role", "其他所有角色的账号设置说明"),
+      subtitle: t(
+        "Tutee, Crew, Viewer, Staff (Coordinator/Admin/Head), Translator, Alumni History Claim, and Existing-Account Add Access.",
+        "学习伙伴、巡查成员、观察员、工作人员（协调员、管理员、负责人）、翻译、校友历史认领及已有账号添加权限。",
+      ),
+    },
+    {
+      id: "program-conventions",
+      number: "04",
+      title: t("Key Program Conventions & Common Misconceptions", "核心项目规范与常见误解说明"),
+      subtitle: t(
+        "Independent roles, application vs. login stages, room modes, program timezone, policies, and School Departure.",
+        "独立身份边界、申请与登录阶段区分、教室模式、项目时区、政策文件与离校记录。",
+      ),
+    },
+  ],
+  matrixSection: {
+    id: "quick-reference",
+    kicker: t("QUICK REFERENCE", "简要参考"),
+    title: t("All 8 Account Paths at a Glance", "全部 8 种账号路径一览表"),
+    intro: t(
+      "Every person should maintain one account and attach additional roles to it. Use this matrix to choose the exact starting route for your situation.",
+      "每位参与者只应使用一个主账号，并在需要时为同一账号添加额外身份。请按你的实际情况选择对应入口。",
+    ),
+    headers: {
+      role: t("Role / Path", "角色 / 路径"),
+      entryRoute: t("Entry Route", "入口路径"),
+      grantMethod: t("How Access Is Granted", "授权与开通方式"),
+      workspace: t("Workspace", "主要工作区"),
+      keyRule: t("Key Rule to Remember", "必须注意的关键规则"),
+    },
+    rows: [
+      {
+        role: t("1. Tutee", "1. 学习伙伴"),
+        entryRoute: t(
+          "/tutee-signup\n(legacy /signup)",
+          "/tutee-signup\n（旧路径 /signup）",
+        ),
+        grantMethod: t(
+          "Public recruitment form + 4-digit blue email code (or invitation code if issued).",
+          "公开招募表单 + 蓝色 4 位邮箱验证码（或工作人员签发的邀请码）。",
+        ),
+        workspace: t("/student", "/student 学习伙伴页"),
+        keyRule: t(
+          "Fixed 7-day verification deadline from first assignment; queue priority starts on first save.",
+          "首次分配起 7 天固定核验期限（重发不延期）；首次保存即记录排队优先级。",
+        ),
+      },
+      {
+        role: t("2. Tutor", "2. 辅导伙伴"),
+        entryRoute: t(
+          "/tutor-signup →\n/register-account",
+          "/tutor-signup →\n/register-account",
+        ),
+        grantMethod: t(
+          "Panel interview (3-8 tutors + Admin/Head chair) → chair approval auto-issues email-bound 5-char green code (or links verified existing account).",
+          "面试小组（3-8 名辅导伙伴 + 管理员/负责人主持）通过后自动签发绑定邮箱的绿色 5 位邀请码（或直接关联已验证账号）。",
+        ),
+        workspace: t("/dashboard", "/dashboard 工作台"),
+        keyRule: t(
+          "Must complete ProfileCompletionGate (at least 1 weekday slot + 0-4 preferred sessions) and accept Tutor Policy.",
+          "首次登录须完成资料补全（至少 1 个工作日时段与 0-4 节期望周课次）并签署辅导伙伴政策。",
+        ),
+      },
+      {
+        role: t("3. Crew", "3. 巡查成员"),
+        entryRoute: t(
+          "/crew-signup →\n/register-account",
+          "/crew-signup →\n/register-account",
+        ),
+        grantMethod: t(
+          "Public application → staff review → status check → 5-char green invitation code.",
+          "公开申请 → 工作人员审核 → 查询申请状态 → 领取绿色 5 位邀请码。",
+        ),
+        workspace: t("/patrol", "/patrol 巡查工作区"),
+        keyRule: t(
+          "0.5 h per eligible patrol sweep (20-min cooldown); tracked separately from tutoring hours.",
+          "每次有效巡查计 0.5 小时（20 分钟冷却）；与辅导服务时数独立分列统计。",
+        ),
+      },
+      {
+        role: t("4. Viewer", "4. 观察员"),
+        entryRoute: t("/viewer-signup", "/viewer-signup"),
+        grantMethod: t(
+          "Self-registration when enabled + 4-digit blue email verification.",
+          "开放期间自主注册并通过蓝色 4 位邮箱验证。",
+        ),
+        workspace: t("/admin (read-only)", "/admin 项目概览（只读）"),
+        keyRule: t(
+          "Email-only login (no username). Exclusive role: cannot combine with active participant or staff roles.",
+          "仅用邮箱登录（无用户名）。独立身份：不可与活跃参与者或管理身份同时持有。",
+        ),
+      },
+      {
+        role: t("5. Staff (Coordinator, Admin, Head)", "5. 工作人员（协调员、管理员、负责人）"),
+        entryRoute: t(
+          "/register-account or\nAdd access",
+          "/register-account 或\n「添加权限」",
+        ),
+        grantMethod: t(
+          "Admin/Head issues 5-char green Coordinator or Admin code. Head transfer ONLY via password-confirmed Make Head.",
+          "管理员或负责人签发协调员/管理员绿色 5 位邀请码；负责人交接仅能通过密码确认的「移交负责人」完成。",
+        ),
+        workspace: t("/admin", "/admin 管理区"),
+        keyRule: t(
+          "Never a code for Head. Management rank does not automatically grant Tutor, Tutee, Crew, or Translator access.",
+          "负责人永不使用邀请码。管理职级不会自动授予辅导伙伴、学习伙伴、巡查或翻译权限。",
+        ),
+      },
+      {
+        role: t("6. Translator", "6. 翻译成员"),
+        entryRoute: t("/localization", "/localization"),
+        grantMethod: t(
+          "Admin/Head assigns the Translator badge directly to an existing account (no code).",
+          "管理员或负责人直接在现有账号上分配翻译权限标记（无需邀请码）。",
+        ),
+        workspace: t("/localization", "/localization 翻译工作区"),
+        keyRule: t(
+          "Independent of management rank and participant roles; works on existing login.",
+          "独立于管理职级与参与身份，直接使用现有账号登录进入。",
+        ),
+      },
+      {
+        role: t("7. History-Only Alumni Claim", "7. 校友历史记录认领"),
+        entryRoute: t("/history/claim", "/history/claim"),
+        grantMethod: t(
+          "7-day private email link sent by staff to claim archived personal records.",
+          "工作人员发送的 7 天有效私密邮件链接，用于认领个人历史记录。",
+        ),
+        workspace: t("/history (read-only)", "/history 历史记录（只读）"),
+        keyRule: t(
+          "Read-only archive with zero current enrollment; does not re-enroll you as active.",
+          "仅开放只读个人历史档案，不包含任何当前学期参与资格。",
+        ),
+      },
+      {
+        role: t("8. Existing Account — Add Access", "8. 已有账号 — 添加权限"),
+        entryRoute: t("/my-account#account-access", "/my-account#account-access"),
+        grantMethod: t(
+          "Sign in first, open Account menu → Add access, and redeem your 5-char green code.",
+          "先登录现有账号，打开账号菜单 → 添加权限，输入绿色 5 位邀请码。",
+        ),
+        workspace: t("Workspace switcher", "顶部工作区切换器"),
+        keyRule: t(
+          "NEVER create a duplicate account when adding a second role (e.g. Tutee becoming Tutor or Staff).",
+          "新增第二重身份（如学习伙伴成为辅导伙伴或工作人员）时，切勿重复注册新账号。",
+        ),
+      },
+    ],
+    callout: {
+      title: t("One Person, One Account", "一人一账号原则"),
+      body: t(
+        "Already have an account from an earlier semester or another role? Sign in and open Account menu → Add access, or visit /my-account#account-access directly, instead of registering again. Duplicate accounts split your service hours and history across separate records.",
+        "如果你在往届学期或其它角色中已有账号，请先登录并通过「账号菜单 → 添加权限」（或 /my-account#account-access）绑定新权限，切勿重新注册。重复账号会导致你的服务时数与历史记录分开留在不同档案中。",
+      ),
+    },
+  },
+  section1: {
+    id: "setup-essentials",
+    kicker: t("SECTION 01 · UNIVERSAL FOUNDATIONS", "第 01 节 · 通用基础"),
+    title: t("Universal Setup Essentials & Two Code Types", "通用账号设置要点与两类验证码"),
+    intro: t(
+      "Every account uses the same code verification, first-login profile completion, and security controls. Understanding the difference between green and blue codes prevents almost all setup errors.",
+      "所有账号共用同一套验证码、首次登录资料补全与安全设置机制。分清绿色邀请码与蓝色邮箱验证码，可避免绝大多数注册与登录问题。",
+    ),
+    codeComparisonTitle: t(
+      "Two Code Types: Green Invitation vs. Blue Email Verification",
+      "两类代码对比：绿色邀请码 vs. 蓝色邮箱验证码",
+    ),
+    codeComparisonIntro: t(
+      "Both site inputs and email cards are color-coded by purpose. Never paste a blue 4-digit email verification code into a green 5-character invitation field (or vice versa).",
+      "网站输入框与邮件卡片均按用途分色显示。切勿将蓝色 4 位邮箱验证码填入绿色 5 位邀请码栏，反之相同。",
+    ),
+    codeLabels: {
+      format: t("Format", "格式规则"),
+      limits: t("Expiry & Attempts", "有效期与尝试次数"),
+      usedFor: t("What It Authorizes", "适用用途"),
+      browser: t("Browser Tip", "浏览器提示"),
+    },
+    codeTypes: [
+      {
+        id: "green",
+        badge: t("GREEN · INVITATION / STAFF CODE", "绿色 · 邀请码 / 工作人员码"),
+        title: t("5-Character Invitation Code", "5 位字母数字邀请码"),
+        placeholder: "XXXXX",
+        format: t(
+          "5 alphanumeric characters (letters + digits). Mistyped O is normalized to 0 and 1 is normalized to I.",
+          "5 位字母与数字组合。系统会自动将误输入的字母 O 归为数字 0，数字 1 归为字母 I。",
+        ),
+        ttlAndLimits: t(
+          "15-minute lifetime (capped earlier if the application deadline arrives first); maximum 6 attempts.",
+          "有效期 15 分钟（若申请截止时间更早，则以截止时间为准）；最多尝试 6 次。",
+        ),
+        usedFor: t(
+          "Grants a role or setup task: Tutor admission, Crew admission, Coordinator/Admin staff invitation, or staff-issued participant setup.",
+          "用于授予角色或开通任务：辅导伙伴录取、巡查成员录取、协调员/管理员邀请或工作人员签发的参与者设置。",
+        ),
+        browserNote: t(
+          "Same-browser HttpOnly proof cookie skips re-verifying your email. Copying the code to a different browser requires fresh mailbox verification.",
+          "在同一浏览器中，系统会通过 HttpOnly 验证凭证跳过重复邮箱核验；若复制到其他浏览器使用，则需重新完成邮箱验证。",
+        ),
+      },
+      {
+        id: "blue",
+        badge: t("BLUE · EMAIL VERIFICATION CODE", "蓝色 · 邮箱验证码"),
+        title: t("4-Digit Email Verification Code", "4 位数字邮箱验证码"),
+        placeholder: "XXXX",
+        format: t(
+          "4 numeric digits only (0000-9999). Leading zeros matter — always enter all 4 digits exactly as shown.",
+          "纯 4 位数字（0000-9999）。开头的 0 不可省略 — 请完整输入邮件显示的全部 4 位数字。",
+        ),
+        ttlAndLimits: t(
+          "Short-lived single-use mailbox proof. Request a new code if expired; older codes stop working once replaced.",
+          "短时有效的单次邮箱凭证。过期后请重新获取；新验证码发出后旧码自动失效。",
+        ),
+        usedFor: t(
+          "Proves mailbox ownership during public signup, adding associated emails, sign-in Email 2FA, and password-change step-up verification.",
+          "用于证明邮箱归属：公开报名核验、添加关联邮箱、登录邮箱双重验证及修改密码时的二次核验。",
+        ),
+        browserNote: t(
+          "Always delivered to the mailbox being verified — or strictly to your primary email for sign-in 2FA, username recovery, and password step-up.",
+          "始终发送至当前正在验证的邮箱；登录双重验证、找回用户名及修改密码二次核验一律只发往主邮箱。",
+        ),
+      },
+    ],
+    blocks: [
+      {
+        heading: t(
+          "First-Login ProfileCompletionGate (Required Before Entering)",
+          "首次登录资料补全（完成前无法进入工作区）",
+        ),
+        summary: t(
+          "When you sign in to a newly created or incomplete account, the website displays a non-dismissible ProfileCompletionGate until every required field is saved:",
+          "首次登录新账号或必填资料不完整时，系统会显示不可关闭的「资料补全」页面，直到保存全部必填项后才可进入工作区：",
+        ),
+        bullets: [
+          t(
+            "Username: 1-64 lowercase ASCII letters and digits (a-z, 0-9). Required for all accounts except Viewers (who sign in with email only).",
+            "用户名：1-64 位小写英文字母与数字（a-z、0-9）。除仅用邮箱登录的观察员外，所有账号均须设置。",
+          ),
+          t(
+            "Visible Name Fields: Fill every required name field (First Name, Last Name, Preferred Name, Name in Another Language). Fields requiring Latin letters allow accented letters such as José, Zoë, and Chloé, plus spaces, apostrophes, and hyphens.",
+            "可见姓名字段：填写学校要求显示的姓名栏位（名、姓、常用名、其他语言姓名）。要求拉丁字母的栏位允许重音字母以及空格、撇号和连字符。",
+          ),
+          t(
+            "Academic Grade Confirmation: Choose REPORTED (current grade), GRADUATED, or NOT_APPLICABLE. Grades NEVER auto-advance across school years — update your grade yourself when a new year begins.",
+            "年级信息确认：选择当前年级（REPORTED）、已毕业（GRADUATED）或不适用（NOT_APPLICABLE）。系统不会在新学年自动升级你的年级，请自行更新。",
+          ),
+          t(
+            "Active Tutors (Extra Requirement): Active tutors must ALSO select at least 1 weekday time slot and choose Preferred Weekly Sessions (0-4) before the gate unlocks.",
+            "活跃辅导伙伴（额外必填项）：活跃辅导伙伴还须至少选择 1 个工作日可用时段，并设置期望每周课次（0-4 节），完成后方可解锁进入工作台。",
+          ),
+        ],
+      },
+      {
+        heading: t(
+          "Security, Passwords, Email 2FA & Associated Emails",
+          "安全设置、密码规则、邮箱双重验证与关联邮箱",
+        ),
+        summary: t(
+          "Manage your credentials and mailbox preferences anytime under Account menu → Account Settings (/my-account).",
+          "随时可通过「账号菜单 → 账号设置」（/my-account）管理你的密码、安全验证与邮箱偏好。",
+        ),
+        bullets: [
+          t(
+            "Password Length & Session Sign-Out: 8-200 characters on initial account setup; 8-1,024 characters on password change or reset. Changing or resetting your password immediately signs out ALL active sessions across every device.",
+            "密码长度与全端下线：初次设置密码为 8-200 位字符；修改或重置密码支持 8-1,024 位字符。修改或重置密码会立即登出你在所有设备上的全部活跃会话。",
+          ),
+          t(
+            "Email 2FA (Blue 4-Digit Code): Opt-in for everyday sign-in protection, and always required as a step-up check when changing your password.",
+            "邮箱双重验证（蓝色 4 位数字码）：日常登录可自主开启；修改密码时始终强制要求邮箱二次核验。",
+          ),
+          t(
+            "Associated Emails (1 Primary + Up to 5 Secondary): Attach school and personal mailboxes so applications and invitations match one account. Username recovery, sign-in 2FA, and password step-up codes ALWAYS go to your Primary Email only.",
+            "关联邮箱（1 个主邮箱 + 最多 5 个备用邮箱）：可同时绑定学校与个人邮箱以便自动匹配申请与邀请。找回用户名、登录双重验证与密码二次核验一律只发往主邮箱。",
+          ),
+          t(
+            "Notification Preferences & Email Language: Choose English or Chinese (中文) for system emails independently of your website interface language.",
+            "通知偏好与邮件语言：可独立于网页界面语言，单独选择系统邮件使用英文（English）或中文。",
+          ),
+        ],
+        callout: {
+          tone: "amber",
+          title: t("Keep Your Primary Email Reachable", "务必保持主邮箱可正常收信"),
+          body: t(
+            "If you graduate or lose access to a school mailbox, add a working secondary email first, verify it, and promote it to Primary Email before the old mailbox closes.",
+            "若即将毕业或学校邮箱即将停用，请先添加并验证一个可长期使用的备用邮箱，并将其设为主邮箱，避免日后无法接收双重验证或密码核验邮件。",
+          ),
+        },
+      },
+    ],
+  },
+  section2: {
+    id: "tutor-deep-dive",
+    kicker: t("SECTION 02 · SPECIAL FOCUS FOR TUTORS", "第 02 节 · 辅导伙伴重点指南"),
+    title: t("Tutor Account Setup, Onboarding & Daily Conventions", "辅导伙伴账号设置、上手与日常规范"),
+    intro: t(
+      "Tutors have the richest workflow in SHBS Peer Tutoring. This section walks through every step from application and interview to weekly pairing groups, reschedules, holidays, attendance flags, and exact service hour calculations.",
+      "辅导伙伴是 SHBS 同伴辅导中工作流最完整的角色。本节完整说明从提交申请、参加面试到日常排课、合并分组、改期与假期暂停、考勤标记及服务时数计算的每一项规则。",
+    ),
+    onboardingHeading: t(
+      "End-to-End Tutor Setup Flow (Application to First Session)",
+      "辅导伙伴端到端设置流程（从申请到首次辅导）",
+    ),
+    onboardingIntro: t(
+      "Follow these six stages in order. If you already have an account (for example, as a former Tutee or Crew member), do not register a second login at Step 4 — sign in and redeem via Add access instead.",
+      "请依次完成以下六个阶段。若你已有账号（例如曾任学习伙伴或巡查成员），请在第 4 步直接登录并通过「添加权限」激活，切勿重复注册。",
+    ),
+    onboardingSteps: [
+      {
+        step: "01",
+        title: t("Apply at /tutor-signup", "在 /tutor-signup 提交辅导伙伴申请"),
+        detail: t(
+          "Select up to 3 subjects, answer the qualification questions for each subject, verify your email with a blue 4-digit code, and read the Tutor Policy before submitting.",
+          "最多选择 3 门学科并填写各科资质说明，使用蓝色 4 位邮箱验证码完成验证，并阅读辅导伙伴政策后提交申请。",
+        ),
+        figureId: "apply-tutor-step-1",
+        figureCaption: t(
+          "Tutor application form (/tutor-signup) showing subject selection and qualifications.",
+          "辅导伙伴申请页（/tutor-signup），展示学科选择与资质填写。",
+        ),
+      },
+      {
+        step: "02",
+        title: t("Attend Your Panel Interview", "参加面试小组面试"),
+        detail: t(
+          "An interview panel of 3-8 active tutors plus an Admin or Head chair reviews your subject knowledge and tutoring readiness.",
+          "由 3-8 名活跃辅导伙伴及 1 名管理员或负责人担任主持组成面试小组，共同评定你的学科能力与辅导准备情况。",
+        ),
+      },
+      {
+        step: "03",
+        title: t("Chair Approval Issues Your Green Code (or Links Directly)", "主持人批准后签发绿色邀请码（或直接关联）"),
+        detail: t(
+          "When the interview chair approves your application, the system automatically emails you an email-bound 5-character green code (XXXXX) — or links directly if your verified existing account already matches.",
+          "面试主持人批准申请后，系统会自动向你的邮箱发送绑定该邮箱的绿色 5 位邀请码（XXXXX）；若你已有经验证的同邮箱账号，系统也可直接完成关联。",
+        ),
+      },
+      {
+        step: "04",
+        title: t("Register at /register-account (or Use Add Access)", "在 /register-account 完成注册（或使用添加权限）"),
+        detail: t(
+          "New users open /register-account and enter the green 5-character code within 15 minutes (max 6 attempts). Existing account holders sign in and enter the code under Account menu → Add access.",
+          "新用户请在 15 分钟内打开 /register-account 输入绿色 5 位邀请码（最多尝试 6 次）。已有账号者请先登录并在「账号菜单 → 添加权限」中兑换。",
+        ),
+        figureId: "accept-invitation-step-1",
+        figureCaption: t(
+          "Redeeming a green 5-character invitation code at /register-account.",
+          "在 /register-account 兑换绿色 5 位邀请码的界面。",
+        ),
+      },
+      {
+        step: "05",
+        title: t("Complete ProfileCompletionGate", "完成首次登录资料补全"),
+        detail: t(
+          "Choose your username, confirm your visible name and academic grade, select at least 1 weekday time slot, and set Preferred Weekly Sessions (0-4; default is 1 for new tutors).",
+          "设置用户名并确认姓名与年级，同时至少勾选 1 个工作日可用时段并设置期望每周课次（0-4 节，新辅导伙伴默认为 1 节）。",
+        ),
+      },
+      {
+        step: "06",
+        title: t("Accept the Published Tutor Policy & Open /dashboard", "阅读并签署辅导伙伴政策，进入 /dashboard"),
+        detail: t(
+          "Scroll to the bottom of the published Tutor Policy and complete the 5-second timed confirmation. Once accepted, your Tutor Dashboard (/dashboard) unlocks for pairings, messaging, and attendance.",
+          "将已发布的辅导伙伴政策滚动至底部，并完成 5 秒倒计时确认。签署后即解锁辅导伙伴工作台（/dashboard），可查看配对、消息与考勤。",
+        ),
+        figureId: "start-tutoring-step-1",
+        figureCaption: t(
+          "Tutor Workspace (/dashboard) with weekly schedule, pairing groups, and hour totals.",
+          "辅导伙伴工作台（/dashboard），展示每周安排、配对分组与服务时数总计。",
+        ),
+      },
+    ],
+    controlsHeading: t(
+      "The Three Separate Tutor Controls (Do Not Confuse Them)",
+      "辅导伙伴的三项独立控制项（切勿混淆）",
+    ),
+    controlsIntro: t(
+      "Tutor eligibility, approved subjects, and current willingness are three completely independent settings. Changing one never silently changes the other two.",
+      "辅导伙伴的活跃状态、已批学科资质与当前辅导意愿是三项完全独立的设置。修改其中任何一项都不会自动改动另外两项。",
+    ),
+    controls: [
+      {
+        number: "1",
+        title: t("Activation / Membership Status", "活跃状态 / 成员资格"),
+        tag: t("ACTIVE · PENDING · OPTED_OUT", "活跃 · 待确认 · 已退出"),
+        summary: t(
+          "Controls whether you are currently participating in the tutoring roster this semester.",
+          "决定你本学期是否处于可被排课的活跃辅导伙伴名单中。",
+        ),
+        bullets: [
+          t(
+            "Semester Boundary (PENDING): At the start of a new semester, continuing tutors move to PENDING and must explicitly choose Available or Opt Out before receiving new assignments.",
+            "学期切换（待确认 PENDING）：新学期开始时，留任辅导伙伴会进入待确认状态，须主动选择「可参与」或「退出」后才会继续接收新配对。",
+          ),
+          t(
+            "Mid-Period Opt-Out (Mandatory 7-Day Wait): Requesting an opt-out mid-semester starts a mandatory 7-day wait before staff can approve it — your active participation continues during that wait.",
+            "学期中申请退出（强制 7 天等待期）：学期中提交退出申请后，须等待满 7 天工作人员才可批准；等待期间你的现有辅导职责仍正常继续。",
+          ),
+          t(
+            "Reentry (No 7-Day Wait) & Auto-Graduation: Returning from OPTED_OUT has no 7-day wait. Graduating seniors auto-graduate at the Q4 / school-year boundary.",
+            "重新加入（无 7 天等待期）与自动毕业：退出后申请重新加入无需 7 天等待。毕业年级在第四季度/学年交界时自动转为已毕业。",
+          ),
+        ],
+      },
+      {
+        number: "2",
+        title: t("Approved Qualifications", "已批准学科资质"),
+        tag: t("PERMANENT CREDENTIAL", "正式资质记录"),
+        summary: t(
+          "Records which subjects and course levels you are officially certified to tutor.",
+          "记录你经正式评定获准辅导的学科及对应课程级别。",
+        ),
+        bullets: [
+          t(
+            "How Granted: Awarded at admission or later via Preferences → Request qualification.",
+            "获取方式：在入队面试录取时授予，或后续通过「偏好设置 → 申请学科资质」新增。",
+          ),
+          t(
+            "Higher-Level Inheritance: Approving a higher level in a course group automatically inherits all lower offered levels in that same course group.",
+            "高阶自动继承低阶：同一课程组内获批更高级别后，会自动继承该课程组内所有更低可选级别。",
+          ),
+          t(
+            "Approval vs. Rejection Rule: An Admin or Head may approve a qualification request without an interview, but rejecting a request ALWAYS requires an interview first.",
+            "审批与驳回规则：管理员或负责人可直接免面试批准资质申请，但驳回申请前必须经过正式面试。",
+          ),
+        ],
+      },
+      {
+        number: "3",
+        title: t("Subject Willingness", "学科辅导意愿"),
+        tag: t("INSTANT TOGGLE", "即时生效开关"),
+        summary: t(
+          "Tells coordinators which of your qualified subjects you currently want to take on.",
+          "用于向协调员说明在你已具备资质的学科中，目前愿意接手哪些科目。",
+        ),
+        bullets: [
+          t(
+            "Three Distinct States: Willing to Tutor, Unwilling to Tutor, or Not recorded (unknown is never treated as Unwilling).",
+            "三种独立状态：愿意辅导、不愿辅导、未记录（未记录不会自动视为不愿辅导）。",
+          ),
+          t(
+            "Saves Immediately: Toggling willingness saves right away with no staff approval step.",
+            "即时保存生效：切换意愿后立即保存，无需等待工作人员审批。",
+          ),
+          t(
+            "Zero Side Effects on Credentials or Pairings: Toggling willingness NEVER grants or revokes qualifications, NEVER changes your timetable, and NEVER cancels existing pairings.",
+            "不影响资质与现有配对：切换意愿绝不会授予或撤销学科资质，也不会修改可用时段或自动取消已有配对。",
+          ),
+        ],
+      },
+    ],
+    controlsCallout: {
+      title: t("Quick Mental Check", "简要自查要点"),
+      body: t(
+        "Status = Are you active this semester?  Qualifications = What are you certified to teach?  Willingness = What do you feel like teaching right now?  Only an explicit withdrawal/removal or staff reassignment ends an existing pairing.",
+        "状态 = 本学期是否活跃；资质 = 正式获批能教哪些课；意愿 = 现在想接哪些课。只有经正式退出、移除或工作人员重新分配，才会结束已有配对。",
+      ),
+    },
+    controlsFigureId: "tutor-subject-qualifications-step-1",
+    controlsFigureCaption: t(
+      "Subject qualifications and willingness list in Tutor Preferences.",
+      "辅导伙伴偏好设置中的学科资质与辅导意愿列表。",
+    ),
+    dailyBlocks: [
+      {
+        heading: t(
+          "Availability, Preferred Weekly Sessions & Pairing Groups",
+          "可用时段、期望每周课次与配对分组",
+        ),
+        bullets: [
+          t(
+            "Preferred Weekly Sessions (0-4, default 1): Advisory workload guidance for coordinators ONLY — reaching or lowering this number NEVER automatically cancels or drops your existing pairings.",
+            "期望每周课次（0-4 节，新成员默认 1 节）：仅供协调员分配时参考 — 达到或调低此数值绝不会自动取消已有配对。",
+          ),
+          t(
+            "Pairing Slot Ranking: When choosing a weekly slot for a pairing, slots are ranked as Both Available → Other Time Slots → Unavailable. Back-to-back tutoring sessions are permitted.",
+            "每周时段优先级排序：选择常规辅导时段时按「双方均可用 → 其他时段 → 不可用时段」排序；允许连续安排相邻两节辅导课。",
+          ),
+          t(
+            "Combining & Splitting Groups (Complete Cartesian Product): You may combine 2-6 populated assignments into one group ONLY when every student in the group is already assigned to every selected subject. A combined group counts as 1 workload block, shares 1 weekly slot and 1 room, and counts shared lesson duration and distinct present students once.",
+            "合并与拆分分组（完整全员覆盖规则）：仅当分组内每位学习伙伴都已分配至所选全部学科时，才可将 2-6 条已有配对合并为一个分组。合并组仅计 1 个工作量块、共用 1 个时段与 1 间教室，考勤时长与出勤学生人数均按去重后计算一次。",
+          ),
+          t(
+            "Needs Repair State: If an assignment changes and breaks complete student-by-subject coverage, the combined group enters Needs repair — blocking scheduling and combined attendance until repaired or split.",
+            "需修复状态（Needs repair）：若个别配对变动使其不再满足完整的「学生 x 学科」覆盖关系，合并组会进入需修复状态，修复或拆分前将暂停排课与合并考勤提交。",
+          ),
+        ],
+        figureId: "tutor-availability-step-1",
+        figureCaption: t(
+          "Weekly availability grid and Preferred Weekly Sessions setting.",
+          "每周可用时段网格与期望每周课次设置。",
+        ),
+      },
+      {
+        heading: t(
+          "Dated Sessions, Reschedules, Extra Sessions & Holidays/Pauses",
+          "单次课程安排、改期、加课与假期暂停",
+        ),
+        bullets: [
+          t(
+            "Standard Lesson Length & Messages: Planned regular lessons are 45 minutes. Private messages help you coordinate dates, but messages NEVER mutate your pairings or scheduled dates automatically — always use the schedule action buttons.",
+            "标准课时与私信边界：常规课程计划时长为 45 分钟。站内私信仅用于联系协调，绝不会自动修改配对或课表日期 — 请务必通过课表操作按钮提交变更。",
+          ),
+          t(
+            "24-Hour Auto-Accept Timer: For ordinary reschedule or extra-session proposals, the 24-hour auto-accept timer starts after mail acceptance. Any proposal sent less than 24 hours before the session start requires explicit agreement (no silent auto-accept).",
+            "24 小时自动确认机制：普通改期或加课提议在邮件送达接收后开始计算 24 小时自动确认倒计时；距开课不足 24 小时的提议必须获得对方明确同意，不会静默自动确认。",
+          ),
+          t(
+            "Pause Regular Tutoring (Holidays / Exams): When staff activate Pause regular tutoring, future regular lessons in that window are cancelled and pending auto-accept timers are cleared. Holding a session on a paused date requires Arrange exception with explicit affirmative agreement from everyone involved (no 24-hour silence auto-accept).",
+            "暂停常规辅导（假期或考试周）：工作人员启用「暂停常规辅导」后，暂停期内的未来常规课程会被取消，待定的自动确认倒计时也会清空。若需在暂停日期上课，须通过「安排例外课程」并获得所有参与方明确同意（不适用 24 小时静默自动确认）。",
+          ),
+        ],
+        figureId: "tutor-pairing-time-step-1",
+        figureCaption: t(
+          "Selecting weekly slot and managing dated sessions from a Tutor pairing card.",
+          "在辅导伙伴配对卡片上选择常规时段并管理单次课程。",
+        ),
+      },
+      {
+        heading: t(
+          "Attendance Submission Window & Pre-Submission Review Warnings",
+          "考勤提交窗口与提交前审核警告",
+        ),
+        bullets: [
+          t(
+            "Opening Time & Expectation: Attendance opens at 00:00 on the planned lesson date in the program timezone. The organizational expectation is to log attendance within 24 hours (there is no automatic late penalty).",
+            "开放时间与提交预期：考勤于计划上课当日项目时区 00:00 开放提交。项目要求在 24 小时内完成记录（系统不设自动迟交扣分）。",
+          ),
+          t(
+            "Pre-Submission Review Warnings & PENDING Flags: Five conditions trigger a review warning — overlapping sessions, duration over 135 minutes, missing room, stale record version, or schedule time drift. On any submission of at least 5 minutes, triggering a review warning creates a PENDING Attendance Flag that temporarily holds service hours at 0 until staff dismiss or resolve it.",
+            "提交前审核警告与待处理标记：五类情况会触发审核警告 — 时段重叠、单次超过 135 分钟、缺少教室、数据版本过期或时间明显偏移。对于时长至少 5 分钟的提交，触发警告会生成待处理（PENDING）考勤标记并将该次服务时数暂计为 0，等待工作人员核查。",
+          ),
+          t(
+            "Automatic Restoration on Dismissal: When staff review and dismiss a PENDING Attendance Flag, your computed service hours restore automatically — you do not need to re-submit.",
+            "撤销标记后自动恢复时数：工作人员核查并解除待处理考勤标记后，系统会自动恢复计算出的服务时数，无需重新提交考勤。",
+          ),
+        ],
+        figureId: "record-attendance-step-1",
+        figureCaption: t(
+          "Selecting a session to log attendance in Tutor Schedule (/dashboard#sessions).",
+          "在辅导伙伴日程（/dashboard#sessions）中选择课次并提交考勤。",
+        ),
+      },
+    ],
+    hoursSection: {
+      heading: t(
+        "Exact Service Hours Formula & Separate Hour Buckets",
+        "精确服务时数公式与独立时数分类",
+      ),
+      intro: t(
+        "Tutoring credit is calculated transparently from your recorded session duration and the count of distinct PRESENT tutees. Non-tutoring work is tracked in its own bucket so reports stay accurate.",
+        "辅导服务时数根据记录时长与去重后的实际出勤（PRESENT）学习伙伴人数清晰计算。其他志愿工作分别计入独立分类，互不混淆。",
+      ),
+      formulaLabel: t("TUTORING SERVICE HOURS FORMULA", "辅导服务时数计算公式"),
+      formula: t(
+        "Service Hours  =  Program-Rounded Duration  x  (1 + Distinct PRESENT Tutees)",
+        "辅导服务时数  =  项目取整后课时  x  (1 + 去重后出勤学习伙伴人数)",
+      ),
+      roundingRule: t(
+        "Duration Rounding Rule (0.5 h steps, hour-remainder rule): Divide minutes by 60 and check the remainder within the 60-minute hour (duration % 60). If that remainder is <= 10 min (for example 10 min or 70 min), round total hours DOWN to a 0.5 h step; if it is > 10 min (for example 35 min, 45 min, or 75 min), round total hours UP to the next 0.5 h step. (If all tutees are excused absent or the tutor is absent, service hours = 0 h.)",
+        "时长取整规则（按 0.5 小时递增，按 60 分钟小时余数判断）：先计算每小时余数（时长 % 60）。若余数不超过 10 分钟（如 10 分钟、70 分钟），总时长向下取整至 0.5 小时步长；若余数大于 10 分钟（如 35 分钟、45 分钟、75 分钟），总时长向上取整至下一个 0.5 小时步长。（若所有学习伙伴均已请假，或辅导伙伴本人缺席，则本次计 0 小时。）",
+      ),
+      tableHeaders: {
+        scenario: t("Session Scenario", "课程情况"),
+        duration: t("Recorded", "记录时长"),
+        presentTutees: t("Present", "出勤人数"),
+        roundedDuration: t("Rounded", "取整课时"),
+        serviceHours: t("Credit", "计入时数"),
+        reason: t("How It Works", "计算说明"),
+      },
+      examples: [
+        {
+          scenario: t("Very short check-in", "超短签到"),
+          duration: t("10 min", "10 分钟"),
+          presentTutees: t("1 present", "1 人出勤"),
+          roundedDuration: t("0.0 h", "0.0 h"),
+          serviceHours: t("0.0 h", "0.0 h"),
+          reason: t("Remainder 10 <= 10 rounds down to 0 h.", "余数 10 分钟向下取整为 0 h。"),
+        },
+        {
+          scenario: t("Standard 1-on-1 lesson", "标准一对一课程"),
+          duration: t("45 min", "45 分钟"),
+          presentTutees: t("1 present", "1 人出勤"),
+          roundedDuration: t("1.0 h", "1.0 h"),
+          serviceHours: t("2.0 h", "2.0 h"),
+          reason: t("45 min → 1.0 h (45 % 60 = 45 > 10); 1.0 x (1 + 1).", "45 分钟小时余数 45 > 10 向上取整为 1.0 h；1.0 x (1 + 1)。"),
+        },
+        {
+          scenario: t("Combined group (2 present)", "合并小组（2 人出勤）"),
+          duration: t("45 min", "45 分钟"),
+          presentTutees: t("2 distinct", "2 人去重"),
+          roundedDuration: t("1.0 h", "1.0 h"),
+          serviceHours: t("3.0 h", "3.0 h"),
+          reason: t("1.0 h x (1 + 2 distinct PRESENT tutees).", "1.0 h x (1 + 2 位去重出勤学习伙伴)。"),
+        },
+        {
+          scenario: t("Extended 1-on-1 lesson", "加长一对一课程"),
+          duration: t("75 min", "75 分钟"),
+          presentTutees: t("1 present", "1 人出勤"),
+          roundedDuration: t("1.5 h", "1.5 h"),
+          serviceHours: t("3.0 h", "3.0 h"),
+          reason: t("75 min → 1.5 h (75 % 60 = 15 > 10); 1.5 x (1 + 1).", "75 分钟小时余数 15 > 10 向上取整为 1.5 h；1.5 x (1 + 1)。"),
+        },
+        {
+          scenario: t("Tutee unexcused absent", "学习伙伴无故缺席"),
+          duration: t("45 min", "45 分钟"),
+          presentTutees: t("0 (UA)", "0（无故缺席）"),
+          roundedDuration: t("1.0 h", "1.0 h"),
+          serviceHours: t("1.0 h", "1.0 h"),
+          reason: t("Tutor showed up: 1x baseline = 1.0 x (1 + 0).", "辅导伙伴按时出席：计 1x 基础时长 1.0 x (1 + 0)。"),
+        },
+        {
+          scenario: t("All excused / tutor absent", "全员请假或辅导伙伴缺席"),
+          duration: t("45 min", "45 分钟"),
+          presentTutees: t("0 (EA/TA)", "0（请假/缺席）"),
+          roundedDuration: t("—", "—"),
+          serviceHours: t("0.0 h", "0.0 h"),
+          reason: t("No tutoring credit when all excused or tutor absent.", "全部学习伙伴请假或辅导伙伴缺席均计 0 h。"),
+        },
+      ],
+      bucketsHeading: t("Separate Hour Buckets & School Reports", "其他独立时数分类与学校月报"),
+      buckets: [
+        {
+          title: t("Interview Hours", "面试服务时数"),
+          rule: t(
+            "Calculated as actual minutes / 60 for completed interview panels where you served as an interviewer.",
+            "按你实际参与面试小组的分钟数除以 60 计算（实际分钟数 / 60）。",
+          ),
+        },
+        {
+          title: t("Crew Patrol Hours", "巡查服务时数"),
+          rule: t(
+            "0.5 h per eligible patrol sweep with a 20-minute cooldown between sweeps. Displayed separately — NEVER mixed into your tutoring total.",
+            "每次符合条件的巡查计 0.5 小时，两次巡查之间有 20 分钟冷却。单独展示，永不混入辅导总时数。",
+          ),
+        },
+        {
+          title: t("Tutor Meetings", "辅导伙伴例会"),
+          rule: t(
+            "Excuse cutoff is 45 minutes before the meeting starts. The first 3 unexcused meeting absences per semester carry no deduction; each additional unexcused absence deducts 0.25 h.",
+            "请假截止时间为例会开始前 45 分钟。每学期前 3 次无故缺席不扣时数，自第 4 次起每次扣除 0.25 小时。",
+          ),
+        },
+        {
+          title: t("School Month Reports", "学校月度服务时数报告"),
+          rule: t(
+            "Reported in 0.1 h steps. Any fractional remainder below 0.1 h carries forward into the next reporting period rather than being lost.",
+            "按 0.1 小时为单位上报学校；不足 0.1 小时的尾数会自动结转至下一个统计周期，不会丢失。",
+          ),
+        },
+      ],
+    },
+  },
+  section3: {
+    id: "other-roles",
+    kicker: t("SECTION 03 · EVERY OTHER ROLE", "第 03 节 · 其他角色设置说明"),
+    title: t("Account Setup Walkthroughs for Every Other Role", "其他所有角色的账号设置说明"),
+    intro: t(
+      "Use the card matching your role below. Every role except Viewer shares the standard username, password, 2FA, and associated-email rules from Section 01.",
+      "请查看与你身份对应的说明卡片。除观察员外，所有角色均遵循第 01 节中的通用用户名、密码、双重验证与关联邮箱规则。",
+    ),
+    roles: [
+      {
+        role: t("Tutee", "学习伙伴"),
+        route: t(
+          "/tutee-signup (legacy /signup)",
+          "/tutee-signup（旧路径 /signup）",
+        ),
+        summary: t(
+          "Students requesting peer tutoring in one or more subjects.",
+          "申请一门或多门学科同伴辅导的学生。",
+        ),
+        steps: [
+          t(
+            "Check the recruitment window preview on /tutee-signup. Your queue priority is recorded on your first saved submission.",
+            "在 /tutee-signup 查看招募开放窗口预览。你的排队优先级在首次保存提交时即被记录。",
+          ),
+          t(
+            "Verify your email with the blue 4-digit code and complete registration. Once your first tutor assignment is created, a fixed 7-day verification deadline begins — resends or replacement codes NEVER extend that 7-day deadline.",
+            "使用蓝色 4 位邮箱验证码完成验证并注册。首次分配辅导伙伴后即开启 7 天固定核验期限 — 重发或补发验证码均不会延长该期限。",
+          ),
+          t(
+            "At quarter boundaries, watch for the 1-hour quarter continuation window to confirm continuing pairings.",
+            "在季度交替时，请留意 1 小时季度续课确认窗口以保留现有配对。",
+          ),
+          t(
+            "Dropping a single subject starts a 14-day cooldown before re-requesting that subject. Disciplinary cards: an unexcused absence issues an automatic red card; 3 yellow cards equal 1 effective red card; 2 effective red cards deactivate enrollment (with a 5-school-day appeal window via your private email link).",
+            "单科退出后有 14 天冷却期。纪律牌规则：无故缺席自动记 1 张红牌；每 3 张黄牌折合 1 张有效红牌；达到 2 张有效红牌将停用辅导资格（可通过邮件私密链接在 5 个上学日内申诉）。",
+          ),
+        ],
+        watchOut: t(
+          "Never wait until day 7 to verify after assignment — the deadline is fixed from the original assignment time.",
+          "分配后切勿等到第 7 天才核验 — 7 天期限自首次分配时刻起算且不可顺延。",
+        ),
+      },
+      {
+        role: t("Crew", "巡查成员"),
+        route: t(
+          "/crew-signup → /register-account → /patrol",
+          "/crew-signup → /register-account → /patrol",
+        ),
+        summary: t(
+          "Room-patrol volunteers who check active tutoring sessions across campus.",
+          "负责巡查校内各辅导教室上课情况的巡查队志愿成员。",
+        ),
+        steps: [
+          t(
+            "Submit the Crew application at /crew-signup while Crew recruitment is open.",
+            "在巡查队招募开放期间，通过 /crew-signup 提交申请。",
+          ),
+          t(
+            "After staff review, use the status check page to claim your 5-character green invitation code.",
+            "工作人员审核通过后，前往申请状态查询页领取绿色 5 位邀请码。",
+          ),
+          t(
+            "Redeem at /register-account (new user) or Account menu → Add access (existing account) to unlock /patrol.",
+            "新用户在 /register-account 兑换，已有账号者通过「账号菜单 → 添加权限」兑换，即可解锁 /patrol 巡查工作区。",
+          ),
+        ],
+        watchOut: t(
+          "Crew hours (0.5 h per eligible sweep, 20-min cooldown) are tracked separately and never added into tutoring hours.",
+          "巡查时数（每次 0.5 小时，20 分钟冷却）单独统计，不会计入辅导服务时数。",
+        ),
+      },
+      {
+        role: t("Viewer", "观察员"),
+        route: t(
+          "/viewer-signup → /admin (Program Overview)",
+          "/viewer-signup → /admin（项目概览）",
+        ),
+        summary: t(
+          "Read-only observers (such as faculty advisors or school liaisons) when Viewer signup is enabled.",
+          "在开放观察员注册时，供教职工或学校联系人使用的只读观察账号。",
+        ),
+        steps: [
+          t(
+            "Open /viewer-signup when enabled by administration and verify your mailbox with a blue 4-digit code.",
+            "在管理团队开放注册时打开 /viewer-signup，并使用蓝色 4 位邮箱验证码完成核验。",
+          ),
+          t(
+            "Sign in with your email address and password (Viewers do not create a username).",
+            "使用邮箱与密码登录（观察员账号不设用户名）。",
+          ),
+          t(
+            "Browse the read-only Program Overview at /admin. Editing controls and private participant actions remain disabled.",
+            "在 /admin 浏览只读「项目概览」，所有修改类操作与参与者私密操作均保持禁用。",
+          ),
+        ],
+        watchOut: t(
+          "Viewer is exclusive: an account cannot hold Viewer alongside active Tutee, Tutor, Crew, Translator, or Staff roles.",
+          "观察员为独立只读身份：不可与活跃学习伙伴、辅导伙伴、巡查成员、翻译或工作人员身份同时持有。",
+        ),
+      },
+      {
+        role: t("Staff — Coordinator, Admin, and Head", "工作人员 — 协调员、管理员与负责人"),
+        route: t(
+          "/register-account or /my-account#account-access → /admin",
+          "/register-account 或 /my-account#account-access → /admin",
+        ),
+        summary: t(
+          "Student officers and faculty leaders running daily operations and program governance.",
+          "负责日常协调运作与项目管理的学生成员及指导教职工。",
+        ),
+        steps: [
+          t(
+            "Coordinator & Admin: An existing Admin or Head generates a 5-character green staff code. Redeem at /register-account or under Add access if you already have a participant account.",
+            "协调员与管理员：由现任管理员或负责人签发绿色 5 位邀请码。若你已有参与者账号，请登录后通过「添加权限」兑换，切勿新建账号。",
+          ),
+          t(
+            "Head Transfer: There is NO invitation code for Head. The current Head transfers leadership ONLY through the password-confirmed Make Head action on an existing Admin account.",
+            "负责人交接：系统永不签发负责人邀请码。仅能由现任负责人对现有管理员账号执行需密码确认的「移交负责人」操作。",
+          ),
+        ],
+        watchOut: t(
+          "Holding Coordinator, Admin, or Head rank does not automatically make you a Tutor, Tutee, Crew member, or Translator.",
+          "拥有协调员、管理员或负责人职级并不会自动授予辅导伙伴、学习伙伴、巡查或翻译身份。",
+        ),
+      },
+      {
+        role: t("Translator", "翻译成员"),
+        route: t("/localization", "/localization"),
+        summary: t(
+          "Volunteers maintaining multilingual interface copy and review overrides.",
+          "负责维护多语言界面文案与审校覆盖的翻译成员。",
+        ),
+        steps: [
+          t(
+            "Ensure you already have a verified active account on the website.",
+            "确保你已拥有一个通过邮箱验证的活跃网站账号。",
+          ),
+          t(
+            "An Admin or Head assigns the Translator badge directly to your account in Users & Roles (no signup form or code required).",
+            "由管理员或负责人在「用户与角色」中直接为你的账号授予翻译标记（无需填表或邀请码）。",
+          ),
+          t(
+            "Open Translations (/localization) from the top-left workspace switcher.",
+            "通过左上角工作区切换器进入「翻译」（/localization）工作区。",
+          ),
+        ],
+        watchOut: t(
+          "Translator access is an independent badge and does not grant management permissions.",
+          "翻译属于独立权限标记，不会授予任何管理区权限。",
+        ),
+      },
+      {
+        role: t("History-Only Alumni Claim", "校友历史记录认领"),
+        route: t("/history/claim → /history", "/history/claim → /history"),
+        summary: t(
+          "Former participants claiming read-only access to their archived SHBS tutoring records.",
+          "往届参与者认领个人历史辅导与服务时数档案的只读入口。",
+        ),
+        steps: [
+          t(
+            "Open your private 7-day claim link from email (keep the complete URL private).",
+            "打开邮件中的 7 天有效私密认领链接（请安全保管完整链接，切勿转发）。",
+          ),
+          t(
+            "Complete /history/claim to create or link a read-only login.",
+            "在 /history/claim 按提示创建或关联只读登录账号。",
+          ),
+          t(
+            "View past sessions, roles, and hours at /history with zero current semester enrollment.",
+            "在 /history 查阅往届课程、身份与服务时数，且不会产生任何当前学期报名记录。",
+          ),
+        ],
+        watchOut: t(
+          "Claim links expire after 7 days; ask staff to send a fresh link if yours has expired.",
+          "认领链接有效期为 7 天；若已过期，请联系工作人员重新发送。",
+        ),
+      },
+      {
+        role: t("Existing Account — Add Access", "已有账号 — 添加权限"),
+        route: t("/my-account#account-access", "/my-account#account-access"),
+        summary: t(
+          "The right way to add Tutor, Crew, Coordinator, or Admin access to an account you already use.",
+          "为你当前已在使用的账号附加辅导伙伴、巡查或管理身份的正确入口。",
+        ),
+        steps: [
+          t(
+            "Sign in with your existing username or email and password.",
+            "使用你现有的用户名或邮箱及密码登录。",
+          ),
+          t(
+            "Open the top-right Account menu → Add access (or go directly to /my-account#account-access).",
+            "打开右上角账号菜单 → 添加权限（或直接访问 /my-account#account-access）。",
+          ),
+          t(
+            "Enter your green 5-character invitation code and confirm. Your new workspace appears in the top-left switcher immediately.",
+            "输入绿色 5 位邀请码并确认。新的工作区会立即出现在左上角切换器中。",
+          ),
+        ],
+        watchOut: t(
+          "Never create a second account with another email — keep all roles and service hours unified under one login.",
+          "切勿用另一个邮箱注册第二个账号 — 请将全部角色与服务时数保留在同一账号下。",
+        ),
+      },
+    ],
+  },
+  section4: {
+    id: "program-conventions",
+    kicker: t("SECTION 04 · SHARED PROGRAM RULES", "第 04 节 · 核心项目规范"),
+    title: t("Key Program Conventions & Common Misconceptions", "核心项目规范与常见误解说明"),
+    intro: t(
+      "Most day-to-day questions come from a handful of program design principles. Review these five conventions so participants, tutors, and staff stay aligned.",
+      "绝大多数日常疑问都源于以下五项核心项目设计原则。了解这些规范有助于参与者、辅导伙伴与工作人员保持一致预期。",
+    ),
+    mythLabel: t("Common assumption", "常见误解"),
+    realityLabel: t("How the program actually works", "项目实际运作方式"),
+    conventions: [
+      {
+        title: t("1. Independent Memberships & Access Boundaries", "1. 独立身份与权限边界"),
+        myth: t(
+          "Promoting someone to Coordinator, Admin, or Head automatically gives them Tutor, Tutee, Crew, and Translator access — or a Viewer can also join as a Tutor.",
+          "升级为协调员、管理员或负责人会自动拥有辅导伙伴、学习伙伴、巡查与翻译权限；或者观察员也可兼任辅导伙伴。",
+        ),
+        reality: t(
+          "Management rank (Coordinator / Admin / Head) is completely independent of Tutor, Tutee, Crew, and Translator memberships. Viewer is mutually exclusive with active participant and staff roles.",
+          "管理职级（协调员、管理员、负责人）与辅导伙伴、学习伙伴、巡查及翻译身份完全独立。观察员身份不可与活跃参与者或管理身份同时持有。",
+        ),
+        details: [
+          t(
+            "An officer who also tutors holds both a Staff rank and an active Tutor membership on the same account.",
+            "同时参与辅导的学生管理成员会在同一账号上分别持有管理职级与活跃辅导伙伴资格。",
+          ),
+          t(
+            "Staff can download participant PDF training handbooks without holding those participant memberships themselves.",
+            "工作人员可直接下载各参与者培训 PDF 手册，无需本人拥有对应参与者身份。",
+          ),
+        ],
+      },
+      {
+        title: t("2. Application vs. Approved Roster vs. Ready Login", "2. 提交申请、获批入册与就绪登录是三个独立阶段"),
+        myth: t(
+          "Once an interview or application is approved, the person can immediately sign in and start receiving attendance records.",
+          "只要申请或面试获批，申请人就能立刻登录并开始记录考勤。",
+        ),
+        reality: t(
+          "Approval only places someone on the approved roster and issues a green 5-character code (or links a verified account). They still must register (or redeem via Add access), finish ProfileCompletionGate, and accept required policies before their workspace is ready.",
+          "获批仅代表进入录取名单并签发绿色 5 位邀请码（或关联已验证账号）。当事人仍需完成注册（或通过「添加权限」兑换）、通过资料补全并签署必读政策，账号才算真正就绪。",
+        ),
+        details: [
+          t(
+            "If a newly approved tutor cannot see /dashboard yet, check whether they redeemed their green code and finished ProfileCompletionGate (including at least 1 weekday slot).",
+            "若新录取的辅导伙伴尚无法进入 /dashboard，请先确认其是否已兑换绿色邀请码并完成了含至少 1 个工作日时段的资料补全。",
+          ),
+        ],
+      },
+      {
+        title: t("3. Room Modes & Recurring Room Blocks", "3. 教室模式与每周常规教室占用规则"),
+        myth: t(
+          "Rescheduling one dated lesson or logging an extra session automatically reserves or blocks that room on the weekly room calendar.",
+          "单次改期、加课或提交考勤会自动在每周教室占用表中锁定或占用该教室。",
+        ),
+        reality: t(
+          "Pairings use three explicit room modes: Automatic (assigned by program room priority), Fixed / staff-pinned (locked by staff), or No physical room / online. Recurring room blocks apply to recurring weekly pairings ONLY — dated reschedules, extra sessions, and attendance logs are non-binding.",
+          "配对支持三种明确教室模式：自动分配（按项目教室顺序分配）、固定/工作人员锁定教室、无实体教室/线上。每周教室占用冲突检测仅针对常规周配对 — 单次改期、加课与考勤记录均不形成每周固定占用锁定。",
+        ),
+        details: [
+          t(
+            "An unscheduled pairing never reserves a physical room; wait until both a weekly slot and room allocation are confirmed.",
+            "尚未排定时段的配对不会占用实体教室；须待常规时段与教室分配同时确认后方算生效。",
+          ),
+        ],
+      },
+      {
+        title: t("4. Program Timezone & School Calendar", "4. 项目时区与校历基准"),
+        myth: t(
+          "Deadlines, attendance opening times, and appeal windows follow each user's personal laptop or phone timezone.",
+          "截止时间、考勤开放时间与申诉期限会按每位用户个人设备或手机的本地时区计算。",
+        ),
+        reality: t(
+          "All program deadlines, 00:00 attendance openings, 5-school-day discipline appeal windows, holidays, make-up school days, and PDF download timestamps follow the configured Program Timezone (Asia/Shanghai by default) and the maintained school calendar.",
+          "全部项目截止时间、当日 00:00 考勤开放、5 个上学日纪律申诉期、法定假期、调休补课日及 PDF 下载日期与时间，均统一以配置的「项目时区」（默认 Asia/Shanghai）与校历为准。",
+        ),
+        details: [
+          t(
+            "Traveling abroad does not shift your attendance opening time or verification deadline.",
+            "身处其他时区不会改变考勤开放时刻或核验截止时间。",
+          ),
+        ],
+      },
+      {
+        title: t("5. Policies & School Departure", "5. 政策文件更新与离校记录"),
+        myth: t(
+          "Policy updates are passive footnotes, and leaving the school deletes your historical tutoring records.",
+          "政策更新只是参考说明，而离开学校后会删除你的历史辅导记录。",
+        ),
+        reality: t(
+          "Published database policy revisions require scrolling to the bottom and completing a 5-second timed confirmation before continuing. Marking School Departure ends active participation cleanly, grants read-only Program Overview access, and preserves your personal history.",
+          "网站发布的新版数据库政策文件均要求滚动至底部并完成 5 秒倒计时确认后方可继续。标记「离校」（School Departure）会正式结束当前活跃参与资格、授予只读项目概览权限，并完整保留你的个人历史记录。",
+        ),
+        details: [
+          t(
+            "Read published policies anytime; re-acceptance is only requested when staff publish a new policy revision.",
+            "可随时查阅已发布政策；仅当管理团队发布新修订版本时才会要求重新签署确认。",
+          ),
+        ],
+      },
+    ],
+  },
+};

@@ -5,9 +5,10 @@
  * `npm run help:capture`) against a production `next start` build + seeded
  * Postgres 16 demo database so:
  * - Git stays 100% free of binary JPEG/WebP blobs
- * - Screenshots have zero Next.js DevTools overlays and zero scrollbars
- * - Focused element/card cropping (`--crop-mode=focused`) eliminates wasted whitespace
- * - Both EN and ZH locales are captured deterministically from the same runner
+ * - Screenshots have zero Next.js DevTools overlays, zero scrollbars, and zero stray focus outlines
+ * - Focused element/card cropping (`--crop-mode=focused`) is strictly clamped to the
+ *   browser viewport so callout coordinates match the encoded bitmap 1:1 with zero displacement
+ * - Every step uses explicit, locale-independent recipes & callouts (EN and ZH)
  * - Blob size is controllable via `HELP_IMAGE_MAX_KB`, `HELP_IMAGE_QUALITY`,
  *   `HELP_IMAGE_MIN_QUALITY`, `HELP_IMAGE_MAX_WIDTH`, and `HELP_IMAGE_CROP_PADDING_PX`
  */
@@ -18,22 +19,31 @@ import { execFileSync, execSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { helpArticles } from "../src/lib/help/catalogue";
 import { validatePublishedCaptureRoute } from "../src/lib/help/capture-route";
-import type { HelpAudience, HelpLocale } from "../src/lib/help/types";
+import type { HelpLocale } from "../src/lib/help/types";
 import {
   encodeWithinBudget,
   resolveHelpImageBudget,
 } from "../src/lib/help/image-budget";
 import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
 import { directionsSha256 } from "./help-capture-validation";
+import {
+  solveCalloutPlacements,
+  snapClipToCleanBoundaries,
+  type DomObstacle,
+  type PlacedCallout,
+  type Rect,
+} from "./help-capture-layout";
+import type { HelpCaptureDynamicTokens } from "./help-capture-fixtures";
+import {
+  DEMO_ACCOUNTS,
+  STEP_CAPTURE_OVERRIDES,
+  accountForAudience,
+  type CaptureCalloutSpec,
+  type DemoAccountKey,
+  type PreCaptureStep,
+} from "./help-capture-recipes";
 
-export type DemoAccountKey =
-  | "guest"
-  | "student"
-  | "tutor"
-  | "crew"
-  | "observer"
-  | "translator"
-  | "head";
+export { DEMO_ACCOUNTS, accountForAudience, type DemoAccountKey };
 
 export type CaptureRecipe = {
   id: string;
@@ -43,217 +53,14 @@ export type CaptureRecipe = {
   role: string;
   accountKey: DemoAccountKey;
   viewport?: { width: number; height: number };
-  /** Optional CSS selector to cleanly crop around the active card/dialog with padding. */
-  cropSelector?: string;
+  /** CSS selector to cleanly crop around the active card/dialog, or `null` for full viewport. */
+  cropSelector?: string | null;
   /** Wait for this selector before capturing. */
   readySelector?: string;
-  /** Optional callout selectors automatically measured via getBoundingClientRect(). */
-  callouts?: Array<{
-    selector: string;
-    label: { en: string; zh: string };
-  }>;
-};
-
-export const DEMO_ACCOUNTS: Record<
-  Exclude<DemoAccountKey, "guest">,
-  { identifier: string; password: string; role: string }
-> = {
-  student: {
-    identifier: "emma@example.test",
-    password: "Password123!",
-    role: "STUDENT",
-  },
-  tutor: {
-    identifier: "alice@example.edu",
-    password: "Password123!",
-    role: "TUTOR",
-  },
-  crew: {
-    identifier: "crew@example.edu",
-    password: "Password123!",
-    role: "CREW",
-  },
-  observer: {
-    identifier: "parent@example.edu",
-    password: "Password123!",
-    role: "VIEWER",
-  },
-  translator: {
-    identifier: "translator@example.test",
-    password: "Password123!",
-    role: "TRANSLATOR",
-  },
-  head: {
-    identifier: "admin@example.edu",
-    password: "Password123!",
-    role: "HEAD",
-  },
-};
-
-export function accountForAudience(audience: HelpAudience): {
-  accountKey: DemoAccountKey;
-  role: string;
-} {
-  switch (audience) {
-    case "public":
-      return { accountKey: "guest", role: "PUBLIC" };
-    case "account":
-    case "tutor":
-      return { accountKey: "tutor", role: "TUTOR" };
-    case "student":
-      return { accountKey: "student", role: "STUDENT" };
-    case "crew":
-      return { accountKey: "crew", role: "CREW" };
-    case "observer":
-      return { accountKey: "observer", role: "VIEWER" };
-    case "translator":
-      return { accountKey: "translator", role: "TRANSLATOR" };
-    case "staff":
-    case "admin":
-    case "head":
-      return { accountKey: "head", role: "HEAD" };
-  }
-}
-
-type CaptureOverride = {
-  route?: string;
-  cropSelector?: string;
-  readySelector?: string;
-  callouts?: CaptureRecipe["callouts"];
-};
-
-/** Focused crop & callout overrides for routes where a specific form/card makes a sharper frame. */
-const ROUTE_CROP_OVERRIDES: Record<string, CaptureOverride> = {
-  "/help": {
-    cropSelector: "main",
-    readySelector: "input[type='search']",
-    callouts: [
-      {
-        selector: "input[type='search']",
-        label: { en: "Search guides", zh: "搜索指南" },
-      },
-    ],
-  },
-  "/signin": {
-    cropSelector: "main form",
-    readySelector: "form",
-    callouts: [
-      {
-        selector: "main form button[type='submit']",
-        label: { en: "Sign in", zh: "登录" },
-      },
-    ],
-  },
-  "/forgot-password": {
-    cropSelector: "main form",
-    readySelector: "main form",
-    callouts: [
-      {
-        selector: "main form button[type='submit']",
-        label: { en: "Request recovery", zh: "申请恢复" },
-      },
-    ],
-  },
-  "/tutee-signup": {
-    cropSelector: "main form",
-    readySelector: "main form",
-  },
-  "/tutor-signup": {
-    cropSelector: "main form",
-    readySelector: "main form",
-  },
-  "/crew-signup": {
-    cropSelector: "main form",
-    readySelector: "main form",
-  },
-  "/viewer-signup": {
-    cropSelector: "main form",
-    readySelector: "main form",
-  },
-  "/register-account": {
-    cropSelector: "main form",
-    readySelector: "main form",
-  },
-  "/request-appeal": {
-    cropSelector: "main",
-    readySelector: "main",
-  },
-};
-
-/** Exact route/framing overrides for secondary steps in multi-screenshot guides. */
-const STEP_CAPTURE_OVERRIDES: Record<string, CaptureOverride> = {
-  "use-help-catalogue-step-2": {
-    route: "/help/use-help-catalogue",
-    cropSelector: "main article",
-    readySelector: "#guide-title",
-    callouts: [
-      {
-        selector: "#walkthrough",
-        label: { en: "Step-by-step walkthrough", zh: "分步操作" },
-      },
-    ],
-  },
-  "request-tutoring-step-3": {
-    route: "/register-account",
-    cropSelector: "main form",
-    readySelector: "main form",
-  },
-  "sign-in-recover-step-3": {
-    route: "/forgot-password",
-    cropSelector: "main form",
-    readySelector: "main form",
-    callouts: [
-      {
-        selector: "main form button[type='submit']",
-        label: { en: "Request recovery", zh: "申请恢复" },
-      },
-    ],
-  },
-  "account-security-step-2": {
-    route: "/my-account#account-twofactor",
-    cropSelector: "#account-twofactor",
-    readySelector: "#account-twofactor",
-  },
-  "tutee-workspace-step-2": {
-    route: "/student?view=schedule",
-    cropSelector: "main",
-    readySelector: "main",
-  },
-  "tutee-feedback-appeals-step-2": {
-    route: "/student?view=attendance",
-    cropSelector: "main",
-    readySelector: "main",
-  },
-  "tutee-feedback-appeals-step-3": {
-    route: "/student?view=support",
-    cropSelector: "main",
-    readySelector: "main",
-  },
-  "combine-split-pairings-step-2": {
-    route: "/dashboard#tutor-pairings",
-    cropSelector: "#tutor-pairings",
-    readySelector: "#tutor-pairings",
-  },
-  "record-attendance-step-2": {
-    route: "/dashboard#sessions",
-    cropSelector: "#sessions",
-    readySelector: "#sessions",
-  },
-  "plan-dated-session-step-2": {
-    route: "/dashboard#sessions",
-    cropSelector: "#sessions",
-    readySelector: "#sessions",
-  },
-  "tutor-membership-hours-step-4": {
-    route: "/history",
-    cropSelector: "main",
-    readySelector: "main",
-  },
-  "tutor-program-information-step-2": {
-    route: "/dashboard#room-schedule",
-    cropSelector: "#room-schedule",
-    readySelector: "#room-schedule",
-  },
+  /** Read-only UI preparation steps (tab switches, disclosures, dialogs, scroll) before capture. */
+  preCapture?: PreCaptureStep[];
+  /** Explicit callout selectors measured via getBoundingClientRect() / boundingBox(). */
+  callouts?: CaptureCalloutSpec[];
 };
 
 function anchorSelectorForRoute(route: string): string | undefined {
@@ -268,7 +75,7 @@ function anchorSelectorForRoute(route: string): string | undefined {
 export function buildCaptureRecipes(limit?: number): CaptureRecipe[] {
   const recipes: CaptureRecipe[] = [];
   for (const article of helpArticles) {
-    const { accountKey, role } = accountForAudience(article.audience);
+    const defaultAccount = accountForAudience(article.audience);
     for (let stepIndex = 0; stepIndex < article.steps.length; stepIndex++) {
       const step = article.steps[stepIndex];
       if (!step?.screenshot) continue;
@@ -277,8 +84,16 @@ export function buildCaptureRecipes(limit?: number): CaptureRecipe[] {
       const route = validatePublishedCaptureRoute(
         stepOverride?.route ?? article.route,
       );
-      const routeOverride = ROUTE_CROP_OVERRIDES[route];
+      const accountKey = stepOverride?.accountKey ?? defaultAccount.accountKey;
+      const role =
+        accountKey === "guest"
+          ? "PUBLIC"
+          : DEMO_ACCOUNTS[accountKey].role;
       const anchorSelector = anchorSelectorForRoute(route);
+      const cropSelector =
+        stepOverride && "cropSelector" in stepOverride
+          ? stepOverride.cropSelector
+          : (anchorSelector ?? "main");
       recipes.push({
         id,
         guideSlug: article.slug,
@@ -286,17 +101,11 @@ export function buildCaptureRecipes(limit?: number): CaptureRecipe[] {
         route,
         role,
         accountKey,
-        cropSelector:
-          stepOverride?.cropSelector ??
-          routeOverride?.cropSelector ??
-          anchorSelector ??
-          "main",
+        cropSelector,
         readySelector:
-          stepOverride?.readySelector ??
-          routeOverride?.readySelector ??
-          anchorSelector ??
-          "main",
-        callouts: stepOverride?.callouts ?? routeOverride?.callouts,
+          stepOverride?.readySelector ?? anchorSelector ?? "main",
+        preCapture: stepOverride?.preCapture,
+        callouts: stepOverride?.callouts,
       });
       if (limit && recipes.length >= limit) return recipes;
     }
@@ -315,23 +124,36 @@ type SharpFactory = (input: Uint8Array) => {
   metadata: () => Promise<{ width?: number; height?: number }>;
 };
 
+type BoundingBox = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 type PlaywrightLocator = {
   count: () => Promise<number>;
   first: () => PlaywrightLocator;
   nth: (index: number) => PlaywrightLocator;
   locator: (sel: string) => PlaywrightLocator;
-  boundingBox: (opts?: { timeout?: number }) => Promise<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  } | null>;
+  boundingBox: (opts?: { timeout?: number }) => Promise<BoundingBox | null>;
   click: (opts?: { timeout?: number }) => Promise<void>;
+  fill?: (value: string, opts?: { timeout?: number }) => Promise<void>;
   selectOption: (
     values: string | { index: number },
     opts?: { timeout?: number },
   ) => Promise<string[]>;
   inputValue: (opts?: { timeout?: number }) => Promise<string>;
+  getAttribute?: (
+    name: string,
+    opts?: { timeout?: number },
+  ) => Promise<string | null>;
+  isEnabled?: (opts?: { timeout?: number }) => Promise<boolean>;
+  scrollIntoViewIfNeeded?: (opts?: { timeout?: number }) => Promise<void>;
+  evaluate?: <T, A = undefined>(
+    fn: (el: Element, arg: A) => T,
+    arg?: A,
+  ) => Promise<T>;
 };
 
 type PlaywrightPage = {
@@ -391,7 +213,10 @@ async function signIn(
         csrfToken?: string;
       };
       if (!csrfToken) {
-        return { ok: false as const, reason: "Missing csrfToken from /api/auth/csrf" };
+        return {
+          ok: false as const,
+          reason: "Missing csrfToken from /api/auth/csrf",
+        };
       }
       const body = new URLSearchParams({
         identifier: id,
@@ -430,7 +255,7 @@ async function signIn(
 }
 
 export function boxIntersectsFrame(
-  box: { x: number; y: number; width: number; height: number },
+  box: BoundingBox,
   frameOriginX: number,
   frameOriginY: number,
   frameWidth: number,
@@ -462,6 +287,92 @@ export function boxIntersectsFrame(
   );
 }
 
+export function boxVisibleFraction(
+  box: BoundingBox,
+  frame: BoundingBox,
+): number {
+  if (!boxIntersectsFrame(box, frame.x, frame.y, frame.width, frame.height)) {
+    return 0;
+  }
+  const left = Math.max(box.x, frame.x);
+  const top = Math.max(box.y, frame.y);
+  const right = Math.min(box.x + box.width, frame.x + frame.width);
+  const bottom = Math.min(box.y + box.height, frame.y + frame.height);
+  const area = Math.max(0, right - left) * Math.max(0, bottom - top);
+  return area / (box.width * box.height);
+}
+
+/**
+ * Compute a strictly viewport-clamped crop rectangle around `box` (plus any
+ * visible callout boxes) so `page.screenshot({ clip })` NEVER silently truncates
+ * the bitmap below `clip.height` and callout coordinates match the bitmap 1:1.
+ */
+export function computeViewportClip(
+  box: BoundingBox,
+  viewport: { width: number; height: number },
+  pad: number,
+  options?: {
+    minWidth?: number;
+    minHeight?: number;
+    extraBoxes?: BoundingBox[];
+  },
+): BoundingBox | undefined {
+  const minW = Math.min(viewport.width, options?.minWidth ?? 640);
+  const minH = Math.min(viewport.height, options?.minHeight ?? 300);
+
+  // Clamp the primary box itself to the visible viewport before expanding.
+  const clampToViewport = (b: BoundingBox): BoundingBox | null => {
+    const left = Math.max(0, b.x);
+    const top = Math.max(0, b.y);
+    const right = Math.min(viewport.width, b.x + b.width);
+    const bottom = Math.min(viewport.height, b.y + b.height);
+    if (right - left < 20 || bottom - top < 20) return null;
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  };
+
+  let union = clampToViewport(box);
+  if (!union) return undefined;
+
+  for (const extra of options?.extraBoxes ?? []) {
+    const clamped = clampToViewport(extra);
+    if (!clamped) continue;
+    const left = Math.min(union.x, clamped.x);
+    const top = Math.min(union.y, clamped.y);
+    const right = Math.max(union.x + union.width, clamped.x + clamped.width);
+    const bottom = Math.max(union.y + union.height, clamped.y + clamped.height);
+    union = { x: left, y: top, width: right - left, height: bottom - top };
+  }
+
+  let targetW = Math.min(
+    viewport.width,
+    Math.max(minW, Math.ceil(union.width + pad * 2)),
+  );
+  let targetH = Math.min(
+    viewport.height,
+    Math.max(minH, Math.ceil(union.height + pad * 2)),
+  );
+
+  // Center horizontal expansion around the union when minWidth widens a narrow card.
+  const centerX = union.x + union.width / 2;
+  const centerY = union.y + union.height / 2;
+  const desiredX =
+    union.width + pad * 2 < targetW
+      ? Math.floor(centerX - targetW / 2)
+      : Math.floor(union.x - pad);
+  const desiredY =
+    union.height + pad * 2 < targetH
+      ? Math.floor(centerY - targetH / 2)
+      : Math.floor(union.y - pad);
+
+  const x = Math.max(0, Math.min(viewport.width - targetW, desiredX));
+  const y = Math.max(0, Math.min(viewport.height - targetH, desiredY));
+  targetW = Math.min(viewport.width - x, targetW);
+  targetH = Math.min(viewport.height - y, targetH);
+
+  if (targetW < 360 || targetH < 240) return undefined;
+  return { x, y, width: targetW, height: targetH };
+}
+
 export function projectedEncodedDimensions(
   width: number,
   height: number,
@@ -486,7 +397,7 @@ export function projectedEncodedDimensions(
 }
 
 export function normalizeCalloutBounds(
-  box: { x: number; y: number; width: number; height: number },
+  box: BoundingBox,
   frameOriginX: number,
   frameOriginY: number,
   frameWidth: number,
@@ -510,31 +421,202 @@ export function normalizeCalloutBounds(
   };
 }
 
+async function measureLocatorBox(
+  loc: PlaywrightLocator,
+): Promise<BoundingBox | null> {
+  if ((await loc.count().catch(() => 0)) === 0) {
+    return null;
+  }
+  if (loc.evaluate) {
+    try {
+      const evaluated = await loc.evaluate((el) => {
+        const style = window.getComputedStyle(el);
+        if (
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          Number(style.opacity) === 0
+        ) {
+          return null;
+        }
+        let target: Element = el;
+        // Expand bare checkboxes/radios to their enclosing <label> so the highlight
+        // wraps both control and label text instead of colliding with its first letter.
+        if (
+          el instanceof HTMLInputElement &&
+          (el.type === "checkbox" || el.type === "radio")
+        ) {
+          const label = el.closest("label");
+          if (label) {
+            const lr = label.getBoundingClientRect();
+            if (lr.width >= 20 && lr.width <= 460 && lr.height >= 14 && lr.height <= 96) {
+              target = label;
+            }
+          }
+        }
+        const rect = target.getBoundingClientRect();
+        if (rect.width < 2 || rect.height < 2) return null;
+
+        let left = rect.left;
+        let top = rect.top;
+        let right = rect.right;
+        let bottom = rect.bottom;
+
+        // Clip to any enclosing open <dialog> or scrollable container so highlights
+        // never spill outside a modal onto the dimmed backdrop.
+        let parent: Element | null = target.parentElement;
+        while (parent && parent !== document.body && parent !== document.documentElement) {
+          const ps = window.getComputedStyle(parent);
+          const clipsY =
+            ps.overflowY === "auto" ||
+            ps.overflowY === "scroll" ||
+            ps.overflowY === "hidden" ||
+            ps.overflowY === "clip";
+          const clipsX =
+            ps.overflowX === "auto" ||
+            ps.overflowX === "scroll" ||
+            ps.overflowX === "hidden" ||
+            ps.overflowX === "clip";
+          if (clipsY || clipsX || parent.tagName === "DIALOG") {
+            const pr = parent.getBoundingClientRect();
+            if (pr.width > 0 && pr.height > 0) {
+              if (clipsX || parent.tagName === "DIALOG") {
+                left = Math.max(left, pr.left);
+                right = Math.min(right, pr.right);
+              }
+              if (clipsY || parent.tagName === "DIALOG") {
+                top = Math.max(top, pr.top);
+                bottom = Math.min(bottom, pr.bottom);
+              }
+            }
+          }
+          parent = parent.parentElement;
+        }
+        if (right - left < 4 || bottom - top < 4) return null;
+        return { x: left, y: top, width: right - left, height: bottom - top };
+      });
+      if (evaluated) return evaluated;
+    } catch {
+      // Fall through to boundingBox fallback.
+    }
+  }
+  return loc.boundingBox({ timeout: 500 }).catch(() => null);
+}
+
+async function collectViewportGeometry(page: PlaywrightPage): Promise<{
+  stickyHeaderBottom: number;
+  textRects: Rect[];
+  obstacles: DomObstacle[];
+}> {
+  return page.evaluate(() => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let stickyHeaderBottom = 0;
+
+    const openDialog =
+      document.querySelector("dialog[open]") ??
+      document.querySelector('[role="dialog"][aria-modal="true"]');
+    const root: Node = openDialog ?? document.body;
+
+    if (!openDialog) {
+      for (const el of document.querySelectorAll(
+        "header[data-sticky-header], header, nav",
+      )) {
+        const s = window.getComputedStyle(el);
+        if (s.position !== "sticky" && s.position !== "fixed") continue;
+        if (s.display === "none" || s.visibility === "hidden") continue;
+        const r = el.getBoundingClientRect();
+        if (r.top <= 4 && r.bottom > 20 && r.bottom < 140 && r.width > vw * 0.5) {
+          stickyHeaderBottom = Math.max(stickyHeaderBottom, r.bottom);
+        }
+      }
+    }
+
+    const textRects: Array<{ x: number; y: number; width: number; height: number }> = [];
+    const obstacles: Array<{
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      kind: "text" | "control";
+    }> = [];
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      if (!node.nodeValue?.trim()) continue;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      const ps = window.getComputedStyle(parent);
+      if (
+        ps.display === "none" ||
+        ps.visibility === "hidden" ||
+        Number(ps.opacity) === 0
+      ) {
+        continue;
+      }
+      const pr = parent.getBoundingClientRect();
+      if (pr.width <= 1 && pr.height <= 1 && ps.overflow === "hidden") {
+        continue;
+      }
+      try {
+        range.selectNodeContents(node);
+        for (const r of range.getClientRects()) {
+          if (r.width < 2 || r.height < 6 || r.height > 110) continue;
+          if (r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh) {
+            continue;
+          }
+          const rect = { x: r.left, y: r.top, width: r.width, height: r.height };
+          textRects.push(rect);
+          obstacles.push({ ...rect, kind: "text" });
+        }
+      } catch {
+        // Ignore detached or non-selectable text nodes.
+      }
+    }
+
+    const scopeEl = openDialog ?? document;
+    for (const el of scopeEl.querySelectorAll(
+      'button, a, input, select, textarea, [role="tab"], [role="button"], [role="switch"], svg, img',
+    )) {
+      const es = window.getComputedStyle(el);
+      if (
+        es.display === "none" ||
+        es.visibility === "hidden" ||
+        Number(es.opacity) === 0
+      ) {
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width <= 1 && r.height <= 1 && es.overflow === "hidden") continue;
+      if (r.width < 6 || r.height < 6) continue;
+      if (r.width > vw * 0.72 && r.height > vh * 0.45) continue;
+      if (r.right <= 0 || r.left >= vw || r.bottom <= 0 || r.top >= vh) {
+        continue;
+      }
+      obstacles.push({
+        x: r.left,
+        y: r.top,
+        width: r.width,
+        height: r.height,
+        kind: "control",
+      });
+    }
+
+    return { stickyHeaderBottom, textRects, obstacles };
+  });
+}
+
 export async function measureFrameCallouts(
   page: Pick<PlaywrightPage, "locator">,
   recipe: Pick<CaptureRecipe, "callouts">,
   stepTitle: { en: string; zh: string },
-  frame: { x: number; y: number; width: number; height: number },
-): Promise<
-  Array<{
-    bounds: { x: number; y: number; width: number; height: number };
-    label: { en: string; zh: string };
-  }>
-> {
-  const result: Array<{
-    bounds: { x: number; y: number; width: number; height: number };
-    label: { en: string; zh: string };
-  }> = [];
+  frame: BoundingBox,
+): Promise<PlacedCallout[]> {
+  const result: PlacedCallout[] = [];
   for (const calloutDef of recipe.callouts ?? []) {
-    const box = await page
-      .locator(calloutDef.selector)
-      .first()
-      .boundingBox({ timeout: 500 })
-      .catch(() => null);
-    if (
-      box &&
-      boxIntersectsFrame(box, frame.x, frame.y, frame.width, frame.height)
-    ) {
+    const box = await measureLocatorBox(page.locator(calloutDef.selector).first());
+    if (box && boxVisibleFraction(box, frame) >= 0.35) {
       result.push({
         bounds: normalizeCalloutBounds(
           box,
@@ -564,7 +646,7 @@ export async function measureFrameCallouts(
         box &&
         box.width > 12 &&
         box.height > 12 &&
-        boxIntersectsFrame(box, frame.x, frame.y, frame.width, frame.height)
+        boxVisibleFraction(box, frame) >= 0.35
       ) {
         result.push({
           bounds: normalizeCalloutBounds(
@@ -598,11 +680,8 @@ export function canLayoutCalloutsForDimensions(
     role: string;
     width: number;
     height: number;
-    clip?: { x: number; y: number; width: number; height: number };
-    callouts: Array<{
-      bounds: { x: number; y: number; width: number; height: number };
-      label: { en: string; zh: string };
-    }>;
+    clip?: BoundingBox;
+    callouts: PlacedCallout[];
   },
 ): boolean {
   const probe = {
@@ -624,6 +703,156 @@ export function canLayoutCalloutsForDimensions(
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Execute read-only UI preparation actions (tab clicks, disclosures, read-only dialogs, scrolls). */
+async function runPreCaptureSteps(
+  page: PlaywrightPage,
+  steps: PreCaptureStep[] | undefined,
+  recipeId: string,
+) {
+  if (!steps?.length) return;
+  for (const action of steps) {
+    try {
+      const loc = page.locator(action.selector).first();
+      if (action.kind === "waitFor") {
+        await page.waitForSelector(action.selector, { timeout: 5_000 });
+        await page
+          .waitForLoadState("networkidle", { timeout: 1_500 })
+          .catch(() => undefined);
+        continue;
+      }
+      if (action.kind === "scrollIntoView") {
+        const count = await loc.count();
+        if (count === 0) {
+          if (!action.optional) {
+            console.warn(
+              `[preCapture:${recipeId}] scrollIntoView missing: ${action.selector}`,
+            );
+          }
+          continue;
+        }
+        if (loc.evaluate) {
+          await loc.evaluate((el, block: "start" | "center" | "end") => {
+            el.scrollIntoView({ behavior: "instant", block });
+            const dialog = el.closest("dialog[open]");
+            if (dialog) {
+              if (block === "end") {
+                dialog.scrollTop = dialog.scrollHeight;
+                return;
+              }
+              const sticky = dialog.querySelector(".sticky");
+              const stickyBottom = sticky
+                ? sticky.getBoundingClientRect().bottom
+                : dialog.getBoundingClientRect().top;
+              const rect = el.getBoundingClientRect();
+              if (block === "start" && rect.top < stickyBottom + 12) {
+                dialog.scrollTop -= stickyBottom + 16 - rect.top;
+              }
+              return;
+            }
+            // Clear any fixed/sticky top header on either scrollable main or window.
+            if (block === "start") {
+              const rect = el.getBoundingClientRect();
+              let headerBottom = 0;
+              for (const h of document.querySelectorAll("header, nav")) {
+                const s = window.getComputedStyle(h);
+                if (s.position !== "sticky" && s.position !== "fixed") continue;
+                const hr = h.getBoundingClientRect();
+                if (hr.top <= 4 && hr.bottom > 20 && hr.bottom < 140) {
+                  headerBottom = Math.max(headerBottom, hr.bottom);
+                }
+              }
+              if (headerBottom > 0 && rect.top < headerBottom + 12) {
+                const scrollParent = el.closest("main#admin-content");
+                if (
+                  scrollParent &&
+                  scrollParent.scrollHeight > scrollParent.clientHeight + 4
+                ) {
+                  scrollParent.scrollTop -= headerBottom + 18 - rect.top;
+                } else {
+                  window.scrollBy(0, -(headerBottom + 18 - rect.top));
+                }
+              }
+            }
+          }, action.block ?? "start");
+        } else if (loc.scrollIntoViewIfNeeded) {
+          await loc.scrollIntoViewIfNeeded({ timeout: 3_000 });
+        }
+        continue;
+      }
+      if (action.kind === "click") {
+        const count = await loc.count();
+        if (count === 0) {
+          if (!action.optional) {
+            console.warn(
+              `[preCapture:${recipeId}] click target missing: ${action.selector}`,
+            );
+          }
+          continue;
+        }
+        if (action.ifNotSelected && loc.getAttribute) {
+          const selected = await loc
+            .getAttribute("aria-selected", { timeout: 1_000 })
+            .catch(() => null);
+          if (selected === "true") {
+            if (action.waitFor) {
+              await page
+                .waitForSelector(action.waitFor, { timeout: 4_000 })
+                .catch(() => undefined);
+            }
+            continue;
+          }
+        }
+        await loc.click({ timeout: 4_000 });
+        if (action.waitFor) {
+          await page.waitForSelector(action.waitFor, { timeout: 5_000 });
+        }
+        await page
+          .waitForLoadState("networkidle", { timeout: 1_500 })
+          .catch(() => undefined);
+        continue;
+      }
+      if (action.kind === "fill") {
+        const count = await loc.count();
+        if (count > 0 && loc.fill) {
+          await loc.fill(action.value, { timeout: 4_000 });
+          await page
+            .waitForLoadState("networkidle", { timeout: 1_500 })
+            .catch(() => undefined);
+        }
+        continue;
+      }
+      if (action.kind === "select") {
+        const count = await loc.count();
+        if (count > 0) {
+          await loc.selectOption(action.value, { timeout: 4_000 });
+          await page
+            .waitForLoadState("networkidle", { timeout: 2_000 })
+            .catch(() => undefined);
+        }
+        continue;
+      }
+      if (action.kind === "selectFirstOption") {
+        const count = await loc.count();
+        if (count > 0) {
+          const enabled =
+            action.ifEnabled && loc.isEnabled
+              ? await loc.isEnabled({ timeout: 1_000 }).catch(() => false)
+              : true;
+          if (enabled) {
+            await loc.selectOption({ index: 1 }, { timeout: 3_000 });
+          }
+        }
+      }
+    } catch (error) {
+      if (!action.optional) {
+        console.warn(
+          `[preCapture:${recipeId}] ${action.kind} (${action.selector}) failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
   }
 }
 
@@ -706,6 +935,16 @@ async function run() {
   );
   const writeManifest = args.includes("--write-manifest");
   const allowPartial = args.includes("--allow-partial");
+  const strictCallouts = args.includes("--strict-callouts");
+  const onlyRaw = arg("--only=", "");
+  const onlyIds = onlyRaw
+    ? new Set(
+        onlyRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      )
+    : undefined;
   const outDir = path.resolve(
     arg(
       "--out=",
@@ -760,9 +999,12 @@ async function run() {
     );
   }
 
-  const recipes = buildCaptureRecipes(
+  let recipes = buildCaptureRecipes(
     limit && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined,
   );
+  if (onlyIds) {
+    recipes = recipes.filter((r) => onlyIds.has(r.id));
+  }
   const byAccount = new Map<DemoAccountKey, CaptureRecipe[]>();
   for (const recipe of recipes) {
     const bucket = byAccount.get(recipe.accountKey) ?? [];
@@ -770,9 +1012,21 @@ async function run() {
     byAccount.set(recipe.accountKey, bucket);
   }
 
+  const { prepareHelpCaptureFixtures } = await import(
+    "./help-capture-fixtures"
+  );
+  const dynamicTokens: HelpCaptureDynamicTokens =
+    await prepareHelpCaptureFixtures().catch((err) => {
+      console.warn(
+        `[help-capture-fixtures] skipped: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return {};
+    });
+
   const browser = await playwright.chromium.launch({ headless: true });
   const screenshots: Array<Record<string, unknown>> = [];
   const failures: string[] = [];
+  const missedCallouts: string[] = [];
   let totalBytes = 0;
 
   try {
@@ -786,9 +1040,9 @@ async function run() {
           reducedMotion: "reduce",
         });
         await context.addInitScript(
-          // Disable persistent SSE streams (/api/schedule-events) during static
-          // screenshot capture so networkidle settles once initial page data loads.
-          "Object.defineProperty(window, 'EventSource', { value: undefined, configurable: true });",
+          // Disable persistent SSE streams (/api/schedule-events) and browser scroll
+          // restoration during static capture so every step starts cleanly from y=0.
+          "Object.defineProperty(window, 'EventSource', { value: undefined, configurable: true }); try { history.scrollRestoration = 'manual'; } catch {}",
         );
         await context.addCookies([
           {
@@ -813,76 +1067,174 @@ async function run() {
           if (!article || !step) continue;
 
           try {
-            await page.goto(`${baseUrl}${recipe.route}`, {
+            // Clear any step-to-step sessionStorage filter/tab state while on origin,
+            // then reset to about:blank so same-pathname hash jumps reload cleanly
+            // with zero leftover modals or scroll offsets.
+            await page
+              .evaluate(() => {
+                try {
+                  window.sessionStorage.clear();
+                } catch {
+                  // Ignore opaque-origin pages such as about:blank.
+                }
+              })
+              .catch(() => undefined);
+            await page.goto("about:blank", { waitUntil: "commit" });
+            let navigationUrl = `${baseUrl}${recipe.route}`;
+            if (
+              recipe.id === "use-school-report-link-step-1" &&
+              dynamicTokens.schoolReportToken
+            ) {
+              navigationUrl = `${baseUrl}/reports/service-hours/${dynamicTokens.schoolReportToken}?lang=${locale}`;
+            } else if (
+              recipe.id === "appeal-signup-from-email-step-1" &&
+              dynamicTokens.requestAppealToken
+            ) {
+              navigationUrl = `${baseUrl}/request-appeal?token=${encodeURIComponent(dynamicTokens.requestAppealToken)}`;
+            }
+            await page.goto(navigationUrl, {
               waitUntil: "load",
               timeout: 20_000,
             });
             await page
               .waitForLoadState("networkidle", { timeout: 4_000 })
               .catch(() => undefined);
-            // Keep frames free of OS scrollbar chrome across all platforms.
+            // Keep frames free of OS scrollbar chrome and stray fragment focus outlines.
             await page.addStyleTag({
               content:
-                "html,body{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}",
+                "html,body{scrollbar-width:none!important}::-webkit-scrollbar{display:none!important}*:focus,dialog:focus,section:focus,main:focus{outline:none!important}",
             });
             if (recipe.readySelector) {
               await page
-                .waitForSelector(recipe.readySelector, { timeout: 4_000 })
+                .waitForSelector(recipe.readySelector, { timeout: 6_000 })
+                .catch(() => undefined);
+            }
+            // Ensure deterministic top scroll before preCapture runs (unless URL has a fragment).
+            if (!recipe.route.includes("#")) {
+              await page
+                .evaluate(() => {
+                  window.scrollTo(0, 0);
+                  const adminMain = document.querySelector("main#admin-content");
+                  if (adminMain) adminMain.scrollTop = 0;
+                })
                 .catch(() => undefined);
             }
 
-            const docHeight = await page.evaluate(() =>
-              Math.max(
-                document.documentElement.scrollHeight,
-                document.body.scrollHeight,
-                window.innerHeight,
-              ),
+            await runPreCaptureSteps(page, recipe.preCapture, recipe.id);
+
+            // Blur active focus and wait two animation frames for layout settling.
+            await page.evaluate(
+              () =>
+                new Promise<void>((resolve) => {
+                  if (document.activeElement instanceof HTMLElement) {
+                    document.activeElement.blur();
+                  }
+                  requestAnimationFrame(() =>
+                    requestAnimationFrame(() => resolve()),
+                  );
+                }),
             );
 
-            const MIN_CROP_WIDTH = 360;
-            const MIN_CROP_HEIGHT = 280;
-            let clip:
-              | { x: number; y: number; width: number; height: number }
-              | undefined;
-            if (cropMode === "focused") {
+            let clip: BoundingBox | undefined;
+            if (cropMode === "focused" && recipe.cropSelector !== null) {
               const candidates = [
                 ...(recipe.cropSelector ? [recipe.cropSelector] : []),
                 "main",
               ];
               for (const selector of candidates) {
-                const box = await page
-                  .locator(selector)
-                  .first()
+                const loc = page.locator(selector).first();
+                let box = await loc
                   .boundingBox({ timeout: 500 })
                   .catch(() => null);
+                // If target crop element is scrolled out of view, scroll it into view
+                // (except dialogs which are top-layer centered) and re-measure.
+                if (
+                  box &&
+                  selector !== "main" &&
+                  !selector.includes("dialog[open]") &&
+                  (box.y < 0 || box.y + Math.min(box.height, 400) > viewport.height)
+                ) {
+                  if (loc.evaluate) {
+                    await loc
+                      .evaluate((el) => {
+                        el.scrollIntoView({
+                          behavior: "instant",
+                          block: "start",
+                        });
+                        const rect = el.getBoundingClientRect();
+                        let headerBottom = 0;
+                        for (const h of document.querySelectorAll("header, nav")) {
+                          const s = window.getComputedStyle(h);
+                          if (s.position !== "sticky" && s.position !== "fixed") continue;
+                          const hr = h.getBoundingClientRect();
+                          if (hr.top <= 4 && hr.bottom > 20 && hr.bottom < 140) {
+                            headerBottom = Math.max(headerBottom, hr.bottom);
+                          }
+                        }
+                        if (headerBottom > 0 && rect.top < headerBottom + 12) {
+                          const scrollParent = el.closest("main#admin-content");
+                          if (
+                            scrollParent &&
+                            scrollParent.scrollHeight > scrollParent.clientHeight + 4
+                          ) {
+                            scrollParent.scrollTop -= headerBottom + 18 - rect.top;
+                          } else {
+                            window.scrollBy(0, -(headerBottom + 18 - rect.top));
+                          }
+                        }
+                      })
+                      .catch(() => undefined);
+                    await page.evaluate(
+                      () =>
+                        new Promise<void>((resolve) =>
+                          requestAnimationFrame(() =>
+                            requestAnimationFrame(() => resolve()),
+                          ),
+                        ),
+                    );
+                    box = await loc
+                      .boundingBox({ timeout: 500 })
+                      .catch(() => null);
+                  }
+                }
                 if (box && box.width >= 40 && box.height >= 40) {
-                  const pad = budget.cropPaddingPx;
-                  const targetW = Math.max(
-                    MIN_CROP_WIDTH,
-                    Math.ceil(box.width + pad * 2),
+                  // Collect visible callout boxes so the crop cleanly encloses them.
+                  const visibleCalloutBoxes: BoundingBox[] = [];
+                  for (const c of recipe.callouts ?? []) {
+                    const cb = await page
+                      .locator(c.selector)
+                      .first()
+                      .boundingBox({ timeout: 250 })
+                      .catch(() => null);
+                    if (
+                      cb &&
+                      boxVisibleFraction(cb, {
+                        x: 0,
+                        y: 0,
+                        width: viewport.width,
+                        height: viewport.height,
+                      }) >= 0.4
+                    ) {
+                      visibleCalloutBoxes.push(cb);
+                    }
+                  }
+                  const computed = computeViewportClip(
+                    box,
+                    viewport,
+                    budget.cropPaddingPx,
+                    { extraBoxes: visibleCalloutBoxes },
                   );
-                  const targetH = Math.max(
-                    MIN_CROP_HEIGHT,
-                    Math.ceil(box.height + pad * 2),
-                  );
-                  const x = Math.max(
-                    0,
-                    Math.min(
-                      Math.max(0, viewport.width - targetW),
-                      Math.floor(box.x - pad),
-                    ),
-                  );
-                  const y = Math.max(
-                    0,
-                    Math.min(
-                      Math.max(0, docHeight - targetH),
-                      Math.floor(box.y - pad),
-                    ),
-                  );
-                  const width = Math.min(viewport.width - x, targetW);
-                  const height = Math.min(1400, docHeight - y, targetH);
-                  if (width >= MIN_CROP_WIDTH && height >= MIN_CROP_HEIGHT) {
-                    clip = { x, y, width, height };
+                  if (computed) {
+                    const geom = await collectViewportGeometry(page);
+                    clip = snapClipToCleanBoundaries(
+                      computed,
+                      viewport,
+                      geom.stickyHeaderBottom,
+                      geom.textRects,
+                      visibleCalloutBoxes.length > 0
+                        ? visibleCalloutBoxes
+                        : [box],
+                    );
                     break;
                   }
                 }
@@ -890,9 +1242,7 @@ async function run() {
             }
 
             const captureAndEncode = async (
-              activeClip:
-                | { x: number; y: number; width: number; height: number }
-                | undefined,
+              activeClip: BoundingBox | undefined,
             ) => {
               const frameWidth = activeClip?.width ?? viewport.width;
               const frameHeight = activeClip?.height ?? viewport.height;
@@ -928,9 +1278,39 @@ async function run() {
                 height: clip?.height ?? viewport.height,
               },
             );
+            // If a cropped frame missed configured callouts that DO exist in the full
+            // viewport, widen to full viewport so configured callouts are not lost.
+            const expectedCount = recipe.callouts?.length ?? 0;
+            const matchedConfigured = (
+              list: typeof measuredCallouts,
+            ): number =>
+              list.filter((c) =>
+                (recipe.callouts ?? []).some(
+                  (spec) =>
+                    spec.label.en === c.label.en &&
+                    spec.label.zh === c.label.zh,
+                ),
+              ).length;
+
+            if (clip && expectedCount > 0 && matchedConfigured(measuredCallouts) === 0) {
+              const fullCallouts = await measureFrameCallouts(
+                page,
+                recipe,
+                step.title,
+                {
+                  x: 0,
+                  y: 0,
+                  width: viewport.width,
+                  height: viewport.height,
+                },
+              );
+              if (matchedConfigured(fullCallouts) > 0) {
+                clip = undefined;
+                measuredCallouts = fullCallouts;
+              }
+            }
+
             if (clip) {
-              // Probe against the projected post-resize dimensions so downscaled
-              // crops that cannot fit inline labels fall back before encoding.
               const projected = projectedEncodedDimensions(
                 clip.width,
                 clip.height,
@@ -977,8 +1357,6 @@ async function run() {
                 callouts: measuredCallouts,
               })
             ) {
-              // Re-verify against the actual post-encode bitmap dimensions so
-              // sharp resize rounding cannot slip past layoutHelpCallouts.
               clip = undefined;
               measuredCallouts = await measureFrameCallouts(
                 page,
@@ -993,7 +1371,127 @@ async function run() {
               );
               encoded = await captureAndEncode(undefined);
             }
+
+            if (expectedCount > 0 && matchedConfigured(measuredCallouts) < expectedCount) {
+              const matched = matchedConfigured(measuredCallouts);
+              const missingDetails: string[] = [];
+              for (const spec of recipe.callouts ?? []) {
+                const found = measuredCallouts.some(
+                  (c) => c.label.en === spec.label.en && c.label.zh === spec.label.zh,
+                );
+                if (!found) {
+                  const box = await page
+                    .locator(spec.selector)
+                    .first()
+                    .boundingBox({ timeout: 200 })
+                    .catch(() => null);
+                  missingDetails.push(
+                    `[${spec.selector} -> ${box ? `${Math.round(box.x)},${Math.round(box.y)} ${Math.round(box.width)}x${Math.round(box.height)}` : "null"}]`,
+                  );
+                }
+              }
+              const msg = `${recipe.id} (${locale}, ${recipe.route}): matched ${matched}/${expectedCount} clip=${clip ? `${clip.x},${clip.y} ${clip.width}x${clip.height}` : "full"} missing=${missingDetails.join(" ")}`;
+              missedCallouts.push(msg);
+              console.warn(`MISS_CALLOUT ${msg}`);
+            }
+
             const { bytes, quality, encodedWidth, encodedHeight } = encoded;
+
+            // Solve DOM-aware non-overlapping labelPosition & badgePosition in final encoded pixels.
+            if (measuredCallouts.length > 0) {
+              const finalFrame: BoundingBox = clip ?? {
+                x: 0,
+                y: 0,
+                width: viewport.width,
+                height: viewport.height,
+              };
+              const scaleX = encodedWidth / finalFrame.width;
+              const scaleY = encodedHeight / finalFrame.height;
+              const geom = await collectViewportGeometry(page);
+              const frameObstacles: DomObstacle[] = [];
+              for (const obs of geom.obstacles) {
+                if (
+                  !boxIntersectsFrame(
+                    obs,
+                    finalFrame.x,
+                    finalFrame.y,
+                    finalFrame.width,
+                    finalFrame.height,
+                  )
+                ) {
+                  continue;
+                }
+                const ox = Math.max(finalFrame.x, obs.x) - finalFrame.x;
+                const oy = Math.max(finalFrame.y, obs.y) - finalFrame.y;
+                const or =
+                  Math.min(finalFrame.x + finalFrame.width, obs.x + obs.width) -
+                  finalFrame.x;
+                const ob =
+                  Math.min(
+                    finalFrame.y + finalFrame.height,
+                    obs.y + obs.height,
+                  ) - finalFrame.y;
+                if (or - ox >= 2 && ob - oy >= 2) {
+                  frameObstacles.push({
+                    x: ox * scaleX,
+                    y: oy * scaleY,
+                    width: (or - ox) * scaleX,
+                    height: (ob - oy) * scaleY,
+                    kind: obs.kind,
+                  });
+                }
+              }
+              const stickyInFramePx =
+                geom.stickyHeaderBottom > finalFrame.y
+                  ? (geom.stickyHeaderBottom - finalFrame.y) * scaleY
+                  : 0;
+
+              const solved = solveCalloutPlacements({
+                callouts: measuredCallouts,
+                locale,
+                frameWidth: encodedWidth,
+                frameHeight: encodedHeight,
+                obstacles: frameObstacles,
+                stickyHeaderHeightPx: stickyInFramePx,
+              });
+
+              const validatePlaced = (cand: PlacedCallout[]) =>
+                canLayoutCalloutsForDimensions(step, {
+                  id: recipe.id,
+                  route: recipe.route,
+                  locale,
+                  role: recipe.role,
+                  width: encodedWidth,
+                  height: encodedHeight,
+                  clip,
+                  callouts: cand,
+                });
+
+              if (validatePlaced(solved)) {
+                measuredCallouts = solved;
+              } else {
+                const labelsOnly = solved.map(({ badgePosition: _b, ...rest }) => rest);
+                if (validatePlaced(labelsOnly)) {
+                  measuredCallouts = labelsOnly;
+                }
+              }
+            }
+            if (clip) {
+              const expectedDims = projectedEncodedDimensions(
+                clip.width,
+                clip.height,
+                budget.maxWidth,
+              );
+              if (
+                Math.abs(encodedWidth - expectedDims.width) > 2 ||
+                Math.abs(encodedHeight - expectedDims.height) > 2
+              ) {
+                throw new Error(
+                  `Crop/bitmap mismatch: clip ${clip.width}x${clip.height} -> encoded ${encodedWidth}x${encodedHeight}`,
+                );
+              }
+            }
+
             const filename = `${recipe.id}.${locale}.jpg`;
             await fs.writeFile(path.join(imagesDir, filename), bytes);
             totalBytes += bytes.length;
@@ -1034,7 +1532,19 @@ async function run() {
               },
             });
           } catch (error) {
-            const detail = `${recipe.id} (${locale}, ${recipe.route}): ${error instanceof Error ? error.message : String(error)}`;
+            let message =
+              error instanceof Error ? error.message : String(error);
+            for (const secret of [
+              dynamicTokens.schoolReportToken,
+              dynamicTokens.requestAppealToken,
+            ]) {
+              if (secret) {
+                message = message
+                  .replaceAll(secret, "[redacted-token]")
+                  .replaceAll(encodeURIComponent(secret), "[redacted-token]");
+              }
+            }
+            const detail = `${recipe.id} (${locale}, ${recipe.route}): ${message}`;
             failures.push(detail);
             console.warn(`Failed ${detail}`);
           }
@@ -1044,6 +1554,17 @@ async function run() {
     }
   } finally {
     await browser.close();
+  }
+
+  if (missedCallouts.length > 0) {
+    console.warn(
+      `\nCallout selector diagnostics (${missedCallouts.length} partial/missed):\n${missedCallouts.join("\n")}`,
+    );
+    if (strictCallouts) {
+      throw new Error(
+        `Strict callouts check failed (${missedCallouts.length} frames had missing callouts)`,
+      );
+    }
   }
 
   if (screenshots.length === 0 || (failures.length > 0 && !allowPartial)) {

@@ -28,7 +28,7 @@ import { ProgramCalendarNotice } from "~/app/_components/program-calendar";
 import { SchoolCalendarNotice } from "~/app/_components/school-calendar-notice";
 import { PersonalTutorHistory } from "~/app/history/personal-tutor-history";
 import { isInterviewChairRole } from "~/lib/interview-chair";
-import { formatSchoolHours } from "~/lib/school-hours-format";
+import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import { pageMetadata } from "~/server/branding-metadata";
 
 export async function generateMetadata() {
@@ -107,27 +107,27 @@ export default async function TutorDashboard() {
                     <p className="break-words">{total.periodLabel}</p>
                   )}
                 </div>
-                <p className="mt-1.5 text-4xl leading-none font-bold tracking-tight text-slate-900 tabular-nums">
-                  {formatSchoolHours(total.total)} <span>h</span>
+                <p className="mt-1.5 text-4xl leading-none font-bold tracking-tight [overflow-wrap:anywhere] text-slate-900 tabular-nums">
+                  {formatMonthlyHours(total.total)} <span>h</span>
                 </p>
                 {/* Separate terms wrap independently without changing the server's total. */}
                 <ul className="mt-2.5 flex flex-wrap justify-end gap-x-4 gap-y-1 border-t border-slate-100 pt-2 text-sm leading-5 text-slate-600 tabular-nums">
-                  <li>
+                  <li className="[overflow-wrap:anywhere]">
                     {t("tutor.dashboard.hours.earned", {
-                      earned: formatSchoolHours(total.earned),
+                      earned: formatMonthlyHours(total.earned),
                     })}
                   </li>
                   {total.extras > 0 && (
-                    <li>
+                    <li className="[overflow-wrap:anywhere]">
                       {t("tutor.dashboard.hours.extra", {
-                        extra: formatSchoolHours(total.extras),
+                        extra: formatMonthlyHours(total.extras),
                       })}
                     </li>
                   )}
                   {total.punishments > 0 && (
-                    <li>
+                    <li className="[overflow-wrap:anywhere]">
                       {t("tutor.dashboard.hours.penalty", {
-                        penalty: formatSchoolHours(total.punishments),
+                        penalty: formatMonthlyHours(total.punishments),
                       })}
                     </li>
                   )}

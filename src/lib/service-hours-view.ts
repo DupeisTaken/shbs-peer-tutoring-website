@@ -1,3 +1,4 @@
+import { cleanServiceHoursSum } from "./service-hours";
 import { viewEnum, viewFields, viewSearch } from "./session-view-state";
 
 export type ServiceHoursRow = {
@@ -83,7 +84,7 @@ export function selectServiceHoursRows(
 }
 
 export function serviceHoursSubtotal(rows: readonly ServiceHoursRow[]) {
-  return rows.reduce(
+  const raw = rows.reduce(
     (sum, row) => ({
       earned: sum.earned + row.earned,
       extras: sum.extras + row.extras,
@@ -92,4 +93,10 @@ export function serviceHoursSubtotal(rows: readonly ServiceHoursRow[]) {
     }),
     { earned: 0, extras: 0, punishments: 0, total: 0 },
   );
+  return {
+    earned: cleanServiceHoursSum(raw.earned),
+    extras: cleanServiceHoursSum(raw.extras),
+    punishments: cleanServiceHoursSum(raw.punishments),
+    total: cleanServiceHoursSum(raw.total),
+  };
 }

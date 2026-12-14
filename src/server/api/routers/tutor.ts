@@ -101,7 +101,7 @@ import {
   protectedProcedure,
   tutorProcedure,
 } from "~/server/api/trpc";
-import { computeSessionHours } from "~/lib/service-hours";
+import { cleanServiceHoursSum, computeSessionHours } from "~/lib/service-hours";
 import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
 import { semesterQuarters } from "~/lib/period";
 import {
@@ -501,13 +501,17 @@ export const tutorRouter = createTRPCRouter({
       }),
     ]);
 
-    const earned = sessionAgg._sum.shCount ?? 0;
-    const punishments = adjustments
-      .filter((a) => a.type === "PUNISHMENT")
-      .reduce((sum, a) => sum + a.amount, 0);
-    const extras = adjustments
-      .filter((a) => a.type === "EXTRA")
-      .reduce((sum, a) => sum + a.amount, 0);
+    const earned = cleanServiceHoursSum(sessionAgg._sum.shCount ?? 0);
+    const punishments = cleanServiceHoursSum(
+      adjustments
+        .filter((a) => a.type === "PUNISHMENT")
+        .reduce((sum, a) => sum + a.amount, 0),
+    );
+    const extras = cleanServiceHoursSum(
+      adjustments
+        .filter((a) => a.type === "EXTRA")
+        .reduce((sum, a) => sum + a.amount, 0),
+    );
 
     return {
       periodLabel: `${active.schoolYear} ${active.semester}`,
@@ -516,7 +520,7 @@ export const tutorRouter = createTRPCRouter({
       earned,
       punishments,
       extras,
-      total: earned - punishments + extras,
+      total: cleanServiceHoursSum(earned - punishments + extras),
     };
   }),
 

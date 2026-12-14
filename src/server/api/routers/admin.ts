@@ -197,7 +197,11 @@ import {
   headProcedure,
   viewerProcedure,
 } from "~/server/api/trpc";
-import { computeSessionHours, monthKey } from "~/lib/service-hours";
+import {
+  cleanServiceHoursSum,
+  computeSessionHours,
+  monthKey,
+} from "~/lib/service-hours";
 import {
   aggregateSessionBlocksSql,
   serviceHoursSummary,
@@ -1988,9 +1992,9 @@ export const adminRouter = createTRPCRouter({
       const tutorRows = tutors
         .map((t) => {
           const stats = sessionSummary.get(t.id);
-          const earned = stats?.earned ?? 0;
-          const extras = extraBy.get(t.id) ?? 0;
-          const punishments = punishBy.get(t.id) ?? 0;
+          const earned = cleanServiceHoursSum(stats?.earned ?? 0);
+          const extras = cleanServiceHoursSum(extraBy.get(t.id) ?? 0);
+          const punishments = cleanServiceHoursSum(punishBy.get(t.id) ?? 0);
           return {
             tutorId: t.id,
             englishName: t.englishName,
@@ -1999,7 +2003,7 @@ export const adminRouter = createTRPCRouter({
             earned,
             extras,
             punishments,
-            total: earned - punishments + extras,
+            total: cleanServiceHoursSum(earned - punishments + extras),
           };
         })
         .filter(
@@ -2015,7 +2019,7 @@ export const adminRouter = createTRPCRouter({
         excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
         unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
       };
-      const hours = tutorRows.reduce(
+      const rawHours = tutorRows.reduce(
         (acc, r) => ({
           earned: acc.earned + r.earned,
           extras: acc.extras + r.extras,
@@ -2024,6 +2028,12 @@ export const adminRouter = createTRPCRouter({
         }),
         { earned: 0, extras: 0, punishments: 0, total: 0 },
       );
+      const hours = {
+        earned: cleanServiceHoursSum(rawHours.earned),
+        extras: cleanServiceHoursSum(rawHours.extras),
+        punishments: cleanServiceHoursSum(rawHours.punishments),
+        total: cleanServiceHoursSum(rawHours.total),
+      };
 
       const [
         signupCount,

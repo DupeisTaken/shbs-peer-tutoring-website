@@ -151,4 +151,22 @@ describe("service-hour roster presentation", () => {
       total: 0.75,
     });
   });
+
+  it("cleans floating-point summation drift in subtotals while keeping exact repeating fractions", () => {
+    const driftSource = [
+      row("a", { earned: 0.1, extras: 50 / 60, total: 0.1 + 50 / 60 }),
+      row("b", { earned: 0.2, extras: 45 / 60, total: 0.2 + 45 / 60 }),
+      row("c", { earned: 0, extras: 70 / 60, total: 70 / 60 }),
+    ];
+    expect(serviceHoursSubtotal(driftSource)).toEqual({
+      earned: 0.3,
+      extras: 2.75,
+      punishments: 0,
+      total: 3.05,
+    });
+    expect(
+      serviceHoursSubtotal([row("exact", { extras: 76.58333333333334, total: 76.58333333333334 })])
+        .total,
+    ).toBe(76.58333333333334);
+  });
 });

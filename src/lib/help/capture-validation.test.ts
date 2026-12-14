@@ -439,4 +439,8 @@ it("uses decoded capture metadata and the maintained caption controls in the fon
   expect(corpus).toContain("截图详情");
   expect(corpus).toContain("screenshots");
   expect(corpus).toContain("Capture source");
+  expect(corpus).toContain("Account Setup & Program Conventions");
+  expect(corpus).toContain("账号设置与项目规范指南");
+  expect(corpus).toContain("ProfileCompletionGate");
+  expect(corpus).toContain("辅导服务时数");
 });

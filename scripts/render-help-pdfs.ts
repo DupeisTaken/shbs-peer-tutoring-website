@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { helpAudiences } from "../src/lib/help/catalogue";
+import { helpHandbookIds } from "../src/lib/help/catalogue";
 import type { HelpLocale } from "../src/lib/help/types";
 import { renderHelpPdf } from "../src/server/help/pdf";
 
@@ -18,17 +18,17 @@ async function run() {
   );
 
   await fs.mkdir(pdfOutDir, { recursive: true });
-  for (const audience of helpAudiences) {
+  for (const handbookId of helpHandbookIds) {
     for (const locale of locales) {
-      const pdf = await renderHelpPdf(audience, locale);
+      const pdf = await renderHelpPdf(handbookId, locale);
       await fs.writeFile(
-        path.join(pdfOutDir, `shbs-help-${audience}-${locale}.pdf`),
+        path.join(pdfOutDir, `shbs-help-${handbookId}-${locale}.pdf`),
         pdf,
       );
     }
   }
   console.log(
-    `Rendered ${helpAudiences.length * locales.length} Geist PDF handbooks -> ${pdfOutDir}`,
+    `Rendered ${helpHandbookIds.length * locales.length} Geist PDF handbooks -> ${pdfOutDir}`,
   );
 }
 

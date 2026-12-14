@@ -532,7 +532,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
       : subjectHeading;
     const rosterLabel = isCombined
       ? t("pairingGroups.combinedRoster")
-      : t("admin.pairings.colTutees");
+      : t("pairingGroups.roster");
 
     return (
       <li key={entry.id} className="py-2">

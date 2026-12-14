@@ -30,14 +30,18 @@ access on articles, image routes and PDF downloads.
 ## PDF handbooks
 
 Everyone can download PDF handbooks directly from **Help Center** (`/help#handbooks`)
-for every collection their current session or account is authorized to read
-(visitors can download the public **Get started** handbook). Staff can download
-participant training editions there (or at `/admin/help`) without having those
-memberships themselves; the Admin and Head editions still require their
-corresponding authority. Downloads
-render on demand using the website's **Geist** typography (with an embedded Noto
-Sans SC subset for Chinese text), stamp the download date and time into both the
-PDF and filename, and are served with `private, no-store` headers.
+for every collection their current session or account is authorized to read, plus
+the cross-role **Account Setup & Program Conventions** guide (`account-setup`,
+publicly downloadable in English and Chinese for all 8 account paths, tutor
+onboarding and service-hours rules, and shared program conventions). Visitors
+can download both the public **Account Setup & Program Conventions** guide and
+the public **Get Started** handbook. Staff can download participant training
+editions there (or at `/admin/help`) without having those memberships
+themselves; the Admin and Head editions still require their corresponding
+authority. Downloads render on demand using the website's **Geist** typography
+(with an embedded Noto Sans SC subset for Chinese text), stamp the download date
+and time into both the PDF and filename, and are served with `private, no-store`
+headers.
 
 ## CI-baked screenshots (clean Git repository)
 
@@ -46,7 +50,7 @@ Instead, [Bake Help Screenshots & PDF Handbooks](../../../.github/workflows/help
 runs automatically on `main` pushes touching UI, Help, demo seed, or capture
 files (and on demand via `workflow_dispatch`), captures clean cropped EN/ZH
 screenshots against a fresh seeded demo database, publishes
-`help-assets-baked.tar.gz` plus all 20 PDF handbooks to the rolling
+`help-assets-baked.tar.gz` plus all 22 PDF handbooks to the rolling
 `help-assets-latest` GitHub Release, and dispatches
 [Build and publish image](../../../.github/workflows/docker-build.yml) so
 deployed sites automatically serve the updated illustrated Help pages and PDFs

@@ -327,4 +327,43 @@ describe("AdminHome triage ordering and shared Pending Signups rule", () => {
     expect(container.textContent).toContain("0.25");
     expect(container.textContent).not.toMatch(/\b(2\.3|1\.8|0\.8|0\.3)\b/);
   });
+
+  it("formats repeating minute-derived hours cleanly on the admin overview hero and bar list", async () => {
+    mocks.periodRows = [
+      {
+        tutorId: "tutor-repeat",
+        englishName: "Interview Tutor",
+        active: true,
+        total: 6.583333333333333,
+        sessions: 2,
+      },
+    ];
+    mocks.periodTotals = {
+      total: 72.08333333333334,
+      earned: 65,
+      extras: 7.333333333333333,
+      punishments: 0.25,
+      sessions: 10,
+      present: 10,
+      excused: 0,
+      unexcused: 0,
+    };
+    mocks.getDashboardTriage.mockResolvedValue({
+      totalOpen: 0,
+      activeQueues: 0,
+      items: [],
+    });
+
+    const { container } = render(await AdminHome(), { wrapper });
+    expect(screen.getByText("72.0833", { selector: "p" })).toBeTruthy();
+    expect(mocks.barItems).toEqual([
+      expect.objectContaining({
+        label: "Interview Tutor",
+        display: "6.5833 h",
+      }),
+    ]);
+    expect(container.textContent).toContain("+7.3333");
+    expect(container.textContent).not.toContain("72.08333333333334");
+    expect(container.textContent).not.toContain("7.333333333333333");
+  });
 });

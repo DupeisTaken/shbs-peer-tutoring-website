@@ -151,15 +151,28 @@ it("filters forbidden articles before serializing catalogue props or audience sh
   expect(
     screen.queryByRole("button", { name: "Tutoring training" }),
   ).toBeNull();
-  // Visitors can jump to and download only the public PDF handbook, never private ones.
+  // Visitors can jump to and download the cross-role Account Setup guide and
+  // the public PDF handbook, never private editions.
   expect(
     screen.getByRole("link", { name: "PDF Handbooks" }).getAttribute("href"),
   ).toBe("#handbooks");
   expect(
-    screen
-      .getByRole("link", { name: "Download PDF · English" })
-      .getAttribute("href"),
-  ).toBe("/api/help/pdf/public?locale=en");
+    screen.getByRole("heading", { name: "Account Setup & Program Conventions" }),
+  ).toBeTruthy();
+  const enLinks = screen
+    .getAllByRole("link", { name: "Download PDF · English" })
+    .map((link) => link.getAttribute("href"));
+  expect(enLinks).toEqual([
+    "/api/help/pdf/account-setup?locale=en",
+    "/api/help/pdf/public?locale=en",
+  ]);
+  const zhLinks = screen
+    .getAllByRole("link", { name: "Download PDF · 中文" })
+    .map((link) => link.getAttribute("href"));
+  expect(zhLinks).toEqual([
+    "/api/help/pdf/account-setup?locale=zh",
+    "/api/help/pdf/public?locale=zh",
+  ]);
   expect(
     screen.queryByRole("heading", { name: "Tutoring training" }),
   ).toBeNull();
@@ -285,13 +298,19 @@ it("offers staff participant PDFs without granting participant guide access or a
   };
   render(await HelpDownloadsPage());
   expect(
+    screen.getByRole("heading", { name: "Account Setup & Program Conventions" }),
+  ).toBeTruthy();
+  expect(
     screen.getByRole("heading", { name: "Tutoring training" }),
   ).toBeTruthy();
   expect(
     screen
-      .getAllByRole("link", { name: "Download PDF · English" })[0]!
-      .getAttribute("href"),
-  ).toContain("locale=en");
+      .getAllByRole("link", { name: "Download PDF · English" })
+      .some(
+        (link) =>
+          link.getAttribute("href") === "/api/help/pdf/account-setup?locale=en",
+      ),
+  ).toBe(true);
   expect(
     screen.queryByRole("heading", { name: "Administrator training" }),
   ).toBeNull();

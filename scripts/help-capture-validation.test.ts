@@ -13,6 +13,7 @@ import {
 import {
   boxIntersectsFrame,
   canLayoutCalloutsForDimensions,
+  computeViewportClip,
   ensureProfileComplete,
   measureFrameCallouts,
   projectedEncodedDimensions,
@@ -667,4 +668,62 @@ void test("ensureProfileComplete scopes choice buttons via sections.nth(i) rathe
     "submit",
   ]);
   assert.ok(seenSelectors.includes('section[1].locator(button[aria-pressed="false"])'));
+});
+
+void test("validateStepCaptureCoverage rejects vertically clamped cropped captures whose crop exceeds browserViewport", () => {
+  const article = makeArticle();
+  const bytes = makeJpeg(776, 553);
+  const clamped = makeCapture(
+    {
+      captureMode: "cropped",
+      viewport: { width: 776, height: 553 },
+      browserViewport: { width: 1280, height: 800 },
+      crop: { x: 252, y: 247, width: 776, height: 1400 },
+    },
+    bytes,
+  );
+  assert.throws(
+    () => validateStepCaptureCoverage([article], [clamped]),
+    /valid crop bounds inside the browser viewport/,
+  );
+
+  // Even when crop fits inside browserViewport, a mismatched bitmap aspect ratio must fail.
+  const distorted = makeCapture(
+    {
+      captureMode: "cropped",
+      viewport: { width: 776, height: 400 },
+      browserViewport: { width: 1280, height: 800 },
+      crop: { x: 252, y: 100, width: 776, height: 600 },
+    },
+    makeJpeg(776, 400),
+  );
+  assert.throws(
+    () => validateStepCaptureCoverage([article], [distorted]),
+    /bitmap aspect differs from its crop bounds/,
+  );
+});
+
+void test("computeViewportClip strictly stays within viewport bounds and includes visible callout boxes", () => {
+  const viewport = { width: 1280, height: 800 };
+  const tallClip = computeViewportClip(
+    { x: 252, y: 247, width: 776, height: 1400 },
+    viewport,
+    28,
+  );
+  assert.ok(tallClip);
+  assert.ok(tallClip.x >= 0 && tallClip.y >= 0);
+  assert.ok(tallClip.x + tallClip.width <= viewport.width);
+  assert.ok(tallClip.y + tallClip.height <= viewport.height);
+
+  // Narrow card widens horizontally around center so inline callout labels (>=600px) fit.
+  const narrowClip = computeViewportClip(
+    { x: 440, y: 200, width: 400, height: 320 },
+    viewport,
+    28,
+    { extraBoxes: [{ x: 460, y: 480, width: 360, height: 40 }] },
+  );
+  assert.ok(narrowClip);
+  assert.ok(narrowClip.width >= 640);
+  assert.ok(narrowClip.y + narrowClip.height >= 520);
+  assert.ok(narrowClip.y + narrowClip.height <= viewport.height);
 });

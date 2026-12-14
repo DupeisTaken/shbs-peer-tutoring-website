@@ -4,7 +4,7 @@ import { SessionPagePosition } from "~/app/_components/session-view-state";
 import { getFormatter, getTranslations } from "next-intl/server";
 
 import { db } from "~/server/db";
-import { formatSchoolHours } from "~/lib/school-hours-format";
+import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import { getFeatures } from "~/server/program/features";
 import { api } from "~/trpc/server";
 import { BarList, SegmentBar, type BarItem } from "~/app/_components/charts";
@@ -62,7 +62,7 @@ export default async function AdminHome() {
   // Hero adapts to whether service hours are tracked: hours (the program's headline output) when
   // on, else active pairings (the core unit). The bar list shows who contributed, accordingly.
   const heroFigure = sh
-    ? formatSchoolHours(summary.totals.total)
+    ? formatMonthlyHours(summary.totals.total)
     : String(pairings.length);
   const heroUnit = sh
     ? t("admin.dashboard.hours.unit")
@@ -75,7 +75,7 @@ export default async function AdminHome() {
       key: r.tutorId,
       label: r.englishName,
       value: sh ? Math.max(r.total, 0) : r.sessions,
-      display: sh ? `${formatSchoolHours(r.total)} h` : String(r.sessions),
+      display: sh ? `${formatMonthlyHours(r.total)} h` : String(r.sessions),
     }));
 
   const { present, excused, unexcused } = summary.totals;
@@ -95,11 +95,11 @@ export default async function AdminHome() {
 
       {/* Hero — the program's headline output, alongside who logged it. */}
       <section className="border-accent-100 bg-accent-50/45 grid gap-6 rounded-xl border p-4 shadow-sm sm:p-6 lg:grid-cols-5 lg:p-7">
-        <div className="text-center lg:col-span-2 lg:text-left">
+        <div className="min-w-0 text-center lg:col-span-2 lg:text-left">
           <p className="eyebrow text-accent-700">
             {summary.scope.label}
           </p>
-          <p className="mt-2 text-5xl font-bold tracking-tight text-slate-900 tabular-nums sm:text-6xl">
+          <p className="mt-2 text-5xl font-bold tracking-tight [overflow-wrap:anywhere] text-slate-900 tabular-nums sm:text-6xl">
             {heroFigure}
           </p>
           <p className="mt-1 text-sm font-medium text-slate-600">{heroUnit}</p>
@@ -107,26 +107,26 @@ export default async function AdminHome() {
             <dl className="mt-5 flex flex-wrap justify-center gap-x-6 gap-y-2 lg:justify-start">
               <Metric
                 label={t("admin.dashboard.hours.earned")}
-                value={formatSchoolHours(summary.totals.earned)}
+                value={formatMonthlyHours(summary.totals.earned)}
               />
               {summary.totals.extras > 0 && (
                 <Metric
                   label={t("admin.dashboard.hours.extras")}
-                  value={`+${formatSchoolHours(summary.totals.extras)}`}
+                  value={`+${formatMonthlyHours(summary.totals.extras)}`}
                   tone="emerald"
                 />
               )}
               {summary.totals.punishments > 0 && (
                 <Metric
                   label={t("admin.dashboard.hours.penalties")}
-                  value={`−${formatSchoolHours(summary.totals.punishments)}`}
+                  value={`−${formatMonthlyHours(summary.totals.punishments)}`}
                   tone="red"
                 />
               )}
             </dl>
           )}
         </div>
-        <div className="lg:border-accent-100 rounded-lg border border-slate-200 bg-white p-4 shadow-sm lg:col-span-3 lg:p-5">
+        <div className="lg:border-accent-100 min-w-0 rounded-lg border border-slate-200 bg-white p-4 shadow-sm lg:col-span-3 lg:p-5">
           <h2 className="section-title mb-3 text-center sm:text-left">
             {sh
               ? t("admin.dashboard.hours.byTutor")
@@ -266,7 +266,7 @@ export default async function AdminHome() {
           />
           <Kpi
             label={t("admin.dashboard.stats.crewHours")}
-            value={formatSchoolHours(crew.hours)}
+            value={formatMonthlyHours(crew.hours)}
             href="/admin/crew"
           />
         </div>
@@ -321,7 +321,7 @@ export default async function AdminHome() {
                   </span>
                 </td>
                 <td className="text-right font-semibold text-slate-900 tabular-nums">
-                  {formatSchoolHours(s.shCount)}
+                  {formatMonthlyHours(s.shCount)}
                 </td>
                 <TableActions>
                   <TableDetails
@@ -344,7 +344,7 @@ export default async function AdminHome() {
                     </ul>
                     <p>
                       {t("admin.dashboard.recentSubmissions.columns.sh")}:{" "}
-                      {formatSchoolHours(s.shCount)}
+                      {formatMonthlyHours(s.shCount)}
                     </p>
                     <Link
                       href="/admin/attendance"
@@ -412,11 +412,11 @@ function Metric({
         ? "text-red-700"
         : "text-slate-900";
   return (
-    <div>
+    <div className="min-w-0">
       <dt className="text-xs font-semibold tracking-[0.08em] text-slate-600 uppercase">
         {label}
       </dt>
-      <dd className={`text-lg font-semibold tabular-nums ${color}`}>{value}</dd>
+      <dd className={`text-lg font-semibold [overflow-wrap:anywhere] tabular-nums ${color}`}>{value}</dd>
     </div>
   );
 }

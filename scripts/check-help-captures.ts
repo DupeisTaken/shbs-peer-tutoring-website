@@ -43,6 +43,7 @@ const sources = [
         "src/app/_components/admin-nav.tsx",
         "src/lib/help/types.ts",
         "src/lib/help/catalogue.ts",
+        "src/lib/help/account-setup-content.ts",
         "src/lib/help/participant-content.ts",
         "src/lib/help/management-content.ts",
         "src/lib/help/screenshots.ts",
@@ -57,6 +58,7 @@ const sources = [
         "src/app/help/[slug]/screenshots/[step]/page.tsx",
         "src/app/help/[slug]/page.tsx",
         "src/server/help/assets.ts",
+        "src/server/help/account-setup-pdf.ts",
         "src/server/help/pdf.ts",
         "scripts/export-help.ts",
         "scripts/help-capture-validation.ts",
@@ -175,14 +177,30 @@ const fontkit = pdfRequire("fontkit") as {
 const font = fontkit.openSync(
   path.join(root, "public/fonts/help/noto-sans-sc.otf"),
 );
+const geistFont = fontkit.openSync(
+  path.join(
+    root,
+    "node_modules/geist/dist/fonts/geist-sans/Geist-Regular.ttf",
+  ),
+);
 const corpus = await getHelpFontCorpus(root);
 const missingGlyphs = [
   ...new Set(
-    [...corpus].filter(
-      (character) =>
-        !/\s/u.test(character) &&
-        !font.hasGlyphForCodePoint(character.codePointAt(0)!),
-    ),
+    [...corpus].filter((character) => {
+      if (/\s/u.test(character)) return false;
+      const codePoint = character.codePointAt(0)!;
+      if (font.hasGlyphForCodePoint(codePoint)) return false;
+      // Non-CJK extended Latin characters (e.g. accented names in EN copy) are
+      // rendered with Geist in PDFs rather than the subsetted Noto Sans SC font.
+      if (
+        codePoint >= 0x00c0 &&
+        codePoint <= 0x024f &&
+        geistFont.hasGlyphForCodePoint(codePoint)
+      ) {
+        return false;
+      }
+      return true;
+    }),
   ),
 ];
 if (missingGlyphs.length)

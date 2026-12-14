@@ -90,6 +90,23 @@ export interface ComputedHours {
 }
 
 /**
+ * Removes IEEE-754 binary64 summation drift (for example
+ * `50 / 60 + 45 / 60 + 70 / 60 = 2.7500000000000004` or `0.1 + 0.2`)
+ * without rounding genuine repeating fractions (`1 / 60`, `76.58333333333334`)
+ * or tiny nonzero values.
+ */
+export function cleanServiceHoursSum(value: number): number {
+  if (!Number.isFinite(value)) return value;
+  if (Object.is(value, -0) || value === 0) return 0;
+  const snapped = Math.round(value * 1e6) / 1e6;
+  const tolerance = Math.min(1e-8, 1e-12 * Math.max(1, Math.abs(value)));
+  if (Math.abs(value - snapped) <= tolerance) {
+    return Object.is(snapped, -0) ? 0 : snapped;
+  }
+  return value;
+}
+
+/**
  * Convenience helper used by the attendance mutation: derives every stored field from the
  * raw submission inputs (the tutor's status + each tutee's attendance).
  */
