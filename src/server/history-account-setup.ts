@@ -211,7 +211,7 @@ export async function startHistoryAccount(
           zh: `${validity.within}输入 4 位验证码以设置历史记录访问账号。`,
         }),
         subject: emailText(locale, {
-          en: "Verify historical access",
+          en: "Verify Historical Access",
           zh: "验证历史记录访问",
         }),
         code,

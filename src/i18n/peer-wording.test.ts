@@ -11,16 +11,21 @@ import { getHomeOverrides } from "~/server/home/content";
 import { formatNotificationEvent } from "~/lib/notification-events";
 import {
   historyInvitationEmailCopy,
+  interviewScheduledEmailCopy,
+  invitationEmailCopy,
   invitationVerificationEmailCopy,
+  signupAppealEmailCopy,
   tutoringSignupEmailCopy,
 } from "~/server/email/direct-email-copy";
 import {
   historyInvitationScope,
   invitationPurpose,
+  verificationSubjectLabels,
 } from "~/server/email/required-notice-details";
 import { sessionPlanningNoticeCopy } from "~/server/session-planning-notice-copy";
 import { accountChangeDetail } from "~/server/email/notification-policy";
 import { notificationEmailContent } from "~/server/email/notification-copy";
+import { accountRequirementsEmailCopy } from "~/server/email/account-requirements-copy";
 import { requestNoticeEmailCopy } from "~/server/email/request-notice-copy";
 import { renderEmail } from "~/server/email/template";
 
@@ -158,7 +163,42 @@ describe("Chinese peer roles", () => {
         deadline,
         url,
       });
-      samples.push(verify.subject, verify.text, verify.presentation.preview ?? "");
+      const invite = invitationEmailCopy({
+        locale: "zh",
+        code: "A2B3C",
+        purpose,
+        deadline,
+        url,
+      });
+      samples.push(
+        verify.subject,
+        verify.text,
+        verify.presentation.preview ?? "",
+        invite.subject,
+        invite.text,
+        invite.presentation.preview ?? "",
+      );
+    }
+    for (const kind of ["INVALID_FLAGGED", "APPEAL_ACCEPTED", "APPEAL_REJECTED"] as const) {
+      const appeal = signupAppealEmailCopy({
+        kind,
+        appealUrl: url,
+        actionUrl: url,
+        locale: "zh",
+      });
+      samples.push(appeal.subject, appeal.text, appeal.presentation.preview ?? "");
+    }
+    for (const rescheduled of [false, true]) {
+      const interview = interviewScheduledEmailCopy({
+        startsAt: deadline.at,
+        timeZone: deadline.timeZone,
+        rescheduled,
+        locale: "zh",
+      });
+      samples.push(interview.subject, interview.text, interview.presentation.preview ?? "");
+    }
+    for (const label of Object.values(verificationSubjectLabels)) {
+      samples.push(label.zh);
     }
     const signup = tutoringSignupEmailCopy({
       locale: "zh",
@@ -189,6 +229,20 @@ describe("Chinese peer roles", () => {
       const copy = sessionPlanningNoticeCopy(
         event,
         { isActionable: true, timeZone: "Asia/Shanghai" },
+        false,
+        "zh",
+      );
+      samples.push(
+        copy.subject,
+        copy.text,
+        copy.presentation.preview ?? "",
+        copy.presentation.eyebrow ?? "",
+      );
+    }
+    for (const event of ["proposed", "response_accepted", "response_autoaccepted", "cancellation_rejected"] as const) {
+      const copy = sessionPlanningNoticeCopy(
+        event,
+        { kind: "CANCEL", isActionable: true, timeZone: "Asia/Shanghai" },
         false,
         "zh",
       );
@@ -253,6 +307,20 @@ describe("Chinese peer roles", () => {
       "zh",
     );
     samples.push(reqNotice.subject, reqNotice.text, reqNotice.presentation.preview ?? "");
+    const accountReq = accountRequirementsEmailCopy({
+      missingFields: ["username", "academics"],
+      missingPolicies: ["tutor-policy", "tutee-policy"],
+      link: url,
+      createdAt: new Date("2026-12-14T04:00:00Z"),
+      timeZone: "Asia/Shanghai",
+      locale: "zh",
+    });
+    samples.push(
+      accountReq.subject,
+      accountReq.text,
+      accountReq.presentation.preview ?? "",
+      accountReq.presentation.eyebrow ?? "",
+    );
     const rendered = renderEmail({
       brand: "SHBS",
       subject: "测试",

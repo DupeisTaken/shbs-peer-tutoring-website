@@ -71,15 +71,15 @@ export function requestNoticeEmailCopy(
         ? "原始提交时间不可用"
         : "Original submission time unavailable";
   const requestTitle = tutor
-    ? { en: "Tutor application", zh: "辅导伙伴申请" }
+    ? { en: "Application", zh: "辅导伙伴申请" }
     : row.requestKind === "signup" || row.requestKind === "survey"
-      ? { en: "Tutee signup", zh: "学习伙伴报名申请" }
+      ? { en: "Signup", zh: "学习伙伴报名" }
       : { en: "Request", zh: "申请" };
   const englishTitle = invalid
-    ? `${requestTitle.en} flagged invalid`
-    : `${requestTitle.en} invalid flag cleared`;
+    ? `${requestTitle.en} Flagged Invalid`
+    : `${requestTitle.en} Flag Cleared`;
   const chineseTitle = invalid
-    ? `${requestTitle.zh}已标记为无效`
+    ? `${requestTitle.zh}已标记无效`
     : `${requestTitle.zh}无效标记已解除`;
   const english = `${tutor ? "A tutor application" : "A tutee signup request"} using this email address ${invalid ? "was marked invalid and is paused for now. " + appealEnglish : "had its invalid flag cleared and is back in review."}\n\nSubmitted: ${time("en")}`;
   const chinese = `使用此邮箱提交的${tutor ? "辅导伙伴申请" : "学习伙伴报名申请"}${invalid ? "已被标记为无效，目前已暂停处理。" + appealChinese : "的无效标记已解除，已恢复正常审核。"}\n\n提交时间：${time("zh")}`;

@@ -2021,7 +2021,12 @@ describe("Cluster 7: School-hours names, visibility, prior editions, public proj
           expect(copyB.html).not.toContain(`LEAK_ACCT_${secretName}`);
 
           if (locale === "zh") {
-            expect(copyA.subject).toContain(`第\u00a0${revision}\u00a0版`);
+            expect(copyA.text).toContain(`第\u00a0${revision}\u00a0版`);
+            if (revision > 1) {
+              expect(copyA.subject).toContain(`第\u00a0${revision}\u00a0版`);
+            } else {
+              expect(copyA.subject).not.toContain(`第\u00a0${revision}\u00a0版`);
+            }
           }
 
           const previewCopy = schoolHoursEmailCopy({

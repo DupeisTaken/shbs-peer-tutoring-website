@@ -185,7 +185,7 @@ it.each(["en", "zh"] as const)("composes queued essential notices using the curr
   f.user.emailLocale = locale;
   await deliverSessionNotices(10, f.database);
   expect(transport.send).toHaveBeenCalledWith(expect.objectContaining({
-    subject: locale === "en" ? "Reply to a tutoring time proposal" : "请回复辅导时间提议",
+    subject: locale === "en" ? "Reply Needed: Time Proposal" : "请回复辅导时间提议",
     presentation: expect.objectContaining({ locale, action: expect.objectContaining({ label: locale === "en" ? "Respond to proposal" : "回复时间提议" }) as unknown }) as unknown,
   }));
   expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false);
@@ -361,7 +361,7 @@ it("never qualifies a cancelled proposal, before admission or during an admitted
   before.response.offer.request.status = "CANCELLED";
   await deliverSessionNotices(10, before.database);
   expect(transport.send).toHaveBeenCalledWith(expect.objectContaining({
-    subject: expect.stringContaining("Earlier tutoring update") as unknown,
+    subject: expect.stringContaining("Outdated Session Notice") as unknown,
     text: expect.stringContaining("this offer is no longer open") as unknown,
     presentation: expect.objectContaining({
       action: expect.objectContaining({ label: "View current schedule" }) as unknown,

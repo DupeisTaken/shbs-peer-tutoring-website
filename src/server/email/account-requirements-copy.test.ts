@@ -18,7 +18,7 @@ describe("accountRequirementsEmailCopy", () => {
       locale: "en",
     });
 
-    expect(copy.subject).toContain("account information and policy confirmation");
+    expect(copy.subject).toBe("Account Info & Policy Required");
     expect(copy.text).toContain(`- ${en.profileCompletion.sections.username}`);
     expect(copy.text).toContain(`- ${en.profileCompletion.sections.academics}`);
     expect(copy.text).toContain(
@@ -55,7 +55,7 @@ describe("accountRequirementsEmailCopy", () => {
       locale: "zh",
     });
 
-    expect(copy.subject).toContain("请完善账号信息并确认政策");
+    expect(copy.subject).toBe("请完善账号信息并确认政策");
     expect(copy.text).toContain(`- ${zh.profileCompletion.sections.name}`);
     expect(copy.text).toContain(
       `- ${zh.profileCompletion.sections.availability}`,
@@ -75,7 +75,7 @@ describe("accountRequirementsEmailCopy", () => {
       timeZone: "Asia/Shanghai",
       locale: "en",
     });
-    expect(fieldsOnly.subject).toContain("required account information");
+    expect(fieldsOnly.subject).toBe("Account Info Update Required");
     expect(fieldsOnly.text).toContain("Missing account information:");
     expect(fieldsOnly.text).not.toContain("Pending policy confirmation:");
 
@@ -87,7 +87,7 @@ describe("accountRequirementsEmailCopy", () => {
       timeZone: "Asia/Shanghai",
       locale: "zh",
     });
-    expect(policyOnly.subject).toContain("确认当前项目政策");
+    expect(policyOnly.subject).toBe("请确认当前项目政策");
     expect(policyOnly.text).toContain("待确认的政策：");
     expect(policyOnly.text).not.toContain("缺少的账号信息：");
   });
