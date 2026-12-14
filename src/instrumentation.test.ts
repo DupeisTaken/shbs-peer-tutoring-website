@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   stopNotificationWorker: vi.fn<() => Promise<void>>(),
   startSessionPlanningWorker: vi.fn(),
   stopSessionPlanningWorker: vi.fn<() => Promise<void>>(),
+  wakeSessionPlanningWorker: vi.fn(),
   startSchoolHoursWorker: vi.fn(),
   stopSchoolHoursWorker: vi.fn<() => Promise<void>>(),
   closeTransports: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("./server/email/notification-delivery", () => ({
 vi.mock("./server/session-planning-delivery", () => ({
   startSessionPlanningWorker: mocks.startSessionPlanningWorker,
   stopSessionPlanningWorker: mocks.stopSessionPlanningWorker,
+  wakeSessionPlanningWorker: mocks.wakeSessionPlanningWorker,
 }));
 vi.mock("./server/school-hours-worker", () => ({
   startSchoolHoursWorker: mocks.startSchoolHoursWorker,
@@ -90,6 +92,7 @@ import {
 
 type ShutdownState = typeof globalThis & {
   shbsShutdownRegistered?: boolean;
+  shbsUnhandledRejectionRegistered?: boolean;
   shbsShuttingDown?: boolean;
   shbsShutdownPromise?: Promise<void>;
   shbsResourcesClosed?: boolean;
@@ -97,10 +100,15 @@ type ShutdownState = typeof globalThis & {
 
 let initialSigTermListeners: ((signal: "SIGTERM") => void)[] = [];
 let initialSigIntListeners: ((signal: "SIGINT") => void)[] = [];
+let initialUnhandledRejectionListeners: ((
+  reason: unknown,
+  promise: Promise<unknown>,
+) => void)[] = [];
 
 beforeEach(() => {
   initialSigTermListeners = process.listeners("SIGTERM");
   initialSigIntListeners = process.listeners("SIGINT");
+  initialUnhandledRejectionListeners = process.listeners("unhandledRejection");
   mocks.stopStudentDeadlineWorker.mockResolvedValue(undefined);
   mocks.stopScheduledRefreshWorker.mockResolvedValue(undefined);
   mocks.stopNotificationWorker.mockResolvedValue(undefined);
@@ -123,10 +131,16 @@ afterEach(() => {
       process.off("SIGINT", listener);
     }
   }
+  for (const listener of process.listeners("unhandledRejection")) {
+    if (!initialUnhandledRejectionListeners.includes(listener)) {
+      process.off("unhandledRejection", listener);
+    }
+  }
   const shutdownState = globalThis as ShutdownState & {
     shbsRealtimeWired?: boolean;
   };
   delete shutdownState.shbsShutdownRegistered;
+  delete shutdownState.shbsUnhandledRejectionRegistered;
   delete shutdownState.shbsShuttingDown;
   delete shutdownState.shbsShutdownPromise;
   delete shutdownState.shbsResourcesClosed;
@@ -677,4 +691,73 @@ it("wires shbs_i18n home NOTIFY, wildcard *, and PG reconnect to invalidate home
   expect(await readCachedHomeData(rootDb, "landing", homeLoader, 30_000)).toBe(
     "home-v4",
   );
+});
+
+it("routes session_planning_delivery without forcing prep while keeping full prep wakes for session_planning, wildcard *, and reconnect (#1007)", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+
+  await register();
+  const workerHandlers = mocks.channelHandlers.get("shbs_workers") ?? [];
+  expect(workerHandlers.length).toBeGreaterThan(0);
+
+  vi.clearAllMocks();
+  for (const h of workerHandlers) h("session_planning_delivery");
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+    prep: false,
+  });
+
+  vi.clearAllMocks();
+  for (const h of workerHandlers) h("session_planning");
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+  });
+
+  vi.clearAllMocks();
+  for (const h of workerHandlers) h("*");
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+  });
+
+  vi.clearAllMocks();
+  for (const h of mocks.reconnectHandlers) h();
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledWith({
+    immediate: true,
+  });
+});
+
+it("logs sanitized metadata and fails fast with exit(1) on unhandledRejection", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "production");
+
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const exitSpy = vi
+    .spyOn(process, "exit")
+    .mockImplementation((() => undefined) as never);
+
+  await register();
+  const addedListeners = process
+    .listeners("unhandledRejection")
+    .filter((l) => !initialUnhandledRejectionListeners.includes(l));
+  expect(addedListeners).toHaveLength(1);
+
+  const syntheticErr = Object.assign(
+    new Error("secret-token=top-secret-password user=alice@example.edu"),
+    { code: "ERR_SYNTHETIC_CRASH" },
+  );
+  addedListeners[0]!(syntheticErr, Promise.resolve());
+
+  expect(errorSpy).toHaveBeenCalledTimes(1);
+  const loggedLine = String(errorSpy.mock.calls[0]![0]);
+  expect(loggedLine).toContain('"event":"unhandled_rejection"');
+  expect(loggedLine).toContain('"code":"ERR_SYNTHETIC_CRASH"');
+  expect(loggedLine).not.toContain("top-secret-password");
+  expect(loggedLine).not.toContain("alice@example.edu");
+  expect(exitSpy).toHaveBeenCalledOnce();
+  expect(exitSpy).toHaveBeenCalledWith(1);
 });

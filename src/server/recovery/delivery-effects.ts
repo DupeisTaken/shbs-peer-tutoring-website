@@ -95,6 +95,7 @@ export type RecoveryGenericDeliveryGuard = {
     row: {
       id: string;
       userId: string | null;
+      event?: string;
       sourceNotificationId?: string | null;
     },
   ) => Promise<boolean>;
@@ -186,6 +187,7 @@ async function effectRows(tx: TransactionDb, scope: RecoveryDeliveryScope) {
 }
 export function recoveryDeliveryDisposition(
   effect: EffectRow,
+  now = new Date(),
 ): RecoveryDeliveryDisposition {
   if (effect.deliveryId) {
     if (effect.status === "SENT") return "SENT";
@@ -208,7 +210,10 @@ export function recoveryDeliveryDisposition(
       return effect.attempts ? "PRIOR_ATTEMPT_UNKNOWN" : "STOPPED";
     if (effect.status === "PENDING" || effect.status === "FAILED") {
       if (effect.attempts) return "PRIOR_ATTEMPT_UNKNOWN";
-      return effect.leaseUntil ? "LEASED" : "PENDING";
+      return effect.leaseUntil !== null &&
+        effect.leaseUntil.getTime() > now.getTime()
+        ? "LEASED"
+        : "PENDING";
     }
     return "UNKNOWN";
   }
@@ -216,13 +221,13 @@ export function recoveryDeliveryDisposition(
   if (effect.readAt) return "OBSERVED_NOTICE";
   return effect.withdrawnAt ? "STOPPED" : "IN_APP_VISIBLE";
 }
-function projection(rows: EffectRow[]) {
+function projection(rows: EffectRow[], now = new Date()) {
   return rows.map((effect) => ({
     id: effect.id,
     eventId: effect.eventId,
     deliveryId: effect.deliveryId,
     notificationId: effect.notificationId,
-    disposition: recoveryDeliveryDisposition(effect),
+    disposition: recoveryDeliveryDisposition(effect, now),
     cancellation: effect.cancellation,
   }));
 }
@@ -232,6 +237,7 @@ function projection(rows: EffectRow[]) {
 export async function inspectRecoveryDeliveryEffects(
   tx: TransactionDb,
   scope: RecoveryDeliveryScope,
+  now = new Date(),
 ): Promise<RecoveryDeliveryInventory> {
   const blockers: string[] = [];
   if (
@@ -273,13 +279,13 @@ export async function inspectRecoveryDeliveryEffects(
   const rows = await effectRows(tx, scope);
   if (rows.length > 1000)
     blockers.push("Recovery delivery scope exceeds the supported limit.");
-  if (rows.some((effect) => recoveryDeliveryDisposition(effect) === "UNKNOWN"))
+  if (rows.some((effect) => recoveryDeliveryDisposition(effect, now) === "UNKNOWN"))
     blockers.push("A captured delivery effect has an unknown outcome.");
   if (rows.some((effect) => specialized.has(effect.category ?? "")))
     blockers.push(
       "A captured delivery needs its owning request/report recovery adapter.",
     );
-  const effects = projection(rows);
+  const effects = projection(rows, now);
   return {
     version: 1,
     coverage: blockers.length ? "UNKNOWN" : "COMPLETE",
@@ -334,10 +340,11 @@ export async function cancelRecoveryDeliveryEffects(
   tx: TransactionDb,
   scope: RecoveryDeliveryScope,
   recoveryKey: string,
+  now?: Date,
 ) {
   if (!validId(recoveryKey)) throw new Error("INVALID_RECOVERY_DELIVERY_KEY");
   await lockRecoveryDeliveryRoots(tx, scope.actionId);
-  const inventory = await inspectRecoveryDeliveryEffects(tx, scope);
+  const inventory = await inspectRecoveryDeliveryEffects(tx, scope, now);
   if (inventory.coverage !== "COMPLETE")
     throw new Error("RECOVERY_DELIVERY_COVERAGE_UNKNOWN");
   const rows = await effectRows(tx, scope);
@@ -350,10 +357,11 @@ export async function cancelRecoveryDeliveryEffects(
   for (const deliveryId of deliveryIds)
     await tx.$queryRaw`SELECT id FROM "EmailDelivery" WHERE id=${deliveryId} FOR UPDATE`;
   const current = await effectRows(tx, scope);
+  const evaluatedAt = now ?? new Date();
   const stoppedDeliveries = new Set<string>();
   const withdrawnNotifications = new Set<string>();
   for (const effect of current) {
-    const disposition = recoveryDeliveryDisposition(effect);
+    const disposition = recoveryDeliveryDisposition(effect, evaluatedAt);
     await tx.$executeRaw`INSERT INTO "RecoveryDeliveryCancellation"("effectId","recoveryKey",disposition)
       VALUES(${effect.id},${recoveryKey},${disposition}) ON CONFLICT ("effectId") DO NOTHING`;
     if (
@@ -390,7 +398,7 @@ export async function cancelRecoveryDeliveryEffects(
   }
   // Admission happened before these locks or cancellation stopped it. An in-flight
   // disposition remains truthful even if SMTP settles after this receipt commits.
-  return { version: 1 as const, effects: projection(current) };
+  return { version: 1 as const, effects: projection(current, evaluatedAt) };
 }
 
 /** Generic causal mail alone uses this fence. Existing request/report delivery

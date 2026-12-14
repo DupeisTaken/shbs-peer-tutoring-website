@@ -755,4 +755,64 @@ describe("fresh initial-publication validation snapshot", () => {
       expect(first.keys.tutee.get(f.tuteeIds[0]!)).toBe(`user:${directId}`);
     });
   });
+
+  it("excludes unswept expired offers (cutoffAt <= now, offer.startsAt <= now, source.startsAt <= now) from overlapping_holds (#1009)", async () => {
+    await withFixture(async (tx, f) => {
+      const futureSource = await cohort(tx, f, "future-source", 120);
+      const pastSource = await cohort(tx, f, "past-source", -120);
+      const now = new Date(f.input.startsAt.getTime() - 30 * 60_000);
+
+      const createHold = async (
+        suffix: string,
+        sourceId: string,
+        offerOffsetMin: number,
+        cutoffOffsetMin: number,
+      ) => {
+        const req = await tx.sessionPlanningRequest.create({
+          data: {
+            id: `${f.prefix}-hold-${suffix}`,
+            planId: f.planId,
+            cohortId: sourceId,
+            kind: "EXTRA",
+            scope: "ONE",
+            participantIds: [f.tuteeIds[1]!],
+            status: "PENDING",
+          },
+        });
+        const offer = await tx.sessionPlanningOffer.create({
+          data: {
+            requestId: req.id,
+            sequence: 1,
+            authorKey: `tutor:${f.input.tutorId}`,
+            date: f.input.date,
+            startMin: f.input.startMin + offerOffsetMin,
+            endMin: f.input.endMin + offerOffsetMin,
+            startsAt: new Date(f.input.startsAt.getTime() + offerOffsetMin * 60_000),
+            endsAt: new Date(f.input.endsAt.getTime() + offerOffsetMin * 60_000),
+            roomId: f.input.roomId,
+            cutoffAt: new Date(f.input.startsAt.getTime() + cutoffOffsetMin * 60_000),
+          },
+        });
+        await tx.sessionPlanningRequest.update({
+          where: { id: req.id },
+          data: { currentOfferId: offer.id },
+        });
+        return req.id;
+      };
+
+      const liveId = await createHold("live", futureSource.id, 0, 0);
+      const expiredCutoffId = await createHold("expired-cutoff", futureSource.id, 0, -45);
+      const startedOfferId = await createHold("started-offer", futureSource.id, -35, 30);
+      const startedSourceId = await createHold("started-source", pastSource.id, 0, 0);
+      const owned = new Set([liveId, expiredCutoffId, startedOfferId, startedSourceId]);
+
+      const snapshot = await readPublicationValidationSnapshot(tx, {
+        ...f.input,
+        now,
+      });
+      expect(
+        snapshot.holds.filter((hold) => owned.has(hold.id)).map((hold) => hold.id),
+      ).toEqual([liveId]);
+    });
+  });
 });

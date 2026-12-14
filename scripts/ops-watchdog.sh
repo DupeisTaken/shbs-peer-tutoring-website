@@ -57,7 +57,6 @@ OPS_COMPOSE_EXEC_TIMEOUT_SECONDS="${OPS_COMPOSE_EXEC_TIMEOUT_SECONDS:-15}"
 OPS_CHECK_BACKUP="${OPS_CHECK_BACKUP:-1}"
 OPS_WATCHDOG_STATE_FILE="${OPS_WATCHDOG_STATE_FILE:-$BACKUP_DIR/.ops-watchdog-state}"
 UPSTREAM_CADDY="$PROJECT_DIR/.caddy-state/upstream.caddy"
-LEGACY_UPSTREAM_CONF="$PROJECT_DIR/.caddy-upstream.conf"
 
 validate_http_url() {
   local LC_ALL=C
@@ -128,18 +127,16 @@ STATUS_HTTP_CODE=""
 STATUS_BODY=""
 
 detect_compose_target() {
-  local file line
-  for file in "$UPSTREAM_CADDY" "$LEGACY_UPSTREAM_CONF"; do
-    if [[ -f "$file" && -r "$file" ]]; then
-      while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        if [[ "$line" =~ (app-blue|app-green) ]]; then
-          printf '%s' "${BASH_REMATCH[1]}"
-          return 0
-        fi
-      done < "$file"
-    fi
-  done
+  local line
+  if [[ -f "$UPSTREAM_CADDY" && -r "$UPSTREAM_CADDY" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      if [[ "$line" =~ (app-blue|app-green) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+      fi
+    done < "$UPSTREAM_CADDY"
+  fi
   printf 'app'
 }
 

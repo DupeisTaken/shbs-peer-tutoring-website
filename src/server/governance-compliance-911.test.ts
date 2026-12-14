@@ -422,6 +422,9 @@ describe("Issue #911 governance & compliance guards", () => {
         studentSurvey: {
           count: vi.fn().mockResolvedValue(overrides?.unconfirmedIntake ?? 0),
         },
+        term: {
+          findFirst: vi.fn().mockResolvedValue({ id: "term-active" }),
+        },
         sessionNotice: zeroCount(),
         $executeRaw: vi.fn().mockImplementation(async () => {
           lockOrder.push("table-fence");

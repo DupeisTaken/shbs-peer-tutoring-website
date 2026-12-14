@@ -20,6 +20,7 @@ import {
   currentStudentSignupPayload,
   effectiveStudentSignupEditedAt,
 } from "./student-signup-answers";
+import { isOverdueUnconfirmedSurvey } from "./live-unconfirmed-survey";
 import { synchronizeStudentSignupAnswers } from "./student-signup-revisions";
 import { lockCatalogue } from "./qualifications";
 import { withRecoveryDeliverySource, type RecoveryDeliverySource } from "./recovery/delivery-effects";
@@ -2037,7 +2038,7 @@ export async function studentRequestRows(
       const reviewPairingById = new Map(reviewPairings.map((p) => [p.id, p]));
       const currentPairingById = new Map(currentPairings.map((p) => [p.id, p]));
 
-      const serverNow = new Date();
+      const now = new Date();
       return rows.map((row) => {
         const input = surveyInput.parse(currentStudentSignupPayload(row));
         const profile = row.tuteeId ? profileById.get(row.tuteeId) : undefined;
@@ -2048,12 +2049,13 @@ export async function studentRequestRows(
         const slotIdSet = profile ? null : new Set(input.slotIds);
         return {
           id: row.id,
-          serverNow,
+          serverNow: now,
           ...requestInvalidity(row, includeStaffReview),
           invalidityVersion: row.invalidityVersion,
           canAppeal:
             !!row.invalidatedAt &&
             row.state === "OPEN" &&
+            !isOverdueUnconfirmedSurvey(row, now) &&
             !row.signupAppeals.some(
               (a) => a.invalidityVersion === row.invalidityVersion,
             ),

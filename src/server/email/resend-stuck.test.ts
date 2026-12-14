@@ -5,6 +5,7 @@ import type { TransactionDb } from "~/server/transactions";
 const available = vi.hoisted(() => vi.fn());
 vi.mock("./sender", () => ({ isEmailDeliveryAvailable: available }));
 import { db } from "~/server/db";
+import { subscribeNotifyChannel } from "~/server/realtime/notify-bus";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resendStuckEmails } from "./resend-stuck";
 
@@ -222,23 +223,29 @@ it("never clears an admitted ordinary attempt while preserving special-category 
       ),
     ],
   });
-  expect(await resendStuckEmails(db, actor)).toEqual({ queued: 4 });
+  expect(await resendStuckEmails(db, actor)).toEqual({ queued: 3 });
   for (const retained of await db.emailDelivery.findMany({
-    where: { id: { in: retainedIds } },
+    where: { id: { in: [...retainedIds, "special-monthly_hours"] } },
   })) {
-    expect(retained.attemptId).toBe(`attempt-${retained.id}`);
+    expect(retained.attemptId).toBe(
+      retained.id === "special-monthly_hours"
+        ? "attempt-monthly_hours"
+        : `attempt-${retained.id}`,
+    );
     expect(retained.attemptStartedAt).toEqual(startedAt);
     expect(retained.attempts).toBe(5);
   }
   expect(
     await db.emailDelivery.count({
       where: {
-        id: { startsWith: "special-" },
+        id: {
+          in: ["special-security", "special-request_service", "special-school_hours"],
+        },
         status: "PENDING",
         attemptStartedAt: null,
       },
     }),
-  ).toBe(4);
+  ).toBe(3);
 });
 
 it("leaves disabled optional mail stuck while allowing mandatory security retries", async () => {
@@ -281,24 +288,159 @@ it("skips a row locked by another worker without waiting for that worker", async
   ).toMatchObject({ status: "FAILED", attempts: 5 });
 });
 
-it("rolls back requeue when the aggregate audit cannot be saved", async () => {
+it("rolls back requeue when the aggregate audit cannot be saved without emitting worker NOTIFY", async () => {
   await db.emailDelivery.create({ data: row("rollback") });
-  await expect(
-    db.$transaction(async (tx) => {
-      // Keep real transactional reads/writes but inject the final audit failure.
-      const failing = {
-        $queryRaw: tx.$queryRaw.bind(tx),
-        $executeRaw: tx.$executeRaw.bind(tx),
-        programSettings: tx.programSettings,
-        auditLog: {
-          create: vi.fn().mockRejectedValue(new Error("Audit unavailable")),
-        },
-      } as unknown as TransactionDb;
-      await resendStuckEmails(failing, actor);
-    }),
-  ).rejects.toThrow("Audit unavailable");
+  const received: string[] = [];
+  const unsub = subscribeNotifyChannel("shbs_workers", (payload) => {
+    received.push(payload);
+  });
+  try {
+    await expect(
+      db.$transaction(async (tx) => {
+        // Keep real transactional reads/writes but inject the final audit failure.
+        const failing = {
+          $queryRaw: tx.$queryRaw.bind(tx),
+          $executeRaw: tx.$executeRaw.bind(tx),
+          programSettings: tx.programSettings,
+          auditLog: {
+            create: vi.fn().mockRejectedValue(new Error("Audit unavailable")),
+          },
+        } as unknown as TransactionDb;
+        await resendStuckEmails(failing, actor);
+      }),
+    ).rejects.toThrow("Audit unavailable");
+  } finally {
+    unsub();
+  }
+  expect(received).toEqual([]);
   expect(
     await db.emailDelivery.findUnique({ where: { id: "rollback" } }),
   ).toMatchObject({ status: "FAILED", attempts: 5 });
   expect(await db.auditLog.count({ where: { userId: uid } })).toBe(0);
+});
+
+it("prioritizes security/service/reminders ahead of older bulk info rows when capped at 100 (#1005)", async () => {
+  const now = new Date();
+  const dueStart = new Date(now.getTime() + 55 * 60_000).toISOString();
+  await db.emailDelivery.createMany({
+    data: [
+      ...Array.from({ length: 100 }, (_, index) =>
+        row(`bulk-${String(index).padStart(3, "0")}`, {
+          createdAt: new Date(1_000 + index * 1_000),
+        }),
+      ),
+      row("urgent-security", {
+        category: "security",
+        event: "security_changed",
+        createdAt: new Date(900_000),
+      }),
+      row("urgent-reminder", {
+        category: "reminder",
+        event: "meeting_upcoming",
+        context: { startsAt: dueStart, leadMinutes: 60 },
+        createdAt: new Date(900_001),
+      }),
+    ],
+  });
+  expect(await resendStuckEmails(db, actor)).toEqual({ queued: 100 });
+  expect(
+    await db.emailDelivery.findMany({
+      where: { id: { in: ["urgent-security", "urgent-reminder"] } },
+      select: { id: true, status: true },
+      orderBy: { id: "asc" },
+    }),
+  ).toEqual([
+    { id: "urgent-reminder", status: "PENDING" },
+    { id: "urgent-security", status: "PENDING" },
+  ]);
+  expect(
+    await db.emailDelivery.count({
+      where: { id: { startsWith: "bulk-" }, status: "FAILED" },
+    }),
+  ).toBe(2);
+});
+
+it("excludes expired reminders, past-date/closed-window calendar notices, and recovery-cancelled rows, and emits post-commit NOTIFY only when queued > 0 (#1005, #1012)", async () => {
+  const now = new Date();
+  const validStart = new Date(now.getTime() + 55 * 60_000).toISOString();
+  const expiredStart = new Date(now.getTime() + 30 * 60_000).toISOString();
+  const cancelledId = `recovery-cancelled-${randomUUID()}`;
+  const effectId = `effect-${randomUUID()}`;
+  await db.emailDelivery.createMany({
+    data: [
+      row("valid-reminder", {
+        category: "reminder",
+        event: "meeting_upcoming",
+        context: { startsAt: validStart, leadMinutes: 60 },
+      }),
+      row("expired-reminder", {
+        category: "reminder",
+        event: "meeting_upcoming",
+        context: { startsAt: expiredStart, leadMinutes: 60 },
+      }),
+      row("malformed-reminder", {
+        category: "reminder",
+        event: "meeting_upcoming",
+        context: { startsAt: "not-a-date", leadMinutes: 60 },
+      }),
+      row("string-lead-reminder", {
+        category: "reminder",
+        event: "meeting_upcoming",
+        context: { startsAt: validStart, leadMinutes: "60" },
+      }),
+      row("past-calendar", {
+        category: "info",
+        event: "school_calendar_changed",
+        context: { schoolDate: "2020-01-01" },
+      }),
+      row("past-upcoming-calendar", {
+        category: "info",
+        event: "school_calendar_upcoming",
+        context: { schoolDate: "2020-01-01" },
+      }),
+      row("future-calendar", {
+        category: "info",
+        event: "school_calendar_changed",
+        context: { schoolDate: "2099-01-01" },
+      }),
+      row(cancelledId, {
+        category: "info",
+        event: "program_update",
+      }),
+    ],
+  });
+  await db.$executeRaw`
+    INSERT INTO "RecoveryDeliveryEffect"(id, "actionId", "eventId", "deliveryId")
+    VALUES (${effectId}, ${`action-${randomUUID()}`}, ${`event-${randomUUID()}`}, ${cancelledId})`;
+  await db.$executeRaw`
+    INSERT INTO "RecoveryDeliveryCancellation"("effectId", "recoveryKey", disposition)
+    VALUES (${effectId}, ${`key-${randomUUID()}`}, 'STOPPED')`;
+
+  const received: string[] = [];
+  const unsub = subscribeNotifyChannel("shbs_workers", (payload) => {
+    received.push(payload);
+  });
+  try {
+    expect(await resendStuckEmails(db, actor)).toEqual({ queued: 2 });
+    expect(received).toEqual(["notifications"]);
+    expect(
+      (
+        await db.emailDelivery.findMany({
+          where: { status: "PENDING" },
+          select: { id: true },
+          orderBy: { id: "asc" },
+        })
+      ).map((r) => r.id),
+    ).toEqual(["future-calendar", "valid-reminder"]);
+    expect(
+      await db.emailDelivery.findUnique({ where: { id: cancelledId } }),
+    ).toMatchObject({ status: "FAILED", attempts: 5 });
+
+    // Zero-row second call must NOT wake the worker.
+    received.length = 0;
+    expect(await resendStuckEmails(db, actor)).toEqual({ queued: 0 });
+    expect(received).toEqual([]);
+  } finally {
+    unsub();
+  }
 });

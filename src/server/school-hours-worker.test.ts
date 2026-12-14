@@ -13,19 +13,37 @@ vi.mock("./school-hours", () => ({ sweepSchoolHours: domain.sweep }));
 import {
   startSchoolHoursWorker,
   stopSchoolHoursWorker,
+  wakeSchoolHoursWorker,
 } from "./school-hours-worker";
+import { setPgListenerConnectedForTest } from "./realtime/notify-bus";
 
 const state = globalThis as typeof globalThis & {
   schoolHoursWorker?: ReturnType<typeof setInterval>;
   schoolHoursShutdown?: boolean;
   schoolHoursActiveTick?: Promise<void>;
+  schoolHoursRunning?: boolean;
+  schoolHoursNextAllowedAt?: number;
+  schoolHoursWakeGeneration?: number;
+  schoolHoursWakePending?: boolean;
+  schoolHoursFollowUpTimer?: ReturnType<typeof setTimeout>;
+  schoolHoursRunNow?: () => void;
 };
 afterEach(async () => {
   await stopSchoolHoursWorker();
   if (state.schoolHoursWorker) clearInterval(state.schoolHoursWorker);
+  if (state.schoolHoursFollowUpTimer) {
+    clearTimeout(state.schoolHoursFollowUpTimer);
+  }
   delete state.schoolHoursWorker;
   delete state.schoolHoursShutdown;
   delete state.schoolHoursActiveTick;
+  delete state.schoolHoursRunning;
+  delete state.schoolHoursNextAllowedAt;
+  delete state.schoolHoursWakeGeneration;
+  delete state.schoolHoursWakePending;
+  delete state.schoolHoursFollowUpTimer;
+  delete state.schoolHoursRunNow;
+  setPgListenerConnectedForTest(false);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -151,4 +169,76 @@ it("respects adaptive nextCheckDelayMs when no school-hours report is due soon",
 
   await vi.advanceTimersByTimeAsync(60_000);
   expect(domain.sweep).toHaveBeenCalledTimes(2);
+});
+
+it("preserves an immediate wake arriving mid-sweep without applying stale backoff and runs a follow-up sweep", async () => {
+  vi.useFakeTimers();
+  setPgListenerConnectedForTest(true);
+  let finishFirst: (() => void) | undefined;
+  domain.sweep
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = () =>
+            resolve({
+              generated: false,
+              blocked: "UNRECORDED_SESSIONS",
+              nextCheckDelayMs: 60 * 60_000,
+            });
+        }),
+    )
+    .mockResolvedValue({ generated: false });
+
+  try {
+    startSchoolHoursWorker();
+    expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+    // Concurrent wake arrives while the first tick is still in flight.
+    wakeSchoolHoursWorker({ immediate: true });
+    expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+    // First tick completes with a 10m blocked backoff, which must NOT overwrite the wake.
+    finishFirst?.();
+    finishFirst = undefined;
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Follow-up tick runs immediately (0ms timer) instead of sleeping 10-60 minutes.
+    expect(domain.sweep).toHaveBeenCalledTimes(2);
+  } finally {
+    finishFirst?.();
+  }
+});
+
+it("suppresses a pending follow-up wake when stopSchoolHoursWorker is called mid-sweep", async () => {
+  vi.useFakeTimers();
+  let finishFirst: (() => void) | undefined;
+  domain.sweep
+    .mockReset()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishFirst = () => resolve({ generated: false });
+        }),
+    )
+    .mockResolvedValue({ generated: false });
+
+  let stopping: Promise<void> | undefined;
+  try {
+    startSchoolHoursWorker();
+    expect(domain.sweep).toHaveBeenCalledTimes(1);
+
+    wakeSchoolHoursWorker({ immediate: true });
+    stopping = stopSchoolHoursWorker();
+
+    finishFirst?.();
+    finishFirst = undefined;
+    await stopping;
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(domain.sweep).toHaveBeenCalledTimes(1);
+  } finally {
+    finishFirst?.();
+    await Promise.allSettled(stopping ? [stopping] : []);
+  }
 });

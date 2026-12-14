@@ -19,6 +19,7 @@ import { lockAccountProfile, updateAccountProfile } from "./account-profile";
 import { ownedStudentIds, retainStudentOwnership } from "./student-ownership";
 import { requireSchoolParticipation } from "./school-departure";
 import { assertIntakeEligibility } from "./student-survey";
+import { expireStudentRequests } from "./student-request-state";
 import {
   lockStudentRequestReview,
   assertRequestProcessable,
@@ -497,6 +498,7 @@ export async function continuationStatus(
   userId: string,
   locale?: string,
 ) {
+  await expireStudentRequests(db);
   return inTransaction(db, async (tx) => {
     await lockContinuation(tx);
     return (await continuationContext(tx, userId, locale)).public;
@@ -526,6 +528,7 @@ export async function joinContinuation(
   userId: string,
   input: z.infer<typeof continuationInput>,
 ) {
+  await expireStudentRequests(db);
   return inTransaction(db, async (tx) => {
     await lockContinuation(tx);
     await lockEntity(tx, `student-continuation:${userId}:${input.clientKey}`);

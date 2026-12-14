@@ -22,6 +22,7 @@ import {
 } from "./participants";
 import { notificationTuteeRecipients } from "./notification-recipients";
 import { insertSessionNotices } from "./notice-inserts";
+import { sessionNoticePriority } from "./notice-priority";
 import { readContinuationPairingIds } from "./publication-continuations";
 import { lockActivePlanningUsers, lockPlanningSources } from "./source-locks";
 import { readOverlappingCohorts, readOverlappingHolds } from "./conflict-reads";
@@ -30,11 +31,12 @@ import {
   timetableWeekdayMatchesPlan,
 } from "./room-occupancy";
 import {
+  effectiveOfferCutoffAt,
+  isPendingOfferHoldLive,
   readSessionRefreshSchedules,
   readSessionRequestSources,
   sessionExceedsRefresh,
   sessionRefreshSuppressed,
-  sessionRequestSourceSuppressed,
   type SessionRefreshSchedule,
 } from "./refresh-boundary";
 import {
@@ -826,6 +828,7 @@ async function notice(
         recipientUserId: recipient.user.id,
         recipientEmail: recipient.user.email,
         event,
+        priority: sessionNoticePriority(event, { isActionable: actionable }),
         context: {
           isActionable: actionable,
           recipientRole: recipient.actorKey.startsWith("tutor:")
@@ -1063,6 +1066,7 @@ async function validateTarget(
       window.startsAt,
       window.endsAt,
       excludeRequestId,
+      now,
     ));
   // Retain the authoritative calendar read here; publication's earlier snapshot
   // is only reused for enumeration and reconciliation calculations.
@@ -1325,6 +1329,7 @@ async function notifyPlanChange(
       recipientUserId: person.user.id,
       recipientEmail: person.user.email,
       event,
+      priority: sessionNoticePriority(event, { isActionable: false }),
       context: {
         isActionable: false,
         recipientRole: person.actorKey.startsWith("tutor:") ? "tutor" : "tutee",
@@ -2430,6 +2435,7 @@ async function runSessionPlanningWindow(
           // falls back to an unfiltered snapshot if the hint is no longer true.
           weekdayHint:
             computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
+          now,
           ...window,
         });
         if (!tutoringPaused) await validateTarget(
@@ -2502,6 +2508,127 @@ async function runSessionPlanningWindow(
   return { ...weeks, timeZone, unavailable, normalized };
 }
 
+async function sourceStatusAllowsRequest(
+  tx: TransactionDb,
+  source: Awaited<ReturnType<typeof loadCohort>>,
+  requestKind: string,
+): Promise<boolean> {
+  if (source.status === "SCHEDULED") return true;
+  if (requestKind === "CANCEL") return false;
+  const sourceCalendar = resolvePlanningTimetableDay(
+    source.plan.originalDate,
+    await tx.schoolCalendarDay.findMany(),
+  );
+  const primaryAssignment =
+    source.plan.assignments.find((row) => row.primary) ??
+    source.plan.assignments[0];
+  const sourcePairing = primaryAssignment
+    ? await tx.pairing.findUnique({
+        where: {
+          id: await executionPairingId(tx, primaryAssignment.pairingId),
+        },
+        select: { dayOfWeek: true, scheduleEffectiveFrom: true },
+      })
+    : null;
+  const sourcePreCutover = Boolean(
+    sourcePairing?.scheduleEffectiveFrom &&
+      source.plan.originalDate < sourcePairing.scheduleEffectiveFrom,
+  );
+  const calendarSuppressed =
+    (source.sourceInvalidated ||
+      source.plan.participants.some(
+        (person) => person.cohortId === source.id && person.calendarSuppressed,
+      )) &&
+    source.plan.kind === "REGULAR" &&
+    !source.rescheduled &&
+    (!sourceCalendar.isSchoolDay ||
+      !timetableWeekdayMatchesPlan(
+        sourceCalendar.effectiveTimetableWeekday,
+        source.plan.originalDate,
+        sourcePairing?.dayOfWeek,
+        sourcePreCutover,
+      ));
+  if (calendarSuppressed) return true;
+  const tutoringPauseSuppressed =
+    source.plan.participants.some(
+      (person) =>
+        person.cohortId === source.id && person.tutoringPauseSuppressed,
+    ) && isRegularTutoringPaused(source.date, await pauseRanges(tx));
+  return tutoringPauseSuppressed;
+}
+
+/** Reconcile other pending requests referencing a cohort whose start moved earlier
+ * in-place or whose status transitioned to CANCELLED, clamping stale offer cutoffs
+ * and response deadlines or closing requests whose source/cutoff is no longer live. */
+async function reconcileCohortPendingRequests(
+  tx: TransactionDb,
+  cohortId: string,
+  now: Date,
+  excludeRequestId?: string,
+) {
+  const cohort = await loadCohort(tx, cohortId);
+  const pending = await tx.sessionPlanningRequest.findMany({
+    where: {
+      cohortId,
+      status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+      ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}),
+    },
+    include: requestInclude,
+  });
+  for (const req of pending) {
+    if (!(await sourceStatusAllowsRequest(tx, cohort, req.kind))) {
+      await closeRequest(tx, req, "STALE", "stale", now);
+      continue;
+    }
+    if (req.status === "SPLIT_REQUESTED") {
+      if (cohort.startsAt <= now) {
+        await closeRequest(tx, req, "EXPIRED", "expired", now);
+      }
+      continue;
+    }
+    const offer = req.offers.find((row) => row.id === req.currentOfferId);
+    if (!offer) continue;
+    const clampedCutoff = effectiveOfferCutoffAt(
+      offer.cutoffAt,
+      offer.startsAt,
+      cohort.startsAt,
+    );
+    if (clampedCutoff.getTime() < offer.cutoffAt.getTime()) {
+      await tx.sessionPlanningOffer.update({
+        where: { id: offer.id },
+        data: { cutoffAt: clampedCutoff },
+      });
+      await tx.sessionPlanningResponse.updateMany({
+        where: {
+          offerId: offer.id,
+          state: "PENDING",
+          deadline: { gte: clampedCutoff },
+        },
+        data: { deadline: null },
+      });
+    }
+    if (clampedCutoff <= now) {
+      const pausedTarget = await offerRequiresExplicitAgreement(tx, offer);
+      const missedAutomaticWindow =
+        !pausedTarget &&
+        offer.responses.some(
+          (response) =>
+            response.state === "PENDING" &&
+            response.deliveredAt &&
+            response.deadline &&
+            response.deadline < clampedCutoff,
+        );
+      await closeRequest(
+        tx,
+        req,
+        "EXPIRED",
+        missedAutomaticWindow ? "deadline_missed" : "expired",
+        now,
+      );
+    }
+  }
+}
+
 async function makeOffer(
   tx: TransactionDb,
   requestId: string,
@@ -2512,6 +2639,15 @@ async function makeOffer(
 ) {
   const request = await reloadRequest(tx, requestId);
   const source = await loadCohort(tx, request.cohortId);
+  if (
+    source.startsAt <= now ||
+    !(await sourceStatusAllowsRequest(tx, source, request.kind))
+  ) {
+    fail(
+      "The original session has started or is no longer available for scheduling.",
+      "CONFLICT",
+    );
+  }
   const people = ids(request.participantIds);
   // A cancellation refers to the existing commitment; it neither searches for
   // another room nor reserves a new interval while participants decide.
@@ -2539,6 +2675,9 @@ async function makeOffer(
   const cutoffAt = new Date(
     Math.min(source.startsAt.getTime(), window.startsAt.getTime()),
   );
+  if (cutoffAt <= now) {
+    fail("This proposal's cutoff has already passed.", "CONFLICT");
+  }
   const sequence = request.offers.length + 1;
   const offerId = randomUUID();
   const audience = await recipients(tx, request.plan, people);
@@ -2632,47 +2771,12 @@ async function finishAgreement(
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
   }
-  const sourceCalendar = resolvePlanningTimetableDay(
-    source.plan.originalDate,
-    await tx.schoolCalendarDay.findMany(),
-  );
-  const primaryAssignment =
-    source.plan.assignments.find((row) => row.primary) ??
-    source.plan.assignments[0];
-  const sourcePairing = primaryAssignment
-    ? await tx.pairing.findUnique({
-        where: {
-          id: await executionPairingId(tx, primaryAssignment.pairingId),
-        },
-        select: { dayOfWeek: true, scheduleEffectiveFrom: true },
-      })
-    : null;
-  const sourcePreCutover = Boolean(
-    sourcePairing?.scheduleEffectiveFrom &&
-      source.plan.originalDate < sourcePairing.scheduleEffectiveFrom,
-  );
-  const calendarSuppressed =
-    (source.sourceInvalidated ||
-      source.plan.participants.some(
-        (person) => person.cohortId === source.id && person.calendarSuppressed,
-      )) &&
-    source.plan.kind === "REGULAR" &&
-    !source.rescheduled &&
-    (!sourceCalendar.isSchoolDay ||
-      !timetableWeekdayMatchesPlan(
-        sourceCalendar.effectiveTimetableWeekday,
-        source.plan.originalDate,
-        sourcePairing?.dayOfWeek,
-        sourcePreCutover,
-      ));
-  const tutoringPauseSuppressed = source.plan.participants.some((person) =>
-    person.cohortId === source.id && person.tutoringPauseSuppressed) &&
-    isRegularTutoringPaused(source.date, await pauseRanges(tx));
   if (
     !(await sourceIsCurrent(tx, request.plan)) ||
-    (source.status !== "SCHEDULED" && !calendarSuppressed && !tutoringPauseSuppressed) ||
+    !(await sourceStatusAllowsRequest(tx, source, request.kind)) ||
     source.startsAt <= now ||
-    offer.startsAt <= now
+    offer.startsAt <= now ||
+    offer.cutoffAt <= now
   ) {
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
@@ -2728,6 +2832,9 @@ async function finishAgreement(
         version: { increment: 1 },
       },
     });
+    if (!remaining) {
+      await reconcileCohortPendingRequests(tx, source.id, now, request.id);
+    }
     await closeRequest(tx, request, "ACCEPTED", "cancelled", now);
     return;
   }
@@ -2879,14 +2986,23 @@ async function finishAgreement(
     const remaining = await tx.sessionPlanParticipant.count({
       where: { cohortId: source.id, status: "SCHEDULED" },
     });
+    const nextSourceStatus =
+      remaining && !source.sourceInvalidated ? "SCHEDULED" : "CANCELLED";
     await tx.sessionPlanCohort.update({
       where: { id: source.id },
       data: {
-        status:
-          remaining && !source.sourceInvalidated ? "SCHEDULED" : "CANCELLED",
+        status: nextSourceStatus,
         version: { increment: 1 },
       },
     });
+    if (nextSourceStatus === "CANCELLED") {
+      await reconcileCohortPendingRequests(tx, source.id, now, request.id);
+    }
+  } else if (
+    cohort.id === source.id &&
+    cohort.startsAt.getTime() < source.startsAt.getTime()
+  ) {
+    await reconcileCohortPendingRequests(tx, source.id, now, request.id);
   }
   await closeRequest(
     tx,
@@ -2917,8 +3033,21 @@ export async function markSessionResponseDelivered(
   )
     return false;
   const source = await loadCohort(tx, response.offer.request.cohortId);
+  const now = new Date();
   const refresh = (await readSessionRefreshSchedules(tx)).get(response.offer.request.plan.termId);
-  if (source.refreshSuppressed || sessionRefreshSuppressed(source, refresh, new Date()) || sessionExceedsRefresh(response.offer, refresh)) return false;
+  if (
+    source.refreshSuppressed ||
+    sessionRefreshSuppressed(source, refresh, now) ||
+    sessionExceedsRefresh(response.offer, refresh) ||
+    !(await sourceStatusAllowsRequest(tx, source, response.offer.request.kind))
+  )
+    return false;
+  const effectiveCutoffAt = effectiveOfferCutoffAt(
+    response.offer.cutoffAt,
+    response.offer.startsAt,
+    source.startsAt,
+  );
+  if (effectiveCutoffAt <= now) return false;
   const explicitOnly = admittedExplicitOnly || await offerRequiresExplicitAgreement(tx, response.offer);
   if (response.deliveredAt) {
     // A delayed normal completion must not outvote a stricter receipt admitted
@@ -2932,7 +3061,7 @@ export async function markSessionResponseDelivered(
     data: {
       deliveredAt: acceptedAt,
       deadline: explicitOnly
-        ? null : responseDeadline(acceptedAt, response.offer.cutoffAt),
+        ? null : responseDeadline(acceptedAt, effectiveCutoffAt),
     },
   });
   return true;
@@ -2954,7 +3083,10 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
   if (request.status === "SPLIT_REQUESTED") {
     if (source.startsAt <= now)
       await closeRequest(tx, request, "EXPIRED", "expired", now);
-    else if (!(await sourceIsCurrent(tx, request.plan)))
+    else if (
+      !(await sourceIsCurrent(tx, request.plan)) ||
+      !(await sourceStatusAllowsRequest(tx, source, request.kind))
+    )
       await closeRequest(tx, request, "STALE", "stale", now);
     return;
   }
@@ -2962,7 +3094,10 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
   const offer = request.offers.find((row) => row.id === request.currentOfferId);
   if (!offer) return;
   const pausedTarget = await offerRequiresExplicitAgreement(tx, offer);
-  if (!(await sourceIsCurrent(tx, request.plan))) {
+  if (
+    !(await sourceIsCurrent(tx, request.plan)) ||
+    !(await sourceStatusAllowsRequest(tx, source, request.kind))
+  ) {
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
   }
@@ -2992,13 +3127,19 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
     return;
   }
   // Cutoff wins over late mail and late worker execution: short notice never invents consent.
-  if (offer.cutoffAt <= now) {
+  // Also guard against a stale offer.cutoffAt after an earlier in-place cohort move.
+  const effectiveCutoffAt = effectiveOfferCutoffAt(
+    offer.cutoffAt,
+    offer.startsAt,
+    source.startsAt,
+  );
+  if (effectiveCutoffAt <= now) {
     const missedAutomaticWindow = !pausedTarget && offer.responses.some(
       (response) =>
         response.state === "PENDING" &&
         response.deliveredAt &&
         response.deadline &&
-        response.deadline < offer.cutoffAt,
+        response.deadline < effectiveCutoffAt,
     );
     await closeRequest(
       tx,
@@ -3140,10 +3281,38 @@ async function runSessionPlanningSweep(
           FROM "SessionPlanningRequest" r
           LEFT JOIN "SessionPlanningOffer" o ON o.id = r."currentOfferId"
           LEFT JOIN "SessionPlanCohort" c ON c.id = r."cohortId"
+          LEFT JOIN "SessionPlan" p ON p.id = c."planId"
           WHERE r.status IN ('PENDING', 'SPLIT_REQUESTED')
             AND (
               (r.status = 'PENDING' AND (
                 o."cutoffAt" <= ${now}
+                OR o."startsAt" <= ${now}
+                OR c."startsAt" <= ${now}
+                OR (
+                  c.status <> 'SCHEDULED'
+                  AND NOT (
+                    r.kind <> 'CANCEL'
+                    AND (
+                      EXISTS (
+                        SELECT 1 FROM "SessionPlanParticipant" sp
+                        WHERE sp."cohortId" = c.id
+                          AND sp."tutoringPauseSuppressed"
+                      )
+                      OR (
+                        NOT c.rescheduled
+                        AND p.kind = 'REGULAR'
+                        AND (
+                          c."sourceInvalidated"
+                          OR EXISTS (
+                            SELECT 1 FROM "SessionPlanParticipant" sp
+                            WHERE sp."cohortId" = c.id
+                              AND sp."calendarSuppressed"
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
                 OR EXISTS (
                   SELECT 1 FROM "SessionPlanningResponse" s
                   WHERE s."offerId" = o.id
@@ -3152,7 +3321,34 @@ async function runSessionPlanningSweep(
                     AND s.deadline <= ${now}
                 )
               ))
-              OR (r.status = 'SPLIT_REQUESTED' AND c."startsAt" <= ${now})
+              OR (r.status = 'SPLIT_REQUESTED' AND (
+                c."startsAt" <= ${now}
+                OR (
+                  c.status <> 'SCHEDULED'
+                  AND NOT (
+                    r.kind <> 'CANCEL'
+                    AND (
+                      EXISTS (
+                        SELECT 1 FROM "SessionPlanParticipant" sp
+                        WHERE sp."cohortId" = c.id
+                          AND sp."tutoringPauseSuppressed"
+                      )
+                      OR (
+                        NOT c.rescheduled
+                        AND p.kind = 'REGULAR'
+                        AND (
+                          c."sourceInvalidated"
+                          OR EXISTS (
+                            SELECT 1 FROM "SessionPlanParticipant" sp
+                            WHERE sp."cohortId" = c.id
+                              AND sp."calendarSuppressed"
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              ))
             )
         ) AS "hasDueRequest"`;
     if (probe?.metadataClean) {
@@ -3161,11 +3357,68 @@ async function runSessionPlanningSweep(
         SELECT r.id FROM "SessionPlanningRequest" r
         LEFT JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId"
         LEFT JOIN "SessionPlanCohort" c ON c.id=r."cohortId"
+        LEFT JOIN "SessionPlan" p ON p.id=c."planId"
         WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
           AND (
-            (r.status='PENDING' AND (o."cutoffAt"<=${now} OR EXISTS
-              (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})))
-            OR (r.status='SPLIT_REQUESTED' AND c."startsAt"<=${now})
+            (r.status='PENDING' AND (
+              o."cutoffAt"<=${now}
+              OR o."startsAt"<=${now}
+              OR c."startsAt"<=${now}
+              OR (
+                c.status<>'SCHEDULED'
+                AND NOT (
+                  r.kind<>'CANCEL'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM "SessionPlanParticipant" sp
+                      WHERE sp."cohortId"=c.id
+                        AND sp."tutoringPauseSuppressed"
+                    )
+                    OR (
+                      NOT c.rescheduled
+                      AND p.kind='REGULAR'
+                      AND (
+                        c."sourceInvalidated"
+                        OR EXISTS (
+                          SELECT 1 FROM "SessionPlanParticipant" sp
+                          WHERE sp."cohortId"=c.id
+                            AND sp."calendarSuppressed"
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+              OR EXISTS (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})
+            ))
+            OR (r.status='SPLIT_REQUESTED' AND (
+              c."startsAt"<=${now}
+              OR (
+                c.status<>'SCHEDULED'
+                AND NOT (
+                  r.kind<>'CANCEL'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM "SessionPlanParticipant" sp
+                      WHERE sp."cohortId"=c.id
+                        AND sp."tutoringPauseSuppressed"
+                    )
+                    OR (
+                      NOT c.rescheduled
+                      AND p.kind='REGULAR'
+                      AND (
+                        c."sourceInvalidated"
+                        OR EXISTS (
+                          SELECT 1 FROM "SessionPlanParticipant" sp
+                          WHERE sp."cohortId"=c.id
+                            AND sp."calendarSuppressed"
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            ))
           )
         ORDER BY r."updatedAt",r.id LIMIT 200`;
       await settleSweepCandidates(db, dueCandidates, now, false);
@@ -3182,11 +3435,68 @@ async function runSessionPlanningSweep(
     SELECT r.id FROM "SessionPlanningRequest" r
     LEFT JOIN "SessionPlanningOffer" o ON o.id=r."currentOfferId"
     LEFT JOIN "SessionPlanCohort" c ON c.id=r."cohortId"
+    LEFT JOIN "SessionPlan" p ON p.id=c."planId"
     WHERE r.status IN ('PENDING','SPLIT_REQUESTED')
     ORDER BY CASE WHEN
-      (r.status='PENDING' AND (o."cutoffAt"<=${now} OR EXISTS
-        (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})))
-      OR (r.status='SPLIT_REQUESTED' AND c."startsAt"<=${now}) THEN 0 ELSE 1 END,
+      (r.status='PENDING' AND (
+        o."cutoffAt"<=${now}
+        OR o."startsAt"<=${now}
+        OR c."startsAt"<=${now}
+        OR (
+          c.status<>'SCHEDULED'
+          AND NOT (
+            r.kind<>'CANCEL'
+            AND (
+              EXISTS (
+                SELECT 1 FROM "SessionPlanParticipant" sp
+                WHERE sp."cohortId"=c.id
+                  AND sp."tutoringPauseSuppressed"
+              )
+              OR (
+                NOT c.rescheduled
+                AND p.kind='REGULAR'
+                AND (
+                  c."sourceInvalidated"
+                  OR EXISTS (
+                    SELECT 1 FROM "SessionPlanParticipant" sp
+                    WHERE sp."cohortId"=c.id
+                      AND sp."calendarSuppressed"
+                  )
+                )
+              )
+            )
+          )
+        )
+        OR EXISTS (SELECT 1 FROM "SessionPlanningResponse" s WHERE s."offerId"=o.id AND s.state='PENDING' AND s."deliveredAt" IS NOT NULL AND s.deadline<=${now})
+      ))
+      OR (r.status='SPLIT_REQUESTED' AND (
+        c."startsAt"<=${now}
+        OR (
+          c.status<>'SCHEDULED'
+          AND NOT (
+            r.kind<>'CANCEL'
+            AND (
+              EXISTS (
+                SELECT 1 FROM "SessionPlanParticipant" sp
+                WHERE sp."cohortId"=c.id
+                  AND sp."tutoringPauseSuppressed"
+              )
+              OR (
+                NOT c.rescheduled
+                AND p.kind='REGULAR'
+                AND (
+                  c."sourceInvalidated"
+                  OR EXISTS (
+                    SELECT 1 FROM "SessionPlanParticipant" sp
+                    WHERE sp."cohortId"=c.id
+                      AND sp."calendarSuppressed"
+                  )
+                )
+              )
+            )
+          )
+        )
+      )) THEN 0 ELSE 1 END,
       r."updatedAt",r.id LIMIT 200`;
   await settleSweepCandidates(db, candidates, now, maintainRequestMetadata);
   if (candidates.length && maintainRequestMetadata)
@@ -3258,6 +3568,8 @@ export async function previewSessionLocation(
           offer?.id !== input.offerId ||
           !offer ||
           offer.cutoffAt <= now ||
+          offer.startsAt <= now ||
+          cohort.startsAt <= now ||
           !offer.responses.some(
             (row) =>
               row.actorKey === key &&
@@ -3459,6 +3771,9 @@ export async function suggestSessionTime(
             recipientUserId: person.user.id,
             recipientEmail: person.user.email,
             event: "suggestion",
+            priority: sessionNoticePriority("suggestion", {
+              isActionable: false,
+            }),
             context: {
               isActionable: false,
               recipientRole: person.actorKey.startsWith("tutor:")
@@ -3924,16 +4239,18 @@ export async function respondSession(
             const source = await tx.sessionPlanCohort.findUniqueOrThrow({
               where: { id: request.cohortId },
             });
+            const nextSourceStatus =
+              remaining && !source.sourceInvalidated ? "SCHEDULED" : "CANCELLED";
             await tx.sessionPlanCohort.update({
               where: { id: request.cohortId },
               data: {
-                status:
-                  remaining && !source.sourceInvalidated
-                    ? "SCHEDULED"
-                    : "CANCELLED",
+                status: nextSourceStatus,
                 version: { increment: 1 },
               },
             });
+            if (nextSourceStatus === "CANCELLED") {
+              await reconcileCohortPendingRequests(tx, request.cohortId, now, request.id);
+            }
           }
           await closeRequest(tx, request, "CANCELLED", "cancelled", now);
         } else {
@@ -4013,8 +4330,11 @@ export async function formalizeSeparateSessions(
       input.clientKey,
       ["formalizeSplit", input],
       async () => {
-        const parent = await reloadRequest(tx, input.requestId);
+        const now = new Date();
+        let parent = await reloadRequest(tx, input.requestId);
         await requireTutor(tx, actor, parent.plan.tutorId, parent.plan.id);
+        await settleRequest(tx, parent, now);
+        parent = await reloadRequest(tx, parent.id);
         if (
           parent.kind === "CANCEL" ||
           parent.status !== "SPLIT_REQUESTED" ||
@@ -4037,9 +4357,21 @@ export async function formalizeSeparateSessions(
             "The split request has no active offer. Reload first.",
             "CONFLICT",
           );
-        const now = new Date();
         const source = await loadCohort(tx, parent.cohortId);
-        if (source.startsAt <= now || !(await sourceIsCurrent(tx, parent.plan)))
+        const refresh = (await readSessionRefreshSchedules(tx)).get(
+          parent.plan.termId,
+        );
+        if (
+          source.refreshSuppressed ||
+          sessionRefreshSuppressed(source, refresh, now) ||
+          sessionExceedsRefresh(offer, refresh)
+        )
+          return fail(SESSION_REFRESH_BOUNDARY_ERROR, "CONFLICT");
+        if (
+          source.startsAt <= now ||
+          !(await sourceIsCurrent(tx, parent.plan)) ||
+          !(await sourceStatusAllowsRequest(tx, source, parent.kind))
+        )
           return fail(
             "The original session has started or its roster changed. Reload the split outcome.",
             "CONFLICT",
@@ -5010,6 +5342,7 @@ export async function readSessionAgenda(
               myResponse,
               schoolClosed: !calendarSnapshot.resolve(offer.date).isSchoolDay,
               canReject:
+                request.status === "PENDING" &&
                 myResponse?.state === "PENDING" &&
                 (request.scope === "ONE" ||
                   !ids(request.rejectionKeys).includes(myResponse.actorKey)),
@@ -5754,7 +6087,7 @@ export async function assertSessionPlanningWeeklyAvailable(
       "CONFLICT",
     );
   const requests = await tx.sessionPlanningRequest.findMany({
-    where: { status: "PENDING" },
+    where: { status: "PENDING", kind: { not: "CANCEL" } },
     include: { plan: true, offers: true },
     take: 5001,
   });
@@ -5877,13 +6210,19 @@ export async function assertSessionPlanningWeeklyAvailable(
   }
   for (const request of requests) {
     if (schedule.preservedPlanIds?.includes(request.planId)) continue;
-    if (sessionRequestSourceSuppressed(requestSources.get(request.cohortId), refreshSchedules, now)) continue;
     const offer = request.offers.find(
       (row) => row.id === request.currentOfferId,
     );
     if (
       !offer ||
-      sessionExceedsRefresh(offer, refreshSchedules.get(request.plan.termId)) ||
+      !isPendingOfferHoldLive({
+        requestKind: request.kind,
+        offer,
+        source: requestSources.get(request.cohortId),
+        termId: request.plan.termId,
+        schedules: refreshSchedules,
+        now,
+      }) ||
       !applies(offer.date) ||
       offer.startMin >= schedule.startMin + 45 ||
       offer.endMin <= schedule.startMin
@@ -6211,6 +6550,7 @@ export async function materializePreCutoverPlansForPairings(
           participantIds: roster,
           weekdayHint:
             computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
+          now,
           ...window,
         });
         if (!tutoringPaused)
@@ -6510,6 +6850,12 @@ export async function applyNewSessionSchedule(
           where: { id: cohort.id },
           data: { status: "CANCELLED", version: { increment: 1 } },
         });
+        await reconcileCohortPendingRequests(tx, cohort.id, now);
+      } else if (
+        updated.id === cohort.id &&
+        updated.startsAt.getTime() < cohort.startsAt.getTime()
+      ) {
+        await reconcileCohortPendingRequests(tx, cohort.id, now);
       }
       const currentPlan = await tx.sessionPlan.findUniqueOrThrow({
         where: { id: cohort.planId },

@@ -136,6 +136,12 @@ import {
 } from "~/lib/signup-fields";
 import { surveyInput } from "~/lib/student-signup";
 import {
+  isLiveUnconfirmedSurvey,
+  isOverdueUnconfirmedSurvey,
+  liveUnconfirmedSurveyDueAt,
+  liveUnconfirmedSurveyWhere,
+} from "~/server/live-unconfirmed-survey";
+import {
   currentStudentSignupPayload,
   effectiveStudentSignupEditedAt,
   nextStudentSignupEditedAt,
@@ -198,6 +204,7 @@ import {
   trustedClientIp,
 } from "~/server/auth/client-ip";
 import {
+  clearRateLimitKey,
   peekRateLimit,
   rateLimit,
   rateLimitEntryCountForTest,
@@ -957,6 +964,50 @@ describe("Cluster 2: Registration codes, email codes & signed capability tokens 
       ),
       { numRuns: PROP_RUNS.standard },
     );
+  });
+
+  it("request-appeal tokens invalidate after AUTH_SECRET rotation, fail closed on missing secret, and reject invalid IDs", () => {
+    const created = new Date("2026-10-01T00:00:00.000Z");
+    try {
+      vi.stubEnv("AUTH_SECRET", "synthetic-appeal-secret-v1");
+      const token = requestAppealToken("notice_123", created);
+      expect(verifyRequestAppealToken(token, created.getTime())).toBe(
+        "notice_123",
+      );
+
+      // Secret rotation invalidates previously issued tokens and changes newly issued tokens.
+      vi.stubEnv("AUTH_SECRET", "synthetic-appeal-secret-v2");
+      expect(verifyRequestAppealToken(token, created.getTime())).toBeNull();
+      expect(requestAppealToken("notice_123", created)).not.toBe(token);
+
+      // Missing/blank AUTH_SECRET fails closed on both issue and verify.
+      for (const missing of [undefined, "", "   "]) {
+        vi.stubEnv("AUTH_SECRET", missing);
+        expect(() => requestAppealToken("notice_123", created)).toThrow(
+          "Configure AUTH_SECRET",
+        );
+        expect(() =>
+          verifyRequestAppealToken(token, created.getTime()),
+        ).toThrow("Configure AUTH_SECRET");
+      }
+
+      // Invalid notice IDs are rejected before signing.
+      vi.stubEnv("AUTH_SECRET", "synthetic-appeal-secret-v1");
+      for (const badId of [
+        "",
+        "email@example.test",
+        "../notice",
+        "bad.id",
+        "notice\n123",
+        "a".repeat(129),
+      ]) {
+        expect(() => requestAppealToken(badId, created)).toThrow(
+          "Invalid request notice identifier",
+        );
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -2365,6 +2416,96 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
             expect(+expiresAt).toBeLessThanOrEqual(+verificationDueAt);
           }
           expect(+expiresAt).toBeLessThanOrEqual(fullWindowMs);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("live unconfirmed survey blockers require active term, OPEN state, null confirmedAt, and non-elapsed verificationDueAt, and never project a stale past dueAt (#1010)", () => {
+    const surveyStateArb = fc.constantFrom(
+      "OPEN",
+      "RECALLED",
+      "DISQUALIFIED",
+      "ABORTED",
+      "INVALID_REJECTED",
+    );
+    const termIdArb = fc.constantFrom("term-a", "term-b", "term-ended");
+    fc.assert(
+      fc.property(
+        termIdArb,
+        fc.option(termIdArb, { nil: null }),
+        surveyStateArb,
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        boundedDateArb,
+        boundedDateArb,
+        (
+          intakeTermId,
+          activeTermId,
+          state,
+          confirmedAt,
+          verificationDueAt,
+          expiresAt,
+          now,
+        ) => {
+          const survey = {
+            intakeTermId,
+            state,
+            confirmedAt,
+            verificationDueAt,
+            expiresAt,
+          };
+          const overdue = isOverdueUnconfirmedSurvey(survey, now);
+          expect(overdue).toBe(
+            confirmedAt === null &&
+              verificationDueAt !== null &&
+              +verificationDueAt <= +now,
+          );
+
+          const live = isLiveUnconfirmedSurvey(survey, activeTermId, now);
+          const expectedLive =
+            activeTermId !== null &&
+            intakeTermId === activeTermId &&
+            state === "OPEN" &&
+            confirmedAt === null &&
+            (verificationDueAt === null || +verificationDueAt > +now);
+          expect(live).toBe(expectedLive);
+
+          if (activeTermId === null || intakeTermId !== activeTermId) {
+            expect(live).toBe(false);
+          }
+          if (overdue) {
+            expect(live).toBe(false);
+          }
+
+          if (activeTermId !== null) {
+            const where = liveUnconfirmedSurveyWhere(activeTermId, now, {
+              email: { in: ["student@example.test"] },
+            });
+            expect(where).toEqual({
+              email: { in: ["student@example.test"] },
+              intakeTermId: activeTermId,
+              state: "OPEN",
+              confirmedAt: null,
+              OR: [
+                { verificationDueAt: null },
+                { verificationDueAt: { gt: now } },
+              ],
+            });
+          }
+
+          const projected = liveUnconfirmedSurveyDueAt(survey, now);
+          if (projected !== null) {
+            expect(+projected).toBeGreaterThan(+now);
+          }
+          if (verificationDueAt !== null) {
+            expect(projected).toEqual(
+              +verificationDueAt > +now ? verificationDueAt : null,
+            );
+          } else {
+            expect(projected).toEqual(+expiresAt > +now ? expiresAt : null);
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -4195,6 +4336,33 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
         },
       ),
       { numRuns: 20 },
+    );
+  });
+
+  it("#1014 clearRateLimitKey removes only the targeted cooldown key in its namespace without disturbing sibling keys", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(4, 20),
+        safeIdArb(4, 20),
+        (idA, idB) => {
+          fc.pre(idA !== idB);
+          resetRateLimitsForTest("registration");
+          const keyA = `history-setup-cooldown:${idA}`;
+          const keyB = `history-setup-cooldown:${idB}`;
+          const opts = { max: 1, windowMs: 60_000, namespace: "registration" as const };
+
+          expect(rateLimit(keyA, opts).ok).toBe(true);
+          expect(rateLimit(keyB, opts).ok).toBe(true);
+          expect(peekRateLimit(keyA, opts).ok).toBe(false);
+          expect(peekRateLimit(keyB, opts).ok).toBe(false);
+
+          clearRateLimitKey(keyA, "registration");
+          expect(peekRateLimit(keyA, opts).ok).toBe(true);
+          expect(peekRateLimit(keyB, opts).ok).toBe(false);
+          expect(rateLimit(keyA, opts).ok).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

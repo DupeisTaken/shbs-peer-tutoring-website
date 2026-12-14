@@ -28,6 +28,7 @@ import {
 } from "./password-reset";
 import { requestEmailChange, confirmEmailChange } from "./email-change";
 import { deliverNotifications } from "~/server/email/notification-delivery";
+import { subscribeNotifyChannel } from "~/server/realtime/notify-bus";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import {
   startViewerSignup,
@@ -1177,4 +1178,33 @@ it("completes primary account verification without requiring any secondary bindi
       userId,
     ),
   ).toMatchObject({ ok: true });
+});
+
+it("wakes the notification worker post-commit when confirming or removing a verified secondary email, but not when cancelling an unverified challenge (#1012)", async () => {
+  const secondary = `notify-secondary-${serial}@example.test`;
+  const unverified = `notify-unverified-${serial}@example.test`;
+  await requestSecondaryEmail(userId, secondary, password);
+  const code = /\b(\d{4})\b/.exec(mail.send.mock.calls.at(-1)?.[0].text ?? "")![1]!;
+  await requestSecondaryEmail(userId, unverified, password);
+
+  const workerWakes: string[] = [];
+  const unsub = subscribeNotifyChannel("shbs_workers", (payload) => {
+    workerWakes.push(payload);
+  });
+  try {
+    expect(await confirmSecondaryEmail(userId, secondary, code)).toBe(true);
+    expect(workerWakes).toContain("notifications");
+
+    // Cancelling a pending unverified challenge does not queue a security email or wake notifications.
+    workerWakes.length = 0;
+    await manageSecondaryEmail(userId, unverified, password, "remove");
+    expect(workerWakes).not.toContain("notifications");
+
+    // Removing a verified secondary email queues secondary_removed and wakes notifications.
+    workerWakes.length = 0;
+    await manageSecondaryEmail(userId, secondary, password, "remove");
+    expect(workerWakes).toContain("notifications");
+  } finally {
+    unsub();
+  }
 });

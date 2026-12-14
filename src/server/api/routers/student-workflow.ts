@@ -213,6 +213,7 @@ export const studentWorkflowRouter = createTRPCRouter({
       where: { id: ctx.session.user.id },
     });
     if (!user || user.suspendedAt) throw new TRPCError({ code: "FORBIDDEN" });
+    await expireStudentRequests(ctx.db);
     const rows = await studentRequestRows(ctx.db, undefined, user.id);
     // Already scoped by retained/direct ownership, including explicitly owned unverified
     // materialized requests. A matching email never adds a row here.
@@ -371,9 +372,10 @@ export const studentWorkflowRouter = createTRPCRouter({
         input.ticket,
       ),
     ),
-  adminRequests: adminProcedure.query(({ ctx }) =>
-    studentRequestRows(ctx.db, undefined, undefined, true),
-  ),
+  adminRequests: adminProcedure.query(async ({ ctx }) => {
+    await expireStudentRequests(ctx.db);
+    return studentRequestRows(ctx.db, undefined, undefined, true);
+  }),
   setRequestInvalidity: adminProcedure
     .input(requestInvalidityInput)
     .mutation(({ ctx, input }) =>

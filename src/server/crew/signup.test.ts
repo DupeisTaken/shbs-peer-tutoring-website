@@ -778,3 +778,61 @@ it("blocks signed-in Crew reapplication when an ACCEPTED application still has a
   });
   expect(await db.crewApplication.count()).toBe(2);
 });
+
+it("#1014 verifyCrewApplication extends codeExpiresAt on first verification (not retries) so near-expiry approval still gets a fresh review window clamped to grant.expiresAt", async () => {
+  await stageCrewVerification(db, email, draft);
+  const otp = code();
+  const nearlyExpired = new Date(Date.now() + 10_000);
+  await db.crewSignupVerification.update({
+    where: { email },
+    data: { codeExpiresAt: nearlyExpired },
+  });
+
+  const beforeFirst = Date.now();
+  const first = await verifyCrewApplication(db, { email, code: otp }, headers);
+  const afterFirst = await db.crewSignupVerification.findUniqueOrThrow({
+    where: { email },
+  });
+  expect(afterFirst.verifiedAt).toBeTruthy();
+  // First verification extends codeExpiresAt by CREW_CODE_TTL_MINUTES (15m) from verifiedAt.
+  expect(afterFirst.codeExpiresAt.getTime()).toBeGreaterThanOrEqual(
+    beforeFirst + 14 * 60_000,
+  );
+  expect(afterFirst.codeExpiresAt.getTime()).toBe(
+    afterFirst.verifiedAt!.getTime() + 15 * 60_000,
+  );
+
+  // Retrying verification must NOT re-extend codeExpiresAt or rotate verifiedAt.
+  const retry = await verifyCrewApplication(db, { email, code: otp }, headers);
+  expect(retry.statusProof).toBe(first.statusProof);
+  const afterRetry = await db.crewSignupVerification.findUniqueOrThrow({
+    where: { email },
+  });
+  expect(afterRetry.verifiedAt).toEqual(afterFirst.verifiedAt);
+  expect(afterRetry.codeExpiresAt).toEqual(afterFirst.codeExpiresAt);
+
+  // Approving the application and checking status yields a fresh invitation clamped to grant.expiresAt.
+  const application = await db.crewApplication.findFirstOrThrow();
+  await decideCrewApplication(
+    db,
+    { applicationId: application.id, action: "ACCEPT" },
+    { id: "HEAD", name: "HEAD" },
+  );
+  const status = await crewApplicationStatus(db, {
+    email,
+    statusProof: first.statusProof,
+  });
+  expect(status.invitationState).toBe("AVAILABLE");
+  const grant = await db.registrationCode.findFirstOrThrow({
+    where: { crewApplicationId: application.id },
+  });
+  expect(grant.emailCodeExpiresAt!.getTime()).toBeGreaterThan(
+    Date.now() + 10 * 60_000,
+  );
+  const invitation = await db.accountInvitation.findUniqueOrThrow({
+    where: { id: status.invitation!.invitationId },
+  });
+  expect(invitation.expiresAt.getTime()).toBeGreaterThan(
+    Date.now() + 10 * 60_000,
+  );
+});

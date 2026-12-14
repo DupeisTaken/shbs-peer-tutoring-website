@@ -1093,3 +1093,85 @@ it("tampered, expired, missing and mailbox-changed capabilities fail without acc
   });
   expect(await db.requestInvalidityAppeal.count()).toBe(0);
 });
+
+it.each(["application", "signup"] as const)(
+  "retrying a %s invalid-flag notice after 90 days degrades to unavailable appeal copy without signing an expired link (#1017)",
+  async (kind) => {
+    const { source: row, notice } = await marked(kind);
+    await db.emailDelivery.update({
+      where: { id: notice.id },
+      data: {
+        status: "FAILED",
+        attempts: 5,
+        createdAt: new Date(Date.now() - REQUEST_APPEAL_TTL_MS - 60_000),
+      },
+    });
+    expect(await retryRequestNotice(db, row, actor)).toEqual({ queued: true });
+    await deliverNotifications();
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    const mail = transport.send.mock.calls[0]![0] as EmailMessage;
+    expect(mail.text).toContain("This appeal link is unavailable");
+    expect(mail.text).not.toContain("/request-appeal");
+    expect(mail.text).not.toContain("?token=");
+    expect(mail.presentation?.action?.url).toBe(
+      "https://school.example.test/privacy#contact",
+    );
+  },
+);
+
+it("supersedes stale cleared notices and blocks retries once survey, application, or legacy signup reaches a terminal state (#1017)", async () => {
+  // 1. Survey cleared then moved to DISQUALIFIED
+  const { source: surveyRow } = await marked("survey");
+  await apply(surveyRow, 1, false);
+  const surveyCleared = await latest(surveyRow);
+  await db.studentSurvey.update({
+    where: { id: surveyRow.id },
+    data: { state: "DISQUALIFIED", resolvedAt: new Date() },
+  });
+  expect((await currentRequestNotice(db, surveyCleared)).current).toBe(false);
+
+  // 2. Application cleared then ACCEPTED
+  const { source: appRow } = await marked("application");
+  await apply(appRow, 1, false);
+  const appCleared = await latest(appRow);
+  await db.tutorApplication.update({
+    where: { id: appRow.id },
+    data: { status: "ACCEPTED" },
+  });
+  expect((await currentRequestNotice(db, appCleared)).current).toBe(false);
+
+  // 3. Legacy signup cleared then declined (LegacySignupDecline present even while status stays PENDING)
+  const { source: signupRow } = await marked("signup");
+  await apply(signupRow, 1, false);
+  const signupCleared = await latest(signupRow);
+  await db.legacySignupDecline.create({
+    data: {
+      tuteeId: signupRow.id,
+      termId: "service-intake-term",
+      resolvedById: actor.id,
+      expectedUpdatedAt: new Date(),
+      intakeSnapshot: {
+        tuteeId: signupRow.id,
+        englishName: "Legacy Student",
+        status: "PENDING",
+        signupSource: "SELF_SERVICE",
+        pairings: [],
+      },
+    },
+  });
+  expect((await currentRequestNotice(db, signupCleared)).current).toBe(false);
+
+  // marked("survey") eagerly delivers the v1 survey invalid-flag notice; reset
+  // before verifying that none of the three stale cleared notices are sent.
+  transport.send.mockClear();
+  await deliverNotifications();
+  expect(transport.send).not.toHaveBeenCalled();
+  for (const id of [surveyCleared.id, appCleared.id, signupCleared.id]) {
+    expect(
+      (await db.emailDelivery.findUniqueOrThrow({ where: { id } })).status,
+    ).toBe("SUPERSEDED");
+  }
+  for (const src of [surveyRow, appRow, signupRow]) {
+    expect(await retryRequestNotice(db, src, actor)).toEqual({ queued: false });
+  }
+});

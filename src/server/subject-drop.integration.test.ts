@@ -1313,4 +1313,77 @@ describe("Issue #1219 PostgreSQL integration verification", () => {
     }
     expect(survey.id).toBe("survey-sam");
   });
+
+  it("headEditSignup stamps reopenedAt without resetting priorityAt when replacing a dropped subject so switching back never re-locks it (#1013)", async () => {
+    const { survey } = await seedBaseFixture();
+    const { reviewId } = await assignAndDropMath(survey.id);
+    const originalPriorityAt = new Date("2026-09-01T00:00:00.000Z");
+    await db.studentSurvey.update({
+      where: { id: survey.id },
+      data: { priorityAt: originalPriorityAt },
+    });
+
+    // Management replaces dropped Math with Physics even while inside cooldown.
+    await editStudentSignupAnswers(
+      db,
+      "head-user",
+      {
+        id: survey.id,
+        expectedVersion: 1,
+        clientKey: randomUUID(),
+        answers: {
+          englishName: "Sam Tutee",
+          preferredContact: "WeChat: sam",
+          gradeLevel: "10",
+          firstChoiceId: "subj-phys",
+          secondChoiceId: "subj-econ",
+          slotIds: ["slot-mon", "slot-wed"],
+        },
+      },
+      {
+        signedTicket: await readyTicket("SIGNUP_EDIT", survey.id, "head-user"),
+        releaseChangedAssignments: true,
+        reason: "Replace dropped Math with Physics",
+      },
+      consumeStudentAction,
+    );
+
+    const closedDrop = await db.studentRequestReview.findUniqueOrThrow({
+      where: { id: reviewId },
+    });
+    expect(closedDrop.reopenedAt).toBeInstanceOf(Date);
+    const updatedSurvey = await db.studentSurvey.findUniqueOrThrow({
+      where: { id: survey.id },
+    });
+    expect(updatedSurvey.priorityAt).toEqual(originalPriorityAt);
+
+    // Switching back to Math later must not silently re-lock Math from the old APPROVED drop.
+    await editStudentSignupAnswers(
+      db,
+      "sam-user",
+      {
+        id: survey.id,
+        expectedVersion: 2,
+        clientKey: randomUUID(),
+        answers: {
+          englishName: "Sam Tutee",
+          preferredContact: "WeChat: sam",
+          gradeLevel: "10",
+          firstChoiceId: "subj-math",
+          secondChoiceId: "subj-econ",
+          slotIds: ["slot-mon", "slot-wed"],
+        },
+      },
+    );
+    await expect(
+      assignStudentRequest(
+        db,
+        survey.id,
+        "head-user",
+        await readyTicket("ASSIGN", survey.id, "head-user"),
+        "subj-math",
+        "tutor-math",
+      ),
+    ).resolves.toMatchObject({ ok: true });
+  });
 });

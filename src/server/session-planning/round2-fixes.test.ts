@@ -4,11 +4,18 @@ import { sessionPlanningNoticeCopy } from "~/server/session-planning-notice-copy
 import { transferredPlanIsCurrent } from "~/server/participant-execution";
 import type { DomainDb, TransactionDb } from "~/server/transactions";
 import { readPublicationValidationSnapshot } from "./publication-validation";
+import { assertLinkedSlotScheduleAvailable } from "~/server/room-bookings";
+import { SESSION_NOTICE_PRIORITY } from "./notice-priority";
 import {
+  applyNewSessionSchedule,
+  assertSessionPlanningWeeklyAvailable,
   formalizeSeparateSessions,
+  markSessionResponseDelivered,
   previewProgramCalendarImpact,
   proposeSession,
+  readSessionAgenda,
   requestSeparateSession,
+  respondSession,
   syncContinuationPlanMembership,
 } from "./index";
 
@@ -1736,5 +1743,1065 @@ describe("#1084: consolidated/transferred tutee split requests and transferredPl
       'SELECT id FROM "Pairing" WHERE id=ANY(?::text[]) ORDER BY id FOR UPDATE',
       'SELECT "pairingId","tuteeId" FROM "PairingTutee" WHERE "pairingId"=ANY(?::text[]) ORDER BY "pairingId","tuteeId" FOR SHARE',
     ]);
+  });
+});
+
+describe("#1007 & #1009: notice priority, stale source/cutoff guards, hold exclusions, split refresh guards, and state cleanups", () => {
+  it("assigns ACTIONABLE priority (200) to pending responder consent notices and STANDARD (100) to author receipts (#1007)", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-11-01T00:00:00Z");
+    vi.setSystemTime(now);
+    const sourceWindow = plannedWindow(
+      { date: "2026-11-05", startMin: 840, roomId: null, online: false },
+      TZ,
+    );
+    const tutorUser = {
+      id: "user-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      email: "tutor@example.test",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const studentUser = {
+      id: "user-student",
+      role: "STUDENT",
+      tutorId: null,
+      studentId: "tutee-1",
+      email: "student@example.test",
+      tuteeMember: true,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const plan = {
+      id: "plan-1",
+      tutorId: "tutor-1",
+      termId: "term-1",
+      kind: "REGULAR",
+      originalDate: "2026-11-05",
+      timeZone: TZ,
+      createdAt: new Date("2026-10-25T00:00:00Z"),
+      sourceFingerprint: "fp-1",
+      term: { id: "term-1", active: true, startDate: null, endDate: null },
+      tutor: { id: "tutor-1", status: "ACTIVE", user: tutorUser, englishName: "Tutor" },
+      assignments: [{ pairingId: "pair-1", subject: "Math", tuteeIds: ["tutee-1"], primary: true }],
+      continuationMembers: [],
+      participants: [{ id: "part-1", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-1", status: "SCHEDULED", calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-1", englishName: "Student" } }],
+    };
+    const cohort = {
+      id: "cohort-1",
+      planId: "plan-1",
+      ...sourceWindow,
+      status: "SCHEDULED",
+      rescheduled: false,
+      sourceInvalidated: false,
+      refreshSuppressed: false,
+      version: 1,
+      plan,
+    };
+    let createdRequest: Record<string, unknown> | null = null;
+    const upsertedNotices: Array<{ dedupeKey: string; event: string; priority?: number; isActionable?: boolean }> = [];
+    const { db } = makeBaseTx({
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : studentUser,
+        ),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : studentUser,
+        ),
+        findFirst: vi.fn().mockResolvedValue(studentUser),
+        findMany: vi.fn().mockResolvedValue([tutorUser, studentUser]),
+      },
+      tutor: { findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE", user: tutorUser }) },
+      tutee: { findUnique: vi.fn().mockResolvedValue({ id: "tutee-1", status: "ACTIVE" }) },
+      pairing: {
+        findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) =>
+          where?.dayOfWeek !== undefined
+            ? []
+            : [{ id: "pair-1", tutorId: "tutor-1", termId: "term-1", subject: "Math", groupId: null, scheduleConfirmed: true, dayOfWeek: 4, startMin: 840, tutees: [{ tuteeId: "tutee-1" }] }],
+        ),
+      },
+      sessionPlan: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findUniqueOrThrow: vi.fn().mockResolvedValue(plan),
+      },
+      sessionPlanCohort: { findUnique: vi.fn().mockResolvedValue(cohort) },
+      sessionPlanParticipant: { findMany: vi.fn().mockResolvedValue([{ tuteeId: "tutee-1" }]) },
+      sessionPlanningRequest: {
+        findMany: vi.fn().mockResolvedValue([]),
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          createdRequest = { id: "req-prio", status: "PENDING", stage: 1, version: 1, rejectionKeys: [], currentOfferId: null, offers: [], plan, ...data };
+          return createdRequest;
+        }),
+        findUnique: vi.fn(async () => createdRequest),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(createdRequest!, data);
+          (createdRequest!.version as number) += 1;
+          return createdRequest;
+        }),
+      },
+      sessionPlanningOffer: {
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const responsesCreate = (data.responses as { create: Array<Record<string, unknown>> }).create.map((r, i) => ({ id: `resp-${i}`, ...r }));
+          const created = { ...data, responses: responsesCreate };
+          (createdRequest!.offers as unknown[]).push(created);
+          return created;
+        }),
+      },
+      sessionNotice: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
+        upsert: vi.fn(async ({ create }: { create: { dedupeKey: string; event: string; priority?: number; context?: { isActionable?: boolean } } }) => {
+          upsertedNotices.push({
+            dedupeKey: create.dedupeKey,
+            event: create.event,
+            priority: create.priority,
+            isActionable: create.context?.isActionable,
+          });
+          return { id: `notice-${upsertedNotices.length}` };
+        }),
+      },
+    });
+
+    await proposeSession(db, { id: "user-tutor", tutorId: "tutor-1" }, {
+      cohortId: "cohort-1",
+      expectedVersion: 1,
+      clientKey: "ck-prio",
+      scope: "ONE",
+      tuteeId: "tutee-1",
+      kind: "RESCHEDULE",
+      date: "2026-11-06",
+      startMin: 900,
+      online: true,
+      roomId: null,
+    });
+
+    const studentNotice = upsertedNotices.find((n) => n.dedupeKey.endsWith(":tutee:tutee-1"));
+    const tutorNotice = upsertedNotices.find((n) => n.dedupeKey.endsWith(":tutor:tutor-1"));
+    expect(studentNotice).toMatchObject({
+      event: "proposed",
+      isActionable: true,
+      priority: SESSION_NOTICE_PRIORITY.ACTIONABLE,
+    });
+    expect(tutorNotice).toMatchObject({
+      event: "proposed",
+      isActionable: false,
+      priority: SESSION_NOTICE_PRIORITY.STANDARD,
+    });
+  });
+
+  it("formalizeSeparateSessions runs settleRequest and blocks refresh-suppressed cohorts and post-refresh offers without minting children (#1009)", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-11-01T00:00:00Z");
+    vi.setSystemTime(now);
+    const sourceWindow = plannedWindow(
+      { date: "2026-11-05", startMin: 840, roomId: null, online: false },
+      TZ,
+    );
+    const offerWindow = plannedWindow(
+      { date: "2026-11-06", startMin: 900, roomId: null, online: true },
+      TZ,
+    );
+    const tutorUser = {
+      id: "user-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      email: "tutor@example.test",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+
+    const runCase = async (mode: "flagSuppressed" | "scheduleSuppressed" | "offerExceedsRefresh" | "sourceCancelled") => {
+      const plan = {
+        id: "plan-1",
+        tutorId: "tutor-1",
+        termId: "term-1",
+        kind: "REGULAR",
+        originalDate: "2026-11-05",
+        timeZone: TZ,
+        createdAt: new Date("2026-10-25T00:00:00Z"),
+        sourceFingerprint: "fp-1",
+        term: { id: "term-1", active: true, startDate: null, endDate: null },
+        tutor: { id: "tutor-1", status: "ACTIVE", user: tutorUser, englishName: "Tutor" },
+        assignments: [{ pairingId: "pair-1", subject: "Math", tuteeIds: ["tutee-1", "tutee-2"], primary: true }],
+        continuationMembers: [],
+        participants: [
+          { id: "part-1", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-1", status: "SCHEDULED", calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-1", englishName: "S1" } },
+          { id: "part-2", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-2", status: "SCHEDULED", calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-2", englishName: "S2" } },
+        ],
+      };
+      const cohort = {
+        id: "cohort-1",
+        planId: "plan-1",
+        ...sourceWindow,
+        status: mode === "sourceCancelled" ? "CANCELLED" : "SCHEDULED",
+        rescheduled: false,
+        sourceInvalidated: false,
+        refreshSuppressed: mode === "flagSuppressed",
+        version: 1,
+        plan,
+      };
+      const parentRequest: Record<string, unknown> = {
+        id: "req-split",
+        planId: "plan-1",
+        cohortId: "cohort-1",
+        kind: "RESCHEDULE",
+        scope: "ALL",
+        status: "SPLIT_REQUESTED",
+        stage: 1,
+        version: 3,
+        participantIds: ["tutee-1", "tutee-2"],
+        rejectionKeys: ["tutee:tutee-2"],
+        currentOfferId: "offer-parent",
+        parentRequestId: null,
+        plan,
+        offers: [
+          {
+            id: "offer-parent",
+            requestId: "req-split",
+            sequence: 1,
+            authorKey: "tutor:tutor-1",
+            ...offerWindow,
+            cutoffAt: sourceWindow.startsAt,
+            responses: [],
+          },
+        ],
+      };
+      const refreshRows =
+        mode === "scheduleSuppressed"
+          ? [{ sourceTermId: "term-1", state: "SCHEDULED", executeAt: sourceWindow.startsAt, version: 1, updatedAt: now }]
+          : mode === "offerExceedsRefresh"
+            ? [{ sourceTermId: "term-1", state: "SCHEDULED", executeAt: new Date(sourceWindow.endsAt.getTime() + 60_000), version: 1, updatedAt: now }]
+            : [];
+      const createdChildren: unknown[] = [];
+      const { db } = makeBaseTx({
+        scheduledProgramRefresh: { findMany: vi.fn().mockResolvedValue(refreshRows) },
+        user: {
+          findUnique: vi.fn().mockResolvedValue(tutorUser),
+          findUniqueOrThrow: vi.fn().mockResolvedValue(tutorUser),
+          findMany: vi.fn().mockResolvedValue([tutorUser]),
+        },
+        tutor: { findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE", user: tutorUser }) },
+        pairing: {
+          findMany: vi.fn().mockResolvedValue([
+            { id: "pair-1", tutorId: "tutor-1", termId: "term-1", subject: "Math", groupId: null, scheduleConfirmed: true, dayOfWeek: 4, startMin: 840, tutees: [{ tuteeId: "tutee-1" }, { tuteeId: "tutee-2" }] },
+          ]),
+          findUnique: vi.fn().mockResolvedValue({ dayOfWeek: 4, scheduleEffectiveFrom: null }),
+        },
+        sessionPlan: { findUniqueOrThrow: vi.fn().mockResolvedValue(plan) },
+        sessionPlanCohort: { findUnique: vi.fn().mockResolvedValue(cohort) },
+        sessionPlanningRequest: {
+          findUnique: vi.fn(async () => parentRequest),
+          create: vi.fn(async (arg: unknown) => {
+            createdChildren.push(arg);
+            return arg;
+          }),
+          update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+            if (data.status !== undefined) parentRequest.status = data.status;
+            parentRequest.version = (parentRequest.version as number) + 1;
+            return parentRequest;
+          }),
+        },
+        sessionNotice: {
+          findFirst: vi.fn().mockResolvedValue(null),
+          count: vi.fn().mockResolvedValue(0),
+          upsert: vi.fn().mockResolvedValue({ id: "n-1" }),
+        },
+      });
+      await expect(
+        formalizeSeparateSessions(
+          db,
+          { id: "user-tutor", tutorId: "tutor-1" },
+          { requestId: "req-split", expectedVersion: 3, clientKey: `ck-${mode}` },
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(parentRequest.status).toBe("STALE");
+      expect(createdChildren).toHaveLength(0);
+    };
+
+    await runCase("flagSuppressed");
+    await runCase("scheduleSuppressed");
+    await runCase("offerExceedsRefresh");
+    await runCase("sourceCancelled");
+  });
+
+  it("respondSession settles stale source.startsAt <= now and non-suppressed CANCELLED source before recording partial ACCEPT, and markSessionResponseDelivered clamps deadlines (#1009)", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-11-03T07:00:00Z"); // Tue 15:00 Shanghai
+    vi.setSystemTime(now);
+    const movedEarlierSource = plannedWindow(
+      { date: "2026-11-03", startMin: 900, roomId: null, online: false }, // Tue 15:00 (startsAt === now!)
+      TZ,
+    );
+    const futureOffer = plannedWindow(
+      { date: "2026-11-06", startMin: 900, roomId: null, online: true }, // Fri 15:00
+      TZ,
+    );
+    const staleCutoff = plannedWindow(
+      { date: "2026-11-05", startMin: 900, roomId: null, online: false }, // Thu 15:00 (unclamped old cutoff!)
+      TZ,
+    ).startsAt;
+
+    const tutorUser = {
+      id: "user-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      email: "tutor@example.test",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const student1User = {
+      id: "user-s1",
+      role: "STUDENT",
+      tutorId: null,
+      studentId: "tutee-1",
+      email: "s1@example.test",
+      tuteeMember: true,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const student2User = {
+      id: "user-s2",
+      role: "STUDENT",
+      tutorId: null,
+      studentId: "tutee-2",
+      email: "s2@example.test",
+      tuteeMember: true,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+
+    const plan = {
+      id: "plan-1",
+      tutorId: "tutor-1",
+      termId: "term-1",
+      kind: "REGULAR",
+      originalDate: "2026-11-05",
+      timeZone: TZ,
+      createdAt: new Date("2026-10-25T00:00:00Z"),
+      sourceFingerprint: "fp-1",
+      term: { id: "term-1", active: true, startDate: null, endDate: null },
+      tutor: { id: "tutor-1", status: "ACTIVE", user: tutorUser, englishName: "Tutor" },
+      assignments: [{ pairingId: "pair-1", subject: "Math", tuteeIds: ["tutee-1", "tutee-2"], primary: true }],
+      continuationMembers: [],
+      participants: [
+        { id: "part-1", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-1", status: "SCHEDULED", calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-1", englishName: "S1" } },
+        { id: "part-2", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-2", status: "SCHEDULED", calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-2", englishName: "S2" } },
+      ],
+    };
+    const cohort = {
+      id: "cohort-1",
+      planId: "plan-1",
+      ...movedEarlierSource,
+      status: "SCHEDULED",
+      rescheduled: true,
+      sourceInvalidated: false,
+      refreshSuppressed: false,
+      version: 2,
+      plan,
+    };
+    const request: Record<string, unknown> = {
+      id: "req-extra",
+      planId: "plan-1",
+      cohortId: "cohort-1",
+      kind: "EXTRA",
+      scope: "ALL",
+      status: "PENDING",
+      stage: 1,
+      version: 2,
+      participantIds: ["tutee-1", "tutee-2"],
+      rejectionKeys: [],
+      currentOfferId: "offer-extra",
+      parentRequestId: null,
+      plan,
+      offers: [
+        {
+          id: "offer-extra",
+          requestId: "req-extra",
+          sequence: 1,
+          authorKey: "tutor:tutor-1",
+          ...futureOffer,
+          cutoffAt: staleCutoff,
+          responses: [
+            { id: "r-tutor", offerId: "offer-extra", actorKey: "tutor:tutor-1", actorUserId: "user-tutor", state: "ACCEPTED", acceptedBy: "AUTHOR", deliveredAt: null, deadline: null, respondedAt: now },
+            { id: "r-s1", offerId: "offer-extra", actorKey: "tutee:tutee-1", actorUserId: "user-s1", state: "PENDING", acceptedBy: null, deliveredAt: null, deadline: null, respondedAt: null },
+            { id: "r-s2", offerId: "offer-extra", actorKey: "tutee:tutee-2", actorUserId: "user-s2", state: "PENDING", acceptedBy: null, deliveredAt: null, deadline: null, respondedAt: null },
+          ],
+        },
+      ],
+    };
+    const responseUpdate = vi.fn().mockResolvedValue({});
+    const { db } = makeBaseTx({
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : where.id === "user-s1" ? student1User : student2User,
+        ),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : where.id === "user-s1" ? student1User : student2User,
+        ),
+        findFirst: vi.fn(async ({ where }: { where: { studentId?: string } }) =>
+          where.studentId === "tutee-1" ? student1User : where.studentId === "tutee-2" ? student2User : null,
+        ),
+        findMany: vi.fn().mockResolvedValue([tutorUser, student1User, student2User]),
+      },
+      tutor: { findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE", user: tutorUser }) },
+      tutee: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, status: "ACTIVE" })) },
+      pairing: {
+        findMany: vi.fn().mockResolvedValue([
+          { id: "pair-1", tutorId: "tutor-1", termId: "term-1", subject: "Math", groupId: null, scheduleConfirmed: true, dayOfWeek: 4, startMin: 900, tutees: [{ tuteeId: "tutee-1" }, { tuteeId: "tutee-2" }] },
+        ]),
+        findUnique: vi.fn().mockResolvedValue({ dayOfWeek: 4, scheduleEffectiveFrom: null }),
+      },
+      sessionPlan: { findUniqueOrThrow: vi.fn().mockResolvedValue(plan) },
+      sessionPlanCohort: { findUnique: vi.fn().mockResolvedValue(cohort) },
+      sessionPlanningRequest: {
+        findUnique: vi.fn(async () => request),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          if (data.status !== undefined) request.status = data.status;
+          request.version = (request.version as number) + 1;
+          return request;
+        }),
+      },
+      sessionPlanningResponse: {
+        findUnique: vi.fn(async () => ({
+          id: "r-s1",
+          offerId: "offer-extra",
+          state: "PENDING",
+          deliveredAt: null,
+          deadline: null,
+          offer: {
+            ...(request.offers as Array<Record<string, unknown>>)[0],
+            request: {
+              ...request,
+              plan: { termId: "term-1" },
+            },
+          },
+        })),
+        update: responseUpdate,
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      },
+      sessionNotice: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
+        upsert: vi.fn().mockResolvedValue({ id: "n-1" }),
+      },
+    });
+
+    // 1. markSessionResponseDelivered refuses when source.startsAt <= now (even though offer.cutoffAt > now).
+    expect(
+      await markSessionResponseDelivered(db, "r-s1", now),
+    ).toBe(false);
+    expect(responseUpdate).not.toHaveBeenCalled();
+
+    // 2. When source.startsAt is 12h in the future (< 24h response window) while stale offer.cutoffAt is 48h out,
+    //    markSessionResponseDelivered clamps against source.startsAt -> deadline is null (no auto-accept past source start).
+    cohort.startsAt = new Date(now.getTime() + 12 * 60 * 60_000);
+    expect(
+      await markSessionResponseDelivered(db, "r-s1", now),
+    ).toBe(true);
+    expect(responseUpdate).toHaveBeenCalledWith({
+      where: { id: "r-s1" },
+      data: { deliveredAt: now, deadline: null },
+    });
+
+    // 3. Once source.startsAt <= now, partial group ACCEPT in respondSession settles request as EXPIRED instead of recording ACCEPT.
+    responseUpdate.mockClear();
+    cohort.startsAt = now;
+    await expect(
+      respondSession(
+        db,
+        { id: "user-s1", tutorId: null },
+        {
+          requestId: "req-extra",
+          offerId: "offer-extra",
+          expectedVersion: 2,
+          clientKey: "ck-stale-accept",
+          decision: "ACCEPT",
+        },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(request.status).toBe("EXPIRED");
+    expect(responseUpdate).not.toHaveBeenCalled();
+  });
+
+  it("assertSessionPlanningWeeklyAvailable excludes CANCEL requests and unswept expired offers while keeping live holds (#1009)", async () => {
+    const now = new Date("2026-10-26T00:00:00Z");
+    const offerBase = {
+      id: "offer-1",
+      date: "2026-11-02",
+      startMin: 900,
+      endMin: 945,
+      startsAt: new Date("2026-11-02T07:00:00Z"),
+      endsAt: new Date("2026-11-02T07:45:00Z"),
+      cutoffAt: new Date("2026-11-02T07:00:00Z"),
+      roomId: "room-1",
+      online: false,
+    };
+    const runWeekly = async (
+      requestOverride: Record<string, unknown>,
+      sourceStartsAt = new Date("2026-11-02T07:00:00Z"),
+    ) => {
+      const requestFindMany = vi.fn().mockResolvedValue([
+        {
+          id: "req-1",
+          planId: "plan-1",
+          cohortId: "cohort-1",
+          kind: "RESCHEDULE",
+          status: "PENDING",
+          currentOfferId: "offer-1",
+          participantIds: ["tutee-1"],
+          plan: { id: "plan-1", tutorId: "tutor-1", termId: "term-1" },
+          offers: [offerBase],
+          ...requestOverride,
+        },
+      ]);
+      const { db } = makeBaseTx({
+        programSettings: { findUnique: vi.fn().mockResolvedValue({ timeZone: TZ }) },
+        term: { findUniqueOrThrow: vi.fn().mockResolvedValue({ id: "term-1", active: true, startDate: null, endDate: null }) },
+        sessionPlanCohort: {
+          findMany: vi.fn(async ({ where }: { where?: { id?: { in?: string[] } } }) =>
+            where?.id?.in
+              ? [{ id: "cohort-1", startsAt: sourceStartsAt, endsAt: new Date(sourceStartsAt.getTime() + 45 * 60_000), refreshSuppressed: false, plan: { termId: "term-1" } }]
+              : [],
+          ),
+        },
+        sessionPlanningRequest: { findMany: requestFindMany },
+        user: { findMany: vi.fn().mockResolvedValue([]) },
+      });
+      await assertSessionPlanningWeeklyAvailable(
+        db,
+        { tutorId: "tutor-1", termId: "term-1", dayOfWeek: 1, startMin: 900, roomId: "room-1" },
+        now,
+      );
+      expect(requestFindMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: "PENDING", kind: { not: "CANCEL" } },
+        }),
+      );
+    };
+
+    // Expired cutoff, started offer, started source, and CANCEL requests must all be ignored.
+    await expect(runWeekly({ offers: [{ ...offerBase, cutoffAt: now }] })).resolves.toBeUndefined();
+    await expect(runWeekly({ offers: [{ ...offerBase, startsAt: now }] })).resolves.toBeUndefined();
+    await expect(runWeekly({}, now)).resolves.toBeUndefined();
+    await expect(runWeekly({ kind: "CANCEL" })).resolves.toBeUndefined();
+    // Live future non-CANCEL offer still blocks.
+    await expect(runWeekly({})).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
+  it("readSessionAgenda gates currentOffer.canReject on request.status === PENDING and assertLinkedSlotScheduleAvailable filters scheduleConfirmed: true (#1009)", async () => {
+    const now = new Date("2026-11-01T00:00:00Z");
+    const tutorUser = {
+      id: "user-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      email: "tutor@example.test",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const makeReq = (id: string, status: "PENDING" | "SPLIT_REQUESTED") => ({
+      id,
+      version: 1,
+      planId: "plan-1",
+      cohortId: "cohort-1",
+      kind: "RESCHEDULE",
+      scope: "ALL",
+      status,
+      stage: 1,
+      participantIds: ["tutee-1", "tutee-2"],
+      rejectionKeys: ["tutee:tutee-2"],
+      currentOfferId: `offer-${id}`,
+      plan: {
+        id: "plan-1",
+        tutorId: "tutor-1",
+        termId: "term-1",
+        tutor: { englishName: "Tutor" },
+        participants: [
+          { id: "p1", tuteeId: "tutee-1", tutee: { englishName: "S1" } },
+          { id: "p2", tuteeId: "tutee-2", tutee: { englishName: "S2" } },
+        ],
+      },
+      offers: [
+        {
+          id: `offer-${id}`,
+          date: "2026-11-06",
+          startMin: 900,
+          endMin: 945,
+          roomId: null,
+          online: true,
+          startsAt: new Date("2026-11-06T07:00:00Z"),
+          endsAt: new Date("2026-11-06T07:45:00Z"),
+          cutoffAt: new Date("2026-11-05T07:00:00Z"),
+          responses: [
+            {
+              id: `resp-${id}`,
+              actorKey: "tutor:tutor-1",
+              actorUserId: "user-tutor",
+              state: "PENDING",
+              deadline: null,
+              deliveredAt: null,
+              acceptedBy: null,
+            },
+          ],
+        },
+      ],
+    });
+    const { db } = makeBaseTx({
+      user: {
+        findUnique: vi.fn().mockResolvedValue(tutorUser),
+        findUniqueOrThrow: vi.fn().mockResolvedValue(tutorUser),
+      },
+      tutor: { findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE" }) },
+      tutee: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlan: { findMany: vi.fn().mockResolvedValue([]) },
+      programSettings: { findUnique: vi.fn().mockResolvedValue({ timeZone: TZ }) },
+      room: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanningSuggestion: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanCohort: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionNotice: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanningRequest: {
+        findMany: vi.fn().mockResolvedValue([
+          makeReq("req-pending", "PENDING"),
+          makeReq("req-split", "SPLIT_REQUESTED"),
+        ]),
+      },
+    });
+    const agenda = await readSessionAgenda(db, { id: "user-tutor", tutorId: "tutor-1" }, "tutor", now);
+    expect(agenda.requests.find((r) => r.id === "req-pending")?.currentOffer?.canReject).toBe(true);
+    expect(agenda.requests.find((r) => r.id === "req-split")?.currentOffer?.canReject).toBe(false);
+
+    // assertLinkedSlotScheduleAvailable must filter scheduleConfirmed: true.
+    const pairingFindMany = vi.fn().mockResolvedValue([]);
+    const { db: slotDb } = makeBaseTx({
+      pairing: { findMany: pairingFindMany },
+    });
+    await assertLinkedSlotScheduleAvailable(slotDb, {
+      id: "slot-1",
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 960,
+    });
+    expect(pairingFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          timeSlotId: "slot-1",
+          scheduleConfirmed: true,
+        }) as unknown,
+      }),
+    );
+  });
+
+  it("finishAgreement in-place earlier move clamps concurrent pending EXTRA offer cutoffAt and clears deadline >= new cutoff (#1009)", async () => {
+    vi.useFakeTimers();
+    const now = new Date("2026-11-02T09:00:00Z"); // Mon 17:00 Shanghai
+    vi.setSystemTime(now);
+    const originalSource = plannedWindow(
+      { date: "2026-11-05", startMin: 900, roomId: null, online: false }, // Thu 15:00
+      TZ,
+    );
+    const earlierTarget = plannedWindow(
+      { date: "2026-11-03", startMin: 900, roomId: null, online: true }, // Tue 15:00
+      TZ,
+    );
+    const extraOfferWindow = plannedWindow(
+      { date: "2026-11-06", startMin: 900, roomId: null, online: true }, // Fri 15:00
+      TZ,
+    );
+    const tutorUser = {
+      id: "user-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      email: "tutor@example.test",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const studentUser = {
+      id: "user-s1",
+      role: "STUDENT",
+      tutorId: null,
+      studentId: "tutee-1",
+      email: "s1@example.test",
+      tuteeMember: true,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const plan = {
+      id: "plan-1",
+      tutorId: "tutor-1",
+      termId: "term-1",
+      kind: "REGULAR",
+      originalDate: "2026-11-05",
+      timeZone: TZ,
+      createdAt: new Date("2026-10-25T00:00:00Z"),
+      sourceFingerprint: "fp-1",
+      term: { id: "term-1", active: true, startDate: null, endDate: null },
+      tutor: { id: "tutor-1", status: "ACTIVE", user: tutorUser, englishName: "Tutor" },
+      assignments: [{ pairingId: "pair-1", subject: "Math", tuteeIds: ["tutee-1"], primary: true }],
+      continuationMembers: [],
+      participants: [
+        { id: "part-1", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-1", status: "SCHEDULED", calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-1", englishName: "S1" } },
+      ],
+    };
+    const cohort = {
+      id: "cohort-1",
+      planId: "plan-1",
+      ...originalSource,
+      status: "SCHEDULED",
+      rescheduled: false,
+      sourceInvalidated: false,
+      refreshSuppressed: false,
+      version: 1,
+      plan,
+    };
+    const rescheduleReq: Record<string, unknown> = {
+      id: "req-resched",
+      planId: "plan-1",
+      cohortId: "cohort-1",
+      kind: "RESCHEDULE",
+      scope: "ALL",
+      status: "PENDING",
+      stage: 1,
+      version: 1,
+      participantIds: ["tutee-1"],
+      rejectionKeys: [],
+      currentOfferId: "offer-resched",
+      parentRequestId: null,
+      plan,
+      offers: [
+        {
+          id: "offer-resched",
+          requestId: "req-resched",
+          sequence: 1,
+          authorKey: "tutor:tutor-1",
+          ...earlierTarget,
+          cutoffAt: earlierTarget.startsAt,
+          responses: [
+            { id: "r-rt", offerId: "offer-resched", actorKey: "tutor:tutor-1", actorUserId: "user-tutor", state: "ACCEPTED", acceptedBy: "AUTHOR", deliveredAt: null, deadline: null, respondedAt: now },
+            { id: "r-rs", offerId: "offer-resched", actorKey: "tutee:tutee-1", actorUserId: "user-s1", state: "PENDING", acceptedBy: null, deliveredAt: null, deadline: null, respondedAt: null },
+          ],
+        },
+      ],
+    };
+    const extraOffer = {
+      id: "offer-extra",
+      requestId: "req-extra",
+      sequence: 1,
+      authorKey: "tutor:tutor-1",
+      ...extraOfferWindow,
+      cutoffAt: originalSource.startsAt, // Thu 15:00 -> must be clamped to Tue 15:00!
+      responses: [
+        { id: "r-et", offerId: "offer-extra", actorKey: "tutor:tutor-1", actorUserId: "user-tutor", state: "ACCEPTED", acceptedBy: "AUTHOR", deliveredAt: null, deadline: null, respondedAt: now },
+        { id: "r-es", offerId: "offer-extra", actorKey: "tutee:tutee-1", actorUserId: "user-s1", state: "PENDING", acceptedBy: null, deliveredAt: now, deadline: new Date("2026-11-03T08:00:00Z"), respondedAt: null },
+      ],
+    };
+    const extraReq: Record<string, unknown> = {
+      id: "req-extra",
+      planId: "plan-1",
+      cohortId: "cohort-1",
+      kind: "EXTRA",
+      scope: "ALL",
+      status: "PENDING",
+      stage: 1,
+      version: 1,
+      participantIds: ["tutee-1"],
+      rejectionKeys: [],
+      currentOfferId: "offer-extra",
+      parentRequestId: null,
+      plan,
+      offers: [extraOffer],
+    };
+    const offerUpdate = vi.fn(async ({ data }: { data: { cutoffAt: Date } }) => {
+      extraOffer.cutoffAt = data.cutoffAt;
+      return extraOffer;
+    });
+    const responseUpdateMany = vi.fn(async ({ where }: { where?: { offerId?: string } }) => ({
+      count: where?.offerId === "offer-extra" ? 1 : 0,
+    }));
+    const { db } = makeBaseTx({
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : studentUser,
+        ),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : studentUser,
+        ),
+        findFirst: vi.fn().mockResolvedValue(studentUser),
+        findMany: vi.fn().mockResolvedValue([tutorUser, studentUser]),
+      },
+      tutor: { findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE", user: tutorUser }) },
+      tutee: { findUnique: vi.fn().mockResolvedValue({ id: "tutee-1", status: "ACTIVE" }) },
+      pairing: {
+        findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) =>
+          where?.dayOfWeek !== undefined
+            ? []
+            : [{ id: "pair-1", tutorId: "tutor-1", termId: "term-1", subject: "Math", groupId: null, scheduleConfirmed: true, dayOfWeek: 4, startMin: 900, tutees: [{ tuteeId: "tutee-1" }] }],
+        ),
+        findUnique: vi.fn().mockResolvedValue({ dayOfWeek: 4, scheduleEffectiveFrom: null }),
+      },
+      sessionPlan: { findUniqueOrThrow: vi.fn().mockResolvedValue(plan) },
+      sessionPlanCohort: {
+        findUnique: vi.fn(async () => ({ ...cohort })),
+        findFirst: vi.fn().mockResolvedValue(null),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(cohort, data);
+          cohort.version += 1;
+          return { ...cohort };
+        }),
+      },
+      sessionPlanParticipant: {
+        findMany: vi.fn().mockResolvedValue([{ tuteeId: "tutee-1" }]),
+        update: vi.fn().mockResolvedValue({ id: "part-1" }),
+      },
+      sessionPlanningRequest: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "req-resched" ? rescheduleReq : extraReq,
+        ),
+        findMany: vi.fn(async () => [extraReq]),
+        update: vi.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+          const target = where.id === "req-resched" ? rescheduleReq : extraReq;
+          if (data.status !== undefined) target.status = data.status;
+          target.version = (target.version as number) + 1;
+          return target;
+        }),
+      },
+      sessionPlanningOffer: {
+        update: offerUpdate,
+      },
+      sessionPlanningResponse: {
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const resp = (rescheduleReq.offers as Array<{ responses: Array<Record<string, unknown>> }>)[0]!.responses[1]!;
+          Object.assign(resp, data);
+          return resp;
+        }),
+        updateMany: responseUpdateMany,
+      },
+      sessionNotice: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        count: vi.fn().mockResolvedValue(0),
+        upsert: vi.fn().mockResolvedValue({ id: "n-1" }),
+      },
+    });
+
+    await respondSession(
+      db,
+      { id: "user-s1", tutorId: null },
+      {
+        requestId: "req-resched",
+        offerId: "offer-resched",
+        expectedVersion: 1,
+        clientKey: "ck-clamp-extra",
+        decision: "ACCEPT",
+      },
+    );
+
+    expect(rescheduleReq.status).toBe("ACCEPTED");
+    expect(extraReq.status).toBe("PENDING");
+    expect(offerUpdate).toHaveBeenCalledWith({
+      where: { id: "offer-extra" },
+      data: { cutoffAt: earlierTarget.startsAt },
+    });
+    expect(responseUpdateMany).toHaveBeenCalledWith({
+      where: {
+        offerId: "offer-extra",
+        state: "PENDING",
+        deadline: { gte: earlierTarget.startsAt },
+      },
+      data: { deadline: null },
+    });
+  });
+
+  it("applyNewSessionSchedule in-place earlier move clamps concurrent pending EXTRA offer cutoffAt and clears stale response deadlines (#1009)", async () => {
+    const now = new Date("2026-11-02T01:00:00Z"); // Mon 09:00 Shanghai
+    const originalSource = plannedWindow(
+      { date: "2026-11-05", startMin: 900, roomId: null, online: false }, // Thu 15:00
+      TZ,
+    );
+    const earlierTarget = plannedWindow(
+      { date: "2026-11-03", startMin: 900, roomId: null, online: false }, // Tue 15:00 (new recurring slot!)
+      TZ,
+    );
+    const extraOfferWindow = plannedWindow(
+      { date: "2026-11-06", startMin: 900, roomId: null, online: true }, // Fri 15:00
+      TZ,
+    );
+    const tutorUser = {
+      id: "user-tutor",
+      role: "TUTOR",
+      tutorId: "tutor-1",
+      email: "tutor@example.test",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const studentUser = {
+      id: "user-s1",
+      role: "STUDENT",
+      tutorId: null,
+      studentId: "tutee-1",
+      email: "s1@example.test",
+      tuteeMember: true,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const plan = {
+      id: "plan-1",
+      tutorId: "tutor-1",
+      termId: "term-1",
+      kind: "REGULAR",
+      originalDate: "2026-11-05",
+      timeZone: TZ,
+      createdAt: new Date("2026-10-25T00:00:00Z"),
+      sourceFingerprint: "fp-1",
+      term: { id: "term-1", active: true, startDate: null, endDate: null },
+      tutor: { id: "tutor-1", status: "ACTIVE", user: tutorUser, englishName: "Tutor" },
+      assignments: [{ pairingId: "pair-1", subject: "Math", tuteeIds: ["tutee-1"], primary: true }],
+      continuationMembers: [],
+      participants: [
+        { id: "part-1", planId: "plan-1", cohortId: "cohort-1", tuteeId: "tutee-1", status: "SCHEDULED", scheduleOverride: false, calendarSuppressed: false, tutoringPauseSuppressed: false, tutee: { id: "tutee-1", englishName: "S1" } },
+      ],
+    };
+    const cohort = {
+      id: "cohort-1",
+      planId: "plan-1",
+      ...originalSource,
+      status: "SCHEDULED",
+      rescheduled: false,
+      sourceInvalidated: false,
+      refreshSuppressed: false,
+      version: 1,
+      plan,
+    };
+    const extraOffer = {
+      id: "offer-extra",
+      requestId: "req-extra",
+      sequence: 1,
+      authorKey: "tutor:tutor-1",
+      ...extraOfferWindow,
+      cutoffAt: originalSource.startsAt,
+      responses: [
+        { id: "r-es", offerId: "offer-extra", actorKey: "tutee:tutee-1", actorUserId: "user-s1", state: "PENDING", acceptedBy: null, deliveredAt: now, deadline: new Date("2026-11-03T08:00:00Z"), respondedAt: null },
+      ],
+    };
+    const extraReq = {
+      id: "req-extra",
+      planId: "plan-1",
+      cohortId: "cohort-1",
+      kind: "EXTRA",
+      scope: "ALL",
+      status: "PENDING",
+      stage: 1,
+      version: 1,
+      participantIds: ["tutee-1"],
+      rejectionKeys: [],
+      currentOfferId: "offer-extra",
+      parentRequestId: null,
+      plan,
+      offers: [extraOffer],
+    };
+    const offerUpdate = vi.fn(async ({ data }: { data: { cutoffAt: Date } }) => {
+      extraOffer.cutoffAt = data.cutoffAt;
+      return extraOffer;
+    });
+    const responseUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const { db } = makeBaseTx({
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : studentUser,
+        ),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "user-tutor" ? tutorUser : studentUser,
+        ),
+        findMany: vi.fn().mockResolvedValue([tutorUser, studentUser]),
+      },
+      tutor: { findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE", user: tutorUser }) },
+      room: { findMany: vi.fn().mockResolvedValue([]) },
+      pairing: {
+        findMany: vi.fn(async ({ where }: { where?: Record<string, unknown> }) =>
+          where?.dayOfWeek !== undefined
+            ? []
+            : [{ id: "pair-1", tutorId: "tutor-1", termId: "term-1", subject: "Math", groupId: null, scheduleConfirmed: true, dayOfWeek: 2, startMin: 900, endMin: 945, roomId: null, scheduleEffectiveFrom: "2026-11-09", tutees: [{ tuteeId: "tutee-1" }] }],
+        ),
+        findUnique: vi.fn().mockResolvedValue({
+          dayOfWeek: 2,
+          startMin: 900,
+          endMin: 945,
+          scheduleConfirmed: true,
+          roomId: null,
+          scheduleEffectiveFrom: "2026-11-09",
+        }),
+      },
+      sessionPlan: { findUniqueOrThrow: vi.fn().mockResolvedValue(plan) },
+      sessionPlanCohort: {
+        findUnique: vi.fn(async () => ({ ...cohort })),
+        findFirst: vi.fn().mockResolvedValue(null),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(cohort, data);
+          cohort.version += 1;
+          return { ...cohort };
+        }),
+      },
+      sessionPlanParticipant: {
+        findMany: vi.fn().mockResolvedValue([{ tuteeId: "tutee-1" }]),
+        update: vi.fn().mockResolvedValue({ id: "part-1" }),
+      },
+      sessionPlanningRequest: {
+        findMany: vi.fn(async ({ where }: { where?: { kind?: { not?: string } } }) =>
+          where?.kind?.not === "EXTRA" ? [] : [extraReq],
+        ),
+      },
+      sessionPlanningOffer: { update: offerUpdate },
+      sessionPlanningResponse: { updateMany: responseUpdateMany },
+      sessionNotice: {
+        findMany: vi.fn().mockResolvedValue([]),
+        createMany: vi.fn().mockResolvedValue({ count: 2 }),
+      },
+    });
+
+    await applyNewSessionSchedule(
+      db,
+      { id: "user-tutor", tutorId: "tutor-1" },
+      { cohortId: "cohort-1", expectedVersion: 1, clientKey: "ck-apply-clamp" },
+      now,
+    );
+
+    expect(offerUpdate).toHaveBeenCalledWith({
+      where: { id: "offer-extra" },
+      data: { cutoffAt: earlierTarget.startsAt },
+    });
+    expect(responseUpdateMany).toHaveBeenCalledWith({
+      where: {
+        offerId: "offer-extra",
+        state: "PENDING",
+        deadline: { gte: earlierTarget.startsAt },
+      },
+      data: { deadline: null },
+    });
   });
 });

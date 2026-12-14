@@ -1154,3 +1154,108 @@ it("actual staff overlapping edits fence a stale participant draft and reject mi
     }),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });
+
+it("marks overdue unconfirmed invalidated surveys as canAppeal: false in studentRequestRows and eagerly expires them in adminRequests and mine (#1013)", async () => {
+  // 1. Unmaterialized unconfirmed overdue survey: studentRequestRows & adminRequests.
+  const { row } = await fixture(false);
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: {
+      invalidatedAt: new Date(),
+      invalidReason: "Flagged",
+      invalidityVersion: 1,
+      verificationDueAt: new Date(Date.now() - 60_000),
+    },
+  });
+  const beforeSweep = await studentRequestRows(db, undefined, undefined, true);
+  expect(beforeSweep[0]).toMatchObject({
+    id: row.id,
+    state: "OPEN",
+    canAppeal: false,
+  });
+
+  const afterAdminRead = await staff("HEAD").studentWorkflow.adminRequests();
+  expect(afterAdminRead[0]).toMatchObject({
+    id: row.id,
+    state: "DISQUALIFIED",
+    canAppeal: false,
+  });
+
+  // 2. Owned materialized unconfirmed overdue survey: studentWorkflow.mine eagerly expires it too.
+  const ownedTutee = await db.tutee.create({
+    data: {
+      id: "owned-overdue-tutee",
+      englishName: "Owned Overdue",
+      email: "owned-overdue@example.test",
+      signupSource: "SELF_SERVICE",
+      intakeTermId: "term",
+      firstChoiceId: "math",
+      availabilities: { create: { slotId: "slot" } },
+    },
+  });
+  const policy = await currentPolicy(db, "tutee-policy");
+  await db.user.create({
+    data: {
+      id: "owned-overdue-user",
+      email: "owned-overdue@example.test",
+      username: "ownedoverdue",
+      studentId: ownedTutee.id,
+      emailVerifiedAt: new Date(),
+      tuteeMember: true,
+    },
+  });
+  await db.studentProfileOwnership.create({
+    data: { userId: "owned-overdue-user", tuteeId: ownedTutee.id },
+  });
+  await db.policyAcceptance.create({
+    data: {
+      userId: "owned-overdue-user",
+      slug: "tutee-policy",
+      revision: policy.revision,
+      snapshot: policy.documents,
+      signature: "Owned Overdue",
+    },
+  });
+  const ownedOverdueSurvey = await db.studentSurvey.create({
+    data: {
+      id: "owned-overdue-survey",
+      email: "owned-overdue@example.test",
+      intakeTermId: "term",
+      tuteeId: ownedTutee.id,
+      payload: surveyInput.parse({
+        englishName: "Owned Overdue",
+        email: "owned-overdue@example.test",
+        preferredContact: "Email",
+        firstChoiceId: "math",
+        slotIds: ["slot"],
+        signatureName: "Owned Overdue",
+        agreed: true,
+        policyRevision: policy.revision,
+      }),
+      policyRevision: policy.revision,
+      policySnapshot: policy.documents,
+      tokenHash: "owned-overdue-token-1013",
+      expiresAt: new Date(Date.now() - 60_000),
+      verificationDueAt: new Date(Date.now() - 60_000),
+      invalidatedAt: new Date(),
+      invalidReason: "Flagged",
+      invalidityVersion: 1,
+    },
+  });
+  const ownerCaller = createCaller({
+    db,
+    headers: new Headers(),
+    session: {
+      user: { id: "owned-overdue-user", email: "owned-overdue@example.test" },
+      role: "STUDENT",
+      tutorId: null,
+      expires: "2099-01-01T00:00:00Z",
+    },
+  });
+  const afterMine = await ownerCaller.studentWorkflow.mine();
+  expect(afterMine[0]).toMatchObject({
+    id: ownedOverdueSurvey.id,
+    state: "DISQUALIFIED",
+    canAppeal: false,
+  });
+});

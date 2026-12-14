@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { isPgListenerConnected } from "./realtime/notify-bus";
+import { resolveWorkerWakeAfterTick } from "./program/scheduled-refresh-worker";
 import { sweepSchoolHours } from "./school-hours";
 import { safeErrorMeta } from "./transactions";
 import {
@@ -13,7 +14,11 @@ const state = globalThis as typeof globalThis & {
   schoolHoursWorker?: ReturnType<typeof setInterval>;
   schoolHoursShutdown?: boolean;
   schoolHoursActiveTick?: Promise<void>;
+  schoolHoursRunning?: boolean;
   schoolHoursNextAllowedAt?: number;
+  schoolHoursWakeGeneration?: number;
+  schoolHoursWakePending?: boolean;
+  schoolHoursFollowUpTimer?: ReturnType<typeof setTimeout>;
   schoolHoursRunNow?: () => void;
 };
 
@@ -22,6 +27,8 @@ const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
 /** Clear adaptive idle backoff on this instance after a local or PG-notified schedule/settings write. */
 export function wakeSchoolHoursWorker(options?: { immediate?: boolean }) {
+  state.schoolHoursWakeGeneration =
+    (state.schoolHoursWakeGeneration ?? 0) + 1;
   state.schoolHoursNextAllowedAt = 0;
   recordWorkerNextWake("school-hours", Date.now());
   if (
@@ -29,7 +36,11 @@ export function wakeSchoolHoursWorker(options?: { immediate?: boolean }) {
     state.schoolHoursWorker &&
     !state.schoolHoursShutdown
   ) {
-    state.schoolHoursRunNow?.();
+    if (state.schoolHoursRunning) {
+      state.schoolHoursWakePending = true;
+    } else {
+      state.schoolHoursRunNow?.();
+    }
   }
 }
 
@@ -38,26 +49,46 @@ export function wakeSchoolHoursWorker(options?: { immediate?: boolean }) {
 export function startSchoolHoursWorker() {
   if (state.schoolHoursWorker) return;
   state.schoolHoursShutdown = false;
+  state.schoolHoursRunning = false;
   state.schoolHoursNextAllowedAt = 0;
+  state.schoolHoursWakeGeneration = state.schoolHoursWakeGeneration ?? 0;
+  state.schoolHoursWakePending = false;
+  if (state.schoolHoursFollowUpTimer) {
+    clearTimeout(state.schoolHoursFollowUpTimer);
+    state.schoolHoursFollowUpTimer = undefined;
+  }
   recordWorkerStart("school-hours", 60_000);
   let running = false;
+  const isCurrentWorker = () =>
+    state.schoolHoursWorker === worker && !state.schoolHoursShutdown;
   const run = async () => {
-    if (running || state.schoolHoursShutdown) return;
+    if (running || !isCurrentWorker()) return;
     if (Date.now() < (state.schoolHoursNextAllowedAt ?? 0)) return;
     running = true;
+    state.schoolHoursRunning = true;
+    const tickWakeGeneration = state.schoolHoursWakeGeneration ?? 0;
+    state.schoolHoursWakePending = false;
+    if (state.schoolHoursFollowUpTimer) {
+      clearTimeout(state.schoolHoursFollowUpTimer);
+      state.schoolHoursFollowUpTimer = undefined;
+    }
+    let tickFailed = false;
+    let tickCompletedCleanly = false;
+    const tickRef: { current?: Promise<void> } = {};
     const tick = (async () => {
       try {
         await recordWorkerTick("school-hours", async ({ markFailed }) => {
           try {
             const result = await sweepSchoolHours(db);
             const nowMs = Date.now();
+            let computedNextAllowedAt = 0;
             if (
               result &&
               typeof result === "object" &&
               "blocked" in result &&
               result.blocked
             ) {
-              state.schoolHoursNextAllowedAt = nowMs + BLOCKED_BACKOFF_MS;
+              computedNextAllowedAt = nowMs + BLOCKED_BACKOFF_MS;
             } else if (
               isPgListenerConnected() &&
               result &&
@@ -71,8 +102,7 @@ export function startSchoolHoursWorker() {
                     Math.max(60_000, nextWakeAt.getTime() - nowMs),
                   )
                 : NOTIFY_SAFETY_CAP_MS;
-              state.schoolHoursNextAllowedAt =
-                sleepMs > 60_000 ? nowMs + sleepMs : 0;
+              computedNextAllowedAt = sleepMs > 60_000 ? nowMs + sleepMs : 0;
             } else if (
               result &&
               typeof result === "object" &&
@@ -80,17 +110,30 @@ export function startSchoolHoursWorker() {
               typeof result.nextCheckDelayMs === "number" &&
               result.nextCheckDelayMs > 60_000
             ) {
-              state.schoolHoursNextAllowedAt = nowMs + result.nextCheckDelayMs;
-            } else {
-              state.schoolHoursNextAllowedAt = 0;
+              computedNextAllowedAt = nowMs + result.nextCheckDelayMs;
             }
-            recordWorkerNextWake(
-              "school-hours",
-              state.schoolHoursNextAllowedAt || null,
-            );
+            const wakeResolution = resolveWorkerWakeAfterTick({
+              tickWakeGeneration,
+              currentWakeGeneration: state.schoolHoursWakeGeneration ?? 0,
+              wakePending: Boolean(state.schoolHoursWakePending),
+              shutdown: Boolean(state.schoolHoursShutdown),
+              hasWorker: state.schoolHoursWorker === worker,
+              tickFailed: false,
+              computedNextAllowedAt,
+            });
+            if (wakeResolution.applyComputedBackoff && isCurrentWorker()) {
+              state.schoolHoursNextAllowedAt = wakeResolution.nextAllowedAt;
+              recordWorkerNextWake(
+                "school-hours",
+                state.schoolHoursNextAllowedAt || null,
+              );
+            }
           } catch (error) {
-            state.schoolHoursNextAllowedAt = 0;
-            recordWorkerNextWake("school-hours", null);
+            tickFailed = true;
+            if (isCurrentWorker()) {
+              state.schoolHoursNextAllowedAt = 0;
+              recordWorkerNextWake("school-hours", null);
+            }
             markFailed(error);
             console.error(
               "[school-hours] Issue sweep failed; check database and reporting configuration.",
@@ -98,23 +141,56 @@ export function startSchoolHoursWorker() {
             );
           }
         });
+        tickCompletedCleanly = !tickFailed;
       } finally {
         running = false;
-        state.schoolHoursActiveTick = undefined;
+        if (state.schoolHoursActiveTick === tickRef.current) {
+          state.schoolHoursRunning = false;
+          state.schoolHoursActiveTick = undefined;
+        }
+        if (state.schoolHoursWorker === worker) {
+          const wakeResolution = resolveWorkerWakeAfterTick({
+            tickWakeGeneration,
+            currentWakeGeneration: state.schoolHoursWakeGeneration ?? 0,
+            wakePending: Boolean(state.schoolHoursWakePending),
+            shutdown: Boolean(state.schoolHoursShutdown),
+            hasWorker: true,
+            tickFailed: !tickCompletedCleanly,
+            computedNextAllowedAt: 0,
+          });
+          state.schoolHoursWakePending = false;
+          if (
+            wakeResolution.scheduleFollowUp &&
+            !state.schoolHoursFollowUpTimer
+          ) {
+            state.schoolHoursFollowUpTimer = setTimeout(() => {
+              state.schoolHoursFollowUpTimer = undefined;
+              void run();
+            }, 0);
+            state.schoolHoursFollowUpTimer.unref?.();
+          }
+        }
       }
     })();
+    tickRef.current = tick;
     state.schoolHoursActiveTick = tick;
     await tick;
   };
   state.schoolHoursRunNow = () => void run();
-  state.schoolHoursWorker = setInterval(() => void run(), 60_000);
-  state.schoolHoursWorker.unref();
+  const worker = setInterval(() => void run(), 60_000);
+  state.schoolHoursWorker = worker;
+  worker.unref();
   void run();
 }
 
 export function stopSchoolHoursWorker(): Promise<void> {
   state.schoolHoursShutdown = true;
+  state.schoolHoursWakePending = false;
   state.schoolHoursRunNow = undefined;
+  if (state.schoolHoursFollowUpTimer) {
+    clearTimeout(state.schoolHoursFollowUpTimer);
+    state.schoolHoursFollowUpTimer = undefined;
+  }
   recordWorkerStop("school-hours");
   if (state.schoolHoursWorker) {
     clearInterval(state.schoolHoursWorker);

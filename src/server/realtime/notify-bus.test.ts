@@ -50,7 +50,11 @@ vi.mock("pg", async (importOriginal) => {
   };
 });
 
-import { scopedDatabase } from "~/server/db-scope";
+import {
+  notifyAfterCommit,
+  recordTxNotifications,
+  scopedDatabase,
+} from "~/server/db-scope";
 import { notificationsForModelMutation } from "./model-channels";
 import {
   dispatchLocalNotify,
@@ -91,11 +95,13 @@ describe("realtime notify bus", () => {
     ).toEqual([
       { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
       { channel: "shbs_auth_revoke", payload: "user-42" },
     ]);
     expect(notificationsForModelMutation("user", "updateMany", [{}])).toEqual([
       { channel: "shbs_workers", payload: "session_planning" },
       { channel: "shbs_workers", payload: "scheduled_refresh" },
+      { channel: "shbs_workers", payload: "notifications" },
       { channel: "shbs_auth_revoke", payload: "*" },
     ]);
     expect(notificationsForModelMutation("messageOverride", "upsert", [])).toEqual([
@@ -421,5 +427,58 @@ describe("realtime notify bus", () => {
     expect(() =>
       pendingClient.emit("error", new Error("post-aborted-connect error")),
     ).not.toThrow();
+  });
+
+  it("buffers raw-SQL notifications via recordTxNotifications strictly until commit and drops them on rollback", async () => {
+    const received: string[] = [];
+    const unsub = subscribeNotifyChannel("shbs_workers", (payload) => {
+      received.push(payload);
+    });
+    const base = {
+      $transaction: vi.fn(
+        async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+      ),
+    } as unknown as PrismaClient;
+    const scoped = scopedDatabase(base);
+    try {
+      await scoped.$transaction(async () => {
+        expect(
+          recordTxNotifications([
+            { channel: "shbs_workers", payload: "notifications" },
+          ]),
+        ).toBe(true);
+        // Must NOT fire before the transaction commits.
+        expect(received).toEqual([]);
+      });
+      expect(received).toEqual(["notifications"]);
+
+      received.length = 0;
+      await expect(
+        scoped.$transaction(async () => {
+          expect(
+            recordTxNotifications([
+              { channel: "shbs_workers", payload: "notifications" },
+            ]),
+          ).toBe(true);
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect(received).toEqual([]);
+
+      // Outside any transaction scope on a root client, notifyAfterCommit dispatches immediately.
+      notifyAfterCommit(base, [
+        { channel: "shbs_workers", payload: "notifications" },
+      ]);
+      expect(received).toEqual(["notifications"]);
+
+      // A caller-owned raw TransactionDb (no `$transaction`) must NEVER emit pre-commit.
+      received.length = 0;
+      notifyAfterCommit({}, [
+        { channel: "shbs_workers", payload: "notifications" },
+      ]);
+      expect(received).toEqual([]);
+    } finally {
+      unsub();
+    }
   });
 });

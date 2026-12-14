@@ -471,24 +471,32 @@ test("application-only edits skip duplicate packaging comparison while packaging
     assert.equal(needsStorageComparison([file]), true, file);
 });
 
-test("inventory audit allows only pruned node_modules bloat and rejects any app additions, edits, or removals", () => {
+test("inventory audit allows only explicitly pruned node_modules bloat and rejects any runtime dependency or app removals", () => {
   const base = [
     { path: "server.js", type: "file", sha256: "a", mode: 0o644 },
     { path: "entrypoint.sh", type: "file", sha256: "b", mode: 0o755 },
+    { path: "node_modules/pg/lib/index.js", type: "file", sha256: "p", mode: 0o644 },
     { path: "node_modules/elkjs/lib/elk.js", type: "file", sha256: "c", mode: 0o644 },
   ];
-  const cleanPruned = base.slice(0, 2);
+  const cleanPruned = base.slice(0, 3);
   assert.deepEqual(auditRuntimeInventoryDelta(base, cleanPruned), {
     added: [],
     modified: [],
     removedAllowed: ["node_modules/elkjs/lib/elk.js"],
     removedUnexpected: [],
   });
-  const missingApp = [base[0]];
+  const missingRuntimeDep = base.slice(0, 2);
+  assert.deepEqual(auditRuntimeInventoryDelta(base, missingRuntimeDep), {
+    added: [],
+    modified: [],
+    removedAllowed: ["node_modules/elkjs/lib/elk.js"],
+    removedUnexpected: ["node_modules/pg/lib/index.js"],
+  });
+  const missingApp = [base[0], base[2]];
   assert.deepEqual(auditRuntimeInventoryDelta(base, missingApp).removedUnexpected, [
     "entrypoint.sh",
   ]);
-  const modifiedApp = [{ ...base[0], sha256: "tampered" }, base[1]];
+  const modifiedApp = [{ ...base[0], sha256: "tampered" }, base[1], base[2]];
   assert.deepEqual(auditRuntimeInventoryDelta(base, modifiedApp).modified, [
     "server.js",
   ]);

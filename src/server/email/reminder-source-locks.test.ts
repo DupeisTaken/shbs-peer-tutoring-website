@@ -110,13 +110,23 @@ describe("reminder-source-locks canonical lock sequence", () => {
 
   it("acquires program:period -> identity:username-namespace -> lockUsernameNamespace -> User FOR UPDATE NOWAIT -> readCurrentSessionReminderCohort in exact Turn 50.10 order", async () => {
     const tx = createMockTx({ tutorId: "tutor-7" });
+    const lockedContext: { cohort?: unknown } = {};
 
-    const ok = await lockEventReminderSource(tx, {
-      userId: "user-42",
-      context: validContext("tutoring_cohort", "cohort-9"),
-    });
+    const ok = await lockEventReminderSource(
+      tx,
+      {
+        userId: "user-42",
+        context: validContext("tutoring_cohort", "cohort-9"),
+      },
+      lockedContext as Parameters<typeof lockEventReminderSource>[2],
+    );
 
     expect(ok).toBe(true);
+    expect(lockedContext.cohort).toEqual({
+      id: "cohort-9",
+      roomId: "room-1",
+      plan: { termId: "term-1" },
+    });
     expect(events).toEqual([
       "tryLock:program:period",
       "tryLock:identity:username-namespace",
