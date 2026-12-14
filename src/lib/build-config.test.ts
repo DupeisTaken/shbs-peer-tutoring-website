@@ -87,3 +87,9 @@ it("does not mark unhashed /fonts or /report-assets paths as immutable (#1215)",
     expect(cacheControl).toContain("stale-while-revalidate");
   }
 });
+
+it("externalizes @prisma/client-runtime-utils so Next server chunks share one Sql/Error/NullTypes identity", async () => {
+  const { default: config } = await import("../../next.config.js");
+  expect(config.serverExternalPackages).toContain("pdfkit");
+  expect(config.serverExternalPackages).toContain("@prisma/client-runtime-utils");
+});

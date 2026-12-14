@@ -185,11 +185,14 @@ export async function readSchedulePollFingerprint(
     policy_owners(id) AS (
       SELECT id FROM actor
       UNION
-      SELECT r."retiredUserId"
+      SELECT r."sourceUserId"
       FROM "RetiredHistoryOwnership" r
-      JOIN retirement_family f ON f.id = r."retiredUserId"
-      WHERE r."ownerUserId" = ${actor.id}
+      JOIN retirement_family f ON f.id = r."sourceUserId"
+      JOIN "User" src ON src.id = r."sourceUserId"
+      WHERE r."readerUserId" = ${actor.id}
         AND r.state = 'ASSIGNED'
+        AND src."mergedIntoId" IS NOT NULL
+        AND src."recoveryVoidedAt" IS NULL
     ),
     owned_students(id) AS (
       SELECT a."studentId" AS id FROM actor a WHERE a."studentId" IS NOT NULL
