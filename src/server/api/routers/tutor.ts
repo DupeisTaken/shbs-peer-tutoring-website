@@ -68,6 +68,7 @@ import { MAX_CODE_ATTEMPTS } from "~/server/auth/registration";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import { requireAcademicConfirmation } from "~/server/academics";
+import { INTERVIEW_CHAIR_POLICY_REQUIRED_ERROR } from "~/lib/policy-evidence";
 import { accountHistoryIds } from "~/server/account-history";
 import {
   lockAccountProfile,
@@ -2524,7 +2525,12 @@ export const tutorRouter = createTRPCRouter({
             code: "FORBIDDEN",
             message: "An active assigned interview chair is required.",
           });
-        await requirePolicy(tx, chairUserId, "tutor-policy");
+        await requirePolicy(tx, chairUserId, "tutor-policy", {
+          message:
+            chairUserId === ctx.session.user.id
+              ? undefined
+              : INTERVIEW_CHAIR_POLICY_REQUIRED_ERROR,
+        });
         await validateInterviewDecision(
           tx,
           input.applicationId,

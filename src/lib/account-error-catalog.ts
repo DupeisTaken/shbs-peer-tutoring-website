@@ -1189,6 +1189,24 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     el: "Διαβάστε και αποδεχτείτε την τρέχουσα πολιτική πριν συμμετάσχετε.",
     de: "Lesen und akzeptieren Sie die aktuelle Richtlinie, bevor Sie teilnehmen.",
   },
+  "The tutor must read and accept the current tutor policy before reentry can be approved.": {
+    zh: "批准重新加入前，辅导伙伴必须先阅读并同意当前辅导伙伴协议。",
+    es: "El tutor debe leer y aceptar la política actual de tutores antes de poder aprobar el reingreso.",
+    fr: "Le tuteur doit lire et accepter la politique actuelle des tuteurs avant que la réintégration puisse être approuvée.",
+    ja: "再参加を承認する前に、チューターが現在のチューター規約を読んで同意する必要があります。",
+    ko: "재참여를 승인하기 전에 튜터가 현재 튜터 정책을 읽고 동의해야 합니다.",
+    el: "Ο βοηθός πρέπει να διαβάσει και να αποδεχτεί την τρέχουσα πολιτική βοηθών πριν εγκριθεί η επανένταξη.",
+    de: "Der Tutor muss die aktuelle Richtlinie für Tutoren lesen und akzeptieren, bevor die Wiederaufnahme genehmigt werden kann.",
+  },
+  "The assigned interview chair must read and accept the current tutor policy before this decision can be applied.": {
+    zh: "应用此决定前，指定的面试组长必须先阅读并同意当前辅导伙伴协议。",
+    es: "El presidente de entrevista asignado debe leer y aceptar la política actual de tutores antes de aplicar esta decisión.",
+    fr: "Le président d'entretien désigné doit lire et accepter la politique actuelle des tuteurs avant que cette décision puisse être appliquée.",
+    ja: "この決定を適用する前に、担当の面接議長が現在のチューター規約を読んで同意する必要があります。",
+    ko: "이 결정을 적용하기 전에 지정된 면접 의장이 현재 튜터 정책을 읽고 동의해야 합니다.",
+    el: "Ο ορισμένος πρόεδρος συνέντευξης πρέπει να διαβάσει και να αποδεχτεί την τρέχουσα πολιτική βοηθών πριν εφαρμοστεί αυτή η απόφαση.",
+    de: "Der zugewiesene Gesprächsvorsitz muss die aktuelle Richtlinie für Tutoren lesen und akzeptieren, bevor diese Entscheidung angewendet werden kann.",
+  },
 
   // student-survey.ts (rate limit, configuration, intake eligibility & confirmation)
   "Please wait before trying again.": {
@@ -2178,6 +2196,15 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     ko: "공식 일정 조정을 진행하려면 참여자에게 활성 연결 계정과 이메일 주소가 필요합니다.",
     el: "Ένας συμμετέχων χρειάζεται ενεργό συνδεδεμένο λογαριασμό και γραμματοκιβώτιο πριν από τον επίσημο προγραμματισμό.",
     de: "Für eine formelle Terminplanung benötigt ein Teilnehmer ein aktives verknüpftes Konto und ein E-Mail-Postfach.",
+  },
+  "Every participating tutee must read and accept the current tutee policy before formal scheduling.": {
+    zh: "进行正式排期前，每位参与的学习伙伴都必须先阅读并同意当前学习伙伴协议。",
+    es: "Cada estudiante participante debe leer y aceptar la política actual de estudiantes antes de la programación formal.",
+    fr: "Chaque élève participant doit lire et accepter la politique actuelle des élèves avant la planification officielle.",
+    ja: "正式な日程調整の前に、参加するすべての生徒が現在の生徒規約を読んで同意する必要があります。",
+    ko: "공식 일정 조정을 진행하려면 참여하는 모든 학생이 현재 학생 정책을 읽고 동의해야 합니다.",
+    el: "Κάθε συμμετέχων μαθητής πρέπει να διαβάσει και να αποδεχτεί την τρέχουσα πολιτική μαθητών πριν από τον επίσημο προγραμματισμό.",
+    de: "Jeder teilnehmende Lernende muss die aktuelle Richtlinie für Lernende lesen und akzeptieren, bevor eine formelle Terminplanung erfolgen kann.",
   },
   "This request key was already used with different choices.": {
     zh: "此请求凭证已用于其他选项。",

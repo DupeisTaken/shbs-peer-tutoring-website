@@ -6,6 +6,7 @@ import {
   plannedWindow,
   isOddSessionTime,
   SESSION_REFRESH_BOUNDARY_ERROR,
+  PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
   planningWeeks,
   addPlanningDays,
   responseDeadline,
@@ -283,7 +284,7 @@ async function requireTutor(
 async function studentOwner(
   tx: TransactionDb,
   tuteeId: string,
-  options?: { checkPolicy?: boolean },
+  options?: { checkPolicy?: boolean; policyMessage?: string },
 ) {
   tuteeId = await executionParticipantId(tx, "TUTEE", tuteeId);
   const ownership = await tx.studentProfileOwnership.findUnique({
@@ -311,7 +312,9 @@ async function studentOwner(
   await requireParticipantSourceParticipation(tx, "TUTEE", tuteeId);
   await requireSchoolParticipation(tx, account.id);
   if (options?.checkPolicy !== false) {
-    await requirePolicy(tx, account.id, "tutee-policy");
+    await requirePolicy(tx, account.id, "tutee-policy", {
+      message: options?.policyMessage,
+    });
   }
   return account;
 }
@@ -731,7 +734,7 @@ async function recipients(
   plan: RecipientPlan,
   participantIds: string[],
   strict = true,
-  options?: { checkPolicy?: boolean },
+  options?: { checkPolicy?: boolean; policyMessage?: string },
 ) {
   const executorId = plan.id ? await executionPlanTutorId(tx, plan.id, plan.tutorId) : await executionParticipantId(tx, "TUTOR", plan.tutorId);
   const tutor = executorId === plan.tutorId ? plan.tutor.user : (await tx.tutor.findUnique({ where: { id: executorId }, include: { user: true } }))?.user;
@@ -2680,7 +2683,11 @@ async function makeOffer(
   }
   const sequence = request.offers.length + 1;
   const offerId = randomUUID();
-  const audience = await recipients(tx, request.plan, people);
+  // The caller's own policy was already checked by requireTutor or respondingActor;
+  // any remaining tutee-policy failure belongs to a participating tutee.
+  const audience = await recipients(tx, request.plan, people, true, {
+    policyMessage: PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
+  });
   await tx.sessionPlanningOffer.create({
     data: {
       id: offerId,
@@ -2756,7 +2763,10 @@ async function finishAgreement(
       request.plan,
       ids(request.participantIds),
       true,
-      { checkPolicy: !automatic },
+      {
+        checkPolicy: !automatic,
+        policyMessage: PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
+      },
     );
     const owners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
     if (!audience.every((actor) => offer.responses.some((response) => response.actorKey === actor.actorKey &&
@@ -3973,8 +3983,11 @@ export async function proposeSession(
           suggestion.online !== input.online ||
           suggestion.roomId !==
             (input.online ? null : (input.roomId ?? null)) ||
-          (await studentOwner(tx, suggestion.tuteeId)).id !==
-            suggestion.actorUserId
+          (
+            await studentOwner(tx, suggestion.tuteeId, {
+              policyMessage: PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
+            })
+          ).id !== suggestion.actorUserId
         )
           return fail(
             "The suggestion changed or does not exactly match this proposal.",
@@ -4476,6 +4489,7 @@ export async function formalizeSeparateSessions(
           const owner = await studentOwner(
             tx,
             participantExecution?.tuteeId ?? tuteeId,
+            { policyMessage: PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR },
           );
           const targetOffer = customOffer ?? offer;
           const matchesParentOffer =
