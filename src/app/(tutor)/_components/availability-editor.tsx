@@ -155,6 +155,7 @@ export function AvailabilityEditor({
       }}
       onRetry={retry}
       onRetrySync={() => void refreshSavedSelection()}
+      onDismissFeedback={() => save.reset?.()}
     />
   );
 }

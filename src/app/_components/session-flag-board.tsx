@@ -21,7 +21,11 @@ import { QueryFeedback } from "./ui/query-feedback";
 import { TableDetails } from "./ui/summary-table";
 import { FieldRequirement } from "./field-requirement";
 import { FieldError } from "./ui/form-validation";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import {
   useSessionAccessDenied,
   useSessionPageScroll,
@@ -479,7 +483,9 @@ function SessionFlagDecisionModal({
                 if (!noteMissing && delay.ready()) onSubmit();
               }}
             >
-              {t(actionKey)}
+              <ReviewDelayLabel remaining={delay.remaining}>
+                {t(actionKey)}
+              </ReviewDelayLabel>
             </Button>
           )}
         </>

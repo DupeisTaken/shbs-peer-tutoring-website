@@ -556,7 +556,7 @@ export function SignupForm({
 
   if (acknowledgement) {
     return (
-      <div className="card p-5 sm:p-8">
+      <div className="card space-y-4 p-5 sm:p-8">
         {acknowledgement.recoveryDraftState &&
           acknowledgement.recoveryDraftState !== "CONSUMED" && (
             <InlineNotice tone="warning" announcement="status">
@@ -595,7 +595,7 @@ export function SignupForm({
   // These reads load the form, not an existing submitted survey.
   if ((options.isError && !options.data) || (policy.isError && !policy.data))
     return (
-      <>
+      <div className="space-y-5">
         {transition && (
           <SignupTransitionNotice
             data={transition}
@@ -618,7 +618,7 @@ export function SignupForm({
             {t("survey.retry")}
           </button>
         </section>
-      </>
+      </div>
     );
   if (
     (!options.isFetchedAfterMount && !options.isError) ||
@@ -626,7 +626,7 @@ export function SignupForm({
     (policy.isLoading && !policy.data)
   )
     return (
-      <>
+      <div className="space-y-5">
         {transition && (
           <SignupTransitionNotice
             data={transition}
@@ -638,7 +638,7 @@ export function SignupForm({
         <p role="status" className="card p-6">
           {t("workflows.loading")}
         </p>
-      </>
+      </div>
     );
   if (needsOnboarding) {
     return <OnboardingRequiredNotice />;
@@ -658,7 +658,7 @@ export function SignupForm({
     );
   }
   return (
-    <>
+    <div className="space-y-5">
       {recoveryDraft && (
         <InlineNotice announcement="status">
           {t("recoveryWorkflow.review")}
@@ -1350,6 +1350,6 @@ export function SignupForm({
           </p>
         )}
       </form>
-    </>
+    </div>
   );
 }

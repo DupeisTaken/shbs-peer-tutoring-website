@@ -29,7 +29,7 @@ import {
 } from "./identity-notice-admission";
 import { deferUntilCommit } from "~/server/db-scope";
 import { emailSender, isEmailDeliveryAvailable } from "./sender";
-import { emailUrl, notificationDestination } from "./urls";
+import { emailOrigin, emailUrl, notificationDestination } from "./urls";
 import { notificationUnsubscribeUrl } from "./unsubscribe-token";
 import { notificationEmailContent } from "./notification-copy";
 import { requestNoticeEmailCopy } from "./request-notice-copy";
@@ -46,6 +46,17 @@ import {
   notificationEmailDetail,
 } from "./notification-policy";
 import { queueEventReminders } from "./event-reminders";
+import {
+  ACCOUNT_REQUIREMENTS_CATEGORY,
+  computeNextAccountRequirementsWakeMs,
+} from "~/lib/account-requirements-reminder";
+import {
+  admitAccountRequirementsDelivery,
+  finishAccountRequirementsDelivery,
+  queueAccountRequirementsReminders,
+  type AccountRequirementsAdmissionOutcome,
+} from "./account-requirements-reminders";
+import { accountRequirementsEmailCopy } from "./account-requirements-copy";
 import {
   remindUpcomingSchoolCalendar,
   schoolCalendarEmailEligible,
@@ -417,6 +428,66 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
           );
         }
         await finishRequestDelivery(db, id, admitted.row.attemptId, accepted);
+        processed++;
+        return;
+      }
+      if (row.category === ACCOUNT_REQUIREMENTS_CATEGORY) {
+        // Validate AUTH_URL origin before admission so bad origin configuration
+        // releases the lease without spending the single weekly attempt.
+        emailOrigin();
+        const accountOutcome: AccountRequirementsAdmissionOutcome = {};
+        const admitted = await admitAccountRequirementsDelivery(
+          db,
+          id,
+          leaseUntil,
+          attemptId,
+          accountOutcome,
+        );
+        if (!admitted) {
+          if (accountOutcome.terminal && !accountOutcome.deferred) {
+            processed++;
+          }
+          return;
+        }
+        let accepted = false;
+        try {
+          const link = emailUrl(admitted.evaluation.destination);
+          await emailSender.send({
+            category: "PROGRAM",
+            to: admitted.recipient,
+            messageId: `<account-requirements-${id}@shbs-notifications>`,
+            ...accountRequirementsEmailCopy({
+              missingFields: admitted.evaluation.missingFields,
+              missingPolicies: admitted.evaluation.missingPolicies,
+              link,
+              createdAt: admitted.createdAt,
+              timeZone: admitted.timeZone,
+              locale: admitted.evaluation.locale,
+            }),
+          });
+          accepted = true;
+        } catch (error) {
+          console.error(
+            "[email-notifications] account-requirements SMTP send failed",
+            safeErrorMeta(error),
+          );
+        }
+        try {
+          await finishAccountRequirementsDelivery(
+            db,
+            id,
+            admitted.attemptId,
+            accepted,
+          );
+        } catch (error) {
+          console.error(
+            "[email-notifications] completion failed after SMTP admission",
+            safeErrorMeta(error),
+          );
+          throw new Error(
+            "Email completion failed; retained admitted delivery evidence.",
+          );
+        }
         processed++;
         return;
       }
@@ -818,6 +889,7 @@ const state = globalThis as typeof globalThis & {
 };
 const SCHOOL_CALENDAR_REMINDER_INTERVAL_MS = 5 * 60_000;
 const EVENT_REMINDER_QUEUE_INTERVAL_MS = 2 * 60_000;
+const ACCOUNT_REQUIREMENTS_QUEUE_INTERVAL_MS = 5 * 60_000;
 const IDLE_DRAIN_STEPS_MS = [30_000, 60_000, 120_000] as const;
 const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
@@ -1017,6 +1089,7 @@ export function startNotificationWorker() {
   let running = false;
   let nextCalendarReminderAt = 0;
   let nextEventReminderAt = 0;
+  let nextAccountRequirementsAt = 0;
   let idleDrainStep = 0;
   const isCurrentWorker = () =>
     state.notificationWorker === worker && !state.notificationWorkerShutdown;
@@ -1106,13 +1179,33 @@ export function startNotificationWorker() {
                     }
                   }
 
+                  let accountReqDue = false;
+                  let nextAccountReqWakeMs: number | null = null;
+                  if (probe.emailEnabled) {
+                    const accountWakeMs = computeNextAccountRequirementsWakeMs(
+                      nowMs,
+                      probe.timeZone,
+                    );
+                    if (accountWakeMs !== null) {
+                      if (accountWakeMs <= nowMs) {
+                        accountReqDue = nowMs >= nextAccountRequirementsAt;
+                        nextAccountReqWakeMs = accountReqDue
+                          ? nowMs + ACCOUNT_REQUIREMENTS_QUEUE_INTERVAL_MS
+                          : nextAccountRequirementsAt;
+                      } else {
+                        nextAccountReqWakeMs = accountWakeMs;
+                      }
+                    }
+                  }
+
                   const drainDue = probe.drainDue;
-                  if (!calDue && !eventDue && !drainDue) {
+                  if (!calDue && !eventDue && !accountReqDue && !drainDue) {
                     const candidates = [
                       nowMs + NOTIFY_SAFETY_CAP_MS,
                       probe.nextDrainAt ? probe.nextDrainAt.getTime() : null,
                       nextCalWakeMs,
                       nextEventWakeMs,
+                      nextAccountReqWakeMs,
                     ].filter((ms): ms is number => typeof ms === "number" && ms > nowMs);
                     const earliest = Math.min(...candidates);
                     const computedNextProbeAt = Math.max(nowMs + 30_000, earliest);
@@ -1164,7 +1257,21 @@ export function startNotificationWorker() {
                     }
                   }
                   if (state.notificationWorkerShutdown) return;
-                  if (drainDue || eventDue || calDue) {
+                  if (accountReqDue) {
+                    try {
+                      await queueAccountRequirementsReminders();
+                      nextAccountRequirementsAt =
+                        Date.now() + ACCOUNT_REQUIREMENTS_QUEUE_INTERVAL_MS;
+                    } catch (error) {
+                      markFailed(error);
+                      console.error(
+                        "[email-notifications] Account requirements reminder sweep failed; existing mail delivery will continue.",
+                        safeErrorMeta(error),
+                      );
+                    }
+                  }
+                  if (state.notificationWorkerShutdown) return;
+                  if (drainDue || eventDue || calDue || accountReqDue) {
                     await drainNotificationQueue();
                   }
                   if (isCurrentWorker()) {
@@ -1209,6 +1316,24 @@ export function startNotificationWorker() {
                 markFailed(error);
                 console.error(
                   "[email-notifications] Reminder sweep failed; existing mail delivery will continue.",
+                  safeErrorMeta(error),
+                );
+              }
+            }
+            if (state.notificationWorkerShutdown) return;
+            if (Date.now() >= nextAccountRequirementsAt) {
+              try {
+                const queued = await queueAccountRequirementsReminders();
+                if (queued > 0) {
+                  idleDrainStep = 0;
+                  state.notificationNextDrainAt = 0;
+                }
+                nextAccountRequirementsAt =
+                  Date.now() + ACCOUNT_REQUIREMENTS_QUEUE_INTERVAL_MS;
+              } catch (error) {
+                markFailed(error);
+                console.error(
+                  "[email-notifications] Account requirements reminder sweep failed; existing mail delivery will continue.",
                   safeErrorMeta(error),
                 );
               }

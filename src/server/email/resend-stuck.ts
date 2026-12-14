@@ -1,4 +1,9 @@
 import { programDateKey } from "~/lib/program-time";
+import {
+  ACCOUNT_REQUIREMENTS_CATEGORY,
+  ACCOUNT_REQUIREMENTS_WINDOW_MS,
+  isAccountRequirementsReminderDue,
+} from "~/lib/account-requirements-reminder";
 import { notifyAfterCommit, recordTxNotifications } from "~/server/db-scope";
 import type { NotifyEntry } from "~/server/realtime/model-channels";
 import {
@@ -115,6 +120,27 @@ export function isStuckDeliveryEligibleForRequeue(
     if (env.now.getTime() > deadlineMs) return false;
   }
 
+  if (candidate.category === ACCOUNT_REQUIREMENTS_CATEGORY) {
+    if (
+      !candidate.context ||
+      typeof candidate.context !== "object" ||
+      Array.isArray(candidate.context)
+    ) {
+      return false;
+    }
+    const scheduledAtRaw = (candidate.context as Record<string, unknown>)
+      .scheduledAt;
+    if (
+      typeof scheduledAtRaw !== "string" ||
+      !ISO_DATETIME_RE.test(scheduledAtRaw)
+    ) {
+      return false;
+    }
+    if (!isAccountRequirementsReminderDue(new Date(scheduledAtRaw), env.now)) {
+      return false;
+    }
+  }
+
   if (SCHOOL_CALENDAR_EVENTS.has(candidate.event)) {
     if (
       !candidate.context ||
@@ -212,6 +238,17 @@ export async function resendStuckEmails(
                 AND ${now} <= (context->>'startsAt')::timestamptz
                   - ((context->>'leadMinutes')::int * INTERVAL '1 minute')
                   + INTERVAL '10 minutes'
+              ELSE false
+            END
+          )
+          AND (
+            category <> 'account_requirements'
+            OR CASE
+              WHEN jsonb_typeof(context) = 'object'
+                AND (context->>'scheduledAt') ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+              THEN ${now} >= (context->>'scheduledAt')::timestamptz
+                AND ${now} < (context->>'scheduledAt')::timestamptz
+                  + (${ACCOUNT_REQUIREMENTS_WINDOW_MS / 60_000}::int * INTERVAL '1 minute')
               ELSE false
             END
           )

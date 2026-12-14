@@ -18,6 +18,7 @@ import { BellIcon } from "~/app/_components/icons";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 import { QueryFeedback } from "./ui/query-feedback";
 import { InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { Button } from "./ui/button";
 import { useSessionAccessDenied } from "./session-view-state";
 import { formatClientError } from "~/lib/client-error-message";
@@ -244,7 +245,7 @@ export function NotificationBell({
             {t("notificationPreferences.manage")}
           </Link>
         </div>
-        <div className="px-3">
+        <div className="space-y-2 px-3 py-2 empty:hidden">
           {denied ? (
             <StatePanel
               kind="denied"
@@ -303,9 +304,16 @@ export function NotificationBell({
             />
           )}
           {!denied && mutationError && (
-            <InlineNotice tone="error" announcement="alert">
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => {
+                markOne.reset?.();
+                markAll.reset?.();
+              }}
+            >
               {formatClientError(mutationError, t)}
-            </InlineNotice>
+            </StatusToast>
           )}
         </div>
         <ul

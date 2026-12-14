@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   peekRateLimit,
@@ -244,5 +246,140 @@ describe("sessionPlanning.pollFingerprint live-poll rate-limit gating", () => {
       peekRateLimit("live-poll:fp:global", { max: 2_400, windowMs: 60_000 })
         .remaining,
     ).toBe(2_399);
+  });
+
+  it("references only valid Prisma schema tables and columns and preserves policy_owners guards", async () => {
+    let capturedSql = "";
+    const fakeDb = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        capturedSql = strings.join("?");
+        return [baseRow()];
+      }),
+    };
+
+    await readSchedulePollFingerprint(
+      fakeDb as never,
+      { id: "user-1", tutorId: "tutor-1" },
+      {
+        role: "tutor",
+        includeRecurringSchedule: true,
+        includeInterviews: true,
+        includeMeetings: true,
+      },
+      new Date("2026-10-26T08:00:00.000Z"),
+    );
+
+    expect(capturedSql).toContain('r."sourceUserId"');
+    expect(capturedSql).toContain('r."readerUserId"');
+    expect(capturedSql).toContain("r.state = 'ASSIGNED'");
+    expect(capturedSql).toContain(
+      'JOIN retirement_family f ON f.id = r."sourceUserId"',
+    );
+    expect(capturedSql).toContain('src."mergedIntoId" IS NOT NULL');
+    expect(capturedSql).toContain('src."recoveryVoidedAt" IS NULL');
+    expect(capturedSql).not.toContain("retiredUserId");
+    expect(capturedSql).not.toContain("ownerUserId");
+
+    // Parse every Prisma model and its fields from prisma/schema.prisma.
+    const schema = readFileSync(
+      resolve(process.cwd(), "prisma/schema.prisma"),
+      "utf8",
+    );
+    const models = new Map<string, Set<string>>();
+    for (const match of schema.matchAll(/model\s+(\w+)\s*\{([\s\S]*?)\n\}/g)) {
+      const fields = new Set<string>();
+      for (const line of match[2]!.split(/\r?\n/)) {
+        const field = /^\s+(\w+)\s+/.exec(line);
+        if (field && !field[1]!.startsWith("@") && !field[1]!.startsWith("/")) {
+          fields.add(field[1]!);
+        }
+      }
+      models.set(match[1]!, fields);
+    }
+
+    // Every referenced quoted table in the SQL must exist in prisma/schema.prisma.
+    const tableRefs = [
+      ...capturedSql.matchAll(/(?:FROM|JOIN)\s+"(\w+)"(?:\s+(\w+))?/g),
+    ];
+    expect(tableRefs.length).toBeGreaterThan(20);
+    const sqlKeywords = new Set([
+      "ON",
+      "WHERE",
+      "LEFT",
+      "RIGHT",
+      "INNER",
+      "CROSS",
+      "UNION",
+      "SELECT",
+    ]);
+
+    // Validate every subquery/CTE scope independently (innermost parenthesized
+    // subqueries first, then CTEs and the outer SELECT) so shared short aliases
+    // like `pa` (`PolicyAcceptance` inside EXISTS vs `participant_agg` outside)
+    // are checked strictly against the table(s) bound in their own scope.
+    const validateScope = (scopeSql: string) => {
+      const aliases = new Map<string, Set<string>>();
+      for (const m of scopeSql.matchAll(
+        /(?:FROM|JOIN)\s+"(\w+)"(?:\s+(\w+))?/g,
+      )) {
+        const table = m[1]!;
+        expect(
+          models.has(table),
+          `Missing model ${table} in schema.prisma`,
+        ).toBe(true);
+        const alias = m[2];
+        if (alias && !sqlKeywords.has(alias.toUpperCase())) {
+          if (!aliases.has(alias)) aliases.set(alias, new Set());
+          aliases.get(alias)!.add(table);
+        }
+      }
+      for (const m of scopeSql.matchAll(
+        /\b(\w+)\."(\w+)"|\b(\w+)\.([a-z][a-zA-Z0-9_]*)\b/g,
+      )) {
+        const alias = m[1] ?? m[3]!;
+        const col = m[2] ?? m[4]!;
+        const tables = aliases.get(alias);
+        if (!tables) continue;
+        const valid = [...tables].some((t) => models.get(t)?.has(col));
+        expect(
+          valid,
+          `Column ${alias}.${col} does not exist on ${[...tables].join(", ")}`,
+        ).toBe(true);
+      }
+    };
+
+    // Extract balanced parenthesized subqueries (innermost first) so each CTE
+    // and subquery validates aliases strictly against its own FROM/JOIN tables
+    // without leaking aliases across sibling CTEs or derived-table wrappers.
+    const extractBalancedScopes = (sql: string): string[] => {
+      const scopes: string[] = [];
+      let text = sql;
+      for (;;) {
+        const stack: number[] = [];
+        let found: [number, number] | null = null;
+        for (let i = 0; i < text.length; i++) {
+          if (text[i] === "(") {
+            stack.push(i);
+          } else if (text[i] === ")" && stack.length > 0) {
+            const start = stack.pop()!;
+            const inner = text.slice(start + 1, i);
+            if (/^\s*SELECT\b/i.test(inner)) {
+              found = [start, i];
+              break;
+            }
+          }
+        }
+        if (!found) break;
+        const [start, end] = found;
+        scopes.push(text.slice(start + 1, end));
+        text = `${text.slice(0, start)}(/*validated*/)${text.slice(end + 1)}`;
+      }
+      scopes.push(text);
+      return scopes;
+    };
+
+    for (const scope of extractBalancedScopes(capturedSql)) {
+      validateScope(scope);
+    }
   });
 });

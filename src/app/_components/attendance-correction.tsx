@@ -4,7 +4,11 @@ import { useTranslations } from "next-intl";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { useDialogPending } from "./ui/modal";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 
 const ratings = [
   "ratingPreparedness",
@@ -347,7 +351,7 @@ function AttendanceCorrectionForm({
           <textarea className="input" name="reason" required />
         </label>
         <p className="muted text-sm">{common("approvals.reversalHelp")}</p>
-        <div className="space-y-2 sm:col-span-2">
+        <div className="sm:col-span-2">
           <ReviewCountdown
             id={delay.descriptionId}
             remaining={delay.remaining}
@@ -359,7 +363,9 @@ function AttendanceCorrectionForm({
               delay.remaining > 0 ? delay.descriptionId : undefined
             }
           >
-            {t("save")}
+            <ReviewDelayLabel remaining={delay.remaining}>
+              {t("save")}
+            </ReviewDelayLabel>
           </button>
         </div>
         {saveError &&

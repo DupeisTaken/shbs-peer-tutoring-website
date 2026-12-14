@@ -324,10 +324,41 @@ export function MessageInbox({
     requestedFocus.current = replyOpener.current;
     setFocusRequest((request) => request + 1);
   }
+  const statusToasts = (
+    <>
+      {send.isSuccess && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => send.reset?.()}
+        >
+          {m("sentCount", { count: send.data.count })}
+        </StatusToast>
+      )}
+      {send.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => send.reset?.()}
+        >
+          {localizeAccountError(send.error.message, locale)}
+        </StatusToast>
+      )}
+      {read.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => read.reset?.()}
+        >
+          {localizeAccountError(read.error.message, locale)}
+        </StatusToast>
+      )}
+    </>
+  );
   // Keep the private draft owner mounted while its optional dialog is closed.
   // The dialog receives only this owner's write, so pending sends block dismissal.
-  if (dialog && !dialog.open) return null;
-  const content = concealScope ? (
+  const showBody = !dialog || dialog.open;
+  const content = !showBody ? null : concealScope ? (
     <StatePanel
       kind="denied"
       title={recovery("accessDenied")}
@@ -531,7 +562,7 @@ export function MessageInbox({
               })}
             </div>
             {contacts.error && (
-              <div role="alert">
+              <div role="alert" className="space-y-2">
                 <p>{localizeAccountError(contacts.error.message, locale)}</p>
                 <Button size="compact" onClick={() => void contacts.refetch()}>
                   {m("retry")}
@@ -607,11 +638,6 @@ export function MessageInbox({
               </Button>
             )}
           </FormActions>
-          {send.isSuccess && (
-            <StatusToast tone="success" announcement="status">
-              {m("sentCount", { count: send.data.count })}
-            </StatusToast>
-          )}
           {sendRefreshFailed && (
             <InlineNotice
               tone="warning"
@@ -629,28 +655,20 @@ export function MessageInbox({
               {planning("savedRefreshFailed")}
             </InlineNotice>
           )}
-          {send.error && (
-            <p role="alert">{localizeAccountError(send.error.message, locale)}</p>
-          )}
         </form>
         <section className="min-w-0 space-y-4" aria-label={m("inbox")}>
           <h2 className="section-title">{m("inbox")}</h2>
           {inbox.isLoading && (
             <StatePanel kind="loading" title={m("loading")} />
           )}
-          {(inbox.error ?? read.error) && (
+          {inbox.error && (
             <StatePanel
               kind="error"
-              title={localizeAccountError(
-                (inbox.error ?? read.error)!.message,
-                locale,
-              )}
+              title={localizeAccountError(inbox.error.message, locale)}
               action={
-                inbox.error ? (
-                  <Button size="compact" onClick={() => void inbox.refetch()}>
-                    {m("retry")}
-                  </Button>
-                ) : undefined
+                <Button size="compact" onClick={() => void inbox.refetch()}>
+                  {m("retry")}
+                </Button>
               }
             />
           )}
@@ -722,19 +740,26 @@ export function MessageInbox({
       </div>
     </div>
   );
-  return dialog ? (
-    <ProfileDialog
-      size="wide"
-      title={dialog.title}
-      pending={send.isPending}
-      onClose={() => {
-        if (!sendAdmission.current && !send.isPending) dialog.onClose();
-      }}
-    >
-      {content}
-    </ProfileDialog>
-  ) : (
-    content
+  return (
+    <>
+      {statusToasts}
+      {dialog ? (
+        dialog.open ? (
+          <ProfileDialog
+            size="wide"
+            title={dialog.title}
+            pending={send.isPending}
+            onClose={() => {
+              if (!sendAdmission.current && !send.isPending) dialog.onClose();
+            }}
+          >
+            {content}
+          </ProfileDialog>
+        ) : null
+      ) : (
+        content
+      )}
+    </>
   );
 }
 

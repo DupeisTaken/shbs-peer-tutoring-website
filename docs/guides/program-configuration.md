@@ -151,7 +151,12 @@ Notifications**:
   Admin/Head apply it (Coordinators propose). Disabling cancels pending optional
   notices while keeping personal preferences. Essential security alerts,
   `SessionNotice` scheduling mail, and public-request invalidity/clear notices
-  remain independent of this switch.
+  remain independent of this switch. When enabled, the notification worker also
+  sends an automatic weekly reminder every Monday at 12:00 (program time zone)
+  to active tutors, tutees, and Crew whose required account information or
+  current policy confirmations are incomplete; these compliance reminders go to
+  verified primary addresses regardless of personal opt-in preferences and stop
+  automatically once completed.
 - **Required notifications:** Admin/Head only (no Coordinator proposals). Lock
   **Unread badge** and/or **Email** on per category (upcoming reminders are
   email-only). Locked controls show checked/disabled in user settings while

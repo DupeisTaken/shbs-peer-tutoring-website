@@ -31,7 +31,7 @@ it("uses the established recipient's Chinese preference for sign-in mail", async
   await issueLoginCode(USER_ID, 0);
   const message = send.mock.calls.at(-1)![0];
   expect(message.presentation?.locale).toBe("zh");
-  expect(message.subject).toBe("你的登录验证码");
+  expect(message.subject).toBe("登录验证码");
   expect(message.text).toContain("10 分钟");
   expect(message.text).not.toContain("Enter this");
   expect(message.text).toContain("请立即修改密码或联系项目团队");
@@ -41,7 +41,7 @@ it("uses English alone by default for sign-in instructions and unexpected-activi
   await issueLoginCode(USER_ID, 0);
   const message = send.mock.calls.at(-1)![0];
   expect(message.presentation?.locale).toBe("en");
-  expect(message.subject).toBe("Your sign-in code");
+  expect(message.subject).toBe("Sign-In Code");
   expect(message.text).toContain("10 minutes");
   expect(message.text).toContain("Change your password right away or contact the program team");
   expect(message.text).not.toContain("验证码");

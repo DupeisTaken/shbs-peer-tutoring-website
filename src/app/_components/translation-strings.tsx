@@ -125,7 +125,7 @@ const StringRow = memo(function StringRow({
   const overridden = item.override !== null;
 
   return (
-    <div className="border-b border-slate-100 py-2.5 last:border-0">
+    <div className="space-y-2 border-b border-slate-100 py-2.5 last:border-0">
       <div className="flex flex-wrap items-center gap-2">
         <code className="text-[11px] text-slate-600">{item.key}</code>
         {overridden && (
@@ -689,7 +689,9 @@ export function TranslationStrings({
       {/* Optional reference languages: shown (read-only) under English in every row. */}
       {langOptions.some((l) => l.code !== locale && l.code !== "en") && (
         <FilterToolbar label={t("localization.reference")}>
-          <span className="label self-center">{t("localization.reference")}</span>
+          <span className="label mb-0 self-center">
+            {t("localization.reference")}
+          </span>
           {langOptions
             .filter((l) => l.code !== locale && l.code !== "en")
             .map((l) => {

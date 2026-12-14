@@ -372,7 +372,7 @@ it("reviews named opt-out requests with 3s delay, guards same-turn writes, and k
 
   const review = openOptOut();
   const confirm = review.getByRole<HTMLButtonElement>("button", {
-    name: en.tutor.settings.optOutBtn,
+    name: "Confirm in 3s",
   });
   expect(confirm.disabled).toBe(true);
   expect(review.getByRole("status").textContent).toBe("Confirm in 3s");

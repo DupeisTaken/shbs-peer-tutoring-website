@@ -119,6 +119,7 @@ export function StudentPortal({
   });
   const [appealingCard, setAppealingCard] = useState<string | null>(null);
   const [appealBody, setAppealBody] = useState("");
+  const [appealSavedSeq, setAppealSavedSeq] = useState(0);
   const [acceptedAppeals, setAcceptedAppeals] = useState<Set<string>>(
     () => new Set(),
   );
@@ -128,6 +129,7 @@ export function StudentPortal({
       // Accepted writes are final even when the following read fails. Never offer a replay.
       setAcceptedAppeals((ids) => new Set(ids).add(variables.cardId));
       setAppealingCard(null);
+      setAppealSavedSeq((value) => value + 1);
       resetAppealValidation();
       return data.refetch();
     },
@@ -213,6 +215,16 @@ export function StudentPortal({
   return (
     <div className="space-y-6">
       {feedback}
+      {appealSavedSeq > 0 && (
+        <StatusToast
+          key={`appeal-saved-${appealSavedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setAppealSavedSeq(0)}
+        >
+          {t("saved")}
+        </StatusToast>
+      )}
       {appeal.error && (
         <StatusToast
           tone="error"
@@ -320,15 +332,15 @@ export function StudentPortal({
       {(view === "all" || view === "schedule") && (
         <section className="space-y-5">
           <SessionAgenda role="tutee" />
-          <div className="card p-4 sm:p-5">
+          <div className="card space-y-4 p-4 sm:p-5">
             <h2 className="section-title">{portal("weeklyArrangements")}</h2>
             <ProgramCalendarNotice />
             <SchoolCalendarNotice />
             {!schedule.length && (
-              <p className="muted mt-3">{portal("scheduleEmpty")}</p>
+              <p className="muted">{portal("scheduleEmpty")}</p>
             )}
             {schedule.map((p) => (
-              <div key={p.id} className="mt-3 rounded-lg bg-slate-50 p-4">
+              <div key={p.id} className="space-y-1 rounded-lg bg-slate-50 p-4">
                 <p className="font-semibold">
                   {p.subject} ·{" "}
                   <ParticipantName
@@ -426,7 +438,7 @@ export function StudentPortal({
               return (
                 <div
                   key={card.id}
-                  className="rounded-lg border border-slate-200 p-4"
+                  className="space-y-2 rounded-lg border border-slate-200 p-4"
                 >
                   <p className="flex flex-wrap items-center gap-2 font-medium">
                     <span

@@ -3,7 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 
 /**
  * A calm, deliberate confirm / prompt dialog that replaces the native `window.confirm` and
@@ -152,7 +156,9 @@ function DialogView({
                 onConfirm(isPrompt ? value.trim() : undefined);
             }}
           >
-            {state.confirmLabel}
+            <ReviewDelayLabel remaining={delay.remaining}>
+              {state.confirmLabel}
+            </ReviewDelayLabel>
           </Button>
         </>
       }

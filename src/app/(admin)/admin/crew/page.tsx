@@ -161,33 +161,35 @@ export default function CrewPage() {
         <div className="flex items-center justify-between px-5 py-4">
           <h2 className="section-title">{title}</h2>
         </div>
-        {rosterDenied ? (
-          <StatePanel
-            kind="denied"
-            title={t("managementRecovery.denied", { section: title })}
-            action={
-              <Button disabled={roster.isFetching} onClick={retry}>
-                {t("managementRecovery.retry", { section: title })}
-              </Button>
-            }
-          />
-        ) : (
-          <QueryFeedback
-            hasData={roster.data !== undefined}
-            loading={roster.data === undefined}
-            error={!!roster.error}
-            retrying={roster.isFetching}
-            loadingTitle={t("managementRecovery.loading", { section: title })}
-            errorTitle={t(
-              roster.data === undefined
-                ? "managementRecovery.loadFailed"
-                : "managementRecovery.refreshFailed",
-              { section: title },
-            )}
-            retryLabel={t("managementRecovery.retry", { section: title })}
-            onRetry={retry}
-          />
-        )}
+        <div className="px-5 pb-4 empty:hidden">
+          {rosterDenied ? (
+            <StatePanel
+              kind="denied"
+              title={t("managementRecovery.denied", { section: title })}
+              action={
+                <Button disabled={roster.isFetching} onClick={retry}>
+                  {t("managementRecovery.retry", { section: title })}
+                </Button>
+              }
+            />
+          ) : (
+            <QueryFeedback
+              hasData={roster.data !== undefined}
+              loading={roster.data === undefined}
+              error={!!roster.error}
+              retrying={roster.isFetching}
+              loadingTitle={t("managementRecovery.loading", { section: title })}
+              errorTitle={t(
+                roster.data === undefined
+                  ? "managementRecovery.loadFailed"
+                  : "managementRecovery.refreshFailed",
+                { section: title },
+              )}
+              retryLabel={t("managementRecovery.retry", { section: title })}
+              onRetry={retry}
+            />
+          )}
+        </div>
         {!rosterDenied && roster.data !== undefined && (
           <SummaryTable sortable label={title}>
             <thead>

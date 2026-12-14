@@ -435,6 +435,18 @@ describe("localizeAccountError", () => {
         "Read and accept the current policy before participating.",
         "参与前请先阅读并同意当前协议。",
       ],
+      [
+        "Every participating tutee must read and accept the current tutee policy before formal scheduling.",
+        "进行正式排期前，每位参与的学习伙伴都必须先阅读并同意当前学习伙伴协议。",
+      ],
+      [
+        "The tutor must read and accept the current tutor policy before reentry can be approved.",
+        "批准重新加入前，辅导伙伴必须先阅读并同意当前辅导伙伴协议。",
+      ],
+      [
+        "The assigned interview chair must read and accept the current tutor policy before this decision can be applied.",
+        "应用此决定前，指定的面试组长必须先阅读并同意当前辅导伙伴协议。",
+      ],
       // student-survey.ts
       ["Please wait before trying again.", "请稍候再试。"],
       [

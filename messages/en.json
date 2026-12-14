@@ -2585,8 +2585,8 @@
       "staffAuditReadOnly": "The Audit Log is an immutable record of applied changes and decisions. Last-resort reversals are handled only through Admission Recovery.",
       "staffMeetingOverrideWarning": "Overriding already-recorded meeting attendance recalculates meeting service hours. Confirm only for verified errors.",
       "staffCardRemovalWarning": "Validating this card will trigger automatic disciplinary removal and detach this tutee's active assignments.",
-      "staffManualIssuance": "Manual Invitation Code (Last Resort)",
-      "staffCombineSection": "Combine Duplicate Records (Last Resort)",
+      "staffManualIssuance": "Manual Invitation Code",
+      "staffCombineSection": "Combine Duplicate Records",
       "confirmReinstateUserTitle": "Reinstate Suspended Account?",
       "confirmReinstateUser": "Reinstate this login directly? Normal reinstatement goes through account appeal review, and direct reinstatement automatically closes any pending appeals.",
       "confirmRequeueTuteesTitle": "Re-Queue Tutor's Active Tutees?",
@@ -7047,17 +7047,17 @@
       "action": "Review tutor applications"
     },
     "qualification_requested": {
-      "title": "Additional Qualification Request",
+      "title": "Qualification Request",
       "body": "A tutor requested an additional subject or level.",
       "action": "Review qualification request"
     },
     "qualification_approved": {
-      "title": "Qualification Request Approved",
+      "title": "Qualification Approved",
       "body": "Your additional qualification request was approved. Review the updated qualifications on your dashboard.",
       "action": "View qualifications"
     },
     "qualification_rejected": {
-      "title": "Qualification Request Declined",
+      "title": "Qualification Declined",
       "body": "Your additional qualification request was declined. Review the decision in your request history.",
       "action": "Review qualification decision"
     },
@@ -7092,12 +7092,12 @@
       "action": "Review interview"
     },
     "management_review_pending": {
-      "title": "Management Change Awaiting Review",
+      "title": "Management Review Needed",
       "body": "A proposed management change is waiting for your approval before it takes effect.",
       "action": "Review management change"
     },
     "management_head_review_pending": {
-      "title": "Management Change Awaiting Head Review",
+      "title": "Head Review Needed",
       "body": "A proposed management change needs Head approval before it takes effect.",
       "action": "Review management change"
     },
@@ -7122,12 +7122,12 @@
       "action": "Read announcement"
     },
     "tutor_optout_requested": {
-      "title": "Tutor Opt-Out Request Awaiting Review",
+      "title": "Tutor Opt-Out Request",
       "body": "A tutor requested to opt out. Their participation stays active until approved after the cooldown.",
       "action": "Review tutor requests"
     },
     "tutor_reentry_requested": {
-      "title": "Tutor Reentry Request Awaiting Review",
+      "title": "Tutor Reentry Request",
       "body": "A tutor requested to rejoin.",
       "action": "Review tutor requests"
     },
@@ -7157,7 +7157,7 @@
       "action": "Review participation decision"
     },
     "tutee_optout_requested": {
-      "title": "Tutee Withdrawal Awaiting Review",
+      "title": "Tutee Withdrawal Request",
       "body": "A tutor relayed a tutee withdrawal request. It will auto-approve after the cooldown unless cancelled.",
       "action": "Review tutee requests"
     },
@@ -7167,12 +7167,12 @@
       "action": "Review assignment"
     },
     "tutee_removed": {
-      "title": "Tutee Removed from Current Roster",
+      "title": "Tutee Removed",
       "body": "A tutee was removed from the current roster.",
       "action": "Review roster update"
     },
     "attendance_cards_pending": {
-      "title": "Discipline Cards Awaiting Review",
+      "title": "Discipline Card Review",
       "body": "{count, plural, one {# discipline card request} other {# discipline card requests}} awaiting review.",
       "action": "Review discipline cards",
       "bodyWithoutCount": "Discipline card requests are awaiting review."
@@ -7193,7 +7193,7 @@
       "action": "Review attendance decision"
     },
     "attendance_review_escalated": {
-      "title": "Attendance Flag Escalated for Review",
+      "title": "Attendance Flag Escalated",
       "body": "An attendance flag was escalated for further review. No penalty has been applied yet.",
       "action": "Review attendance decision"
     },
@@ -7214,7 +7214,7 @@
       "action": "Open your workspace"
     },
     "account_appeal_requested": {
-      "title": "Account Appeal Awaiting Review",
+      "title": "Account Appeal Pending",
       "body": "A suspended account submitted an appeal.",
       "action": "Review account appeal"
     },
@@ -7229,7 +7229,7 @@
       "action": "Review appeal decision"
     },
     "record_corrected": {
-      "title": "Management Record Correction Applied",
+      "title": "Record Correction Applied",
       "body": "Management corrected a record. View the details in the audit log.",
       "action": "Review audit evidence"
     },
@@ -7239,7 +7239,7 @@
       "action": "Review feedback"
     },
     "tutee_card_appeal": {
-      "title": "Tutee Card Appeal Awaiting Review",
+      "title": "Tutee Card Appeal",
       "body": "A tutee appealed a discipline card.",
       "action": "Review card appeal"
     },
@@ -7269,7 +7269,7 @@
       "action": "Review request history"
     },
     "student_withdrawal_pending": {
-      "title": "Withdrawal Request Awaiting Review",
+      "title": "Withdrawal Review Needed",
       "body": "A withdrawal request is awaiting review. Tutoring continues until it is approved.",
       "action": "Review withdrawal request"
     },
@@ -7284,12 +7284,12 @@
       "action": "Review withdrawal decision"
     },
     "student_schedule_review_pending": {
-      "title": "Tutor Schedule Conflict Awaiting Review",
+      "title": "Schedule Conflict Review",
       "body": "A tutor reported a schedule conflict for an assignment.",
       "action": "Review schedule conflict"
     },
     "student_schedule_review_approved": {
-      "title": "Schedule Conflict Approved; Rematching Needed",
+      "title": "Conflict Approved: Rematch",
       "body": "A schedule conflict was approved and the assignment was removed. Open the request to arrange a new match.",
       "action": "Review rematching request"
     },
@@ -7299,27 +7299,27 @@
       "action": "Review schedule decision"
     },
     "tutor_reactivated": {
-      "title": "Tutor Participation Reactivated",
+      "title": "Tutor Reactivated",
       "body": "A tutor became available for this term.",
       "action": "Review tutor roster"
     },
     "tutor_opted_out": {
-      "title": "Tutor Opted Out for This Term",
+      "title": "Tutor Opted Out",
       "body": "A tutor opted out for this term.",
       "action": "Review tutor roster"
     },
     "meeting_absence_excused": {
-      "title": "Tutor Meeting Absence Excused",
+      "title": "Meeting Absence Excused",
       "body": "A tutor excused themselves from an upcoming meeting. Open Meetings to view details.",
       "action": "Review meeting attendance"
     },
     "school_departure_updated": {
-      "title": "School Participation Status Updated",
+      "title": "School Status Updated",
       "body": "Your school participation status was updated. Check your account for details.",
       "action": "Review school participation"
     },
     "request_invalidity_appeal_pending": {
-      "title": "Invalid Request Appeal Awaiting Review",
+      "title": "Request Appeal Pending",
       "body": "A submitter appealed an invalid-request flag. Review the appeal on the linked request.",
       "action": "Review invalid request appeal"
     },
@@ -7344,7 +7344,7 @@
       "action": "Review school schedule"
     },
     "school_calendar_upcoming": {
-      "title": "Upcoming School Schedule Override",
+      "title": "Upcoming Schedule Change",
       "body": "Reminder for {date}: {schedule}. Review your potentially affected tutoring sessions.",
       "action": "Review school schedule"
     },
@@ -7356,7 +7356,7 @@
       "action": "Review signup draft"
     },
     "student_continuation_released": {
-      "title": "Continued Tutoring Assignment Released",
+      "title": "Continued Pairing Released",
       "body": "A continued tutoring assignment was released after availability changed. Your signup request stays open for reassignment.",
       "action": "Review retained signup request"
     },
@@ -7381,32 +7381,32 @@
       "action": "Review room assignment"
     },
     "scheduled_refresh_completed": {
-      "title": "Scheduled Program Refresh Completed",
+      "title": "Program Refresh Completed",
       "body": "The scheduled program refresh completed. Check the active period and signup settings.",
       "action": "Review program settings"
     },
     "scheduled_refresh_blocked": {
-      "title": "Scheduled Program Refresh Needs Review",
+      "title": "Program Refresh Blocked",
       "body": "The scheduled program refresh could not run. Review the settings and schedule it again.",
       "action": "Review refresh schedule"
     },
     "student_subject_drop_pending": {
-      "title": "Single-Subject Drop Awaiting Review",
+      "title": "Subject Drop Review",
       "body": "A tutee requested to drop one assigned subject while keeping other tutoring.",
       "action": "Review subject drop"
     },
     "student_subject_drop_approved": {
-      "title": "Single-Subject Drop Approved",
+      "title": "Subject Drop Approved",
       "body": "A single-subject drop request was approved. Other subjects remain active.",
       "action": "Review subject drop decision"
     },
     "student_subject_drop_declined": {
-      "title": "Single-Subject Drop Declined",
+      "title": "Subject Drop Declined",
       "body": "A single-subject drop request was declined. The assignment remains in place.",
       "action": "Review subject drop decision"
     },
     "student_subject_reopened": {
-      "title": "Dropped Subject Reopened for Matching",
+      "title": "Dropped Subject Reopened",
       "body": "A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset.",
       "action": "Review matching request"
     }

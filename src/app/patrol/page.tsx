@@ -147,13 +147,22 @@ export default function PatrolPage() {
     if (draftRevoked) lastSubmission.current = null;
   }, [draftRevoked]);
 
+  const [submitSeq, setSubmitSeq] = useState(0);
+  const [recallSaved, setRecallSaved] = useState(false);
+  const [reentrySaved, setReentrySaved] = useState(false);
   const refetchStatus = () => utils.crew.myStatus.invalidate();
   const optOut = api.crew.requestOptOut.useMutation();
   const recall = api.crew.recallOptOut.useMutation({
-    onSuccess: refetchStatus,
+    onSuccess: async () => {
+      setRecallSaved(true);
+      await refetchStatus();
+    },
   });
   const reentry = api.crew.requestReentry.useMutation({
-    onSuccess: refetchStatus,
+    onSuccess: async () => {
+      setReentrySaved(true);
+      await refetchStatus();
+    },
   });
   const membershipBusy =
     optOut.isPending ||
@@ -177,6 +186,15 @@ export default function PatrolPage() {
   useEffect(() => {
     if (statusHidden || draftRevoked) revokeOptOut();
   }, [statusHidden, draftRevoked, revokeOptOut]);
+  const hadOptOutDialog = useRef(false);
+  const resetOptOut = optOut.reset;
+  useEffect(() => {
+    const isOpen = Boolean(optOutReview.dialog);
+    if (hadOptOutDialog.current && !isOpen) {
+      resetOptOut?.();
+    }
+    hadOptOutDialog.current = isOpen;
+  }, [optOutReview.dialog, resetOptOut]);
   const optOutBlocked = !optOutAllowed || optOutReview.blocked(optOutKey);
   const reviewOptOut = () => {
     if (optOutBlocked || !optOutAllowedNow.current) return;
@@ -212,6 +230,7 @@ export default function PatrolPage() {
       lastSubmission.current = null;
       setCounts({});
       setNote("");
+      setSubmitSeq((value) => value + 1);
       await Promise.all([
         utils.crew.patrolConfig.invalidate(),
         utils.crew.myPatrols.invalidate(),
@@ -384,11 +403,6 @@ export default function PatrolPage() {
           </Button>
         </div>
       )}
-      {(optOut.error ?? recall.error) && (
-        <p role="alert" className="mt-2 text-sm text-red-600">
-          {(optOut.error ?? recall.error)?.message}
-        </p>
-      )}
     </section>
   );
 
@@ -503,11 +517,6 @@ export default function PatrolPage() {
               >
                 {t("crew.patrol.reentry.request")}
               </button>
-            )}
-            {reentry.error && (
-              <p role="alert" className="mt-2 text-sm text-red-700">
-                <AcademicError message={reentry.error.message} selfService />
-              </p>
             )}
           </div>
         </section>
@@ -685,7 +694,12 @@ export default function PatrolPage() {
                         : t("crew.patrol.submit", { count: recorded })}
                     </button>
                     {submit.isSuccess && (
-                      <StatusToast tone="success" announcement="status">
+                      <StatusToast
+                        key={`patrol-submit-${submitSeq}`}
+                        tone="success"
+                        announcement="status"
+                        onDismiss={() => submit.reset?.()}
+                      >
                         {t(
                           submit.data?.hours === 0
                             ? "crew.patrol.recordedWithoutCredit"
@@ -694,7 +708,11 @@ export default function PatrolPage() {
                       </StatusToast>
                     )}
                     {submit.error && (
-                      <StatusToast tone="error" announcement="alert">
+                      <StatusToast
+                        tone="error"
+                        announcement="alert"
+                        onDismiss={() => submit.reset?.()}
+                      >
                         {submit.error.message}
                       </StatusToast>
                     )}
@@ -720,6 +738,53 @@ export default function PatrolPage() {
             </>
           )}
         </>
+      )}
+      {recallSaved && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setRecallSaved(false)}
+        >
+          {t("workflows.saved")}
+        </StatusToast>
+      )}
+      {reentrySaved && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setReentrySaved(false)}
+        >
+          {t("crew.patrol.reentry.pending")}
+        </StatusToast>
+      )}
+      {optOut.error && !optOutReview.dialog && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => optOut.reset?.()}
+        >
+          {optOut.error.message}
+        </StatusToast>
+      )}
+      {recall.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => recall.reset?.()}
+        >
+          {recall.error.message}
+        </StatusToast>
+      )}
+      {reentry.error && (
+        <StatusToast
+          key={reentry.error.message}
+          tone="error"
+          announcement="alert"
+          autoDismiss={reentry.error.message !== "ACADEMIC_CONFIRMATION_REQUIRED"}
+          onDismiss={() => reentry.reset?.()}
+        >
+          <AcademicError message={reentry.error.message} selfService />
+        </StatusToast>
       )}
       {!statusHidden && !draftRevoked && optOutReview.dialog}
     </div>

@@ -413,7 +413,7 @@ it.each(["en", "zh"] as const)("emails both remaining signup steps in %s with a 
   const accepted = await staged(await answers(), randomUUID(), undefined, locale);
   const message = fixtures.send.mock.lastCall![0];
   expect(message.presentation?.locale).toBe(locale);
-  expect(message.subject).toBe(locale === "zh" ? "验证辅导报名邮箱" : "Verify your tutoring signup");
+  expect(message.subject).toBe(locale === "zh" ? "验证辅导报名邮箱" : "Verify Tutoring Signup");
   expect(message.text).toContain(locale === "zh" ? "报名尚未完成" : "signup is not complete");
   expect(message.text).toContain(locale === "zh" ? "登录或设置账号并确认申请" : "sign in or set up your account to confirm");
   expect(message.text).toContain(locale === "zh" ? "原本的排队顺序也会保留" : "original place in line is kept");

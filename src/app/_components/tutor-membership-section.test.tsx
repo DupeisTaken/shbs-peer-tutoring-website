@@ -195,16 +195,18 @@ it("opens a named opt-out review with a 3-second countdown and shows the 7-day e
   expect(within(dialog).getByText("Preparing for exams")).toBeTruthy();
 
   const confirmBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
-    name: en.tutor.settings.optOutBtn,
+    name: "Confirm in 3s",
   });
   expect(confirmBtn.disabled).toBe(true);
   expect(within(dialog).getByRole("timer")).toBeTruthy();
 
   advanceClock(2_999);
   expect(confirmBtn.disabled).toBe(true);
+  expect(confirmBtn.textContent).toBe("Confirm in 1s");
 
   advanceClock(1);
   expect(confirmBtn.disabled).toBe(false);
+  expect(confirmBtn.textContent).toBe(en.tutor.settings.optOutBtn);
 
   const pendingRequest: StatusRequest = {
     id: "req-1",

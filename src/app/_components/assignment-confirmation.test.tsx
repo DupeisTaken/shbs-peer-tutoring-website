@@ -123,12 +123,19 @@ it("shows the mismatch and enables explicit confirmation at exactly 2000ms", asy
   expect(
     screen.getByText("Ada has no approved qualification for Math."),
   ).toBeTruthy();
+  const initialStatus = screen.getByRole("status");
+  expect(initialStatus.textContent).toBe("Confirm in 2s");
   await act(() => vi.advanceTimersByTime(1999));
   const waiting = screen.getByRole("button", { name: "Confirm in 1s" });
   expect(waiting.hasAttribute("disabled")).toBe(true);
+  const timer = waiting.querySelector('[role="timer"]');
+  expect(timer?.getAttribute("aria-live")).toBe("off");
+  expect(timer?.className).toContain("tabular-nums");
+  expect(initialStatus.textContent).toBe("Confirm in 2s");
   fireEvent.click(waiting);
   expect(mocks.confirm).not.toHaveBeenCalled();
   await act(() => vi.advanceTimersByTime(1));
+  expect(initialStatus.textContent).toBe("Confirm unqualified assignment");
   fireEvent.click(
     screen.getByRole("button", { name: "Confirm unqualified assignment" }),
   );

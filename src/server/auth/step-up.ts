@@ -21,7 +21,10 @@ import { getFeatures } from "~/server/program/features";
 import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
-import { verificationPurposeLabels } from "~/server/email/required-notice-details";
+import {
+  verificationPurposeLabels,
+  verificationSubjectLabels,
+} from "~/server/email/required-notice-details";
 import { hashCode, freshEmailCode } from "./registration";
 import { hashesEqual } from "~/server/auth/timing-safe";
 
@@ -144,10 +147,7 @@ export async function issueStepUpCode(
         en: `Enter this 4-digit code within ${STEP_UP_CODE_TTL_MINUTES} minutes to ${action.en}.`,
         zh: `请在 ${STEP_UP_CODE_TTL_MINUTES} 分钟内输入 4 位验证码以${action.zh}。`,
       }),
-      subject: emailText(locale, {
-        en: `Verification code to ${action.en}`,
-        zh: `${action.zh}验证码`,
-      }),
+      subject: emailText(locale, verificationSubjectLabels[purpose]),
       code,
       eyebrow: emailText(locale, { en: "ACCOUNT SECURITY", zh: "账号安全" }),
       body: emailText(locale, {

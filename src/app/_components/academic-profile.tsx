@@ -102,6 +102,8 @@ export function AcademicForm({
   canApply = true,
   requireReason = false,
   error,
+  errorIsConflict = false,
+  onDismissError,
   onSave,
   onCancel,
 }: {
@@ -111,6 +113,8 @@ export function AcademicForm({
   canApply?: boolean;
   requireReason?: boolean;
   error?: string;
+  errorIsConflict?: boolean;
+  onDismissError?: () => void;
   onSave: (draft: AcademicDraft) => void;
   onCancel: () => void;
 }) {
@@ -236,7 +240,7 @@ export function AcademicForm({
               maxLength={200}
               onChange={(event) => setRawGrade(event.target.value)}
             />
-            <span className="muted text-xs">{t("rawHelp")}</span>
+            <span className="muted mt-1 block text-xs">{t("rawHelp")}</span>
           </label>
         )}
         <div>
@@ -288,9 +292,15 @@ export function AcademicForm({
         </div>
       </fieldset>
       {error && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast
+          key={error}
+          tone="error"
+          announcement="alert"
+          autoDismiss={!errorIsConflict}
+          onDismiss={errorIsConflict ? undefined : onDismissError}
+        >
           <ProfilePolicyError message={error} />
-        </p>
+        </StatusToast>
       )}
     </form>
   );
@@ -448,6 +458,8 @@ export function AcademicPanel({
                 ? t("conflict")
                 : mutation.error?.message
           }
+          errorIsConflict={mutation.error?.data?.code === "CONFLICT"}
+          onDismissError={() => mutation.reset?.()}
           onSave={(draft) => {
             if (pending || submitting.current || reloadPending.current) return;
             submitting.current = true;
@@ -507,17 +519,29 @@ export function AcademicPanel({
         </button>
       )}
       {snapshot && reloadFailed && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setReloadFailed(false)}
+        >
           {t("reloadFailed")}
         </StatusToast>
       )}
       {saved && (
-        <StatusToast tone="success" announcement="status">
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSaved(false)}
+        >
           {t("saved")}
         </StatusToast>
       )}
       {mutation.error?.data?.approvalId && (
-        <StatusToast tone="warning" announcement="status">
+        <StatusToast
+          tone="warning"
+          announcement="status"
+          onDismiss={() => mutation.reset?.()}
+        >
           {t("requested")}
         </StatusToast>
       )}

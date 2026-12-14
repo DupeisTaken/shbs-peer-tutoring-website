@@ -277,17 +277,29 @@ function HeadScheduler({
         </button>
       )}
       {inputError && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setInputError("")}
+        >
           {inputError}
         </StatusToast>
       )}
       {save.error && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          autoDismiss={false}
+        >
           {save.error.message}
         </StatusToast>
       )}
       {save.isSuccess && (
-        <StatusToast tone="success" announcement="status">
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => save.reset?.()}
+        >
           {t("tutor.interviews.saved")}
         </StatusToast>
       )}
@@ -419,7 +431,11 @@ function VoteForm({
         )}
       </div>
       {cast.error && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => cast.reset?.()}
+        >
           {cast.error.message}
         </StatusToast>
       )}
@@ -428,6 +444,7 @@ function VoteForm({
           tone="success"
           announcement="status"
           autoDismiss={!syncing}
+          onDismiss={() => setAccepted(false)}
         >
           {t(
             syncing ? "tutor.interviews.voteSyncing" : "tutor.interviews.saved",
@@ -569,29 +586,63 @@ function HeadDecision({
         ? t("tutor.interviews.majorityReject")
         : t("tutor.interviews.majorityTie");
 
-  if (decided) {
-    return (
-      <div className="mt-2 rounded-md bg-slate-50 p-2 text-sm">
-        <span className={status === "ACCEPTED" ? "badge-green" : "badge-red"}>
-          {status === "ACCEPTED"
-            ? t("tutor.interviews.statusAccepted")
-            : t("tutor.interviews.statusRejected")}
-        </span>
-        {decisionComment && (
-          <span className="ml-2 text-slate-700">“{decisionComment}”</span>
-        )}
-        {decidedBy && <span className="muted ml-1 text-xs">— {decidedBy}</span>}
-      </div>
-    );
-  }
+  const decisionToasts = (
+    <>
+      {decide.error && !queued && (
+        <StatusToast tone="error" announcement="alert" autoDismiss={false}>
+          {decide.error.message}
+        </StatusToast>
+      )}
+      {reloadError && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setReloadError("")}
+        >
+          {reloadError}
+        </StatusToast>
+      )}
+      {queued && (
+        <StatusToast tone="warning" announcement="status">
+          {t("approvals.queuedBody")}
+        </StatusToast>
+      )}
+      {decide.isSuccess && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => decide.reset?.()}
+        >
+          {t("tutor.interviews.saved")}
+        </StatusToast>
+      )}
+    </>
+  );
 
   const commentInvalid = attempted && !comment.trim();
 
   return (
-    <div
-      ref={containerRef}
-      className="mt-2 space-y-2 border-t border-slate-100 pt-2"
-    >
+    <>
+      {decisionToasts}
+      {decided ? (
+        <div className="mt-2 rounded-md bg-slate-50 p-2 text-sm">
+          <span className={status === "ACCEPTED" ? "badge-green" : "badge-red"}>
+            {status === "ACCEPTED"
+              ? t("tutor.interviews.statusAccepted")
+              : t("tutor.interviews.statusRejected")}
+          </span>
+          {decisionComment && (
+            <span className="ml-2 text-slate-700">“{decisionComment}”</span>
+          )}
+          {decidedBy && (
+            <span className="muted ml-1 text-xs">— {decidedBy}</span>
+          )}
+        </div>
+      ) : (
+        <div
+          ref={containerRef}
+          className="mt-2 space-y-2 border-t border-slate-100 pt-2"
+        >
       {dialog}
       <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
         {t("tutor.interviews.headDecision")}
@@ -669,11 +720,6 @@ function HeadDecision({
         >
           {t("tutor.interviews.reject")}
         </button>
-        {decide.error && !queued && (
-          <span role="alert" className="text-sm text-red-600">
-            {decide.error.message}
-          </span>
-        )}
         <button
           type="button"
           className="btn-secondary btn-sm"
@@ -722,23 +768,10 @@ function HeadDecision({
             {t("tutor.tasks.reloadDecision")}
           </button>
         )}
-        {reloadError && (
-          <StatusToast tone="error" announcement="alert">
-            {reloadError}
-          </StatusToast>
-        )}
-        {queued && (
-          <StatusToast tone="warning" announcement="status">
-            {t("approvals.queuedBody")}
-          </StatusToast>
-        )}
-        {decide.isSuccess && (
-          <StatusToast tone="success" announcement="status">
-            {t("tutor.interviews.saved")}
-          </StatusToast>
-        )}
       </div>
     </div>
+      )}
+    </>
   );
 }
 

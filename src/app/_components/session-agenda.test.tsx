@@ -16,7 +16,12 @@ import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { attendanceOccurrence } from "~/app/(tutor)/_components/attendance-test-data";
 import { SessionAgenda, SessionResponseDeadline } from "./session-agenda";
-import { SESSION_REFRESH_BOUNDARY_ERROR } from "~/lib/session-planning";
+import {
+  PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
+  SESSION_REFRESH_BOUNDARY_ERROR,
+} from "~/lib/session-planning";
+import { CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR } from "~/lib/policy-evidence";
+import { localizeAccountError } from "~/lib/account-error-message";
 
 type Agenda = RouterOutputs["sessionPlanning"]["agenda"];
 const state = vi.hoisted(() => ({
@@ -2170,4 +2175,111 @@ it("handles #session-* deep links for tutees and #request-* deep links for both 
     cancelFrame.mockRestore();
     scroll.mockRestore();
   }
+});
+
+it.each(["en", "zh"] as const)(
+  "localizes participant tutee-policy errors inside the Arrange Exception modal without duplicating the banner behind it (%s)",
+  async (locale) => {
+    const catalog = locale === "en" ? en : zh;
+    const text = catalog.sessionPlanning;
+    const expectedMessage = localizeAccountError(
+      PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
+      locale,
+    );
+    state.data!.windowStart = "2099-01-01";
+    state.data!.windowEnd = "2099-01-14";
+    state.data!.tutoringPauses = [
+      {
+        date: "2099-01-01",
+        endDate: "2099-01-14",
+        schedulingEffect: "PAUSE_REGULAR",
+        active: true,
+      },
+    ];
+    state.data!.cohorts = [
+      {
+        ...attendanceOccurrence,
+        date: "2099-01-01",
+        status: "CANCELLED",
+        tutoringPaused: true,
+        canArrangeException: true,
+        pausedTutees: attendanceOccurrence.tutees,
+        tutees: [],
+        needsAttendance: false,
+        canRecordAttendance: false,
+        startsAt: new Date("2099-01-01T07:00:00Z"),
+        endsAt: new Date("2099-01-01T07:45:00Z"),
+      },
+    ];
+    state.propose.mockRejectedValueOnce(
+      new Error(PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR),
+    );
+    render(
+      <NextIntlClientProvider
+        locale={locale}
+        timeZone="Asia/Shanghai"
+        messages={catalog}
+      >
+        <UnifiedAgenda />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Global extra" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: text.arrangeException,
+      }),
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: text.review })),
+    );
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: text.sendProposal })),
+    );
+    // Rendered once inside the open modal, never duplicated on the background agenda.
+    expect(screen.getAllByText(expectedMessage)).toHaveLength(1);
+    expect(dialog.getByText(expectedMessage)).toBeTruthy();
+    if (locale === "zh") {
+      expect(
+        screen.queryByText(PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR),
+      ).toBeNull();
+    }
+    // Returning to Edit proposal clears the stale submission error so subsequent reviews stay clean.
+    fireEvent.click(dialog.getByRole("button", { name: text.back }));
+    expect(screen.queryByText(expectedMessage)).toBeNull();
+    // Re-submit and verify dismissing the modal also clears its dialog-scoped error.
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: text.review })),
+    );
+    state.propose.mockRejectedValueOnce(
+      new Error(PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR),
+    );
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: text.sendProposal })),
+    );
+    expect(screen.getAllByText(expectedMessage)).toHaveLength(1);
+    fireEvent.click(dialog.getByRole("button", { name: "Close editor" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(expectedMessage)).toBeNull();
+  },
+);
+
+it("surfaces a localized self-policy error when previewLocation fails for unaccepted policy", async () => {
+  const zhText = zh.sessionPlanning;
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.previewLocation.mockRejectedValueOnce(
+    new Error(CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR),
+  );
+  show("tutee", "zh");
+  fireEvent.click(screen.getByRole("button", { name: zhText.suggest }));
+  const dialog = within(screen.getByRole("dialog"));
+  await act(async () =>
+    fireEvent.click(dialog.getByRole("button", { name: zhText.review })),
+  );
+  const expected = localizeAccountError(
+    CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    "zh",
+  );
+  expect(dialog.getByText(expected)).toBeTruthy();
+  expect(dialog.queryByText(zhText.allocationFailed)).toBeNull();
 });

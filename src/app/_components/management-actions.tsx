@@ -11,6 +11,7 @@ import { isAssignmentOperation } from "~/lib/assignment-qualification";
 import { AssignmentConfirmation } from "./assignment-confirmation";
 import { FieldRequirement } from "./field-requirement";
 import { FieldError, useFormValidation } from "./ui/form-validation";
+import { StatusToast } from "./ui/top-toast";
 import { Suspense, useContext, useEffect, useRef, useState } from "react";
 import {
   useSessionAccessDenied,
@@ -146,7 +147,10 @@ function RequestCard({
           }}
           busy={decision.isPending}
           error={decision.error?.message}
-          onCancel={() => setOverrideReview(null)}
+          onCancel={() => {
+            decision.reset?.();
+            setOverrideReview(null);
+          }}
           onConfirm={(overrideTicket) =>
             decision.mutateAsync({
               id: request.id,
@@ -166,7 +170,10 @@ function RequestCard({
           message={consequence}
           busy={decision.isPending}
           error={decision.error?.message}
-          onCancel={() => setConfirming(false)}
+          onCancel={() => {
+            decision.reset?.();
+            setConfirming(false);
+          }}
           onConfirm={approve}
         >
           <ApprovalReviewDetails
@@ -303,7 +310,7 @@ function RequestCard({
                     <FieldRequirement state="required" />
                   </span>
                   <textarea
-                    className="input mt-1 w-full"
+                    className="input w-full"
                     rows={2}
                     maxLength={2000}
                     aria-invalid={
@@ -421,12 +428,23 @@ function RequestCard({
               {t("cancel")}
             </button>
           )}
-          {(decision.error ?? cancel.error) && (
-            <p role="alert" className="text-sm text-red-700">
+          {((!confirming && !overrideReview ? decision.error : null) ??
+            cancel.error) && (
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => {
+                decision.reset?.();
+                cancel.reset?.();
+              }}
+            >
               <TranslationReviewError
-                message={(decision.error ?? cancel.error)!.message}
+                message={
+                  ((!confirming && !overrideReview ? decision.error : null) ??
+                    cancel.error)!.message
+                }
               />
-            </p>
+            </StatusToast>
           )}
           {canReview && !embedded && (
             <Link
@@ -460,7 +478,9 @@ function ApprovalQueue({
   const t = useTranslations("approvals");
   const recovery = useTranslations("managementRecovery");
   const common = useTranslations("common");
+  const workflows = useTranslations("workflows");
   const [emailRetryNotice, setEmailRetryNotice] = useState(false);
+  const [savedSeq, setSavedSeq] = useState(0);
   const paramsString = embedded ? "" : (searchParams?.toString() ?? "");
   const selectedStatus = embedded ? null : (searchParams?.get("status") ?? null);
   const selectedPage = embedded ? 0 : Number(searchParams?.get("page") ?? 0);
@@ -1013,6 +1033,16 @@ function ApprovalQueue({
           )}
         </FilterToolbar>
       </div>
+      {savedSeq > 0 && (
+        <StatusToast
+          key={`approval-saved-${savedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSavedSeq(0)}
+        >
+          {workflows("saved")}
+        </StatusToast>
+      )}
       {emailRetryNotice && (
         <InlineNotice
           tone="warning"
@@ -1058,7 +1088,10 @@ function ApprovalQueue({
           }
           canCancel={request.requesterId === queue.data.viewerId}
           refreshBlocked={refreshing || refreshFailed}
-          onChanged={refresh}
+          onChanged={async (operation) => {
+            if (embedded) setSavedSeq((value) => value + 1);
+            await refresh(operation);
+          }}
           onEmailRetryNeeded={() => setEmailRetryNotice(true)}
         />
       ))}

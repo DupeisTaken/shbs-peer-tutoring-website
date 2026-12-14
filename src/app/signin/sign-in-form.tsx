@@ -159,9 +159,13 @@ export function SignInForm({ callbackUrl = "/" }: { callbackUrl?: string }) {
             disabled={pending || cooldownSeconds > 0 || resendsExhausted}
             className="btn-secondary w-full"
           >
-            {cooldownSeconds > 0
-              ? t("twoFactor.resendCooldown", { seconds: cooldownSeconds })
-              : t("twoFactor.resend")}
+            {cooldownSeconds > 0 ? (
+              <span role="timer" aria-live="off" className="tabular-nums">
+                {t("twoFactor.resendCooldown", { seconds: cooldownSeconds })}
+              </span>
+            ) : (
+              t("twoFactor.resend")
+            )}
           </button>
         </form>
 

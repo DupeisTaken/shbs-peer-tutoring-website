@@ -139,10 +139,12 @@ export function FeatureToggles() {
     );
 
   return (
-    <section className="card p-5">
-      <h2 className="section-title">{t("admin.program.features.heading")}</h2>
-      <p className="muted mt-1 text-sm">{t("admin.program.features.help")}</p>
-      <p className="muted mt-2 text-sm">{t("approvals.sensitiveHelp")}</p>
+    <section className="card space-y-3 p-5">
+      <div>
+        <h2 className="section-title">{t("admin.program.features.heading")}</h2>
+        <p className="muted mt-1 text-sm">{t("admin.program.features.help")}</p>
+        <p className="muted mt-2 text-sm">{t("approvals.sensitiveHelp")}</p>
+      </div>
       {(refreshFailed || settings.error) && (
         <InlineNotice
           tone="error"
@@ -159,7 +161,7 @@ export function FeatureToggles() {
               t("admin.program.features.readFailed"))}
         </InlineNotice>
       )}
-      <ul className="mt-3 divide-y divide-slate-100">
+      <ul className="divide-y divide-slate-100">
         {data.features.map((f) => {
           // `target` = the desired state (staged value if any, else the current effective value).
           const target = f.pending ?? f.enabled;
@@ -219,7 +221,7 @@ export function FeatureToggles() {
         })}
       </ul>
       {!data.canEdit && (
-        <p className="muted mt-3 text-xs">
+        <p className="muted text-xs">
           {t("admin.program.features.headOnly")}
         </p>
       )}

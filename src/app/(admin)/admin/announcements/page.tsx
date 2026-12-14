@@ -113,7 +113,7 @@ function AnnouncementCard({
           ) : (
             <>
               <label
-                className="label col-span-3 row-start-1"
+                className="label col-span-3 row-start-1 mb-0"
                 htmlFor={`${fieldId}-title`}
               >
                 {t("admin.announcements.new.titlePlaceholder")}

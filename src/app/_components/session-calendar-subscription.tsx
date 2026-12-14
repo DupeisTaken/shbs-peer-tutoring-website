@@ -25,7 +25,7 @@ export function SessionCalendarSubscription() {
     null,
   );
   const [working, setWorking] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [savedSeq, setSavedSeq] = useState(0);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const admission = useRef(false);
@@ -50,7 +50,7 @@ export function SessionCalendarSubscription() {
         await revoke.mutateAsync();
         setUrl(null);
       }
-      setSaved(true);
+      setSavedSeq((value) => value + 1);
       setReview(null);
       await refresh();
     } catch (failure) {
@@ -65,6 +65,25 @@ export function SessionCalendarSubscription() {
       <Button size="compact" onClick={() => setOpen(true)}>
         {t("calendarSubscription")}
       </Button>
+      {error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setError(null)}
+        >
+          {error}
+        </StatusToast>
+      )}
+      {savedSeq > 0 && (
+        <StatusToast
+          key={`calendar-saved-${savedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSavedSeq(0)}
+        >
+          {t("calendarSaved")}
+        </StatusToast>
+      )}
       {open && (
         <ProfileDialog
           title={t("calendarSubscription")}
@@ -74,6 +93,7 @@ export function SessionCalendarSubscription() {
               setOpen(false);
               setUrl(null);
               setReview(null);
+              setError(null);
             }
           }}
         >
@@ -90,16 +110,6 @@ export function SessionCalendarSubscription() {
               retryLabel={t("retry")}
               onRetry={() => void refresh()}
             />
-            {error && (
-              <StatusToast tone="error" announcement="alert">
-                {error}
-              </StatusToast>
-            )}
-            {saved && (
-              <StatusToast tone="success" announcement="status">
-                {t("calendarSaved")}
-              </StatusToast>
-            )}
             {refreshFailed && (
               <InlineNotice
                 tone="warning"
@@ -193,11 +203,6 @@ export function SessionCalendarSubscription() {
                       : "calendarRevokeHelp",
                 )}
               </p>
-              {error && (
-                <p role="alert" className="mt-3 text-red-700">
-                  {error}
-                </p>
-              )}
             </Modal>
           )}
         </ProfileDialog>

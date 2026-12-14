@@ -23,7 +23,9 @@ export function FormSection({
       aria-busy={busy}
       className="min-w-0 space-y-4"
     >
-      <legend className="section-title">{title}</legend>
+      <legend className={description ? "section-title mb-1.5" : "section-title"}>
+        {title}
+      </legend>
       {description && <p className="muted">{description}</p>}
       {children}
       {actions && <FormActions>{actions}</FormActions>}
@@ -73,8 +75,8 @@ export function InlineNotice({
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* A nonzero basis moves recovery below readable guidance before a long
             action can squeeze it. It still shrinks to fit a narrow notice alone. */}
-        <div className="min-w-0 flex-[1_1_16rem] wrap-anywhere">
-          {title ? <p className="font-semibold">{title}</p> : null}
+        <div className="min-w-0 flex-[1_1_16rem] space-y-1.5 wrap-anywhere">
+          {title ? <p className="mb-1 font-semibold">{title}</p> : null}
           {children}
         </div>
         {action && (
@@ -211,7 +213,7 @@ export function StatePanel({
     >
       <Heading className="text-sm font-semibold">{title}</Heading>
       {children && (
-        <div className="mt-2 text-sm text-slate-600">{children}</div>
+        <div className="mt-2 space-y-3 text-sm text-slate-600">{children}</div>
       )}
       {action && <div className="mt-3">{action}</div>}
     </section>

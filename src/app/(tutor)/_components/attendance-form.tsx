@@ -185,9 +185,11 @@ export function AttendanceForm({
     setRefreshFailed(results.some((result) => result.status === "rejected"));
     router.refresh();
   };
+  const [savedDismissed, setSavedDismissed] = useState(false);
   const submit = api.tutor.submitAttendance.useMutation({
     onSuccess: async () => {
       submissionState.current = "saved";
+      setSavedDismissed(false);
       onSaved?.();
       await refreshSavedTotals();
     },
@@ -598,7 +600,7 @@ export function AttendanceForm({
         <input type="hidden" {...register("pairingId")} />
         <input type="hidden" {...register("date")} />
         {roomsQuery.error && (
-          <div role="alert" className="mb-3 text-sm text-red-700">
+          <div role="alert" className="mb-3 space-y-2 text-sm text-red-700">
             <p>{t("tutor.tasks.loadError")}</p>
             <button
               type="button"
@@ -1068,29 +1070,38 @@ export function AttendanceForm({
                 ? t("tutor.attendance.submitting")
                 : t("tutor.attendance.submit")}
             </button>
-            {submit.isSuccess && (
-              <StatusToast tone="success" announcement="status">
-                {t("tutor.attendance.saved")}
-              </StatusToast>
-            )}
-            {formError ? (
-              <StatusToast
-                key={formError.id}
-                tone="error"
-                announcement="alert"
-                onDismiss={() => setFormError(null)}
-              >
-                {formError.message}
-              </StatusToast>
-            ) : (
-              submit.error && (
-                <StatusToast tone="error" announcement="alert">
-                  {submit.error.message}
-                </StatusToast>
-              )
-            )}
           </div>
         </fieldset>
+        {submit.isSuccess && !savedDismissed && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => setSavedDismissed(true)}
+          >
+            {t("tutor.attendance.saved")}
+          </StatusToast>
+        )}
+        {formError ? (
+          <StatusToast
+            key={formError.id}
+            tone="error"
+            announcement="alert"
+            onDismiss={() => setFormError(null)}
+          >
+            {formError.message}
+          </StatusToast>
+        ) : (
+          submit.error && (
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              autoDismiss={!onReload}
+              onDismiss={onReload ? undefined : () => submit.reset?.()}
+            >
+              {submit.error.message}
+            </StatusToast>
+          )
+        )}
         {refreshFailed && (
           <div className="mt-3">
             <InlineNotice

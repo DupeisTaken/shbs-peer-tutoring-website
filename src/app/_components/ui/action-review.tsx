@@ -10,7 +10,11 @@ import { FieldError } from "./form-validation";
 import { Modal } from "./modal";
 import { InlineNotice } from "./patterns";
 import { QueuedApprovalNotice } from "../queued-approval-notice";
-import { ReviewCountdown, useReviewDelay } from "../use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "../use-review-delay";
 
 const useSafeLocale: () => string = (() => {
   try {
@@ -381,7 +385,7 @@ function ActionReview({
       }}
       footer={
         <>
-          {!accepted && (action.confirmDelayMs ?? 0) > 0 && (
+          {!accepted && !retryBlocked && (action.confirmDelayMs ?? 0) > 0 && (
             <ReviewCountdown
               id={delay.descriptionId}
               remaining={delay.remaining}
@@ -399,7 +403,9 @@ function ActionReview({
               }
               onClick={() => void commit()}
             >
-              {action.confirmLabel}
+              <ReviewDelayLabel remaining={delay.remaining}>
+                {action.confirmLabel}
+              </ReviewDelayLabel>
             </Button>
           )}
         </>

@@ -14,6 +14,7 @@ import {
   StatePanel,
 } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { participantNameLabel } from "~/app/_components/participant-name";
@@ -143,11 +144,14 @@ export function PairingGroupActionDialog({
   active,
   onClose,
   onSaved,
+  suppressSavedToast = false,
 }: {
   action: PairingGroupAction;
   active: boolean;
   onClose: () => void;
   onSaved?: () => void;
+  /** True when the parent (`TutorPairings`) owns the saved `StatusToast` so it survives closing without replaying. */
+  suppressSavedToast?: boolean;
 }) {
   const t = useTranslations("pairingGroups");
   const title = action.kind === "combine" ? t("combineTitle") : t("splitTitle");
@@ -158,6 +162,7 @@ export function PairingGroupActionDialog({
         active={active}
         onClose={onClose}
         onSaved={onSaved}
+        suppressSavedToast={suppressSavedToast}
       />
     </ProfileDialog>
   );
@@ -168,11 +173,13 @@ function GroupActionDraft({
   active,
   onClose,
   onSaved,
+  suppressSavedToast = false,
 }: {
   action: PairingGroupAction;
   active: boolean;
   onClose: () => void;
   onSaved?: () => void;
+  suppressSavedToast?: boolean;
 }) {
   const t = useTranslations("pairingGroups");
   const common = useTranslations("common");
@@ -486,9 +493,13 @@ function GroupActionDraft({
         <>
           {phase === "saved" ? (
             <>
-              <InlineNotice tone="success" announcement="status">
-                {t("saved")}
-              </InlineNotice>
+              {!suppressSavedToast ? (
+                <StatusToast tone="success" announcement="status">
+                  {t("saved")}
+                </StatusToast>
+              ) : (
+                <p className="text-sm text-slate-700">{t("saved")}</p>
+              )}
               {refreshFailed && (
                 <InlineNotice
                   tone="warning"
@@ -528,26 +539,28 @@ function GroupActionDraft({
                     </InlineNotice>
                   )}
                   {hasActiveGroup && activeMembers.length > 0 && (
-                    <section className="rounded-lg border border-slate-200 p-3">
-                      <h3 className="font-semibold text-wrap">
-                        {[...new Set(activeGroupIds.map(label))].join(" + ")}
-                      </h3>
-                      <p className="mt-1 text-sm">
-                        {draft.kind === "split" && draft.retainSchedule
-                          ? retainedLabel
-                          : slotLabel(draft.slotId)}
-                      </p>
+                    <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+                      <div className="space-y-1">
+                        <h3 className="font-semibold text-wrap">
+                          {[...new Set(activeGroupIds.map(label))].join(" + ")}
+                        </h3>
+                        <p className="text-sm">
+                          {draft.kind === "split" && draft.retainSchedule
+                            ? retainedLabel
+                            : slotLabel(draft.slotId)}
+                        </p>
+                        <p className="text-sm">
+                          {t("sharedRoom", {
+                            room:
+                              draft.slotId ||
+                              (draft.kind === "split" && draft.retainSchedule)
+                                ? (pairingById.get(activeGroupIds[0]!)?.room
+                                    ?.name ?? t("noRoom"))
+                                : t("noRoom"),
+                          })}
+                        </p>
+                      </div>
                       <p className="text-sm">
-                        {t("sharedRoom", {
-                          room:
-                            draft.slotId ||
-                            (draft.kind === "split" && draft.retainSchedule)
-                              ? (pairingById.get(activeGroupIds[0]!)?.room
-                                  ?.name ?? t("noRoom"))
-                              : t("noRoom"),
-                        })}
-                      </p>
-                      <p className="mt-2 text-sm">
                         {[
                           ...new Map(
                             activeMembers

@@ -240,6 +240,7 @@ function RequestAppealDraft({ token }: { token?: string }) {
         <form
           ref={containerRef}
           noValidate
+          className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();

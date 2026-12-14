@@ -2,8 +2,13 @@
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { FieldRequirement } from "./field-requirement";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 import { useRef, useState } from "react";
@@ -252,14 +257,26 @@ export function MembershipEditor({
         />
       )}
       {outcome && (
-        <p role="status" className="text-sm">
+        <StatusToast
+          tone={outcome === t("requested") ? "warning" : "success"}
+          announcement="status"
+          onDismiss={() => setOutcome(null)}
+        >
           {outcome}
-        </p>
+        </StatusToast>
       )}
       {error && (
-        <p role="alert" className="text-sm text-red-600">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => {
+            save.reset?.();
+            request.reset?.();
+            makeHead.reset?.();
+          }}
+        >
           {error.message}
-        </p>
+        </StatusToast>
       )}
     </section>
   );
@@ -279,17 +296,23 @@ function TransferHeadConfirmation({
   return (
     <div data-tone="warning" className="card warning-surface space-y-3 p-4">
       <p className="text-sm">{t("transferHelp")}</p>
-      <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
-      <Button
-        variant="danger"
-        disabled={pending || !hasPassword || delay.remaining > 0}
-        aria-describedby={delay.remaining > 0 ? delay.descriptionId : undefined}
-        onClick={() => {
-          if (delay.ready()) onConfirm();
-        }}
-      >
-        {t("confirmTransfer")}
-      </Button>
+      <div>
+        <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
+        <Button
+          variant="danger"
+          disabled={pending || !hasPassword || delay.remaining > 0}
+          aria-describedby={
+            delay.remaining > 0 ? delay.descriptionId : undefined
+          }
+          onClick={() => {
+            if (delay.ready()) onConfirm();
+          }}
+        >
+          <ReviewDelayLabel remaining={delay.remaining}>
+            {t("confirmTransfer")}
+          </ReviewDelayLabel>
+        </Button>
+      </div>
     </div>
   );
 }

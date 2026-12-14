@@ -14,7 +14,11 @@ import {
 import { ProfileDialog } from "./profile-dialog";
 import { HistoricalAcademicEvidence } from "./historical-academic-evidence";
 import { HistoricalCorrectionReview } from "./historical-correction-review";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -738,7 +742,7 @@ function HistoricalCorrectionReviewDialog({
         />
         <span className="text-sm">{t("acknowledge")}</span>
       </label>
-      <div className="space-y-2">
+      <div>
         <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
         <button
           className="btn-danger min-h-11 lg:min-h-10"
@@ -750,7 +754,13 @@ function HistoricalCorrectionReviewDialog({
             if (delay.ready()) void onApply();
           }}
         >
-          {t(pending ? "working" : coordinator ? "propose" : "apply")}
+          {pending ? (
+            t("working")
+          ) : (
+            <ReviewDelayLabel remaining={delay.remaining}>
+              {t(coordinator ? "propose" : "apply")}
+            </ReviewDelayLabel>
+          )}
         </button>
       </div>
     </ProfileDialog>

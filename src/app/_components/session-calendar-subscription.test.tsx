@@ -151,5 +151,23 @@ it.each([
     expect(
       screen.getByLabelText<HTMLInputElement>(text.calendarUrl).value,
     ).toContain("synthetic-capability");
+    expect(screen.getByRole("status").getAttribute("data-toast-tone")).toBe(
+      "success",
+    );
+
+    // Closing the dialog keeps the top-layer toast mounted until dismissed, and
+    // dismissing clears it so reopening never replays a stale Saved toast.
+    fireEvent.click(screen.getByRole("button", { name: "Close subscription" }));
+    expect(screen.getByRole("status").textContent).toBe(text.calendarSaved);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: locale === "zh" ? "关闭通知" : "Dismiss notification",
+      }),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: text.calendarSubscription }),
+    );
+    expect(screen.queryByRole("status")).toBeNull();
   },
 );

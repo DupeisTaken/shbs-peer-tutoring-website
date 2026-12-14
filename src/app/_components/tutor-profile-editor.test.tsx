@@ -319,13 +319,17 @@ it("routes status overrides through a warning review with deliberation pause and
     name: messages.admin.interventions.confirmSaveProfileTitle,
   });
   expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
-  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
-    name: messages.accountProfile.save,
-  });
-  expect(confirm.disabled).toBe(true);
+  expect(
+    within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+      name: messages.workflow.wait.replace("{seconds}", "3"),
+    }).disabled,
+  ).toBe(true);
   act(() => {
     now += 3_000;
     fireEvent.focus(window);
+  });
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: messages.accountProfile.save,
   });
   expect(confirm.disabled).toBe(true);
   fireEvent.change(within(reviewDialog).getByRole("textbox"), {

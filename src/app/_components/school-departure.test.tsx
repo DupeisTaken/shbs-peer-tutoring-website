@@ -439,7 +439,7 @@ it("locks both review dismissal and parent draft controls during a departure req
     fireEvent(dialog, new Event("cancel", { bubbles: true, cancelable: true }));
   }
   expect(screen.getAllByRole("dialog")).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "Confirm change" }));
+  fireEvent.click(screen.getByRole("button", { name: "Confirm in 3s" }));
   expect(fixture.request).not.toHaveBeenCalled();
   expect(parentClose).not.toHaveBeenCalled();
 });

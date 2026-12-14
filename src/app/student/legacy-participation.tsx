@@ -9,6 +9,7 @@ import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 
 type Enrollment =
   RouterOutputs["studentWorkflow"]["legacyParticipation"][number];
@@ -94,12 +95,15 @@ function Participation({
   readFeedback: ReactNode;
 }) {
   const t = useTranslations("workflow");
+  const workflows = useTranslations("workflows");
   const utils = api.useUtils();
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const [saved, setSaved] = useState(false);
   const mutation = api.studentWorkflow.applyLegacyWithdrawal.useMutation({
     onSuccess: async () => {
       setOpen(false);
+      setSaved(true);
       await utils.studentWorkflow.legacyParticipation.invalidate();
     },
   });
@@ -138,6 +142,24 @@ function Participation({
             {t("applyAbort")} · {t(`reviewState.${r.state}`)}
           </p>
         ))}
+      {saved && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSaved(false)}
+        >
+          {workflows("saved")}
+        </StatusToast>
+      )}
+      {mutation.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => mutation.reset?.()}
+        >
+          {mutation.error.message}
+        </StatusToast>
+      )}
       {open && (
         <TimedActionDialog
           action="ABORT"
@@ -146,8 +168,12 @@ function Participation({
           message={t("abortConsequences")}
           busy={mutation.isPending}
           error={mutation.error?.message}
+          hideInlineError
           canConfirm={!readBlocked && !!reason.trim()}
-          onCancel={() => setOpen(false)}
+          onCancel={() => {
+            mutation.reset?.();
+            setOpen(false);
+          }}
           onConfirm={(ticket) =>
             !readBlocked && mutation.mutateAsync({ tuteeId: row.id, reason, ticket })
           }

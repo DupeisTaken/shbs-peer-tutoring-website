@@ -46,6 +46,8 @@ const state = vi.hoisted(() => ({
 const lifecycle = vi.hoisted(() => ({
   onSuccess: () => Promise.resolve(),
   onSettled: (): void => undefined,
+  recallOnSuccess: () => Promise.resolve(),
+  reentryOnSuccess: () => Promise.resolve(),
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -107,9 +109,18 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       recallOptOut: {
-        useMutation: () => ({ mutate: vi.fn(), error: state.recallError }),
+        useMutation: (options?: { onSuccess?: () => Promise<void> }) => {
+          if (options?.onSuccess) lifecycle.recallOnSuccess = options.onSuccess;
+          return { mutate: vi.fn(), error: state.recallError };
+        },
       },
-      requestReentry: { useMutation: () => ({ mutate: vi.fn() }) },
+      requestReentry: {
+        useMutation: (options?: { onSuccess?: () => Promise<void> }) => {
+          if (options?.onSuccess)
+            lifecycle.reentryOnSuccess = options.onSuccess;
+          return { mutate: vi.fn() };
+        },
+      },
       submitPatrol: {
         useMutation: (options: typeof lifecycle) => {
           Object.assign(lifecycle, options);
@@ -213,9 +224,10 @@ it.each(["en", "zh"] as const)(
   (locale) => {
     show(locale);
     const copy = locale === "zh" ? chinese : messages;
+    const waitLabel = copy.workflow.wait.replace("{seconds}", "3");
     const review = openCrewReview(locale);
     const confirm = review.getByRole<HTMLButtonElement>("button", {
-      name: copy.crew.patrol.optOut.submit,
+      name: waitLabel,
     });
     expect(confirm.className).toContain("btn-danger");
     expect(confirm.disabled).toBe(true);
@@ -237,7 +249,7 @@ it.each(["en", "zh"] as const)(
     expect(
       within(screen.getByRole("dialog")).getByRole<HTMLButtonElement>(
         "button",
-        { name: copy.crew.patrol.optOut.submit },
+        { name: waitLabel },
       ).disabled,
     ).toBe(true);
   },
@@ -812,4 +824,28 @@ it("preserves fractional quarter-hour patrol credits in hero summary and patrol 
   expect(screen.getByText("0.75 h")).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/\b(2\.3|0\.3|0\.8) h\b/);
   state.myHours = 0.5;
+});
+
+it("shows top-layer StatusToast confirmations for opt-out recall and reentry requests", async () => {
+  state.isSuccess = false;
+  show();
+  await act(async () => {
+    await lifecycle.recallOnSuccess();
+  });
+  expect(screen.getByRole("status").getAttribute("data-toast-tone")).toBe(
+    "success",
+  );
+  expect(screen.getByRole("status").textContent).toBe(messages.workflows.saved);
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+  expect(screen.queryByRole("status")).toBeNull();
+
+  await act(async () => {
+    await lifecycle.reentryOnSuccess();
+  });
+  expect(screen.getByRole("status").getAttribute("data-toast-tone")).toBe(
+    "success",
+  );
+  expect(screen.getByRole("status").textContent).toBe(
+    messages.crew.patrol.reentry.pending,
+  );
 });

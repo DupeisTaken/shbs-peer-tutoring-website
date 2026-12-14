@@ -153,14 +153,14 @@ it.each(["en", "zh"] as const)("uses the authenticated account's %s preference f
   await requestSecondaryEmail(userId, pending, password);
   const verification = mail.send.mock.lastCall![0];
   expect(verification.to).toBe(pending);
-  expect(verification.subject).toBe(locale === "zh" ? "验证备用邮箱" : "Verify your secondary email");
+  expect(verification.subject).toBe(locale === "zh" ? "验证备用邮箱" : "Verify Secondary Email");
   expect(verification.text).toContain(locale === "zh" ? "10 分钟内有效" : "10 minutes");
   expect(verification.text).not.toContain(locale === "zh" ? "Enter this code" : "输入此验证码");
   for (const address of [`${userId}@example.test`, secondary()]) {
     await issuePasswordReset(address);
     const recovery = mail.send.mock.lastCall![0];
     expect(recovery.to).toBe(address);
-    expect(recovery.subject).toBe(locale === "zh" ? "重置密码" : "Reset your password");
+    expect(recovery.subject).toBe(locale === "zh" ? "重置密码" : "Reset Your Password");
     expect(recovery.text).toContain(locale === "zh" ? "60 分钟" : "60 minutes");
     expect(recovery.text).not.toContain(locale === "zh" ? "Use the button" : "点击下方按钮");
   }
@@ -171,7 +171,7 @@ it.each(["en", "zh"] as const)("uses the exact unverified account's %s preferenc
   await issueAccountVerification(userId);
   const setup = mail.send.mock.lastCall![0];
   expect(setup.to).toBe(`${userId}@example.test`);
-  expect(setup.subject).toBe(locale === "zh" ? "完成账号验证与设置" : "Finish setting up your account");
+  expect(setup.subject).toBe(locale === "zh" ? "完成账号设置" : "Finish Account Setup");
   expect(setup.text).toContain(locale === "zh" ? "7 天内有效" : "7 days");
   expect(setup.text).not.toContain(locale === "zh" ? "The program team" : "项目团队");
 });

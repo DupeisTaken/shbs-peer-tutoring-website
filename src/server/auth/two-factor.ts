@@ -148,8 +148,8 @@ export async function issueLoginCode(
           zh: `${validity.within}输入 4 位验证码以完成登录。`,
         }),
         subject: emailText(locale, {
-          en: "Your sign-in code",
-          zh: "你的登录验证码",
+          en: "Sign-In Code",
+          zh: "登录验证码",
         }),
         code,
         eyebrow: emailText(locale, {

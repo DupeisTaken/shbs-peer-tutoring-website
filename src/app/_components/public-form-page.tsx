@@ -109,7 +109,9 @@ export function PublicFormPage({
 
 export function PublicFormCard({ children }: { children: ReactNode }) {
   return (
-    <div className="public-form-card card p-6 text-left sm:p-8">{children}</div>
+    <div className="public-form-card card space-y-4 p-6 text-left sm:p-8">
+      {children}
+    </div>
   );
 }
 
