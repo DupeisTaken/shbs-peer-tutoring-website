@@ -1132,13 +1132,17 @@ it("gates application deletion behind a warning review with deliberation pause a
     name: en.admin.applications.delete,
   });
   expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
-  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
-    name: en.common.delete,
-  });
-  expect(confirm.disabled).toBe(true);
+  expect(
+    within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+      name: en.workflow.wait.replace("{seconds}", "3"),
+    }).disabled,
+  ).toBe(true);
   act(() => {
     now += 3_000;
     fireEvent.focus(window);
+  });
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: en.common.delete,
   });
   expect(confirm.disabled).toBe(true);
   fireEvent.change(within(reviewDialog).getByRole("textbox"), {
