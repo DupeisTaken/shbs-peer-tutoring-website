@@ -166,10 +166,13 @@ export function AccountEmails() {
     refreshFailed ||
     !!settings.error;
   const error = request.error ?? confirm.error ?? manage.error;
+  const clearErrors = () => {
+    request.reset?.();
+    confirm.reset?.();
+    manage.reset?.();
+  };
   const clear = () => {
-    request.reset();
-    confirm.reset();
-    manage.reset();
+    clearErrors();
     setNotice("");
   };
   const data = settings.data;
@@ -460,7 +463,11 @@ export function AccountEmails() {
           <EmailChange embedded />
         </DisclosureSection>
         {notice && (
-          <StatusToast tone="success" announcement="status">
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => setNotice("")}
+          >
             {notice}
           </StatusToast>
         )}
@@ -482,6 +489,7 @@ export function AccountEmails() {
             id="account-emails-error"
             tone="error"
             announcement="alert"
+            onDismiss={clearErrors}
           >
             {error.message}
           </StatusToast>
@@ -637,6 +645,7 @@ export function EmailPreferences() {
           e.preventDefault();
           if (blocked || admitted.current) return;
           admitted.current = true;
+          setSaved(false);
           setDraft(preferences);
           // A gate/role change must not enable an email choice retained in an
           // older draft. Badge changes remain available with email disabled.
@@ -770,7 +779,16 @@ export function EmailPreferences() {
           </Button>
         </FormActions>
         {save.error && (
-          <StatusToast tone="error" announcement="alert">
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            autoDismiss={save.error.data?.code !== "CONFLICT"}
+            onDismiss={
+              save.error.data?.code === "CONFLICT"
+                ? undefined
+                : () => save.reset?.()
+            }
+          >
             {save.error.message}
           </StatusToast>
         )}
@@ -789,7 +807,11 @@ export function EmailPreferences() {
         )}
       </form>
       {saved && (
-        <StatusToast tone="success" announcement="status">
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSaved(false)}
+        >
           {t("saved")}
         </StatusToast>
       )}

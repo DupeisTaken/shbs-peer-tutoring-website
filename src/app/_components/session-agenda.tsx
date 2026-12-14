@@ -28,6 +28,7 @@ import {
 } from "./ui/patterns";
 import { QueryFeedback } from "./ui/query-feedback";
 import { SectionTabs } from "./ui/section-tabs";
+import { StatusToast } from "./ui/top-toast";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useVisibilityAwareInterval } from "./use-idle-poll";
 import { useSchedulePollSync } from "./use-schedule-poll-sync";
@@ -226,8 +227,10 @@ export function SessionAgenda({
   const [receipt, setReceipt] = useState<
     "saved" | "savedRefreshFailed" | "refreshed" | "refreshedRefreshFailed" | null
   >(null);
+  const [receiptSeq, setReceiptSeq] = useState(0);
   const [cancellationReceipt, setCancellationReceipt] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorSeq, setErrorSeq] = useState(0);
   const [working, setWorking] = useState(false);
   const [editorGeneration, setEditorGeneration] = useState(0);
   const [decisionReview, setDecisionReview] = useState<{
@@ -459,8 +462,10 @@ export function SessionAgenda({
     try {
       await refreshSchedule.mutateAsync();
       setReceipt("refreshed");
+      setReceiptSeq((value) => value + 1);
       await refreshScheduleQueries();
     } catch (failure) {
+      setErrorSeq((value) => value + 1);
       setError(formatActionError(failure, t("refreshSchedulingFailed")));
     } finally {
       admission.current = false;
@@ -486,9 +491,11 @@ export function SessionAgenda({
       setCancellationReceipt(cancellationRequest);
       setSavedRefreshTarget(refreshTarget);
       setReceipt("saved");
+      setReceiptSeq((value) => value + 1);
       await refreshAccepted(refreshTarget);
       return true;
     } catch (failure) {
+      setErrorSeq((value) => value + 1);
       setError(formatActionError(failure, t("loadFailed")));
       return false;
     } finally {
@@ -890,44 +897,54 @@ export function SessionAgenda({
               </InlineNotice>
             );
           })}
-        {receipt && (
+        {(receipt === "saved" || receipt === "refreshed") && (
+          <StatusToast
+            key={`agenda-receipt-${receiptSeq}`}
+            tone="success"
+            announcement="status"
+            onDismiss={() => setReceipt(null)}
+          >
+            {t(
+              cancellationReceipt
+                ? "cancellationRequested"
+                : receipt,
+            )}
+          </StatusToast>
+        )}
+        {(receipt === "savedRefreshFailed" ||
+          receipt === "refreshedRefreshFailed") && (
           <InlineNotice
-            tone={
-              receipt === "savedRefreshFailed" ||
-              receipt === "refreshedRefreshFailed"
-                ? "warning"
-                : "success"
-            }
+            tone="warning"
             announcement="status"
             action={
-              receipt === "savedRefreshFailed" ||
-              receipt === "refreshedRefreshFailed" ? (
-                <Button
-                  disabled={working}
-                  onClick={() =>
-                    void (receipt === "refreshedRefreshFailed"
-                      ? refreshScheduleQueries()
-                      : refreshAccepted())
-                  }
-                >
-                  {t("retry")}
-                </Button>
-              ) : undefined
+              <Button
+                disabled={working}
+                onClick={() =>
+                  void (receipt === "refreshedRefreshFailed"
+                    ? refreshScheduleQueries()
+                    : refreshAccepted())
+                }
+              >
+                {t("retry")}
+              </Button>
             }
           >
             {t(
               cancellationReceipt
-                ? receipt === "saved"
-                  ? "cancellationRequested"
-                  : "cancellationRequestedRefreshFailed"
+                ? "cancellationRequestedRefreshFailed"
                 : receipt,
             )}
           </InlineNotice>
         )}
         {error && !editor && !decisionReview && !newScheduleReview && (
-          <InlineNotice tone="error" announcement="alert">
+          <StatusToast
+            key={`agenda-error-${errorSeq}`}
+            tone="error"
+            announcement="alert"
+            onDismiss={() => setError(null)}
+          >
             {error}
-          </InlineNotice>
+          </StatusToast>
         )}
         {filters}
         <AgendaTabs
@@ -1754,9 +1771,14 @@ export function SessionAgenda({
               )}
             </p>
             {error && (
-              <p role="alert" className="mt-3 text-red-700">
+              <StatusToast
+                key={`agenda-error-${errorSeq}`}
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setError(null)}
+              >
                 {error}
-              </p>
+              </StatusToast>
             )}
             {agenda.error && (
               <InlineNotice
@@ -1860,9 +1882,14 @@ export function SessionAgenda({
             </dl>
             <p className="mt-3 text-sm text-slate-700">{t("useNewSlotHelp")}</p>
             {error && (
-              <p role="alert" className="mt-3 text-sm text-red-700">
+              <StatusToast
+                key={`agenda-error-${errorSeq}`}
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setError(null)}
+              >
                 {error}
-              </p>
+              </StatusToast>
             )}
           </Modal>
         )}
@@ -2135,9 +2162,13 @@ function SessionPlanningEditor({
         </InlineNotice>
       )}
       {previewError && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setPreviewError(null)}
+        >
           {previewError}
-        </InlineNotice>
+        </StatusToast>
       )}
       <p className="mb-3 text-sm">
         <span className="font-medium">

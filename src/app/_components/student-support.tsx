@@ -1,5 +1,6 @@
 "use client";
 import { FilterToolbar, InlineNotice, SettingRow } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { Button, ChoiceButton } from "./ui/button";
 import { SectionTabs } from "./ui/section-tabs";
 import Link from "next/link";
@@ -517,14 +518,21 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
         ))}
       {((save.error?.data?.approvalId ? null : save.error) ??
         (decide.error?.data?.approvalId ? null : decide.error)) && (
-        <p role="alert" className="text-red-700">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => {
+            save.reset?.();
+            decide.reset?.();
+          }}
+        >
           {
             (
               (save.error?.data?.approvalId ? null : save.error) ??
               (decide.error?.data?.approvalId ? null : decide.error)
             )?.message
           }
-        </p>
+        </StatusToast>
       )}
     </div>
   );

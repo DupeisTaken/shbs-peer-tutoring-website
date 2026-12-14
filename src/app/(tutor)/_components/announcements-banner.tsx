@@ -6,6 +6,7 @@ import { api } from "~/trpc/react";
 import { Button } from "~/app/_components/ui/button";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
 import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { formatClientError } from "~/lib/client-error-message";
 
 /**
@@ -32,6 +33,7 @@ export function AnnouncementsBanner() {
     visible.length === 0 &&
     dismissed.length === 0 &&
     !announcements.error &&
+    !ack.error &&
     !announcements.isLoading
   )
     return null;
@@ -58,9 +60,13 @@ export function AnnouncementsBanner() {
         </InlineNotice>
       )}
       {ack.error && (
-        <InlineNotice tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => ack.reset?.()}
+        >
           {formatClientError(ack.error, t)}
-        </InlineNotice>
+        </StatusToast>
       )}
       {visible.map((a) => (
         <InlineNotice
