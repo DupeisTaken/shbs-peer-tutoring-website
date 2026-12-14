@@ -1,6 +1,9 @@
 import { getPeriodDisplay } from "~/lib/period";
 import { recruitmentWindow, type RecruitmentAudience } from "~/lib/recruitment";
-import type { PublicSignupTransition } from "~/lib/public-signup-transition";
+import {
+  resolvePublicTransitionSchedule,
+  type PublicSignupTransition,
+} from "~/lib/public-signup-transition";
 import { inTransaction, type DomainDb } from "~/server/transactions";
 import { lockNextRecruitment, readNextRecruitment } from "./next-recruitment";
 import { readPublicRefreshSchedule } from "./scheduled-refresh";
@@ -48,12 +51,10 @@ export async function readPublicSignupTransition(
       const prepared = snapshot.preparations[audience];
       const destination = snapshot.refreshEvidence.destination?.[audience];
       const schedule = await readPublicRefreshSchedule(tx, term.id);
-      const matchesSchedule =
-        !schedule ||
-        (schedule.destinationSchoolYear ===
-          snapshot.target.destinationSchoolYear &&
-          schedule.destinationQuarter === snapshot.target.destinationQuarter &&
-          !schedule.semesterMode);
+      const { matchesSchedule, refresh } = resolvePublicTransitionSchedule(
+        schedule,
+        snapshot.target,
+      );
       const opensAt = prepared
         ? prepared.opensAt
         : (destination?.opensAt ?? null);
@@ -70,13 +71,7 @@ export async function readPublicSignupTransition(
         enabled: destination?.enabled ?? true,
         previewUrl: destination?.previewUrl ?? null,
         preparationValid: (prepared?.matchesTarget ?? true) && matchesSchedule,
-        refresh: schedule
-          ? {
-              executeAt: schedule.executeAt.toISOString(),
-              state: schedule.state,
-              valid: schedule.valid,
-            }
-          : null,
+        refresh,
       };
     }
     return { serverNow: new Date().toISOString(), timeZone, current, next };

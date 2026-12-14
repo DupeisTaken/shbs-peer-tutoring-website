@@ -3,7 +3,10 @@ import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { readPublicSignupTransition } from "./public-signup-transition";
 import { readNextRecruitment, saveNextRecruitment } from "./next-recruitment";
-import { scheduleProgramRefresh } from "./scheduled-refresh";
+import {
+  cancelProgramRefresh,
+  scheduleProgramRefresh,
+} from "./scheduled-refresh";
 import { publicSignupView } from "~/lib/public-signup-transition";
 import type { RecruitmentAudience } from "~/lib/recruitment";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -287,3 +290,126 @@ it.each(["tutor", "tutee"] as const)(
     });
   },
 );
+
+it("does not let a historical cancelled semester-mode schedule poison valid next-quarter transitions (#1008)", async () => {
+  await db.term.update({
+    where: { id: "source" },
+    data: { tutorSignupEnabled: false },
+  });
+  await db.programFeature.create({
+    data: {
+      key: "QUARTER_SYSTEM",
+      enabled: true,
+      pendingEnabled: false,
+      revision: 1,
+    },
+  });
+  const semesterSnapshot = await readNextRecruitment(db);
+  const scheduled = await scheduleProgramRefresh(
+    db,
+    {
+      confirm: "REFRESH",
+      expectedTermId: "source",
+      expectedPreparation: semesterSnapshot.refreshEvidence,
+      expectedScheduleVersion: 0,
+      executeAt: new Date("2090-11-01T01:00:00Z"),
+    },
+    head,
+  );
+  await cancelProgramRefresh(
+    db,
+    { id: scheduled.id, expectedVersion: scheduled.version },
+    head,
+  );
+
+  // Revert back to quarter mode (Q1 -> Q2) and prepare valid Q2 openings.
+  await db.programFeature.update({
+    where: { key: "QUARTER_SYSTEM" },
+    data: { pendingEnabled: null, revision: { increment: 1 } },
+  });
+  const tuteeOpening = new Date("2090-11-02T02:00:00Z");
+  const tutorOpening = new Date("2090-11-01T02:00:00Z");
+  await prepare(tuteeOpening, "tutee");
+  await prepare(tutorOpening, "tutor");
+
+  for (const [audience, opening] of [
+    ["tutee", tuteeOpening],
+    ["tutor", tutorOpening],
+  ] as const) {
+    const result = await readPublicSignupTransition(db, audience);
+    expect(result.next).toMatchObject({
+      label: "2026–27 Q2",
+      opensAt: opening.toISOString(),
+      preparationValid: true,
+      refresh: null,
+    });
+    expect(
+      publicSignupView(result, Date.parse(result.serverNow)),
+    ).toMatchObject({
+      label: "2026–27 Q2",
+      state: "planned",
+      opensAt: opening.toISOString(),
+    });
+  }
+});
+
+it("still labels a same-target cancelled schedule as cancelled and fails closed on a prior-target blocked schedule (#1008)", async () => {
+  await prepare(new Date("2090-11-02T02:00:00Z"), "tutee");
+  const q2Snapshot = await readNextRecruitment(db);
+  const q2Schedule = await scheduleProgramRefresh(
+    db,
+    {
+      confirm: "REFRESH",
+      expectedTermId: "source",
+      expectedPreparation: q2Snapshot.refreshEvidence,
+      expectedScheduleVersion: 0,
+      executeAt: new Date("2090-11-01T01:00:00Z"),
+    },
+    head,
+  );
+  await cancelProgramRefresh(
+    db,
+    { id: q2Schedule.id, expectedVersion: q2Schedule.version },
+    head,
+  );
+
+  const sameTargetCancelled = await readPublicSignupTransition(db, "tutee");
+  expect(sameTargetCancelled.next).toMatchObject({
+    preparationValid: true,
+    refresh: { state: "CANCELLED", valid: false },
+  });
+  expect(
+    publicSignupView(
+      sameTargetCancelled,
+      Date.parse(sameTargetCancelled.serverNow),
+    ),
+  ).toMatchObject({
+    state: "cancelled",
+    opensAt: "2090-11-02T02:00:00.000Z",
+  });
+
+  // Switch to an unresolved BLOCKED schedule targeting Q3 semester mode.
+  await db.scheduledProgramRefresh.update({
+    where: { id: q2Schedule.id },
+    data: {
+      destinationQuarter: "Q3",
+      semesterMode: true,
+      state: "BLOCKED",
+      blockedReason: "SCHEDULED_REFRESH_REVIEW_CHANGED",
+    },
+  });
+  const priorTargetBlocked = await readPublicSignupTransition(db, "tutee");
+  expect(priorTargetBlocked.next).toMatchObject({
+    preparationValid: false,
+    refresh: { state: "BLOCKED", valid: false },
+  });
+  expect(
+    publicSignupView(
+      priorTargetBlocked,
+      Date.parse(priorTargetBlocked.serverNow),
+    ),
+  ).toMatchObject({
+    state: "needsReview",
+    opensAt: null,
+  });
+});

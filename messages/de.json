@@ -8599,7 +8599,7 @@
       "SCHEDULED_REFRESH_HEAD_CHANGED": "Der Leiter hat sich nach der Genehmigung geändert. Der aktuelle Leiter muss einen neuen Zeitplan prüfen.",
       "SCHEDULED_REFRESH_REVIEW_CHANGED": "Die geprüften Aktualisierungsbedingungen haben sich geändert. Laden Sie neu und prüfen Sie einen neuen Zeitplan.",
       "SCHEDULED_REFRESH_EXECUTION_FAILED": "Die Aktualisierung konnte nach mehreren Versuchen nicht abgeschlossen werden. Prüfen Sie das Deployment und prüfen Sie einen neuen Zeitplan oder brechen Sie diesen ab.",
-      "SCHEDULED_REFRESH_AFTER_OPENING": "Wählen Sie eine Aktualisierungszeit spätestens zur vorbereiteten Öffnungszeit der Anmeldung für Lernende, oder passen Sie diese Vorbereitung zuerst an."
+      "SCHEDULED_REFRESH_AFTER_OPENING": "Wählen Sie eine Aktualisierungszeit spätestens zur frühesten vorbereiteten Öffnungszeit der Anmeldung, oder passen Sie diese Vorbereitung zuerst an."
     },
     "subtitle": "{current} → {next} · {mode} · {zone}",
     "notScheduledBadge": "Nicht geplant",
@@ -8638,7 +8638,7 @@
     "timingModeLabel": "Wann soll diese Aktualisierung laufen?",
     "modeScheduled": "Für später planen",
     "modeImmediate": "Jetzt aktualisieren",
-    "openingBound": "Muss vor oder genau zur vorbereiteten Öffnung der Anmeldung für Lernende liegen ({time}, {zone}).",
+    "openingBound": "Muss vor oder genau zur frühesten vorbereiteten Öffnung der Anmeldung liegen ({time}, {zone}).",
     "immediateHelp": "Wechselt nach Bestätigung sofort zu {target}, statt auf eine geplante Zeit zu warten.",
     "immediateSupersedes": "Eine sofortige Aktualisierung wechselt den Zeitraum unmittelbar und ersetzt die aktuell geplante Aktualisierung.",
     "immediateReviewTitle": "Sofortige Aktualisierung prüfen",

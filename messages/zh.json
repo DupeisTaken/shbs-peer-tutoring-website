@@ -8599,7 +8599,7 @@
       "SCHEDULED_REFRESH_HEAD_CHANGED": "批准后负责人已发生变更。当前负责人需要重新审核预约。",
       "SCHEDULED_REFRESH_REVIEW_CHANGED": "已审核的刷新条件发生了变化。请重新加载并审核新的预约。",
       "SCHEDULED_REFRESH_EXECUTION_FAILED": "多次尝试后仍未完成刷新。请检查部署，再审核新的预约或取消当前预约。",
-      "SCHEDULED_REFRESH_AFTER_OPENING": "刷新时间不得晚于已准备的学习伙伴报名开放时间；也可先修改该准备项。"
+      "SCHEDULED_REFRESH_AFTER_OPENING": "刷新时间不得晚于最早已准备的报名开放时间；也可先修改该准备项。"
     },
     "subtitle": "{current} → {next} · {mode} · {zone}",
     "notScheduledBadge": "未预约",
@@ -8638,7 +8638,7 @@
     "timingModeLabel": "何时执行此次刷新？",
     "modeScheduled": "预约定时刷新",
     "modeImmediate": "立即刷新",
-    "openingBound": "必须不晚于已准备的学习伙伴报名开放时间（{time}，{zone}）。",
+    "openingBound": "必须不晚于最早已准备的报名开放时间（{time}，{zone}）。",
     "immediateHelp": "确认后将立即推进至 {target}，无需等待预约时间。",
     "immediateSupersedes": "立即刷新会马上推进周期，并使当前已预约的定时刷新失效。",
     "immediateReviewTitle": "审核立即刷新",

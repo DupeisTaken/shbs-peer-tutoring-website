@@ -8599,7 +8599,7 @@
       "SCHEDULED_REFRESH_HEAD_CHANGED": "承認後に代表が変更されました。現在の代表が新しいスケジュールを確認する必要があります。",
       "SCHEDULED_REFRESH_REVIEW_CHANGED": "確認済みの更新条件が変更されました。再読み込みして新しいスケジュールを確認してください。",
       "SCHEDULED_REFRESH_EXECUTION_FAILED": "複数回の試行後も更新を完了できませんでした。環境を確認した上で新しいスケジュールを確認するかキャンセルしてください。",
-      "SCHEDULED_REFRESH_AFTER_OPENING": "準備済みの生徒申込開始時刻以前の更新時刻を選ぶか、先にその準備設定を更新してください。"
+      "SCHEDULED_REFRESH_AFTER_OPENING": "最も早い準備済みの申込開始時刻以前の更新時刻を選ぶか、先にその準備設定を更新してください。"
     },
     "subtitle": "{current} → {next} · {mode} · {zone}",
     "notScheduledBadge": "未予約",
@@ -8638,7 +8638,7 @@
     "timingModeLabel": "いつこの更新を実行しますか？",
     "modeScheduled": "後で実行するよう予約",
     "modeImmediate": "今すぐ更新",
-    "openingBound": "準備済みの生徒申込開始時刻（{time}、{zone}）以前である必要があります。",
+    "openingBound": "最も早い準備済みの申込開始時刻（{time}、{zone}）以前である必要があります。",
     "immediateHelp": "予約時刻を待たず、確認後直ちに {target} へ移行します。",
     "immediateSupersedes": "今すぐ更新を実行すると直ちに期が進み、現在予約中の更新は置き換えられます。",
     "immediateReviewTitle": "即時更新を確認",
