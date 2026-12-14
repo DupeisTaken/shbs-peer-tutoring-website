@@ -20,8 +20,8 @@ it.each(["en", "zh"] as const)(
       false,
       locale,
     );
-    expect(proposed.subject).toContain(
-      locale === "en" ? "cancellation" : "取消",
+    expect(proposed.subject).toBe(
+      locale === "en" ? "Reply Needed: Cancel Session" : "请回复取消辅导提议",
     );
     expect(proposed.text).toContain(
       locale === "en" ? "stays scheduled unless" : "所有相关成员同意前",
@@ -70,7 +70,7 @@ it.each(["proposed", "countered"])(
       false,
       "zh",
     );
-    expect(english.subject).toContain("Reply to");
+    expect(english.subject).toContain("Reply Needed:");
     expect(chinese.subject).toContain("请回复");
     expect(english.text).toContain("waiting for your reply");
     expect(chinese.text).toContain("等你回复");
@@ -163,7 +163,7 @@ it("distinguishes a missed delivered deadline from ordinary short-notice expiry"
   );
   expect(copy.text).toContain("No session was moved");
   expect(copy.text).not.toContain("automatically accepted");
-  expect(copy.subject).toBe("Tutoring response deadline needs review");
+  expect(copy.subject).toBe("Response Deadline Missed");
 });
 
 it("keeps action and delivery-qualified timing explicit without copying private context", () => {
@@ -207,7 +207,7 @@ it("makes a superseded actionable transition historical instead of inviting stal
   expect(copy.text).not.toContain("Action required:");
   expect(copy.text).not.toContain("waiting for your reply");
   expect(copy.text.startsWith("This earlier notice is out of date")).toBe(true);
-  expect(copy.subject).toBe("Earlier tutoring update");
+  expect(copy.subject).toBe("Outdated Session Notice");
   expect(copy.presentation.action.label).toBe("View current schedule");
 });
 
@@ -274,9 +274,7 @@ it.each([
       locale === "en" ? "accepted automatically" : "自动接受",
     );
     expect(copy.subject).toBe(
-      locale === "en"
-        ? "Tutoring pause — regular session cancelled"
-        : "常规辅导暂停：本次安排已取消",
+      locale === "en" ? "Session Cancelled" : "辅导已取消",
     );
     expect(copy.presentation.action.label).toBe(
       locale === "en" ? "View current schedule" : "查看当前安排",
@@ -337,7 +335,7 @@ it.each([
     };
     expect(sessionNoticeContext(input)).toEqual({});
     const copy = sessionPlanningNoticeCopy("cancelled", input);
-    expect(copy.subject).toBe("Tutoring session cancelled");
+    expect(copy.subject).toBe("Session Cancelled");
     expect(copy.text).not.toContain("PRIVATE");
     expect(copy.text).not.toContain("Regular tutoring is paused");
   },
@@ -380,34 +378,37 @@ it("keeps bounded single-line subject/room labels and distinguishes an online le
 });
 
 it.each([
-  ["suggestion", "Tutoring time suggested"],
-  ["schedule_updated", "Tutoring timetable updated"],
-  ["proposed", "Reply to a tutoring time proposal"],
-  ["countered", "Reply to an alternative tutoring time"],
-  ["response_accepted", "A participant agreed to a tutoring time"],
-  ["response_autoaccepted", "Tutoring response accepted automatically"],
-  ["accepted", "Tutoring time agreed"],
-  ["autoaccepted", "Tutoring time accepted automatically"],
-  ["split_requested", "Separate tutoring times requested"],
-  ["split", "Individual tutoring scheduling started"],
-  ["cancelled", "Tutoring session cancelled"],
-  ["expired", "Tutoring schedule request expired"],
-  ["deadline_missed", "Tutoring response deadline needs review"],
-  ["stale", "Tutoring schedule request no longer current"],
+  ["suggestion", "Time Suggested"],
+  ["schedule_updated", "Schedule Updated"],
+  ["proposed", "Reply Needed: Time Proposal"],
+  ["countered", "Reply Needed: New Time"],
+  ["response_accepted", "Time Reply Received"],
+  ["response_autoaccepted", "Time Reply Auto-Accepted"],
+  ["accepted", "Session Time Confirmed"],
+  ["autoaccepted", "Session Time Auto-Accepted"],
+  ["split_requested", "Separate Times Requested"],
+  ["split", "Group Session Split"],
+  ["cancelled", "Session Cancelled"],
+  ["expired", "Time Request Expired"],
+  ["deadline_missed", "Response Deadline Missed"],
+  ["stale", "Time Request Inactive"],
 ] as const)(
-  "gives %s a maintained subject in each language instead of a machine identifier",
+  "gives %s a concise maintained subject in each language without appending course labels",
   (event, subject) => {
     const copy = sessionPlanningNoticeCopy(event, {
-      subjectLabel: "Mathematics",
+      subjectLabel: "AP Language & Composition - G12",
     });
-    expect(copy.subject).toBe(`${subject} — Mathematics`);
+    expect(copy.subject).toBe(subject);
+    expect(copy.subject).not.toContain("AP Language");
+    expect(copy.text).toContain("Subjects: AP Language & Composition - G12");
     expect(copy.subject).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
     const withoutLesson = sessionPlanningNoticeCopy(event, {});
-    expect(withoutLesson.subject).toMatch(/tutoring|Tutoring/);
+    expect(withoutLesson.subject).toBe(subject);
+    expect(withoutLesson.subject.length).toBeLessThanOrEqual(32);
     expect(withoutLesson.subject).not.toMatch(/\p{Script=Han}/u);
     const chinese = sessionPlanningNoticeCopy(event, {}, false, "zh");
     expect(chinese.subject).toContain("辅导");
-    expect(chinese.subject).not.toMatch(/\b[a-z]+_[a-z_]+\b|Tutoring/);
+    expect(chinese.subject).not.toMatch(/\b[a-z]+_[a-z_]+\b|Session|Time|Reply/);
     expect(chinese.presentation.locale).toBe("zh");
   },
 );

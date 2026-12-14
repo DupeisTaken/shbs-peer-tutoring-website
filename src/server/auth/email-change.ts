@@ -140,7 +140,7 @@ export async function requestEmailChange(
           zh: "请在 10 分钟内输入 4 位验证码以更换主邮箱。",
         }),
         subject: emailText(locale, {
-          en: "Verify your new primary email",
+          en: "Verify New Primary Email",
           zh: "验证新主邮箱",
         }),
         code,

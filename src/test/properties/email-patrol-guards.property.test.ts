@@ -74,9 +74,16 @@ import {
   codeEmailCopy,
   codeValidityPhrasing,
   emailDeadline,
+  historyInvitationEmailCopy,
+  interviewScheduledEmailCopy,
   invitationEmailCopy,
+  invitationVerificationEmailCopy,
+  signupAppealEmailCopy,
   tutoringSignupEmailCopy,
 } from "~/server/email/direct-email-copy";
+import { accountRequirementsEmailCopy } from "~/server/email/account-requirements-copy";
+import { schoolHoursEmailCopy } from "~/server/school-hours-email";
+import { sessionPlanningNoticeCopy } from "~/server/session-planning-notice-copy";
 import {
   notificationEmailContent,
   notificationEmailCopy,
@@ -124,6 +131,7 @@ import type { DomainDb, TransactionDb } from "~/server/transactions";
 import {
   historyInvitationScope,
   invitationPurpose,
+  verificationSubjectLabels,
 } from "~/server/email/required-notice-details";
 import { renderEmail } from "~/server/email/template";
 import {
@@ -3451,6 +3459,245 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
               accountRequirementsReminderKey(weekDate, otherUserId),
             );
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("keeps email subjects concise, single-line, and free of trailing course suffixes across builders and locales", () => {
+    const deadline = {
+      at: new Date("2026-12-20T08:00:00.000Z"),
+      timeZone: "Asia/Shanghai",
+    };
+    const url = "https://school.example.test/continue";
+    const sessionEvents = [
+      "suggestion",
+      "schedule_updated",
+      "proposed",
+      "cancellation_rejected",
+      "countered",
+      "response_accepted",
+      "response_autoaccepted",
+      "accepted",
+      "autoaccepted",
+      "split_requested",
+      "split",
+      "cancelled",
+      "expired",
+      "deadline_missed",
+      "stale",
+    ] as const;
+    const cancelKindEvents = [
+      "proposed",
+      "response_accepted",
+      "response_autoaccepted",
+    ] as const;
+    const invitationKinds = [
+      "HEAD",
+      "ADMIN",
+      "COORDINATOR",
+      "TUTOR",
+      "CREW",
+      "TUTEE",
+      "VIEWER",
+      "HISTORY",
+      "UNKNOWN",
+    ] as const;
+    const appealKinds = [
+      "INVALID_FLAGGED",
+      "APPEAL_ACCEPTED",
+      "APPEAL_REJECTED",
+    ] as const;
+    const requestKinds = ["application", "signup", "survey", "unknown"] as const;
+    const accountRequirementCombos = [
+      { fields: ["username"] as const, policies: [] as const },
+      { fields: [] as const, policies: ["tutee-policy"] as const },
+      { fields: ["academics"] as const, policies: ["tutor-policy"] as const },
+    ] as const;
+
+    const assertConcise = (subject: string, maxLen: number) => {
+      expect(subject.trim().length).toBeGreaterThan(0);
+      expect(subject.length).toBeLessThanOrEqual(maxLen);
+      expect(subject).not.toMatch(/[\r\n]/);
+    };
+
+    // Exhaustive coverage over every finite enum and locale.
+    for (const locale of ["en", "zh"] as const) {
+      const maxLen = locale === "en" ? 32 : 16;
+      for (const notifEvent of notificationEvents) {
+        assertConcise(notificationEmailCopy(notifEvent, {}, locale).subject, maxLen);
+      }
+      for (const event of sessionEvents) {
+        for (const obsolete of [false, true]) {
+          assertConcise(
+            sessionPlanningNoticeCopy(event, {}, obsolete, locale).subject,
+            maxLen,
+          );
+        }
+      }
+      for (const event of cancelKindEvents) {
+        const copy = sessionPlanningNoticeCopy(
+          event,
+          { kind: "CANCEL" },
+          false,
+          locale,
+        );
+        assertConcise(copy.subject, maxLen);
+        expect(copy.subject).not.toBe(
+          sessionPlanningNoticeCopy(event, {}, false, locale).subject,
+        );
+      }
+      for (const invKind of invitationKinds) {
+        const purpose = invitationPurpose(invKind);
+        assertConcise(
+          invitationVerificationEmailCopy({
+            code: "0012",
+            purpose,
+            deadline,
+            url,
+            locale,
+          }).subject,
+          maxLen,
+        );
+        assertConcise(
+          invitationEmailCopy({
+            code: "A2B3C",
+            purpose,
+            deadline,
+            url,
+            locale,
+          }).subject,
+          maxLen,
+        );
+      }
+      assertConcise(
+        tutoringSignupEmailCopy({ code: "0012", url, deadline, locale }).subject,
+        maxLen,
+      );
+      assertConcise(
+        historyInvitationEmailCopy({
+          scope: { en: "Records.", zh: "记录。" },
+          url,
+          exact: true,
+          locale,
+        }).subject,
+        maxLen,
+      );
+      for (const appealKind of appealKinds) {
+        assertConcise(
+          signupAppealEmailCopy({ kind: appealKind, appealUrl: url, locale })
+            .subject,
+          maxLen,
+        );
+      }
+      for (const rescheduled of [false, true]) {
+        assertConcise(
+          interviewScheduledEmailCopy({
+            startsAt: deadline.at,
+            timeZone: deadline.timeZone,
+            rescheduled,
+            locale,
+          }).subject,
+          maxLen,
+        );
+      }
+      for (const reqKind of requestKinds) {
+        for (const reqInvalid of [false, true]) {
+          assertConcise(
+            requestNoticeEmailCopy(
+              {
+                id: "req-1",
+                createdAt: deadline.at,
+                requestKind: reqKind,
+                requestInvalid: reqInvalid,
+                requestSubmittedAt: deadline.at,
+                requestTimeZone: deadline.timeZone,
+                requestReason: null,
+              },
+              false,
+              url,
+              locale,
+            ).subject,
+            maxLen,
+          );
+        }
+      }
+      for (const combo of accountRequirementCombos) {
+        assertConcise(
+          accountRequirementsEmailCopy({
+            missingFields: combo.fields,
+            missingPolicies: combo.policies,
+            link: url,
+            createdAt: deadline.at,
+            timeZone: deadline.timeZone,
+            locale,
+          }).subject,
+          maxLen,
+        );
+      }
+      for (const label of Object.values(verificationSubjectLabels)) {
+        assertConcise(label[locale], maxLen);
+      }
+    }
+
+    // Property checks for arbitrary course labels and school-hours month/revision combinations.
+    fc.assert(
+      fc.property(
+        emailLocaleArb,
+        fc.constantFrom(...sessionEvents),
+        fc.boolean(),
+        fc.boolean(),
+        fc
+          .string({ minLength: 12, maxLength: 60 })
+          .map((s) => `Course ${s.replace(/[\r\n\t\x00-\x1f\x7f]/g, "x")}`),
+        fc.integer({ min: 2025, max: 2030 }),
+        fc.integer({ min: 1, max: 12 }),
+        fc.integer({ min: 1, max: 25 }),
+        fc.boolean(),
+        (locale, sessionEvent, obsolete, isPause, longCourse, year, month, revision, reminder) => {
+          const maxLen = locale === "en" ? 32 : 16;
+          const session = sessionPlanningNoticeCopy(
+            isPause ? "cancelled" : sessionEvent,
+            {
+              subjectLabel: longCourse,
+              ...(isPause
+                ? {
+                    outcomeReason: "TUTORING_PAUSE",
+                    pauseStartDate: "2026-12-14",
+                    pauseEndDate: "2026-12-18",
+                  }
+                : {}),
+            },
+            obsolete,
+            locale,
+          );
+          expect(session.subject).not.toContain(longCourse.trim());
+          assertConcise(session.subject, maxLen);
+
+          const schoolEmail = schoolHoursEmailCopy({
+            locale,
+            reminder,
+            reportUrl: url,
+            report: {
+              month: `${year}-${String(month).padStart(2, "0")}`,
+              revision,
+              generatedAt: deadline.at.toISOString(),
+              timeZone: deadline.timeZone,
+              includeStatistics: false,
+              postingPolicy: "TENTH_HOUR_CARRY_NONNEGATIVE",
+              rows: [],
+              totals: {
+                people: 0,
+                tutoringChange: 0,
+                crewChange: 0,
+                hoursToAdd: 0,
+                monthAmount: 0,
+              },
+            },
+          });
+          const schoolMaxLen = locale === "en" ? 41 : 25;
+          assertConcise(schoolEmail.subject, schoolMaxLen);
         },
       ),
       { numRuns: PROP_RUNS.standard },
