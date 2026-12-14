@@ -17,6 +17,7 @@ import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { QueryFeedback } from "./ui/query-feedback";
+import { StatusToast } from "./ui/top-toast";
 import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 const ManagementActions = dynamic(() =>
@@ -634,14 +635,25 @@ function SchoolDepartureEditor({
       </Button>
       {!confirming && recoveryNotice}
       {outcome && (
-        <p role="status" className="text-sm text-teal-800">
+        <StatusToast
+          tone={outcome === t("requested") ? "warning" : "success"}
+          announcement="status"
+          onDismiss={() => setOutcome(null)}
+        >
           {outcome}
-        </p>
+        </StatusToast>
       )}
-      {error && !confirming && !accepted && !conflict && (
-        <p role="alert" className="text-sm text-red-700">
+      {error && !accepted && !conflict && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => {
+            save.reset?.();
+            request.reset?.();
+          }}
+        >
           {error.message}
-        </p>
+        </StatusToast>
       )}
       {confirming && (
         <DepartureReviewDialog
@@ -654,9 +666,6 @@ function SchoolDepartureEditor({
           onClose={() => setConfirming(false)}
           onSubmit={submit}
           recoveryNotice={recoveryNotice}
-          errorMessage={
-            error && !accepted && !conflict ? error.message : undefined
-          }
         />
       )}
       {!userId && (
@@ -702,7 +711,6 @@ function DepartureReviewDialog({
   onClose,
   onSubmit,
   recoveryNotice,
-  errorMessage,
 }: {
   action: "GRADUATED" | "TRANSFERRED" | "RETURN" | "REVOKE" | "RESTORE";
   retired: boolean;
@@ -713,7 +721,6 @@ function DepartureReviewDialog({
   onClose: () => void;
   onSubmit: () => void;
   recoveryNotice: ReactNode;
-  errorMessage?: string;
 }) {
   const t = useTranslations("schoolDeparture");
   const destructive =
@@ -781,11 +788,6 @@ function DepartureReviewDialog({
         }
       />
       {recoveryNotice}
-      {errorMessage && (
-        <p role="alert" className="text-sm text-red-700">
-          {errorMessage}
-        </p>
-      )}
     </ProfileDialog>
   );
 }

@@ -20,6 +20,7 @@ import { CurrentPolicyDialog } from "./current-policy-dialog";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { useSessionAccessDenied } from "./session-view-state";
 
 function isAccessDeniedError(error: unknown): boolean {
@@ -71,9 +72,11 @@ export function PolicyConsent({
     { slug },
     { enabled: !accessDenied },
   );
+  const [acceptedToast, setAcceptedToast] = useState(false);
   const save = api.student.acceptPolicy.useMutation({
     onSuccess: async (_result, variables) => {
       setAcceptedRevision(variables.revision);
+      setAcceptedToast(true);
       setConfirming(false);
       submitting.current = false;
       await retrySavedRefreshRef.current(variables.revision);
@@ -260,6 +263,15 @@ export function PolicyConsent({
   if (query.data?.accepted || viewing)
     return (
       <>
+        {acceptedToast && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => setAcceptedToast(false)}
+          >
+            {t("accepted")}
+          </StatusToast>
+        )}
         {!readUnavailable &&
           query.data?.accepted &&
           (children ?? (
@@ -322,7 +334,10 @@ export function PolicyConsent({
           busy={save.isPending}
           error={saveErrorMessage}
           errorLocalized
-          onCancel={() => setConfirming(false)}
+          onCancel={() => {
+            save.reset?.();
+            setConfirming(false);
+          }}
           onConfirm={(ticket) => {
             if (submitting.current || save.isPending || alreadyAccepted) return;
             submitting.current = true;
@@ -444,9 +459,14 @@ export function PolicyConsent({
           {t("accept")}
         </Button>
         {save.error && !confirming && (
-          <p id={errorId} role="alert" className="text-sm text-red-700">
+          <StatusToast
+            id={errorId}
+            tone="error"
+            announcement="alert"
+            onDismiss={() => save.reset?.()}
+          >
             {saveErrorMessage}
-          </p>
+          </StatusToast>
         )}
       </form>
     </section>

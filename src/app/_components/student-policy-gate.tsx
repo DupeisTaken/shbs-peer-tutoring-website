@@ -9,6 +9,7 @@ import { settleRefreshes } from "~/lib/settle-refreshes";
 import { Markdown } from "./markdown";
 import { TimedActionDialog } from "./timed-action-dialog";
 import { InlineNotice } from "./ui/patterns";
+import { StatusToast } from "./ui/top-toast";
 import { policyActionTarget, type PolicySlug } from "~/lib/policy-evidence";
 
 /** The root layout persists across navigation. Refresh on visits and focus, and
@@ -19,9 +20,11 @@ export function StudentPolicyGate({
   onBlockingChange?: (blocking: boolean) => void;
 } = {}) {
   const t = useTranslations("workflow");
+  const workflows = useTranslations("workflows");
   const path = usePathname();
   const search = useSearchParams().toString();
   const focusVersion = useIdentityFocus();
+  const [acceptedToast, setAcceptedToast] = useState(false);
   const [dismissed, setDismissed] = useState<{
     policy: string;
     focusVersion: number;
@@ -106,80 +109,103 @@ export function StudentPolicyGate({
     return () => onBlockingChange?.(false);
   }, [blocking, onBlockingChange]);
 
+  const acceptedToastNode = acceptedToast ? (
+    <StatusToast
+      tone="success"
+      announcement="status"
+      onDismiss={() => setAcceptedToast(false)}
+    >
+      {workflows("accepted")}
+    </StatusToast>
+  ) : null;
+
   // A disabled query can still expose cached data or an earlier error.
-  if (skipPolicyGate) return null;
+  if (skipPolicyGate) return acceptedToastNode;
   // Setup is successful query data, so it needs neither retries nor a consent dialog.
   if (!status.error && status.data?.state === "setup")
     return (
-      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
-        <InlineNotice
-          tone="warning"
-          announcement="status"
-          action={
-            status.data.canManagePolicies ? (
-              <Link
-                className="btn-secondary min-h-11 lg:min-h-9"
-                href="/admin/policies"
-              >
-                {t("policySetupAction")}
-              </Link>
-            ) : undefined
-          }
-        >
-          <p className="font-semibold">{t("policySetupTitle")}</p>
-          <p className="mt-1 text-sm">
-            {t(
-              status.data.canManagePolicies
-                ? "policySetupManager"
-                : "policySetupParticipant",
-            )}
-          </p>
-        </InlineNotice>
-      </aside>
+      <>
+        {acceptedToastNode}
+        <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              status.data.canManagePolicies ? (
+                <Link
+                  className="btn-secondary min-h-11 lg:min-h-9"
+                  href="/admin/policies"
+                >
+                  {t("policySetupAction")}
+                </Link>
+              ) : undefined
+            }
+          >
+            <p className="font-semibold">{t("policySetupTitle")}</p>
+            <p className="mt-1 text-sm">
+              {t(
+                status.data.canManagePolicies
+                  ? "policySetupManager"
+                  : "policySetupParticipant",
+              )}
+            </p>
+          </InlineNotice>
+        </aside>
+      </>
     );
   if (status.error || isDismissed)
     return (
-      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
-        <InlineNotice
-          tone="warning"
-          announcement="status"
-          action={
-            <button
-              type="button"
-              className="btn-secondary min-h-11 lg:min-h-9"
-              disabled={status.isFetching}
-              onClick={() => {
-                if (status.error) void refetch();
-                else setDismissed(null);
-              }}
-            >
-              {t(status.error ? "retry" : "policyTitle")}
-            </button>
-          }
-        >
-          {t(status.error ? "policyLoadError" : "policyHistoryAccess")}
-        </InlineNotice>
-      </aside>
+      <>
+        {acceptedToastNode}
+        <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              <button
+                type="button"
+                className="btn-secondary min-h-11 lg:min-h-9"
+                disabled={status.isFetching}
+                onClick={() => {
+                  if (status.error) void refetch();
+                  else setDismissed(null);
+                }}
+              >
+                {t(status.error ? "retry" : "policyTitle")}
+              </button>
+            }
+          >
+            {t(status.error ? "policyLoadError" : "policyHistoryAccess")}
+          </InlineNotice>
+        </aside>
+      </>
     );
   return policy ? (
-    <PolicyPrompt
-      key={`${policy.slug}:${policy.revision}`}
-      policy={policy}
-      onRetryLoad={() => void refetch()}
-      onDismiss={() =>
-        setDismissed({
-          policy: `${policy.slug}:${policy.revision}`,
-          focusVersion,
-          gateVisit: gateVisit.version,
-        })
-      }
-    />
-  ) : null;
+    <>
+      {acceptedToastNode}
+      <PolicyPrompt
+        key={`${policy.slug}:${policy.revision}`}
+        policy={policy}
+        onRetryLoad={() => void refetch()}
+        onAccepted={() => setAcceptedToast(true)}
+        onDismiss={() =>
+          setDismissed({
+            policy: `${policy.slug}:${policy.revision}`,
+            focusVersion,
+            gateVisit: gateVisit.version,
+          })
+        }
+      />
+    </>
+  ) : (
+    acceptedToastNode
+  );
 }
 
 function PolicyPrompt({
   policy,
   onRetryLoad,
+  onAccepted,
   onDismiss,
 }: {
   policy: {
@@ -193,6 +219,7 @@ function PolicyPrompt({
     }[];
   };
   onRetryLoad: () => void;
+  onAccepted: () => void;
   onDismiss: () => void;
 }) {
   const t = useTranslations("workflow");
@@ -237,6 +264,7 @@ function PolicyPrompt({
       slug={policy.slug as PolicySlug}
       revision={policy.revision}
       doc={doc}
+      onAccepted={onAccepted}
       onDismiss={onDismiss}
     />
   );
@@ -246,11 +274,13 @@ function PolicyReview({
   slug,
   revision,
   doc,
+  onAccepted,
   onDismiss,
 }: {
   slug: PolicySlug;
   revision: string;
   doc: { locale: string; title: string; body: string; version?: string | null };
+  onAccepted: () => void;
   onDismiss: () => void;
 }) {
   const t = useTranslations("workflow");
@@ -332,6 +362,7 @@ function PolicyReview({
   const accept = api.studentWorkflow.acceptPolicy.useMutation({
     onSuccess: async () => {
       setAccepted(true);
+      onAccepted();
       await refreshAfterAccept();
     },
   });

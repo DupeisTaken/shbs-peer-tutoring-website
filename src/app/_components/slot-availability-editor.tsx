@@ -51,6 +51,7 @@ export function SlotAvailabilityEditor({
   onRetry,
   onRetrySync,
   onReloadConflict,
+  onDismissFeedback,
 }: {
   slots: AvailabilitySlotOption[];
   hasData: boolean;
@@ -90,6 +91,7 @@ export function SlotAvailabilityEditor({
   onRetry: () => void;
   onRetrySync: () => void;
   onReloadConflict?: () => void;
+  onDismissFeedback?: () => void;
 }) {
   const locale = useLocale();
 
@@ -210,12 +212,25 @@ export function SlotAvailabilityEditor({
           </Button>
         )}
         {saved && sync.status === "idle" && (
-          <StatusToast tone="success" announcement="status">
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={onDismissFeedback}
+          >
             {labels.saved}
           </StatusToast>
         )}
         {saveError && (
-          <StatusToast tone="error" announcement="alert">
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            autoDismiss={!(saveErrorCode === "CONFLICT" && onReloadConflict)}
+            onDismiss={
+              saveErrorCode === "CONFLICT" && onReloadConflict
+                ? undefined
+                : onDismissFeedback
+            }
+          >
             {localizeSaveError
               ? localizeAccountError(saveError, locale)
               : saveError}

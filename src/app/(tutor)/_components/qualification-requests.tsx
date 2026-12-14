@@ -114,19 +114,23 @@ export function QualificationRequests({
       utils.interviewManagement.options.invalidate(),
       utils.tutor.myInterviews.invalidate(),
     ]);
+  const [submitSeq, setSubmitSeq] = useState(0);
+  const [recallSeq, setRecallSeq] = useState(0);
   const recall = api.qualificationApplication.recall.useMutation({
     onSuccess: async () => {
-      submit.reset();
+      submit.reset?.();
+      setRecallSeq((value) => value + 1);
       await refreshRecall();
     },
     onError: refreshRecall,
   });
   const submit = api.qualificationApplication.submit.useMutation({
     onSuccess: async () => {
-      recall.reset();
+      recall.reset?.();
       setSubjectId("");
       setReason("");
       resetValidation();
+      setSubmitSeq((value) => value + 1);
       await utils.qualificationApplication.mine.invalidate();
     },
   });
@@ -316,18 +320,27 @@ export function QualificationRequests({
                     {t("cancelDraft")}
                   </Button>
                 </FormActions>
-                {submit.error && (
-                  <StatusToast tone="error" announcement="alert">
-                    {submit.error.message}
-                  </StatusToast>
-                )}
-                {submit.isSuccess && (
-                  <StatusToast tone="success" announcement="status">
-                    {t("submitted")}
-                  </StatusToast>
-                )}
               </form>
             </ProfileDialog>
+          )}
+          {submit.error && (
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => submit.reset?.()}
+            >
+              {submit.error.message}
+            </StatusToast>
+          )}
+          {submit.isSuccess && (
+            <StatusToast
+              key={`qual-submit-${submitSeq}`}
+              tone="success"
+              announcement="status"
+              onDismiss={() => submit.reset?.()}
+            >
+              {t("submitted")}
+            </StatusToast>
           )}
           <div className="mt-6 flex flex-wrap items-center justify-between gap-2">
             <h3 className="font-semibold">
@@ -364,12 +377,21 @@ export function QualificationRequests({
             </p>
           )}
           {recall.error && (
-            <StatusToast tone="error" announcement="alert">
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => recall.reset?.()}
+            >
               {recall.error.message}
             </StatusToast>
           )}
           {recall.isSuccess && (
-            <StatusToast tone="success" announcement="status">
+            <StatusToast
+              key={`qual-recall-${recallSeq}`}
+              tone="success"
+              announcement="status"
+              onDismiss={() => recall.reset?.()}
+            >
               {t("recalled")}
             </StatusToast>
           )}

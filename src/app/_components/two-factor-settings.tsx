@@ -337,6 +337,7 @@ export function TwoFactorSettings({
                   id="two-factor-error"
                   tone="error"
                   announcement={alertOwner === "update" ? "alert" : "none"}
+                  onDismiss={() => update.reset?.()}
                 >
                   {localizeAccountErrorOrFallback(
                     update.error.message,
@@ -348,7 +349,11 @@ export function TwoFactorSettings({
             </>
           )}
           {saved && (
-            <StatusToast tone="success" announcement="status">
+            <StatusToast
+              tone="success"
+              announcement="status"
+              onDismiss={() => setSaved(false)}
+            >
               {t("saved")}
             </StatusToast>
           )}
