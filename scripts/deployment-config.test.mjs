@@ -174,7 +174,14 @@ test("operator CLI source graphs ship completely via assemble-runtime with produ
     for (const forbidden of ["src/env.js", "src/server/db.ts"])
       assert.ok(!graph.files.has(forbidden), `${command} must keep its database-only environment contract: ${forbidden}`);
   }
-  for (const requiredRuntimePkg of ["prisma", "@prisma/client", "@prisma/adapter-pg", "pg", "dotenv"]) {
+  for (const requiredRuntimePkg of [
+    "prisma",
+    "@prisma/client",
+    "@prisma/client-runtime-utils",
+    "@prisma/adapter-pg",
+    "pg",
+    "dotenv",
+  ]) {
     assert.ok(
       plan.selectedPackages?.has(requiredRuntimePkg),
       `assemble-runtime must retain runtime migration package ${requiredRuntimePkg}`,
