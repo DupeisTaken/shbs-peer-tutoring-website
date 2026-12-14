@@ -501,8 +501,8 @@ export function UnifiedProgramRefreshEditor({
     }
     if (
       !cancelling &&
-      conditions.futureTuteeOpening &&
-      executeAt.getTime() > conditions.futureTuteeOpening.getTime()
+      conditions.earliestFutureOpening &&
+      executeAt.getTime() > conditions.earliestFutureOpening.getTime()
     ) {
       setError("SCHEDULED_REFRESH_AFTER_OPENING");
       return;
@@ -883,7 +883,7 @@ export function UnifiedProgramRefreshEditor({
                     className="input min-h-11 w-full min-w-0 lg:min-h-10"
                     value={time}
                     aria-describedby={
-                      conditions.futureTuteeOpening
+                      conditions.earliestFutureOpening
                         ? `${id}-zone ${id}-opening-bound`
                         : `${id}-zone`
                     }
@@ -899,11 +899,11 @@ export function UnifiedProgramRefreshEditor({
                       locale,
                     )}
                   </p>
-                  {conditions.futureTuteeOpening && (
+                  {conditions.earliestFutureOpening && (
                     <p id={`${id}-opening-bound`} className="muted text-xs">
                       {t("openingBound", {
                         time: format(
-                          conditions.futureTuteeOpening,
+                          conditions.earliestFutureOpening,
                           snapshot.next.timeZone,
                         ),
                         zone: snapshot.next.timeZone,
@@ -937,7 +937,7 @@ export function UnifiedProgramRefreshEditor({
             </div>
 
             {mode === "scheduled" &&
-              conditions.timingIssue === "after_tutee_opening" && (
+              conditions.timingIssue === "after_opening" && (
                 <InlineNotice tone="warning" announcement="status">
                   {t("errors.SCHEDULED_REFRESH_AFTER_OPENING")}
                 </InlineNotice>
@@ -964,7 +964,7 @@ export function UnifiedProgramRefreshEditor({
                       blocked ||
                       !time ||
                       !confirmMatches ||
-                      conditions.timingIssue === "after_tutee_opening"
+                      conditions.timingIssue === "after_opening"
                     }
                     onClick={() => openScheduledOrCancel(false)}
                   >

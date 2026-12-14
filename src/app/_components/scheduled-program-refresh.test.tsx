@@ -475,6 +475,89 @@ it("shows the prepared tutee opening bound inline and blocks scheduling after it
 });
 
 it.each(["en", "zh"] as const)(
+  "bounds scheduled refresh against an earlier prepared tutor opening in %s (#1008)",
+  (locale) => {
+    const copy = locale === "en" ? en : zh;
+    const prepared = next();
+    const tutorOpensAt = new Date("2026-11-01T01:00:00Z"); // 2026-11-01 09:00 Asia/Shanghai
+    const laterTuteeOpensAt = new Date("2026-11-02T01:00:00Z"); // 2026-11-02 09:00 Asia/Shanghai
+    prepared.preparations.tutor = {
+      target,
+      version: 1,
+      opensAt: tutorOpensAt,
+      timeZone: "Asia/Shanghai",
+      matchesTarget: true,
+    };
+    prepared.preparations.tutee = {
+      target,
+      version: 1,
+      opensAt: laterTuteeOpensAt,
+      timeZone: "Asia/Shanghai",
+      matchesTarget: true,
+    };
+    prepared.refreshEvidence.preparations.tutor = {
+      target,
+      version: 1,
+      opensAt: tutorOpensAt,
+      timeZone: "Asia/Shanghai",
+    };
+    prepared.refreshEvidence.preparations.tutee = {
+      target,
+      version: 1,
+      opensAt: laterTuteeOpensAt,
+      timeZone: "Asia/Shanghai",
+    };
+    render(tree({ next: prepared }, locale));
+    // Inline opening-bound helper must show the earlier tutor opening, not the later tutee opening.
+    const timeInput = screen.getByLabelText(copy.scheduledRefresh.timeLabel);
+    const describedBy = timeInput.getAttribute("aria-describedby") ?? "";
+    const boundId = describedBy
+      .split(/\s+/)
+      .find((value) => value.endsWith("-opening-bound"));
+    expect(boundId).toBeTruthy();
+    const boundText = document.getElementById(boundId!)?.textContent ?? "";
+    expect(boundText).toContain(locale === "en" ? "Nov 1, 2026" : "2026年11月1日");
+    expect(boundText).not.toContain(
+      locale === "en" ? "Nov 2, 2026" : "2026年11月2日",
+    );
+    // Choosing 10:00 (after 09:00 tutor opening, before next-day tutee opening) must block.
+    fireEvent.change(timeInput, {
+      target: { value: "2026-11-01T10:00" },
+    });
+    fireEvent.change(
+      screen.getByLabelText(copy.admin.program.confirmLabel),
+      { target: { value: "REFRESH" } },
+    );
+    expect(
+      screen.getByText(
+        copy.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: copy.scheduledRefresh.review,
+      }).disabled,
+    ).toBe(true);
+    expect(mocks.save).not.toHaveBeenCalled();
+
+    // Moving refresh time to 09:00 (on the earliest tutor opening) clears the warning.
+    fireEvent.change(screen.getByLabelText(copy.scheduledRefresh.timeLabel), {
+      target: { value: "2026-11-01T09:00" },
+    });
+    expect(
+      screen.queryByText(
+        copy.scheduledRefresh.errors.SCHEDULED_REFRESH_AFTER_OPENING,
+      ),
+    ).toBeNull();
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: copy.scheduledRefresh.review,
+      }).disabled,
+    ).toBe(false);
+  },
+);
+
+it.each(["en", "zh"] as const)(
   "reviews date, target, timezone and consequences in %s without writing before confirmation",
   async (locale) => {
     render(tree({}, locale));

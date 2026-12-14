@@ -8594,7 +8594,7 @@
       "SCHEDULED_REFRESH_HEAD_CHANGED": "The Head changed after approval. The current Head must review a new schedule.",
       "SCHEDULED_REFRESH_REVIEW_CHANGED": "The reviewed refresh conditions changed. Reload and review a new schedule.",
       "SCHEDULED_REFRESH_EXECUTION_FAILED": "The refresh could not complete after repeated attempts. Check the deployment, then review a new schedule or cancel this one.",
-      "SCHEDULED_REFRESH_AFTER_OPENING": "Choose a refresh time no later than the prepared tutee signup opening time, or update that preparation first."
+      "SCHEDULED_REFRESH_AFTER_OPENING": "Choose a refresh time no later than the earliest prepared signup opening time, or update that preparation first."
     },
     "subtitle": "{current} → {next} · {mode} · {zone}",
     "notScheduledBadge": "Not scheduled",
@@ -8633,7 +8633,7 @@
     "timingModeLabel": "When should this refresh run?",
     "modeScheduled": "Schedule for later",
     "modeImmediate": "Refresh now",
-    "openingBound": "Must be on or before the prepared tutee signup opening ({time}, {zone}).",
+    "openingBound": "Must be on or before the earliest prepared signup opening ({time}, {zone}).",
     "immediateHelp": "Advances immediately to {target} after confirmation instead of waiting for a scheduled time.",
     "immediateSupersedes": "Running a refresh now will advance the period immediately and supersede the currently scheduled refresh.",
     "immediateReviewTitle": "Review Immediate Refresh",

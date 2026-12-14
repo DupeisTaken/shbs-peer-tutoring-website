@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   publicSignupView,
+  resolvePublicTransitionSchedule,
   type PublicSignupTransition,
 } from "./public-signup-transition";
 
@@ -98,4 +99,98 @@ describe("publicSignupView", () => {
     expect(publicSignupView(data, executeAt).state).toBe("pendingActivation");
     expect(publicSignupView(data, opening).state).toBe("pendingActivation");
   });
+});
+
+describe("resolvePublicTransitionSchedule (#1008)", () => {
+  const target = { destinationSchoolYear: "26-27", destinationQuarter: "Q2" };
+  const executeAt = new Date("2026-11-01T09:00:00.000Z");
+
+  it.each(["CANCELLED", "COMPLETED"] as const)(
+    "ignores historical prior-target %s schedules so valid next-quarter preparations remain planned",
+    (state) => {
+      const resolved = resolvePublicTransitionSchedule(
+        {
+          destinationSchoolYear: "26-27",
+          destinationQuarter: "Q3",
+          semesterMode: true,
+          executeAt,
+          state,
+          valid: false,
+        },
+        target,
+      );
+      expect(resolved).toEqual({ matchesSchedule: true, refresh: null });
+      const view = publicSignupView(
+        makeTransition({
+          preparationValid: resolved.matchesSchedule,
+          refresh: resolved.refresh,
+        }),
+        Date.parse("2026-11-01T08:00:00.000Z"),
+      );
+      expect(view).toMatchObject({
+        state: "planned",
+        opensAt: "2026-11-01T10:00:00.000Z",
+      });
+    },
+  );
+
+  it("retains same-target CANCELLED schedules as cancelled", () => {
+    const resolved = resolvePublicTransitionSchedule(
+      {
+        destinationSchoolYear: "26-27",
+        destinationQuarter: "Q2",
+        semesterMode: false,
+        executeAt,
+        state: "CANCELLED",
+        valid: false,
+      },
+      target,
+    );
+    expect(resolved).toEqual({
+      matchesSchedule: true,
+      refresh: {
+        executeAt: executeAt.toISOString(),
+        state: "CANCELLED",
+        valid: false,
+      },
+    });
+    const view = publicSignupView(
+      makeTransition({
+        preparationValid: resolved.matchesSchedule,
+        refresh: resolved.refresh,
+      }),
+      Date.parse("2026-11-01T08:00:00.000Z"),
+    );
+    expect(view).toMatchObject({
+      state: "cancelled",
+      opensAt: "2026-11-01T10:00:00.000Z",
+    });
+  });
+
+  it.each(["SCHEDULED", "BLOCKED", "FAILED"] as const)(
+    "fails closed on unresolved prior-target %s schedules",
+    (state) => {
+      const resolved = resolvePublicTransitionSchedule(
+        {
+          destinationSchoolYear: "26-27",
+          destinationQuarter: "Q3",
+          semesterMode: true,
+          executeAt,
+          state,
+          valid: state === "SCHEDULED",
+        },
+        target,
+      );
+      expect(resolved.matchesSchedule).toBe(false);
+      expect(resolved.refresh?.state).toBe(state);
+      const view = publicSignupView(
+        makeTransition({
+          preparationValid: resolved.matchesSchedule,
+          refresh: resolved.refresh,
+        }),
+        Date.parse("2026-11-01T08:00:00.000Z"),
+      );
+      expect(view).toMatchObject({ state: "needsReview", opensAt: null });
+    },
+  );
 });

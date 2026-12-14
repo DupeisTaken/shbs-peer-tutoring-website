@@ -5,7 +5,10 @@ import type {
   Prisma,
   ScheduledProgramRefresh,
 } from "../../../generated/prisma";
-import { nextRecruitmentRefreshEvidenceSchema } from "~/lib/next-recruitment";
+import {
+  earliestFutureRecruitmentOpening,
+  nextRecruitmentRefreshEvidenceSchema,
+} from "~/lib/next-recruitment";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { periodLabel } from "~/lib/period";
 import { recordAudit } from "~/server/audit/log";
@@ -179,10 +182,14 @@ export async function validateScheduleRefresh(
       code: "BAD_REQUEST",
       message: "SCHEDULED_REFRESH_TIME_INVALID",
     });
-  const opening = snapshot.preparations.tutee
-    ? snapshot.preparations.tutee.opensAt
-    : snapshot.refreshEvidence.destination?.tutee.opensAt;
-  if (opening && opening > now && input.executeAt > opening)
+  const earliestOpening = earliestFutureRecruitmentOpening(
+    {
+      preparations: snapshot.preparations,
+      destination: snapshot.refreshEvidence.destination,
+    },
+    now,
+  );
+  if (earliestOpening && input.executeAt > earliestOpening)
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "SCHEDULED_REFRESH_AFTER_OPENING",

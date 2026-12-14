@@ -1,5 +1,26 @@
 import { recruitmentStatus, type RecruitmentWindow } from "./recruitment";
 
+export type PublicRefreshScheduleState =
+  | "SCHEDULED"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "BLOCKED"
+  | "FAILED";
+
+export type PublicRefreshScheduleSummary = {
+  destinationSchoolYear: string;
+  destinationQuarter: string;
+  semesterMode: boolean;
+  executeAt: Date;
+  state: PublicRefreshScheduleState;
+  valid: boolean;
+};
+
+export type PublicTransitionTarget = {
+  destinationSchoolYear: string;
+  destinationQuarter: string;
+};
+
 /** Only public intake metadata crosses this boundary; approval evidence stays server-side. */
 export type PublicSignupTransition = {
   serverNow: string;
@@ -19,11 +40,44 @@ export type PublicSignupTransition = {
     preparationValid: boolean;
     refresh: null | {
       executeAt: string;
-      state: "SCHEDULED" | "COMPLETED" | "CANCELLED" | "BLOCKED" | "FAILED";
+      state: PublicRefreshScheduleState;
       valid: boolean;
     };
   } | null;
 };
+
+/** Terminal schedules (CANCELLED, COMPLETED) belonging to a prior target are
+ * historical records and must not poison preparationValid or mislabel the
+ * current next-quarter target. Unresolved schedules (SCHEDULED, BLOCKED,
+ * FAILED) for a mismatched target continue to fail closed into needsReview. */
+export function resolvePublicTransitionSchedule(
+  schedule: PublicRefreshScheduleSummary | null,
+  target: PublicTransitionTarget,
+): {
+  matchesSchedule: boolean;
+  refresh: NonNullable<PublicSignupTransition["next"]>["refresh"];
+} {
+  if (!schedule) {
+    return { matchesSchedule: true, refresh: null };
+  }
+  const matchesTarget =
+    schedule.destinationSchoolYear === target.destinationSchoolYear &&
+    schedule.destinationQuarter === target.destinationQuarter &&
+    !schedule.semesterMode;
+  const terminal =
+    schedule.state === "CANCELLED" || schedule.state === "COMPLETED";
+  if (!matchesTarget && terminal) {
+    return { matchesSchedule: true, refresh: null };
+  }
+  return {
+    matchesSchedule: matchesTarget,
+    refresh: {
+      executeAt: schedule.executeAt.toISOString(),
+      state: schedule.state,
+      valid: schedule.valid,
+    },
+  };
+}
 
 export type PublicSignupView = {
   label: string | null;

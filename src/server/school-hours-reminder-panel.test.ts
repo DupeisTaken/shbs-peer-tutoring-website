@@ -256,3 +256,30 @@ it("preserves bilingual defaults and existing no-locale navigation", () => {
     "/reports/service-hours/synthetic-token?reminder=edit#reminder",
   );
 });
+
+it.each(["en", "zh"] as const)(
+  "expands <details open> when options.open is true and stays collapsed by default in %s (#1008)",
+  (locale) => {
+    const collapsed = parseHTML(
+      schoolHoursReminderPanel(state(), "synthetic-token", { locale }),
+    );
+    expect(collapsed.querySelector("details")?.open).toBe(false);
+
+    const explicitlyClosed = parseHTML(
+      schoolHoursReminderPanel(state(), "synthetic-token", {
+        locale,
+        open: false,
+      }),
+    );
+    expect(explicitlyClosed.querySelector("details")?.open).toBe(false);
+
+    const expanded = parseHTML(
+      schoolHoursReminderPanel(state(), "synthetic-token", {
+        locale,
+        open: true,
+      }),
+    );
+    expect(expanded.querySelector("details")?.open).toBe(true);
+    expect(expanded.querySelector("#reminder-time")).not.toBeNull();
+  },
+);
