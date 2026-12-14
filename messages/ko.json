@@ -7047,17 +7047,17 @@
       "action": "튜터 지원서 검토"
     },
     "qualification_requested": {
-      "title": "추가 자격 요청",
+      "title": "자격 요청",
       "body": "튜터가 추가 과목 또는 레벨을 요청했습니다.",
       "action": "자격 요청 검토"
     },
     "qualification_approved": {
-      "title": "자격 요청 승인됨",
+      "title": "자격 승인됨",
       "body": "추가 자격 요청이 승인되었습니다. 대시보드에서 업데이트된 자격을 확인하세요.",
       "action": "자격 보기"
     },
     "qualification_rejected": {
-      "title": "자격 요청 거절됨",
+      "title": "자격 거절됨",
       "body": "추가 자격 요청이 거절되었습니다. 요청 기록에서 결정 내용을 확인하세요.",
       "action": "자격 결정 검토"
     },
@@ -7092,12 +7092,12 @@
       "action": "면접 확인"
     },
     "management_review_pending": {
-      "title": "검토 대기 중인 관리 변경",
+      "title": "관리 변경 검토 필요",
       "body": "제안된 관리 변경 사항이 적용 전에 승인을 기다리고 있습니다.",
       "action": "관리 변경 검토"
     },
     "management_head_review_pending": {
-      "title": "대표 검토 대기 중인 관리 변경",
+      "title": "대표 검토 필요",
       "body": "제안된 관리 변경 사항은 적용 전에 대표의 승인이 필요합니다.",
       "action": "관리 변경 검토"
     },
@@ -7122,12 +7122,12 @@
       "action": "공지 읽기"
     },
     "tutor_optout_requested": {
-      "title": "검토 대기 중인 튜터 참여 중단 요청",
+      "title": "튜터 참여 중단 요청",
       "body": "튜터가 참여 중단을 요청했습니다. 대기 기간 후 승인될 때까지 참여는 활성 상태로 유지됩니다.",
       "action": "튜터 요청 검토"
     },
     "tutor_reentry_requested": {
-      "title": "검토 대기 중인 튜터 재참여 요청",
+      "title": "튜터 재참여 요청",
       "body": "튜터가 재참여를 요청했습니다.",
       "action": "튜터 요청 검토"
     },
@@ -7157,7 +7157,7 @@
       "action": "참여 결정 검토"
     },
     "tutee_optout_requested": {
-      "title": "검토 대기 중인 학생 참여 중단",
+      "title": "학생 참여 중단 요청",
       "body": "튜터가 학생 참여 중단 요청을 전달했습니다. 취소되지 않으면 대기 기간 후 자동 승인됩니다.",
       "action": "학생 요청 검토"
     },
@@ -7167,12 +7167,12 @@
       "action": "배정 검토"
     },
     "tutee_removed": {
-      "title": "현재 명단에서 학생 제거됨",
+      "title": "학생 명단 제외",
       "body": "현재 명단에서 학생이 제거되었습니다.",
       "action": "명단 업데이트 검토"
     },
     "attendance_cards_pending": {
-      "title": "검토 대기 중인 징계 카드",
+      "title": "징계 카드 검토 필요",
       "body": "{count, plural, other {징계 카드 요청 #건}}이 검토 대기 중입니다.",
       "action": "징계 카드 검토",
       "bodyWithoutCount": "징계 카드 요청이 검토 대기 중입니다."
@@ -7193,7 +7193,7 @@
       "action": "출석 결정 검토"
     },
     "attendance_review_escalated": {
-      "title": "출석 플래그 추가 검토로 상신됨",
+      "title": "출석 플래그 상신됨",
       "body": "출석 플래그가 추가 검토로 상신되었습니다. 아직 감점은 적용되지 않았습니다.",
       "action": "출석 결정 검토"
     },
@@ -7214,7 +7214,7 @@
       "action": "작업 공간 열기"
     },
     "account_appeal_requested": {
-      "title": "검토 대기 중인 계정 이의 제기",
+      "title": "계정 이의 제기 대기",
       "body": "정지된 계정에서 이의 제기를 제출했습니다.",
       "action": "계정 이의 제기 검토"
     },
@@ -7229,7 +7229,7 @@
       "action": "이의 제기 결정 검토"
     },
     "record_corrected": {
-      "title": "운영진 기록 정정 적용됨",
+      "title": "기록 정정 적용됨",
       "body": "운영진이 기록을 정정했습니다. 감사 로그에서 자세한 내용을 확인하세요.",
       "action": "감사 근거 검토"
     },
@@ -7239,7 +7239,7 @@
       "action": "피드백 검토"
     },
     "tutee_card_appeal": {
-      "title": "검토 대기 중인 학생 카드 이의 제기",
+      "title": "학생 카드 이의 제기",
       "body": "학생이 징계 카드에 이의를 제기했습니다.",
       "action": "카드 이의 제기 검토"
     },
@@ -7269,7 +7269,7 @@
       "action": "요청 기록 보기"
     },
     "student_withdrawal_pending": {
-      "title": "검토 대기 중인 탈퇴 요청",
+      "title": "탈퇴 요청 검토 필요",
       "body": "탈퇴 요청이 검토 대기 중입니다. 승인될 때까지 튜터링이 계속됩니다.",
       "action": "탈퇴 요청 검토"
     },
@@ -7284,12 +7284,12 @@
       "action": "탈퇴 결정 확인"
     },
     "student_schedule_review_pending": {
-      "title": "검토 대기 중인 튜터 일정 충돌",
+      "title": "일정 충돌 검토 필요",
       "body": "튜터가 배정에 대한 일정 충돌을 보고했습니다.",
       "action": "일정 충돌 검토"
     },
     "student_schedule_review_approved": {
-      "title": "일정 충돌 승인됨(재매칭 필요)",
+      "title": "충돌 승인(재매칭 필요)",
       "body": "일정 충돌이 승인되어 배정이 해제되었습니다. 요청을 열어 새 매칭을 진행하세요.",
       "action": "재매칭 요청 검토"
     },
@@ -7299,27 +7299,27 @@
       "action": "일정 결정 확인"
     },
     "tutor_reactivated": {
-      "title": "튜터 참여 재활성화됨",
+      "title": "튜터 재활성화됨",
       "body": "튜터가 이번 학기 활동 가능 상태로 전환되었습니다.",
       "action": "튜터 명단 확인"
     },
     "tutor_opted_out": {
-      "title": "튜터가 이번 학기 참여 중단함",
+      "title": "튜터 참여 중단",
       "body": "튜터가 이번 학기 참여를 중단했습니다.",
       "action": "튜터 명단 확인"
     },
     "meeting_absence_excused": {
-      "title": "튜터 회의 불참 사유 제출됨",
+      "title": "회의 불참 사유 제출",
       "body": "튜터가 예정된 회의 불참을 알렸습니다. 회의 메뉴에서 자세한 내용을 확인하세요.",
       "action": "회의 출석 확인"
     },
     "school_departure_updated": {
-      "title": "학적 참여 상태 업데이트됨",
+      "title": "학적 상태 업데이트됨",
       "body": "학적 참여 상태가 업데이트되었습니다. 계정에서 자세한 내용을 확인하세요.",
       "action": "학적 참여 확인"
     },
     "request_invalidity_appeal_pending": {
-      "title": "검토 대기 중인 무효 요청 이의 제기",
+      "title": "요청 이의 제기 대기",
       "body": "제출자가 무효 요청 표시에 이의를 제기했습니다. 연결된 요청에서 이의를 검토하세요.",
       "action": "무효 요청 이의 검토"
     },
@@ -7344,7 +7344,7 @@
       "action": "학교 시간표 확인"
     },
     "school_calendar_upcoming": {
-      "title": "예정된 학교 시간표 변경",
+      "title": "예정된 시간표 변경",
       "body": "{date} 알림: {schedule}. 영향을 받을 수 있는 튜터링을 확인하세요.",
       "action": "학교 시간표 확인"
     },
@@ -7356,7 +7356,7 @@
       "action": "신청 초안 검토"
     },
     "student_continuation_released": {
-      "title": "연속 튜터링 배정 해제",
+      "title": "연속 배정 해제됨",
       "body": "가능 시간 변경으로 연장 튜터링 배정이 해제되었습니다. 신청 요청은 재배정을 위해 열려 있습니다.",
       "action": "보존된 신청 확인"
     },
@@ -7381,32 +7381,32 @@
       "action": "교실 배정 검토"
     },
     "scheduled_refresh_completed": {
-      "title": "예약된 프로그램 갱신 완료",
+      "title": "프로그램 갱신 완료",
       "body": "예약된 프로그램 갱신이 완료되었습니다. 활성 학기와 신청 설정을 확인하세요.",
       "action": "프로그램 설정 확인"
     },
     "scheduled_refresh_blocked": {
-      "title": "예약된 프로그램 갱신 검토 필요",
+      "title": "프로그램 갱신 중단",
       "body": "예약된 프로그램 갱신을 실행할 수 없었습니다. 설정을 검토하고 다시 예약하세요.",
       "action": "갱신 일정 확인"
     },
     "student_subject_drop_pending": {
-      "title": "검토 대기 중인 단일 과목 포기",
+      "title": "과목 포기 검토 필요",
       "body": "학생이 다른 튜터링은 유지하면서 배정된 과목 하나를 포기하도록 요청했습니다.",
       "action": "과목 포기 검토"
     },
     "student_subject_drop_approved": {
-      "title": "단일 과목 포기 승인됨",
+      "title": "과목 포기 승인됨",
       "body": "단일 과목 포기 요청이 승인되었습니다. 다른 과목은 활성 상태로 유지됩니다.",
       "action": "과목 포기 결정 확인"
     },
     "student_subject_drop_declined": {
-      "title": "단일 과목 포기 거절됨",
+      "title": "과목 포기 거절됨",
       "body": "단일 과목 포기 요청이 거절되었습니다. 기존 배정은 그대로 유지됩니다.",
       "action": "과목 포기 결정 확인"
     },
     "student_subject_reopened": {
-      "title": "포기한 과목이 매칭용으로 다시 열림",
+      "title": "포기한 과목 다시 열림",
       "body": "학생이 대기 기간 후 이전에 포기했던 과목을 다시 열었습니다. 대기열 우선순위가 초기화되었습니다.",
       "action": "매칭 요청 확인"
     }

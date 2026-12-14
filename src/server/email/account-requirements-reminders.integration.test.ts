@@ -329,19 +329,19 @@ it("queues once per week on Monday 12:00, deduplicates repeat sweeps, and sends 
 
   const tutorMail = byTo.get("acct-req-tutor@example.test")!;
   expect(tutorMail.category).toBe("PROGRAM");
-  expect(tutorMail.subject).toContain("请完善账号信息并确认政策");
+  expect(tutorMail.subject).toBe("请完善账号信息并确认政策");
   expect(tutorMail.text).toContain("用户名");
   expect(tutorMail.text).toContain("空闲时间");
   expect(tutorMail.text).toContain("期望辅导次数");
   expect(tutorMail.text).toContain("辅导伙伴政策");
 
   const tuteeMail = byTo.get("acct-req-tutee@example.test")!;
-  expect(tuteeMail.subject).toContain("confirm your current program policy");
+  expect(tuteeMail.subject).toBe("Policy Confirmation Required");
   expect(tuteeMail.text).toContain("Tutee Policy");
   expect(tuteeMail.text).not.toContain("Missing account information:");
 
   const crewMail = byTo.get("acct-req-crew@example.test")!;
-  expect(crewMail.subject).toContain("complete your required account information");
+  expect(crewMail.subject).toBe("Account Info Update Required");
   expect(crewMail.text).toContain("Academic Details");
   expect(crewMail.text).not.toContain("Pending policy confirmation:");
 

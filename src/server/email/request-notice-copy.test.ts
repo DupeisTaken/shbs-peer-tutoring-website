@@ -32,9 +32,9 @@ describe.each(["en", "zh"] as const)(
       url?: string | null,
     ) => buildRequestNotice(row, verified, url, locale);
     it.each([
-      ["application", "Tutor application", "辅导伙伴申请"],
-      ["signup", "Tutee signup", "学习伙伴报名申请"],
-      ["survey", "Tutee signup", "学习伙伴报名申请"],
+      ["application", "Application", "辅导伙伴申请"],
+      ["signup", "Signup", "学习伙伴报名"],
+      ["survey", "Signup", "学习伙伴报名"],
     ])(
       "identifies %s and its actual invalidity outcome in the subject",
       (kind, en, zh) => {
@@ -44,7 +44,7 @@ describe.each(["en", "zh"] as const)(
           appealUrl,
         );
         expect(invalid.subject).toBe(
-          locale === "en" ? `${en} flagged invalid` : `${zh}已标记为无效`,
+          locale === "en" ? `${en} Flagged Invalid` : `${zh}已标记无效`,
         );
         expect(invalid.text).toContain(
           locale === "en"
@@ -59,7 +59,7 @@ describe.each(["en", "zh"] as const)(
         );
         expect(cleared.subject).toBe(
           locale === "en"
-            ? `${en} invalid flag cleared`
+            ? `${en} Flag Cleared`
             : `${zh}无效标记已解除`,
         );
         expect(cleared.text).toContain(
@@ -80,7 +80,7 @@ describe.each(["en", "zh"] as const)(
         appealUrl,
       );
       expect(copy.subject).toBe(
-        locale === "en" ? "Request flagged invalid" : "申请已标记为无效",
+        locale === "en" ? "Request Flagged Invalid" : "申请已标记无效",
       );
       expect(copy.subject).not.toContain("PRIVATE_INTERNAL_KIND");
     });

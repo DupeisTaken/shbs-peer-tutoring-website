@@ -15,6 +15,16 @@ export const verificationPurposeLabels: Record<VerificationPurpose, Bilingual> =
     },
   };
 
+/** Concise step-up code subjects for inbox scanning and the email H1. */
+export const verificationSubjectLabels: Record<VerificationPurpose, Bilingual> =
+  {
+    PASSWORD_CHANGE: { en: "Password Change Code", zh: "修改密码验证码" },
+    PASSWORD_RESET: { en: "Password Reset Code", zh: "重置密码验证码" },
+    LOGIN_2FA: { en: "Two-Factor Sign-In Code", zh: "双重验证登录验证码" },
+    EMAIL_CHANGE: { en: "Primary Email Change Code", zh: "更改主邮箱验证码" },
+    SECONDARY_EMAIL: { en: "Secondary Email Code", zh: "添加备用邮箱验证码" },
+  };
+
 const invitationKinds: Record<string, Bilingual> = {
   HEAD: { en: "Head role", zh: "负责人权限" },
   ADMIN: { en: "Admin role", zh: "管理员权限" },

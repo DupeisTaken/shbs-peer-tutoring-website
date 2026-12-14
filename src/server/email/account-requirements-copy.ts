@@ -46,17 +46,17 @@ export function accountRequirementsEmailCopy(input: {
   const subject =
     hasFields && hasPolicies
       ? emailText(locale, {
-          en: "Action required: complete your account information and policy confirmation",
-          zh: "需要操作：请完善账号信息并确认政策",
+          en: "Account Info & Policy Required",
+          zh: "请完善账号信息并确认政策",
         })
       : hasPolicies
         ? emailText(locale, {
-            en: "Action required: confirm your current program policy",
-            zh: "需要操作：请确认当前项目政策",
+            en: "Policy Confirmation Required",
+            zh: "请确认当前项目政策",
           })
         : emailText(locale, {
-            en: "Action required: complete your required account information",
-            zh: "需要操作：请完善账号必填信息",
+            en: "Account Info Update Required",
+            zh: "请完善账号信息",
           });
 
   const intro =

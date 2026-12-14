@@ -7097,7 +7097,7 @@
       "action": "查看管理变更"
     },
     "management_head_review_pending": {
-      "title": "管理变更待负责人审核",
+      "title": "待负责人审核",
       "body": "有一项管理变更提案需要负责人批准后才会生效。",
       "action": "查看管理变更"
     },
@@ -7122,12 +7122,12 @@
       "action": "阅读公告"
     },
     "tutor_optout_requested": {
-      "title": "辅导伙伴退出申请待审核",
+      "title": "辅导伙伴退出待审核",
       "body": "一位辅导伙伴申请退出。冷静期结束并获批前，其参与状态保持不变。",
       "action": "查看辅导伙伴申请"
     },
     "tutor_reentry_requested": {
-      "title": "辅导伙伴重新加入申请待审核",
+      "title": "辅导伙伴重新加入待审核",
       "body": "一位辅导伙伴申请重新加入。",
       "action": "查看辅导伙伴申请"
     },
@@ -7157,7 +7157,7 @@
       "action": "查看参与决定"
     },
     "tutee_optout_requested": {
-      "title": "学习伙伴退出申请待审核",
+      "title": "学习伙伴退出待审核",
       "body": "一位辅导伙伴转达了学习伙伴的退出申请。如未取消，冷静期结束后将自动生效。",
       "action": "查看学习伙伴申请"
     },
@@ -7167,12 +7167,12 @@
       "action": "查看辅导安排"
     },
     "tutee_removed": {
-      "title": "学习伙伴已移出当前名单",
+      "title": "学习伙伴已移出名单",
       "body": "一位学习伙伴已移出本期名单。",
       "action": "查看名单更新"
     },
     "attendance_cards_pending": {
-      "title": "纪律卡申请待审核",
+      "title": "纪律卡待审核",
       "body": "有 {count} 项纪律卡申请等待审核。",
       "action": "查看纪律卡申请",
       "bodyWithoutCount": "有纪律卡申请等待审核。"
@@ -7193,7 +7193,7 @@
       "action": "查看出勤决定"
     },
     "attendance_review_escalated": {
-      "title": "出勤标记已提交进一步审核",
+      "title": "出勤标记已升级审核",
       "body": "一项出勤标记已提交进一步审核，暂未应用扣减。",
       "action": "查看出勤决定"
     },
@@ -7229,7 +7229,7 @@
       "action": "查看申诉决定"
     },
     "record_corrected": {
-      "title": "管理记录修正已应用",
+      "title": "记录修正已应用",
       "body": "管理人员更正了一条记录，可在审计日志中查看详情。",
       "action": "查看审计依据"
     },
@@ -7239,7 +7239,7 @@
       "action": "查看反馈"
     },
     "tutee_card_appeal": {
-      "title": "学习伙伴纪律卡申诉待审核",
+      "title": "学习伙伴纪律卡申诉",
       "body": "一位学习伙伴对纪律卡提出了申诉。",
       "action": "查看纪律卡申诉"
     },
@@ -7284,12 +7284,12 @@
       "action": "查看退出决定"
     },
     "student_schedule_review_pending": {
-      "title": "辅导伙伴时间冲突待审核",
+      "title": "辅导伙伴冲突待审核",
       "body": "一位辅导伙伴报告了辅导安排的时间冲突。",
       "action": "查看时间冲突"
     },
     "student_schedule_review_approved": {
-      "title": "时间冲突申请已批准，待重新匹配",
+      "title": "冲突已批准，待重新匹配",
       "body": "时间冲突申请已通过，相关安排已移除，请重新匹配。",
       "action": "查看重新匹配申请"
     },
@@ -7299,7 +7299,7 @@
       "action": "查看时间安排决定"
     },
     "tutor_reactivated": {
-      "title": "辅导伙伴参与状态已恢复",
+      "title": "辅导伙伴已恢复参与",
       "body": "一位辅导伙伴已恢复本周期参与。",
       "action": "查看辅导伙伴名单"
     },
@@ -7309,12 +7309,12 @@
       "action": "查看辅导伙伴名单"
     },
     "meeting_absence_excused": {
-      "title": "辅导伙伴会议请假已记录",
+      "title": "会议请假已记录",
       "body": "一位辅导伙伴提交了即将举行会议的请假，请前往会议页面查看详情。",
       "action": "查看会议出席"
     },
     "school_departure_updated": {
-      "title": "在校参与状态已更新",
+      "title": "在校状态已更新",
       "body": "你的在校参与状态已更新，请前往账号查看详情。",
       "action": "查看在校参与"
     },
@@ -7344,7 +7344,7 @@
       "action": "查看学校课表"
     },
     "school_calendar_upcoming": {
-      "title": "即将生效的学校课表调整",
+      "title": "课表调整即将生效",
       "body": "{date}的安排提醒：{schedule}。请查看可能受影响的辅导安排。",
       "action": "查看学校课表"
     },
@@ -7386,27 +7386,27 @@
       "action": "查看项目设置"
     },
     "scheduled_refresh_blocked": {
-      "title": "定时项目刷新需要审核",
+      "title": "定时项目刷新受阻",
       "body": "定时项目刷新未能执行。请核对设置后重新安排。",
       "action": "查看刷新计划"
     },
     "student_subject_drop_pending": {
-      "title": "单科退出申请待审核",
+      "title": "单科退出待审核",
       "body": "一位学习伙伴申请退出其中一个已分配科目，同时保留其他辅导。",
       "action": "查看单科退出申请"
     },
     "student_subject_drop_approved": {
-      "title": "单科退出申请已通过",
+      "title": "单科退出已通过",
       "body": "单科退出申请已通过，其他科目继续有效。",
       "action": "查看单科退出结果"
     },
     "student_subject_drop_declined": {
-      "title": "单科退出申请未通过",
+      "title": "单科退出未通过",
       "body": "单科退出申请未通过，原分配保持不变。",
       "action": "查看单科退出结果"
     },
     "student_subject_reopened": {
-      "title": "已退出科目重新开启匹配",
+      "title": "已退科目重新开放匹配",
       "body": "一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。",
       "action": "查看匹配申请"
     }

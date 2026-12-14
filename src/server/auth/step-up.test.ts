@@ -65,7 +65,7 @@ describe("step-up verification codes", () => {
     const code = extractCode();
     expect(code).toMatch(/^[0-9]{4}$/);
     const message = send.mock.calls.at(-1)![0];
-    expect(message.subject).toContain("change your password");
+    expect(message.subject).toBe("Password Change Code");
     expect(message.presentation?.locale).toBe("en");
     expect(message.text).toContain("change your password");
     expect(message.text).not.toContain("更改密码");

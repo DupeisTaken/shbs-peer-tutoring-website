@@ -89,9 +89,9 @@ describe("direct delivery copy", () => {
         emailDeadline(deadline, { en: "Code expires", zh: "验证码有效期至" }),
       );
     }
-    expect(copy.subject).toContain(purpose.en);
+    expect(copy.text).toContain(purpose.en);
+    expect(copy.subject).toBe("Verify Email for Invitation");
     expect(copy.subject).not.toContain(purpose.zh);
-    expect(copy.subject).toContain("Verify your email · ");
   });
 
   it.each(["A2B3C", "012345ABCDEF"])(
@@ -115,9 +115,15 @@ describe("direct delivery copy", () => {
     },
   );
 
-  it.each(["TUTOR", "ADMIN", "COORDINATOR", "HEAD", "CREW"] as const)(
+  it.each([
+    ["TUTOR", "Tutor Invitation", "辅导伙伴邀请"],
+    ["ADMIN", "Admin Invitation", "管理员邀请"],
+    ["COORDINATOR", "Coordinator Invitation", "协调员邀请"],
+    ["HEAD", "Head Invitation", "负责人邀请"],
+    ["CREW", "Crew Invitation", "巡查成员邀请"],
+  ] as const)(
     "builds five-character %s invitation emails with direct register links in EN and ZH",
-    (kind) => {
+    (kind, expectedEn, expectedZh) => {
       const code = "A2B3C";
       const registerUrl = `https://school.example/register?code=${code}`;
       for (const locale of ["en", "zh"] as const) {
@@ -129,7 +135,8 @@ describe("direct delivery copy", () => {
           deadline,
           url: registerUrl,
         });
-        expect(copy.subject).toContain(rolePurpose[locale]);
+        expect(copy.subject).toBe(locale === "zh" ? expectedZh : expectedEn);
+        expect(copy.presentation.body).toContain(rolePurpose[locale]);
         expect(copy.presentation.code).toBe(code);
         expect(copy.presentation.codePurpose).toBe("invitation");
         expect(copy.presentation.action?.url).toBe(registerUrl);
@@ -276,9 +283,9 @@ describe("direct delivery copy", () => {
     expect(
       new Set([accepted.subject, rejected.subject, flagged.subject]).size,
     ).toBe(3);
-    expect(accepted.subject).toContain("accepted");
+    expect(accepted.subject).toBe("Tutoring Appeal Accepted");
     expect(accepted.text).toContain("original place in line");
-    expect(rejected.subject).toContain("rejected");
+    expect(rejected.subject).toBe("Tutoring Appeal Rejected");
     expect(rejected.text).toContain("request has been closed");
     expect(rejected.text).toContain("rejoin the queue");
     expect(flagged.text).toContain("current signup period ends");
@@ -454,13 +461,13 @@ describe("direct delivery copy", () => {
       });
       expect(scheduled.subject).toBe(
         locale === "zh"
-          ? "你的辅导伙伴面试时间已安排"
-          : "Your tutor interview is scheduled",
+          ? "辅导伙伴面试已安排"
+          : "Tutor Interview Scheduled",
       );
       expect(rescheduled.subject).toBe(
         locale === "zh"
-          ? "你的辅导伙伴面试时间已更新"
-          : "Your tutor interview time was updated",
+          ? "辅导伙伴面试时间已更新"
+          : "Tutor Interview Rescheduled",
       );
       for (const copy of [scheduled, rescheduled]) {
         expect(copy.text).toContain("Asia/Shanghai");
