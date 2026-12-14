@@ -10,7 +10,7 @@ vi.mock("./sender", () => ({
 }));
 
 import { db } from "~/server/db";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import {
   ACCOUNT_REQUIREMENTS_CATEGORY,
   ACCOUNT_REQUIREMENTS_EVENT,
@@ -42,44 +42,10 @@ const allUserIds = [
 // Monday 2026-12-14 12:10 Asia/Shanghai = 04:10Z
 const mondayNoon = new Date("2026-12-14T04:10:00.000Z");
 
-async function cleanup() {
-  await db.emailDelivery.deleteMany({
-    where: { userId: { in: allUserIds } },
-  });
-  await db.policyAcceptance.deleteMany({
-    where: { userId: { in: allUserIds } },
-  });
-  await db.academicProfile.deleteMany({
-    where: { userId: { in: allUserIds } },
-  });
-  await db.studentProfileOwnership.deleteMany({
-    where: { userId: { in: allUserIds } },
-  });
-  await db.tutorAvailability.deleteMany({
-    where: { tutorId },
-  });
-  await db.user.deleteMany({
-    where: { id: { in: allUserIds } },
-  });
-  await db.tutor.deleteMany({
-    where: { id: tutorId },
-  });
-  await db.tutee.deleteMany({
-    where: { id: { in: [tuteeId, inactiveTuteeId] } },
-  });
-  await db.timeSlot.deleteMany({
-    where: { id: slotId },
-  });
-  await db.term.deleteMany({
-    where: { id: termId },
-  });
-}
-
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
   vi.stubEnv("AUTH_URL", "https://school.example.test");
   mail.send.mockReset().mockResolvedValue(undefined);
-  await cleanup();
+  await resetTestDatabase(db);
 
   await db.programFeature.upsert({
     where: { key: "CREW" },
@@ -280,8 +246,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   try {
-    assertIsolatedTestDatabase(process.env.DATABASE_URL);
-    await cleanup();
+    await resetTestDatabase(db);
   } finally {
     vi.unstubAllEnvs();
     await db.$disconnect();
