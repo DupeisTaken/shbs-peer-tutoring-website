@@ -82,7 +82,7 @@ export function QualifiedTutorSelect({
       <label
         className={`grid min-w-0 grid-rows-subgrid text-sm ${leading ? "row-span-2 lg:col-start-2" : "row-span-2"}`}
       >
-        <span className="label">{label}</span>
+        <span className="label mb-0">{label}</span>
         <select
           className="select min-h-11 lg:min-h-10"
           value={value}

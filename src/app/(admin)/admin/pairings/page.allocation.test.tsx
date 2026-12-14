@@ -936,13 +936,17 @@ it("routes non-room pairing edits through a warning review with pause and requir
     name: en.admin.interventions.confirmPairingOverrideTitle,
   });
   expect(reviewDialog.getAttribute("data-tone")).toBe("warning");
-  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
-    name: en.admin.pairings.saveChanges,
-  });
-  expect(confirm.disabled).toBe(true);
+  expect(
+    within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+      name: en.workflow.wait.replace("{seconds}", "3"),
+    }).disabled,
+  ).toBe(true);
   act(() => {
     now += 3_000;
     fireEvent.focus(window);
+  });
+  const confirm = within(reviewDialog).getByRole<HTMLButtonElement>("button", {
+    name: en.admin.pairings.saveChanges,
   });
   expect(confirm.disabled).toBe(true);
   fireEvent.change(within(reviewDialog).getByRole("textbox"), {

@@ -158,15 +158,20 @@ async function review(available: boolean) {
 }
 async function confirm(available: boolean, twice = false) {
   const dialog = await review(available);
-  const button = within(dialog).getByRole("button", {
-    name: available ? en.tutor.activate.available : en.tutor.activate.optOut,
-  });
   if (!available) {
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: en.workflow.wait.replace("{seconds}", "3"),
+      }).disabled,
+    ).toBe(true);
     await act(async () => {
       now += 3_000;
       fireEvent.focus(window);
     });
   }
+  const button = within(dialog).getByRole("button", {
+    name: available ? en.tutor.activate.available : en.tutor.activate.optOut,
+  });
   await act(async () => {
     fireEvent.click(button);
     if (twice) fireEvent.click(button);

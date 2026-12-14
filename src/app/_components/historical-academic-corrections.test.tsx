@@ -234,7 +234,7 @@ it("previews exact drafts, retains them on close and requires acknowledgement be
   expect(within(dialog).getByText("初三 · 24-25")).toBeTruthy();
   expect(
     within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: "Apply entire batch",
+      name: "Confirm in 3s",
     }).disabled,
   ).toBe(true);
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
@@ -248,7 +248,7 @@ it("previews exact drafts, retains them on close and requires acknowledgement be
   fireEvent.click(within(reopened).getByRole("checkbox"));
   expect(
     within(reopened).getByRole<HTMLButtonElement>("button", {
-      name: "Apply entire batch",
+      name: "Confirm in 3s",
     }).disabled,
   ).toBe(true);
   finishReviewDelay();

@@ -322,8 +322,8 @@ export function DashboardTasks({
           ) && <p className="muted text-sm">{t("emptyTasks")}</p>}
       </nav>
       {active && !compact && (
-        <div className="border-t border-slate-100 pt-3">
-          <h3 className="font-semibold">
+        <div className="space-y-3 border-t border-slate-100 pt-3">
+          <h3 className="mb-1 font-semibold">
             {t("today", {
               date: format.dateTime(now, {
                 dateStyle: "medium",
@@ -331,14 +331,14 @@ export function DashboardTasks({
               }),
             })}
           </h3>
-          <p className="muted mt-1 text-sm">{t("scheduleHelp")}</p>
+          <p className="muted mb-1 text-sm">{t("scheduleHelp")}</p>
           <p className="muted text-xs">
             {planning("zone", { timeZone: schoolTimeZone })}
           </p>
           {calendar.data && !calendar.error && (
             <SchoolCalendarDayContext {...schoolDay} />
           )}
-          {anchor("attendance", t("attendance"))}
+          <div>{anchor("attendance", t("attendance"))}</div>
           {agendaDenied && (
             <StatePanel
               kind="denied"
@@ -354,48 +354,54 @@ export function DashboardTasks({
             />
           )}
           {agenda.data && !agenda.error && !agendaDenied && !today.length && (
-            <p className="mt-2 text-sm">{t("noSessions")}</p>
+            <p className="text-sm">{t("noSessions")}</p>
           )}
-          <ul className="mt-2 grid gap-2 sm:grid-cols-2">
-            {today.slice(0, 3).map((cohort) => (
-              <li
-                key={cohort.id}
-                className="rounded-lg bg-slate-50 p-3 text-sm"
-              >
-                <Link
-                  className="link inline-flex min-h-11 items-center font-semibold lg:min-h-8"
-                  href={`/schedule#session-${cohort.id}`}
+          {today.length > 0 && (
+            <ul className="grid gap-2 sm:grid-cols-2">
+              {today.slice(0, 3).map((cohort) => (
+                <li
+                  key={cohort.id}
+                  className="rounded-lg bg-slate-50 p-3 text-sm"
                 >
-                  {cohort.subjects.join(" + ")}
-                </Link>
-                <p>
-                  {minToHm(cohort.startMin)}–{minToHm(cohort.endMin)} ·{" "}
-                  {cohort.online
-                    ? planning("online")
-                    : (cohort.roomName ?? t("noRoom"))}
-                </p>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {cohort.kind === "EXTRA" && (
-                    <span className="badge-slate">{planning("extra")}</span>
-                  )}
-                  {cohort.rescheduled && (
-                    <span className="badge-slate">
-                      {planning("rescheduled")}
-                    </span>
-                  )}
-                  {cohort.status === "RECORDED" && (
-                    <span className="badge-slate">{planning("recorded")}</span>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-          <Link
-            className="link mt-2 inline-flex min-h-11 items-center lg:min-h-8"
-            href="/schedule"
-          >
-            {scheduleText("openSchedule")}
-          </Link>
+                  <Link
+                    className="link inline-flex min-h-11 items-center font-semibold lg:min-h-8"
+                    href={`/schedule#session-${cohort.id}`}
+                  >
+                    {cohort.subjects.join(" + ")}
+                  </Link>
+                  <p>
+                    {minToHm(cohort.startMin)}–{minToHm(cohort.endMin)} ·{" "}
+                    {cohort.online
+                      ? planning("online")
+                      : (cohort.roomName ?? t("noRoom"))}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {cohort.kind === "EXTRA" && (
+                      <span className="badge-slate">{planning("extra")}</span>
+                    )}
+                    {cohort.rescheduled && (
+                      <span className="badge-slate">
+                        {planning("rescheduled")}
+                      </span>
+                    )}
+                    {cohort.status === "RECORDED" && (
+                      <span className="badge-slate">
+                        {planning("recorded")}
+                      </span>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div>
+            <Link
+              className="link inline-flex min-h-11 items-center lg:min-h-8"
+              href="/schedule"
+            >
+              {scheduleText("openSchedule")}
+            </Link>
+          </div>
         </div>
       )}
     </section>

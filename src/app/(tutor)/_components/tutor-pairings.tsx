@@ -282,7 +282,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
   // An authoritative access failure must unmount cached assignment readers and drafts.
   if (denied)
     return (
-      <div role="alert" className="text-sm text-red-700">
+      <div role="alert" className="space-y-2 text-sm text-red-700">
         <p>{t("tutor.tasks.loadError")}</p>
         <button
           type="button"
@@ -892,12 +892,12 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
   };
 
   return (
-    <>
+    <div className="space-y-4">
       {dialog}
       {[pairings, workflowRoster, availability, removalRequests].some(
         (query) => query.error,
       ) && (
-        <div role="alert" className="mb-3 text-sm text-red-700">
+        <div role="alert" className="space-y-2 text-sm text-red-700">
           <p>{t("tutor.tasks.loadError")}</p>
           <button
             className="btn-secondary btn-sm"
@@ -917,7 +917,7 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
       )}
 
       {active && entries.length >= 2 && (
-        <div className="mb-3 space-y-2">
+        <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="muted text-sm">{t("pairingGroups.catalogueHelp")}</p>
             {!showCombineCheckboxes && (
@@ -1090,6 +1090,6 @@ export function TutorPairings({ active = true }: { active?: boolean }) {
           {feedback.error.message}
         </StatusToast>
       )}
-    </>
+    </div>
   );
 }

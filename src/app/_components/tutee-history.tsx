@@ -514,7 +514,7 @@ export function TuteeHistoryLinkForm({
     <fieldset
       disabled={busy || parentPending || reviewing || linked}
       aria-busy={ownPending}
-      className="min-w-0 space-y-5"
+      className="relative min-w-0 space-y-5"
     >
       <legend className="sr-only">{t("linkTitle")}</legend>
       {linkAccepted && (
@@ -774,15 +774,20 @@ export function TuteeHistoryLinkForm({
             !refreshError &&
             !invitation.error &&
             !accessDenied && (
-              <InlineNotice tone="warning" announcement="status">
+              <InlineNotice
+                tone="warning"
+                announcement="status"
+                action={
+                  <Button
+                    size="compact"
+                    disabled={pending || refreshing}
+                    onClick={() => void refreshInvitation()}
+                  >
+                    {t("refreshInvitation")}
+                  </Button>
+                }
+              >
                 <p>{t("invitationRefreshRequired")}</p>
-                <Button
-                  size="compact"
-                  disabled={pending || refreshing}
-                  onClick={() => void refreshInvitation()}
-                >
-                  {t("refreshInvitation")}
-                </Button>
               </InlineNotice>
             )}
           {!accessDenied && cancelled && (

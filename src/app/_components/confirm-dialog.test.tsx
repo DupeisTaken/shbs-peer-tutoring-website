@@ -78,7 +78,7 @@ it("waits only for an opted-in confirmation and still allows immediate cancellat
   });
   expect(
     screen.getByRole<HTMLButtonElement>("button", {
-      name: confirmation.confirmLabel,
+      name: "Confirm in 3s",
     }).disabled,
   ).toBe(true);
   fireEvent.click(
@@ -94,7 +94,7 @@ it("waits only for an opted-in confirmation and still allows immediate cancellat
     });
   });
   const confirm = screen.getByRole<HTMLButtonElement>("button", {
-    name: confirmation.confirmLabel,
+    name: "Confirm in 3s",
   });
   expect(screen.getByRole("status").textContent).toBe("Confirm in 3s");
   confirm.disabled = false;
@@ -103,6 +103,7 @@ it("waits only for an opted-in confirmation and still allows immediate cancellat
   now = 6_000;
   fireEvent.focus(window);
   expect(screen.queryByRole("timer")).toBeNull();
+  expect(confirm.textContent).toBe(confirmation.confirmLabel);
   expect(screen.getByRole("status").textContent).toBe(en.workflow.confirm);
   fireEvent.click(confirm);
   await expect(accepted).resolves.toBe(true);

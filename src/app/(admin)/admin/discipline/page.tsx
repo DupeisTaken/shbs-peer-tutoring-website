@@ -192,7 +192,7 @@ function PendingCard({
   };
 
   return (
-    <div className="rounded-lg border border-slate-200 p-3">
+    <div className="space-y-3 rounded-lg border border-slate-200 p-3">
       {!readOnly && actionReview.dialog}
       {readFeedback}
       <div className="flex flex-wrap items-start justify-between gap-2">

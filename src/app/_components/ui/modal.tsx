@@ -412,7 +412,9 @@ export function Modal({
               {description}
             </p>
           )}
-          {children && <div className="my-4 min-w-0">{children}</div>}
+          {children && (
+            <div className="my-4 min-w-0 space-y-4">{children}</div>
+          )}
           <fieldset
             disabled={effectiveBusy}
             className="mt-5 flex min-w-0 flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4"

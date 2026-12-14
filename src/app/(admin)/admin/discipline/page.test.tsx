@@ -201,10 +201,10 @@ it.each(["en", "zh"] as const)(
     const confirmDialog = screen.getByRole("dialog", {
       name: messages.admin.interventions.confirmCardDecisionTitle,
     });
+    finishReviewDelay();
     const confirmValid = within(confirmDialog).getByRole("button", {
       name: messages.admin.cards.valid,
     });
-    finishReviewDelay();
     fireEvent.click(confirmValid);
     fireEvent.click(confirmValid);
     expect(state.mutate).toHaveBeenCalledTimes(1);

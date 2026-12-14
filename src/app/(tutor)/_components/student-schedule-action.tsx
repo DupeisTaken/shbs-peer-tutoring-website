@@ -142,7 +142,7 @@ export function StudentScheduleAction({
           }}
         >
           {sources.isFetching ? <p role="status">{sourcesText("loading")}</p> : sources.error ? (
-            <div role="alert"><p>{sourcesText("readFailed")}</p><button type="button" className="btn-secondary min-h-11" disabled={busy} onClick={() => void sources.refetch()}>{sourcesText("retry")}</button></div>
+            <div role="alert" className="space-y-2"><p>{sourcesText("readFailed")}</p><button type="button" className="btn-secondary min-h-11" disabled={busy} onClick={() => void sources.refetch()}>{sourcesText("retry")}</button></div>
           ) : availableSources.length ? (
             <fieldset disabled={busy} className="space-y-2">
               <legend className="font-medium">{sourcesText("choose")}</legend>

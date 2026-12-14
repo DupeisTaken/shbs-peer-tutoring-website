@@ -33,6 +33,7 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
 import {
   ReviewCountdown,
+  ReviewDelayLabel,
   useReviewDelay,
 } from "~/app/_components/use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
@@ -508,8 +509,10 @@ function CreateAdjustmentForm({
   const reasonInvalid = !reason.trim();
   const hasFieldErrors =
     !tutorId || monthInvalid || amountInvalid || reasonInvalid;
+  const waiting = !hasFieldErrors && delay.remaining > 0;
   return (
     <>
+      <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
       <fieldset disabled={busy} className="space-y-4">
         <PastTutorsToggle showPast={showPast} onChange={onShowPastChange} />
         <form
@@ -652,20 +655,14 @@ function CreateAdjustmentForm({
                 : null}
             </FieldError>
           </div>
-          <div className="col-span-full">
-            <ReviewCountdown
-              id={delay.descriptionId}
-              remaining={delay.remaining}
-            />
-          </div>
           <button
             className={`btn-danger ${styles.add}`}
-            disabled={busy || (!hasFieldErrors && delay.remaining > 0)}
-            aria-describedby={
-              delay.remaining > 0 ? delay.descriptionId : undefined
-            }
+            disabled={busy || waiting}
+            aria-describedby={waiting ? delay.descriptionId : undefined}
           >
-            {t("admin.adjustments.form.add")}
+            <ReviewDelayLabel remaining={waiting ? delay.remaining : 0}>
+              {t("admin.adjustments.form.add")}
+            </ReviewDelayLabel>
           </button>
         </form>
       </fieldset>

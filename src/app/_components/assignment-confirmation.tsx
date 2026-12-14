@@ -16,7 +16,10 @@ import {
 } from "~/lib/assignment-qualification";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/modal";
-import { type AnchoredConfirmation } from "~/lib/confirmation-timing";
+import {
+  confirmationState,
+  type AnchoredConfirmation,
+} from "~/lib/confirmation-timing";
 import { useConfirmationClock } from "./use-confirmation-clock";
 import { useConfirmationSubmission } from "./use-confirmation-submission";
 
@@ -148,19 +151,34 @@ function ConfirmationInstance({
       window.removeEventListener("approval-queued", queued);
     };
   }, []);
+  const initialRemaining = anchor
+    ? confirmationState(anchor, anchor.receivedAt).remaining
+    : null;
   const { remaining, expired } = clock;
   const pending = busy || submission.admitted;
   const warning = !!result?.mismatches.length;
   const hasWarning = warning || Boolean(workloadReview?.warning);
+  // Milestone-only status announcement: announce initial wait once and ready/expired/working once.
   const status = pending
     ? t("working")
     : expired
       ? t("confirmationExpired")
-      : !warning || remaining === null
-        ? t("checking")
-        : remaining
-          ? t("wait", { seconds: remaining })
-          : t("confirm");
+      : warning
+        ? remaining === null
+          ? t("checking")
+          : remaining > 0
+            ? t("wait", {
+                seconds:
+                  initialRemaining && initialRemaining > 0
+                    ? initialRemaining
+                    : remaining,
+              })
+            : t("confirm")
+        : workloadReview?.warning
+          ? workloadReview.pending
+            ? t("checking")
+            : workloadText("continue")
+          : t("checking");
   return (
     <Modal
       busy={pending}
@@ -180,6 +198,15 @@ function ConfirmationInstance({
       }
       footer={
         <>
+          <p
+            id={statusId}
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+            className="sr-only"
+          >
+            {status}
+          </p>
           {(expired || !!prepare.error || (!warning && !!error)) && (
             <Button
               disabled={pending}
@@ -218,20 +245,24 @@ function ConfirmationInstance({
                 }
               }}
             >
-              {pending
-                ? t("working")
-                : warning && remaining !== null && remaining > 0
-                  ? t("wait", { seconds: remaining })
-                  : warning
-                    ? t("confirm")
-                    : workloadText("continue")}
+              {pending ? (
+                t("working")
+              ) : warning && remaining !== null && remaining > 0 ? (
+                <span role="timer" aria-live="off" className="tabular-nums">
+                  {t("wait", { seconds: remaining })}
+                </span>
+              ) : warning ? (
+                t("confirm")
+              ) : (
+                workloadText("continue")
+              )}
             </Button>
           )}
         </>
       }
     >
       {warning && (
-        <ul className="my-5 space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        <ul className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
           {result?.mismatches.map((m) => (
             <li key={`${m.tutorId}:${m.subjectId}`}>
               {t("mismatch", { tutor: m.tutorName, subject: m.subjectName })}
@@ -241,24 +272,13 @@ function ConfirmationInstance({
       )}
       {advisory}
       {warning && workloadReview?.warning && (
-        <p className="my-4 text-sm leading-relaxed">{workloadReview.warning}</p>
+        <p className="text-sm leading-relaxed">{workloadReview.warning}</p>
       )}
-      <p
-        id={statusId}
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="sr-only"
-      >
-        {status}
-      </p>
       {expired && (
-        <p className="my-3 text-sm text-amber-800">
-          {t("confirmationExpired")}
-        </p>
+        <p className="text-sm text-amber-800">{t("confirmationExpired")}</p>
       )}
       {(error ?? prepare.error?.message) && (
-        <p role="alert" className="my-3 text-sm text-red-700">
+        <p role="alert" className="text-sm text-red-700">
           {error ?? prepare.error?.message}
         </p>
       )}

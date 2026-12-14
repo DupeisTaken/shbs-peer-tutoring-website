@@ -76,9 +76,11 @@ export function TutorDiscipline() {
   if (discipline.isSuccess && rows.length === 0) return null;
 
   return (
-    <section className="card p-4 sm:p-5">
-      <h2 className="section-title">{t("tutor.discipline.title")}</h2>
-      <p className="muted mt-1 mb-3 text-sm">{t("tutor.discipline.help")}</p>
+    <section className="card space-y-4 p-4 sm:p-5">
+      <div>
+        <h2 className="section-title">{t("tutor.discipline.title")}</h2>
+        <p className="muted mt-1 text-sm">{t("tutor.discipline.help")}</p>
+      </div>
       <QueryFeedback
         hasData={!!discipline.data}
         loading={!discipline.data && !discipline.error}

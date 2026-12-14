@@ -149,7 +149,7 @@ export function PairingTuteeDetails(props: Props) {
         >
           {dialog}
           {props.failed && (
-            <div role="alert" className="mb-3 text-sm text-red-700">
+            <div role="alert" className="space-y-2 text-sm text-red-700">
               <p>{t("tutor.tasks.loadError")}</p>
               <button
                 type="button"

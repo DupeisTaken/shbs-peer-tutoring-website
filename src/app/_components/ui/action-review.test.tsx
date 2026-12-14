@@ -132,7 +132,7 @@ it("makes an opted-in review deliberate, keeps Cancel immediate, and resets each
   );
   open();
   let confirm = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Delete record",
+    name: "Confirm in 3s",
   });
   expect(confirm.disabled).toBe(true);
   expect(confirm.className).toContain("btn-danger");
@@ -148,7 +148,7 @@ it("makes an opted-in review deliberate, keeps Cancel immediate, and resets each
   now = 3_100;
   open();
   confirm = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Delete record",
+    name: "Confirm in 3s",
   });
   expect(confirm.disabled).toBe(true);
   now = 6_099;
@@ -161,6 +161,7 @@ it("makes an opted-in review deliberate, keeps Cancel immediate, and resets each
   now = 6_100;
   fireEvent(document, new Event("visibilitychange"));
   expect(confirm.disabled).toBe(false);
+  expect(confirm.textContent).toBe("Delete record");
   expect(screen.queryByRole("timer")).toBeNull();
   expect(screen.getByRole("status").textContent).toBe(en.workflow.confirm);
   fireEvent.click(confirm);

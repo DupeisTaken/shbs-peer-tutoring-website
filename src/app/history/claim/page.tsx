@@ -95,20 +95,22 @@ export default async function HistoryClaimPage({
         )}
         <aside className="space-y-2 border-t border-slate-200 pt-4 text-sm">
           <p>{t("historySupport")}</p>
-          {SUPPORT_EMAIL && (
-            <a
-              className="link inline-flex min-h-11 items-center break-all"
-              href={`mailto:${SUPPORT_EMAIL}`}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {SUPPORT_EMAIL && (
+              <a
+                className="link inline-flex min-h-11 items-center break-all"
+                href={`mailto:${SUPPORT_EMAIL}`}
+              >
+                {SUPPORT_EMAIL}
+              </a>
+            )}
+            <Link
+              className="link inline-flex min-h-11 items-center"
+              href="/privacy"
             >
-              {SUPPORT_EMAIL}
-            </a>
-          )}
-          <Link
-            className="link inline-flex min-h-11 items-center"
-            href="/privacy"
-          >
-            {t("privacy")}
-          </Link>
+              {t("privacy")}
+            </Link>
+          </div>
         </aside>
       </div>
     </PublicFormPage>

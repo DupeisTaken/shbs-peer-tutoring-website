@@ -481,6 +481,15 @@ it.each([
         ),
       ).toBeTruthy();
       expect(
+        within(dialog).getByRole<HTMLButtonElement>("button", {
+          name: catalog.workflow.wait.replace("{seconds}", "3"),
+        }).disabled,
+      ).toBe(true);
+      act(() => {
+        now += 3_000;
+        fireEvent.focus(window);
+      });
+      expect(
         within(dialog).getByRole("button", {
           name: proposal ? copy.requestConfirm : copy.confirm,
         }),
@@ -551,6 +560,15 @@ it("recovers the actor read through reads only before admitting a Coordinator re
   };
   view.rerender(example());
   open();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.workflow.wait.replace("{seconds}", "3"),
+    }).disabled,
+  ).toBe(true);
+  act(() => {
+    now += 3_000;
+    fireEvent.focus(window);
+  });
   expect(
     screen.getByRole("button", { name: en.legacySignupDecline.requestConfirm }),
   ).toBeTruthy();

@@ -1990,7 +1990,7 @@ it("names the deletion dialog and binds a fresh password; idle Escape restores i
   expect(document.activeElement).toBe(password);
   expect(
     within(dialog).getByRole<HTMLButtonElement>("button", {
-      name: messages.admin.users.delete,
+      name: "Confirm in 3s",
     }).disabled,
   ).toBe(true);
   advanceDelay();
@@ -2106,11 +2106,12 @@ it.each(["HEAD", "ADMIN"])(
       }),
     );
     const deleteBtn = dialog.getByRole<HTMLButtonElement>("button", {
-      name: messages.admin.users.delete,
+      name: "Confirm in 3s",
     });
     expect(deleteBtn.disabled).toBe(true);
     advanceDelay();
     expect(deleteBtn.disabled).toBe(false);
+    expect(deleteBtn.textContent).toBe(messages.admin.users.delete);
     const pwInput = dialog.getByLabelText<HTMLInputElement>(
       messages.admin.users.confirm.passwordLabel,
     );

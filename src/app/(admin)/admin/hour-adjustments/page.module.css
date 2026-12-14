@@ -35,13 +35,12 @@
   min-height: 2.75rem;
 }
 
-.form > label {
-  display: grid;
-  gap: 0.25rem;
+.form label {
+  display: block;
 }
 
-.form > label > input,
-.form > label > select {
+.form label > input,
+.form label > select {
   min-width: 0;
   width: 100%;
   min-height: 2.75rem;
@@ -71,8 +70,8 @@
   .form > * {
     min-height: 2.5rem;
   }
-  .form > label > input,
-  .form > label > select {
+  .form label > input,
+  .form label > select {
     min-height: 2.5rem;
   }
   .reasonInput {

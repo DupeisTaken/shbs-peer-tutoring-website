@@ -60,7 +60,7 @@ export function TutorHistorySection({
   // permission reader refreshes. Denial conceals evidence without losing receipts.
   const concealed = nextDenial;
   return (
-    <section className="mt-5 border-t border-slate-200 pt-4">
+    <section className="mt-5 space-y-4 border-t border-slate-200 pt-4">
       {permissions.error && (
         <StatePanel
           kind="error"

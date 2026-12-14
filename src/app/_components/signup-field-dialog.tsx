@@ -84,42 +84,44 @@ function FieldDialogBody({
       <p id={helpId} className="muted mt-2 text-sm">
         {t("popupHelp")}
       </p>
-      <fieldset ref={fieldsetRef} disabled={busy} className="my-5 space-y-2">
-        <legend className="sr-only">{t("state")}</legend>
-        {(["required", "optional", "hidden"] as const).map((value) => (
-          <label
-            key={value}
-            className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-3"
-          >
-            <input
-              type="radio"
-              name="field-state"
-              data-dialog-autofocus={state === value ? "" : undefined}
-              checked={state === value}
-              value={value}
-              onChange={() => setState(value)}
-            />
-            {t(value)}
-          </label>
-        ))}
-      </fieldset>
-      {approvalId && <QueuedApprovalNotice approvalId={approvalId} />}
-      {error && (
-        <div className="mb-4 space-y-2">
-          <p role="alert" className="text-sm text-red-700">
-            {error}
-          </p>
-          <button
-            type="button"
-            className="btn-secondary min-h-11 lg:min-h-10"
-            onClick={() => runAction(onReload)}
-            disabled={busy}
-          >
-            {t("reload")}
-          </button>
-        </div>
-      )}
-      <div className="flex flex-wrap justify-end gap-2">
+      <div className="my-4 min-w-0 space-y-4">
+        <fieldset ref={fieldsetRef} disabled={busy} className="space-y-2">
+          <legend className="sr-only">{t("state")}</legend>
+          {(["required", "optional", "hidden"] as const).map((value) => (
+            <label
+              key={value}
+              className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-slate-200 px-3 py-3"
+            >
+              <input
+                type="radio"
+                name="field-state"
+                data-dialog-autofocus={state === value ? "" : undefined}
+                checked={state === value}
+                value={value}
+                onChange={() => setState(value)}
+              />
+              {t(value)}
+            </label>
+          ))}
+        </fieldset>
+        {approvalId && <QueuedApprovalNotice approvalId={approvalId} />}
+        {error && (
+          <div className="space-y-2">
+            <p role="alert" className="text-sm text-red-700">
+              {error}
+            </p>
+            <button
+              type="button"
+              className="btn-secondary min-h-11 lg:min-h-10"
+              onClick={() => runAction(onReload)}
+              disabled={busy}
+            >
+              {t("reload")}
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="mt-5 flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
         <button
           type="button"
           disabled={busy}

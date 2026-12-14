@@ -730,16 +730,18 @@ function InvitationRedemptionFlow({
                   loginFailed && (
                     <div role="alert" className="space-y-3">
                       <p>{t("signInRequired")}</p>
-                      <Link className="link" href={signInUrl}>
-                        {t("signIn")}
-                      </Link>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => login(effectiveProof)}
-                      >
-                        {t("retry")}
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Link className="link" href={signInUrl}>
+                          {t("signIn")}
+                        </Link>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => login(effectiveProof)}
+                        >
+                          {t("retry")}
+                        </Button>
+                      </div>
                     </div>
                   )}
               </>
@@ -845,14 +847,16 @@ function InvitationRedemptionFlow({
         >
           <SignupError error={error} />
           <p>{t("recovery")}</p>
-          {reviewError && (proof || signedIn) && (
-            <Button variant="secondary" onClick={() => void loadReview(proof)}>
-              {t("retry")}
-            </Button>
-          )}
-          <Link className="link" href="/register">
-            {t("restart")}
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            {reviewError && (proof || signedIn) && (
+              <Button variant="secondary" onClick={() => void loadReview(proof)}>
+                {t("retry")}
+              </Button>
+            )}
+            <Link className="link" href="/register">
+              {t("restart")}
+            </Link>
+          </div>
         </div>
       )}
     </div>

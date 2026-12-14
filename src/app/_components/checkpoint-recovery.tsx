@@ -17,7 +17,11 @@ import { DisclosureSection } from "./ui/disclosure-section";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { useSessionAccessDenied } from "./session-view-state";
 import { checkpointEvidenceText } from "~/lib/checkpoint-evidence";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 const adapters: CheckpointAdapterId[] = [
@@ -220,7 +224,13 @@ function CheckpointConfirmation({
               if (delay.ready()) onConfirm();
             }}
           >
-            {t(pending ? "pending" : requestOnly ? "request" : "confirm")}
+            {pending ? (
+              t("pending")
+            ) : (
+              <ReviewDelayLabel remaining={delay.remaining}>
+                {t(requestOnly ? "request" : "confirm")}
+              </ReviewDelayLabel>
+            )}
           </Button>
         </>
       }
@@ -470,25 +480,26 @@ function CheckpointReview({
             </li>
           ))}
         </ol>
-        <Button
-          size="compact"
-          className="mt-3"
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(
-                JSON.stringify({
-                  checkpointId: reviewed.checkpointId,
-                  actionId: reviewed.actionId,
-                }),
-              )
-              .then(
-                () => setCopied("copied"),
-                () => setCopied("copyFailed"),
-              );
-          }}
-        >
-          {t("copy")}
-        </Button>
+        <div>
+          <Button
+            size="compact"
+            onClick={() => {
+              void navigator.clipboard
+                .writeText(
+                  JSON.stringify({
+                    checkpointId: reviewed.checkpointId,
+                    actionId: reviewed.actionId,
+                  }),
+                )
+                .then(
+                  () => setCopied("copied"),
+                  () => setCopied("copyFailed"),
+                );
+            }}
+          >
+            {t("copy")}
+          </Button>
+        </div>
         {copied && <p role="status">{t(copied)}</p>}
       </DisclosureSection>
       {queued && !completed && (
@@ -1259,12 +1270,14 @@ export function CheckpointRecovery({
         >
           <h3 className="section-title">{t("receipt")}</h3>
           <p className="muted">{t("receiptHelp")}</p>
-          <Link
-            className="link font-mono text-xs [overflow-wrap:anywhere]"
-            href={`/admin/recovery?checkpoint=${encodeURIComponent(checkpointId)}&receipt=${encodeURIComponent(receiptId)}`}
-          >
-            {receiptId}
-          </Link>
+          <p>
+            <Link
+              className="link font-mono text-xs [overflow-wrap:anywhere]"
+              href={`/admin/recovery?checkpoint=${encodeURIComponent(checkpointId)}&receipt=${encodeURIComponent(receiptId)}`}
+            >
+              {receiptId}
+            </Link>
+          </p>
           <QueryFeedback
             {...feedback}
             hasData={!!receipt.data}
@@ -1291,11 +1304,13 @@ export function CheckpointRecovery({
                 />
               )}
               <DisclosureSection title={t("details")} lifetime="lazy">
-                <p className="text-xs">{t("fingerprint")}</p>
-                <code className="text-xs [overflow-wrap:anywhere]">
-                  {receipt.data.fingerprint}
-                </code>
-                <pre className="mt-2 text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
+                <div className="space-y-1">
+                  <p className="text-xs">{t("fingerprint")}</p>
+                  <code className="block text-xs [overflow-wrap:anywhere]">
+                    {receipt.data.fingerprint}
+                  </code>
+                </div>
+                <pre className="text-xs [overflow-wrap:anywhere] whitespace-pre-wrap">
                   {JSON.stringify(
                     {
                       version: receipt.data.version,

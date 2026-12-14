@@ -141,7 +141,7 @@ export function TutorWorkloadPreference({
   if (denied || deniedNow)
     return (
       <section
-        className={embedded ? "border-t border-slate-200 pt-5" : "card p-5"}
+        className={embedded ? "mt-5 border-t border-slate-200 pt-5" : "card p-5"}
       >
         <StatePanel
           kind="denied"

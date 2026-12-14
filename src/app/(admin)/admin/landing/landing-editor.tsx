@@ -776,7 +776,7 @@ function ContentField({
   return (
     <div className="py-4 first:pt-0">
       <div className="mb-1 flex items-center justify-between gap-2">
-        <label className="label" htmlFor={fieldId}>
+        <label className="label mb-0" htmlFor={fieldId}>
           {label}
         </label>
         <span

@@ -240,10 +240,10 @@ it("opens the penalty editor on demand and preserves drafts through close/reopen
   expect(within(dialog).getByRole<HTMLTextAreaElement>("textbox").value).toBe(
     "Review reason",
   );
+  finishReviewDelay();
   const submit = within(dialog).getByRole("button", {
     name: en.admin.sessionFlags.penalize,
   });
-  finishReviewDelay();
   fireEvent.click(submit);
   fireEvent.click(submit);
   expect(mock.mutate).toHaveBeenCalledExactlyOnceWith({

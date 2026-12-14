@@ -101,11 +101,13 @@ it("offers Resend Code with cooldown feedback and disables when resends are exha
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toBe("twoFactor.resent"),
   );
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", {
-      name: "twoFactor.resendCooldown",
-    }).disabled,
-  ).toBe(true);
+  const cooldownBtn = screen.getByRole<HTMLButtonElement>("button", {
+    name: "twoFactor.resendCooldown",
+  });
+  expect(cooldownBtn.disabled).toBe(true);
+  const timer = cooldownBtn.querySelector('[role="timer"]');
+  expect(timer?.getAttribute("aria-live")).toBe("off");
+  expect(timer?.className).toContain("tabular-nums");
 });
 
 it.each([

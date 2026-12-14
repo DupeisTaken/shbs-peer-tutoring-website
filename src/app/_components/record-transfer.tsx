@@ -14,7 +14,11 @@ import { StatusToast } from "./ui/top-toast";
 import { useActionReview } from "./ui/action-review";
 import { FieldError } from "./ui/form-validation";
 import { FieldRequirement } from "./field-requirement";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 
 export function RecordTransfer() {
   const t = useTranslations("recordTransfer");
@@ -373,18 +377,28 @@ function ImportConfirmation({
         />
         <span>{t("confirm")}</span>
       </label>
-      <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
-      <button
-        className="btn-primary min-h-11 lg:min-h-10"
-        disabled={!confirmed || !reasonValid || delay.remaining > 0 || busy}
-        aria-describedby={delay.remaining > 0 ? delay.descriptionId : undefined}
-        onClick={() => {
-          if (confirmed && reasonValid && delay.ready() && !busy)
-            onImport(trimmedReason);
-        }}
-      >
-        {working ? t("working") : t("importButton")}
-      </button>
+      <div>
+        <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
+        <button
+          className="btn-primary min-h-11 lg:min-h-10"
+          disabled={!confirmed || !reasonValid || delay.remaining > 0 || busy}
+          aria-describedby={
+            delay.remaining > 0 ? delay.descriptionId : undefined
+          }
+          onClick={() => {
+            if (confirmed && reasonValid && delay.ready() && !busy)
+              onImport(trimmedReason);
+          }}
+        >
+          {working ? (
+            t("working")
+          ) : (
+            <ReviewDelayLabel remaining={delay.remaining}>
+              {t("importButton")}
+            </ReviewDelayLabel>
+          )}
+        </button>
+      </div>
     </div>
   );
 }

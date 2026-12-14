@@ -238,7 +238,7 @@ export function PersonHistoryCorrection({ personId, unavailable = false, accessD
           {inventory.recipient && (inventory.recipient.suspended || inventory.recipient.departed) && <InlineNotice tone="warning">{t("recipientRestrictions")}</InlineNotice>}
           <section><h4 className="font-semibold">{t("rowDecisions")}</h4><p className="mt-1 text-sm">{t("rowHelp")}</p>
             {!inventory.rows.length && <p className="muted mt-2 text-sm">{t("noRows")}</p>}
-            <div className="mt-3 space-y-3">{inventory.rows.map((row) => <div key={rowKey(row)} className="min-w-0 rounded-lg border border-slate-200 p-3">
+            <div className="mt-3 space-y-3">{inventory.rows.map((row) => <div key={rowKey(row)} className="min-w-0 space-y-2 rounded-lg border border-slate-200 p-3">
               <p className="font-medium">{row.label}</p><p className="muted break-all text-xs">{t(`entity.${row.entity}`)} · {row.recordId}</p>
               <p className="mt-2 break-all text-sm">{t("currentReader", { id: reader(row.readerUserId) })}</p>
               <label className="mt-2 block"><span className="label">{t("decision", { label: row.label })}</span><select className="select w-full" value={decisions.find((decision) => rowKey(decision) === rowKey(row))?.action ?? "RETAIN"} onChange={(event) => {

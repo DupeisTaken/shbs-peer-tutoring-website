@@ -552,7 +552,7 @@ export function InterviewManagement({
                     baseline; their default 44 px touch target stays intact. */}
                 <input
                   type="search"
-                  className="input control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                  className="input control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                   maxLength={100}
                   value={searchDraft}
                   onChange={(event) => setSearchDraft(event.target.value)}
@@ -563,7 +563,7 @@ export function InterviewManagement({
                   {allT("admin.applications.filters.status")}
                 </span>
                 <select
-                  className="select control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                  className="select control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                   value={status}
                   onChange={(event) => {
                     setPage(0);
@@ -593,7 +593,7 @@ export function InterviewManagement({
                   {allT("admin.applications.filters.sort")}
                 </span>
                 <select
-                  className="select control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                  className="select control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                   value={sort}
                   onChange={(event) => {
                     // Read preferences never replace the unsubmitted search or completion drafts.

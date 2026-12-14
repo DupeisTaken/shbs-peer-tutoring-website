@@ -80,9 +80,11 @@ export function ProgramCalendarNotice() {
   const denied = useSessionAccessDenied(query);
   if (!query.data?.length && !query.error) return null;
   return (
-    <section className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-      <h3 className="font-semibold">{t("title")}</h3>
-      <p className="muted mt-1 text-sm">{t("informational")}</p>
+    <section className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+      <div>
+        <h3 className="font-semibold">{t("title")}</h3>
+        <p className="muted mt-1 text-sm">{t("informational")}</p>
+      </div>
       {query.error && (
         <InlineNotice
           tone="error"
@@ -94,7 +96,7 @@ export function ProgramCalendarNotice() {
           {t("loadFailed")}
         </InlineNotice>
       )}
-      <ul className="mt-3 space-y-2 text-sm">
+      <ul className="space-y-2 text-sm">
         {!denied &&
           query.data?.map((day) => (
             <li key={day.date}>

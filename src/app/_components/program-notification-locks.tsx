@@ -193,6 +193,7 @@ export function ProgramNotificationLocks() {
       />
       {data && (
         <form
+          className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
