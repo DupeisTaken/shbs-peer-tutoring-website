@@ -6,7 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
-import { handbookArticles, helpAudienceTitles } from "~/lib/help/catalogue";
+import {
+  handbookArticles,
+  helpAudienceTitles,
+  type HelpHandbookId,
+} from "~/lib/help/catalogue";
+import { HELP_ACCOUNT_SETUP_HANDBOOK } from "~/lib/help/account-setup-content";
 import {
   getHelpScreenshot,
   getLocalizedReleaseRef,
@@ -15,8 +20,9 @@ import {
   stepForCaptureView,
   helpCaptureInfo,
 } from "~/lib/help/screenshots";
-import type { HelpAudience, HelpLocale } from "~/lib/help/types";
+import type { HelpLocale } from "~/lib/help/types";
 import { getScreenshotCaption, getStepFocus } from "~/lib/help/screenshot-copy";
+import { writeAccountSetupPdfToStream } from "./account-setup-pdf";
 import { readScreenshot } from "./assets";
 import {
   annotationColors,
@@ -183,14 +189,24 @@ function loadPdfFontBuffers(): Promise<PdfFontBuffers> {
  */
 async function writeHelpPdfToStream(
   destination: NodeJS.WritableStream,
-  audience: HelpAudience,
+  audience: HelpHandbookId,
   locale: HelpLocale,
   downloadedAt: Date = new Date(),
   timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<void> {
-  const articles = handbookArticles(audience);
   const downloadedStamp = formatDownloadTimestamp(downloadedAt, timeZone);
   const fonts = await loadPdfFontBuffers();
+  if (audience === HELP_ACCOUNT_SETUP_HANDBOOK) {
+    await writeAccountSetupPdfToStream(
+      destination,
+      fonts,
+      locale,
+      downloadedAt,
+      downloadedStamp,
+    );
+    return;
+  }
+  const articles = handbookArticles(audience);
 
   // Pass `font: ""` to skip PDFKit's built-in Helvetica AFM lookup, then select
   // our cached Noto-SC Buffer immediately after registering all 6 bundled fonts.
@@ -1041,11 +1057,14 @@ const PDF_STREAM_CHUNK_BYTES = 64 * 1024;
  * removes the temp directory as soon as the stream finishes, errors, or cancels.
  */
 export async function renderHelpPdfToStream(
-  audience: HelpAudience,
+  audience: HelpHandbookId,
   locale: HelpLocale,
   downloadedAt: Date = new Date(),
   timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<RenderedHelpPdfStream> {
+  // Preload bundled fonts before creating the temporary file/stream so font
+  // load failures never leave an unwatched fs.WriteStream emitting errors.
+  await loadPdfFontBuffers();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "shbs-help-pdf-"));
   const tempFile = path.join(tempDir, "handbook.pdf");
   const removeTempDir = () => {
@@ -1060,6 +1079,9 @@ export async function renderHelpPdfToStream(
   let writer: ReturnType<typeof createWriteStream> | null = null;
   try {
     writer = createWriteStream(tempFile, { mode: 0o600 });
+    // Prevent uncaught 'error' events before writeHelpPdfToStream attaches its
+    // rejecting error listener (e.g. async open failure on ENOSPC/EMFILE).
+    writer.on("error", () => undefined);
     try {
       await writeHelpPdfToStream(
         writer,
@@ -1141,7 +1163,7 @@ export async function renderHelpPdfToStream(
 /** Each request renders the maintained article records and baked capture files.
  * Typography uses the website's Geist TTF stack with Noto Sans SC for Chinese spans. */
 export async function renderHelpPdf(
-  audience: HelpAudience,
+  audience: HelpHandbookId,
   locale: HelpLocale,
   downloadedAt: Date = new Date(),
   timeZone: string = DEFAULT_TIME_ZONE,

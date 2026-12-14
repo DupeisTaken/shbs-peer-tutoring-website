@@ -187,10 +187,22 @@ export function validateStepCaptureCoverage(
               crop.y < 0 ||
               !dimensions(crop) ||
               crop.width > capture.browserViewport!.width ||
-              crop.x + crop.width > capture.browserViewport!.width
+              crop.x + crop.width > capture.browserViewport!.width ||
+              crop.height > capture.browserViewport!.height ||
+              crop.y + crop.height > capture.browserViewport!.height
             )
               throw new Error(
                 `Cropped step capture needs valid crop bounds inside the browser viewport: ${key}`,
+              );
+            const cropScaleX = capture.viewport.width / crop.width;
+            const cropScaleY = capture.viewport.height / crop.height;
+            const cropRoundingTolerance = Math.max(
+              2 / crop.width,
+              2 / crop.height,
+            );
+            if (Math.abs(cropScaleX - cropScaleY) > cropRoundingTolerance)
+              throw new Error(
+                `Cropped step capture bitmap aspect differs from its crop bounds: ${key}`,
               );
           }
           const scaleX =

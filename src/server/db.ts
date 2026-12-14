@@ -2,7 +2,8 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool, type PoolConfig } from "pg";
 
 import { env } from "~/env";
-import { PrismaClient } from "../../generated/prisma";
+import * as generatedPrisma from "../../generated/prisma";
+import type { PrismaClient } from "../../generated/prisma";
 import { scopedDatabase } from "./db-scope";
 import { utcDatabaseUrl } from "./database-url";
 import { schedulingPgOptions } from "./database-options";
@@ -37,6 +38,7 @@ export function resolveDatabasePoolMax(raw?: string): number {
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
+  prismaSql: typeof generatedPrisma.Prisma.sql | undefined;
   prismaPool: Pool | undefined;
   prismaPoolMax: number | undefined;
   prismaDatabaseUrl: string | undefined;
@@ -143,7 +145,7 @@ const createPrismaClient = (connectionString: string | undefined) => {
     });
   }
 
-  const client = new PrismaClient({
+  const client = new generatedPrisma.PrismaClient({
     adapter,
     log:
       env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],
@@ -244,6 +246,9 @@ if (testDatabaseGuardError) {
     baseDb = created.client;
     globalForPrisma.prismaPool = created.pool;
     globalForPrisma.prismaPoolMax = created.poolMax;
+    if ("Prisma" in generatedPrisma) {
+      globalForPrisma.prismaSql = generatedPrisma.Prisma?.sql;
+    }
   }
   resolvedDb = scopedDatabase(baseDb);
 

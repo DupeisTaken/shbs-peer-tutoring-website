@@ -1,5 +1,6 @@
 import { Prisma } from "../../generated/prisma";
 import type { Quarter } from "~/lib/period";
+import { cleanServiceHoursSum } from "~/lib/service-hours";
 import {
   summarizeBlockAttendance,
   summarizeTutorSessionBlocks,
@@ -162,9 +163,9 @@ export async function serviceHoursSummary(
 
   const rows = tutors.map((tutor) => {
     const stats = sessionSummary.get(tutor.id);
-    const earned = stats?.earned ?? 0;
-    const punishments = punishBy.get(tutor.id) ?? 0;
-    const extras = extraBy.get(tutor.id) ?? 0;
+    const earned = cleanServiceHoursSum(stats?.earned ?? 0);
+    const punishments = cleanServiceHoursSum(punishBy.get(tutor.id) ?? 0);
+    const extras = cleanServiceHoursSum(extraBy.get(tutor.id) ?? 0);
     return {
       tutorId: tutor.id,
       englishName: tutor.englishName,
@@ -172,7 +173,7 @@ export async function serviceHoursSummary(
       earned,
       extras,
       punishments,
-      total: earned - punishments + extras,
+      total: cleanServiceHoursSum(earned - punishments + extras),
       sessions: stats?.sessions ?? 0,
       // Net zero can still contain attendance, offsetting adjustments or a
       // retained zero-valued adjustment. Evidence counts drive activity filters.
@@ -185,7 +186,7 @@ export async function serviceHoursSummary(
     excused: attendanceCounts.get("EXCUSED_ABSENT") ?? 0,
     unexcused: attendanceCounts.get("UNEXCUSED_ABSENT") ?? 0,
   };
-  const hours = rows.reduce(
+  const rawHours = rows.reduce(
     (totals, row) => ({
       earned: totals.earned + row.earned,
       extras: totals.extras + row.extras,
@@ -195,5 +196,12 @@ export async function serviceHoursSummary(
     }),
     { earned: 0, extras: 0, punishments: 0, total: 0, sessions: 0 },
   );
+  const hours = {
+    earned: cleanServiceHoursSum(rawHours.earned),
+    extras: cleanServiceHoursSum(rawHours.extras),
+    punishments: cleanServiceHoursSum(rawHours.punishments),
+    total: cleanServiceHoursSum(rawHours.total),
+    sessions: rawHours.sessions,
+  };
   return { rows, totals: { ...hours, ...attendanceTotals } };
 }

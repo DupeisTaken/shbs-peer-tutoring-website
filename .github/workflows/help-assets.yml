@@ -25,6 +25,9 @@ on:
       - "prisma/policies.ts"
       - "prisma/default-subject-levels.ts"
       - "scripts/capture-help-screenshots.ts"
+      - "scripts/help-capture-fixtures.ts"
+      - "scripts/help-capture-layout.ts"
+      - "scripts/help-capture-recipes.ts"
       - "scripts/render-help-pdfs.ts"
       - "scripts/check-help-captures.ts"
       - "scripts/help-capture-validation.ts"
@@ -114,7 +117,9 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres_ci_password@127.0.0.1:5432/shbs_help_capture_demo
       AUTH_SECRET: ci-help-capture-synthetic-secret-do-not-use-in-prod
       AUTH_TRUST_HOST: "true"
-      AUTH_URL: http://127.0.0.1:3027
+      AUTH_URL: https://demo.shbs-tutoring.example
+      EMAIL_FROM: demo@example.test
+      SMTP_PASSWORD: demo-capture-only
       HELP_IMAGE_MAX_KB: ${{ inputs.max_image_kb || '110' }}
       HELP_IMAGE_QUALITY: ${{ inputs.quality || '85' }}
     steps:
@@ -163,6 +168,7 @@ jobs:
           INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
           INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
           NODE_PATH: /tmp/help-playwright/node_modules
+          SHBS_DEMO_SEED: "1"
         run: |
           npx next start --hostname 127.0.0.1 --port 3027 > /tmp/next-help.log 2>&1 &
           SERVER_PID=$!

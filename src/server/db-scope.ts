@@ -250,6 +250,73 @@ function wrapDelegateWithNotify(
   return wrapped;
 }
 
+const RAW_SQL_METHODS = new Set(["$queryRaw", "$executeRaw"]);
+
+type SqlTagFn = (
+  strings: TemplateStringsArray | readonly string[],
+  ...values: unknown[]
+) => unknown;
+
+function isSqlFragment(
+  value: unknown,
+): value is { strings: readonly string[]; values: readonly unknown[] } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (
+    typeof proto !== "object" ||
+    proto === null ||
+    proto === Object.prototype
+  ) {
+    return false;
+  }
+  // Verify the `@prisma/client-runtime-utils` Sql class shape without relying
+  // on constructor.name (which Turbopack may mangle) so plain JS/JSON objects
+  // can never be promoted into raw SQL text.
+  for (const getter of ["sql", "statement", "text"] as const) {
+    if (typeof Object.getOwnPropertyDescriptor(proto, getter)?.get !== "function") {
+      return false;
+    }
+  }
+  if (typeof (proto as { inspect?: unknown }).inspect !== "function") {
+    return false;
+  }
+  const strings = (value as { strings?: unknown }).strings;
+  const values = (value as { values?: unknown }).values;
+  if (!Array.isArray(strings) || !Array.isArray(values)) {
+    return false;
+  }
+  if (strings.length < 1 || strings.length !== values.length + 1) {
+    return false;
+  }
+  return strings.every((part) => typeof part === "string");
+}
+
+/**
+ * Reconstruct `Prisma.sql` fragments using the primary global `PrismaClient`
+ * bundle's `sql` tag. Next.js Turbopack compiles separate route bundles that
+ * each embed their own `Sql` class; without re-tagging, `instanceof Sql`
+ * fails inside `$queryRaw` and serializes fragments as JSON parameters.
+ */
+function normalizeRawSqlArg(
+  value: unknown,
+  sqlTag: SqlTagFn,
+  seen = new WeakSet<object>(),
+): unknown {
+  if (!isSqlFragment(value)) return value;
+  if (seen.has(value)) return value;
+  seen.add(value);
+  const normalizedValues = value.values.map((v) =>
+    normalizeRawSqlArg(v, sqlTag, seen),
+  );
+  return sqlTag(value.strings, ...normalizedValues);
+}
+
+function getPrimarySqlTag(): SqlTagFn | undefined {
+  return (globalThis as { prismaSql?: SqlTagFn }).prismaSql;
+}
+
 export function scopedDatabase(base: PrismaClient): PrismaClient {
   base = databaseBases.get(base) ?? base;
   const proxy = new Proxy(base, {
@@ -352,6 +419,35 @@ export function scopedDatabase(base: PrismaClient): PrismaClient {
             return result;
           };
         }
+      }
+      if (
+        typeof key === "string" &&
+        RAW_SQL_METHODS.has(key) &&
+        typeof value === "function"
+      ) {
+        const fn = value as (...args: unknown[]) => unknown;
+        return (...args: unknown[]) => {
+          const sqlTag = getPrimarySqlTag();
+          if (sqlTag && args.length > 0) {
+            if (
+              Array.isArray(args[0]) &&
+              Array.isArray((args[0] as { raw?: unknown }).raw)
+            ) {
+              const [strings, ...rest] = args;
+              return Reflect.apply(fn, client, [
+                strings,
+                ...rest.map((item) => normalizeRawSqlArg(item, sqlTag)),
+              ]);
+            }
+            if (isSqlFragment(args[0])) {
+              return Reflect.apply(fn, client, [
+                normalizeRawSqlArg(args[0], sqlTag),
+                ...args.slice(1),
+              ]);
+            }
+          }
+          return Reflect.apply(fn, client, args);
+        };
       }
       const bound: unknown =
         typeof value === "function" ? value.bind(client) : value;

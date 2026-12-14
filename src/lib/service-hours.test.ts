@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ABSENCE_LIMIT_PER_SEMESTER,
+  cleanServiceHoursSum,
   computeSessionHours,
   DEDUCTION,
   interviewServiceHours,
@@ -127,5 +128,19 @@ describe("computeSessionHours", () => {
     expect(r.shFactor).toBe(0);
     expect(r.shCount).toBe(0);
     expect(r.durationMin).toBe(90);
+  });
+});
+
+describe("cleanServiceHoursSum", () => {
+  it("removes IEEE-754 summation drift without rounding genuine repeating fractions", () => {
+    expect(cleanServiceHoursSum(0.1 + 0.2)).toBe(0.3);
+    expect(cleanServiceHoursSum(50 / 60 + 45 / 60 + 70 / 60)).toBe(2.75);
+    expect(cleanServiceHoursSum(2.7500000000000004)).toBe(2.75);
+    expect(cleanServiceHoursSum(-2.7500000000000004)).toBe(-2.75);
+    expect(Object.is(cleanServiceHoursSum(-0), 0)).toBe(true);
+    // Exact repeating fractions and tiny nonzero credits remain intact.
+    expect(cleanServiceHoursSum(1 / 60)).toBe(1 / 60);
+    expect(cleanServiceHoursSum(76.58333333333334)).toBe(76.58333333333334);
+    expect(cleanServiceHoursSum(1e-9)).toBe(1e-9);
   });
 });

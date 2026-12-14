@@ -96,6 +96,15 @@ describe("help screenshot capture recipes", () => {
     expect(byId.get("tutee-feedback-appeals-step-3")?.route).toBe(
       "/student?view=support",
     );
-    expect(byId.get("tutor-membership-hours-step-4")?.route).toBe("/history");
+    expect(byId.get("choose-registration-step-1")?.route).toBe("/");
+    expect(byId.get("tutor-membership-hours-step-4")?.route).toBe(
+      "/dashboard#tutor-history",
+    );
+    for (const recipe of byId.values()) {
+      expect(
+        recipe.callouts?.length ?? 0,
+        `missing explicit callouts for ${recipe.id}`,
+      ).toBeGreaterThan(0);
+    }
   });
 });

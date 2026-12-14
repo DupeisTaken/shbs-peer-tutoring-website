@@ -52,7 +52,7 @@ export const helpCopy = {
     source: "View this catalogue on GitHub",
     downloads: "PDF Handbooks",
     downloadsHelp:
-      "Download a handbook for offline reading. Each PDF contains the same walkthroughs and screenshots as this catalogue, stamped with the download date and time.",
+      "Download a PDF handbook for offline reading, including the cross-role Account Setup & Program Conventions guide and the collections available to your account. Each PDF is stamped with the download date and time.",
     download: "Download PDF",
     handbookHelp:
       "Staff can also distribute participant training handbooks from Management → Administration → PDF Handbooks. Administration and Head handbooks follow your current authority.",
@@ -121,7 +121,7 @@ export const helpCopy = {
     source: "在 GitHub 查看本目录",
     downloads: "PDF 操作手册",
     downloadsHelp:
-      "下载对应手册以便离线阅读。PDF 与本目录使用相同的操作步骤和截图，并附带下载时的日期与时间。",
+      "下载 PDF 操作手册以便离线阅读，包含适用于所有角色的《账号设置与项目规范指南》及你当前可用指南集，并附带下载时的日期与时间。",
     download: "下载 PDF",
     handbookHelp:
       "工作人员也可在“管理区 → 系统管理 → PDF 操作手册”分发参与者培训手册。审核与负责人手册按当前管理权限提供。",

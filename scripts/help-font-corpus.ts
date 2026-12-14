@@ -2,6 +2,11 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { helpArticles, helpAudienceTitles } from "../src/lib/help/catalogue";
+import {
+  accountSetupGuideContent,
+  accountSetupHandbookSummary,
+  accountSetupHandbookTitle,
+} from "../src/lib/help/account-setup-content";
 import { helpCaptureInfo, helpScreenshots } from "../src/lib/help/screenshots";
 import { annotationLabels } from "../src/app/help/screenshot-annotations";
 
@@ -23,14 +28,28 @@ export function assembleHelpFontCorpus(
 }
 
 export async function getHelpFontCorpus(root = process.cwd()) {
+  const [pdfSource, accountSetupPdfSource, screenshotsSource] =
+    await Promise.all([
+      fs.readFile(path.join(root, "src/server/help/pdf.ts"), "utf8"),
+      fs.readFile(
+        path.join(root, "src/server/help/account-setup-pdf.ts"),
+        "utf8",
+      ),
+      fs.readFile(path.join(root, "src/lib/help/screenshots.ts"), "utf8"),
+    ]);
   return assembleHelpFontCorpus(
     {
       articles: helpArticles,
       audienceTitles: helpAudienceTitles,
+      accountSetupGuide: {
+        title: accountSetupHandbookTitle,
+        summary: accountSetupHandbookSummary,
+        content: accountSetupGuideContent,
+      },
       captures: { info: helpCaptureInfo, screenshots: helpScreenshots },
       annotationLabels,
     },
-    [await fs.readFile(path.join(root, "src/server/help/pdf.ts"), "utf8")],
+    [pdfSource, accountSetupPdfSource, screenshotsSource],
   );
 }
 

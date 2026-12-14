@@ -101,9 +101,9 @@ export function stepForCaptureView(step: HelpStep, view: number): HelpStep {
 export function getLocalizedReleaseRef(locale: HelpLocale = "en") {
   if (locale === "zh") {
     if (helpCaptureInfo.assetOrigin === "ci-baked" && helpScreenshots.length === 0) {
-      return `截图由 GitHub Actions 在生产构建和合成演示数据上自动渲染并打包（基线 ${helpCaptureInfo.sourceRevision.slice(0, 8)}）。`;
+      return `截图由 GitHub Actions 在生产构建和合成演示数据上自动生成并打包（基线 ${helpCaptureInfo.sourceRevision.slice(0, 8)}）。`;
     }
-    return `最新截图基于基线 ${helpCaptureInfo.sourceRevision.slice(0, 8)}（${helpCaptureInfo.capturedAt.slice(0, 10)}）与合成演示数据自动渲染。`;
+    return `最新截图基于基线 ${helpCaptureInfo.sourceRevision.slice(0, 8)}（${helpCaptureInfo.capturedAt.slice(0, 10)}）与合成演示数据自动生成。`;
   }
   return helpCaptureInfo.releaseRef;
 }
@@ -114,9 +114,15 @@ export function getScreenshotSource(
 ) {
   const revision = screenshot.sourceRevision ?? helpCaptureInfo.sourceRevision;
   if (locale === "zh") {
+    const rawLabel = screenshot.sourceLabel ?? helpCaptureInfo.releaseRef;
+    const isProductionBuild =
+      /\bproduction\b|\bci-baked\b/i.test(rawLabel) ||
+      (!screenshot.sourceLabel && helpCaptureInfo.assetOrigin === "ci-baked");
     return {
       revision,
-      label: `基于开发版本 ${revision.slice(0, 8)} 的合成演示截图`,
+      label: isProductionBuild
+        ? `基于生产构建 ${revision.slice(0, 8)} 的合成演示截图`
+        : `基于开发版本 ${revision.slice(0, 8)} 的合成演示截图`,
     };
   }
   return {

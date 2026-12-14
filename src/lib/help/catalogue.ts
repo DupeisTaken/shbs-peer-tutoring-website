@@ -1,7 +1,11 @@
 import { participantArticles } from "./participant-content";
 import { managementArticles } from "./management-content";
+import { HELP_ACCOUNT_SETUP_HANDBOOK } from "./account-setup-content";
 import { getHelpScreenshot, helpScreenshots } from "./screenshots";
 import { helpText as t, type HelpAudience } from "./types";
+
+export { HELP_ACCOUNT_SETUP_HANDBOOK };
+export type HelpHandbookId = HelpAudience | typeof HELP_ACCOUNT_SETUP_HANDBOOK;
 
 export const helpAudiences: HelpAudience[] = [
   "public",
@@ -15,6 +19,19 @@ export const helpAudiences: HelpAudience[] = [
   "head",
   "translator",
 ];
+
+/** All downloadable PDF handbook identifiers (the cross-role account setup guide plus every audience edition). */
+export const helpHandbookIds: readonly HelpHandbookId[] = [
+  HELP_ACCOUNT_SETUP_HANDBOOK,
+  ...helpAudiences,
+];
+
+export function isHelpHandbookId(value: string): value is HelpHandbookId {
+  return (
+    value === HELP_ACCOUNT_SETUP_HANDBOOK ||
+    helpAudiences.includes(value as HelpAudience)
+  );
+}
 export const helpAudienceTitles = {
   public: t("Get Started", "开始使用"),
   account: t("Your Account", "我的账号"),

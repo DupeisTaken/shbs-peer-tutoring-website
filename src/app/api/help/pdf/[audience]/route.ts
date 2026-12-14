@@ -1,4 +1,8 @@
-import { helpAudiences } from "~/lib/help/catalogue";
+import {
+  helpAudiences,
+  type HelpHandbookId,
+} from "~/lib/help/catalogue";
+import { HELP_ACCOUNT_SETUP_HANDBOOK } from "~/lib/help/account-setup-content";
 import type { HelpAudience } from "~/lib/help/types";
 import { auth } from "~/server/auth";
 import { trustedClientIp } from "~/server/auth/client-ip";
@@ -56,8 +60,9 @@ export async function GET(
     let acquiredIdentity: string | null = null;
     let acquiredPublicSlot = false;
     try {
+      const isPublicHandbook = audience === HELP_ACCOUNT_SETUP_HANDBOOK;
       if (
-        !helpAudiences.includes(audience as HelpAudience) ||
+        (!isPublicHandbook && !helpAudiences.includes(audience as HelpAudience)) ||
         (locale !== "en" && locale !== "zh")
       )
         return new Response("Invalid handbook", {
@@ -73,7 +78,10 @@ export async function GET(
       if (!ipLimit.ok) return rateLimitedResponse(ipLimit.retryAfterMs, isZh);
       const session = await auth();
       const access = await getHelpAccess(session);
-      if (!access.downloadableAudiences.includes(audience as HelpAudience))
+      if (
+        !isPublicHandbook &&
+        !access.downloadableAudiences.includes(audience as HelpAudience)
+      )
         return new Response("Forbidden", {
           status: 403,
           headers: helpPrivateHeaders,
@@ -127,7 +135,7 @@ export async function GET(
       const timeZone = await getProgramTimeZone(db);
       const downloadedAt = new Date();
       const { stream, byteLength } = await renderHelpPdfToStream(
-        audience as HelpAudience,
+        audience as HelpHandbookId,
         locale,
         downloadedAt,
         timeZone,

@@ -1,9 +1,15 @@
+import {
+  HELP_ACCOUNT_SETUP_HANDBOOK,
+  accountSetupHandbookSummary,
+  accountSetupHandbookTitle,
+} from "~/lib/help/account-setup-content";
 import { helpArticles, helpAudienceTitles } from "~/lib/help/catalogue";
 import type { HelpAudience, HelpLocale } from "~/lib/help/types";
 import { helpCopy } from "./copy";
 
 /** Shared offline handbook download cards used on Help Center (everyone's permitted
- * editions) and Management → Administration → PDF handbooks (staff distribution). */
+ * editions plus the public Account Setup & Program Conventions guide) and
+ * Management → Administration → PDF handbooks (staff distribution). */
 export function HelpHandbookDownloads({
   audiences,
   locale,
@@ -18,16 +24,47 @@ export function HelpHandbookDownloads({
   const available = audiences.filter((audience) =>
     helpArticles.some((article) => article.audience === audience),
   );
-  if (available.length === 0) return null;
+  const accountSetupTitle = accountSetupHandbookTitle[locale];
 
   return (
-    <div
-      className={
-        available.length === 1
-          ? "grid gap-4 md:max-w-xl"
-          : "grid gap-4 md:grid-cols-2"
-      }
-    >
+    <div className="grid gap-4 md:grid-cols-2">
+      <section
+        key={HELP_ACCOUNT_SETUP_HANDBOOK}
+        className="card flex flex-col justify-between p-4 sm:p-5"
+        aria-labelledby={`handbook-${HELP_ACCOUNT_SETUP_HANDBOOK}`}
+      >
+        <div>
+          <Heading
+            id={`handbook-${HELP_ACCOUNT_SETUP_HANDBOOK}`}
+            className="section-title"
+          >
+            {accountSetupTitle}
+          </Heading>
+          <p className="mt-1.5 text-sm leading-6 text-slate-600">
+            {accountSetupHandbookSummary[locale]}
+          </p>
+        </div>
+        <div
+          className="mt-4 flex flex-wrap gap-2.5"
+          role="group"
+          aria-label={`${accountSetupTitle} — ${copy.pdfLanguage}`}
+        >
+          <a
+            href={`/api/help/pdf/${HELP_ACCOUNT_SETUP_HANDBOOK}?locale=en`}
+            className="btn-secondary inline-flex min-h-11 items-center text-sm lg:min-h-9"
+            download
+          >
+            {copy.download} · English
+          </a>
+          <a
+            href={`/api/help/pdf/${HELP_ACCOUNT_SETUP_HANDBOOK}?locale=zh`}
+            className="btn-secondary inline-flex min-h-11 items-center text-sm lg:min-h-9"
+            download
+          >
+            {copy.download} · 中文
+          </a>
+        </div>
+      </section>
       {available.map((audience) => {
         const count = helpArticles.filter(
           (article) => article.audience === audience,

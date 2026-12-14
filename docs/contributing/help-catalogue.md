@@ -38,7 +38,9 @@ are **gitignored** so the repository stays free of large binary blobs. Only the
 text Markdown guides, `coverage.json`, `source-fingerprints.json`, and the
 lightweight `captures.json` baseline live in Git.
 
-To produce clean illustrated screenshots and all 20 PDF handbooks,
+To produce clean illustrated screenshots and all 22 PDF handbooks (the 10
+role collections plus the cross-role `account-setup` Account Setup & Program
+Conventions guide in English and Chinese),
 [`.github/workflows/help-assets.yml`](../../.github/workflows/help-assets.yml)
 runs automatically on `push` to `main` whenever UI pages/styles, EN/ZH messages,
 Help catalogue/PDF code, demo seed/schema, or capture scripts change (still zero
@@ -63,12 +65,12 @@ automatic PR runner slots), and can also be triggered on demand via
    - `HELP_IMAGE_MAX_WIDTH` (default `1280`) — maximum output width in pixels
    - `HELP_IMAGE_CROP_PADDING_PX` (default `28`) — padding around focused element crops
 6. Uploads two workflow artifacts:
-   - **`help-handbooks-pdf-<run>`** — all 20 rendered Geist-styled PDF handbooks (`shbs-help-<audience>-<locale>.pdf`)
+   - **`help-handbooks-pdf-<run>`** — all 22 rendered Geist-styled PDF handbooks (`shbs-help-account-setup-<locale>.pdf` plus `shbs-help-<audience>-<locale>.pdf`)
    - **`help-assets-bundle-<run>`** — `help-assets-baked.tar.gz` (`docs/guides/help/captures.json` + `docs/guides/help/assets/*.jpg`) plus its SHA-256 checksum (`help-assets-baked.tar.gz.sha256`).
 7. On `main` pushes (or manual `workflow_dispatch` on `main` with
    `publish_release: true`), publishes/updates the rolling GitHub Release tag
    **`help-assets-latest`** with the tarball, SHA-256 checksum, `captures.json`,
-   and all 20 Geist PDF handbooks, then dispatches `.github/workflows/docker-build.yml`
+   and all 22 Geist PDF handbooks, then dispatches `.github/workflows/docker-build.yml`
    on `main` (`rebuild_image: true` by default) so the published container image
    picks up the newly baked screenshots automatically.
 8. During container image builds (`.github/workflows/docker-build.yml`),
@@ -96,7 +98,7 @@ With a seeded local production or dev server running on `http://127.0.0.1:3027`
 
 ```sh
 npm run help:capture -- --base-url=http://127.0.0.1:3027
-# Optional: also generate local annotated WebPs and all 20 PDFs
+# Optional: also generate local annotated WebPs and all 22 PDFs
 npm run help:capture -- --base-url=http://127.0.0.1:3027 --render-pdfs
 npm run help:export
 ```
@@ -129,8 +131,9 @@ environment.
 
 ## PDF typography, rendering and runtime delivery
 
-- **Fonts:** [`src/server/help/pdf.ts`](../../src/server/help/pdf.ts) embeds the
-  website's **Geist** TrueType stack (`Geist-Regular`, `Geist-Medium`,
+- **Fonts:** [`src/server/help/pdf.ts`](../../src/server/help/pdf.ts) and
+  [`src/server/help/account-setup-pdf.ts`](../../src/server/help/account-setup-pdf.ts)
+  embed the website's **Geist** TrueType stack (`Geist-Regular`, `Geist-Medium`,
   `Geist-SemiBold`, `Geist-Bold`, `GeistMono-Regular` from the installed `geist`
   package, traced in [`next.config.js`](../../next.config.js)) for Latin text,
   headings, routes and numbers, and switches automatically to the OFL-licensed

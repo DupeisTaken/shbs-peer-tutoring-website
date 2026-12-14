@@ -687,3 +687,55 @@ it("bounds downgraded sessions to the single public PDF concurrency slot and pre
     vi.unstubAllEnvs();
   }
 });
+
+it.each(["en", "zh"] as const)(
+  "lets visitors download the public account-setup guide (%s) with private headers and timestamped filename",
+  async (locale) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-24T04:55:00Z")); // 2026-11-24 12:55 UTC+8
+    mock.auth.mockResolvedValue(null);
+    mock.access.mockResolvedValue({
+      audiences: ["public"],
+      downloadableAudiences: ["public"],
+      canDownload: false,
+      authenticated: false,
+    });
+    const response = await request("account-setup", `?locale=${locale}`);
+    expect(response.status).toBe(200);
+    expectPrivate(response);
+    expect(response.headers.get("Content-Type")).toBe("application/pdf");
+    expect(response.headers.get("Content-Length")).toBe(
+      String(pdfBytes.byteLength),
+    );
+    expect(response.headers.get("Content-Disposition")).toBe(
+      `attachment; filename="shbs-help-account-setup-${locale}-2026-11-24-1255.pdf"`,
+    );
+    expect(mock.render).toHaveBeenCalledWith(
+      "account-setup",
+      locale,
+      new Date("2026-11-24T04:55:00Z"),
+      "Asia/Shanghai",
+    );
+  },
+);
+
+it("lets signed-in accounts download account-setup and rejects unsupported locales", async () => {
+  mock.auth.mockResolvedValue({ user: { id: "tutee-user-1" } });
+  mock.access.mockResolvedValue({
+    audiences: ["public", "account", "student"],
+    downloadableAudiences: ["public", "account", "student"],
+    canDownload: false,
+    authenticated: true,
+  });
+  const response = await request("account-setup", "?locale=en");
+  expect(response.status).toBe(200);
+  expectPrivate(response);
+  expect(mock.render).toHaveBeenCalledWith(
+    "account-setup",
+    "en",
+    expect.any(Date),
+    "Asia/Shanghai",
+  );
+  const badLocale = await request("account-setup", "?locale=fr");
+  expect(badLocale.status).toBe(400);
+});

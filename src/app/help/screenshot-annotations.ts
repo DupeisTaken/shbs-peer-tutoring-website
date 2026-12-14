@@ -344,6 +344,17 @@ export function layoutHelpCallouts(
     reviewedCallouts.indexOf(callout),
   );
   const occupied = activeTargets.flatMap((index) => reviewed[index] ?? []);
+  const placedLabels: HelpBounds[] = [];
+  const rectsOverlap = (a: HelpBounds, b: HelpBounds, gap = 4) =>
+    a.x < b.x + b.width + gap &&
+    a.x + a.width + gap > b.x &&
+    a.y < b.y + b.height + gap &&
+    a.y + a.height + gap > b.y;
+  const overlapArea = (a: HelpBounds, b: HelpBounds) => {
+    const ox = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+    const oy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+    return ox * oy;
+  };
   return callouts.map((callout, marker) => {
     const index = activeTargets[marker]!;
     const target = targets[index]!;
@@ -374,6 +385,12 @@ export function layoutHelpCallouts(
       Math.max(badgeSize, lineHeight * lines.length) + padding * 2;
     if (showLabel && labelHeight > height - margin * 2)
       throw new Error("Screenshot label is too long for the full image");
+    const clampLabel = (lx: number, ly: number): HelpBounds => ({
+      x: Math.max(margin, Math.min(lx, width - labelWidth - margin)),
+      y: Math.max(margin, Math.min(ly, height - labelHeight - margin)),
+      width: labelWidth,
+      height: labelHeight,
+    });
     const proposedX = callout.labelPosition
       ? callout.labelPosition.x * width
       : target.x;
@@ -384,12 +401,61 @@ export function layoutHelpCallouts(
       : above
         ? target.y - labelHeight - margin
         : target.y + target.height + margin;
-    const label = {
-      x: Math.max(margin, Math.min(proposedX, width - labelWidth - margin)),
-      y: Math.max(margin, Math.min(proposedY, height - labelHeight - margin)),
-      width: labelWidth,
-      height: labelHeight,
-    };
+    let label = clampLabel(proposedX, proposedY);
+    if (showLabel && !callout.labelPosition) {
+      const labelObstacles = [
+        ...placedLabels,
+        ...targets.filter((other) => other === target || !containsTarget(other, target)),
+      ];
+      const collides = (cand: HelpBounds) =>
+        labelObstacles.some((obs) => rectsOverlap(cand, obs, 4));
+      if (collides(label)) {
+        const rightAlignedX = target.x + target.width - labelWidth;
+        const aboveY = target.y - labelHeight - margin;
+        const belowY = target.y + target.height + margin;
+        const rightSideX = target.x + target.width + margin + radius * 2 + 8;
+        const leftSideX = target.x - labelWidth - margin - radius * 2 - 8;
+        const midY = target.y + (target.height - labelHeight) / 2;
+        const candidates: HelpBounds[] = [
+          clampLabel(target.x, aboveY),
+          clampLabel(target.x, belowY),
+          clampLabel(rightAlignedX, aboveY),
+          clampLabel(rightAlignedX, belowY),
+          clampLabel(rightSideX, midY),
+          clampLabel(leftSideX, midY),
+          clampLabel(width - labelWidth - margin, aboveY),
+          clampLabel(width - labelWidth - margin, belowY),
+          clampLabel(width - labelWidth - margin, belowY + labelHeight + margin),
+          clampLabel(margin, aboveY),
+          clampLabel(margin, belowY),
+          clampLabel(margin, belowY + labelHeight + margin),
+          clampLabel(width - labelWidth - margin, margin),
+          clampLabel(width - labelWidth - margin, height - labelHeight - margin),
+          clampLabel(margin, height - labelHeight - margin),
+        ];
+        const clean = candidates.find((cand) => !collides(cand));
+        if (clean) {
+          label = clean;
+        } else {
+          // Minimize total overlap area across placed labels (heavy weight) and targets.
+          let best = label;
+          let bestScore = Number.POSITIVE_INFINITY;
+          for (const cand of [label, ...candidates]) {
+            const score =
+              placedLabels.reduce((s, o) => s + overlapArea(cand, o) * 10, 0) +
+              targets
+                .filter((other) => other === target || !containsTarget(other, target))
+                .reduce((s, o) => s + overlapArea(cand, o), 0);
+            if (score < bestScore) {
+              bestScore = score;
+              best = cand;
+            }
+          }
+          label = best;
+        }
+      }
+    }
+    if (showLabel) placedLabels.push(label);
     if (
       showLabel &&
       reviewed[index] &&

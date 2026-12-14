@@ -188,6 +188,32 @@ describe("reviewed screenshot annotation geometry", () => {
     expect(getScreenshotSource(screenshot).revision).toBe(
       helpCaptureInfo.sourceRevision,
     );
+    expect(
+      getScreenshotSource(
+        {
+          ...screenshot,
+          sourceRevision: "c".repeat(40),
+          sourceLabel: "CI-baked production build (cccccccc, q=85)",
+        },
+        "zh",
+      ),
+    ).toEqual({
+      revision: "c".repeat(40),
+      label: "基于生产构建 cccccccc 的合成演示截图",
+    });
+    expect(
+      getScreenshotSource(
+        {
+          ...screenshot,
+          sourceRevision: "d".repeat(40),
+          sourceLabel: "Reviewed local dev baseline",
+        },
+        "zh",
+      ),
+    ).toEqual({
+      revision: "d".repeat(40),
+      label: "基于开发版本 dddddddd 的合成演示截图",
+    });
   });
 
   it("places a right-facing button badge and its entire connector beyond the button rectangle", () => {

@@ -20,6 +20,7 @@ import {
 const primary = "observe-program-step-1";
 const supplemental = "observe-program-step-2";
 const simple = "account-emails-step-1";
+const tutorApplyShot = "apply-tutor-step-1";
 
 const mock = vi.hoisted(() => ({
   repeatAnnotatedStep: false,
@@ -194,6 +195,12 @@ beforeAll(async () => {
     },
   ]);
   await makeFixture(simple, 1280, 720, []);
+  await makeFixture(tutorApplyShot, 1280, 800, [
+    {
+      bounds: { x: 0.14, y: 0.22, width: 0.28, height: 0.08 },
+      label: { en: "Choose subjects", zh: "选择学科" },
+    },
+  ]);
 });
 
 beforeEach(() => {
@@ -424,4 +431,40 @@ it("streams disk-spooled PDF bytes matching renderHelpPdf and cleans up temp dir
     );
     expect(remaining).toEqual([]);
   });
+});
+
+it.each(["en", "zh"] as const)(
+  "renders the %s Account Setup & Program Conventions PDF with Geist, Noto Sans SC, outlines, optional screenshots, and timestamp",
+  async (locale) => {
+    const downloadedAt = new Date("2026-11-24T04:55:00Z"); // 2026-11-24 12:55 UTC+8
+    const bytes = await renderHelpPdf("account-setup", locale, downloadedAt);
+    const pdf = bytes.toString("latin1");
+    expect(pdf.startsWith("%PDF-")).toBe(true);
+    const pageCount = pdf.match(/\/Type \/Page\b/g)?.length ?? 0;
+    expect(pageCount).toBeGreaterThanOrEqual(5);
+    expect(pdf).toContain("/FontFile2"); // Geist TrueType
+    expect(pdf).toContain("/FontFile3"); // Noto Sans SC OpenType/CFF
+    expect(pdf).toContain("/Subtype /Image"); // Embedded apply-tutor-step-1 fixture
+    expect(pdf).toContain("/Outlines");
+
+    // Streams cleanly via renderHelpPdfToStream with identical byte length.
+    const { stream, byteLength } = await renderHelpPdfToStream(
+      "account-setup",
+      locale,
+      downloadedAt,
+    );
+    expect(byteLength).toBe(bytes.byteLength);
+    const streamed = Buffer.from(await new Response(stream).arrayBuffer());
+    expect(streamed.byteLength).toBe(bytes.byteLength);
+  },
+);
+
+it("renders the Account Setup & Program Conventions PDF cleanly without screenshots when unbaked", async () => {
+  mock.noScreenshots = true;
+  const bytes = await renderHelpPdf("account-setup", "zh");
+  const pdf = bytes.toString("latin1");
+  expect(pdf.startsWith("%PDF-")).toBe(true);
+  expect(pdf).toContain("/FontFile2");
+  expect(pdf).toContain("/FontFile3");
+  expect(pdf).not.toContain("/Subtype /Image");
 });

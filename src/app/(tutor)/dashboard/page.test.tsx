@@ -276,6 +276,28 @@ it.each([
   },
 );
 
+it("formats floating-point summation noise and repeating decimals cleanly on the service-hours card", async () => {
+  mocks.features.mockResolvedValue({ SERVICE_HOURS: true });
+  mocks.total.mockResolvedValue({
+    periodLabel: "25-26 S2",
+    total: 6.583333333333333,
+    earned: 3.833333333333333,
+    extras: 2.7500000000000004,
+    punishments: 0,
+  });
+  render(await TutorDashboard());
+  const summary = within(
+    screen.getByRole("region", { name: messages.dashboard.hours.title }),
+  );
+  expect(
+    summary.getByText((_, element) => element?.textContent === "6.5833 h"),
+  ).toBeTruthy();
+  const breakdown = within(summary.getByRole("list"));
+  expect(breakdown.getByText("3.8333 Earned")).toBeTruthy();
+  expect(breakdown.getByText("+ 2.75 Extras")).toBeTruthy();
+  expect(summary.queryByText(/2\.7500000000000004|6\.583333333333333/)).toBeNull();
+});
+
 it("keeps zero hours visible without inventing a missing reporting period", async () => {
   mocks.features.mockResolvedValue({ SERVICE_HOURS: true });
   mocks.total.mockResolvedValue({
