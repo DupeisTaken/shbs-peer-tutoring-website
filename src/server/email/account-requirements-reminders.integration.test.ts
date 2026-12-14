@@ -92,10 +92,12 @@ beforeEach(async () => {
       id: "program",
       emailNotificationsEnabled: true,
       timeZone: "Asia/Shanghai",
+      nameFields: {},
     },
     update: {
       emailNotificationsEnabled: true,
       timeZone: "Asia/Shanghai",
+      nameFields: {},
     },
   });
   await db.term.updateMany({ where: { active: true }, data: { active: false } });
