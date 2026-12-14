@@ -174,6 +174,7 @@ beforeEach(async () => {
       gradeLevel: 11,
       schoolYear: "26-27",
       confirmedAt: new Date("2026-09-01T00:00:00Z"),
+      reconfirmRequired: false,
     },
   });
 
@@ -214,6 +215,7 @@ beforeEach(async () => {
       gradeLevel: 10,
       schoolYear: "26-27",
       confirmedAt: new Date("2026-09-01T00:00:00Z"),
+      reconfirmRequired: false,
     },
   });
 
