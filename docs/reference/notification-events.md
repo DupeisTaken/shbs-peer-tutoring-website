@@ -94,6 +94,17 @@ nor turn an intentionally in-app-only event into email.
 | General program updates | Unclassified legacy and general program notices | Configurable | Configurable |
 | Upcoming reminders | Interviews, meetings and confirmed tutoring | Email only | Configurable |
 
+Weekly account-requirements reminders (`category: "account_requirements"`,
+[account-requirements-reminders.ts](../../src/server/email/account-requirements-reminders.ts))
+run separately from optional notification categories: every Monday at 12:00 in
+the configured program time zone (within a 60-minute window, at most once per
+week per member via `EmailDelivery.reminderKey`), active tutors, tutees, and
+Crew with missing required profile details (`computeMissingProfileFields`) or
+unconfirmed published policies (`tutee-policy` / `tutor-policy`) receive a
+localized reminder at their verified primary email while program email is
+enabled, bypassing personal opt-in preferences and stopping automatically once
+all required items are completed.
+
 Disabling a badge category **does not hide notifications or mark them read**. The list
 still shows all recent notices, including their original unread styling. Mark all read
 continues to work when only muted unread notices remain. Re-enabling a badge category
