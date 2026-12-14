@@ -403,6 +403,20 @@ it("excludes expired reminders, past-date/closed-window calendar notices, and re
         event: "school_calendar_changed",
         context: { schoolDate: "2099-01-01" },
       }),
+      row("valid-account-requirements", {
+        category: "account_requirements",
+        event: "account_requirements_reminder",
+        context: {
+          scheduledAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+        },
+      }),
+      row("expired-account-requirements", {
+        category: "account_requirements",
+        event: "account_requirements_reminder",
+        context: {
+          scheduledAt: new Date(now.getTime() - 90 * 60_000).toISOString(),
+        },
+      }),
       row(cancelledId, {
         category: "info",
         event: "program_update",
@@ -421,7 +435,7 @@ it("excludes expired reminders, past-date/closed-window calendar notices, and re
     received.push(payload);
   });
   try {
-    expect(await resendStuckEmails(db, actor)).toEqual({ queued: 2 });
+    expect(await resendStuckEmails(db, actor)).toEqual({ queued: 3 });
     expect(received).toEqual(["notifications"]);
     expect(
       (
@@ -431,7 +445,11 @@ it("excludes expired reminders, past-date/closed-window calendar notices, and re
           orderBy: { id: "asc" },
         })
       ).map((r) => r.id),
-    ).toEqual(["future-calendar", "valid-reminder"]);
+    ).toEqual([
+      "future-calendar",
+      "valid-account-requirements",
+      "valid-reminder",
+    ]);
     expect(
       await db.emailDelivery.findUnique({ where: { id: cancelledId } }),
     ).toMatchObject({ status: "FAILED", attempts: 5 });

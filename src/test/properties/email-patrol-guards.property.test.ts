@@ -52,6 +52,15 @@ import {
   partitionDeliveryLanes,
 } from "~/server/email/notification-delivery";
 import {
+  ACCOUNT_REQUIREMENTS_CATEGORY,
+  ACCOUNT_REQUIREMENTS_EVENT,
+  ACCOUNT_REQUIREMENTS_WINDOW_MS,
+  computeNextAccountRequirementsWakeMs,
+  currentAccountRequirementsWindow,
+  isoWeekdayOfDateKey,
+} from "~/lib/account-requirements-reminder";
+import { accountRequirementsReminderKey } from "~/server/email/account-requirements-reminders";
+import {
   compareStuckDeliveryOrder,
   isStuckDeliveryEligibleForRequeue,
 } from "~/server/email/resend-stuck";
@@ -3337,6 +3346,110 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
             expect(wakeMs).toBe(expectedSatDue24h);
           } else {
             expect(wakeMs).not.toBe(expectedSatDue24h);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("weekly Monday 12:00 account-requirements schedule, wake convergence, reminder keys, and stuck-requeue window invariants hold across time zones", () => {
+    const tzArb = fc.constantFrom(
+      "Asia/Shanghai",
+      "UTC",
+      "America/New_York",
+      "Europe/London",
+      "Australia/Sydney",
+    );
+    const instantArb = fc.date({
+      min: new Date("2025-01-01T00:00:00.000Z"),
+      max: new Date("2030-12-31T23:59:59.000Z"),
+      noInvalidDate: true,
+    });
+
+    fc.assert(
+      fc.property(instantArb, tzArb, (now, timeZone) => {
+        const win = currentAccountRequirementsWindow(now, timeZone);
+        const wakeMs = computeNextAccountRequirementsWakeMs(
+          now.getTime(),
+          timeZone,
+        );
+        expect(wakeMs).not.toBeNull();
+        expect(wakeMs!).toBeGreaterThanOrEqual(now.getTime());
+        expect(wakeMs! - now.getTime()).toBeLessThanOrEqual(
+          7 * 24 * 60 * 60_000 + 2 * 60 * 60_000,
+        );
+
+        const localDate = programDateKey(now, timeZone);
+        const weekday = isoWeekdayOfDateKey(localDate);
+        const minute = programMinuteOfDay(now, timeZone);
+
+        if (win) {
+          expect(weekday).toBe(1);
+          expect(minute).toBeGreaterThanOrEqual(12 * 60);
+          expect(minute).toBeLessThan(13 * 60);
+          expect(win.weekDate).toBe(localDate);
+          expect(win.windowEnd.getTime() - win.scheduledAt.getTime()).toBe(
+            ACCOUNT_REQUIREMENTS_WINDOW_MS,
+          );
+          expect(wakeMs).toBe(now.getTime());
+        } else {
+          expect(weekday === 1 && minute >= 12 * 60 && minute < 13 * 60).toBe(
+            false,
+          );
+          expect(wakeMs!).toBeGreaterThan(now.getTime());
+          const atWake = currentAccountRequirementsWindow(
+            new Date(wakeMs!),
+            timeZone,
+          );
+          expect(atWake).not.toBeNull();
+          expect(atWake!.scheduledAt.getTime()).toBe(wakeMs);
+        }
+
+        // Stuck requeue accepts account_requirements strictly inside its [scheduledAt, scheduledAt + 60m) window.
+        const scheduledAt = new Date(wakeMs!);
+        const eligibleNow = isStuckDeliveryEligibleForRequeue(
+          {
+            status: "FAILED",
+            attempts: 1,
+            category: ACCOUNT_REQUIREMENTS_CATEGORY,
+            event: ACCOUNT_REQUIREMENTS_EVENT,
+            userId: "user-1",
+            attemptStartedAt: null,
+            leaseUntil: null,
+            context: { scheduledAt: scheduledAt.toISOString() },
+          },
+          {
+            now,
+            timeZone,
+            securityAvailable: true,
+            serviceAvailable: true,
+            programAvailable: true,
+          },
+        );
+        expect(eligibleNow).toBe(win !== null);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Reminder keys are deterministic and distinct across weeks and users (at most once per user per week).
+    fc.assert(
+      fc.property(
+        fc.constantFrom("2026-12-14", "2026-12-21"),
+        safeIdArb(2, 16),
+        safeIdArb(2, 16),
+        (weekDate, userId, otherUserId) => {
+          expect(accountRequirementsReminderKey(weekDate, userId)).toBe(
+            accountRequirementsReminderKey(weekDate, userId),
+          );
+          const nextWeek = weekDate === "2026-12-14" ? "2026-12-21" : "2026-12-14";
+          expect(accountRequirementsReminderKey(weekDate, userId)).not.toBe(
+            accountRequirementsReminderKey(nextWeek, userId),
+          );
+          if (userId !== otherUserId) {
+            expect(accountRequirementsReminderKey(weekDate, userId)).not.toBe(
+              accountRequirementsReminderKey(weekDate, otherUserId),
+            );
           }
         },
       ),
