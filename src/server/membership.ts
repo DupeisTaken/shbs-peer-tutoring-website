@@ -6,6 +6,7 @@ import { lockAccountProfile } from "~/server/account-profile";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { requireAcademicConfirmation } from "~/server/academics";
 import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
+import { TUTOR_REENTRY_POLICY_REQUIRED_ERROR } from "~/lib/policy-evidence";
 import { TRPCError } from "@trpc/server";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import {
@@ -439,7 +440,9 @@ export async function decideMembership(
           await requireParticipantSourceParticipation(tx, "TUTOR", member.id);
           if (freshOwner) {
             await requireSchoolParticipation(tx, freshOwner.id);
-            await requirePolicy(tx, freshOwner.id, "tutor-policy");
+            await requirePolicy(tx, freshOwner.id, "tutor-policy", {
+              message: TUTOR_REENTRY_POLICY_REQUIRED_ERROR,
+            });
             await requireAcademicConfirmation(tx, freshOwner.id);
           }
         }

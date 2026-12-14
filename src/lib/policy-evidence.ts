@@ -1,5 +1,14 @@
 export type PolicySlug = "tutee-policy" | "tutor-policy";
 
+export const CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR =
+  "Read and accept the current policy before participating.";
+
+export const TUTOR_REENTRY_POLICY_REQUIRED_ERROR =
+  "The tutor must read and accept the current tutor policy before reentry can be approved.";
+
+export const INTERVIEW_CHAIR_POLICY_REQUIRED_ERROR =
+  "The assigned interview chair must read and accept the current tutor policy before this decision can be applied.";
+
 /** Preserve existing student tickets; tutor consent uses a distinct target namespace. */
 export function policyActionTarget(slug: string, revision: string) {
   return slug === "tutee-policy" ? revision : `${slug}:${revision}`;

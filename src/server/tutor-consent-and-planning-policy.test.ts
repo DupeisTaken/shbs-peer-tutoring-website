@@ -8,6 +8,11 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { currentPolicy, policyLockKey } from "~/server/policy-acceptance";
 import {
+  CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+  TUTOR_REENTRY_POLICY_REQUIRED_ERROR,
+} from "~/lib/policy-evidence";
+import { PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR } from "~/lib/session-planning";
+import {
   ensureSessionPlanningWindow,
   previewSessionLocation,
   proposeSession,
@@ -312,7 +317,10 @@ describe("Issue #1170: session-planning current-revision tutee & tutor policy en
           online: true,
         },
       ),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    });
 
     await expect(
       proposeSession(
@@ -330,7 +338,10 @@ describe("Issue #1170: session-planning current-revision tutee & tutor policy en
           online: true,
         },
       ),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
+    });
 
     await expect(
       previewSessionLocation(
@@ -347,7 +358,10 @@ describe("Issue #1170: session-planning current-revision tutee & tutor policy en
           online: true,
         },
       ),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    });
 
     // Non-tutor tutee accepts v1 -> suggest and propose succeed.
     await acceptCurrentPolicy("tutee-user", "tutee-policy");
@@ -384,7 +398,10 @@ describe("Issue #1170: session-planning current-revision tutee & tutor policy en
           decision: "ACCEPT",
         },
       ),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    });
 
     // Tutee accepts v2 -> respond succeeds.
     await acceptCurrentPolicy("tutee-user", "tutee-policy");
@@ -414,10 +431,13 @@ describe("Issue #1170: session-planning current-revision tutee & tutor policy en
       where: { date: "2026-11-02", plan: { tutorId: TUTOR_ID } },
     });
 
-    // Without tutor-policy acceptance, refreshSchedule and proposeSession fail.
+    // Without tutor-policy acceptance, refreshSchedule and proposeSession fail with the self-directed policy error.
     await expect(
       refreshTutorSessionPlanning(db, { id: "tutor-user", tutorId: TUTOR_ID }, NOW),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    });
     await expect(
       proposeSession(
         db,
@@ -434,7 +454,10 @@ describe("Issue #1170: session-planning current-revision tutee & tutor policy en
           online: true,
         },
       ),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    });
 
     // Accept v1, verify read-only previewSessionLocation and sessionAttendanceContext(..., lock=false) succeed without locking.
     await acceptCurrentPolicy("tutor-user", "tutor-policy");
@@ -1115,7 +1138,10 @@ describe("Issue #1170: canonical policy:<slug> lock ordering and fencing", () =>
     // Without tutor-policy acceptance, requestReentry fails with PRECONDITION_FAILED.
     await expect(
       pendingTutorCaller().tutor.requestReentry({ reason: "Returning" }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
+    });
 
     // Accept v1 -> requestReentry succeeds.
     await acceptCurrentPolicy("pending-tutor-user", "tutor-policy");
@@ -1123,11 +1149,14 @@ describe("Issue #1170: canonical policy:<slug> lock ordering and fencing", () =>
       reason: "Returning",
     });
 
-    // Publish v2 before admin approves -> decideMembership rejects stale consent.
+    // Publish v2 before admin approves -> decideMembership rejects stale consent with tutor-specific message.
     await publishPolicy("tutor-policy", "Tutor policy v2", "2");
     await expect(
       decideMembership(db, "tutor", req.id, true, { id: "head-user" }),
-    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: TUTOR_REENTRY_POLICY_REQUIRED_ERROR,
+    });
     expect(
       (await db.tutor.findUniqueOrThrow({ where: { id: PENDING_TUTOR_ID } }))
         .status,
