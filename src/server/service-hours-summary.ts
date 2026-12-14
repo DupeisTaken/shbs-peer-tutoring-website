@@ -25,36 +25,43 @@ export async function aggregateSessionBlocksSql(
         ? Prisma.sql`s."schoolYear" = ${scope.schoolYear} AND s.quarter = ANY(${scope.quarter.in}::"Quarter"[])`
         : Prisma.sql`FALSE`;
 
+  // Compose the full Prisma.sql query before calling $queryRaw(query) so nested
+  // Sql fragments never rely on cross-bundle `instanceof Sql` checks inside
+  // PrismaClient's tagged-template wrapper.
   const [sessionAgg, attendanceAgg] = await Promise.all([
-    db.$queryRaw<{ tutorId: string; sessions: number; earned: number }[]>`
-      SELECT
-        s."tutorId",
-        COUNT(DISTINCT COALESCE(s."mergeGroupId", s.id))::int AS sessions,
-        COALESCE(SUM(s."shCount"), 0)::double precision AS earned
-      FROM "Session" s
-      WHERE ${scopeSql}
-      GROUP BY s."tutorId"
-    `,
-    db.$queryRaw<{ status: string; count: number; distinctTutees: number }[]>`
-      WITH dedup AS (
-        SELECT DISTINCT ON (COALESCE(s."mergeGroupId", s.id), st."tuteeId")
-          st."tuteeId",
-          st.status::text AS status
-        FROM "SessionTutee" st
-        JOIN "Session" s ON s.id = st."sessionId"
+    db.$queryRaw<{ tutorId: string; sessions: number; earned: number }[]>(
+      Prisma.sql`
+        SELECT
+          s."tutorId",
+          COUNT(DISTINCT COALESCE(s."mergeGroupId", s.id))::int AS sessions,
+          COALESCE(SUM(s."shCount"), 0)::double precision AS earned
+        FROM "Session" s
         WHERE ${scopeSql}
-        ORDER BY
-          COALESCE(s."mergeGroupId", s.id),
-          st."tuteeId",
-          (s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id) DESC
-      )
-      SELECT
-        status,
-        COUNT(*)::int AS count,
-        (SELECT COUNT(DISTINCT "tuteeId")::int FROM dedup) AS "distinctTutees"
-      FROM dedup
-      GROUP BY status
-    `,
+        GROUP BY s."tutorId"
+      `,
+    ),
+    db.$queryRaw<{ status: string; count: number; distinctTutees: number }[]>(
+      Prisma.sql`
+        WITH dedup AS (
+          SELECT DISTINCT ON (COALESCE(s."mergeGroupId", s.id), st."tuteeId")
+            st."tuteeId",
+            st.status::text AS status
+          FROM "SessionTutee" st
+          JOIN "Session" s ON s.id = st."sessionId"
+          WHERE ${scopeSql}
+          ORDER BY
+            COALESCE(s."mergeGroupId", s.id),
+            st."tuteeId",
+            (s."mergeGroupId" IS NULL OR s."mergeGroupId" = s.id) DESC
+        )
+        SELECT
+          status,
+          COUNT(*)::int AS count,
+          (SELECT COUNT(DISTINCT "tuteeId")::int FROM dedup) AS "distinctTutees"
+        FROM dedup
+        GROUP BY status
+      `,
+    ),
   ]);
 
   const sessionSummary = new Map(
