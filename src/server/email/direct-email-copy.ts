@@ -164,6 +164,20 @@ export function linkedEmailCopy(input: {
   };
 }
 
+/** Concise invitation subjects keep inbox lines and the email H1 scannable while
+ * full role phrasing stays in the body prose. */
+const shortInvitationSubjects: Record<string, { en: string; zh: string }> = {
+  "Head role": { en: "Head Invitation", zh: "负责人邀请" },
+  "Admin role": { en: "Admin Invitation", zh: "管理员邀请" },
+  "Coordinator role": { en: "Coordinator Invitation", zh: "协调员邀请" },
+  Tutor: { en: "Tutor Invitation", zh: "辅导伙伴邀请" },
+  Crew: { en: "Crew Invitation", zh: "巡查成员邀请" },
+  "Tutee signup": { en: "Tutee Signup Invitation", zh: "学习伙伴报名邀请" },
+  "read-only Viewer access": { en: "Viewer Invitation", zh: "观察员邀请" },
+  "historical records": { en: "History Access Invitation", zh: "历史记录邀请" },
+  account: { en: "Account Invitation", zh: "账号邀请" },
+};
+
 export function invitationVerificationEmailCopy(input: {
   code: string;
   purpose: { en: string; zh: string };
@@ -179,8 +193,8 @@ export function invitationVerificationEmailCopy(input: {
       zh: "输入验证码验证邮箱，即可查看你的邀请。",
     }),
     subject: emailText(locale, {
-      en: `Verify your email · ${input.purpose.en} invitation`,
-      zh: `验证邮箱 · ${input.purpose.zh}邀请`,
+      en: "Verify Email for Invitation",
+      zh: "验证邀请邮箱",
     }),
     code: input.code,
     eyebrow: emailText(locale, { en: "EMAIL VERIFICATION", zh: "邮箱验证" }),
@@ -236,10 +250,15 @@ export function invitationEmailCopy(input: {
       en: "Open the link or use your invitation code on the website to continue.",
       zh: "打开链接或在网站输入邀请码即可继续。",
     }),
-    subject: emailText(locale, {
-      en: `Your ${input.purpose.en} invitation`,
-      zh: `你的${input.purpose.zh}邀请`,
-    }),
+    subject: emailText(
+      locale,
+      Object.hasOwn(shortInvitationSubjects, input.purpose.en)
+        ? shortInvitationSubjects[input.purpose.en]!
+        : {
+            en: `${input.purpose.en} Invitation`,
+            zh: `${input.purpose.zh}邀请`,
+          },
+    ),
     code: input.code,
     codePurpose: "invitation",
     eyebrow: emailText(locale, { en: "ACCOUNT INVITATION", zh: "账号邀请" }),
@@ -309,7 +328,7 @@ export function tutoringSignupEmailCopy(input: {
       zh: "你的辅导申请已保存，验证邮箱并确认即可完成报名。",
     }),
     subject: emailText(locale, {
-      en: "Verify your tutoring signup",
+      en: "Verify Tutoring Signup",
       zh: "验证辅导报名邮箱",
     }),
     code: input.code,
@@ -357,7 +376,7 @@ export function historyInvitationEmailCopy(input: {
       zh: "请在 7 天内查看并关联你的往期辅导记录。",
     }),
     subject: emailText(locale, {
-      en: "Link your historical tutoring records",
+      en: "Link Past Tutoring Records",
       zh: "关联历史辅导记录",
     }),
     eyebrow: emailText(locale, { en: "HISTORICAL RECORDS", zh: "历史记录" }),
@@ -392,8 +411,8 @@ export function signupAppealEmailCopy(input: {
   const copy = {
     INVALID_FLAGGED: {
       subject: {
-        en: "Tutoring request paused: appeal available",
-        zh: "辅导申请已暂停：可以申诉",
+        en: "Request Paused: Appeal Open",
+        zh: "辅导申请已暂停：可申诉",
       },
       body: {
         en: "Your tutoring request was flagged as invalid. Processing is paused until this is resolved. Submit an appeal before the current signup period ends to confirm your request is genuine.",
@@ -401,14 +420,14 @@ export function signupAppealEmailCopy(input: {
       },
     },
     APPEAL_ACCEPTED: {
-      subject: { en: "Tutoring appeal accepted", zh: "辅导申请申诉已通过" },
+      subject: { en: "Tutoring Appeal Accepted", zh: "辅导申请申诉已通过" },
       body: {
         en: "Your appeal was accepted. Your tutoring request is active again with its original place in line.",
         zh: "你的申诉已通过，辅导申请已恢复正常处理，原本的排队顺序保持不变。",
       },
     },
     APPEAL_REJECTED: {
-      subject: { en: "Tutoring appeal rejected", zh: "辅导申请申诉未通过" },
+      subject: { en: "Tutoring Appeal Rejected", zh: "辅导申请申诉未通过" },
       body: {
         en: "Your appeal was rejected and this request has been closed. You can submit a new request to rejoin the queue.",
         zh: "你的申诉未通过，原申请已关闭。如需继续申请，可以重新提交一份新的报名。",
@@ -497,12 +516,12 @@ export function interviewScheduledEmailCopy(input: {
     locale,
     input.rescheduled
       ? {
-          en: "Your tutor interview time was updated",
-          zh: "你的辅导伙伴面试时间已更新",
+          en: "Tutor Interview Rescheduled",
+          zh: "辅导伙伴面试时间已更新",
         }
       : {
-          en: "Your tutor interview is scheduled",
-          zh: "你的辅导伙伴面试时间已安排",
+          en: "Tutor Interview Scheduled",
+          zh: "辅导伙伴面试已安排",
         },
   );
   const preview = emailText(

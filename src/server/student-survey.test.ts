@@ -657,7 +657,7 @@ describe("survey-first enrollment", () => {
     expect(row.emailLocale).toBe(locale);
     const message = send.mock.lastCall![0];
     expect(message.presentation?.locale).toBe(locale);
-    expect(message.subject).toBe(locale === "zh" ? "验证辅导报名邮箱" : "Verify your tutoring signup");
+    expect(message.subject).toBe(locale === "zh" ? "验证辅导报名邮箱" : "Verify Tutoring Signup");
     expect(message.text).toContain(locale === "zh" ? "报名尚未完成" : "signup is not complete");
     expect(message.text).toContain(locale === "zh" ? "24 小时内有效" : "expire in 24 hours");
     expect(message.text).not.toContain(locale === "zh" ? "signup is not complete" : "报名尚未完成");

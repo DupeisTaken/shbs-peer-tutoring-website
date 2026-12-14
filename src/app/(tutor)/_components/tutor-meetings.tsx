@@ -32,11 +32,14 @@ export function TutorMeetingBrowser({
   controller,
   embedded = false,
   readable = true,
+  suppressToastFeedback = false,
 }: {
   controller: MeetingController;
   embedded?: boolean;
   /** A cached source remains reviewable through transport errors, without writes. */
   readable?: boolean;
+  /** When hosted by an outer dialog owner that renders `controller.toastFeedback` above the modal. */
+  suppressToastFeedback?: boolean;
 }) {
   const t = useTranslations();
   const periods = api.tutor.meetingPeriods.useQuery();
@@ -77,7 +80,10 @@ export function TutorMeetingBrowser({
           )}
         />
       )}
-      {!denied && controller.feedback}
+      {!denied &&
+        (suppressToastFeedback
+          ? controller.inlineRecovery
+          : controller.feedback)}
     </section>
   );
 }
@@ -211,11 +217,13 @@ export function useTutorMeetingController() {
       setSyncing(false);
     }
   };
+  const [savedSeq, setSavedSeq] = useState(0);
   const excuse = api.tutor.excuseMeeting.useMutation({
     onSuccess: async () => {
       const id = admitted.current;
       setOpenId(null);
       if (id) setDrafts((current) => ({ ...current, [id]: "" }));
+      setSavedSeq((value) => value + 1);
       await synchronize();
     },
     onError: (err) => {
@@ -227,7 +235,10 @@ export function useTutorMeetingController() {
     },
   });
   const cancel = api.tutor.cancelMeetingExcuse.useMutation({
-    onSuccess: synchronize,
+    onSuccess: async () => {
+      setSavedSeq((value) => value + 1);
+      await synchronize();
+    },
     onError: (err) => {
       admitted.current = null;
       if (err?.data?.code === "CONFLICT") {
@@ -408,13 +419,36 @@ export function useTutorMeetingController() {
       </div>
     );
   };
-  const actionFeedback = (
+  const clearFeedback = () => {
+    setLastAction(null);
+    excuse.reset?.();
+    cancel.reset?.();
+  };
+  const toastFeedback = (
     <>
       {feedback?.error && (
-        <p role="alert" className="mt-2 text-sm text-red-600">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={clearFeedback}
+        >
           {feedback.error.message}
-        </p>
+        </StatusToast>
       )}
+      {feedback?.isSuccess && !syncFailed && (
+        <StatusToast
+          key={`meeting-saved-${lastAction}-${savedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={clearFeedback}
+        >
+          {t("workflows.saved")}
+        </StatusToast>
+      )}
+    </>
+  );
+  const inlineRecovery = (
+    <>
       {syncFailureKind === "saved" && (
         <p role="alert" className="text-sm text-red-600">
           {t("sessionPlanning.savedRefreshFailed")}{" "}
@@ -441,16 +475,19 @@ export function useTutorMeetingController() {
           </button>
         </p>
       )}
-      {feedback?.isSuccess && !syncFailed && (
-        <StatusToast tone="success" announcement="status">
-          {t("workflows.saved")}
-        </StatusToast>
-      )}
+    </>
+  );
+  const actionFeedback = (
+    <>
+      {toastFeedback}
+      {inlineRecovery}
     </>
   );
   return {
     render,
     feedback: actionFeedback,
+    inlineRecovery,
+    toastFeedback,
     pending,
     canClose: () => !pending && (!admitted.current || syncFailed),
   };

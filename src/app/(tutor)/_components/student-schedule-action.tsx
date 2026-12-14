@@ -5,6 +5,7 @@ import { api, type RouterOutputs } from "~/trpc/react";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { useDialogPending } from "~/app/_components/ui/modal";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 type Row = RouterOutputs["studentWorkflow"]["tutorRoster"][number];
 export function StudentScheduleAction({
   row,
@@ -19,6 +20,7 @@ export function StudentScheduleAction({
   draft?: { value: string; onChange: (value: string) => void };
 }) {
   const t = useTranslations("workflow");
+  const workflows = useTranslations("workflows");
   const tasks = useTranslations("tutor.tasks");
   const sourcesText = useTranslations("studentScheduleRequest");
   const format = useFormatter();
@@ -39,10 +41,12 @@ export function StudentScheduleAction({
   const [localReason, setLocalReason] = useState("");
   const reason = draft?.value ?? localReason;
   const setReason = draft?.onChange ?? setLocalReason;
+  const [saved, setSaved] = useState(false);
   const request = api.studentWorkflow.rejectSchedule.useMutation({
     onSuccess: async () => {
       setOpen(false);
       setReason("");
+      setSaved(true);
       await utils.studentWorkflow.tutorRoster.invalidate();
     },
   });
@@ -91,6 +95,24 @@ export function StudentScheduleAction({
           {t("scheduleReject")}
         </button>
       ) : null}
+      {saved && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSaved(false)}
+        >
+          {workflows("saved")}
+        </StatusToast>
+      )}
+      {request.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => request.reset?.()}
+        >
+          {request.error.message}
+        </StatusToast>
+      )}
       {open && (
         <TimedActionDialog
           action="SCHEDULE"
@@ -99,8 +121,12 @@ export function StudentScheduleAction({
           message={sourcesText("consequences")}
           busy={request.isPending}
           error={request.error?.message}
+          hideInlineError
           canConfirm={eligible && sourceReady && !busy && !!reason.trim()}
-          onCancel={() => setOpen(false)}
+          onCancel={() => {
+            request.reset?.();
+            setOpen(false);
+          }}
           onConfirm={(ticket) => {
             // A retained review must honor current read/assignment eligibility.
             if (!eligible || !sourceReady || busy || !reason.trim()) return;

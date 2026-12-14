@@ -17,6 +17,7 @@ import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { QueryFeedback } from "./ui/query-feedback";
+import { StatusToast } from "./ui/top-toast";
 import {
   ReviewCountdown,
   ReviewDelayLabel,
@@ -184,6 +185,7 @@ function SchoolDepartureEditor({
   const [readPending, setReadPending] = useState(false);
   const [readFailure, setReadFailure] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [errorSeq, setErrorSeq] = useState(0);
   const [releasedCompletions, setReleasedCompletions] = useState(0);
   const [completion, setCompletion] = useState<{
     clearDraft: boolean;
@@ -276,12 +278,20 @@ function SchoolDepartureEditor({
       if (err.data?.approvalId) {
         return beginAcceptedRefresh(true, false);
       }
+      setErrorSeq((seq) => seq + 1);
     },
   });
   const request = api.departure.request.useMutation({
     onSuccess: success,
+    onError: () => {
+      setErrorSeq((seq) => seq + 1);
+    },
     onSettled: settled,
   });
+  const clearMutationError = () => {
+    save.reset?.();
+    request.reset?.();
+  };
   const error =
     (save.error?.data?.approvalId ? null : save.error) ?? request.error;
   const denied = useSessionAccessDenied(
@@ -365,8 +375,7 @@ function SchoolDepartureEditor({
         }
       }
       setReadFailure(false);
-      save.reset?.();
-      request.reset?.();
+      clearMutationError();
     } catch {
       setReadFailure(true);
     } finally {
@@ -374,6 +383,10 @@ function SchoolDepartureEditor({
       setReadPending(false);
     }
   };
+  const errorMessage =
+    error && !accepted && !conflict && error.message
+      ? error.message
+      : undefined;
   const action = retired ? "RETURN" : selectedAction;
   const canReview = retired
     ? !!userId && departed && ["HEAD", "ADMIN"].includes(state.data?.role ?? "")
@@ -638,14 +651,23 @@ function SchoolDepartureEditor({
       </Button>
       {!confirming && recoveryNotice}
       {outcome && (
-        <p role="status" className="text-sm text-teal-800">
+        <StatusToast
+          tone={outcome === t("requested") ? "warning" : "success"}
+          announcement="status"
+          onDismiss={() => setOutcome(null)}
+        >
           {outcome}
-        </p>
+        </StatusToast>
       )}
-      {error && !confirming && !accepted && !conflict && (
-        <p role="alert" className="text-sm text-red-700">
-          {error.message}
-        </p>
+      {errorMessage && !confirming && (
+        <StatusToast
+          key={errorSeq}
+          tone="error"
+          announcement="alert"
+          onDismiss={clearMutationError}
+        >
+          {errorMessage}
+        </StatusToast>
       )}
       {confirming && (
         <DepartureReviewDialog
@@ -655,12 +677,15 @@ function SchoolDepartureEditor({
           ownPending={ownPending}
           blocked={blocked || expectedRevision === null}
           canReview={canReview}
-          onClose={() => setConfirming(false)}
+          onClose={() => {
+            if (!conflict && !accepted) clearMutationError();
+            setConfirming(false);
+          }}
           onSubmit={submit}
           recoveryNotice={recoveryNotice}
-          errorMessage={
-            error && !accepted && !conflict ? error.message : undefined
-          }
+          errorMessage={errorMessage}
+          errorKey={errorSeq}
+          onDismissError={clearMutationError}
         />
       )}
       {!userId && (
@@ -707,6 +732,8 @@ function DepartureReviewDialog({
   onSubmit,
   recoveryNotice,
   errorMessage,
+  errorKey,
+  onDismissError,
 }: {
   action: "GRADUATED" | "TRANSFERRED" | "RETURN" | "REVOKE" | "RESTORE";
   retired: boolean;
@@ -718,6 +745,8 @@ function DepartureReviewDialog({
   onSubmit: () => void;
   recoveryNotice: ReactNode;
   errorMessage?: string;
+  errorKey?: number;
+  onDismissError?: () => void;
 }) {
   const t = useTranslations("schoolDeparture");
   const destructive =
@@ -788,9 +817,14 @@ function DepartureReviewDialog({
       />
       {recoveryNotice}
       {errorMessage && (
-        <p role="alert" className="text-sm text-red-700">
+        <StatusToast
+          key={errorKey}
+          tone="error"
+          announcement="alert"
+          onDismiss={onDismissError}
+        >
           {errorMessage}
-        </p>
+        </StatusToast>
       )}
     </ProfileDialog>
   );

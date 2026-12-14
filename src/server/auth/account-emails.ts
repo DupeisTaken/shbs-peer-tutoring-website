@@ -255,7 +255,7 @@ export async function requestSecondaryEmail(
           en: "Enter this 4-digit code within 10 minutes to add your secondary email.",
           zh: "请在 10 分钟内输入 4 位验证码以添加备用邮箱。",
         }),
-        subject: emailText(emailLocale, { en: "Verify your secondary email", zh: "验证备用邮箱" }),
+        subject: emailText(emailLocale, { en: "Verify Secondary Email", zh: "验证备用邮箱" }),
         code,
         eyebrow: emailText(emailLocale, { en: "EMAIL VERIFICATION", zh: "邮箱验证" }),
         body: emailText(emailLocale, {

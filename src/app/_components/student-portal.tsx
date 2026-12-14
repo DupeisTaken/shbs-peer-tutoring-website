@@ -119,6 +119,7 @@ export function StudentPortal({
   });
   const [appealingCard, setAppealingCard] = useState<string | null>(null);
   const [appealBody, setAppealBody] = useState("");
+  const [appealSavedSeq, setAppealSavedSeq] = useState(0);
   const [acceptedAppeals, setAcceptedAppeals] = useState<Set<string>>(
     () => new Set(),
   );
@@ -128,6 +129,7 @@ export function StudentPortal({
       // Accepted writes are final even when the following read fails. Never offer a replay.
       setAcceptedAppeals((ids) => new Set(ids).add(variables.cardId));
       setAppealingCard(null);
+      setAppealSavedSeq((value) => value + 1);
       resetAppealValidation();
       return data.refetch();
     },
@@ -213,6 +215,16 @@ export function StudentPortal({
   return (
     <div className="space-y-6">
       {feedback}
+      {appealSavedSeq > 0 && (
+        <StatusToast
+          key={`appeal-saved-${appealSavedSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={() => setAppealSavedSeq(0)}
+        >
+          {t("saved")}
+        </StatusToast>
+      )}
       {appeal.error && (
         <StatusToast
           tone="error"

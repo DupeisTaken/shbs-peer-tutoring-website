@@ -2,11 +2,22 @@
 
 import { useActionState } from "react";
 import { useTranslations } from "next-intl";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { completeOnboardingAction } from "./actions";
+
+type ActionResult = Awaited<ReturnType<typeof completeOnboardingAction>>;
+type TrackedResult = { seq: number; result: ActionResult };
 
 export function OnboardingForm({ defaultEmail }: { defaultEmail: string }) {
   const t = useTranslations();
-  const [state, formAction, pending] = useActionState(completeOnboardingAction, undefined);
+  const [tracked, formAction, pending] = useActionState<
+    TrackedResult | undefined,
+    FormData
+  >(async (previous, formData) => {
+    const result = await completeOnboardingAction(previous?.result, formData);
+    return { seq: (previous?.seq ?? 0) + 1, result };
+  }, undefined);
+  const state = tracked?.result;
   return (
     <form action={formAction} className="flex w-full flex-col gap-4">
       <p className="text-sm text-slate-700">{t("auth.onboarding.proofRequired")}</p>
@@ -14,12 +25,11 @@ export function OnboardingForm({ defaultEmail }: { defaultEmail: string }) {
         <span className="label">{t("auth.onboarding.fields.email")}</span>
         <input type="email" readOnly value={defaultEmail} autoComplete="email" className="input" />
       </label>
-      {state && (
-        <p
-          role={state.sent ? "status" : "alert"}
-          className={
-            state.sent ? "text-sm text-green-700" : "text-sm text-red-700"
-          }
+      {state && tracked && (
+        <StatusToast
+          key={tracked.seq}
+          tone={state.sent ? "success" : "error"}
+          announcement={state.sent ? "status" : "alert"}
         >
           {state.sent
             ? t("auth.onboarding.linkSent")
@@ -28,7 +38,7 @@ export function OnboardingForm({ defaultEmail }: { defaultEmail: string }) {
                   seconds: state.retryAfterSeconds ?? 60,
                 })
               : t("auth.onboarding.linkFailed")}
-        </p>
+        </StatusToast>
       )}
       <button type="submit" disabled={pending} className="btn-primary mt-1 w-full">
         {pending ? t("account.password.sending") : t("auth.onboarding.sendLink")}

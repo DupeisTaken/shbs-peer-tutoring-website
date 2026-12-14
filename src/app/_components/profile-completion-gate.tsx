@@ -19,6 +19,7 @@ import {
 } from "~/app/_components/ui/form-validation";
 import { NativeDialog } from "~/app/_components/ui/modal";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { WorkloadPreferenceChoices } from "~/app/_components/workload-preference-choices";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { graduationYear } from "~/lib/period";
@@ -111,6 +112,8 @@ export function ProfileCompletionGate({
   deferred?: boolean;
 } = {}) {
   const t = useTranslations("profileCompletion");
+  const workflows = useTranslations("workflows");
+  const [completedToast, setCompletedToast] = useState(false);
   const path = usePathname() ?? "";
   const search = useSearchParams()?.toString() ?? "";
   const skipGate = shouldSkipProfileCompletion(path);
@@ -184,47 +187,67 @@ export function ProfileCompletionGate({
     setSettledUserId(data.userId);
   }
 
-  if (skipGate || deferred || denied) return null;
+  const completedToastNode = completedToast ? (
+    <StatusToast
+      tone="success"
+      announcement="status"
+      onDismiss={() => setCompletedToast(false)}
+    >
+      {workflows("saved")}
+    </StatusToast>
+  ) : null;
+
+  if (skipGate || deferred || denied) return completedToastNode;
 
   if (status.error) {
     return (
-      <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
-        <InlineNotice
-          tone="warning"
-          announcement="status"
-          action={
-            <Button
-              disabled={status.isFetching}
-              onClick={() => void refetch()}
-            >
-              {t("retry")}
-            </Button>
-          }
-        >
-          {t("loadError")}
-        </InlineNotice>
-      </aside>
+      <>
+        {completedToastNode}
+        <aside className="mx-auto mt-4 w-[calc(100%-2rem)] max-w-5xl">
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              <Button
+                disabled={status.isFetching}
+                onClick={() => void refetch()}
+              >
+                {t("retry")}
+              </Button>
+            }
+          >
+            {t("loadError")}
+          </InlineNotice>
+        </aside>
+      </>
     );
   }
 
-  if (!data || data.complete || data.missing.length === 0) return null;
-  if (settledUserId !== data.userId) return null;
+  if (!data || data.complete || data.missing.length === 0)
+    return completedToastNode;
+  if (settledUserId !== data.userId) return completedToastNode;
 
   return (
-    <ProfileCompletionDialog
-      key={data.userId}
-      initial={data}
-      latest={!status.isFetching ? data : undefined}
-    />
+    <>
+      {completedToastNode}
+      <ProfileCompletionDialog
+        key={data.userId}
+        initial={data}
+        latest={!status.isFetching ? data : undefined}
+        onCompleted={() => setCompletedToast(true)}
+      />
+    </>
   );
 }
 
 export function ProfileCompletionDialog({
   initial,
   latest,
+  onCompleted,
 }: {
   initial: CompletionSnapshot;
   latest?: CompletionSnapshot;
+  onCompleted?: () => void;
 }) {
   const t = useTranslations("profileCompletion");
   const academicsText = useTranslations("academics");
@@ -349,6 +372,7 @@ export function ProfileCompletionDialog({
     onSuccess: async (result) => {
       // Once committed, never replay the write on a failed follow-up refresh.
       setCommitted(true);
+      onCompleted?.();
       releaseRefresh.current = (result?.released ?? 0) > 0;
       await refreshAfterCommit();
     },
@@ -850,29 +874,40 @@ export function ProfileCompletionDialog({
               {snapshot.missing.map((field) => renderSection(field))}
             </div>
 
-            {save.error && (
+            {save.error && save.error.data?.code === "CONFLICT" && (
               <InlineNotice
                 tone="error"
                 announcement="alert"
                 action={
-                  save.error.data?.code === "CONFLICT" && (
-                    <Button
-                      disabled={busy}
-                      onClick={() => void reloadFreshSnapshot()}
-                    >
-                      {t("reload")}
-                    </Button>
-                  )
+                  <Button
+                    disabled={busy}
+                    onClick={() => void reloadFreshSnapshot()}
+                  >
+                    {t("reload")}
+                  </Button>
                 }
               >
                 <ProfilePolicyError message={save.error.message} />
               </InlineNotice>
             )}
+            {save.error && save.error.data?.code !== "CONFLICT" && (
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={() => save.reset?.()}
+              >
+                <ProfilePolicyError message={save.error.message} />
+              </StatusToast>
+            )}
 
             {reloadError && (
-              <InlineNotice tone="error" announcement="alert">
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setReloadError(null)}
+              >
                 {reloadError}
-              </InlineNotice>
+              </StatusToast>
             )}
 
             {refreshFailed && (

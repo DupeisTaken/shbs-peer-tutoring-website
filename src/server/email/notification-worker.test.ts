@@ -21,6 +21,9 @@ const mocks = vi.hoisted(() => ({
   send: vi.fn(),
   remindSchoolCalendar: vi.fn(),
   queueEventReminders: vi.fn(),
+  queueAccountRequirementsReminders: vi.fn(),
+  admitAccountRequirementsDelivery: vi.fn(),
+  finishAccountRequirementsDelivery: vi.fn(),
   validateEventReminder: vi.fn(async () => true),
   admitIdentityNotice: vi.fn(),
   admitReminderNotice: vi.fn(),
@@ -51,6 +54,11 @@ vi.mock("./event-reminders", () => ({
   queueEventReminders: mocks.queueEventReminders,
   validateEventReminder: mocks.validateEventReminder,
 }));
+vi.mock("./account-requirements-reminders", () => ({
+  queueAccountRequirementsReminders: mocks.queueAccountRequirementsReminders,
+  admitAccountRequirementsDelivery: mocks.admitAccountRequirementsDelivery,
+  finishAccountRequirementsDelivery: mocks.finishAccountRequirementsDelivery,
+}));
 vi.mock("../school-calendar-notifications", () => ({
   remindUpcomingSchoolCalendar: mocks.remindSchoolCalendar,
   schoolCalendarEmailEligible: vi.fn(async () => true),
@@ -70,6 +78,9 @@ beforeEach(() => {
   });
   mocks.remindSchoolCalendar.mockResolvedValue(undefined);
   mocks.queueEventReminders.mockResolvedValue(0);
+  mocks.queueAccountRequirementsReminders.mockResolvedValue(0);
+  mocks.admitAccountRequirementsDelivery.mockResolvedValue(null);
+  mocks.finishAccountRequirementsDelivery.mockResolvedValue(undefined);
   mocks.validateEventReminder.mockResolvedValue(true);
   mocks.update.mockResolvedValue({ count: 0 });
   mocks.lease.mockResolvedValue([]);
@@ -1027,6 +1038,132 @@ describe("batching, channel isolation, and wake math (#1005, #1012)", () => {
       expect(await deliverNotifications(10)).toBe(1);
       expect(mocks.send).not.toHaveBeenCalled();
     } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("delivers admitted account_requirements reminders and counts terminal skips vs deferrals cleanly", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    const leaseUntil = new Date("2026-12-14T04:15:00Z");
+    const readyRow = sampleRow("acct-ready", {
+      category: "account_requirements",
+      event: "account_requirements_reminder",
+      userId: "u-ready",
+      recipient: "ready@example.test",
+    });
+    const skippedRow = sampleRow("acct-skip", {
+      category: "account_requirements",
+      event: "account_requirements_reminder",
+      userId: "u-skip",
+      recipient: "skip@example.test",
+    });
+    const busyRow = sampleRow("acct-busy", {
+      category: "account_requirements",
+      event: "account_requirements_reminder",
+      userId: "u-busy",
+      recipient: "busy@example.test",
+    });
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [readyRow, skippedRow, busyRow],
+    );
+    mocks.lease.mockResolvedValueOnce([
+      { id: "acct-ready", leaseUntil, attemptId: null },
+      { id: "acct-skip", leaseUntil, attemptId: null },
+      { id: "acct-busy", leaseUntil, attemptId: null },
+    ]);
+    mocks.admitAccountRequirementsDelivery.mockImplementation(
+      async (
+        _db: unknown,
+        id: string,
+        _lease: unknown,
+        _attempt: unknown,
+        outcome?: { terminal?: boolean; deferred?: boolean },
+      ) => {
+        if (id === "acct-ready") {
+          return {
+            attemptId: "attempt-ready",
+            recipient: "ready@example.test",
+            createdAt: new Date("2026-12-14T04:00:00Z"),
+            timeZone: "Asia/Shanghai",
+            evaluation: {
+              userId: "u-ready",
+              recipient: "ready@example.test",
+              locale: "en",
+              destination: "/dashboard",
+              missingFields: ["username"],
+              missingPolicies: ["tutor-policy"],
+              fingerprint: "a".repeat(64),
+            },
+          };
+        }
+        if (id === "acct-skip" && outcome) outcome.terminal = true;
+        if (id === "acct-busy" && outcome) outcome.deferred = true;
+        return null;
+      },
+    );
+
+    try {
+      expect(await deliverNotifications(10)).toBe(2);
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+      expect(mocks.send.mock.calls[0]![0]).toMatchObject({
+        category: "PROGRAM",
+        to: "ready@example.test",
+      });
+      expect(mocks.finishAccountRequirementsDelivery).toHaveBeenCalledWith(
+        db,
+        "acct-ready",
+        "attempt-ready",
+        true,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("propagates post-SMTP completion failures for account_requirements instead of silently swallowing them", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    const leaseUntil = new Date("2026-12-14T04:15:00Z");
+    const readyRow = sampleRow("acct-finish-err", {
+      category: "account_requirements",
+      event: "account_requirements_reminder",
+      userId: "u-finish-err",
+      recipient: "finish-err@example.test",
+    });
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [readyRow],
+    );
+    mocks.lease.mockResolvedValueOnce([
+      { id: "acct-finish-err", leaseUntil, attemptId: null },
+    ]);
+    mocks.admitAccountRequirementsDelivery.mockResolvedValueOnce({
+      attemptId: "attempt-finish-err",
+      recipient: "finish-err@example.test",
+      createdAt: new Date("2026-12-14T04:00:00Z"),
+      timeZone: "Asia/Shanghai",
+      evaluation: {
+        userId: "u-finish-err",
+        recipient: "finish-err@example.test",
+        locale: "en",
+        destination: "/dashboard",
+        missingFields: ["username"],
+        missingPolicies: [],
+        fingerprint: "b".repeat(64),
+      },
+    });
+    mocks.finishAccountRequirementsDelivery.mockRejectedValueOnce(
+      new Error("DB write lost"),
+    );
+
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    try {
+      await expect(deliverNotifications(10)).rejects.toThrow(
+        "Email completion failed; retained admitted delivery evidence.",
+      );
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
       vi.unstubAllEnvs();
     }
   });

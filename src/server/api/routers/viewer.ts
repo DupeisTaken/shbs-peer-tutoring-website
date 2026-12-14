@@ -110,7 +110,7 @@ export const viewerRouter = createTRPCRouter({
                     zh: `请在 ${VIEWER_CODE_TTL_MINUTES} 分钟内输入 4 位验证码以完成观察员注册。`,
                   }),
                   subject: emailText(staged.locale, {
-                    en: "Verify Viewer signup",
+                    en: "Verify Viewer Signup",
                     zh: "验证观察员注册",
                   }),
                   code: staged.code,

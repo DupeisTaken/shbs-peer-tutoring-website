@@ -235,7 +235,7 @@ export async function stageCrewVerification(
           zh: `请在 ${CREW_CODE_TTL_MINUTES} 分钟内输入 4 位验证码以验证巡查队申请。`,
         }),
         subject: emailText(staged.locale, {
-          en: "Verify your crew application",
+          en: "Verify Crew Application",
           zh: "验证巡查队申请",
         }),
         code: staged.code,

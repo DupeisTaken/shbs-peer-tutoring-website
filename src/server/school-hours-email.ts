@@ -272,6 +272,14 @@ export function schoolHoursEmailCopy(input: {
     year: "numeric",
     timeZone: "UTC",
   }).format(monthDate);
+  const shortMonthLabel =
+    locale === "zh"
+      ? monthLabel
+      : new Intl.DateTimeFormat(locale, {
+          month: "short",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(monthDate);
   const copy =
     locale === "zh"
       ? {
@@ -318,8 +326,8 @@ export function schoolHoursEmailCopy(input: {
         };
   const baseSubject =
     locale === "zh"
-      ? `${monthLabel}学校服务时数报告${revised ? "更新" : ""} · ${copy.revision}`
-      : `${monthLabel} school-hours report${revised ? " updated" : ""} · ${copy.revision}`;
+      ? `${shortMonthLabel}服务时数报告${revised ? `（${copy.revision}）` : ""}`
+      : `${shortMonthLabel} Hours Report${revised ? ` (Rev ${report.revision})` : ""}`;
   const subject = reminder
     ? `${locale === "zh" ? "提醒：" : "Reminder: "}${baseSubject}`
     : baseSubject;

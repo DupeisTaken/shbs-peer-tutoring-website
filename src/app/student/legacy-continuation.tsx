@@ -20,6 +20,7 @@ import {
   StatePanel,
 } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 
 type Snapshot = RouterOutputs["studentWorkflow"]["continuationStatus"];
 type Candidate = Snapshot["candidates"][number];
@@ -56,6 +57,7 @@ function isDefiniteServerRejection(error: unknown) {
  * ambiguous reply, and recover its receipt before allowing another deliberate Join. */
 export function LegacyContinuation() {
   const t = useTranslations("legacyContinuation");
+  const workflows = useTranslations("workflows");
   const locale = useLocale();
   const { APP_TITLE } = useBranding();
   const utils = api.useUtils();
@@ -88,6 +90,7 @@ export function LegacyContinuation() {
   const [signature, setSignature] = useState("");
   const [agreedRevision, setAgreedRevision] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const [submittedToast, setSubmittedToast] = useState(false);
   const [busy, setBusy] = useState(false);
   const [held, setHeld] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -318,6 +321,7 @@ export function LegacyContinuation() {
   const accept = async (saved: Receipt, ownGeneration: number) => {
     if (ownGeneration !== generation.current) return;
     setReceipt(saved);
+    setSubmittedToast(true);
     setReview(null);
     setSelected([]);
     setSignature("");
@@ -558,6 +562,15 @@ export function LegacyContinuation() {
           {t("requiredSubjects")}
         </InlineNotice>
       )}
+      {submittedToast && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSubmittedToast(false)}
+        >
+          {workflows("saved")}
+        </StatusToast>
+      )}
       {receipt && (
         <InlineNotice tone="success" announcement="status">
           <p className="font-semibold">{t("filed")}</p>
@@ -747,7 +760,16 @@ export function LegacyContinuation() {
                 {t(`status.${status ?? "unavailable"}`)}
               </InlineNotice>
             )}
-            {failure && (
+            {failure && !held && (
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={() => setFailure(null)}
+              >
+                {failure}
+              </StatusToast>
+            )}
+            {failure && held && (
               <InlineNotice tone="error" announcement="alert">
                 {failure}
               </InlineNotice>

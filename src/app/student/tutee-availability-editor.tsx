@@ -277,6 +277,7 @@ function TuteeAvailabilityEditorForm({
       onRetry={retry}
       onRetrySync={retrySync}
       onReloadConflict={() => void reloadConflict()}
+      onDismissFeedback={() => save.reset?.()}
     />
   );
 }

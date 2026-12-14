@@ -52,6 +52,7 @@ export function PairingTuteeDetails(props: Props) {
   const [lastAction, setLastAction] = useState<"request" | "recall" | null>(
     null,
   );
+  const [toastSeq, setToastSeq] = useState(0);
   const invalidateRemovalViews = () =>
     settleRefreshes([
       () => invalidateAndReport(utils.tutor.myTuteeRemovalRequests),
@@ -69,11 +70,15 @@ export function PairingTuteeDetails(props: Props) {
     onSuccess: async () => {
       setComposing(false);
       setReason("");
+      setToastSeq((value) => value + 1);
       await invalidateRemovalViews();
     },
   });
   const recall = api.tutor.recallTuteeRemoval.useMutation({
-    onSuccess: invalidateRemovalViews,
+    onSuccess: async () => {
+      setToastSeq((value) => value + 1);
+      await invalidateRemovalViews();
+    },
   });
   const relayAllowed =
     active && props.ready && !props.failed && !row?.managed && !pendingRequest;
@@ -95,6 +100,11 @@ export function PairingTuteeDetails(props: Props) {
       : lastAction === "recall"
         ? recall
         : null;
+  const clearFeedback = () => {
+    setLastAction(null);
+    request.reset?.();
+    recall.reset?.();
+  };
   return (
     <>
       <TableAction
@@ -108,6 +118,29 @@ export function PairingTuteeDetails(props: Props) {
       >
         {t("tablePatterns.details")}
       </TableAction>
+      {feedback?.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={clearFeedback}
+        >
+          {feedback.error.message}
+        </StatusToast>
+      )}
+      {feedback?.isSuccess && (
+        <StatusToast
+          key={`removal-${lastAction}-${toastSeq}`}
+          tone="success"
+          announcement="status"
+          onDismiss={clearFeedback}
+        >
+          {t(
+            lastAction === "request"
+              ? "tutor.tasks.removalSubmitted"
+              : "workflows.saved",
+          )}
+        </StatusToast>
+      )}
       {open && (
         <ProfileDialog
           title={`${name} · ${subject}`}
@@ -273,20 +306,6 @@ export function PairingTuteeDetails(props: Props) {
                         </TableAction>
                       )
                     ) : null}
-                    {feedback?.error && (
-                      <StatusToast tone="error" announcement="alert">
-                        {feedback.error.message}
-                      </StatusToast>
-                    )}
-                    {feedback?.isSuccess && (
-                      <StatusToast tone="success" announcement="status">
-                        {t(
-                          lastAction === "request"
-                            ? "tutor.tasks.removalSubmitted"
-                            : "workflows.saved",
-                        )}
-                      </StatusToast>
-                    )}
                   </section>
                 )}
               </DialogControls>

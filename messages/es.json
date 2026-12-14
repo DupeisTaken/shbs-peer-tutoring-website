@@ -2585,8 +2585,8 @@
       "staffAuditReadOnly": "El Registro de auditoría es un registro inmutable de cambios y decisiones aplicadas. Las reversiones de último recurso se gestionan únicamente a través de Recuperación de admisión.",
       "staffMeetingOverrideWarning": "Modificar la asistencia a reuniones ya registrada recalcula las horas de servicio por reunión. Confirma solo en caso de errores verificados.",
       "staffCardRemovalWarning": "Validar esta tarjeta activará la baja disciplinaria automática y desvinculará las asignaciones activas de este estudiante.",
-      "staffManualIssuance": "Código de invitación manual (último recurso)",
-      "staffCombineSection": "Combinar registros duplicados (último recurso)",
+      "staffManualIssuance": "Código de invitación manual",
+      "staffCombineSection": "Combinar registros duplicados",
       "confirmReinstateUserTitle": "¿Reactivar cuenta suspendida?",
       "confirmReinstateUser": "¿Reactivar este acceso directamente? La reactivación normal pasa por la revisión de apelaciones de cuenta, y la reactivación directa cierra automáticamente cualquier apelación pendiente.",
       "confirmRequeueTuteesTitle": "¿Volver a poner en cola a los estudiantes activos del tutor?",
@@ -7047,17 +7047,17 @@
       "action": "Revisar solicitudes de tutores"
     },
     "qualification_requested": {
-      "title": "Solicitud de cualificación adicional",
+      "title": "Solicitud de calificación",
       "body": "Un tutor solicitó una materia o nivel adicional.",
       "action": "Revisar solicitud de cualificación"
     },
     "qualification_approved": {
-      "title": "Solicitud de cualificación aprobada",
+      "title": "Calificación aprobada",
       "body": "Tu solicitud de cualificación adicional fue aprobada. Revisa las cualificaciones actualizadas en tu panel.",
       "action": "Ver cualificaciones"
     },
     "qualification_rejected": {
-      "title": "Solicitud de cualificación denegada",
+      "title": "Calificación rechazada",
       "body": "Tu solicitud de cualificación adicional fue denegada. Revisa la decisión en tu historial de solicitudes.",
       "action": "Revisar decisión de cualificación"
     },
@@ -7092,12 +7092,12 @@
       "action": "Revisar entrevista"
     },
     "management_review_pending": {
-      "title": "Cambio de gestión pendiente de revisión",
+      "title": "Revisión de gestión pendiente",
       "body": "Un cambio de gestión propuesto espera tu aprobación antes de entrar en vigor.",
       "action": "Revisar cambio de gestión"
     },
     "management_head_review_pending": {
-      "title": "Cambio de gestión pendiente de revisión del Responsable",
+      "title": "Revisión del Responsable",
       "body": "Un cambio de gestión propuesto necesita la aprobación del Responsable antes de entrar en vigor.",
       "action": "Revisar cambio de gestión"
     },
@@ -7122,12 +7122,12 @@
       "action": "Leer anuncio"
     },
     "tutor_optout_requested": {
-      "title": "Solicitud de baja de tutor pendiente de revisión",
+      "title": "Solicitud de baja de tutor",
       "body": "Un tutor solicitó darse de baja. Su participación sigue activa hasta su aprobación tras el periodo de espera.",
       "action": "Revisar solicitudes de tutores"
     },
     "tutor_reentry_requested": {
-      "title": "Solicitud de reingreso de tutor pendiente de revisión",
+      "title": "Solicitud de reingreso de tutor",
       "body": "Un tutor solicitó reincorporarse.",
       "action": "Revisar solicitudes de tutores"
     },
@@ -7157,7 +7157,7 @@
       "action": "Revisar decisión de participación"
     },
     "tutee_optout_requested": {
-      "title": "Baja de estudiante pendiente de revisión",
+      "title": "Solicitud de baja de estudiante",
       "body": "Un tutor transmitió una solicitud de baja de estudiante. Se aprobará automáticamente tras el periodo de espera salvo cancelación.",
       "action": "Revisar solicitudes de estudiantes"
     },
@@ -7167,12 +7167,12 @@
       "action": "Revisar asignación"
     },
     "tutee_removed": {
-      "title": "Estudiante retirado de la lista actual",
+      "title": "Estudiante retirado",
       "body": "Un estudiante fue retirado de la lista actual.",
       "action": "Revisar actualización de lista"
     },
     "attendance_cards_pending": {
-      "title": "Tarjetas disciplinarias pendientes de revisión",
+      "title": "Revisión de tarjetas",
       "body": "{count, plural, one {# solicitud de tarjeta disciplinaria pendiente} other {# solicitudes de tarjetas disciplinarias pendientes}} de revisión.",
       "action": "Revisar tarjetas disciplinarias",
       "bodyWithoutCount": "Hay solicitudes de tarjetas disciplinarias pendientes de revisión."
@@ -7193,7 +7193,7 @@
       "action": "Revisar decisión de asistencia"
     },
     "attendance_review_escalated": {
-      "title": "Aviso de asistencia escalado para revisión",
+      "title": "Marca de asistencia escalada",
       "body": "Un aviso de asistencia fue escalado para revisión adicional. Aún no se ha aplicado ninguna penalización.",
       "action": "Revisar decisión de asistencia"
     },
@@ -7214,7 +7214,7 @@
       "action": "Abrir tu espacio"
     },
     "account_appeal_requested": {
-      "title": "Apelación de cuenta pendiente de revisión",
+      "title": "Apelación de cuenta pendiente",
       "body": "Una cuenta suspendida envió una apelación.",
       "action": "Revisar apelación de cuenta"
     },
@@ -7229,7 +7229,7 @@
       "action": "Revisar decisión de apelación"
     },
     "record_corrected": {
-      "title": "Corrección de registro aplicada por gestión",
+      "title": "Corrección de registro aplicada",
       "body": "La gestión corrigió un registro. Consulta los detalles en el registro de auditoría.",
       "action": "Revisar evidencia de auditoría"
     },
@@ -7239,7 +7239,7 @@
       "action": "Revisar comentarios"
     },
     "tutee_card_appeal": {
-      "title": "Apelación de tarjeta de estudiante pendiente de revisión",
+      "title": "Apelación de tarjeta",
       "body": "Un estudiante apeló una tarjeta disciplinaria.",
       "action": "Revisar apelación de tarjeta"
     },
@@ -7269,7 +7269,7 @@
       "action": "Revisar historial de solicitudes"
     },
     "student_withdrawal_pending": {
-      "title": "Solicitud de baja pendiente de revisión",
+      "title": "Revisión de baja pendiente",
       "body": "Hay una solicitud de baja pendiente de revisión. La tutoría continúa hasta que se apruebe.",
       "action": "Revisar solicitud de baja"
     },
@@ -7284,12 +7284,12 @@
       "action": "Revisar decisión de baja"
     },
     "student_schedule_review_pending": {
-      "title": "Conflicto de horario de tutor pendiente de revisión",
+      "title": "Revisión de conflicto de horario",
       "body": "Un tutor informó un conflicto de horario para una asignación.",
       "action": "Revisar conflicto de horario"
     },
     "student_schedule_review_approved": {
-      "title": "Conflicto de horario aprobado; requiere reasignación",
+      "title": "Conflicto aprobado: reasignar",
       "body": "Se aprobó un conflicto de horario y se retiró la asignación. Abre la solicitud para organizar un nuevo emparejamiento.",
       "action": "Revisar solicitud de reasignación"
     },
@@ -7299,27 +7299,27 @@
       "action": "Revisar decisión de horario"
     },
     "tutor_reactivated": {
-      "title": "Participación de tutor reactivada",
+      "title": "Tutor reactivado",
       "body": "Un tutor volvió a estar disponible para este periodo.",
       "action": "Revisar lista de tutores"
     },
     "tutor_opted_out": {
-      "title": "Tutor dado de baja en este periodo",
+      "title": "Tutor dado de baja",
       "body": "Un tutor se dio de baja para este periodo.",
       "action": "Revisar lista de tutores"
     },
     "meeting_absence_excused": {
-      "title": "Ausencia de tutor a reunión justificada",
+      "title": "Ausencia a reunión justificada",
       "body": "Un tutor justificó su ausencia a una próxima reunión. Abre Reuniones para ver los detalles.",
       "action": "Revisar asistencia a reuniones"
     },
     "school_departure_updated": {
-      "title": "Estado de participación escolar actualizado",
+      "title": "Estado escolar actualizado",
       "body": "Se actualizó tu estado de participación escolar. Consulta tu cuenta para ver los detalles.",
       "action": "Revisar participación escolar"
     },
     "request_invalidity_appeal_pending": {
-      "title": "Apelación de solicitud inválida pendiente de revisión",
+      "title": "Apelación de solicitud pendiente",
       "body": "Un solicitante apeló una marca de solicitud inválida. Revisa la apelación en la solicitud vinculada.",
       "action": "Revisar apelación de solicitud inválida"
     },
@@ -7344,7 +7344,7 @@
       "action": "Revisar horario escolar"
     },
     "school_calendar_upcoming": {
-      "title": "Próxima excepción de horario escolar",
+      "title": "Próximo cambio de horario",
       "body": "Recordatorio del {date}: {schedule}. Revisa las tutorías que puedan verse afectadas.",
       "action": "Revisar horario escolar"
     },
@@ -7356,7 +7356,7 @@
       "action": "Revisar borrador de inscripción"
     },
     "student_continuation_released": {
-      "title": "Asignación continuada liberada",
+      "title": "Asignación continua liberada",
       "body": "Se liberó una asignación de tutoría continua tras cambiar la disponibilidad. Tu solicitud sigue abierta para reasignación.",
       "action": "Revisar solicitud conservada"
     },
@@ -7381,32 +7381,32 @@
       "action": "Revisar asignación de aula"
     },
     "scheduled_refresh_completed": {
-      "title": "Actualización programada del programa completada",
+      "title": "Renovación del programa completada",
       "body": "Se completó la actualización programada del programa. Comprueba el periodo activo y los ajustes de inscripción.",
       "action": "Revisar ajustes del programa"
     },
     "scheduled_refresh_blocked": {
-      "title": "La actualización programada del programa requiere revisión",
+      "title": "Renovación del programa bloqueada",
       "body": "No se pudo ejecutar la actualización programada del programa. Revisa los ajustes y vuelve a programarla.",
       "action": "Revisar programación de actualización"
     },
     "student_subject_drop_pending": {
-      "title": "Baja de una sola materia pendiente de revisión",
+      "title": "Revisión de baja de materia",
       "body": "Un estudiante solicitó dar de baja una materia asignada manteniendo sus demás tutorías.",
       "action": "Revisar baja de materia"
     },
     "student_subject_drop_approved": {
-      "title": "Baja de una sola materia aprobada",
+      "title": "Baja de materia aprobada",
       "body": "Se aprobó una solicitud de baja de una sola materia. Las demás materias siguen activas.",
       "action": "Revisar decisión de baja de materia"
     },
     "student_subject_drop_declined": {
-      "title": "Baja de una sola materia denegada",
+      "title": "Baja de materia rechazada",
       "body": "Se denegó una solicitud de baja de una sola materia. La asignación se mantiene.",
       "action": "Revisar decisión de baja de materia"
     },
     "student_subject_reopened": {
-      "title": "Materia dada de baja reabierta para emparejamiento",
+      "title": "Materia dada de baja reabierta",
       "body": "Un estudiante reabrió una materia dada de baja anteriormente tras el período de espera. Se restableció la prioridad en la cola.",
       "action": "Revisar solicitud de emparejamiento"
     }

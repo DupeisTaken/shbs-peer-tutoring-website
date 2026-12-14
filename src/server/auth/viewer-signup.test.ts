@@ -77,7 +77,7 @@ it("captures only a supported public cookie language and honors verified-seconda
   const unsupported = "unsupported-language@example.test";
   await start(unsupported, "NEXT_LOCALE=fr");
   expect((await db.viewerSignup.findUniqueOrThrow({ where: { email: unsupported } })).emailLocale).toBe("en");
-  expect(mail.send.mock.lastCall![0].subject).toBe("Verify Viewer signup");
+  expect(mail.send.mock.lastCall![0].subject).toBe("Verify Viewer Signup");
   const owner = await db.user.create({ data: { email: "saved-language@example.test", emailVerifiedAt: new Date(), emailLocale: "zh" } });
   const alias = "saved-language-alias@example.test";
   await db.accountEmail.create({ data: { userId: owner.id, email: alias, verifiedAt: new Date() } });

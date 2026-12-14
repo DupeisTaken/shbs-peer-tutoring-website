@@ -547,12 +547,20 @@ function SignupEditorForm({
           </InlineNotice>
         )}
         {saved && (
-          <StatusToast tone="success" announcement="status">
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => setSaved(false)}
+          >
             {t("saved")}
           </StatusToast>
         )}
         {failure && (
-          <StatusToast tone="error" announcement="alert">
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => setFailure(null)}
+          >
             {failure}
           </StatusToast>
         )}
@@ -751,6 +759,7 @@ function SignupEditorForm({
             message={t("headConsequences")}
             busy={working || headMutation.isPending}
             error={failure ?? undefined}
+            hideInlineError
             canConfirm={!blocked}
             onCancel={() => setReview(false)}
             onConfirm={(ticket) => void save(ticket)}
@@ -806,6 +815,7 @@ function OwnedSignupAppeal({
   const [version, setVersion] = useState(request.invalidityVersion);
   const [working, setWorking] = useState(false);
   const [accepted, setAccepted] = useState(false);
+  const [submittedToast, setSubmittedToast] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [hasAttempt, setHasAttempt] = useState(false);
@@ -877,6 +887,7 @@ function OwnedSignupAppeal({
         ...attempt.current,
       });
       setAccepted(true);
+      setSubmittedToast(true);
       const fresh = await onRefresh();
       if (fresh.error) {
         setRefreshFailed(true);
@@ -910,13 +921,21 @@ function OwnedSignupAppeal({
           {request.appeal.reason}
         </blockquote>
       )}
-      {accepted && !request.appeal && (
-        <StatusToast tone="success" announcement="status">
+      {submittedToast && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSubmittedToast(false)}
+        >
           {t("submitted")}
         </StatusToast>
       )}
       {failure && (
-        <StatusToast tone="error" announcement="alert">
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setFailure(null)}
+        >
           {failure}
         </StatusToast>
       )}

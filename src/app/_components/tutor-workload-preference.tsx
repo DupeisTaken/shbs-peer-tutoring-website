@@ -244,31 +244,38 @@ export function TutorWorkloadPreference({
             </form>
           )}
           {saved && (
-            <StatusToast tone="success" announcement="status">
+            <StatusToast
+              tone="success"
+              announcement="status"
+              onDismiss={() => setSaved(false)}
+            >
               {t("saved")}
             </StatusToast>
           )}
-          {mutation.error && (
+          {mutation.error && mutation.error.data?.code === "CONFLICT" && (
             <InlineNotice
               tone="error"
               announcement="alert"
               action={
-                mutation.error.data?.code === "CONFLICT" && (
-                  <Button
-                    disabled={refreshing || mutation.isPending}
-                    onClick={() => void refresh()}
-                  >
-                    {t("reload")}
-                  </Button>
-                )
+                <Button
+                  disabled={refreshing || mutation.isPending}
+                  onClick={() => void refresh()}
+                >
+                  {t("reload")}
+                </Button>
               }
             >
-              {t(
-                mutation.error.data?.code === "CONFLICT"
-                  ? "conflict"
-                  : "saveFailed",
-              )}
+              {t("conflict")}
             </InlineNotice>
+          )}
+          {mutation.error && mutation.error.data?.code !== "CONFLICT" && (
+            <StatusToast
+              tone="error"
+              announcement="alert"
+              onDismiss={() => mutation.reset?.()}
+            >
+              {t("saveFailed")}
+            </StatusToast>
           )}
           {dirty && live!.version !== snapshot.version && !mutation.error && (
             <InlineNotice

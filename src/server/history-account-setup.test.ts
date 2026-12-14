@@ -177,7 +177,7 @@ it.each(["en", "zh"] as const)("keeps the selected %s history proof language on 
   await startHistoryAccount(db, { token, email }, locale);
   const message = mail.send.mock.lastCall![0];
   expect(message.presentation?.locale).toBe(locale);
-  expect(message.subject).toBe(locale === "zh" ? "验证历史记录访问" : "Verify historical access");
+  expect(message.subject).toBe(locale === "zh" ? "验证历史记录访问" : "Verify Historical Access");
   expect(message.text).toContain(locale === "zh" ? "15 分钟内有效" : "15 minutes");
   expect(message.text).toContain(locale === "zh" ? "不会加入当前项目" : "does not enroll you in the current program");
   expect(message.text).not.toContain(locale === "zh" ? "Enter this code" : "输入此验证码");

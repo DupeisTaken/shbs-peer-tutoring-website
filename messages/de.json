@@ -2585,8 +2585,8 @@
       "staffAuditReadOnly": "Das Aktivitätsprotokoll ist ein unveränderlicher Nachweis angewendeter Änderungen und Entscheidungen. Rücknahmen als letzter Ausweg erfolgen ausschließlich über „Zulassung wiederherstellen“.",
       "staffMeetingOverrideWarning": "Das Überschreiben bereits erfasster Besprechungsanwesenheit berechnet die Servicestunden für Treffen neu. Bestätigen Sie dies nur bei nachgewiesenen Fehlern.",
       "staffCardRemovalWarning": "Das Bestätigen dieser Karte als gültig löst eine automatische disziplinarische Entfernung aus und hebt die aktiven Zuweisungen dieser lernenden Person auf.",
-      "staffManualIssuance": "Manueller Einladungscode (letzter Ausweg)",
-      "staffCombineSection": "Doppelte Datensätze zusammenführen (letzter Ausweg)",
+      "staffManualIssuance": "Manueller Einladungscode",
+      "staffCombineSection": "Doppelte Datensätze zusammenführen",
       "confirmReinstateUserTitle": "Gesperrtes Konto wiederherstellen?",
       "confirmReinstateUser": "Dieses Anmeldekonto direkt wiederherstellen? Die reguläre Wiederherstellung erfolgt über die Einspruchsprüfung; eine direkte Wiederherstellung schließt automatisch alle offenen Einsprüche.",
       "confirmRequeueTuteesTitle": "Aktive Lernende des Tutors erneut einreihen?",
@@ -7047,17 +7047,17 @@
       "action": "Tutorenbewerbungen prüfen"
     },
     "qualification_requested": {
-      "title": "Antrag auf zusätzliche Qualifikation",
+      "title": "Qualifikationsantrag",
       "body": "Ein Tutor hat ein zusätzliches Fach oder eine höhere Stufe beantragt.",
       "action": "Qualifikationsantrag prüfen"
     },
     "qualification_approved": {
-      "title": "Qualifikationsantrag genehmigt",
+      "title": "Qualifikation genehmigt",
       "body": "Ihr Antrag auf zusätzliche Qualifikation wurde genehmigt. Prüfen Sie die aktualisierten Qualifikationen in Ihrer Übersicht.",
       "action": "Qualifikationen ansehen"
     },
     "qualification_rejected": {
-      "title": "Qualifikationsantrag abgelehnt",
+      "title": "Qualifikation abgelehnt",
       "body": "Ihr Antrag auf zusätzliche Qualifikation wurde abgelehnt. Prüfen Sie die Entscheidung in Ihrem Antragsverlauf.",
       "action": "Qualifikationsentscheidung prüfen"
     },
@@ -7092,12 +7092,12 @@
       "action": "Interview prüfen"
     },
     "management_review_pending": {
-      "title": "Verwaltungsänderung wartet auf Prüfung",
+      "title": "Verwaltungsprüfung nötig",
       "body": "Eine vorgeschlagene Verwaltungsänderung wartet vor dem Inkrafttreten auf Ihre Genehmigung.",
       "action": "Verwaltungsänderung prüfen"
     },
     "management_head_review_pending": {
-      "title": "Verwaltungsänderung wartet auf Leiter-Prüfung",
+      "title": "Leiter-Prüfung nötig",
       "body": "Eine vorgeschlagene Verwaltungsänderung benötigt vor dem Inkrafttreten die Genehmigung des Leiters.",
       "action": "Verwaltungsänderung prüfen"
     },
@@ -7122,12 +7122,12 @@
       "action": "Ankündigung lesen"
     },
     "tutor_optout_requested": {
-      "title": "Tutoren-Abmeldeantrag wartet auf Prüfung",
+      "title": "Tutoren-Abmeldeantrag",
       "body": "Ein Tutor hat eine Abmeldung beantragt. Die Teilnahme bleibt bis zur Genehmigung nach der Wartefrist aktiv.",
       "action": "Tutorenanfragen prüfen"
     },
     "tutor_reentry_requested": {
-      "title": "Tutoren-Wiederaufnahmeantrag wartet auf Prüfung",
+      "title": "Tutoren-Wiederaufnahme",
       "body": "Ein Tutor hat eine Wiederaufnahme beantragt.",
       "action": "Tutorenanfragen prüfen"
     },
@@ -7157,7 +7157,7 @@
       "action": "Teilnahmeentscheidung prüfen"
     },
     "tutee_optout_requested": {
-      "title": "Lernenden-Abmeldung wartet auf Prüfung",
+      "title": "Lernenden-Abmeldung",
       "body": "Ein Tutor hat einen Lernenden-Abmeldeantrag weitergeleitet. Er wird nach der Wartefrist automatisch genehmigt, sofern er nicht storniert wird.",
       "action": "Lernendenanfragen prüfen"
     },
@@ -7167,12 +7167,12 @@
       "action": "Zuweisung prüfen"
     },
     "tutee_removed": {
-      "title": "Lernende Person aus aktueller Liste entfernt",
+      "title": "Lernende Person entfernt",
       "body": "Eine lernende Person wurde aus der aktuellen Liste entfernt.",
       "action": "Listenaktualisierung prüfen"
     },
     "attendance_cards_pending": {
-      "title": "Disziplinarkarten warten auf Prüfung",
+      "title": "Disziplinarkarten prüfen",
       "body": "{count, plural, one {# Disziplinarkarten-Antrag wartet} other {# Disziplinarkarten-Anträge warten}} auf Prüfung.",
       "action": "Disziplinarkarten prüfen",
       "bodyWithoutCount": "Disziplinarkarten-Anträge warten auf Prüfung."
@@ -7193,7 +7193,7 @@
       "action": "Anwesenheitsentscheidung prüfen"
     },
     "attendance_review_escalated": {
-      "title": "Anwesenheitsmarkierung zur Prüfung eskaliert",
+      "title": "Anwesenheitsmarkierung eskaliert",
       "body": "Eine Anwesenheitsmarkierung wurde zur weiteren Prüfung eskaliert. Es wurde noch kein Abzug angewendet.",
       "action": "Anwesenheitsentscheidung prüfen"
     },
@@ -7214,7 +7214,7 @@
       "action": "Arbeitsbereich öffnen"
     },
     "account_appeal_requested": {
-      "title": "Konto-Einspruch wartet auf Prüfung",
+      "title": "Konto-Einspruch offen",
       "body": "Ein gesperrtes Konto hat einen Einspruch eingereicht.",
       "action": "Konto-Einspruch prüfen"
     },
@@ -7229,7 +7229,7 @@
       "action": "Einspruchsentscheidung prüfen"
     },
     "record_corrected": {
-      "title": "Verwaltungs-Datensatzkorrektur angewendet",
+      "title": "Datensatzkorrektur angewendet",
       "body": "Die Verwaltung hat einen Datensatz korrigiert. Details finden Sie im Prüfprotokoll.",
       "action": "Prüfnachweise ansehen"
     },
@@ -7239,7 +7239,7 @@
       "action": "Rückmeldung prüfen"
     },
     "tutee_card_appeal": {
-      "title": "Lernenden-Karteneinspruch wartet auf Prüfung",
+      "title": "Karten-Einspruch",
       "body": "Eine lernende Person hat Einspruch gegen eine Disziplinarkarte eingelegt.",
       "action": "Karteneinspruch prüfen"
     },
@@ -7269,7 +7269,7 @@
       "action": "Anfrageverlauf prüfen"
     },
     "student_withdrawal_pending": {
-      "title": "Abmeldeantrag wartet auf Prüfung",
+      "title": "Abmeldung prüfen",
       "body": "Ein Abmeldeantrag wartet auf Prüfung. Die Nachhilfe läuft bis zur Genehmigung weiter.",
       "action": "Abmeldeantrag prüfen"
     },
@@ -7284,12 +7284,12 @@
       "action": "Abmeldeentscheidung prüfen"
     },
     "student_schedule_review_pending": {
-      "title": "Tutoren-Zeitplankonflikt wartet auf Prüfung",
+      "title": "Zeitplankonflikt prüfen",
       "body": "Ein Tutor hat einen Zeitplankonflikt für eine Zuweisung gemeldet.",
       "action": "Zeitplankonflikt prüfen"
     },
     "student_schedule_review_approved": {
-      "title": "Zeitplankonflikt genehmigt; Neuzuweisung nötig",
+      "title": "Konflikt genehmigt: Neuzuweisung",
       "body": "Ein Zeitplankonflikt wurde genehmigt und die Zuweisung entfernt. Öffnen Sie die Anfrage für eine neue Zuordnung.",
       "action": "Neuzuweisungsanfrage prüfen"
     },
@@ -7299,27 +7299,27 @@
       "action": "Zeitplanentscheidung prüfen"
     },
     "tutor_reactivated": {
-      "title": "Tutorenteilnahme reaktiviert",
+      "title": "Tutor reaktiviert",
       "body": "Ein Tutor ist für diesen Zeitraum wieder verfügbar.",
       "action": "Tutorenliste prüfen"
     },
     "tutor_opted_out": {
-      "title": "Tutor hat sich für diesen Zeitraum abgemeldet",
+      "title": "Tutor abgemeldet",
       "body": "Ein Tutor hat sich für diesen Zeitraum abgemeldet.",
       "action": "Tutorenliste prüfen"
     },
     "meeting_absence_excused": {
-      "title": "Tutoren-Abwesenheit bei Treffen entschuldigt",
+      "title": "Treffen-Abwesenheit entschuldigt",
       "body": "Ein Tutor hat sich für ein bevorstehendes Treffen entschuldigt. Öffnen Sie Treffen für Details.",
       "action": "Treffen-Anwesenheit prüfen"
     },
     "school_departure_updated": {
-      "title": "Schulteilnahmestatus aktualisiert",
+      "title": "Schulstatus aktualisiert",
       "body": "Ihr Schulteilnahmestatus wurde aktualisiert. Prüfen Sie Ihr Konto für Details.",
       "action": "Schulteilnahme prüfen"
     },
     "request_invalidity_appeal_pending": {
-      "title": "Einspruch gegen ungültige Anfrage wartet auf Prüfung",
+      "title": "Anfrage-Einspruch offen",
       "body": "Ein Antragsteller hat Einspruch gegen eine Ungültig-Markierung eingelegt. Prüfen Sie den Einspruch bei der verknüpften Anfrage.",
       "action": "Einspruch gegen ungültige Anfrage prüfen"
     },
@@ -7344,7 +7344,7 @@
       "action": "Schulstundenplan prüfen"
     },
     "school_calendar_upcoming": {
-      "title": "Bevorstehende Stundenplanänderung",
+      "title": "Bevorstehende Planänderung",
       "body": "Erinnerung für {date}: {schedule}. Prüfen Sie möglicherweise betroffene Nachhilfetermine.",
       "action": "Schulstundenplan prüfen"
     },
@@ -7356,7 +7356,7 @@
       "action": "Anmeldeentwurf prüfen"
     },
     "student_continuation_released": {
-      "title": "Fortgesetzte Zuweisung aufgehoben",
+      "title": "Fortgesetzte Zuweisung gelöst",
       "body": "Eine fortgeführte Nachhilfezuweisung wurde nach geänderter Verfügbarkeit freigegeben. Ihre Anmeldeanfrage bleibt für eine Neuzuweisung offen.",
       "action": "Erhaltene Anmeldung ansehen"
     },
@@ -7381,32 +7381,32 @@
       "action": "Raumzuweisung prüfen"
     },
     "scheduled_refresh_completed": {
-      "title": "Geplante Programm-Aktualisierung abgeschlossen",
+      "title": "Programm-Update abgeschlossen",
       "body": "Die geplante Programm-Aktualisierung ist abgeschlossen. Prüfen Sie den aktiven Zeitraum und die Anmeldeeinstellungen.",
       "action": "Programmeinstellungen prüfen"
     },
     "scheduled_refresh_blocked": {
-      "title": "Geplante Programm-Aktualisierung erfordert Prüfung",
+      "title": "Programm-Update blockiert",
       "body": "Die geplante Programm-Aktualisierung konnte nicht ausgeführt werden. Prüfen Sie die Einstellungen und planen Sie sie neu.",
       "action": "Aktualisierungsplan prüfen"
     },
     "student_subject_drop_pending": {
-      "title": "Einzelfach-Abmeldung wartet auf Prüfung",
+      "title": "Fachabmeldung prüfen",
       "body": "Eine lernende Person hat die Abmeldung von einem zugewiesenen Fach beantragt, während die übrige Nachhilfe bestehen bleibt.",
       "action": "Fachabmeldung prüfen"
     },
     "student_subject_drop_approved": {
-      "title": "Einzelfach-Abmeldung genehmigt",
+      "title": "Fachabmeldung genehmigt",
       "body": "Ein Antrag auf Abmeldung von einem einzelnen Fach wurde genehmigt. Andere Fächer bleiben aktiv.",
       "action": "Entscheidung zur Fachabmeldung prüfen"
     },
     "student_subject_drop_declined": {
-      "title": "Einzelfach-Abmeldung abgelehnt",
+      "title": "Fachabmeldung abgelehnt",
       "body": "Ein Antrag auf Abmeldung von einem einzelnen Fach wurde abgelehnt. Die Zuweisung bleibt bestehen.",
       "action": "Entscheidung zur Fachabmeldung prüfen"
     },
     "student_subject_reopened": {
-      "title": "Abgemeldetes Fach zur Zuteilung wieder geöffnet",
+      "title": "Abgemeldetes Fach wieder offen",
       "body": "Eine lernende Person hat ein zuvor abgemeldetes Fach nach der Wartezeit wieder geöffnet. Die Warteschlangenpriorität wurde zurückgesetzt.",
       "action": "Zuteilungsanfrage prüfen"
     }

@@ -94,6 +94,17 @@ nor turn an intentionally in-app-only event into email.
 | General program updates | Unclassified legacy and general program notices | Configurable | Configurable |
 | Upcoming reminders | Interviews, meetings and confirmed tutoring | Email only | Configurable |
 
+Weekly account-requirements reminders (`category: "account_requirements"`,
+[account-requirements-reminders.ts](../../src/server/email/account-requirements-reminders.ts))
+run separately from optional notification categories: every Monday at 12:00 in
+the configured program time zone (within a 60-minute window, at most once per
+week per member via `EmailDelivery.reminderKey`), active tutors, tutees, and
+Crew with missing required profile details (`computeMissingProfileFields`) or
+unconfirmed published policies (`tutee-policy` / `tutor-policy`) receive a
+localized reminder at their verified primary email while program email is
+enabled, bypassing personal opt-in preferences and stopping automatically once
+all required items are completed.
+
 Disabling a badge category **does not hide notifications or mark them read**. The list
 still shows all recent notices, including their original unread styling. Mark all read
 continues to work when only muted unread notices remain. Re-enabling a badge category
@@ -374,7 +385,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Additional Qualification Request | A tutor requested an additional subject or level. | Review qualification request |
+| English | Qualification Request | A tutor requested an additional subject or level. | Review qualification request |
 | 中文 | 新增资格申请 | 一位辅导伙伴申请新增科目或等级资格。 | 查看资格申请 |
 
 ### qualification_approved
@@ -385,7 +396,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Qualification Request Approved | Your additional qualification request was approved. Review the updated qualifications on your dashboard. | View qualifications |
+| English | Qualification Approved | Your additional qualification request was approved. Review the updated qualifications on your dashboard. | View qualifications |
 | 中文 | 资格申请已批准 | 你的新增资格申请已批准。请在工作台查看更新后的资格。 | 查看资格 |
 
 ### qualification_rejected
@@ -396,7 +407,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Qualification Request Declined | Your additional qualification request was declined. Review the decision in your request history. | Review qualification decision |
+| English | Qualification Declined | Your additional qualification request was declined. Review the decision in your request history. | Review qualification decision |
 | 中文 | 资格申请未通过 | 你的新增资格申请未通过。请在申请记录中查看决定。 | 查看资格决定 |
 
 ### crew_application_pending
@@ -486,7 +497,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Management Change Awaiting Review | A proposed management change is waiting for your approval before it takes effect. | Review management change |
+| English | Management Review Needed | A proposed management change is waiting for your approval before it takes effect. | Review management change |
 | 中文 | 管理变更待审核 | 有一项管理变更提案正等待审核，批准后才会生效。 | 查看管理变更 |
 
 ### scheduled_refresh_completed
@@ -497,7 +508,7 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Scheduled Program Refresh Completed | The scheduled program refresh completed. Check the active period and signup settings. | Review program settings |
+| English | Program Refresh Completed | The scheduled program refresh completed. Check the active period and signup settings. | Review program settings |
 | 中文 | 定时项目刷新已完成 | 定时项目刷新已完成。请核对当前周期与报名设置。 | 查看项目设置 |
 
 ### scheduled_refresh_blocked
@@ -508,8 +519,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Scheduled Program Refresh Needs Review | The scheduled program refresh could not run. Review the settings and schedule it again. | Review refresh schedule |
-| 中文 | 定时项目刷新需要审核 | 定时项目刷新未能执行。请核对设置后重新安排。 | 查看刷新计划 |
+| English | Program Refresh Blocked | The scheduled program refresh could not run. Review the settings and schedule it again. | Review refresh schedule |
+| 中文 | 定时项目刷新受阻 | 定时项目刷新未能执行。请核对设置后重新安排。 | 查看刷新计划 |
 
 ### management_head_review_pending
 
@@ -519,8 +530,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Management Change Awaiting Head Review | A proposed management change needs Head approval before it takes effect. | Review management change |
-| 中文 | 管理变更待负责人审核 | 有一项管理变更提案需要负责人批准后才会生效。 | 查看管理变更 |
+| English | Head Review Needed | A proposed management change needs Head approval before it takes effect. | Review management change |
+| 中文 | 待负责人审核 | 有一项管理变更提案需要负责人批准后才会生效。 | 查看管理变更 |
 
 ### management_approved
 
@@ -574,8 +585,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutor Opt-Out Request Awaiting Review | A tutor requested to opt out. Their participation stays active until approved after the cooldown. | Review tutor requests |
-| 中文 | 辅导伙伴退出申请待审核 | 一位辅导伙伴申请退出。冷静期结束并获批前，其参与状态保持不变。 | 查看辅导伙伴申请 |
+| English | Tutor Opt-Out Request | A tutor requested to opt out. Their participation stays active until approved after the cooldown. | Review tutor requests |
+| 中文 | 辅导伙伴退出待审核 | 一位辅导伙伴申请退出。冷静期结束并获批前，其参与状态保持不变。 | 查看辅导伙伴申请 |
 
 ### tutor_reentry_requested
 
@@ -585,8 +596,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutor Reentry Request Awaiting Review | A tutor requested to rejoin. | Review tutor requests |
-| 中文 | 辅导伙伴重新加入申请待审核 | 一位辅导伙伴申请重新加入。 | 查看辅导伙伴申请 |
+| English | Tutor Reentry Request | A tutor requested to rejoin. | Review tutor requests |
+| 中文 | 辅导伙伴重新加入待审核 | 一位辅导伙伴申请重新加入。 | 查看辅导伙伴申请 |
 
 ### crew_optout_requested
 
@@ -651,8 +662,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Withdrawal Awaiting Review | A tutor relayed a tutee withdrawal request. It will auto-approve after the cooldown unless cancelled. | Review tutee requests |
-| 中文 | 学习伙伴退出申请待审核 | 一位辅导伙伴转达了学习伙伴的退出申请。如未取消，冷静期结束后将自动生效。 | 查看学习伙伴申请 |
+| English | Tutee Withdrawal Request | A tutor relayed a tutee withdrawal request. It will auto-approve after the cooldown unless cancelled. | Review tutee requests |
+| 中文 | 学习伙伴退出待审核 | 一位辅导伙伴转达了学习伙伴的退出申请。如未取消，冷静期结束后将自动生效。 | 查看学习伙伴申请 |
 
 ### tutee_optout_cancelled
 
@@ -674,8 +685,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Removed from Current Roster | A tutee was removed from the current roster. | Review roster update |
-| 中文 | 学习伙伴已移出当前名单 | 一位学习伙伴已移出本期名单。 | 查看名单更新 |
+| English | Tutee Removed | A tutee was removed from the current roster. | Review roster update |
+| 中文 | 学习伙伴已移出名单 | 一位学习伙伴已移出本期名单。 | 查看名单更新 |
 
 ### attendance_cards_pending
 
@@ -685,8 +696,8 @@ authorized decision interfaces and policy rules.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Discipline Cards Awaiting Review | {count, plural, one {# discipline card request} other {# discipline card requests}} awaiting review. | Review discipline cards |
-| 中文 | 纪律卡申请待审核 | 有 {count} 项纪律卡申请等待审核。 | 查看纪律卡申请 |
+| English | Discipline Card Review | {count, plural, one {# discipline card request} other {# discipline card requests}} awaiting review. | Review discipline cards |
+| 中文 | 纪律卡待审核 | 有 {count} 项纪律卡申请等待审核。 | 查看纪律卡申请 |
 
 Without a recorded count: Discipline card requests are awaiting review. / 有纪律卡申请等待审核。
 
@@ -738,8 +749,8 @@ Without a recorded count: Discipline card requests are awaiting review. / 有纪
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Attendance Flag Escalated for Review | An attendance flag was escalated for further review. No penalty has been applied yet. | Review attendance decision |
-| 中文 | 出勤标记已提交进一步审核 | 一项出勤标记已提交进一步审核，暂未应用扣减。 | 查看出勤决定 |
+| English | Attendance Flag Escalated | An attendance flag was escalated for further review. No penalty has been applied yet. | Review attendance decision |
+| 中文 | 出勤标记已升级审核 | 一项出勤标记已提交进一步审核，暂未应用扣减。 | 查看出勤决定 |
 
 ### attendance_history_updated
 
@@ -784,7 +795,7 @@ Without a recorded count: A time-slot update changed past sessions. Related flag
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Account Appeal Awaiting Review | A suspended account submitted an appeal. | Review account appeal |
+| English | Account Appeal Pending | A suspended account submitted an appeal. | Review account appeal |
 | 中文 | 账号申诉待审核 | 一个已暂停账号提交了申诉。 | 查看账号申诉 |
 
 ### account_appeal_approved
@@ -822,8 +833,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Management Record Correction Applied | Management corrected a record. View the details in the audit log. | Review audit evidence |
-| 中文 | 管理记录修正已应用 | 管理人员更正了一条记录，可在审计日志中查看详情。 | 查看审计依据 |
+| English | Record Correction Applied | Management corrected a record. View the details in the audit log. | Review audit evidence |
+| 中文 | 记录修正已应用 | 管理人员更正了一条记录，可在审计日志中查看详情。 | 查看审计依据 |
 
 ### tutee_feedback_received
 
@@ -844,8 +855,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Card Appeal Awaiting Review | A tutee appealed a discipline card. | Review card appeal |
-| 中文 | 学习伙伴纪律卡申诉待审核 | 一位学习伙伴对纪律卡提出了申诉。 | 查看纪律卡申诉 |
+| English | Tutee Card Appeal | A tutee appealed a discipline card. | Review card appeal |
+| 中文 | 学习伙伴纪律卡申诉 | 一位学习伙伴对纪律卡提出了申诉。 | 查看纪律卡申诉 |
 
 ### tutee_appeal_reviewed
 
@@ -878,7 +889,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Continued Tutoring Assignment Released | A continued tutoring assignment was released after availability changed. Your signup request stays open for reassignment. | Review retained signup request |
+| English | Continued Pairing Released | A continued tutoring assignment was released after availability changed. Your signup request stays open for reassignment. | Review retained signup request |
 | 中文 | 延续辅导分配已解除 | 由于可用时间变化，延续的辅导分配已解除，报名申请仍保留等待重新安排。 | 查看保留的报名申请 |
 
 ### recovery_workflow_draft
@@ -935,7 +946,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Withdrawal Request Awaiting Review | A withdrawal request is awaiting review. Tutoring continues until it is approved. | Review withdrawal request |
+| English | Withdrawal Review Needed | A withdrawal request is awaiting review. Tutoring continues until it is approved. | Review withdrawal request |
 | 中文 | 退出申请待审核 | 有一份退出申请等待审核，获批前原辅导继续进行。 | 查看退出申请 |
 
 ### student_withdrawal_approved
@@ -968,8 +979,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Single-Subject Drop Awaiting Review | A tutee requested to drop one assigned subject while keeping other tutoring. | Review subject drop |
-| 中文 | 单科退出申请待审核 | 一位学习伙伴申请退出其中一个已分配科目，同时保留其他辅导。 | 查看单科退出申请 |
+| English | Subject Drop Review | A tutee requested to drop one assigned subject while keeping other tutoring. | Review subject drop |
+| 中文 | 单科退出待审核 | 一位学习伙伴申请退出其中一个已分配科目，同时保留其他辅导。 | 查看单科退出申请 |
 
 ### student_subject_drop_approved
 
@@ -979,8 +990,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Single-Subject Drop Approved | A single-subject drop request was approved. Other subjects remain active. | Review subject drop decision |
-| 中文 | 单科退出申请已通过 | 单科退出申请已通过，其他科目继续有效。 | 查看单科退出结果 |
+| English | Subject Drop Approved | A single-subject drop request was approved. Other subjects remain active. | Review subject drop decision |
+| 中文 | 单科退出已通过 | 单科退出申请已通过，其他科目继续有效。 | 查看单科退出结果 |
 
 ### student_subject_drop_declined
 
@@ -990,8 +1001,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Single-Subject Drop Declined | A single-subject drop request was declined. The assignment remains in place. | Review subject drop decision |
-| 中文 | 单科退出申请未通过 | 单科退出申请未通过，原分配保持不变。 | 查看单科退出结果 |
+| English | Subject Drop Declined | A single-subject drop request was declined. The assignment remains in place. | Review subject drop decision |
+| 中文 | 单科退出未通过 | 单科退出申请未通过，原分配保持不变。 | 查看单科退出结果 |
 
 ### student_subject_reopened
 
@@ -1001,8 +1012,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Dropped Subject Reopened for Matching | A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset. | Review matching request |
-| 中文 | 已退出科目重新开启匹配 | 一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。 | 查看匹配申请 |
+| English | Dropped Subject Reopened | A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset. | Review matching request |
+| 中文 | 已退科目重新开放匹配 | 一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。 | 查看匹配申请 |
 
 ### student_schedule_review_pending
 
@@ -1012,8 +1023,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutor Schedule Conflict Awaiting Review | A tutor reported a schedule conflict for an assignment. | Review schedule conflict |
-| 中文 | 辅导伙伴时间冲突待审核 | 一位辅导伙伴报告了辅导安排的时间冲突。 | 查看时间冲突 |
+| English | Schedule Conflict Review | A tutor reported a schedule conflict for an assignment. | Review schedule conflict |
+| 中文 | 辅导伙伴冲突待审核 | 一位辅导伙伴报告了辅导安排的时间冲突。 | 查看时间冲突 |
 
 ### student_schedule_review_approved
 
@@ -1023,8 +1034,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Schedule Conflict Approved; Rematching Needed | A schedule conflict was approved and the assignment was removed. Open the request to arrange a new match. | Review rematching request |
-| 中文 | 时间冲突申请已批准，待重新匹配 | 时间冲突申请已通过，相关安排已移除，请重新匹配。 | 查看重新匹配申请 |
+| English | Conflict Approved: Rematch | A schedule conflict was approved and the assignment was removed. Open the request to arrange a new match. | Review rematching request |
+| 中文 | 冲突已批准，待重新匹配 | 时间冲突申请已通过，相关安排已移除，请重新匹配。 | 查看重新匹配申请 |
 
 ### student_schedule_review_declined
 
@@ -1045,8 +1056,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutor Participation Reactivated | A tutor became available for this term. | Review tutor roster |
-| 中文 | 辅导伙伴参与状态已恢复 | 一位辅导伙伴已恢复本周期参与。 | 查看辅导伙伴名单 |
+| English | Tutor Reactivated | A tutor became available for this term. | Review tutor roster |
+| 中文 | 辅导伙伴已恢复参与 | 一位辅导伙伴已恢复本周期参与。 | 查看辅导伙伴名单 |
 
 ### tutor_opted_out
 
@@ -1056,7 +1067,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutor Opted Out for This Term | A tutor opted out for this term. | Review tutor roster |
+| English | Tutor Opted Out | A tutor opted out for this term. | Review tutor roster |
 | 中文 | 辅导伙伴已退出本学期 | 一位辅导伙伴已退出本周期。 | 查看辅导伙伴名单 |
 
 ### meeting_absence_excused
@@ -1067,8 +1078,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutor Meeting Absence Excused | A tutor excused themselves from an upcoming meeting. Open Meetings to view details. | Review meeting attendance |
-| 中文 | 辅导伙伴会议请假已记录 | 一位辅导伙伴提交了即将举行会议的请假，请前往会议页面查看详情。 | 查看会议出席 |
+| English | Meeting Absence Excused | A tutor excused themselves from an upcoming meeting. Open Meetings to view details. | Review meeting attendance |
+| 中文 | 会议请假已记录 | 一位辅导伙伴提交了即将举行会议的请假，请前往会议页面查看详情。 | 查看会议出席 |
 
 ### school_departure_updated
 
@@ -1078,8 +1089,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | School Participation Status Updated | Your school participation status was updated. Check your account for details. | Review school participation |
-| 中文 | 在校参与状态已更新 | 你的在校参与状态已更新，请前往账号查看详情。 | 查看在校参与 |
+| English | School Status Updated | Your school participation status was updated. Check your account for details. | Review school participation |
+| 中文 | 在校状态已更新 | 你的在校参与状态已更新，请前往账号查看详情。 | 查看在校参与 |
 
 ### request_invalidity_appeal_pending
 
@@ -1089,7 +1100,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Invalid Request Appeal Awaiting Review | A submitter appealed an invalid-request flag. Review the appeal on the linked request. | Review invalid request appeal |
+| English | Request Appeal Pending | A submitter appealed an invalid-request flag. Review the appeal on the linked request. | Review invalid request appeal |
 | 中文 | 无效申请申诉待审核 | 提交者对无效申请标记提出了申诉，请前往对应申请查看。 | 查看无效申请申诉 |
 
 ### school_calendar_changed
@@ -1125,8 +1136,8 @@ In-app detail and any eligible detailed email use that captured outcome.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Upcoming School Schedule Override | Reminder for {date}: {schedule}. Review your potentially affected tutoring sessions. | Review school schedule |
-| 中文 | 即将生效的学校课表调整 | {date}的安排提醒：{schedule}。请查看可能受影响的辅导安排。 | 查看学校课表 |
+| English | Upcoming Schedule Change | Reminder for {date}: {schedule}. Review your potentially affected tutoring sessions. | Review school schedule |
+| 中文 | 课表调整即将生效 | {date}的安排提醒：{schedule}。请查看可能受影响的辅导安排。 | 查看学校课表 |
 
 `{date}` is the actual date label, never shifted through a recipient timezone.
 `{schedule}` is “No school / 不上课” or “Follows {weekday} timetable / 采用{weekday}课表”,
@@ -1192,8 +1203,7 @@ with the effective weekday localized by the shared formatter.
 The separate `request_service` outbox uses `request_invalid` and `request_cleared`; these
 are not optional account-event identities. Each applied invalid flag, clear and later
 reflag queues one source/revision receipt to the recorded request address, with no
-account or secondary copies. Their bilingual titles are “Your request is flagged invalid
-/ 您的申请已标记为无效” and “Your request's invalid flag was cleared / 您的申请无效标记已解除”.
+account or secondary copies. Their concise localized titles identify the request kind and outcome (such as “Application Flagged Invalid / 辅导伙伴申请已标记无效”, “Signup Flagged Invalid / 学习伙伴报名已标记无效”, “Application Flag Cleared / 辅导伙伴申请无效标记已解除”, or “Request Flag Cleared / 申请无效标记已解除”).
 Unverified copy includes request kind and original submission date/time/timezone only;
 request-specific mailbox proof permits the participant-facing reason. Invalid notices
 link to “Appeal this decision / 对此决定提出申诉” at `/request-appeal` with the limited

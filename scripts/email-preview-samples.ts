@@ -150,8 +150,8 @@ export function emailPreviewSamples(
           zh: "请在 10 分钟内输入 4 位验证码以完成登录。",
         }),
         subject: emailText(locale, {
-          en: "Your sign-in code",
-          zh: "你的登录验证码",
+          en: "Sign-In Code",
+          zh: "登录验证码",
         }),
         code: "0012",
         eyebrow: emailText(locale, { en: "SIGN IN", zh: "登录验证" }),
