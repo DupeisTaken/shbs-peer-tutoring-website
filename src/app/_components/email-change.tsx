@@ -385,12 +385,20 @@ export function EmailChange({ embedded = false }: { embedded?: boolean }) {
           id="email-change-error"
           tone="error"
           announcement="alert"
+          onDismiss={() => {
+            request.reset?.();
+            confirm.reset?.();
+          }}
         >
           {request.error?.message ?? confirm.error?.message}
         </StatusToast>
       )}
       {saved && (
-        <StatusToast tone="success" announcement="status">
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setSaved(false)}
+        >
           {t("success")}
         </StatusToast>
       )}

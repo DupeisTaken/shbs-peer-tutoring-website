@@ -142,11 +142,7 @@ export default async function TutorDashboard() {
             <AnnouncementsBanner />
             <PolicyConsent slug="tutor-policy" />
             <DepartureBanner />
-            {pending && (
-              <div id="tutor-activation" tabIndex={-1} className="scroll-mt-6">
-                <TutorActivation />
-              </div>
-            )}
+            <TutorActivation pending={pending} />
             {inactive && !pending && (
               <InlineNotice
                 tone="warning"

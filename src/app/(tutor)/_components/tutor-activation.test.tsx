@@ -7,6 +7,7 @@ import en from "../../../../messages/en.json";
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   mutate: vi.fn(),
+  isSuccess: false,
   onSuccess: null as null | (() => Promise<void>),
   invTutorMe: vi.fn(),
   invProfileCompletion: vi.fn(),
@@ -55,8 +56,9 @@ vi.mock("~/trpc/react", () => ({
           mocks.onSuccess = opts?.onSuccess ?? null;
           return {
             mutate: mocks.mutate,
+            reset: vi.fn(),
             isPending: false,
-            isSuccess: false,
+            isSuccess: mocks.isSuccess,
             error: null,
           };
         },
@@ -70,6 +72,7 @@ import { TutorActivation } from "./tutor-activation";
 describe("TutorActivation cross-view invalidations (#1123)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.isSuccess = false;
     mocks.onSuccess = null;
     mocks.invTutorMe.mockResolvedValue(undefined);
     mocks.invProfileCompletion.mockResolvedValue(undefined);
@@ -112,5 +115,29 @@ describe("TutorActivation cross-view invalidations (#1123)", () => {
     expect(mocks.invAgenda).toHaveBeenCalledTimes(1);
     expect(mocks.invAdminTutors).toHaveBeenCalledTimes(1);
     expect(mocks.invAdminAccounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the saved StatusToast mounted when pending flips to false after router.refresh", () => {
+    mocks.isSuccess = true;
+    const view = render(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+        <TutorActivation pending />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.getByRole("status").getAttribute("data-toast-tone")).toBe(
+      "success",
+    );
+    expect(screen.getByRole("status").textContent).toBe(en.workflows.saved);
+
+    view.rerender(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+        <TutorActivation pending={false} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByText(en.tutor.activate.title)).toBeNull();
+    expect(screen.getByRole("status").getAttribute("data-toast-tone")).toBe(
+      "success",
+    );
+    expect(screen.getByRole("status").textContent).toBe(en.workflows.saved);
   });
 });

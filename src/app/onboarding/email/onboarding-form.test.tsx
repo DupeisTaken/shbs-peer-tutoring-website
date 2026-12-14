@@ -35,7 +35,8 @@ it("explains delivery failure and rate-limit cooldown with accessible contrast",
   fireEvent.submit(form);
   const failedAlert = await screen.findByRole("alert");
   expect(failedAlert.textContent).toBe(en.auth.onboarding.linkFailed);
-  expect(failedAlert.className).toContain("text-red-700");
+  expect(failedAlert.getAttribute("data-toast-tone")).toBe("error");
+  expect(failedAlert.className).toContain("toast-tone-error");
   expect(screen.getByRole<HTMLButtonElement>("button", { name: en.auth.onboarding.sendLink }).disabled).toBe(false);
 
   fireEvent.submit(form);
@@ -44,5 +45,6 @@ it("explains delivery failure and rate-limit cooldown with accessible contrast",
       en.auth.onboarding.rateLimited.replace("{seconds}", "42"),
     ),
   );
-  expect(screen.getByRole("alert").className).toContain("text-red-700");
+  expect(screen.getByRole("alert").getAttribute("data-toast-tone")).toBe("error");
+  expect(screen.getByRole("alert").className).toContain("toast-tone-error");
 });

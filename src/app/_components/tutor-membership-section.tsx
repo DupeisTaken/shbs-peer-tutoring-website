@@ -19,6 +19,7 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { Button } from "~/app/_components/ui/button";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { StatusToast } from "~/app/_components/ui/top-toast";
 import { AcademicError } from "~/app/_components/academic-error";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
@@ -155,17 +156,25 @@ export function TutorMembershipSection({
     ]);
   };
 
+  const [recallSaved, setRecallSaved] = useState(false);
+  const [reentrySaved, setReentrySaved] = useState(false);
   // The review owns synchronization: an accepted request must never become a
   // retryable write merely because the following membership reads fail.
   const optOut = api.tutor.requestOptOut.useMutation();
   const reentry = api.tutor.requestReentry.useMutation({
-    onSuccess: refreshMembership,
+    onSuccess: async () => {
+      setReentrySaved(true);
+      await refreshMembership();
+    },
     onSettled: () => {
       membershipAdmission.current = false;
     },
   });
   const recall = api.tutor.recallStatusRequest.useMutation({
-    onSuccess: refreshMembership,
+    onSuccess: async () => {
+      setRecallSaved(true);
+      await refreshMembership();
+    },
     onSettled: () => {
       membershipAdmission.current = false;
     },
@@ -350,11 +359,6 @@ export function TutorMembershipSection({
                 >
                   {t("tutor.settings.recall")}
                 </button>
-                {recall.error && (
-                  <p role="alert" className="text-sm text-red-600">
-                    {localizeAccountError(recall.error.message, locale)}
-                  </p>
-                )}
               </div>
             ) : me.data.status === "ACTIVE" ? (
               // Active tutor — offer opt-out (with optional reason).
@@ -408,14 +412,6 @@ export function TutorMembershipSection({
                 >
                   {t("tutor.settings.reentryBtn")}
                 </button>
-                {reentry.error && (
-                  <p role="alert" className="text-sm text-red-600">
-                    <AcademicError
-                      message={reentry.error.message}
-                      selfService
-                    />
-                  </p>
-                )}
               </div>
             ) : (
               // Graduated / archived / pending — informational only.
@@ -429,6 +425,44 @@ export function TutorMembershipSection({
         )}
       </section>
       {/* Keep active reviews and closed-dialog refresh recovery outside hideable panels. */}
+      {!denied && recallSaved && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setRecallSaved(false)}
+        >
+          {t("workflows.saved")}
+        </StatusToast>
+      )}
+      {!denied && reentrySaved && (
+        <StatusToast
+          tone="success"
+          announcement="status"
+          onDismiss={() => setReentrySaved(false)}
+        >
+          {t("tutor.settings.reentryPending")}
+        </StatusToast>
+      )}
+      {!denied && recall.error && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => recall.reset?.()}
+        >
+          {localizeAccountError(recall.error.message, locale)}
+        </StatusToast>
+      )}
+      {!denied && reentry.error && (
+        <StatusToast
+          key={reentry.error.message}
+          tone="error"
+          announcement="alert"
+          autoDismiss={reentry.error.message !== "ACADEMIC_CONFIRMATION_REQUIRED"}
+          onDismiss={() => reentry.reset?.()}
+        >
+          <AcademicError message={reentry.error.message} selfService />
+        </StatusToast>
+      )}
       {!denied && optOutReview.dialog}
     </>
   );

@@ -410,8 +410,12 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
     resetPwValidation();
   };
 
+  const [codeSentSeq, setCodeSentSeq] = useState(0);
   const requestCode = api.account.requestPasswordChangeCode.useMutation({
-    onSuccess: (data) => setSentTo(data.email),
+    onSuccess: (data) => {
+      setSentTo(data.email);
+      setCodeSentSeq((value) => value + 1);
+    },
     onSettled: () => {
       passwordSubmitting.current = false;
     },
@@ -731,12 +735,26 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                     originalValue={originalNames}
                   />
                   {updateName.isSuccess && (
-                    <StatusToast tone="success" announcement="status">
+                    <StatusToast
+                      tone="success"
+                      announcement="status"
+                      onDismiss={() => updateName.reset?.()}
+                    >
                       {t("tutor.settings.saved")}
                     </StatusToast>
                   )}
                   {updateName.error && (
-                    <StatusToast tone="error" announcement="alert">
+                    <StatusToast
+                      key={updateName.error.message}
+                      tone="error"
+                      announcement="alert"
+                      autoDismiss={updateName.error.data?.code !== "CONFLICT"}
+                      onDismiss={
+                        updateName.error.data?.code === "CONFLICT"
+                          ? undefined
+                          : () => updateName.reset?.()
+                      }
+                    >
                       <ProfilePolicyError message={updateName.error.message} />
                     </StatusToast>
                   )}
@@ -977,26 +995,45 @@ export function AccountSettings({ embedded = false }: { embedded?: boolean }) {
                 </button>
               </>
             )}
-            {changePassword.isSuccess && (
-              <StatusToast tone="success" announcement="status">
-                {t("tutor.settings.passwordChanged")}
-              </StatusToast>
-            )}
-            {(pwError ?? changePassword.error ?? requestCode.error) && (
-              <StatusToast
-                id="account-password-error"
-                tone="error"
-                announcement="alert"
-              >
-                {pwError ??
-                  changePassword.error?.message ??
-                  (requestCode.error?.data?.emailDeliveryFailed
-                    ? t("account.password.deliveryFailed")
-                    : requestCode.error?.message)}
-              </StatusToast>
-            )}
           </div>
         </fieldset>
+        {codeSentSeq > 0 && sentTo && !changePassword.isSuccess && (
+          <StatusToast
+            key={`pw-code-${codeSentSeq}`}
+            tone="success"
+            announcement="status"
+            onDismiss={() => setCodeSentSeq(0)}
+          >
+            {t("account.password.codeSent", { email: sentTo })}
+          </StatusToast>
+        )}
+        {changePassword.isSuccess && (
+          <StatusToast
+            tone="success"
+            announcement="status"
+            onDismiss={() => changePassword.reset?.()}
+          >
+            {t("tutor.settings.passwordChanged")}
+          </StatusToast>
+        )}
+        {(pwError ?? changePassword.error ?? requestCode.error) && (
+          <StatusToast
+            id="account-password-error"
+            tone="error"
+            announcement="alert"
+            onDismiss={() => {
+              setPwError(null);
+              changePassword.reset?.();
+              requestCode.reset?.();
+            }}
+          >
+            {pwError ??
+              changePassword.error?.message ??
+              (requestCode.error?.data?.emailDeliveryFailed
+                ? t("account.password.deliveryFailed")
+                : requestCode.error?.message)}
+          </StatusToast>
+        )}
       </section>
 
           <AccountEmails />
