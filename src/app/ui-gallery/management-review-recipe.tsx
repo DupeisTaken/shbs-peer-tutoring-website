@@ -265,7 +265,7 @@ export function ManagementReviewRecipe() {
       <label className="block">
         <span className="label">{t.scenario}</span>
         <select
-          className="select mt-1 w-full"
+          className="select w-full"
           value={example}
           disabled={pending}
           onChange={(event) => setExample(event.target.value as Example)}
@@ -304,7 +304,7 @@ export function ManagementReviewRecipe() {
         <label className="block">
           <span className="label">{t.note}</span>
           <textarea
-            className="input mt-1 w-full"
+            className="input w-full"
             rows={2}
             value={note}
             disabled={pending}

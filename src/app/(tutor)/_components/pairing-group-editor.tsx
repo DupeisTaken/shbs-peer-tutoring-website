@@ -528,26 +528,28 @@ function GroupActionDraft({
                     </InlineNotice>
                   )}
                   {hasActiveGroup && activeMembers.length > 0 && (
-                    <section className="rounded-lg border border-slate-200 p-3">
-                      <h3 className="font-semibold text-wrap">
-                        {[...new Set(activeGroupIds.map(label))].join(" + ")}
-                      </h3>
-                      <p className="mt-1 text-sm">
-                        {draft.kind === "split" && draft.retainSchedule
-                          ? retainedLabel
-                          : slotLabel(draft.slotId)}
-                      </p>
+                    <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+                      <div className="space-y-1">
+                        <h3 className="font-semibold text-wrap">
+                          {[...new Set(activeGroupIds.map(label))].join(" + ")}
+                        </h3>
+                        <p className="text-sm">
+                          {draft.kind === "split" && draft.retainSchedule
+                            ? retainedLabel
+                            : slotLabel(draft.slotId)}
+                        </p>
+                        <p className="text-sm">
+                          {t("sharedRoom", {
+                            room:
+                              draft.slotId ||
+                              (draft.kind === "split" && draft.retainSchedule)
+                                ? (pairingById.get(activeGroupIds[0]!)?.room
+                                    ?.name ?? t("noRoom"))
+                                : t("noRoom"),
+                          })}
+                        </p>
+                      </div>
                       <p className="text-sm">
-                        {t("sharedRoom", {
-                          room:
-                            draft.slotId ||
-                            (draft.kind === "split" && draft.retainSchedule)
-                              ? (pairingById.get(activeGroupIds[0]!)?.room
-                                  ?.name ?? t("noRoom"))
-                              : t("noRoom"),
-                        })}
-                      </p>
-                      <p className="mt-2 text-sm">
                         {[
                           ...new Map(
                             activeMembers

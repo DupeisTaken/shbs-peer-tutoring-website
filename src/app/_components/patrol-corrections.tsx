@@ -24,7 +24,11 @@ import {
 } from "./session-view-state";
 import { Button } from "./ui/button";
 import { CreationRiskDialog } from "./creation-risk-dialog";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import {
   useFormatter,
@@ -821,14 +825,14 @@ function PatrolReviewSubmit({
     readyRef.current = delay.ready;
   }, [readyRef, delay]);
   return (
-    <div className="space-y-2">
+    <div>
       <ReviewCountdown id={delay.descriptionId} remaining={delay.remaining} />
       <button
         className="btn-danger"
         disabled={disabled || delay.remaining > 0}
         aria-describedby={delay.remaining > 0 ? delay.descriptionId : undefined}
       >
-        {label}
+        <ReviewDelayLabel remaining={delay.remaining}>{label}</ReviewDelayLabel>
       </button>
     </div>
   );

@@ -345,16 +345,18 @@ export function SchoolHoursIndividuals({
       {rows.length === 0 && <p className="muted text-sm">{t("noChanges")}</p>}
       {includeStatistics && (
         <DisclosureSection title={t("statistics")} lifetime="lazy">
-          <p className="text-sm">
-            {t("statisticsValue", {
-              count: rows.length,
-              hours: hours(
-                rows.reduce((sum, row) => sum + row.hoursToAdd, 0),
-                true,
-              ),
-            })}
-          </p>
-          <p className="muted mt-2 text-sm">{t("statisticsHelp")}</p>
+          <div className="space-y-2">
+            <p className="text-sm">
+              {t("statisticsValue", {
+                count: rows.length,
+                hours: hours(
+                  rows.reduce((sum, row) => sum + row.hoursToAdd, 0),
+                  true,
+                ),
+              })}
+            </p>
+            <p className="muted text-sm">{t("statisticsHelp")}</p>
+          </div>
         </DisclosureSection>
       )}
     </div>

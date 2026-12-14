@@ -236,7 +236,7 @@ export function AcademicForm({
               maxLength={200}
               onChange={(event) => setRawGrade(event.target.value)}
             />
-            <span className="muted text-xs">{t("rawHelp")}</span>
+            <span className="muted mt-1 block text-xs">{t("rawHelp")}</span>
           </label>
         )}
         <div>

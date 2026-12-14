@@ -17,7 +17,11 @@ import { FieldError, useFormValidation } from "./ui/form-validation";
 import { ChangeReview, InlineNotice, StatePanel } from "./ui/patterns";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { QueryFeedback } from "./ui/query-feedback";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 const ManagementActions = dynamic(() =>
   import("./management-actions").then((module) => module.ManagementActions),
@@ -758,7 +762,7 @@ function DepartureReviewDialog({
           </>
         }
         actions={
-          <div className="space-y-2">
+          <>
             {destructive && (
               <ReviewCountdown
                 id={delay.descriptionId}
@@ -775,9 +779,11 @@ function DepartureReviewDialog({
                 if (delay.ready()) onSubmit();
               }}
             >
-              {t("confirm")}
+              <ReviewDelayLabel remaining={delay.remaining}>
+                {t("confirm")}
+              </ReviewDelayLabel>
             </Button>
-          </div>
+          </>
         }
       />
       {recoveryNotice}

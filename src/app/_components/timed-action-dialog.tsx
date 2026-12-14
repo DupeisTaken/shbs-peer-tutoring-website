@@ -183,7 +183,7 @@ function TimedActionInstance({
             >
               {message}
             </p>
-            <div className="my-5 space-y-4">{children}</div>
+            {children && <div className="my-5 space-y-4">{children}</div>}
             <p
               id={statusId}
               role="status"
@@ -217,7 +217,7 @@ function TimedActionInstance({
                 </p>
               );
             })()}
-            <div className="flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
+            <div className="mt-5 flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-4">
               {footerActions}
               {(expired || prepare.error) && !footerActions && (
                 <button
@@ -276,7 +276,7 @@ function TimedActionInstance({
                 ) : remaining === null ? (
                   t("preparing")
                 ) : remaining > 0 ? (
-                  <span role="timer" aria-live="off">
+                  <span role="timer" aria-live="off" className="tabular-nums">
                     {t("wait", { seconds: remaining })}
                   </span>
                 ) : (

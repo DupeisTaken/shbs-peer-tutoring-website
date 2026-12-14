@@ -91,22 +91,24 @@ export function HistoryAccountSetup({ token }: { token: string }) {
               }
             />
           )}
-          <button className="btn-primary" type="submit">
-            {sent ? a("verify") : a("sendVerification")}
-          </button>
-          {sent && (
-            <button
-              className="btn-secondary"
-              type="button"
-              onClick={() => {
-                setSent(false);
-                setCode("");
-                verify.reset();
-              }}
-            >
-              {a("back")}
+          <div className="flex flex-wrap items-center gap-2">
+            <button className="btn-primary" type="submit">
+              {sent ? a("verify") : a("sendVerification")}
             </button>
-          )}
+            {sent && (
+              <button
+                className="btn-secondary"
+                type="button"
+                onClick={() => {
+                  setSent(false);
+                  setCode("");
+                  verify.reset();
+                }}
+              >
+                {a("back")}
+              </button>
+            )}
+          </div>
         </fieldset>
         {error && (
           <div id="history-verification-error">

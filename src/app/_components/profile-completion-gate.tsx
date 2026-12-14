@@ -556,7 +556,7 @@ export function ProfileCompletionDialog({
             </label>
             <input
               id={usernameId}
-              className="input mt-1 min-h-11 w-full lg:min-h-10"
+              className="input min-h-11 w-full lg:min-h-10"
               value={username}
               disabled={controlsLocked}
               required
@@ -645,7 +645,7 @@ export function ProfileCompletionDialog({
                   </label>
                   <select
                     id={academicStatusId}
-                    className="select mt-1 min-h-11 w-full lg:min-h-10"
+                    className="select min-h-11 w-full lg:min-h-10"
                     value={academicStatus}
                     disabled={controlsLocked}
                     onChange={(event) => {

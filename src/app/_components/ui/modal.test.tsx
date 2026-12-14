@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { Modal, NativeDialog } from "./modal";
+import { ProfileDialog } from "../profile-dialog";
 
 beforeEach(() => {
   // jsdom has no browser top layer: exercise our handlers while the runtime suite
@@ -816,4 +817,50 @@ it("blocks Escape and cancel while idle when dismissible is false without disabl
   fireEvent(dialog, cancel);
   expect(cancel.defaultPrevented).toBe(true);
   expect(onClose).not.toHaveBeenCalled();
+});
+
+it("spaces stacked body content consistently inside Modal and ProfileDialog", () => {
+  const modalView = render(
+    <Modal
+      title="Review dialog"
+      onClose={vi.fn()}
+      footer={<button type="button">Close</button>}
+    >
+      <p>Notice one</p>
+      <p>Notice two</p>
+    </Modal>,
+  );
+  expect(screen.getByText("Notice one").parentElement?.className).toContain(
+    "space-y-4",
+  );
+  modalView.unmount();
+
+  const profileView = render(
+    <NextIntlClientProvider
+      locale="en"
+      messages={{ accountProfile: { close: "Close" } }}
+    >
+      <ProfileDialog title="Arrange Exception" onClose={vi.fn()}>
+        <p>Banner one</p>
+        <p>Banner two</p>
+      </ProfileDialog>
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByText("Banner one").parentElement?.className).toContain(
+    "space-y-4",
+  );
+  profileView.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={{ accountProfile: { close: "Close" } }}
+    >
+      <ProfileDialog title="Wide Editor" size="wide" onClose={vi.fn()}>
+        <p>Wide block one</p>
+        <p>Wide block two</p>
+      </ProfileDialog>
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByText("Wide block one").parentElement?.className).toContain(
+    "space-y-4",
+  );
 });

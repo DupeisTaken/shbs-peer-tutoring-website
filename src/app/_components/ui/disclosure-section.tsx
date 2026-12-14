@@ -60,7 +60,9 @@ export function DisclosureSection({
         {title}
       </summary>
       {mounted && (
-        <div className="min-w-0 border-t border-slate-100 p-4">{children}</div>
+        <div className="min-w-0 space-y-4 border-t border-slate-100 p-4">
+          {children}
+        </div>
       )}
     </details>
   );

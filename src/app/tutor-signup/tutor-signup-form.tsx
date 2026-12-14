@@ -312,7 +312,7 @@ export function TutorSignupForm() {
     );
   }
   return (
-    <>
+    <div className="space-y-5">
       {/* Cached prerequisites and controlled drafts stay mounted during recovery. */}
       {(options.isError || policy.isError) && (
         <InlineNotice
@@ -923,6 +923,6 @@ export function TutorSignupForm() {
           </FormActions>
         </fieldset>
       </form>
-    </>
+    </div>
   );
 }

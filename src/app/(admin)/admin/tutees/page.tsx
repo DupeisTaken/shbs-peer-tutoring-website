@@ -536,17 +536,18 @@ export default function TuteesPage() {
           ref={creationPanel}
           hidden={!creationOpen}
           aria-labelledby="add-tutee-title"
-          className="card warning-surface p-5"
+          className="card warning-surface space-y-3 p-5"
         >
-          <h2 id="add-tutee-title" className="section-title">
-            {t("admin.tutees.addTutee")}
-          </h2>
-          <p className="muted mt-1 text-sm">{t("admin.tutees.addDraftHelp")}</p>
+          <div>
+            <h2 id="add-tutee-title" className="section-title">
+              {t("admin.tutees.addTutee")}
+            </h2>
+            <p className="muted mt-1 text-sm">{t("admin.tutees.addDraftHelp")}</p>
+          </div>
           <ProfilePolicyHint />
           <form
             ref={createFormRef}
             noValidate
-            className="mt-3"
             aria-busy={create.isPending}
             onSubmit={(e) => {
               e.preventDefault();
@@ -787,7 +788,7 @@ export default function TuteesPage() {
                     {t("admin.tutees.searchTutorsPairings")}
                   </span>
                   <input
-                    className="input control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                    className="input control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                     type="search"
                     value={tutorSearch}
                     onChange={(e) => setTutorSearch(e.target.value)}
@@ -996,7 +997,7 @@ export default function TuteesPage() {
                 <label className="min-w-0 flex-1 basis-56">
                   <span className="label">{h("searchRecords")}</span>
                   <input
-                    className="input control-compact mt-1 min-h-11 w-full lg:min-h-8 lg:py-1"
+                    className="input control-compact min-h-11 w-full lg:min-h-8 lg:py-1"
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}

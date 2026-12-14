@@ -1717,7 +1717,7 @@ export function SessionAgenda({
               </div>
             )}
             {decisionReview.request.kind === "CANCEL" && (
-              <p className="mt-3">
+              <p>
                 {t(decisionReview.request.scope === "ALL" ? "all" : "one")}:{" "}
                 {/* Captured actors survive account combination and execution-ID remapping. */}
                 {decisionReview.request.currentOffer?.responses
@@ -1726,7 +1726,7 @@ export function SessionAgenda({
                   .join(", ")}
               </p>
             )}
-            <p className="mt-3">
+            <p>
               {t(
                 decisionReview.decision === "SPLIT" ||
                   decisionReview.decision === "FORMALIZE_SPLIT"
@@ -1739,7 +1739,7 @@ export function SessionAgenda({
               )}
             </p>
             {error && (
-              <p role="alert" className="mt-3 text-red-700">
+              <p role="alert" className="text-red-700">
                 {error}
               </p>
             )}
@@ -1799,7 +1799,7 @@ export function SessionAgenda({
                 ? ` · ${newScheduleReview.cohort.tutees.map((person) => person.name).join(", ")}`
                 : ""}
             </p>
-            <dl className="mt-3 space-y-2 text-sm">
+            <dl className="space-y-2 text-sm">
               <div>
                 <dt className="text-xs font-medium text-slate-600">
                   {t("useNewSlotCurrent")}
@@ -1837,9 +1837,9 @@ export function SessionAgenda({
                 </dd>
               </div>
             </dl>
-            <p className="mt-3 text-sm text-slate-700">{t("useNewSlotHelp")}</p>
+            <p className="text-sm text-slate-700">{t("useNewSlotHelp")}</p>
             {error && (
-              <p role="alert" className="mt-3 text-sm text-red-700">
+              <p role="alert" className="text-sm text-red-700">
                 {error}
               </p>
             )}
@@ -2099,7 +2099,7 @@ function SessionPlanningEditor({
           {previewError}
         </InlineNotice>
       )}
-      <p className="mb-3 text-sm">
+      <p className="text-sm">
         <span className="font-medium">
           {cohortLabel(editor.cohort, t("scheduleUnavailable"))}
         </span>
@@ -2198,7 +2198,7 @@ function SessionPlanningEditor({
             </div>
           }
           consequences={
-            <>
+            <div className="space-y-2">
               <p>
                 {t(
                   editor.mode === "cancel"
@@ -2206,7 +2206,7 @@ function SessionPlanningEditor({
                     : "reviewHelp",
                 )}
               </p>
-              <p className="mt-2">
+              <p>
                 {t(
                   editor.mode === "cancel"
                     ? pausedDate
@@ -2219,7 +2219,7 @@ function SessionPlanningEditor({
                         : "agreementHelp",
                 )}
               </p>
-            </>
+            </div>
           }
           actions={
             <>
@@ -2255,7 +2255,7 @@ function SessionPlanningEditor({
             resetProposalValidation();
             void reviewProposal();
           }}
-          className="space-y-3"
+          className="space-y-4"
         >
           {(editor.mode === "propose" || editor.mode === "cancel") && (
             <fieldset

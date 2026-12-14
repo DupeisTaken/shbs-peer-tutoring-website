@@ -319,10 +319,11 @@ it("keeps leadership review cancellable, then prevents cross-action submission d
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: en.membership.makeHead }));
   const confirm = screen.getByRole<HTMLButtonElement>("button", {
-    name: en.membership.confirmTransfer,
+    name: "Confirm in 3s",
   });
   expect(confirm.disabled).toBe(true);
   advanceReviewDelay();
+  expect(confirm.textContent).toBe(en.membership.confirmTransfer);
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   fireEvent.click(screen.getByRole("button", { name: en.membership.save }));

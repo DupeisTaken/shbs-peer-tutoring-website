@@ -14,6 +14,11 @@ import en from "../../../../messages/en.json";
 import { PolicyAgreement } from "../policy-agreement";
 import { RegistrationProgress } from "../registration-progress";
 import { Button, ChoiceButton, Switch } from "./button";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { parse } from "postcss";
+import { DisclosureSection } from "./disclosure-section";
+import { PublicFormCard } from "../public-form-page";
 import { FormSection, InlineNotice, ScrollTable, StatePanel } from "./patterns";
 import { QueryFeedback } from "./query-feedback";
 import { SectionTabs } from "./section-tabs";
@@ -657,4 +662,71 @@ it("wires PolicyAgreement aria-invalid and merges mustReadId with errorId cleanl
   );
   expect(nonInvalidIds).toHaveLength(1);
   expect(nonInvalidIds).not.toContain("tutee-signup-error");
+});
+
+it("maintains consistent vertical spacing contracts across FormSection, InlineNotice, StatePanel, DisclosureSection, PublicFormCard, and global .label", () => {
+  const view = render(
+    <FormSection title="Section title" description="Helpful section subtitle">
+      <input aria-label="First field" />
+    </FormSection>,
+  );
+  const group = screen.getByRole("group", { name: "Section title" });
+  const legendWithDescription = group.querySelector("legend")!;
+  expect(group.className).toContain("space-y-4");
+  expect(legendWithDescription.className).toContain("mb-1.5");
+
+  view.rerender(
+    <FormSection title="Section without description">
+      <input aria-label="First field" />
+    </FormSection>,
+  );
+  const legendWithoutDescription = screen
+    .getByRole("group", { name: "Section without description" })
+    .querySelector("legend")!;
+  expect(legendWithoutDescription.className).not.toContain("mb-1.5");
+
+  view.rerender(
+    <>
+      <InlineNotice title="Notice title">Plain text body</InlineNotice>
+      <StatePanel kind="error" title="Panel title">
+        <p>Explanation</p>
+        <div>Action row</div>
+      </StatePanel>
+      <DisclosureSection title="Details" lifetime="mounted">
+        <p>First block</p>
+        <p>Second block</p>
+      </DisclosureSection>
+      <PublicFormCard>
+        <p>Card intro</p>
+        <div>Card body</div>
+      </PublicFormCard>
+    </>,
+  );
+  const noticeTitle = screen.getByText("Notice title");
+  expect(noticeTitle.className).toContain("mb-1");
+  expect(noticeTitle.parentElement?.className).toContain("space-y-1.5");
+
+  expect(screen.getByText("Explanation").parentElement?.className).toContain(
+    "space-y-3",
+  );
+  expect(screen.getByText("First block").parentElement?.className).toContain(
+    "space-y-4",
+  );
+  expect(screen.getByText("Card intro").parentElement?.className).toContain(
+    "space-y-4",
+  );
+
+  // Guard the zero-specificity global .label spacing rule in globals.css.
+  const css = readFileSync(
+    resolve(process.cwd(), "src/styles/globals.css"),
+    "utf8",
+  );
+  const ast = parse(css);
+  let foundLabelMargin = false;
+  ast.walkRules(":where(.label)", (rule) => {
+    rule.walkDecls("margin-block-end", (decl) => {
+      if (decl.value === "0.375rem") foundLabelMargin = true;
+    });
+  });
+  expect(foundLabelMargin).toBe(true);
 });

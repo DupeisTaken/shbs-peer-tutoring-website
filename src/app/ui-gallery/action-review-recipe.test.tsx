@@ -43,7 +43,7 @@ it("shows a request receipt without claiming the eventual change was applied", a
   const confirm = within(
     screen.getByRole("dialog"),
   ).getByRole<HTMLButtonElement>("button", {
-    name: messages.tutor.settings.optOutBtn,
+    name: "Confirm in 3s",
   });
   expect(screen.getByRole("dialog").getAttribute("data-tone")).toBe("warning");
   expect(screen.getByRole("dialog").className).toContain("warning-surface");
@@ -116,7 +116,7 @@ it("gates a warning-toned intervention review on both deliberation pause and req
   expect(dialog.getAttribute("data-tone")).toBe("warning");
   expect(dialog.className).toContain("warning-surface");
   const confirm = within(dialog).getByRole<HTMLButtonElement>("button", {
-    name: messages.admin.interventions.confirmWillingnessSave,
+    name: "Confirm in 3s",
   });
   expect(confirm.disabled).toBe(true);
   act(() => {
@@ -124,6 +124,9 @@ it("gates a warning-toned intervention review on both deliberation pause and req
     fireEvent.focus(window);
   });
   expect(confirm.disabled).toBe(true);
+  expect(confirm.textContent).toBe(
+    messages.admin.interventions.confirmWillingnessSave,
+  );
   fireEvent.change(within(dialog).getByRole("textbox"), {
     target: { value: "Documented staff override reason" },
   });

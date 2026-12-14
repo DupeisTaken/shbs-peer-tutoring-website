@@ -222,7 +222,7 @@ export function AuditFilters({
         <label key={select.key}>
           <span className="label">{t(select.label)}</span>
           <select
-            className="select mt-1 w-full min-w-0 whitespace-nowrap"
+            className="select w-full min-w-0 whitespace-nowrap"
             title={
               select.values.find(
                 (value) => value.id === draft[select.key as keyof AuditView],
@@ -244,7 +244,7 @@ export function AuditFilters({
       <label>
         <span className="label">{t("from")}</span>
         <input
-          className="input mt-1 w-full"
+          className="input w-full"
           type="date"
           value={draft.from}
           disabled={blocked}
@@ -254,7 +254,7 @@ export function AuditFilters({
       <label>
         <span className="label">{t("until")}</span>
         <input
-          className="input mt-1 w-full"
+          className="input w-full"
           type="date"
           min={draft.from || undefined}
           value={draft.until}
@@ -265,7 +265,7 @@ export function AuditFilters({
       <label className="sm:col-span-2">
         <span className="label">{t("search")}</span>
         <input
-          className="input mt-1 w-full"
+          className="input w-full"
           value={draft.search}
           disabled={blocked}
           maxLength={200}

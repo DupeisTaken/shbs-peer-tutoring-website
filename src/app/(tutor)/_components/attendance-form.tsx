@@ -598,7 +598,7 @@ export function AttendanceForm({
         <input type="hidden" {...register("pairingId")} />
         <input type="hidden" {...register("date")} />
         {roomsQuery.error && (
-          <div role="alert" className="mb-3 text-sm text-red-700">
+          <div role="alert" className="mb-3 space-y-2 text-sm text-red-700">
             <p>{t("tutor.tasks.loadError")}</p>
             <button
               type="button"

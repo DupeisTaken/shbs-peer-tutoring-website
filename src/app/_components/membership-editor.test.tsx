@@ -44,7 +44,7 @@ it("requires identity confirmation and an explicit transfer confirmation for Hea
   fireEvent.change(screen.getByLabelText("Confirm your password"), { target: { value: "Synthetic-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Make Head" }));
   expect(mocks.transfer).not.toHaveBeenCalled();
-  expect((screen.getByRole<HTMLButtonElement>("button", { name: "Confirm leadership transfer" })).disabled).toBe(true);
+  expect((screen.getByRole<HTMLButtonElement>("button", { name: "Confirm in 3s" })).disabled).toBe(true);
   now += INTERVENTION_REVIEW_DELAY_MS;
   act(() => {
     fireEvent(window, new Event("focus"));

@@ -531,7 +531,7 @@ export function MessageInbox({
               })}
             </div>
             {contacts.error && (
-              <div role="alert">
+              <div role="alert" className="space-y-2">
                 <p>{localizeAccountError(contacts.error.message, locale)}</p>
                 <Button size="compact" onClick={() => void contacts.refetch()}>
                   {m("retry")}

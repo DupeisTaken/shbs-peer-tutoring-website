@@ -22,7 +22,11 @@ import {
   RecoveryDeliveryConsequences,
   RecoveryOwnerFollowUp,
 } from "./checkpoint-recovery";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 function RecoveryConfirmation({
@@ -62,12 +66,12 @@ function RecoveryConfirmation({
               if (delay.ready()) onApply();
             }}
           >
-            {t(
-              pending
-                ? "applying"
-                : coordinator
-                  ? "requestApproval"
-                  : "confirm",
+            {pending ? (
+              t("applying")
+            ) : (
+              <ReviewDelayLabel remaining={delay.remaining}>
+                {t(coordinator ? "requestApproval" : "confirm")}
+              </ReviewDelayLabel>
             )}
           </Button>
         </>
@@ -195,12 +199,14 @@ function RecoveryPlan({
         <p className="muted mt-1">{t("previewHelp")}</p>
         <div className="mt-3">
           <DisclosureSection title={t("technicalDetails")} lifetime="lazy">
-            <p className="font-mono text-xs [overflow-wrap:anywhere]">
-              {plan.actionId}
-            </p>
-            <p className="mt-1 text-xs [overflow-wrap:anywhere]">
-              {t("application", { id: plan.applicationId })}
-            </p>
+            <div className="space-y-1">
+              <p className="font-mono text-xs [overflow-wrap:anywhere]">
+                {plan.actionId}
+              </p>
+              <p className="text-xs [overflow-wrap:anywhere]">
+                {t("application", { id: plan.applicationId })}
+              </p>
+            </div>
           </DisclosureSection>
         </div>
       </div>
@@ -613,12 +619,14 @@ export function AdmissionRecovery({
           {/* The committed write's locator survives a read/refresh failure. It
               does not disclose receipt details or override a revoked identity. */}
           {!denied && (
-            <Link
-              className="link"
-              href={`/admin/recovery?receipt=${encodeURIComponent(receiptId)}`}
-            >
-              {t("receiptLink")}
-            </Link>
+            <p>
+              <Link
+                className="link"
+                href={`/admin/recovery?receipt=${encodeURIComponent(receiptId)}`}
+              >
+                {t("receiptLink")}
+              </Link>
+            </p>
           )}
           <QueryFeedback
             {...feedback}

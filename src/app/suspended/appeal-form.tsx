@@ -36,30 +36,32 @@ export function SuspendedAppeal({
   const messageInvalid = message.trim().length === 0;
 
   return (
-    <div ref={formRef} className="space-y-2">
+    <div ref={formRef} className="space-y-4">
       {denied && (
         <p className="text-sm text-red-600">{t("suspended.appealDenied")}</p>
       )}
-      <label className="label" htmlFor="appeal-msg">
-        {t("suspended.appealHeading")}
-      </label>
-      <textarea
-        id="appeal-msg"
-        value={message}
-        disabled={submit.isPending}
-        aria-invalid={attempted && messageInvalid ? true : undefined}
-        aria-describedby={
-          attempted && messageInvalid ? "appeal-msg-error" : undefined
-        }
-        onChange={(e) => setMessage(e.target.value)}
-        rows={4}
-        maxLength={1000}
-        placeholder={t("suspended.appealPlaceholder")}
-        className="textarea w-full"
-      />
-      <FieldError id="appeal-msg-error">
-        {attempted && messageInvalid ? validationText("enterMessage") : null}
-      </FieldError>
+      <div>
+        <label className="label" htmlFor="appeal-msg">
+          {t("suspended.appealHeading")}
+        </label>
+        <textarea
+          id="appeal-msg"
+          value={message}
+          disabled={submit.isPending}
+          aria-invalid={attempted && messageInvalid ? true : undefined}
+          aria-describedby={
+            attempted && messageInvalid ? "appeal-msg-error" : undefined
+          }
+          onChange={(e) => setMessage(e.target.value)}
+          rows={4}
+          maxLength={1000}
+          placeholder={t("suspended.appealPlaceholder")}
+          className="textarea w-full"
+        />
+        <FieldError id="appeal-msg-error">
+          {attempted && messageInvalid ? validationText("enterMessage") : null}
+        </FieldError>
+      </div>
       {submit.error && (
         <p role="alert" className="text-sm text-red-600">
           {localizeAccountError(submit.error.message, locale) ||

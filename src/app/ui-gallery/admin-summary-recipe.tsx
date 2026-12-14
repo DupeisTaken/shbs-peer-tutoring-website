@@ -86,7 +86,7 @@ export function AdminSummaryRecipe({ locale }: { locale: "en" | "zh" }) {
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
         {/* Use the production label/input sibling tracks; badges never reserve
          * a cell that could move an automatically placed spanning label. */}
-        <label className="label col-span-2 row-start-1" htmlFor={titleId}>
+        <label className="label col-span-2 row-start-1 mb-0" htmlFor={titleId}>
           {zh
             ? "允许换行的公告标题标签"
             : "Announcement title with a wrapping label"}

@@ -13,7 +13,11 @@ import { QueryFeedback } from "./ui/query-feedback";
 import { DisclosureSection } from "./ui/disclosure-section";
 import { participantNameLabel } from "./participant-name";
 import { FieldRequirement } from "./field-requirement";
-import { ReviewCountdown, useReviewDelay } from "./use-review-delay";
+import {
+  ReviewCountdown,
+  ReviewDelayLabel,
+  useReviewDelay,
+} from "./use-review-delay";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
 type Preview = RouterOutputs["admin"]["previewDeleteUser"];
@@ -96,14 +100,19 @@ export function AccountDeletion({
   return (
     <>
       {accepted && (
-        <InlineNotice tone="success" announcement="status">
+        <InlineNotice
+          tone="success"
+          announcement="status"
+          action={
+            refreshError ? (
+              <Button disabled={refreshing} onClick={() => void refreshList()}>
+                {t("retryList")}
+              </Button>
+            ) : undefined
+          }
+        >
           <p>{t("saved", { name: accepted.name })}</p>
           {refreshError && <p>{t("savedRefreshFailed")}</p>}
-          {refreshError && (
-            <Button disabled={refreshing} onClick={() => void refreshList()}>
-              {t("retryList")}
-            </Button>
-          )}
         </InlineNotice>
       )}
       {target && (
@@ -351,9 +360,13 @@ function AccountDeletionReview({
                     delay.remaining > 0 ? delay.descriptionId : undefined
                   }
                 >
-                  {pending
-                    ? common("admin.users.confirm.working")
-                    : common("admin.users.delete")}
+                  {pending ? (
+                    common("admin.users.confirm.working")
+                  ) : (
+                    <ReviewDelayLabel remaining={delay.remaining}>
+                      {common("admin.users.delete")}
+                    </ReviewDelayLabel>
+                  )}
                 </Button>
               )}
             </>

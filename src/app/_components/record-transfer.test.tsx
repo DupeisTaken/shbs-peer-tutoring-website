@@ -108,7 +108,7 @@ it("requires explicit confirmation and clears authorization when files change", 
   };
   render(<RecordTransfer />, { wrapper });
   const button = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Import records",
+    name: "Confirm in 3s",
   });
   expect(button.disabled).toBe(true);
   fireEvent.click(screen.getByRole("checkbox"));
@@ -122,6 +122,7 @@ it("requires explicit confirmation and clears authorization when files change", 
     fireEvent(window, new Event("focus"));
   });
   expect(button.disabled).toBe(false);
+  expect(button.textContent).toBe("Import records");
   fireEvent.click(button);
   expect(mocks.import).toHaveBeenCalledWith({
     files: [],

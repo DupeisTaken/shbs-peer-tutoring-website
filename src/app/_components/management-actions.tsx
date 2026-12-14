@@ -303,7 +303,7 @@ function RequestCard({
                     <FieldRequirement state="required" />
                   </span>
                   <textarea
-                    className="input mt-1 w-full"
+                    className="input w-full"
                     rows={2}
                     maxLength={2000}
                     aria-invalid={

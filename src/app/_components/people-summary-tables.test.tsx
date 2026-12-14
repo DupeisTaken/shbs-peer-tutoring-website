@@ -583,10 +583,15 @@ describe("people summary tables", () => {
       ),
     );
     const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole<HTMLButtonElement>("button", {
+        name: "Confirm in 3s",
+      }).disabled,
+    ).toBe(true);
+    finishReviewDelay();
     const deleteBtn = within(dialog).getByRole<HTMLButtonElement>("button", {
       name: en.admin.users.delete,
     });
-    finishReviewDelay();
     expect(deleteBtn.disabled).toBe(false);
     fireEvent.submit(dialog.querySelector("form")!);
     expect(state.deleteUser).not.toHaveBeenCalled();

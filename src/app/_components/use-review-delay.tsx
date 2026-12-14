@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
 /** An optional reading pause for a local review, separate from server tickets and
@@ -37,6 +37,38 @@ export function useReviewDelay(delayMs = 0) {
   };
 }
 
+function ReviewCountdownStatus({
+  remaining,
+  initialRemaining,
+  id,
+}: {
+  remaining: number;
+  initialRemaining: number;
+  id: string;
+}) {
+  const t = useTranslations("workflow");
+  const announcement =
+    remaining > 0
+      ? t("wait", {
+          seconds: initialRemaining > 0 ? initialRemaining : remaining,
+        })
+      : t("confirm");
+  return (
+    <p
+      id={id}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      className="sr-only"
+    >
+      {announcement}
+    </p>
+  );
+}
+
+/** Accessible milestone announcement for a local review delay. Pair with
+ * ReviewDelayLabel inside the confirm button so the visible countdown appears
+ * directly on the button (matching TimedActionDialog and AssignmentConfirmation). */
 export function ReviewCountdown({
   remaining,
   id,
@@ -44,38 +76,35 @@ export function ReviewCountdown({
   remaining: number;
   id: string;
 }) {
-  const t = useTranslations("workflow");
   const [initialRemaining] = useState(() => remaining);
-  const announcement =
-    remaining > 0
-      ? t("wait", {
-          seconds: initialRemaining > 0 ? initialRemaining : remaining,
-        })
-      : initialRemaining > 0
-        ? t("confirm")
-        : "";
+  if (remaining <= 0 && initialRemaining <= 0) return null;
   return (
-    <>
-      {remaining > 0 && (
-        <p
-          id={id}
-          role="timer"
-          aria-live="off"
-          className="w-full text-sm font-medium text-red-800"
-        >
-          {t("wait", { seconds: remaining })}
-        </p>
-      )}
-      {announcement && (
-        <p
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-          className="sr-only"
-        >
-          {announcement}
-        </p>
-      )}
-    </>
+    <ReviewCountdownStatus
+      id={id}
+      remaining={remaining}
+      initialRemaining={initialRemaining}
+    />
   );
+}
+
+function ReviewDelayTimer({ remaining }: { remaining: number }) {
+  const t = useTranslations("workflow");
+  return (
+    <span role="timer" aria-live="off" className="tabular-nums">
+      {t("wait", { seconds: remaining })}
+    </span>
+  );
+}
+
+/** Render the live countdown directly inside the confirm button while waiting,
+ * matching TimedActionDialog and AssignmentConfirmation. */
+export function ReviewDelayLabel({
+  remaining,
+  children,
+}: {
+  remaining: number;
+  children: ReactNode;
+}) {
+  if (remaining > 0) return <ReviewDelayTimer remaining={remaining} />;
+  return <>{children}</>;
 }

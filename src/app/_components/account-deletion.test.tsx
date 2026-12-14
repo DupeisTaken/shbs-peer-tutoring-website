@@ -230,11 +230,12 @@ it("reads a fresh review on every opening and restores the exact opener on idle 
   expect(screen.getByText("Current academic profile")).toBeTruthy();
   expect(document.activeElement).toBe(password());
   const deleteButton = screen.getByRole<HTMLButtonElement>("button", {
-    name: "Delete",
+    name: "Confirm in 3s",
   });
   expect(deleteButton.disabled).toBe(true);
   advanceDelay();
   expect(deleteButton.disabled).toBe(false);
+  expect(deleteButton.textContent).toBe("Delete");
   fireEvent.click(deleteButton);
   expect(state.mutate).not.toHaveBeenCalled();
   expect(password().getAttribute("aria-invalid")).toBe("true");
