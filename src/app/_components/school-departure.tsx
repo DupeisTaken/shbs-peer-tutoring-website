@@ -181,6 +181,7 @@ function SchoolDepartureEditor({
   const [readPending, setReadPending] = useState(false);
   const [readFailure, setReadFailure] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [errorSeq, setErrorSeq] = useState(0);
   const [releasedCompletions, setReleasedCompletions] = useState(0);
   const [completion, setCompletion] = useState<{
     clearDraft: boolean;
@@ -273,12 +274,20 @@ function SchoolDepartureEditor({
       if (err.data?.approvalId) {
         return beginAcceptedRefresh(true, false);
       }
+      setErrorSeq((seq) => seq + 1);
     },
   });
   const request = api.departure.request.useMutation({
     onSuccess: success,
+    onError: () => {
+      setErrorSeq((seq) => seq + 1);
+    },
     onSettled: settled,
   });
+  const clearMutationError = () => {
+    save.reset?.();
+    request.reset?.();
+  };
   const error =
     (save.error?.data?.approvalId ? null : save.error) ?? request.error;
   const denied = useSessionAccessDenied(
@@ -362,8 +371,7 @@ function SchoolDepartureEditor({
         }
       }
       setReadFailure(false);
-      save.reset?.();
-      request.reset?.();
+      clearMutationError();
     } catch {
       setReadFailure(true);
     } finally {
@@ -371,6 +379,10 @@ function SchoolDepartureEditor({
       setReadPending(false);
     }
   };
+  const errorMessage =
+    error && !accepted && !conflict && error.message
+      ? error.message
+      : undefined;
   const action = retired ? "RETURN" : selectedAction;
   const canReview = retired
     ? !!userId && departed && ["HEAD", "ADMIN"].includes(state.data?.role ?? "")
@@ -643,16 +655,14 @@ function SchoolDepartureEditor({
           {outcome}
         </StatusToast>
       )}
-      {error && !accepted && !conflict && (
+      {errorMessage && !confirming && (
         <StatusToast
+          key={errorSeq}
           tone="error"
           announcement="alert"
-          onDismiss={() => {
-            save.reset?.();
-            request.reset?.();
-          }}
+          onDismiss={clearMutationError}
         >
-          {error.message}
+          {errorMessage}
         </StatusToast>
       )}
       {confirming && (
@@ -663,9 +673,15 @@ function SchoolDepartureEditor({
           ownPending={ownPending}
           blocked={blocked || expectedRevision === null}
           canReview={canReview}
-          onClose={() => setConfirming(false)}
+          onClose={() => {
+            if (!conflict && !accepted) clearMutationError();
+            setConfirming(false);
+          }}
           onSubmit={submit}
           recoveryNotice={recoveryNotice}
+          errorMessage={errorMessage}
+          errorKey={errorSeq}
+          onDismissError={clearMutationError}
         />
       )}
       {!userId && (
@@ -711,6 +727,9 @@ function DepartureReviewDialog({
   onClose,
   onSubmit,
   recoveryNotice,
+  errorMessage,
+  errorKey,
+  onDismissError,
 }: {
   action: "GRADUATED" | "TRANSFERRED" | "RETURN" | "REVOKE" | "RESTORE";
   retired: boolean;
@@ -721,6 +740,9 @@ function DepartureReviewDialog({
   onClose: () => void;
   onSubmit: () => void;
   recoveryNotice: ReactNode;
+  errorMessage?: string;
+  errorKey?: number;
+  onDismissError?: () => void;
 }) {
   const t = useTranslations("schoolDeparture");
   const destructive =
@@ -788,6 +810,16 @@ function DepartureReviewDialog({
         }
       />
       {recoveryNotice}
+      {errorMessage && (
+        <StatusToast
+          key={errorKey}
+          tone="error"
+          announcement="alert"
+          onDismiss={onDismissError}
+        >
+          {errorMessage}
+        </StatusToast>
+      )}
     </ProfileDialog>
   );
 }
