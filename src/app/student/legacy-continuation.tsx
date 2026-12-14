@@ -500,7 +500,7 @@ export function LegacyContinuation() {
               target: data.targetTermName,
             })}
           </p>
-          {data.expiresAt && (
+          {(status === "eligible" || status === "paused") && data.expiresAt && (
             <p className="text-sm font-medium">
               {t("deadline", {
                 time: dateFormat.format(data.expiresAt),

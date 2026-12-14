@@ -2049,6 +2049,7 @@ export async function studentRequestRows(
         const slotIdSet = profile ? null : new Set(input.slotIds);
         return {
           id: row.id,
+          serverNow: now,
           ...requestInvalidity(row, includeStaffReview),
           invalidityVersion: row.invalidityVersion,
           canAppeal:

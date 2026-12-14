@@ -7074,6 +7074,8 @@ export const adminRouter = createTRPCRouter({
         applicationId: canSee && tutorApp ? tutorApp.id : null,
         createdAt: c.createdAt,
         expiresAt: c.expiresAt,
+        usedAt: c.usedAt,
+        serverNow: now,
         status,
         statusReason,
       };
@@ -7149,6 +7151,7 @@ export const adminRouter = createTRPCRouter({
         id: result.id,
         code: result.code,
         expiresAt: result.expiresAt,
+        serverNow: new Date(),
         kind,
         emailed,
       };

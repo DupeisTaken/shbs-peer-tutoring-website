@@ -62,6 +62,9 @@ const state = vi.hoisted(
     code: string | null;
     label: string | null;
     tutorName: string | null;
+    expiresAt: Date;
+    usedAt: Date | null;
+    serverNow: Date | undefined;
     issueError: { message: string; data?: { approvalId?: string } } | null;
     invalidate: () => void;
     invalidateCrewApplications: () => void;
@@ -88,6 +91,9 @@ const state = vi.hoisted(
     code: "TEST5",
     label: "Test invitation",
     tutorName: null,
+    expiresAt: new Date("2099-10-16"),
+    usedAt: null,
+    serverNow: undefined,
     issueError: null,
     invalidate: vi.fn(),
     invalidateCrewApplications: vi.fn(),
@@ -112,7 +118,9 @@ const record = () => ({
   applicationId: state.applicationId,
   kind: "TUTOR",
   code: state.code,
-  expiresAt: new Date("2099-10-16"),
+  expiresAt: state.expiresAt,
+  usedAt: state.usedAt,
+  serverNow: state.serverNow,
   status: state.status,
   statusReason: state.statusReason,
 });
@@ -208,6 +216,9 @@ beforeEach(() => {
   state.code = "TEST5";
   state.label = "Test invitation";
   state.tutorName = null;
+  state.expiresAt = new Date("2099-10-16");
+  state.usedAt = null;
+  state.serverNow = undefined;
   state.issueError = null;
   vi.mocked(downloadCardImage).mockResolvedValue(undefined);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -750,4 +761,124 @@ it("invalidates cross-view application, crew, nav-badge, and activity caches on 
   expect(state.invalidateTutorApplications).toHaveBeenCalledTimes(1);
   expect(state.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
   expect(state.invalidateActivitySummary).toHaveBeenCalledTimes(1);
+});
+
+it("replaces future-tense Expires copy on expired, used, and unavailable codes and transitions active codes via serverNow (#1006)", () => {
+  // 1. Expired code shows past-tense Expired {date}, never Expires {date}.
+  state.status = "expired";
+  state.expiresAt = new Date("2026-09-10T00:00:00.000Z");
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.filter.all }),
+  );
+  expect(screen.getByText(/Expired Sep 10, 2026/)).toBeTruthy();
+  expect(screen.queryByText(/Expires /)).toBeNull();
+  cleanup();
+
+  // 2. Used code shows Used {date} when usedAt is recorded, never Expires {date}.
+  state.status = "used";
+  state.usedAt = new Date("2026-09-12T00:00:00.000Z");
+  state.expiresAt = new Date("2026-09-19T00:00:00.000Z");
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.filter.all }),
+  );
+  expect(screen.getByText(/Used Sep 12, 2026/)).toBeTruthy();
+  expect(screen.queryByText(/Expires /)).toBeNull();
+  cleanup();
+
+  // 3. Unavailable code omits future-tense Expires {date}.
+  state.status = "unavailable";
+  state.statusReason = "applicationInvalid";
+  state.usedAt = null;
+  state.expiresAt = new Date("2099-10-16T00:00:00.000Z");
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.filter.all }),
+  );
+  expect(screen.queryByText(/Expires /)).toBeNull();
+  cleanup();
+
+  // 4. Active code anchored to serverNow stays active under skewed browser clock and expires at monotonic boundary.
+  vi.useFakeTimers();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  vi.setSystemTime(new Date("2026-12-01T08:00:00.000Z"));
+  state.status = "active";
+  state.statusReason = null;
+  state.serverNow = serverNow;
+  state.expiresAt = new Date(serverNow.getTime() + 5_000);
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.filter.all }),
+  );
+  expect(screen.getByText(/Expires Oct 1, 2026/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: messages.admin.registrationCodes.copy })).toBeTruthy();
+
+  perfNow += 5_000;
+  act(() => {
+    vi.advanceTimersByTime(5_000);
+  });
+  expect(screen.getByText(/Expired Oct 1, 2026/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: messages.admin.registrationCodes.copy })).toBeNull();
+  vi.useRealTimers();
+});
+
+it("shares parent monotonic clock with lazily expanded ShareCard and keeps Dismiss reachable when an issued code expires (#1006)", async () => {
+  vi.useFakeTimers();
+  perfNow = 1_000;
+  vi.spyOn(performance, "now").mockImplementation(() => perfNow);
+  const serverNow = new Date("2026-10-01T08:00:00.000Z");
+  state.status = "active";
+  state.serverNow = serverNow;
+  state.expiresAt = new Date(serverNow.getTime() + 5_000);
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.filter.all }),
+  );
+
+  // 1. Expand row AFTER monotonic time has already moved 4 s forward, then move past expiry pre-timer.
+  perfNow += 4_000;
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${messages.admin.registrationCodes.expand}: ${state.label}`,
+    }),
+  );
+  perfNow += 2_000; // Total elapsed since serverNow is 6 s (> 5 s), before timer ran.
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.exportImage }),
+  );
+  expect(downloadCardImage).not.toHaveBeenCalled();
+  // Parent sync flipped the code to expired immediately.
+  expect(screen.getByText(/Expired Oct 1, 2026/)).toBeTruthy();
+  cleanup();
+
+  // 2. Freshly issued ShareCard retains a reachable Dismiss button after expiring while open.
+  perfNow = 1_000;
+  state.expiresAt = new Date(serverNow.getTime() + 10_000);
+  show(false, "en");
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.registrationCodes.issue }),
+  );
+  const issueDialog = confirmReviewDialog(
+    messages.admin.registrationCodes.issue,
+    "Demo expiry dismiss check",
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  fireEvent.click(within(issueDialog).getByRole("button", { name: "Close" }));
+  expect(
+    screen.getByRole("button", { name: messages.common.dismiss }),
+  ).toBeTruthy();
+  perfNow += 10_000;
+  act(() => {
+    vi.advanceTimersByTime(10_000);
+  });
+  // Dismiss stays reachable even after the freshly issued card becomes inactive/expired.
+  const dismiss = screen.getByRole("button", { name: messages.common.dismiss });
+  fireEvent.click(dismiss);
+  expect(screen.queryByRole("button", { name: messages.common.dismiss })).toBeNull();
+  vi.useRealTimers();
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -8,6 +8,10 @@ import { tutorDirectoryHref } from "~/lib/tutor-directory-link";
 import { ShareCard } from "~/app/(admin)/admin/registration-codes/share-card";
 import { useReadOnly } from "./read-only";
 import { useSessionAccessDenied } from "./session-view-state";
+import {
+  parseServerNowMs,
+  useServerBoundaryClockState,
+} from "./use-server-clock";
 import { Button } from "./ui/button";
 import { Modal } from "./ui/modal";
 import { InlineNotice, StatePanel } from "./ui/patterns";
@@ -27,10 +31,7 @@ export function ApplicationAccountSetupButton({
 }) {
   const t = useTranslations();
   const readOnly = useReadOnly();
-  const [opening, setOpening] = useState<{
-    origin: string;
-    time: number;
-  } | null>(null);
+  const [origin, setOrigin] = useState<string | null>(null);
   if (readOnly) return null;
   return (
     <>
@@ -39,20 +40,17 @@ export function ApplicationAccountSetupButton({
         className="link inline-flex min-h-11 max-w-full items-center text-sm break-words disabled:text-slate-500 lg:min-h-8"
         aria-haspopup="dialog"
         disabled={disabled}
-        onClick={() =>
-          setOpening({ origin: window.location.origin, time: Date.now() })
-        }
+        onClick={() => setOrigin(window.location.origin)}
       >
         {label ?? t("admin.applications.setupAccount")}
       </button>
-      {opening && !disabled && (
+      {origin !== null && !disabled && (
         <ApplicationAccountSetupDialog
           key={applicationId}
           applicationId={applicationId}
           name={name}
-          origin={opening.origin}
-          openedAt={opening.time}
-          onClose={() => setOpening(null)}
+          origin={origin}
+          onClose={() => setOrigin(null)}
         />
       )}
     </>
@@ -63,13 +61,11 @@ function ApplicationAccountSetupDialog({
   applicationId,
   name,
   origin,
-  openedAt,
   onClose,
 }: {
   applicationId: string;
   name: string;
   origin: string;
-  openedAt: number;
   onClose: () => void;
 }) {
   const t = useTranslations("applicationAccountSetup");
@@ -79,24 +75,27 @@ function ApplicationAccountSetupDialog({
     { refetchOnMount: "always", staleTime: 0, gcTime: 0, retry: false },
   );
   const denied = useSessionAccessDenied(query);
-  // Browser context is captured by the open event, keeping render deterministic.
-  const [clock, setClock] = useState(openedAt);
   const [copyResult, setCopyResult] = useState<{
     invitationId: string;
     status: "copied" | "copyFailed";
   } | null>(null);
-  const expiresAt = query.data?.invitation?.expiresAt.getTime();
-  useEffect(() => {
-    if (expiresAt === undefined || expiresAt <= clock) return;
-    // An open share card must stop offering a code when its deadline passes.
-    const timeout = window.setTimeout(
-      () => setClock(Date.now()),
-      Math.min(Math.max(0, expiresAt - Date.now() + 1), 2_147_483_647),
-    );
-    return () => window.clearTimeout(timeout);
-  }, [expiresAt, clock]);
+  const expiresAtMs = query.data?.invitation
+    ? new Date(query.data.invitation.expiresAt).getTime()
+    : undefined;
+  const boundaries = useMemo(
+    () =>
+      expiresAtMs !== undefined && Number.isFinite(expiresAtMs)
+        ? [expiresAtMs]
+        : [],
+    [expiresAtMs],
+  );
+  const { nowMs, readNowMs, syncNow } = useServerBoundaryClockState(
+    parseServerNowMs(query.data?.serverNow),
+    boundaries,
+  );
   const ready = !!query.data && !query.error && !query.isFetching && !denied;
-  const expired = expiresAt !== undefined && expiresAt <= clock;
+  const expired =
+    expiresAtMs !== undefined && nowMs !== undefined && expiresAtMs <= nowMs;
   const state =
     expired && query.data?.state === "active" ? "expired" : query.data?.state;
   const invitation = ready && !expired ? query.data?.invitation : null;
@@ -106,7 +105,6 @@ function ApplicationAccountSetupDialog({
       disabled={query.isFetching}
       onClick={() => {
         setCopyResult(null);
-        setClock(Date.now());
         void query.refetch();
       }}
     >
@@ -115,9 +113,12 @@ function ApplicationAccountSetupDialog({
   );
   async function copyCode() {
     if (!invitation) return;
-    const now = Date.now();
-    if (invitation.expiresAt.getTime() <= now) {
-      setClock(now);
+    const liveNowMs = readNowMs();
+    if (
+      liveNowMs !== undefined &&
+      new Date(invitation.expiresAt).getTime() <= liveNowMs
+    ) {
+      syncNow();
       return;
     }
     try {
@@ -173,6 +174,11 @@ function ApplicationAccountSetupDialog({
             <ShareCard
               code={invitation.code}
               expiresAt={invitation.expiresAt}
+              serverNow={query.data?.serverNow}
+              readNowMs={readNowMs}
+              onExpired={() => {
+                syncNow();
+              }}
               registerUrl={`${origin}/register`}
               kind="TUTOR"
               actions={

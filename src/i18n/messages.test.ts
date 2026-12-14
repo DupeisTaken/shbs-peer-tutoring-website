@@ -1312,9 +1312,23 @@ describe("UI copy regressions (#1056)", () => {
           m.tutor.interviews.decisionCommentLabel,
         ],
         ["monthlyHours.invalidDay", m.monthlyHours.invalidDay],
+        [
+          "workflow.subjectDropCooldownEnded",
+          m.workflow.subjectDropCooldownEnded,
+        ],
+        [
+          "workflow.subjectDropReopenBlockedByAbort",
+          m.workflow.subjectDropReopenBlockedByAbort,
+        ],
+        ["admin.registrationCodes.expiredOn", m.admin.registrationCodes.expiredOn],
+        ["admin.registrationCodes.usedOn", m.admin.registrationCodes.usedOn],
+        ["workflows.appealDeadlinePassed", m.workflows.appealDeadlinePassed],
       ] as const) {
         expect(value.trim(), `${locale}.${key}`).not.toBe("");
       }
+      expect(m.admin.registrationCodes.expiredOn, `${locale}: expiredOn`).toContain("{date}");
+      expect(m.admin.registrationCodes.usedOn, `${locale}: usedOn`).toContain("{date}");
+      expect(m.workflows.appealDeadlinePassed, `${locale}: appealDeadlinePassed`).toContain("{date}");
     }
   });
 });

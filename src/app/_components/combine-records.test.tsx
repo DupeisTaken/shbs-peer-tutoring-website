@@ -233,6 +233,7 @@ it("cancels the original invitation scope after a group grows and requires a fre
   const pendingReview = { ...preview(), personId: "review-person", alreadyTogether: true, outcome: "REVIEW_REQUIRED", blockers: [blocker] };
   fixture.reviewGroup.mockResolvedValue(pendingReview);
   fixture.invitationStatus = {
+    serverNow: new Date("2026-10-01T00:00:00Z"),
     revision: "b".repeat(64),
     invitation: { email: "original@example.test", expiresAt: new Date("2026-11-01") },
     attempt: { attemptId: "original-attempt", status: "PUBLISHED", email: "original@example.test", expiresAt: new Date("2026-11-01") },
@@ -343,6 +344,7 @@ it.each(["PUBLISHED", "UNCERTAIN"] as const)(
     const saved = { attemptId: operationId, status: outcome, expiresAt: outcome === "PUBLISHED" ? new Date("2026-11-01") : null };
     fixture.invitationReceipt.mockResolvedValue(saved);
     fixture.invitationStatus = {
+      serverNow: new Date("2026-10-01T00:00:00Z"),
       revision: "e".repeat(64),
       invitation: outcome === "PUBLISHED" ? { email: "alumni@example.test", expiresAt: new Date("2026-11-01") } : null,
       attempt: { ...saved, email: "alumni@example.test" },

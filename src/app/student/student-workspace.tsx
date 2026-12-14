@@ -5,6 +5,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -36,6 +37,10 @@ import {
 import { getSessionReadReceipts } from "~/lib/session-read-receipts";
 import { studentAbortReasonHash } from "~/lib/student-abort-intent";
 import { useStudentSignupRestriction } from "./signup-restriction";
+import {
+  parseServerNowMs,
+  useServerBoundaryClock,
+} from "~/app/_components/use-server-clock";
 
 type Request = RouterOutputs["studentWorkflow"]["mine"][number];
 const noReadSubscription = () => () => undefined;
@@ -1133,8 +1138,28 @@ function CurrentRequest({
   const abortPending = row.reviews.some(
     (r) => r.kind === "STUDENT_ABORT" && r.state === "PENDING",
   );
-  const droppedSubjects = row.droppedSubjects ?? [];
+  const droppedSubjects = useMemo(
+    () => row.droppedSubjects ?? [],
+    [row.droppedSubjects],
+  );
   const droppedSubjectIds = droppedSubjects.map((drop) => drop.subjectId);
+  const dropBoundaries = useMemo(
+    () =>
+      droppedSubjects.flatMap((drop) => {
+        if (!drop.reopenEligibleAt) return [];
+        const ms = new Date(drop.reopenEligibleAt).getTime();
+        return Number.isFinite(ms) ? [ms] : [];
+      }),
+    [droppedSubjects],
+  );
+  const clockNowMs = useServerBoundaryClock(
+    parseServerNowMs(row.serverNow),
+    dropBoundaries,
+  );
+  const effectiveNow = useMemo(
+    () => (clockNowMs === undefined ? undefined : new Date(clockNowMs)),
+    [clockNowMs],
+  );
   const pendingDropSubjectIds = row.reviews.flatMap((review) => {
     if (review.kind !== "SUBJECT_DROP" || review.state !== "PENDING") return [];
     if (review.subjectId) return [review.subjectId];
@@ -1148,7 +1173,6 @@ function CurrentRequest({
   });
   const choiceIds = row.subjects.map((subject) => subject.id);
   const needsWithdrawal = requiresQuarterWithdrawal(row);
-  const now = new Date();
   return (
     <article
       ref={requestRef}
@@ -1305,18 +1329,17 @@ function CurrentRequest({
               </h5>
               <ul className="divide-y divide-slate-100">
                 {droppedSubjects.map((drop) => {
-                  const reopenable =
-                    !abortPending &&
-                    canReopenSubjectDrop(
-                      {
-                        kind: "SUBJECT_DROP",
-                        state: "APPROVED",
-                        subjectId: drop.subjectId,
-                        reopenEligibleAt: drop.reopenEligibleAt,
-                        reopenedAt: null,
-                      },
-                      now,
-                    );
+                  const cooldownEnded = canReopenSubjectDrop(
+                    {
+                      kind: "SUBJECT_DROP",
+                      state: "APPROVED",
+                      subjectId: drop.subjectId,
+                      reopenEligibleAt: drop.reopenEligibleAt,
+                      reopenedAt: null,
+                    },
+                    effectiveNow,
+                  );
+                  const reopenable = !abortPending && cooldownEnded;
                   return (
                     <li
                       key={drop.reviewId}
@@ -1332,8 +1355,12 @@ function CurrentRequest({
                           </span>
                         </div>
                         <p className="muted text-xs">
-                          {reopenable
-                            ? t("subjectDropReopenReady")
+                          {cooldownEnded
+                            ? t(
+                                abortPending
+                                  ? "subjectDropReopenBlockedByAbort"
+                                  : "subjectDropReopenReady",
+                              )
                             : drop.reopenEligibleAt
                               ? t("subjectDropLockedUntil", {
                                   date: format.dateTime(

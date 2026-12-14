@@ -17,6 +17,7 @@ import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   meInput: [] as Array<{ page?: number; cardsPage?: number; appealsPage?: number }>,
   meData: null as null | {
+    serverNow?: string;
     schedule: unknown[];
     sessions: Array<{
       session: {
@@ -313,5 +314,138 @@ describe("StudentPortal pagination, feedback invalidation, and appeal bounds (#1
     const dialog = screen.getByRole("dialog");
     const appealTextarea = within(dialog).getByRole<HTMLTextAreaElement>("textbox");
     expect(appealTextarea.maxLength).toBe(2000);
+  });
+
+  it("hides appeal deadlines on INVALID and already-appealed cards, shows elapsed copy, and gates appealability via serverNow (#1006)", () => {
+    vi.useFakeTimers();
+    let monotonic = 1_000;
+    vi.spyOn(performance, "now").mockImplementation(() => monotonic);
+    const serverNow = new Date("2026-10-01T08:00:00.000Z");
+    // Skew browser wall clock 30 days ahead of serverNow.
+    vi.setSystemTime(new Date("2026-11-01T08:00:00.000Z"));
+
+    mocks.meData = {
+      serverNow: serverNow.toISOString(),
+      schedule: [],
+      sessions: [],
+      sessionsMore: false,
+      cards: [
+        {
+          id: "card-invalid",
+          color: "YELLOW",
+          reviewStatus: "INVALID",
+          reason: "Voided card",
+          deadline: new Date("2026-09-01T00:00:00.000Z"),
+          hasExistingAppeal: false,
+        },
+        {
+          id: "card-appealed",
+          color: "YELLOW",
+          reviewStatus: "VALID",
+          reason: "Already appealed card",
+          deadline: new Date("2026-09-02T00:00:00.000Z"),
+          hasExistingAppeal: true,
+        },
+        {
+          id: "card-expired",
+          color: "RED",
+          reviewStatus: "VALID",
+          reason: "Expired window card",
+          deadline: new Date("2026-09-25T15:59:59.000Z"),
+          hasExistingAppeal: false,
+        },
+        {
+          id: "card-active",
+          color: "YELLOW",
+          reviewStatus: "PENDING",
+          reason: "Active in-window card",
+          deadline: new Date(serverNow.getTime() + 5_000),
+          hasExistingAppeal: false,
+        },
+      ],
+      cardsMore: false,
+      appeals: [],
+      appealsMore: false,
+    };
+
+    const queryClient = createTestQueryClient();
+    render(
+      <QueryClientProvider client={queryClient}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+          <StudentPortal view="support" viewScope="deadline-test" />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+
+    const invalidCard = screen.getByText("Voided card").parentElement!;
+    expect(invalidCard.textContent).not.toContain(en.workflows.deadline);
+    expect(within(invalidCard).queryByRole("button", { name: en.workflows.appeal })).toBeNull();
+
+    const appealedCard = screen.getByText("Already appealed card").parentElement!;
+    expect(appealedCard.textContent).not.toContain(en.workflows.deadline);
+    expect(
+      within(appealedCard).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.appeal,
+      }).disabled,
+    ).toBe(true);
+
+    const expiredCard = screen.getByText("Expired window card").parentElement!;
+    expect(expiredCard.textContent).toContain("Appeal deadline passed");
+    expect(
+      within(expiredCard).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.appeal,
+      }).disabled,
+    ).toBe(true);
+
+    // Skewed browser clock must NOT disable an appeal that is still open per serverNow.
+    const activeCard = screen.getByText("Active in-window card").parentElement!;
+    expect(activeCard.textContent).toContain(`${en.workflows.deadline}:`);
+    expect(
+      within(activeCard).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.appeal,
+      }).disabled,
+    ).toBe(false);
+
+    // Exact inclusive boundary: at deadline (5_000 ms), Appeal is still enabled; +1 ms disables and flips copy.
+    monotonic += 5_000;
+    act(() => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(
+      within(activeCard).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.appeal,
+      }).disabled,
+    ).toBe(false);
+
+    // Open the appeal modal right before expiry, then advance +1 ms -> modal Submit disables and shows notice.
+    fireEvent.click(
+      within(activeCard).getByRole("button", { name: en.workflows.appeal }),
+    );
+    const modal = screen.getByRole("dialog");
+    expect(
+      within(modal).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.submit,
+      }).disabled,
+    ).toBe(false);
+
+    monotonic += 1;
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(
+      within(modal).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.submit,
+      }).disabled,
+    ).toBe(true);
+    expect(modal.textContent).toContain("Appeal deadline passed");
+    expect(activeCard.textContent).toContain("Appeal deadline passed");
+    expect(
+      within(activeCard).getByRole<HTMLButtonElement>("button", {
+        name: en.workflows.appeal,
+      }).disabled,
+    ).toBe(true);
+
+    vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 });

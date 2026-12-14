@@ -14,6 +14,7 @@ export type ApplicationAccountSetup = {
     | "missing"
     | "conflict"
     | "notEligible";
+  serverNow: Date;
   tutorId: string | null;
   account: { name: string | null; username: string | null } | null;
   invitation: { id: string; code: string; expiresAt: Date } | null;
@@ -27,6 +28,7 @@ export async function applicationAccountSetup(
   now = new Date(),
 ): Promise<ApplicationAccountSetup> {
   const empty = {
+    serverNow: now,
     tutorId: null,
     account: null,
     invitation: null,
