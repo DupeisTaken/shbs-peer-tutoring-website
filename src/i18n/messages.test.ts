@@ -417,6 +417,8 @@ describe("English heading and navigation capitalization", () => {
     // Some rendered h1–h4, tab, panel, nav, dialog and disclosure labels use
     // domain keys instead of *Title/*Heading.
     const sectionHeadings = new Set([
+      "admin.interventions.staffManualIssuance",
+      "admin.interventions.staffCombineSection",
       "admin.tutees.addTutee",
       "nextRecruitment.tutor",
       "nextRecruitment.tutee",
@@ -1255,6 +1257,40 @@ describe("UI copy regressions (#1056)", () => {
     }
     for (const [key, value] of flattenMessages(zh)) {
       expect(value, `zh.${key}`).not.toMatch(/（必填）|\(必填\)/);
+    }
+  });
+
+  it("omits parenthetical (Last Resort) suffixes on warning-framed intervention headings across all bundled locales", () => {
+    const markerPattern =
+      /[(（]\s*(?:last[\s-]+resort|letzte[rs]?\s+(?:ausweg|mittel)|(?:έσχατη|τελευταία)\s+λύση|último\s+recurso|dernier\s+recours|최후(?:의)?\s*수단|最後(?:の)?手段|最終手段|最后(?:的)?手段)\s*[)）]/i;
+    expect(en.admin.interventions.staffManualIssuance).toBe(
+      "Manual Invitation Code",
+    );
+    expect(en.admin.interventions.staffCombineSection).toBe(
+      "Combine Duplicate Records",
+    );
+    expect(zh.admin.interventions.staffManualIssuance).toBe("手动签发邀请码");
+    expect(zh.admin.interventions.staffCombineSection).toBe("合并重复记录");
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const [key, value] of [
+        [
+          "admin.interventions.staffManualIssuance",
+          m.admin.interventions.staffManualIssuance,
+        ],
+        [
+          "admin.interventions.staffCombineSection",
+          m.admin.interventions.staffCombineSection,
+        ],
+      ] as const) {
+        expect(value.trim(), `${locale}.${key}`).not.toBe("");
+        expect(value, `${locale}.${key}`).not.toMatch(markerPattern);
+        expect(value, `${locale}.${key}`).not.toContain("(");
+        expect(value, `${locale}.${key}`).not.toContain("（");
+      }
+      for (const [key, value] of flattenMessages(m)) {
+        expect(value, `${locale}.${key}`).not.toMatch(markerPattern);
+      }
     }
   });
 
