@@ -4,7 +4,6 @@ import { WorkloadAssignmentConfirmation } from "~/app/_components/assignment-wor
 import { invalidateWorkloads } from "~/lib/workload-cache";
 import { isAssignableTutor } from "~/lib/assignment-qualification";
 import { QualifiedTutorSelect } from "~/app/_components/qualified-tutor-select";
-import { EmailDetails } from "~/app/_components/email-details";
 import { StudentRequestBoard } from "./student-request-board";
 import {
   DeclinedLegacySignupCard,
@@ -22,7 +21,7 @@ import {
   matchesRequestQueueFilter,
   type RequestQueueFilterValue,
 } from "./request-queue-filter";
-import { SignupInvalidityControls } from "~/app/_components/request-invalidity-controls";
+import { useSignupInvalidity } from "~/app/_components/request-invalidity-controls";
 import {
   InvalidityBadge,
   InvalidityNotice,
@@ -41,16 +40,30 @@ import {
   ParticipantName,
   participantNameLabel,
 } from "~/app/_components/participant-name";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import {
   isCurrentManualSignup,
   signupRequestGroup,
+  signupSourceLabel,
 } from "~/lib/signup-request-groups";
 
 import { api } from "~/trpc/react";
-import { formatWeekday, minToHm } from "~/lib/time";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
-import { DisclosureIcon } from "~/app/_components/icons";
+import { RequestContactTrigger } from "~/app/_components/request-contact-dialog";
+import { RequestAccountDialog } from "~/app/_components/request-account-dialog";
+import {
+  ActionMenu,
+  type ActionMenuItem,
+} from "~/app/_components/ui/action-menu";
+import {
+  DisclosureIcon,
+  FlagIcon,
+  MailIcon,
+  UserIcon,
+  WarningIcon,
+  XCircleIcon,
+} from "~/app/_components/icons";
+import { contactPreferenceMissingPhone } from "~/lib/contact-preference";
 import { useReadOnly } from "~/app/_components/read-only";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
 import { StatePanel } from "~/app/_components/ui/patterns";
@@ -71,12 +84,15 @@ type PendingTutee = InvalidityRecord & {
   signupSource: string;
   unverified?: boolean;
   englishName: string;
-  user?: ({ username: string | null } & RequestEmailOwner) | null;
-  owner?: RequestEmailOwner | null;
+  user?:
+    | ({ id?: string | null; username: string | null } & RequestEmailOwner)
+    | null;
+  owner?: ({ id?: string | null } & RequestEmailOwner) | null;
   gradeLevel: string | null;
   email: string | null;
   phone: string | null;
   preferredContact: string | null;
+  contactMissingPhone?: boolean | null;
   createdAt: Date;
   signupSubmittedAt: Date | null;
   updatedAt: Date;
@@ -104,14 +120,118 @@ function isUnverifiedSignupRequest(
   );
 }
 
-function availability(av: { slot: SlotLite }[], locale: string): string {
-  if (av.length === 0) return "—";
-  return av
-    .map(
-      (a) =>
-        `${formatWeekday(a.slot.dayOfWeek, locale)} ${minToHm(a.slot.startMin)}`,
-    )
-    .join(", ");
+function LegacyStaffActionMenu({
+  tutee,
+  displayName,
+  emailStatus,
+  fulfilled,
+  assignPending,
+  coordinator,
+  onOpenAccount,
+  onVerificationFeedback,
+}: {
+  tutee: PendingTutee;
+  displayName: string;
+  emailStatus: "verified" | "unverified" | "unknown" | null;
+  fulfilled: boolean;
+  assignPending: boolean;
+  coordinator: boolean;
+  onOpenAccount: () => void;
+  onVerificationFeedback: (
+    feedback: {
+      kind: "sent" | "unavailable" | "error";
+      message?: string;
+    } | null,
+  ) => void;
+}) {
+  const t = useTranslations();
+  const decline = useLegacySignupDecline();
+  const verifyAccount = api.admin.sendAccountVerification.useMutation({
+    onMutate: () => onVerificationFeedback(null),
+    onSuccess: (data) =>
+      onVerificationFeedback({
+        kind: data.emailed ? "sent" : "unavailable",
+      }),
+    onError: (error) =>
+      onVerificationFeedback({ kind: "error", message: error.message }),
+  });
+  const invalidityAction = useSignupInvalidity({
+    record: tutee,
+    name: displayName,
+    canFlag: !tutee.unverified && tutee.signupSource === "SELF_SERVICE",
+    coordinator,
+  });
+
+  const verificationOwner = tutee.user ?? tutee.owner;
+  const verificationUserId = verificationOwner?.id ?? null;
+  const canResendLegacySetup =
+    !tutee.isInvalid &&
+    Boolean(verificationUserId) &&
+    verificationOwner?.emailVerifiedAt === null &&
+    (emailStatus === "unverified" || Boolean(tutee.unverified));
+  const canDeclineLegacy =
+    !fulfilled && !tutee.unverified && !tutee.isInvalid && Boolean(decline);
+
+  const menuItems: ActionMenuItem[] = [
+    {
+      id: "view-account",
+      label: t("admin.requests.viewAccount"),
+      icon: <UserIcon className="h-3.5 w-3.5" />,
+      opensDialog: true,
+      onSelect: onOpenAccount,
+    },
+    ...(canResendLegacySetup && verificationUserId
+      ? [
+          {
+            id: "resend-setup",
+            label: t("admin.requests.resendSetupLink"),
+            icon: <MailIcon className="h-3.5 w-3.5" />,
+            disabled: verifyAccount.isPending,
+            onSelect: () =>
+              verifyAccount.mutate({ userId: verificationUserId }),
+          },
+        ]
+      : []),
+    ...(invalidityAction
+      ? [
+          {
+            id: "flag-invalid",
+            label: invalidityAction.label,
+            icon: <FlagIcon className="h-3.5 w-3.5" />,
+            separatorBefore: true,
+            opensDialog: true,
+            onSelect: invalidityAction.open,
+          },
+        ]
+      : []),
+    ...(canDeclineLegacy && decline
+      ? [
+          {
+            id: "decline",
+            label: t("admin.requests.decline"),
+            icon: <XCircleIcon className="h-3.5 w-3.5" />,
+            tone: "danger" as const,
+            separatorBefore: !invalidityAction,
+            opensDialog: true,
+            disabled: assignPending || decline.blocked(tutee),
+            onSelect: () =>
+              decline.open({
+                id: tutee.id,
+                updatedAt: tutee.updatedAt,
+                name: displayName,
+              }),
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <ActionMenu
+      label={t("admin.requests.actions")}
+      ariaLabel={`${t("admin.requests.actions")}: ${displayName}`}
+      items={menuItems}
+    />
+  );
 }
 
 function RequestCard({
@@ -144,14 +264,24 @@ function RequestCard({
     t("participantNames.unnamed"),
   );
   const format = useFormatter();
-  const locale = useLocale();
   const readOnly = useReadOnly();
+  const missingPhone =
+    !readOnly &&
+    !tutee.phone?.trim() &&
+    Boolean(
+      tutee.contactMissingPhone ??
+      contactPreferenceMissingPhone(tutee.preferredContact, tutee.phone),
+    );
   // Never compare masked observer addresses or infer proof from intake eligibility.
   const emailStatus = readOnly
     ? null
     : requestEmailStatus(tutee.email, tutee.user ?? tutee.owner);
   const account = api.account.me.useQuery().data;
-  const decline = useLegacySignupDecline();
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [verificationFeedback, setVerificationFeedback] = useState<{
+    kind: "sent" | "unavailable" | "error";
+    message?: string;
+  } | null>(null);
   const [confirmCourse, setConfirmCourse] = useState<{
     id: string;
     name: string;
@@ -210,11 +340,28 @@ function RequestCard({
       }
     : null;
   const activeTutors = tutors.filter((tu) => tu.active);
+  const legacySubjects = [
+    tutee.firstChoice
+      ? `${t("admin.requests.firstChoice")}: ${tutee.firstChoice.name}`
+      : null,
+    tutee.secondChoice
+      ? `${t("admin.requests.secondChoice")}: ${tutee.secondChoice.name}`
+      : null,
+  ].filter((value): value is string => Boolean(value));
+  const legacyStatusSummary = [
+    fulfilled ? t("admin.requests.fulfilled") : null,
+    tutee.isInvalid ? t("admin.requests.statusInvalid") : null,
+    tutee.signedRulebook
+      ? t("admin.requests.signed", { name: tutee.signatureName ?? "" })
+      : t("admin.requests.notSigned"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <div
       id={`request-signup-${tutee.id}`}
-      className={`card scroll-mt-6 p-5 ${fulfilled ? "bg-slate-50" : ""}`}
+      className={`card scroll-mt-6 overflow-hidden ${fulfilled ? "bg-slate-50/70" : ""}`}
     >
       {assignmentPayload && !tutee.isInvalid && (
         <WorkloadAssignmentConfirmation
@@ -229,46 +376,54 @@ function RequestCard({
           }
         />
       )}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2">
-          {/* The small glyph sits inside a full touch target; its color override is row-local. */}
-          <Button
-            variant="ghost"
-            size="compact"
-            className="shrink-0 px-0 lg:min-w-8 [&>span]:text-slate-600"
-            aria-expanded={!collapsed}
-            aria-controls={`${detailsId} ${choicesId}`}
-            aria-label={
-              collapsed
-                ? t("admin.requests.expand")
-                : t("admin.requests.collapse")
-            }
-            onClick={() => setCollapsed((c) => !c)}
-          >
-            <DisclosureIcon open={!collapsed} />
-          </Button>
-          <div className="min-w-0 space-y-1">
-            <p className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
-              <span className="badge-slate mr-2">#{order}</span>
+      {accountOpen && !readOnly && (
+        <RequestAccountDialog
+          name={displayName}
+          tuteeId={tutee.id}
+          onClose={() => setAccountOpen(false)}
+        />
+      )}
+      <div className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 md:flex-row md:items-center md:justify-between md:gap-4 lg:py-4">
+        <div className="min-w-0 flex-1">
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1">
+            {/* The small glyph sits inside a full touch target; its color override is row-local. */}
+            <Button
+              variant="ghost"
+              size="compact"
+              className="-ms-2.5 shrink-0 px-0 lg:-ms-2 lg:min-h-8 lg:min-w-8 [&>span]:text-slate-600"
+              aria-expanded={!collapsed}
+              aria-controls={`${detailsId} ${choicesId}`}
+              aria-label={
+                collapsed
+                  ? t("admin.requests.expand")
+                  : t("admin.requests.collapse")
+              }
+              onClick={() => setCollapsed((c) => !c)}
+            >
+              <DisclosureIcon open={!collapsed} />
+            </Button>
+            <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 pt-2.5 pb-0.5 text-[15px] leading-snug font-semibold text-slate-900 lg:min-h-8 lg:py-0">
+              <span className="text-sm font-semibold text-slate-600 tabular-nums">
+                #{order}
+              </span>
               <ParticipantName
                 name={tutee.englishName}
                 username={tutee.user?.username}
               />
-              <span className="ml-2">
-                <SignupSourceBadge source={tutee.signupSource} />
-              </span>
-              {tutee.gradeLevel
-                ? ` · ${t("admin.requests.grade", { grade: tutee.gradeLevel })}`
-                : ""}
+              {tutee.gradeLevel && (
+                <span className="text-sm font-normal text-slate-600">
+                  · {t("admin.requests.grade", { grade: tutee.gradeLevel })}
+                </span>
+              )}
               {fulfilled && (
-                <span className="badge-green ml-2 text-green-800">
+                <span className="badge-green text-green-800">
                   {t("admin.requests.fulfilled")}
                 </span>
               )}
               {tutee.isInvalid && <InvalidityBadge />}
               {tutee.bannedMatch && (
                 <span
-                  className="badge-red ml-2"
+                  className="badge-red"
                   title={t("admin.requests.banFlagTitle", {
                     fields: [
                       tutee.bannedMatch.name
@@ -288,204 +443,233 @@ function RequestCard({
                   {t("admin.requests.banFlag")}
                 </span>
               )}
+              <SignupSourceBadge source={tutee.signupSource} />
             </p>
-            <div id={detailsId}>
-              {!collapsed && (
-                <>
-                  <p className="muted text-xs">
+          </div>
+          <div
+            id={detailsId}
+            hidden={collapsed}
+            className="mt-1.5 space-y-1 md:ps-[38px] lg:mt-1 lg:ps-7"
+          >
+            {!collapsed && (
+              <>
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600">
+                  <span>
                     {t("admin.requests.submitted", {
                       when: format.dateTime(
                         new Date(tutee.signupSubmittedAt ?? tutee.createdAt),
                         { dateStyle: "medium", timeStyle: "short" },
                       ),
                     })}
-                  </p>
-                  <p className="muted">
-                    {t("admin.requests.available", {
-                      list: availability(tutee.availabilities, locale),
-                    })}
-                  </p>
-                  {tutee.preferredContact && (
-                    <p className="muted">
-                      {t("admin.requests.reach", {
-                        contact: tutee.preferredContact,
-                      })}
-                    </p>
-                  )}
-                  <p className="muted">
+                  </span>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <span>
                     {tutee.signedRulebook
                       ? t("admin.requests.signed", {
                           name: tutee.signatureName ?? "",
                         })
                       : t("admin.requests.notSigned")}
+                  </span>
+                </div>
+                {missingPhone && (
+                  <p className="flex items-start gap-1.5 text-xs font-medium text-amber-800">
+                    <WarningIcon className="mt-px h-3.5 w-3.5 shrink-0 text-amber-700" />
+                    <span>{t("admin.requests.missingPhoneHint")}</span>
                   </p>
-                </>
-              )}
-            </div>
+                )}
+              </>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap items-start gap-2">
-          {!readOnly &&
-            !tutee.unverified &&
-            tutee.signupSource === "SELF_SERVICE" && (
-              <SignupInvalidityControls
-                record={tutee}
-                name={displayName}
-                canFlag
-                coordinator={account?.role === "COORDINATOR"}
-              />
-            )}
-          {!fulfilled &&
-            !readOnly &&
-            !tutee.unverified &&
-            !tutee.isInvalid &&
-            decline && (
-              <Button
-                variant="danger"
-                size="compact"
-                className="shrink-0"
-                disabled={assign.isPending || decline.blocked(tutee)}
-                onClick={() =>
-                  decline.open({
-                    id: tutee.id,
-                    updatedAt: tutee.updatedAt,
-                    name: displayName,
-                  })
-                }
-              >
-                {t("admin.requests.decline")}
-              </Button>
-            )}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-0.5 md:shrink-0 md:justify-end md:pt-0">
+          <RequestContactTrigger
+            name={displayName}
+            phone={tutee.phone}
+            contact={tutee.preferredContact}
+            contactMissingPhone={tutee.contactMissingPhone}
+            email={emailStatus ? tutee.email : null}
+            emailStatus={emailStatus}
+            slots={tutee.availabilities.map((a) => a.slot)}
+            readOnly={readOnly}
+            subjects={legacySubjects}
+            gradeLevel={tutee.gradeLevel}
+            sourceLabel={t(`workflow.${signupSourceLabel(tutee.signupSource)}`)}
+            submittedAt={tutee.signupSubmittedAt ?? tutee.createdAt}
+            statusSummary={legacyStatusSummary}
+            onViewAccount={readOnly ? undefined : () => setAccountOpen(true)}
+          />
+          {!readOnly && (
+            <LegacyStaffActionMenu
+              tutee={tutee}
+              displayName={displayName}
+              emailStatus={emailStatus}
+              fulfilled={fulfilled}
+              assignPending={assign.isPending}
+              coordinator={account?.role === "COORDINATOR"}
+              onOpenAccount={() => setAccountOpen(true)}
+              onVerificationFeedback={setVerificationFeedback}
+            />
+          )}
         </div>
       </div>
+      {!readOnly &&
+        emailStatus !== "verified" &&
+        verificationFeedback &&
+        verificationFeedback.kind !== "error" && (
+          <p
+            role="status"
+            className="px-4 pb-4 text-sm text-slate-700 sm:px-5 lg:ps-12 lg:pe-5"
+          >
+            {t(
+              verificationFeedback.kind === "sent"
+                ? "accountProfile.sent"
+                : "accountProfile.deliveryUnavailable",
+            )}
+          </p>
+        )}
+      {!readOnly &&
+        emailStatus !== "verified" &&
+        verificationFeedback?.kind === "error" && (
+          <p
+            role="alert"
+            className="px-4 pb-4 text-sm text-red-700 sm:px-5 lg:ps-12 lg:pe-5"
+          >
+            {verificationFeedback.message}
+          </p>
+        )}
 
       {tutee.isInvalid && (
-        <div className="mt-3">
+        <div className="px-4 pb-4 sm:px-5 lg:ps-12 lg:pe-5">
           <InvalidityNotice />
         </div>
       )}
-      <div id={choicesId}>
-        {!collapsed && (
-          <div className="mt-3 ml-[3.25rem] flex flex-wrap items-center gap-x-2 text-sm lg:ml-10">
-            {emailStatus && (
-              <span>
-                {t("workflow.emailStatus", {
-                  status: t(
-                    emailStatus === "verified"
-                      ? "admin.requests.emailVerifiedShort"
-                      : emailStatus === "unverified"
-                        ? "admin.requests.emailUnverifiedShort"
-                        : "admin.requests.emailUnknownShort",
-                  ),
-                })}
-              </span>
-            )}
-            <EmailDetails
-              contactOnly
-              email={emailStatus ? tutee.email : null}
-              name={displayName}
-            />
-          </div>
-        )}
+      <div id={choicesId} hidden={collapsed}>
         {/* Assign each course choice to a tutor independently (workload shown in the dropdown). */}
         {!collapsed && tutee.unverified && (
-          <div className="muted mt-3 ml-[3.25rem] space-y-2 border-t border-slate-100 pt-3 lg:ml-10">
-            <p>
-              {t("admin.requests.firstChoice")}:{" "}
-              {tutee.firstChoice?.name ?? "—"}
-              {tutee.secondChoice
-                ? ` · ${t("admin.requests.secondChoice")}: ${tutee.secondChoice.name}`
-                : ""}
-            </p>
-            <p>{t("survey.awaitingHelp")}</p>
+          <div className="px-4 sm:px-5">
+            <div className="muted space-y-2 border-t border-slate-200/80 py-4 lg:ps-7">
+              <p>
+                {t("admin.requests.firstChoice")}:{" "}
+                {tutee.firstChoice?.name ?? "—"}
+                {tutee.secondChoice
+                  ? ` · ${t("admin.requests.secondChoice")}: ${tutee.secondChoice.name}`
+                  : ""}
+              </p>
+              <p>{t("survey.awaitingHelp")}</p>
+            </div>
           </div>
         )}
         {!collapsed && !tutee.unverified && (
-          <div className="mt-3 ml-[3.25rem] space-y-3 border-t border-slate-100 pt-3 lg:ml-10">
-            {positions.map((p) => {
-              const filled = !!p.course;
-              const assignedTo = filled
-                ? assigned.get(p.course!.name)
-                : undefined;
-              const isAssigned = !!assignedTo;
-              return (
-                <div key={p.key} className="flex flex-wrap items-center gap-2">
-                  {(isAssigned || readOnly || tutee.isInvalid) && (
-                    <span className="min-w-0 text-sm text-slate-700">
-                      {p.label}:{" "}
-                      <span className="font-medium">
-                        {filled
-                          ? p.course!.name
-                          : t("admin.requests.notProvided")}
-                      </span>
-                    </span>
-                  )}
-                  {isAssigned ? (
-                    <span className="badge-green">
-                      {t("admin.requests.assignedTo", { name: assignedTo })}
-                    </span>
-                  ) : readOnly || tutee.isInvalid ? (
-                    filled && (
-                      <span className="muted text-sm">
-                        {t("admin.requests.assignToTutor")}
-                      </span>
-                    )
-                  ) : (
-                    <>
-                      <QualifiedTutorSelect
-                        leading={
-                          <span className="min-w-0 text-sm text-slate-700">
-                            {p.label}:{" "}
-                            <span className="font-medium">
-                              {filled
-                                ? p.course!.name
-                                : t("admin.requests.notProvided")}
-                            </span>
+          <div className="px-4 sm:px-5">
+            <div className="border-t border-slate-200/80 py-4 lg:ps-7">
+              <div className="divide-y divide-slate-200/75">
+                {positions.map((p) => {
+                  const filled = !!p.course;
+                  const assignedTo = filled
+                    ? assigned.get(p.course!.name)
+                    : undefined;
+                  const isAssigned = !!assignedTo;
+                  const interactive =
+                    !isAssigned && !readOnly && !tutee.isInvalid;
+                  return (
+                    <div
+                      key={p.key}
+                      className={
+                        interactive
+                          ? "grid min-w-0 gap-x-5 gap-y-0 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,13.5rem)_minmax(0,1fr)]"
+                          : "grid min-w-0 items-center gap-x-5 gap-y-2 py-3.5 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,13.5rem)_minmax(0,1fr)]"
+                      }
+                    >
+                      <div
+                        className={`flex max-w-full min-w-0 flex-col lg:col-start-1 lg:self-center ${interactive ? "mb-2 lg:row-start-2 lg:mb-0" : ""}`}
+                      >
+                        <span
+                          className={`text-sm wrap-anywhere whitespace-normal ${
+                            filled
+                              ? "font-semibold text-slate-900"
+                              : "font-medium text-slate-500"
+                          }`}
+                        >
+                          {filled
+                            ? p.course!.name
+                            : t("admin.requests.notProvided")}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          {p.label}
+                        </span>
+                      </div>
+                      {isAssigned ? (
+                        <div className="min-w-0 lg:col-start-2">
+                          <span className="badge-green">
+                            {t("admin.requests.assignedTo", {
+                              name: assignedTo,
+                            })}
                           </span>
-                        }
-                        actions={
-                          <button
-                            className="btn-primary min-h-11 lg:min-h-10"
-                            disabled={
-                              !filled ||
-                              !picks[p.course!.name] ||
-                              assign.isPending
-                            }
-                            onClick={() => setConfirmCourse(p.course)}
-                          >
-                            {assign.isPending
-                              ? t("admin.requests.assigning")
-                              : t("admin.requests.assign")}
-                          </button>
-                        }
-                        label={t("admin.requests.assignToTutor")}
-                        disabled={!filled}
-                        subjectId={p.course?.id ?? ""}
-                        value={filled ? (picks[p.course!.name] ?? "") : ""}
-                        onChange={(value) => {
-                          setConfirmCourse(null);
-                          if (filled)
-                            setPicks((prev) => ({
-                              ...prev,
-                              [p.course!.name]: value,
-                            }));
-                        }}
-                        tutors={activeTutors}
-                      />
-                    </>
-                  )}
+                        </div>
+                      ) : readOnly || tutee.isInvalid ? (
+                        filled && (
+                          <span className="muted text-sm lg:col-start-2">
+                            {t("admin.requests.assignToTutor")}
+                          </span>
+                        )
+                      ) : (
+                        <QualifiedTutorSelect
+                          className="lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
+                          labelClassName="block text-xs font-medium text-slate-600"
+                          actions={
+                            <button
+                              className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
+                              disabled={
+                                !filled ||
+                                !picks[p.course!.name] ||
+                                assign.isPending
+                              }
+                              onClick={() => setConfirmCourse(p.course)}
+                            >
+                              {assign.isPending
+                                ? t("admin.requests.assigning")
+                                : t("workflow.assign")}
+                            </button>
+                          }
+                          label={
+                            filled
+                              ? t("workflow.chooseTutor", {
+                                  subject: p.course!.name,
+                                })
+                              : t("admin.requests.assignToTutor")
+                          }
+                          disabled={!filled}
+                          subjectId={p.course?.id ?? ""}
+                          value={filled ? (picks[p.course!.name] ?? "") : ""}
+                          onChange={(value) => {
+                            setConfirmCourse(null);
+                            if (filled)
+                              setPicks((prev) => ({
+                                ...prev,
+                                [p.course!.name]: value,
+                              }));
+                          }}
+                          tutors={activeTutors}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {assignApprovalId ? (
+                <div className="mt-4">
+                  <QueuedApprovalNotice approvalId={assignApprovalId} />
                 </div>
-              );
-            })}
-            {assignApprovalId ? (
-              <QueuedApprovalNotice approvalId={assignApprovalId} />
-            ) : (
-              assign.error && (
-                <p role="alert" className="text-sm text-red-600">
-                  {assign.error.message}
-                </p>
-              )
-            )}
+              ) : (
+                assign.error && (
+                  <p role="alert" className="mt-4 text-sm text-red-600">
+                    {assign.error.message}
+                  </p>
+                )
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -761,7 +945,7 @@ function RequestsPageContent() {
           }
         />
       ) : (
-        <div className="space-y-3">
+        <div className="space-y-4">
           <RequestQueueFilter
             value={observerFilter}
             onChange={setObserverFilter}

@@ -143,6 +143,7 @@ export function PairingTuteeDetails(props: Props) {
       )}
       {open && (
         <ProfileDialog
+          size="compact"
           title={`${name} · ${subject}`}
           onClose={() => setOpen(false)}
           pending={request.isPending || recall.isPending}

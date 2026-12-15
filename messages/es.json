@@ -1008,7 +1008,25 @@
       },
       "emailVerifiedShort": "Verificado",
       "emailUnverifiedShort": "Sin verificar",
-      "emailUnknownShort": "Verificación no registrada"
+      "emailUnknownShort": "Verificación no registrada",
+      "contactHeading": "Contacto",
+      "phone": "Teléfono: {phone}",
+      "missingPhoneHint": "No hay número de teléfono registrado para mensajes o llamadas.",
+      "contactAndAvailability": "Contacto y disponibilidad",
+      "contactAndAvailabilityTitle": "{name} · Contacto y disponibilidad",
+      "availabilityTitle": "{name} · Disponibilidad",
+      "details": "Detalles",
+      "actions": "Acciones",
+      "viewAccount": "Ver cuenta",
+      "resendSetupLink": "Reenviar enlace de configuración",
+      "signupDetailsTitle": "{name} · Detalles de inscripción",
+      "submissionSection": "Solicitud",
+      "subjectsRequested": "Materias solicitadas",
+      "gradeAndSource": "Grado y origen",
+      "submittedLabel": "Enviado",
+      "editedAtLabel": "Editado {when}",
+      "statusLabel": "Estado",
+      "statusInvalid": "Marcado como no válido"
     },
     "readOnly": {
       "banner": "Acceso de solo lectura al área de gestión: consulta los resúmenes permitidos; los datos de contacto personales están ocultos."
@@ -3005,16 +3023,19 @@
       },
       "placeholders": {
         "gradeLevel": "p. ej. 10",
-        "preferredContact": "p. ej. escríbeme al 555-123-4567, o por correo (mejor después de las 4 p. m.)",
+        "preferredContact": "p. ej. SMS tras las 4 p. m. o WeChat: id",
         "selectCourse": "Selecciona una materia…",
-        "signature": "Tu nombre completo"
+        "signature": "Tu nombre completo",
+        "phone": "p. ej. 555-123-4567"
       },
       "options": {
         "none": "— ninguna —"
       },
       "help": {
-        "preferredContact": "Indícanos la mejor forma y hora de contactarte sobre tu emparejamiento de tutoría.",
-        "multiSubjectAvailability": "Selecciona al menos {count} franjas horarias disponibles para tus {count} asignaturas solicitadas."
+        "preferredContact": "Elige un método arriba o indícanos la mejor forma y horario para contactarte sobre tu tutoría.",
+        "multiSubjectAvailability": "Selecciona al menos {count} franjas horarias disponibles para tus {count} asignaturas solicitadas.",
+        "phone": "Incluye un número de teléfono si prefieres que te enviemos un mensaje o te llamemos.",
+        "phoneNeededForContact": "Ingresa tu número de teléfono arriba para que podamos enviarte un mensaje o llamarte."
       },
       "noSlots": "Aún no se han publicado horarios. Vuelve más tarde.",
       "agree": "He leído y acepto cumplir la <policy>Política de {appTitle}</policy>.",
@@ -3022,7 +3043,14 @@
       "submitting": "Enviando…",
       "quarter": "Trimestre · {period}",
       "semester": "Semestre · {period}",
-      "unavailable": "Las solicitudes de tutoría aún no están abiertas. Vuelve más tarde o ponte en contacto con el equipo del programa."
+      "unavailable": "Las solicitudes de tutoría aún no están abiertas. Vuelve más tarde o ponte en contacto con el equipo del programa.",
+      "contactMethodLabel": "Método de contacto preferido",
+      "contactMethods": {
+        "email": "Correo electrónico",
+        "text": "Mensaje de texto / SMS",
+        "call": "Llamada telefónica",
+        "other": "Otro"
+      }
     },
     "tutorSignup": {
       "title": "Solicita ser tutor par",
@@ -3714,7 +3742,8 @@
     "reviewTitle": "Correo verificado — completa la revisión de cuenta",
     "requestIncomplete": "Inscripción incompleta",
     "requestConfirmed": "Solicitud confirmada",
-    "incompleteHelp": "Falta verificar el correo o completar la revisión final de la cuenta."
+    "incompleteHelp": "Falta verificar el correo o completar la revisión final de la cuenta.",
+    "phoneReview": "Teléfono: {phone}"
   },
   "workflow": {
     "actionFailed": "No se pudo confirmar esta acción. Tu borrador se mantiene.",
@@ -4404,7 +4433,8 @@
         "admin_updateRoomAvailability": "Actualizar franjas disponibles del aula",
         "admin_batchCreateRoomUnavailabilities": "Bloquear disponibilidad en varias aulas",
         "admin_batchDeleteRoomUnavailabilities": "Quitar periodos bloqueados en varias aulas",
-        "admin_batchUpdateRoomUnavailabilities": "Actualizar periodos bloqueados en varias aulas"
+        "admin_batchUpdateRoomUnavailabilities": "Actualizar periodos bloqueados en varias aulas",
+        "program_setSignupContactOptions": "Cambiar métodos de contacto y ejemplos de inscripción"
       },
       "decisionRequestHelp": "Aprobar y aplicar ejecuta la acción solicitada, incluso cuando esta consiste en rechazar una solicitud. Rechazar con comentarios descarta esta propuesta sin aplicar cambios. Añade una nota para explicar tu decisión.",
       "confirmPassword": "Confirma la contraseña de tu cuenta",
@@ -5771,7 +5801,28 @@
       "apScore": "Puntuación AP",
       "selfStudyNote": "Detalles del estudio autónomo"
     },
-    "requirementsHelp": "Requisitos de los campos y ajustes de correo"
+    "requirementsHelp": "Requisitos de los campos y ajustes de correo",
+    "contactOptions": {
+      "title": "Métodos de contacto y ejemplos",
+      "help": "Elige los métodos de contacto que pueden seleccionar los estudiantes y personaliza los ejemplos mostrados en el formulario. Las inscripciones existentes no cambian.",
+      "phoneSampleLabel": "Ejemplo de teléfono",
+      "contactSampleLabel": "Ejemplo de contacto predeterminado",
+      "samplesHelp": "Deja un ejemplo vacío para mantener el texto predeterminado traducido de cada idioma.",
+      "methodsHeading": "Métodos de contacto seleccionables",
+      "addMethod": "Agregar método",
+      "methodLabel": "Nombre del método",
+      "methodLabelPlaceholder": "p. ej. WeChat o Discord",
+      "methodSample": "Ejemplo de campo",
+      "requiresPhone": "Requiere número de teléfono",
+      "requiresPhoneBadge": "Requiere teléfono",
+      "moveUp": "Subir",
+      "moveDown": "Bajar",
+      "remove": "Eliminar",
+      "save": "Guardar opciones de contacto",
+      "propose": "Enviar para aprobación",
+      "restoreDefaults": "Restaurar valores predeterminados",
+      "saved": "Métodos de contacto y ejemplos guardados. Las nuevas inscripciones usarán estas opciones."
+    }
   },
   "courseGroups": {
     "title": "Materias y niveles",
@@ -9329,12 +9380,65 @@
     "enterId": "Ingresa un ID de registro.",
     "enterPastDate": "Introduce una fecha y hora válidas en el pasado.",
     "enterDurationRange": "Introduce un número entero de minutos entre {min} y {max}.",
-    "selectAtLeastSlotsForSubjects": "Selecciona al menos {count} franjas horarias para {count} asignaturas solicitadas."
+    "selectAtLeastSlotsForSubjects": "Selecciona al menos {count} franjas horarias para {count} asignaturas solicitadas.",
+    "enterPhoneForContact": "Ingresa tu número de teléfono para que podamos enviarte un mensaje o llamarte.",
+    "includePhoneInContact": "Incluye tu número de teléfono aquí si deseas que te enviemos un mensaje o te llamemos."
   },
   "disciplineIndicators": {
     "standingSummary": "Estado disciplinario: {red} rojas, {yellow} amarillas ({filled} de {total} casillas)",
     "redCard": "Tarjeta roja",
     "yellowCard": "Tarjeta amarilla",
     "cardCounts": "{red} rojas, {yellow} amarillas"
+  },
+  "requestAccount": {
+    "title": "{name} · Cuenta e historial",
+    "newStudent": "Estudiante nuevo",
+    "returningStudent": "Estudiante recurrente",
+    "suspended": "Suspendida",
+    "accountStatus": {
+      "registered": "Cuenta registrada",
+      "setup_pending": "Configuración pendiente",
+      "unlinked": "Sin cuenta vinculada"
+    },
+    "registeredLabel": "Cuenta registrada",
+    "notLinkedYet": "Aún sin vincular",
+    "accountLabel": "Cuenta",
+    "attendanceSummaryLabel": "Asistencia",
+    "sessionTotals": "{total, plural, one {# sesión} other {# sesiones}} ({present} presente)",
+    "noSessionsYet": "Sin sesiones aún",
+    "priorTermsCount": "{count, plural, one {# periodo anterior} other {# periodos anteriores}}",
+    "unlinkedAwaitingHint": "La cuenta se vinculará cuando el estudiante confirme su correo.",
+    "unlinkedLegacyHint": "Esta inscripción aún no está vinculada a una cuenta registrada.",
+    "otherRoles": "También activo como: {roles}",
+    "currentPairingsLabel": "Emparejamientos actuales",
+    "historicalPairingsTitle": "Emparejamientos históricos",
+    "sessionsTruncated": "Mostrando las 200 sesiones más recientes",
+    "noHistoricalPairings": "Aún no hay sesiones de asistencia registradas.",
+    "currentTermTag": "Periodo actual",
+    "pairingSessionsCount": "{count, plural, one {# sesión} other {# sesiones}}",
+    "pairingAttendanceBreakdown": "{present} presente · {excused} justificada · {unexcused} injustificada",
+    "openPairingLink": "Abrir emparejamiento",
+    "timeColumn": "Hora",
+    "participationDetailsTitle": "Detalles de participación",
+    "enrollmentsSectionTitle": "Historial de inscripciones y académico ({count})",
+    "noEnrollments": "Aún no hay registros de inscripción.",
+    "standingSectionTitle": "Disciplina y retiros ({cards} tarjetas · {removals} registros)",
+    "disciplineCardsHeading": "Tarjetas disciplinarias válidas",
+    "redCard": "Roja",
+    "yellowCard": "Amarilla",
+    "withdrawalsHeading": "Registros de retiro y baja",
+    "removalKind": {
+      "VOLUNTARY": "Retiro voluntario",
+      "PUNISHMENT": "Baja disciplinaria"
+    },
+    "removalState": {
+      "PENDING": "Pendiente",
+      "APPROVED": "Aprobada",
+      "DENIED": "Cancelada",
+      "RECALLED": "Retirada",
+      "REINSTATED": "Restablecida"
+    },
+    "cleanStanding": "No hay tarjetas disciplinarias válidas ni registros de retiro.",
+    "adminLinksLabel": "Abrir en Gestión"
   }
 }

@@ -14,7 +14,10 @@ const scalar = z
   .nullish();
 // Projection emits null even when a source omitted the private field. Zod 4
 // requires unknown-valued keys unless their absence is explicitly accepted.
-const hidden = z.unknown().optional().transform(() => null);
+const hidden = z
+  .unknown()
+  .optional()
+  .transform(() => null);
 function summary(fields: string, relations: z.ZodRawShape = {}, redacted = "") {
   return z.object({
     ...Object.fromEntries(
@@ -72,15 +75,12 @@ const subject = summary("id name baseName groupId levelId active createdAt", {
   level: level.nullish(),
   group: group.nullish(),
 });
-const room = summary(
-  "id name patrolOrder restrictToAllowedSlots createdAt",
-  {
-    allowedSlots: list(summary("slotId")).optional(),
-    unavailabilities: list(
-      summary("id roomId dayOfWeek startMin endMin createdAt", {}, "reason"),
-    ).optional(),
-  },
-);
+const room = summary("id name patrolOrder restrictToAllowedSlots createdAt", {
+  allowedSlots: list(summary("slotId")).optional(),
+  unavailabilities: list(
+    summary("id roomId dayOfWeek startMin endMin createdAt", {}, "reason"),
+  ).optional(),
+});
 const tutee = summary(
   "id englishName firstName lastName preferredName legacyName alternativeNames gradeLevel academicallyGraduated status firstChoiceId secondChoiceId signedRulebook signedAt createdAt updatedAt signupSource intakeTermId signupSubmittedAt historical historicalGrade",
   {
@@ -90,13 +90,17 @@ const tutee = summary(
     owner: account.nullish(),
     academic: academic.optional(),
     enrollmentPeriod: summary("schoolYear quarter").nullish(),
-    enrollmentCorrection: summary("schoolYear", { rawGrade: schoolGrade }).nullish(),
-    enrollmentOriginal: summary("schoolYear academicallyGraduated", { rawGrade: schoolGrade }).nullish(),
+    enrollmentCorrection: summary("schoolYear", {
+      rawGrade: schoolGrade,
+    }).nullish(),
+    enrollmentOriginal: summary("schoolYear academicallyGraduated", {
+      rawGrade: schoolGrade,
+    }).nullish(),
     firstChoice: subject.nullish(),
     secondChoice: subject.nullish(),
     availabilities: list(summary("tuteeId slotId", { slot })).optional(),
   },
-  "email phone preferredContact notes signatureName bannedMatch",
+  "email phone preferredContact contactMissingPhone notes signatureName bannedMatch",
 );
 // Observers need persisted room intent/shortage to read the timetable honestly. Draft
 // versions and the internal shortage deduplication signature remain staff-only fields.
@@ -317,7 +321,9 @@ export const managementReadModels = {
   }),
   "admin.patrolOrder": list(summary("id name patrolOrder")),
   "admin.crewRoster": list(
-    summary("id name canonicalName username tutor crewOnly status patrols hours"),
+    summary(
+      "id name canonicalName username tutor crewOnly status patrols hours",
+    ),
   ),
   "admin.crewSummary": summary(
     "patrols hours openFlags members openApplications openRequests",
@@ -331,7 +337,11 @@ export const managementReadModels = {
   ),
   "admin.crewIssuedCodes": list(summary("id name expiresAt", {}, "code")),
   "admin.crewRequests": list(
-    summary("id kind member canonicalName username eligibleAt approvable createdAt", {}, "reason"),
+    summary(
+      "id kind member canonicalName username eligibleAt approvable createdAt",
+      {},
+      "reason",
+    ),
   ),
   "admin.sessionFlags": list(
     summary(

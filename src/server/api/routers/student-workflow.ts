@@ -43,6 +43,8 @@ import {
 } from "~/server/student-workflow";
 import { resendSurveyResult, surveyLimit } from "~/server/student-survey";
 import { expireStudentRequests } from "~/server/student-request-state";
+import { getSignupSettingsBundle } from "~/server/program/signup-fields";
+import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
 import { TRPCError } from "@trpc/server";
 import { supersededPairingIds } from "~/server/participant-execution";
 import {
@@ -73,7 +75,10 @@ const reason = z.string().trim().min(1).max(2000);
 export const studentWorkflowRouter = createTRPCRouter({
   signupRestriction: protectedProcedure
     .input(
-      z.object({ displayedTermId: id.nullable(), snapshotKey: z.string().uuid() }),
+      z.object({
+        displayedTermId: id.nullable(),
+        snapshotKey: z.string().uuid(),
+      }),
     )
     .query(({ ctx }) =>
       readCurrentStudentSignupRestriction(ctx.db, ctx.session.user.id),
@@ -338,7 +343,9 @@ export const studentWorkflowRouter = createTRPCRouter({
     ),
   abortReceipt: protectedProcedure
     .input(
-      z.object({ id, ticket, reasonHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+      z
+        .object({ id, ticket, reasonHash: z.string().regex(/^[a-f0-9]{64}$/) })
+        .strict(),
     )
     .query(({ ctx, input }) =>
       studentAbortReceipt(
@@ -482,7 +489,12 @@ export const studentWorkflowRouter = createTRPCRouter({
       },
       include: {
         pairing: { select: { termId: true } },
-        tutee: { include: { availabilities: { include: { slot: true } } } },
+        tutee: {
+          include: {
+            user: { select: { email: true } },
+            availabilities: { include: { slot: true } },
+          },
+        },
       },
     });
     const activeMembers = assigned
@@ -492,7 +504,12 @@ export const studentWorkflowRouter = createTRPCRouter({
         tuteeId: member.tuteeId,
         termId: member.pairing.termId,
       }));
-    const [requestSourcesByKey, legacyReviews] = await Promise.all([
+    const [
+      requestSourcesByKey,
+      legacyReviews,
+      signupSettingsBundle,
+      callerTutor,
+    ] = await Promise.all([
       batchStudentScheduleRequestSources(
         ctx.db,
         ctx.session.tutorId,
@@ -506,13 +523,21 @@ export const studentWorkflowRouter = createTRPCRouter({
             },
           })
         : Promise.resolve([]),
+      getSignupSettingsBundle(ctx.db),
+      ctx.db.tutor.findUnique({
+        where: { id: ctx.session.tutorId },
+        select: { status: true },
+      }),
     ]);
+    const activeTutor =
+      callerTutor?.status === "ACTIVE" && ctx.portalAccess.canParticipate;
     return assigned.map((a) => {
-      const sources =
-        a.tutee.status === "INACTIVE"
-          ? []
-          : (requestSourcesByKey.get(`${a.pairingId}:${a.tuteeId}`)?.sources ??
-            []);
+      const activeMember = a.tutee.status !== "INACTIVE";
+      const canViewContact = activeTutor && activeMember;
+      const sources = activeMember
+        ? (requestSourcesByKey.get(`${a.pairingId}:${a.tuteeId}`)?.sources ??
+          [])
+        : [];
       const unverified = sources.filter((source) => !source.verified);
       const deadlines = unverified
         .flatMap((source) =>
@@ -522,6 +547,28 @@ export const studentWorkflowRouter = createTRPCRouter({
       const edits = sources
         .flatMap((source) => (source.editedAt ? [source.editedAt] : []))
         .sort((left, right) => +right - +left);
+      const trimmedUserEmail = a.tutee.user?.email?.trim();
+      const trimmedTuteeEmail = a.tutee.email?.trim();
+      const resolvedEmail =
+        trimmedUserEmail && trimmedUserEmail.length > 0
+          ? trimmedUserEmail
+          : trimmedTuteeEmail && trimmedTuteeEmail.length > 0
+            ? trimmedTuteeEmail
+            : null;
+      const email = canViewContact ? resolvedEmail : null;
+      const phone =
+        canViewContact && a.tutee.phone?.trim() ? a.tutee.phone.trim() : null;
+      const contact =
+        canViewContact && a.tutee.preferredContact?.trim()
+          ? a.tutee.preferredContact.trim()
+          : null;
+      const contactMissingPhone = canViewContact
+        ? missingPhoneForStoredContact(
+            contact,
+            phone,
+            signupSettingsBundle.contactConfig,
+          )
+        : false;
       return {
         tuteeId: a.tuteeId,
         pairingId: a.pairingId,
@@ -529,7 +576,11 @@ export const studentWorkflowRouter = createTRPCRouter({
         editedAt: edits[0] ?? null,
         verified: !unverified.length,
         verificationDueAt: deadlines[0] ?? null,
-        slots: a.tutee.availabilities.map((x) => x.slot),
+        email,
+        phone,
+        contact,
+        contactMissingPhone,
+        slots: canViewContact ? a.tutee.availabilities.map((x) => x.slot) : [],
         // A pending review for one request cannot block selecting another source.
         pending: sources.length
           ? sources.every((source) => source.pending)
@@ -542,7 +593,17 @@ export const studentWorkflowRouter = createTRPCRouter({
     });
   }),
   rejectSchedule: activeTutorProcedure
-    .input(z.object({ tuteeId: id, pairingId: id, surveyId: id.optional(), reason, ticket }).strict())
+    .input(
+      z
+        .object({
+          tuteeId: id,
+          pairingId: id,
+          surveyId: id.optional(),
+          reason,
+          ticket,
+        })
+        .strict(),
+    )
     .mutation(({ ctx, input }) =>
       applyScheduleRejection(
         ctx.db,
@@ -559,6 +620,11 @@ export const studentWorkflowRouter = createTRPCRouter({
     .input(z.object({ tuteeId: id, pairingId: id }).strict())
     .query(async ({ ctx, input }) => {
       await expireStudentRequests(ctx.db);
-      return studentScheduleRequestSources(ctx.db, ctx.session.tutorId, input.tuteeId, input.pairingId);
+      return studentScheduleRequestSources(
+        ctx.db,
+        ctx.session.tutorId,
+        input.tuteeId,
+        input.pairingId,
+      );
     }),
 });

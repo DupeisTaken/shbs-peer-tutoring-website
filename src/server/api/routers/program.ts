@@ -27,7 +27,10 @@ import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { getEmailDeliveryStatus } from "~/server/email/delivery-status";
 import { resendStuckEmails } from "~/server/email/resend-stuck";
 import { notificationLockCategories } from "~/lib/notification-categories";
-import { notificationLocksInput, saveNotificationLocks } from "~/server/program/notification-locks";
+import {
+  notificationLocksInput,
+  saveNotificationLocks,
+} from "~/server/program/notification-locks";
 
 import {
   getProgramTimeZone,
@@ -56,7 +59,8 @@ import {
   signupFormSchema,
   fieldStateSchema,
 } from "~/lib/signup-fields";
-import { getSignupSettings } from "~/server/program/signup-fields";
+import { tuteeContactConfigInputSchema } from "~/lib/signup-contact-config";
+import { getSignupSettingsBundle } from "~/server/program/signup-fields";
 import { profilePolicySchema } from "~/lib/profile-policy";
 import { getProfilePolicy } from "~/server/program/profile-policy";
 import { lockUsernameNamespace } from "~/server/auth/username";
@@ -174,7 +178,12 @@ export const programRouter = createTRPCRouter({
     ctx.db.programCalendarDay.findMany({
       where: { active: true },
       orderBy: { date: "asc" },
-      select: { date: true, endDate: true, reason: true, schedulingEffect: true },
+      select: {
+        date: true,
+        endDate: true,
+        reason: true,
+        schedulingEffect: true,
+      },
     }),
   ),
   // Participants read only bounded calendar facts; staff notes and editor history stay private.
@@ -210,17 +219,33 @@ export const programRouter = createTRPCRouter({
     canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
   })),
   calendarImpact: adminProcedure
-    .input(z.object({
-      date: programCalendarDate,
-      endDate: programCalendarDate,
-      schedulingEffect: z.enum(["NOTICE", "PAUSE_REGULAR"]).optional(),
-      expectedVersion: z.number().int().nonnegative(),
-      remove: z.boolean().optional(),
-    }).strict().refine((input) => input.endDate >= input.date, "Choose an inclusive date range."))
+    .input(
+      z
+        .object({
+          date: programCalendarDate,
+          endDate: programCalendarDate,
+          schedulingEffect: z.enum(["NOTICE", "PAUSE_REGULAR"]).optional(),
+          expectedVersion: z.number().int().nonnegative(),
+          remove: z.boolean().optional(),
+        })
+        .strict()
+        .refine(
+          (input) => input.endDate >= input.date,
+          "Choose an inclusive date range.",
+        ),
+    )
     .query(async ({ ctx, input }) => {
-      const current = await ctx.db.programCalendarDay.findUnique({ where: { date: input.date } });
-      if ((current?.version ?? 0) !== input.expectedVersion || (input.remove && !current?.active))
-        throw new TRPCError({ code: "CONFLICT", message: "The tutoring notice changed. Reload before reviewing." });
+      const current = await ctx.db.programCalendarDay.findUnique({
+        where: { date: input.date },
+      });
+      if (
+        (current?.version ?? 0) !== input.expectedVersion ||
+        (input.remove && !current?.active)
+      )
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "The tutoring notice changed. Reload before reviewing.",
+        });
       return previewProgramCalendarImpact(ctx.db, input);
     }),
   setCalendarDay: adminOnlyProcedure
@@ -394,14 +419,16 @@ export const programRouter = createTRPCRouter({
       }),
     ),
   // Coordinators propose changes; Admin/Head apply them directly.
-  signupFieldSettings: adminProcedure.query(async ({ ctx }) => ({
-    fields: await getSignupSettings(ctx.db),
-    canEdit: ["ADMIN", "HEAD", "COORDINATOR"].includes(ctx.session.role),
-    canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
-    secondaryEmailBindingEnabled:
-      (await ctx.db.programSettings.findUnique({ where: { id: "program" } }))
-        ?.secondaryEmailBindingEnabled ?? true,
-  })),
+  signupFieldSettings: adminProcedure.query(async ({ ctx }) => {
+    const bundle = await getSignupSettingsBundle(ctx.db);
+    return {
+      fields: bundle.fields,
+      contactConfig: bundle.contactConfig,
+      canEdit: ["ADMIN", "HEAD", "COORDINATOR"].includes(ctx.session.role),
+      canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
+      secondaryEmailBindingEnabled: bundle.secondaryEmailBindingEnabled,
+    };
+  }),
   setSignupField: adminOnlyProcedure
     .input(
       z
@@ -429,7 +456,8 @@ export const programRouter = createTRPCRouter({
           "ADMIN",
           "HEAD",
         ]);
-        const fields = await getSignupSettings(tx);
+        const bundle = await getSignupSettingsBundle(tx);
+        const fields = bundle.fields;
         const before = fields[input.form][input.field];
         if (before !== input.expectedState)
           throw new TRPCError({
@@ -437,10 +465,16 @@ export const programRouter = createTRPCRouter({
             message: "The field changed. Reload settings and try again.",
           });
         fields[input.form][input.field] = input.state;
+        const stored = {
+          ...fields,
+          ...(bundle.hasStoredContactConfig
+            ? { tuteeContact: bundle.contactConfig }
+            : {}),
+        };
         await tx.programSettings.upsert({
           where: { id: "program" },
-          create: { id: "program", signupFields: fields },
-          update: { signupFields: fields },
+          create: { id: "program", signupFields: stored },
+          update: { signupFields: stored },
         });
         await tx.auditLog.create({
           data: {
@@ -454,6 +488,62 @@ export const programRouter = createTRPCRouter({
           },
         });
         return { ok: true };
+      }),
+    ),
+  setSignupContactOptions: adminOnlyProcedure
+    .input(
+      tuteeContactConfigInputSchema
+        .extend({
+          expectedVersion: z.number().int().min(0),
+        })
+        .strict(),
+    )
+    .mutation(async ({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "signup-fields");
+        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
+          "ADMIN",
+          "HEAD",
+        ]);
+        const bundle = await getSignupSettingsBundle(tx);
+        const before = bundle.contactConfig;
+        if (before.version !== input.expectedVersion)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Contact options changed. Reload settings and try again.",
+          });
+        const nextConfig = {
+          version: before.version + 1,
+          methods: input.methods,
+          phoneSample: input.phoneSample,
+          contactSample: input.contactSample,
+        };
+        const stored = {
+          ...bundle.fields,
+          tuteeContact: nextConfig,
+        };
+        await tx.programSettings.upsert({
+          where: { id: "program" },
+          create: { id: "program", signupFields: stored },
+          update: { signupFields: stored },
+        });
+        await tx.auditLog.create({
+          data: {
+            userId: ctx.session.user.id,
+            userName: ctx.session.user.name,
+            entity: "ProgramSettings",
+            entityId: "program",
+            operation: "program.setSignupContactOptions",
+            action: "Changed signup contact methods and samples",
+            details: {
+              before,
+              after: nextConfig,
+              existingSubmissionsPreserved: true,
+            },
+          },
+        });
+        return { ok: true, contactConfig: nextConfig };
       }),
     ),
   // Separate diagnostics keep slow SMTP authentication out of immediate settings reads.
@@ -489,13 +579,22 @@ export const programRouter = createTRPCRouter({
     };
   }),
   notificationLockSettings: adminProcedure.query(async ({ ctx }) => {
-    const settings = await ctx.db.programSettings.findUnique({ where: { id: "program" }, select: { notificationLocks: true } });
+    const settings = await ctx.db.programSettings.findUnique({
+      where: { id: "program" },
+      select: { notificationLocks: true },
+    });
     return {
-      categories: notificationLockCategories(settings?.notificationLocks).map((row) => ({ ...row, badgeAvailable: row.category !== "reminders" })),
+      categories: notificationLockCategories(settings?.notificationLocks).map(
+        (row) => ({ ...row, badgeAvailable: row.category !== "reminders" }),
+      ),
       canEdit: ["ADMIN", "HEAD"].includes(ctx.session.role),
     };
   }),
-  setNotificationLocks: adminOnlyProcedure.input(notificationLocksInput).mutation(({ ctx, input }) => saveNotificationLocks(ctx.db, input, ctx.session.user)),
+  setNotificationLocks: adminOnlyProcedure
+    .input(notificationLocksInput)
+    .mutation(({ ctx, input }) =>
+      saveNotificationLocks(ctx.db, input, ctx.session.user),
+    ),
   setEmailNotifications: adminOnlyProcedure
     .input(z.object({ enabled: z.boolean(), expectedEnabled: z.boolean() }))
     .mutation(async ({ ctx, input }) =>
@@ -532,7 +631,9 @@ export const programRouter = createTRPCRouter({
           await tx.emailDelivery.updateMany({
             where: {
               status: "PENDING",
-              category: { notIn: ["security", "request_service", "school_hours"] },
+              category: {
+                notIn: ["security", "request_service", "school_hours"],
+              },
             },
             data: { status: "SKIPPED", completedAt: new Date() },
           });
@@ -540,7 +641,12 @@ export const programRouter = createTRPCRouter({
           // availability may block delivery, but must not discard that evidence.
           await tx.emailDelivery.updateMany({
             where: { status: "PENDING", category: "school_hours" },
-            data: { status: "BLOCKED", completedAt: new Date(), leaseUntil: null, lastError: "EMAIL_OFF" },
+            data: {
+              status: "BLOCKED",
+              completedAt: new Date(),
+              leaseUntil: null,
+              lastError: "EMAIL_OFF",
+            },
           });
         }
         return { ok: true };
@@ -648,7 +754,12 @@ export const programRouter = createTRPCRouter({
           });
           return { timeZone: input.timeZone };
         });
-        if (changed && !deferred && "$connect" in ctx.db && !databaseScope.getStore()) {
+        if (
+          changed &&
+          !deferred &&
+          "$connect" in ctx.db &&
+          !databaseScope.getStore()
+        ) {
           invalidateProgramTimeZoneCache();
         }
         return result;

@@ -18,7 +18,7 @@ export function ProfileDialog({
   title: string;
   onClose: () => void;
   children: ReactNode;
-  size?: "default" | "wide";
+  size?: "compact" | "default" | "wide";
   /** This owner's write; children register independent writes with useDialogPending. */
   pending?: boolean;
   /** Optional semantic amber warning wrap for destructive or high-consequence reviews. */
@@ -36,12 +36,12 @@ export function ProfileDialog({
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}
-      className={`m-auto max-h-[min(88dvh,850px)] w-[calc(100%-2rem)] ${size === "wide" ? "max-w-4xl" : "max-w-2xl"} overflow-y-auto rounded-2xl border bg-white p-0 text-slate-900 backdrop:bg-slate-950/40 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
+      className={`m-auto max-h-[min(88dvh,850px)] w-[calc(100%-2rem)] ${size === "wide" ? "max-w-4xl" : size === "compact" ? "max-w-lg" : "max-w-2xl"} overflow-y-auto rounded-2xl border bg-white p-0 text-slate-900 backdrop:bg-slate-950/40 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
     >
       {(busy) => (
         <>
           <div
-            className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white py-4 ${size === "wide" ? "px-4 sm:px-6" : "px-5"}`}
+            className={`sticky top-0 z-10 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 bg-white py-4 ${size === "wide" ? "px-4 sm:px-6" : size === "compact" ? "px-6" : "px-5"}`}
           >
             {/* Long names and enlarged text may wrap without pushing Close out of reach. */}
             <h2
@@ -63,7 +63,7 @@ export function ProfileDialog({
           {/* Contain sticky table/action layers below the header. Equal z-indices
               otherwise let later body descendants paint over Close at deep scroll. */}
           <div
-            className={`relative z-0 space-y-4 ${size === "wide" ? "p-4 sm:p-6" : "p-5"}`}
+            className={`relative z-0 space-y-4 ${size === "wide" ? "p-4 sm:p-6" : size === "compact" ? "px-6 py-5" : "p-5"}`}
           >
             {children}
           </div>

@@ -168,6 +168,7 @@ const IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "program.setNameFields",
   "program.setCaptcha",
   "program.setSignupField",
+  "program.setSignupContactOptions",
   "program.setEmailNotifications",
   "program.setNotificationLocks",
   "program.setSecondaryEmailBinding",
@@ -755,9 +756,7 @@ export async function resolveApprovalProfileLockIds(
         });
         const tuteeIds = [
           ...new Set(
-            [survey?.tuteeId, savedTuteeId].filter(
-              (id): id is string => !!id,
-            ),
+            [survey?.tuteeId, savedTuteeId].filter((id): id is string => !!id),
           ),
         ];
         for (const tuteeId of tuteeIds) {
@@ -1346,7 +1345,8 @@ export const approvalRouter = createTRPCRouter({
         initialCheckpointAdapter === "ATTENDANCE";
       const attendanceApproval =
         initial && isAttendanceApproval(initial.operation);
-      const studentReviewApproval = initial?.operation === "studentWorkflow.resolveReview";
+      const studentReviewApproval =
+        initial?.operation === "studentWorkflow.resolveReview";
       const calendarApproval =
         !!initial && CALENDAR_APPROVAL_OPERATIONS.has(initial.operation);
       const profilePolicyApproval =
@@ -1405,9 +1405,12 @@ export const approvalRouter = createTRPCRouter({
             extractPayloadString(initial.payload, "key") === "QUARTER_SYSTEM"));
       const nextRecruitmentApproval =
         !!initial &&
-        ["program.prepareNextRecruitment", "admin.refresh", "admin.scheduleRefresh", "admin.cancelRefresh"].includes(
-          initial.operation,
-        );
+        [
+          "program.prepareNextRecruitment",
+          "admin.refresh",
+          "admin.scheduleRefresh",
+          "admin.cancelRefresh",
+        ].includes(initial.operation);
       const decisionIsolation = attendanceApproval
         ? ("ReadCommitted" as const)
         : ("Serializable" as const);
@@ -1509,7 +1512,9 @@ export const approvalRouter = createTRPCRouter({
                         initial.operation === "program.setNotificationLocks"
                       )
                         await lockEntity(tx, "email-notifications-setting");
-                      if (initial.operation === "program.setSecondaryEmailBinding")
+                      if (
+                        initial.operation === "program.setSecondaryEmailBinding"
+                      )
                         await lockEntity(tx, "secondary-email-binding-setting");
                       // Translation review race tests hold translation:destinations before updating
                       // reviewer/requester User rows; match N -> D -> account-profile -> User lock order.
@@ -1731,193 +1736,197 @@ export const approvalRouter = createTRPCRouter({
                         message:
                           "Enter your current password to confirm this change.",
                       });
-                  if (attendanceApproval)
-                    await lockAttendanceApprovalTarget(
+                    if (attendanceApproval)
+                      await lockAttendanceApprovalTarget(
+                        tx,
+                        request.operation,
+                        value,
+                        {
+                          prelockedPatrolId: attendancePatrolId,
+                          acquireDeferredDomainLocks: true,
+                        },
+                      );
+                    if (request.operation === "translationReview.decide") {
+                      const { assertTranslationReviewTarget } =
+                        await import("~/server/translation-destination");
+                      await assertTranslationReviewTarget(
+                        tx,
+                        request.operation,
+                        value,
+                      );
+                    }
+                    const targets = await proposalTargets(
                       tx,
                       request.operation,
-                      value,
-                      {
-                        prelockedPatrolId: attendancePatrolId,
-                        acquireDeferredDomainLocks: true,
-                      },
+                      request.payload,
+                      // Preserve legacy fingerprints: only recompute optional room
+                      // context when the immutable request originally captured it.
+                      Object.hasOwn(
+                        request.targets as object,
+                        "roomBlockContext",
+                      ),
+                      Object.hasOwn(
+                        request.targets as object,
+                        "authorityContext",
+                      ),
+                      request.requesterId,
+                      // Capture versions are chosen from stored evidence, never from
+                      // today's schema: pending pre-upgrade proposals stay compatible.
+                      !!evidence.reviewPresentation &&
+                        typeof evidence.reviewPresentation === "object" &&
+                        "version" in evidence.reviewPresentation &&
+                        evidence.reviewPresentation.version === 1,
+                      // Display references are independently versioned; existing
+                      // v1 presentation captures never acquire new joins at replay.
+                      !!evidence.reviewReferences &&
+                        typeof evidence.reviewReferences === "object" &&
+                        !Array.isArray(evidence.reviewReferences) &&
+                        "version" in evidence.reviewReferences &&
+                        evidence.reviewReferences.version === 1,
+                      { prelockedScope: true },
                     );
-                  if (request.operation === "translationReview.decide") {
-                    const { assertTranslationReviewTarget } =
-                      await import("~/server/translation-destination");
-                    await assertTranslationReviewTarget(
-                      tx,
-                      request.operation,
-                      value,
-                    );
-                  }
-                  const targets = await proposalTargets(
-                    tx,
-                    request.operation,
-                    request.payload,
-                    // Preserve legacy fingerprints: only recompute optional room
-                    // context when the immutable request originally captured it.
-                    Object.hasOwn(
-                      request.targets as object,
-                      "roomBlockContext",
-                    ),
-                    Object.hasOwn(
-                      request.targets as object,
-                      "authorityContext",
-                    ),
-                    request.requesterId,
-                    // Capture versions are chosen from stored evidence, never from
-                    // today's schema: pending pre-upgrade proposals stay compatible.
-                    !!evidence.reviewPresentation &&
-                      typeof evidence.reviewPresentation === "object" &&
-                      "version" in evidence.reviewPresentation &&
-                      evidence.reviewPresentation.version === 1,
-                    // Display references are independently versioned; existing
-                    // v1 presentation captures never acquire new joins at replay.
-                    !!evidence.reviewReferences &&
-                      typeof evidence.reviewReferences === "object" &&
-                      !Array.isArray(evidence.reviewReferences) &&
-                      "version" in evidence.reviewReferences &&
-                      evidence.reviewReferences.version === 1,
-                    { prelockedScope: true },
-                  );
-                  if (
-                    targets &&
-                    typeof targets === "object" &&
-                    !Array.isArray(targets)
-                  ) {
                     if (
-                      request.targets &&
-                      typeof request.targets === "object" &&
-                      !Array.isArray(request.targets) &&
-                      request.targets.reviewAuthority
-                    )
-                      targets.reviewAuthority = request.targets.reviewAuthority;
-                    if (evidence.participantSelfService)
-                      targets.participantSelfService = true;
-                    if (evidence.reviewPolicyVersion !== undefined)
-                      targets.reviewPolicyVersion = evidence.reviewPolicyVersion as number;
-                  }
-                  if (fingerprint(targets) !== request.fingerprint)
-                    throw new TRPCError({
-                      code: "CONFLICT",
-                      message:
-                        "The affected records changed. Reject this request and ask for a fresh proposal.",
-                    });
-                  const { createCaller } = await import("../root");
-                  // The allowlist and original input parser above precede this dynamic dispatch.
-                  const caller = createCaller({
-                    ...ctx,
-                    db,
-                  }) as unknown as Record<
-                    string,
-                    Record<string, (value: unknown) => Promise<unknown>>
-                  >;
-                  const [router, method] = request.operation.split(".");
-                  // A coordinator's consumed/expired confirmation is evidence of their proposal,
-                  // not authority for the reviewer. The original handler consumes the fresh ticket.
-                  const confirmation = proposalConfirmation(
-                    request.operation,
-                    value,
-                  );
-                  if (confirmation && !input.ticket)
-                    throw new TRPCError({
-                      code: "PRECONDITION_FAILED",
-                      message:
-                        "Open the consequence dialog before applying this change.",
-                    });
-                  const replayValue =
-                    request.operation === "admin.setUserRole" ||
-                    request.operation === "admin.setMemberships"
-                      ? {
-                          ...(value as object),
-                          confirmPassword: input.confirmPassword,
-                        }
-                      : confirmation
+                      targets &&
+                      typeof targets === "object" &&
+                      !Array.isArray(targets)
+                    ) {
+                      if (
+                        request.targets &&
+                        typeof request.targets === "object" &&
+                        !Array.isArray(request.targets) &&
+                        request.targets.reviewAuthority
+                      )
+                        targets.reviewAuthority =
+                          request.targets.reviewAuthority;
+                      if (evidence.participantSelfService)
+                        targets.participantSelfService = true;
+                      if (evidence.reviewPolicyVersion !== undefined)
+                        targets.reviewPolicyVersion =
+                          evidence.reviewPolicyVersion as number;
+                    }
+                    if (fingerprint(targets) !== request.fingerprint)
+                      throw new TRPCError({
+                        code: "CONFLICT",
+                        message:
+                          "The affected records changed. Reject this request and ask for a fresh proposal.",
+                      });
+                    const { createCaller } = await import("../root");
+                    // The allowlist and original input parser above precede this dynamic dispatch.
+                    const caller = createCaller({
+                      ...ctx,
+                      db,
+                    }) as unknown as Record<
+                      string,
+                      Record<string, (value: unknown) => Promise<unknown>>
+                    >;
+                    const [router, method] = request.operation.split(".");
+                    // A coordinator's consumed/expired confirmation is evidence of their proposal,
+                    // not authority for the reviewer. The original handler consumes the fresh ticket.
+                    const confirmation = proposalConfirmation(
+                      request.operation,
+                      value,
+                    );
+                    if (confirmation && !input.ticket)
+                      throw new TRPCError({
+                        code: "PRECONDITION_FAILED",
+                        message:
+                          "Open the consequence dialog before applying this change.",
+                      });
+                    const replayValue =
+                      request.operation === "admin.setUserRole" ||
+                      request.operation === "admin.setMemberships"
                         ? {
                             ...(value as object),
-                            ...([
-                              "studentWorkflow.headEditSignup",
-                              "studentWorkflow.headUnassign",
-                              "studentWorkflow.resolveSignupAppeal",
-                            ].includes(request.operation)
-                              ? { signedTicket: input.ticket }
-                              : { ticket: input.ticket }),
+                            confirmPassword: input.confirmPassword,
                           }
-                        : value;
-                  // Each reviewer acknowledges current eligibility with their own one-use evidence.
-                  await caller[router!]![method!]!(
-                    isAssignmentOperation(request.operation)
-                      ? {
-                          ...(replayValue as object),
-                          overrideTicket: input.overrideTicket,
-                        }
-                      : replayValue,
-                  );
-                }
-                const reviewer = await tx.user.findUniqueOrThrow({
-                  where: { id: ctx.session.user.id },
-                  select: { name: true, username: true },
-                });
-                const reviewerName =
-                  reviewer.name ?? reviewer.username ?? ctx.session.user.id;
-                const state = input.approve ? "APPROVED" : "REJECTED";
-                const result = await tx.approvalRequest.update({
-                  where: { id: request.id },
-                  data: {
-                    state,
-                    reviewerId: ctx.session.user.id,
-                    reviewerName,
-                    reviewNote: input.note,
-                    reviewedAt: new Date(),
-                  },
-                });
-                const requester = await tx.user.findUnique({
-                  where: { id: request.requesterId },
-                  select: {
-                    role: true,
-                    tutorId: true,
-                    tutorAccessRevoked: true,
-                    suspendedAt: true,
-                    mergedIntoId: true,
-                    recoveryVoidedAt: true,
-                  },
-                });
-                await tx.auditLog.create({
-                  data: {
-                    userId: ctx.session.user.id,
-                    userName: reviewerName,
-                    action: `${input.approve ? "Approved and applied" : "Rejected"}: ${humanizeOperation(request.operation)}`,
-                    entity: "ApprovalRequest",
-                    entityId: request.id,
-                    approvalId: request.id,
-                    operation: request.operation,
-                    kind: "DECISION",
-                    details: {
-                      outcome: state,
-                      note: input.note,
-                      requesterId: request.requesterId,
-                      requesterName: request.requesterName,
-                      requesterRole: requester?.role ?? "UNAVAILABLE",
-                      reviewerRole: currentReviewer.role,
-                      category: authority.category,
-                      reviewPolicyVersion: APPROVAL_POLICY_VERSION,
-                      submittedPolicyVersion: (request.targets as { reviewPolicyVersion?: number }).reviewPolicyVersion ?? 1,
+                        : confirmation
+                          ? {
+                              ...(value as object),
+                              ...([
+                                "studentWorkflow.headEditSignup",
+                                "studentWorkflow.headUnassign",
+                                "studentWorkflow.resolveSignupAppeal",
+                              ].includes(request.operation)
+                                ? { signedTicket: input.ticket }
+                                : { ticket: input.ticket }),
+                            }
+                          : value;
+                    // Each reviewer acknowledges current eligibility with their own one-use evidence.
+                    await caller[router!]![method!]!(
+                      isAssignmentOperation(request.operation)
+                        ? {
+                            ...(replayValue as object),
+                            overrideTicket: input.overrideTicket,
+                          }
+                        : replayValue,
+                    );
+                  }
+                  const reviewer = await tx.user.findUniqueOrThrow({
+                    where: { id: ctx.session.user.id },
+                    select: { name: true, username: true },
+                  });
+                  const reviewerName =
+                    reviewer.name ?? reviewer.username ?? ctx.session.user.id;
+                  const state = input.approve ? "APPROVED" : "REJECTED";
+                  const result = await tx.approvalRequest.update({
+                    where: { id: request.id },
+                    data: {
+                      state,
+                      reviewerId: ctx.session.user.id,
+                      reviewerName,
+                      reviewNote: input.note,
+                      reviewedAt: new Date(),
                     },
-                  },
-                });
-                const notification = buildApprovalDecisionNotification({
-                  request,
-                  requester,
-                  reviewerName,
-                  approve: input.approve,
-                  note: input.note,
-                });
-                if (notification)
-                  await tx.notification.create({ data: notification });
-                return result;
-              }),
+                  });
+                  const requester = await tx.user.findUnique({
+                    where: { id: request.requesterId },
+                    select: {
+                      role: true,
+                      tutorId: true,
+                      tutorAccessRevoked: true,
+                      suspendedAt: true,
+                      mergedIntoId: true,
+                      recoveryVoidedAt: true,
+                    },
+                  });
+                  await tx.auditLog.create({
+                    data: {
+                      userId: ctx.session.user.id,
+                      userName: reviewerName,
+                      action: `${input.approve ? "Approved and applied" : "Rejected"}: ${humanizeOperation(request.operation)}`,
+                      entity: "ApprovalRequest",
+                      entityId: request.id,
+                      approvalId: request.id,
+                      operation: request.operation,
+                      kind: "DECISION",
+                      details: {
+                        outcome: state,
+                        note: input.note,
+                        requesterId: request.requesterId,
+                        requesterName: request.requesterName,
+                        requesterRole: requester?.role ?? "UNAVAILABLE",
+                        reviewerRole: currentReviewer.role,
+                        category: authority.category,
+                        reviewPolicyVersion: APPROVAL_POLICY_VERSION,
+                        submittedPolicyVersion:
+                          (request.targets as { reviewPolicyVersion?: number })
+                            .reviewPolicyVersion ?? 1,
+                      },
+                    },
+                  });
+                  const notification = buildApprovalDecisionNotification({
+                    request,
+                    requester,
+                    reviewerName,
+                    approve: input.approve,
+                    note: input.note,
+                  });
+                  if (notification)
+                    await tx.notification.create({ data: notification });
+                  return result;
+                }),
+              ),
             ),
-          ),
           {
             isolationLevel: decisionIsolation,
             timeout: 20000,

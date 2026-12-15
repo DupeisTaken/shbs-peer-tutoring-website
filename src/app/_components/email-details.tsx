@@ -105,54 +105,68 @@ export function EmailContent({
   const verify = api.admin.sendAccountVerification.useMutation();
   const busy = useDialogPending(verify.isPending);
   return (
-    <div className="space-y-4">
-      <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-base [overflow-wrap:anywhere] select-all">
-        {email}
-      </p>
-      <p className="muted text-sm">
-        {contactOnly
-          ? t("contactAddress")
-          : verifiedAt
-            ? t("verified")
-            : linked
-              ? t("unverified")
-              : history("noAccount")}
-      </p>
-      <p className="muted text-sm">
-        {linked ? t("emailProtected") : t("unlinkedEmail")}
-      </p>
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-2.5">
+        <p className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] text-slate-900 select-all">
+          {email}
+        </p>
+        <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2">
+          <Button
+            size="compact"
+            variant="secondary"
+            onClick={async () => {
+              try {
+                if (!navigator.clipboard)
+                  throw new Error("Clipboard unavailable");
+                await navigator.clipboard.writeText(email);
+                setCopyState("copied");
+              } catch {
+                setCopyState("error");
+              }
+            }}
+          >
+            {t("copyEmail")}
+          </Button>
+          {!contactOnly && canSendSetup && userId && !verifiedAt && (
+            <Button
+              size="compact"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => verify.mutate({ userId })}
+            >
+              {t("sendVerification")}
+            </Button>
+          )}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+        <span
+          className={
+            !contactOnly && verifiedAt
+              ? "font-medium text-green-700"
+              : "text-slate-600"
+          }
+        >
+          {contactOnly
+            ? t("contactAddress")
+            : verifiedAt
+              ? t("verified")
+              : linked
+                ? t("unverified")
+                : history("noAccount")}
+        </span>
+        <span aria-hidden="true" className="text-slate-300">
+          ·
+        </span>
+        <span>{linked ? t("emailProtected") : t("unlinkedEmail")}</span>
+      </div>
       {!contactOnly && !linked && tutorId && (
-        <p className="muted text-sm">
+        <p className="muted text-xs">
           <Link href="/admin/users" className="link">
             {t("inviteInUsers")}
           </Link>
         </p>
       )}
-      <div className="flex flex-wrap gap-2">
-        <Button
-          onClick={async () => {
-            try {
-              if (!navigator.clipboard)
-                throw new Error("Clipboard unavailable");
-              await navigator.clipboard.writeText(email);
-              setCopyState("copied");
-            } catch {
-              setCopyState("error");
-            }
-          }}
-        >
-          {t("copyEmail")}
-        </Button>
-        {!contactOnly && canSendSetup && userId && !verifiedAt && (
-          <Button
-            variant="secondary"
-            disabled={busy}
-            onClick={() => verify.mutate({ userId })}
-          >
-            {t("sendVerification")}
-          </Button>
-        )}
-      </div>
       {copyState !== "idle" && (
         <p role="status" className="text-sm">
           {t(copyState === "copied" ? "copied" : "copyError")}

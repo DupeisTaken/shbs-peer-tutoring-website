@@ -1,5 +1,9 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
+import { requestAccountSummary } from "~/server/request-account-summary";
 import { bySignupPriority } from "~/lib/signup-request-groups";
+import { formatSignupReportContact } from "~/lib/contact-preference";
+import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
+import { getSignupSettingsBundle } from "~/server/program/signup-fields";
 import { invalidateHomeCache } from "~/server/home/cache";
 import {
   consolidateSessionBlocks,
@@ -261,10 +265,7 @@ import {
 } from "~/server/notifications/create";
 import { standingFromCounts } from "~/lib/discipline";
 import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
-import {
-  resolveMergedSurvivorId,
-  syncSessionFlag,
-} from "~/server/crew/flags";
+import { resolveMergedSurvivorId, syncSessionFlag } from "~/server/crew/flags";
 import {
   finalizeDueOptOuts,
   syncPunishmentRemoval,
@@ -514,29 +515,25 @@ export const adminRouter = createTRPCRouter({
     const canSeeApprovals = ["HEAD", "ADMIN"].includes(ctx.session.role);
     const [signup, counts] = await Promise.all([
       getPendingSignupSummary(ctx.db, { includeIntakeRows: true }),
-      ctx.db
-        .$queryRaw<
-          {
-            studentAppeals: number;
-            accountAppeals: number;
-            translationDrafts: number;
-            approvalRequests: number;
-          }[]
-        >`
+      ctx.db.$queryRaw<
+        {
+          studentAppeals: number;
+          accountAppeals: number;
+          translationDrafts: number;
+          approvalRequests: number;
+        }[]
+      >`
           SELECT
             (SELECT COUNT(*)::int FROM "StudentAppeal" WHERE state = 'PENDING') AS "studentAppeals",
             (SELECT COUNT(*)::int FROM "AccountAppeal" WHERE state = 'PENDING') AS "accountAppeals",
             (SELECT COUNT(*)::int FROM "TranslationDraft" WHERE state = 'PENDING') AS "translationDrafts",
             (CASE WHEN ${canSeeApprovals} THEN (SELECT COUNT(*)::int FROM "ApprovalRequest" WHERE state = 'PENDING') ELSE 0 END) AS "approvalRequests"
-        `
-        .then(([row]) => ({
-          studentAppeals: row?.studentAppeals ?? 0,
-          accountAppeals: row?.accountAppeals ?? 0,
-          translationDrafts: row?.translationDrafts ?? 0,
-          approvalRequests: canSeeApprovals
-            ? (row?.approvalRequests ?? 0)
-            : null,
-        })),
+        `.then(([row]) => ({
+        studentAppeals: row?.studentAppeals ?? 0,
+        accountAppeals: row?.accountAppeals ?? 0,
+        translationDrafts: row?.translationDrafts ?? 0,
+        approvalRequests: canSeeApprovals ? (row?.approvalRequests ?? 0) : null,
+      })),
     ]);
 
     return {
@@ -696,10 +693,9 @@ export const adminRouter = createTRPCRouter({
                 status: string;
                 count: number;
               }[] = [];
-              for (const [
-                tuteeId,
-                counts,
-              ] of summarizeTuteeBlockAttendance(rows)) {
+              for (const [tuteeId, counts] of summarizeTuteeBlockAttendance(
+                rows,
+              )) {
                 for (const [status, count] of counts) {
                   groups.push({ tuteeId, status, count });
                 }
@@ -807,7 +803,7 @@ export const adminRouter = createTRPCRouter({
     const isViewer = ctx.portalAccess.maskManagementData;
     const active = await getActivePeriodOrNull(ctx.db);
     const periodKey = active ? `${active.schoolYear} ${active.quarter}` : null;
-    const [tutees, removed] = await Promise.all([
+    const [tutees, removed, signupBundle] = await Promise.all([
       ctx.db.tutee.findMany({
         orderBy: [{ status: "asc" }, { englishName: "asc" }],
         include: {
@@ -861,6 +857,7 @@ export const adminRouter = createTRPCRouter({
             },
           })
         : Promise.resolve([]),
+      isViewer ? Promise.resolve(null) : getSignupSettingsBundle(ctx.db),
     ]);
 
     const norm = (s: string | null | undefined) => {
@@ -1014,6 +1011,7 @@ export const adminRouter = createTRPCRouter({
             ),
             notes: null,
             signatureName: null,
+            contactMissingPhone: null,
             bannedMatch,
             academic,
             owner,
@@ -1030,6 +1028,13 @@ export const adminRouter = createTRPCRouter({
             ...requestInvalidity(
               invaliditiesByTutee.get(t.id) ?? emptyRequestInvalidity,
             ),
+            contactMissingPhone: signupBundle
+              ? missingPhoneForStoredContact(
+                  t.preferredContact,
+                  t.phone,
+                  signupBundle.contactConfig,
+                )
+              : false,
             bannedMatch,
             academic,
             owner,
@@ -2622,7 +2627,7 @@ export const adminRouter = createTRPCRouter({
           status: s.status,
           firstChoice: s.firstChoice?.name ?? null,
           secondChoice: s.secondChoice?.name ?? null,
-          contact: maskContact(s.preferredContact ?? s.email ?? s.phone),
+          contact: maskContact(formatSignupReportContact(s)),
         })),
         removals: boundedRemovals.items.map((r) => ({
           id: r.id,
@@ -3357,7 +3362,11 @@ export const adminRouter = createTRPCRouter({
               input,
             );
             if (input.status !== "INACTIVE") {
-              await requireParticipantSourceParticipation(tx, "TUTEE", input.id);
+              await requireParticipantSourceParticipation(
+                tx,
+                "TUTEE",
+                input.id,
+              );
               if (
                 (await executionParticipantId(tx, "TUTEE", input.id)) !==
                 input.id
@@ -3656,7 +3665,10 @@ export const adminRouter = createTRPCRouter({
         });
         if (!initialTutee) {
           if (input.expectedUpdatedAt !== undefined) staleConflict();
-          throw new TRPCError({ code: "NOT_FOUND", message: "Tutee not found." });
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Tutee not found.",
+          });
         }
         const subject = input.subject ?? initialTutee.firstChoice?.name;
         if (!subject) {
@@ -5673,8 +5685,7 @@ export const adminRouter = createTRPCRouter({
         if (row.type !== "INITIAL")
           throw new TRPCError({
             code: "PRECONDITION_FAILED",
-            message:
-              "Qualification applications must be retained for history.",
+            message: "Qualification applications must be retained for history.",
           });
         if (
           row.promotedTutorId != null ||
@@ -6064,7 +6075,10 @@ export const adminRouter = createTRPCRouter({
           });
         }
         await requireParticipantSourceParticipation(tx, "TUTEE", req.tuteeId);
-        if ((await executionParticipantId(tx, "TUTEE", req.tuteeId)) !== req.tuteeId) {
+        if (
+          (await executionParticipantId(tx, "TUTEE", req.tuteeId)) !==
+          req.tuteeId
+        ) {
           throw new TRPCError({
             code: "CONFLICT",
             message:
@@ -7355,6 +7369,19 @@ export const adminRouter = createTRPCRouter({
     )
     .query(({ ctx, input }) => accountDirectoryDetails(ctx.db, input)),
 
+  requestAccountSummary: adminProcedure
+    .input(
+      z
+        .object({
+          surveyId: cuid.optional(),
+          tuteeId: cuid.optional(),
+        })
+        .refine((value) => Boolean(value.surveyId ?? value.tuteeId), {
+          message: "Either surveyId or tuteeId is required.",
+        }),
+    )
+    .query(({ ctx, input }) => requestAccountSummary(ctx.db, input)),
+
   // A grouped live login can be edited independently of the directory's chosen
   // representative. Returning its exact version keeps conflict reload explicit.
   accountProfile: adminProcedure
@@ -8329,7 +8356,8 @@ export const adminRouter = createTRPCRouter({
           where: { userId: input.userId, state: "PENDING" },
           data: {
             state: "APPROVED",
-            decidedByName: actor.name ?? actor.username ?? ctx.session.user.name,
+            decidedByName:
+              actor.name ?? actor.username ?? ctx.session.user.name,
             decidedAt: new Date(),
           },
         });

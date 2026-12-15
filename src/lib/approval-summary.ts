@@ -40,6 +40,7 @@ export const approvalSummaryContexts: Record<string, readonly string[]> = {
   "program.setCaptcha": [],
   "program.setProfilePolicy": [],
   "program.setSignupField": ["form", "field"],
+  "program.setSignupContactOptions": [],
   "program.setEmailNotifications": [],
   "program.setNotificationLocks": [],
   "program.setSecondaryEmailBinding": [],

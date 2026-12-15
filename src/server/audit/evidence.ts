@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { Prisma, type PrismaClient } from "../../../generated/prisma";
 import { humanizeOperation, actionKind } from "~/lib/approval-policy";
 import { SIGNUP_FIELDS } from "~/lib/signup-fields";
+import { tuteeContactConfig } from "~/lib/signup-contact-config";
 import { nameFieldPolicies } from "~/lib/name-field-policy";
 import { notificationLockCategories } from "~/lib/notification-categories";
 import { RECORD_PRIMARY_KEYS } from "~/server/recovery/record-catalog";
@@ -332,34 +333,33 @@ export function safeAuditSnapshot(
         !Array.isArray(item)
       ) {
         const fields = item as Row;
+        const projectedForms = Object.fromEntries(
+          (["tutor", "tutee"] as const).flatMap((form) => {
+            const stored = fields[form];
+            if (!stored || typeof stored !== "object" || Array.isArray(stored))
+              return [];
+            return [
+              [
+                form,
+                Object.fromEntries(
+                  SIGNUP_FIELDS[form].flatMap((field) => {
+                    const state = (stored as Row)[field.key];
+                    return typeof state === "string" &&
+                      ["hidden", "optional", "required"].includes(state)
+                      ? [[field.key, state]]
+                      : [];
+                  }),
+                ),
+              ],
+            ];
+          }),
+        );
         return [
           [
             key,
-            Object.fromEntries(
-              (["tutor", "tutee"] as const).flatMap((form) => {
-                const stored = fields[form];
-                if (
-                  !stored ||
-                  typeof stored !== "object" ||
-                  Array.isArray(stored)
-                )
-                  return [];
-                return [
-                  [
-                    form,
-                    Object.fromEntries(
-                      SIGNUP_FIELDS[form].flatMap((field) => {
-                        const state = (stored as Row)[field.key];
-                        return typeof state === "string" &&
-                          ["hidden", "optional", "required"].includes(state)
-                          ? [[field.key, state]]
-                          : [];
-                      }),
-                    ),
-                  ],
-                ];
-              }),
-            ),
+            Object.hasOwn(fields, "tuteeContact")
+              ? { ...projectedForms, tuteeContact: tuteeContactConfig(fields) }
+              : projectedForms,
           ],
         ];
       }

@@ -133,6 +133,13 @@ const SIGNED_IN_INTERVENTION_KEYS = [
   "confirmRejectAppeal",
 ] as const;
 
+const SIGNED_IN_REQUEST_CONTACT_KEYS = [
+  "contactHeading",
+  "phone",
+  "reach",
+  "missingPhoneHint",
+] as const;
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -209,12 +216,25 @@ export function pickSignedInClientMessages(
       const slimInterventions: AbstractIntlMessages = {};
       for (const key of SIGNED_IN_INTERVENTION_KEYS) {
         if (Object.hasOwn(interventions, key)) {
-          slimInterventions[key] =
-            interventions[key] as AbstractIntlMessages[string];
+          slimInterventions[key] = interventions[
+            key
+          ] as AbstractIntlMessages[string];
         }
       }
       if (Object.keys(slimInterventions).length > 0) {
         slimAdmin.interventions = slimInterventions;
+      }
+    }
+    const requests = asRecord(admin.requests);
+    if (requests) {
+      const slimRequests: AbstractIntlMessages = {};
+      for (const key of SIGNED_IN_REQUEST_CONTACT_KEYS) {
+        if (Object.hasOwn(requests, key)) {
+          slimRequests[key] = requests[key] as AbstractIntlMessages[string];
+        }
+      }
+      if (Object.keys(slimRequests).length > 0) {
+        slimAdmin.requests = slimRequests;
       }
     }
     if (Object.keys(slimAdmin).length > 0) {

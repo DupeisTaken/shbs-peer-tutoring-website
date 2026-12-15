@@ -192,7 +192,9 @@ function collectClientNamespaces(
   const topKeys = new Set(Object.keys(en));
   const required = new Set<string>();
   const visited = new Set<string>();
-  const queue = entries.filter((entry) => fs.existsSync(path.join(ROOT, entry)));
+  const queue = entries.filter((entry) =>
+    fs.existsSync(path.join(ROOT, entry)),
+  );
 
   while (queue.length > 0) {
     const file = queue.shift()!;
@@ -288,6 +290,17 @@ it("includes every client translation namespace reachable from signed-in non-adm
     confirmOverturn: en.admin.interventions.confirmOverturn,
     confirmRejectAppealTitle: en.admin.interventions.confirmRejectAppealTitle,
     confirmRejectAppeal: en.admin.interventions.confirmRejectAppeal,
+  });
+
+  // Retain the tiny admin.requests contact labels used in tutor tutee-details modals.
+  const signedInRequests = (
+    signedIn.admin as Record<string, Record<string, unknown>> | undefined
+  )?.requests;
+  expect(signedInRequests).toMatchObject({
+    contactHeading: en.admin.requests.contactHeading,
+    phone: en.admin.requests.phone,
+    reach: en.admin.requests.reach,
+    missingPhoneHint: en.admin.requests.missingPhoneHint,
   });
 });
 

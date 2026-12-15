@@ -38,7 +38,11 @@ function IntentRegistration({ intentId }: { intentId: string }) {
     <section className="card space-y-5 p-6">
       <p className="muted">{t("intentVerification")}</p>
       {recipient ? (
-        <SurveyVerification email={recipient} intentId={intentId} focusOnMount />
+        <SurveyVerification
+          email={recipient}
+          intentId={intentId}
+          focusOnMount
+        />
       ) : (
         <form
           className="space-y-4"
@@ -183,9 +187,16 @@ function LegacyStudentRegistration({
         <p className="font-semibold">{info.name}</p>
         <p>{info.email}</p>
         <p className="muted">{info.subjects.join(", ")}</p>
-        <p className="muted">
-          {t("contactReview", { contact: info.preferredContact })}
-        </p>
+        {info.phone && (
+          <p className="muted tabular-nums">
+            {t("phoneReview", { phone: info.phone })}
+          </p>
+        )}
+        {info.preferredContact && (
+          <p className="muted">
+            {t("contactReview", { contact: info.preferredContact })}
+          </p>
+        )}
         <ul className="muted mt-2 space-y-1">
           {info.slots.map((slot) => (
             <li key={slot.id}>

@@ -6,10 +6,23 @@ import { invalidateWorkloads } from "~/lib/workload-cache";
 import { isAssignableTutor } from "~/lib/assignment-qualification";
 import { QualifiedTutorSelect } from "~/app/_components/qualified-tutor-select";
 import { useReadOnly } from "~/app/_components/read-only";
-import { EmailDetails } from "~/app/_components/email-details";
 import { SignupSourceBadge } from "~/app/_components/signup-source-badge";
-import { DisclosureIcon } from "~/app/_components/icons";
-import { StudentRequestInvalidityControls } from "~/app/_components/request-invalidity-controls";
+import {
+  DisclosureIcon,
+  FlagIcon,
+  MailIcon,
+  PencilIcon,
+  UserIcon,
+  WarningIcon,
+} from "~/app/_components/icons";
+import {
+  ActionMenu,
+  type ActionMenuItem,
+} from "~/app/_components/ui/action-menu";
+import { RequestContactTrigger } from "~/app/_components/request-contact-dialog";
+import { RequestAccountDialog } from "~/app/_components/request-account-dialog";
+import { contactPreferenceMissingPhone } from "~/lib/contact-preference";
+import { useStudentRequestInvalidity } from "~/app/_components/request-invalidity-controls";
 import {
   InvalidityBadge,
   InvalidityNotice,
@@ -33,10 +46,11 @@ import { queuedApprovalId } from "~/lib/approval-outcome";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { InlineNotice } from "~/app/_components/ui/patterns";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import {
   bySignupPriority,
   signupRequestGroup,
+  signupSourceLabel,
   type RequestTab,
 } from "~/lib/signup-request-groups";
 import {
@@ -49,7 +63,6 @@ import {
 } from "~/app/_components/use-server-clock";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { TimedActionDialog } from "~/app/_components/timed-action-dialog";
-import { formatWeekday, minToHm } from "~/lib/time";
 
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import { DisclosureSection } from "~/app/_components/ui/disclosure-section";
@@ -750,7 +763,7 @@ function StudentRequestBoardView({
             {tab !== "reviews" && (
               <RequestQueueFilter value={filter} onChange={setFilter} />
             )}
-            <div className="space-y-3">
+            <div className="space-y-4">
               {tab === "reviews" &&
                 pendingAppeals.map((row) => (
                   <SignupAppealReview key={row.id} row={row} />
@@ -836,6 +849,100 @@ function StudentRequestBoardView({
     </RequestInvalidityHost>
   );
 }
+type ResendFeedback =
+  { kind: "sent" | "failed" } | { kind: "error"; message: string };
+
+/** Staff-only header menu for self-service signup requests. Mounted strictly
+ * when `!readOnly` so observer views never construct private mutation hooks. */
+function SurveyStaffActionMenu({
+  row,
+  displayName,
+  management,
+  coordinator,
+  onOpenAccount,
+  onEditAnswers,
+  onResendFeedback,
+}: {
+  row: Row;
+  displayName: string;
+  management: boolean;
+  coordinator: boolean;
+  onOpenAccount: () => void;
+  onEditAnswers: () => void;
+  onResendFeedback: (feedback: ResendFeedback | null) => void;
+}) {
+  const requests = useTranslations("admin.requests");
+  const editing = useTranslations("signupEditing");
+  const utils = api.useUtils();
+  const resend = api.studentWorkflow.resend.useMutation({
+    onMutate: () => onResendFeedback(null),
+    onSuccess: (data) => {
+      onResendFeedback({ kind: data.emailSent ? "sent" : "failed" });
+      void utils.studentWorkflow.adminRequests.invalidate();
+    },
+    onError: (error) =>
+      onResendFeedback({ kind: "error", message: error.message }),
+  });
+  const invalidityAction = useStudentRequestInvalidity({
+    record: row,
+    name: displayName,
+    canFlag: row.state === "OPEN" || row.isInvalid,
+    coordinator,
+  });
+
+  const menuItems: ActionMenuItem[] = [
+    {
+      id: "view-account",
+      label: requests("viewAccount"),
+      icon: <UserIcon className="h-3.5 w-3.5" />,
+      opensDialog: true,
+      onSelect: onOpenAccount,
+    },
+    ...(row.state === "OPEN" && !row.confirmedAt
+      ? [
+          {
+            id: "resend-setup",
+            label: requests("resendSetupLink"),
+            icon: <MailIcon className="h-3.5 w-3.5" />,
+            disabled: resend.isPending || row.isInvalid,
+            onSelect: () => resend.mutate({ id: row.id }),
+          },
+        ]
+      : []),
+    ...(management
+      ? [
+          {
+            id: "edit-answers",
+            label: editing("edit"),
+            icon: <PencilIcon className="h-3.5 w-3.5" />,
+            opensDialog: true,
+            onSelect: onEditAnswers,
+          },
+        ]
+      : []),
+    ...(invalidityAction
+      ? [
+          {
+            id: "flag-invalid",
+            label: invalidityAction.label,
+            icon: <FlagIcon className="h-3.5 w-3.5" />,
+            separatorBefore: true,
+            opensDialog: true,
+            onSelect: invalidityAction.open,
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <ActionMenu
+      label={requests("actions")}
+      ariaLabel={`${requests("actions")}: ${displayName}`}
+      items={menuItems}
+    />
+  );
+}
+
 function RequestCard({
   row,
   tutors,
@@ -846,7 +953,6 @@ function RequestCard({
   order: number;
 }) {
   const format = useFormatter();
-  const locale = useLocale();
   const t = useTranslations("workflow");
   const requests = useTranslations("admin.requests");
   const survey = useTranslations("survey");
@@ -857,12 +963,21 @@ function RequestCard({
     row.username,
     names("unnamed"),
   );
-  const utils = api.useUtils();
   const readOnly = useReadOnly();
+  const missingPhone =
+    !readOnly &&
+    !row.phone?.trim() &&
+    Boolean(
+      row.contactMissingPhone ??
+      contactPreferenceMissingPhone(row.contact, row.phone),
+    );
   const account = api.account.me.useQuery().data;
-  const editing = useTranslations("signupEditing");
   const [editRiskOpen, setEditRiskOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [resendFeedback, setResendFeedback] = useState<ResendFeedback | null>(
+    null,
+  );
   const detailsId = useId();
   const choicesId = useId();
   const droppedSubjects = useMemo(
@@ -910,9 +1025,18 @@ function RequestCard({
   const revealDetails = useCallback(() => setCollapsed(false), []);
   const management =
     !!account && ["HEAD", "ADMIN", "COORDINATOR"].includes(account.role);
-  const resend = api.studentWorkflow.resend.useMutation({
-    onSuccess: () => utils.studentWorkflow.adminRequests.invalidate(),
-  });
+  const statusSummary = [
+    survey(row.confirmedAt ? "requestConfirmed" : "requestIncomplete"),
+    row.isInvalid ? requests("statusInvalid") : null,
+    row.state !== "OPEN"
+      ? row.state === "INVALID_REJECTED"
+        ? appeals("rejectedTitle")
+        : t(`state.${row.state}`)
+      : null,
+    row.editedAt ? t("edited") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   // Subject controllers survive assignment arrival; pairing controllers survive
   // edited choices regrouping. Keep both in one flat keyed list so neither an
   // admitted review nor an accepted write's delivery/recovery state is discarded.
@@ -944,28 +1068,34 @@ function RequestCard({
   return (
     <article
       id={`request-survey-${row.id}`}
-      className={`card scroll-mt-6 space-y-4 p-5 ${fulfilled ? "bg-slate-50" : ""}`}
+      className={`card scroll-mt-6 overflow-hidden ${fulfilled ? "bg-slate-50/70" : ""}`}
     >
-      <header className="flex flex-wrap justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-2">
-          <Button
-            variant="ghost"
-            size="compact"
-            className="shrink-0 px-0 lg:min-w-8 [&>span]:text-slate-600"
-            aria-expanded={!collapsed}
-            aria-controls={`${detailsId} ${choicesId}`}
-            aria-label={requests(collapsed ? "expand" : "collapse")}
-            onClick={() => setCollapsed((current) => !current)}
-          >
-            <DisclosureIcon open={!collapsed} />
-          </Button>
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="badge-slate mr-2">#{order}</span>
-              <h3 className="font-semibold break-words">
+      <header className="flex flex-col gap-3 px-4 py-3.5 sm:px-5 md:flex-row md:items-center md:justify-between md:gap-4 lg:py-4">
+        <div className="min-w-0 flex-1">
+          <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1">
+            <Button
+              variant="ghost"
+              size="compact"
+              className="-ms-2.5 shrink-0 px-0 lg:-ms-2 lg:min-h-8 lg:min-w-8 [&>span]:text-slate-600"
+              aria-expanded={!collapsed}
+              aria-controls={`${detailsId} ${choicesId}`}
+              aria-label={requests(collapsed ? "expand" : "collapse")}
+              onClick={() => setCollapsed((current) => !current)}
+            >
+              <DisclosureIcon open={!collapsed} />
+            </Button>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 pt-2.5 pb-0.5 lg:min-h-8 lg:py-0">
+              <span className="text-sm font-semibold text-slate-600 tabular-nums">
+                #{order}
+              </span>
+              <h3 className="text-[15px] leading-snug font-semibold break-words text-slate-900">
                 <ParticipantName name={row.name} username={row.username} />
               </h3>
-              <SignupSourceBadge source="SELF_SERVICE" />
+              {row.gradeLevel && (
+                <span className="text-sm font-normal text-slate-600">
+                  · {requests("grade", { grade: row.gradeLevel })}
+                </span>
+              )}
               {fulfilled && (
                 <span className="badge-green text-green-800">
                   {requests("fulfilled")}
@@ -978,6 +1108,10 @@ function RequestCard({
                 )}
               </span>
               {row.isInvalid && <InvalidityBadge />}
+              {row.priorityAt && (
+                <span className="badge-amber">{t("priorityResetBadge")}</span>
+              )}
+              <SignupSourceBadge source="SELF_SERVICE" />
               {row.state !== "OPEN" && (
                 <span className="badge-slate">
                   {row.state === "INVALID_REJECTED"
@@ -988,76 +1122,114 @@ function RequestCard({
               {row.editedAt && (
                 <span className="badge-slate">{t("edited")}</span>
               )}
-              {row.priorityAt && (
-                <span className="badge-amber">{t("priorityResetBadge")}</span>
-              )}
             </div>
-            <div id={detailsId} hidden={collapsed} className="space-y-2">
-              {row.priorityAt && (
-                <p className="text-xs font-medium text-amber-800">
-                  {t("priorityReset", {
-                    time: format.dateTime(new Date(row.priorityAt), {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
-                  })}
-                </p>
-              )}
-              <p className="muted text-xs">
-                {t("priority", {
-                  time: format.dateTime(new Date(row.submittedAt), {
+          </div>
+          <div
+            id={detailsId}
+            hidden={collapsed}
+            className="mt-1.5 space-y-1 md:ps-[38px] lg:mt-1 lg:ps-7"
+          >
+            {row.priorityAt && (
+              <p className="text-xs font-medium text-amber-800">
+                {t("priorityReset", {
+                  time: format.dateTime(new Date(row.priorityAt), {
                     dateStyle: "medium",
                     timeStyle: "short",
                   }),
                 })}
               </p>
-              {!row.confirmedAt && row.state === "OPEN" && !row.isInvalid && (
-                <p className="text-sm text-slate-600">
-                  {survey("incompleteHelp")}
-                </p>
-              )}
-              <div className="flex flex-wrap items-center gap-x-2 text-sm">
-                <EmailDetails
-                  contactOnly
-                  email={row.email}
-                  name={displayName}
-                />
-              </div>
-            </div>
+            )}
+            <p className="text-xs text-slate-600">
+              {t("priority", {
+                time: format.dateTime(new Date(row.submittedAt), {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }),
+              })}
+            </p>
+            {missingPhone && (
+              <p className="flex items-start gap-1.5 text-xs font-medium text-amber-800">
+                <WarningIcon className="mt-px h-3.5 w-3.5 shrink-0 text-amber-700" />
+                <span>{requests("missingPhoneHint")}</span>
+              </p>
+            )}
+            {!row.confirmedAt && row.state === "OPEN" && !row.isInvalid && (
+              <p className="pt-0.5 text-sm text-slate-600">
+                {survey("incompleteHelp")}
+              </p>
+            )}
           </div>
         </div>
-        <div className="flex flex-wrap items-start gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pt-0.5 md:shrink-0 md:justify-end md:pt-0">
+          <RequestContactTrigger
+            name={displayName}
+            phone={row.phone}
+            contact={row.contact}
+            contactMissingPhone={row.contactMissingPhone}
+            email={row.email}
+            slots={row.slots}
+            readOnly={readOnly}
+            subjects={row.subjects.map((subject) => subject.name)}
+            gradeLevel={row.gradeLevel}
+            sourceLabel={t(signupSourceLabel("SELF_SERVICE"))}
+            submittedAt={row.submittedAt}
+            editedAt={row.editedAt}
+            priorityAt={row.priorityAt}
+            statusSummary={statusSummary}
+            onViewAccount={readOnly ? undefined : () => setAccountOpen(true)}
+            onEditAnswers={
+              management && !readOnly ? () => setEditRiskOpen(true) : undefined
+            }
+          />
           {!readOnly && (
-            <StudentRequestInvalidityControls
-              record={row}
-              name={displayName}
-              canFlag={row.state === "OPEN" || row.isInvalid}
+            <SurveyStaffActionMenu
+              row={row}
+              displayName={displayName}
+              management={management}
               coordinator={account?.role === "COORDINATOR"}
+              onOpenAccount={() => setAccountOpen(true)}
+              onEditAnswers={() => setEditRiskOpen(true)}
+              onResendFeedback={setResendFeedback}
             />
-          )}
-          {!readOnly && row.state === "OPEN" && !row.confirmedAt && (
-            <Button
-              size="compact"
-              className="self-start"
-              disabled={resend.isPending || row.isInvalid}
-              onClick={() => resend.mutate({ id: row.id })}
-            >
-              {t("resend")}
-            </Button>
-          )}
-          {management && !readOnly && (
-            <Button
-              variant="secondary"
-              size="compact"
-              aria-haspopup="dialog"
-              onClick={() => setEditRiskOpen(true)}
-            >
-              {editing("edit")}
-            </Button>
           )}
         </div>
       </header>
-      {row.isInvalid && <InvalidityNotice />}
+      {!readOnly &&
+        row.state === "OPEN" &&
+        !row.confirmedAt &&
+        resendFeedback &&
+        resendFeedback.kind !== "error" && (
+          <p
+            role="status"
+            className="px-4 pb-4 text-sm text-slate-700 sm:px-5 lg:ps-12 lg:pe-5"
+          >
+            {t(resendFeedback.kind === "sent" ? "resendSent" : "resendFailed")}
+          </p>
+        )}
+      {!readOnly &&
+        row.state === "OPEN" &&
+        !row.confirmedAt &&
+        resendFeedback?.kind === "error" && (
+          <p
+            role="alert"
+            className="px-4 pb-4 text-sm text-red-700 sm:px-5 lg:ps-12 lg:pe-5"
+          >
+            {resendFeedback.message}
+          </p>
+        )}
+      {row.isInvalid && (
+        <div className="px-4 pb-4 sm:px-5 lg:ps-12 lg:pe-5">
+          <InvalidityNotice />
+        </div>
+      )}
+      {accountOpen && !readOnly && (
+        <RequestAccountDialog
+          name={displayName}
+          surveyId={row.id}
+          tuteeId={row.tuteeId ?? undefined}
+          onClose={() => setAccountOpen(false)}
+        />
+      )}
       {editRiskOpen && (
         <CreationRiskDialog
           kind="signupEdit"
@@ -1076,148 +1248,133 @@ function RequestCard({
         />
       )}
       {/* Hiding mounted details preserves drafts, admitted reviews and read recovery. */}
-      <div id={choicesId} hidden={collapsed} className="space-y-4">
+      <div id={choicesId} hidden={collapsed}>
         {!row.confirmedAt && row.verificationDueAt && row.state === "OPEN" && (
-          <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            {t("deadline", {
-              time: format.dateTime(new Date(row.verificationDueAt), {
-                dateStyle: "medium",
-                timeStyle: "short",
-              }),
-            })}
-          </p>
-        )}
-        <div className="grid gap-x-3 gap-y-4 border-t border-slate-100 pt-4 text-sm lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-          <div>
-            <p className="muted break-words">{row.contact}</p>
-          </div>
-          <div>
-            <p className="font-medium">{t("availability")}</p>
-            <p className="muted mt-1">
-              {row.slots
-                .map(
-                  (s) =>
-                    `${formatWeekday(s.dayOfWeek, locale)} ${minToHm(s.startMin)}–${minToHm(s.endMin)}`,
-                )
-                .join(", ")}
+          <div className="px-4 pb-4 sm:px-5 lg:ps-12 lg:pe-5">
+            <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              {t("deadline", {
+                time: format.dateTime(new Date(row.verificationDueAt), {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }),
+              })}
             </p>
           </div>
-        </div>
-        {row.state === "OPEN" ? (
-          <div className="space-y-3 border-t border-slate-100 pt-4">
-            {assignmentEntries.map((entry) =>
-              entry.kind === "subject" ? (
-                <Assignment
-                  key={`subject:${entry.subject.id}`}
-                  row={row}
-                  subject={entry.subject}
-                  tutors={tutors}
-                  assigned={entry.assigned}
-                  onAttention={revealDetails}
-                />
-              ) : entry.kind === "dropped" ? (
-                (() => {
-                  const cooldownEnded = canReopenSubjectDrop(
-                    {
-                      kind: "SUBJECT_DROP",
-                      state: "APPROVED",
-                      subjectId: entry.drop.subjectId,
-                      reopenEligibleAt: entry.drop.reopenEligibleAt,
-                      reopenedAt: null,
-                    },
-                    effectiveNow,
-                  );
-                  return (
-                    <div
-                      key={`dropped:${entry.subject.id}`}
-                      role="group"
-                      aria-label={entry.subject.name}
-                      className="grid min-w-0 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
-                    >
-                      <span className="max-w-full min-w-0 text-sm font-medium wrap-anywhere whitespace-normal">
-                        {entry.subject.name}
-                      </span>
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <span className="badge-slate">
-                          {t("subjectDroppedBadge")}
-                        </span>
-                        {cooldownEnded ? (
-                          <span className="muted text-xs">
-                            {t("subjectDropCooldownEnded")}
+        )}
+        <div className="px-4 sm:px-5">
+          <div className="border-t border-slate-200/80 py-4 lg:ps-7">
+            {row.state === "OPEN" ? (
+              <div className="divide-y divide-slate-200/75">
+                {assignmentEntries.map((entry) =>
+                  entry.kind === "subject" ? (
+                    <Assignment
+                      key={`subject:${entry.subject.id}`}
+                      row={row}
+                      subject={entry.subject}
+                      tutors={tutors}
+                      assigned={entry.assigned}
+                      onAttention={revealDetails}
+                    />
+                  ) : entry.kind === "dropped" ? (
+                    (() => {
+                      const cooldownEnded = canReopenSubjectDrop(
+                        {
+                          kind: "SUBJECT_DROP",
+                          state: "APPROVED",
+                          subjectId: entry.drop.subjectId,
+                          reopenEligibleAt: entry.drop.reopenEligibleAt,
+                          reopenedAt: null,
+                        },
+                        effectiveNow,
+                      );
+                      return (
+                        <div
+                          key={`dropped:${entry.subject.id}`}
+                          role="group"
+                          aria-label={entry.subject.name}
+                          className="grid min-w-0 items-center gap-x-5 gap-y-2 py-3.5 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,13.5rem)_minmax(0,1fr)]"
+                        >
+                          <span className="max-w-full min-w-0 text-sm font-semibold wrap-anywhere whitespace-normal text-slate-900">
+                            {entry.subject.name}
                           </span>
-                        ) : (
-                          entry.drop.reopenEligibleAt && (
-                            <span className="muted text-xs">
-                              {t("subjectDropLockedUntil", {
-                                date: format.dateTime(
-                                  new Date(entry.drop.reopenEligibleAt),
-                                  { dateStyle: "medium", timeStyle: "short" },
-                                ),
-                              })}
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="badge-slate">
+                              {t("subjectDroppedBadge")}
                             </span>
-                          )
+                            {cooldownEnded ? (
+                              <span className="muted text-xs">
+                                {t("subjectDropCooldownEnded")}
+                              </span>
+                            ) : (
+                              entry.drop.reopenEligibleAt && (
+                                <span className="muted text-xs">
+                                  {t("subjectDropLockedUntil", {
+                                    date: format.dateTime(
+                                      new Date(entry.drop.reopenEligibleAt),
+                                      {
+                                        dateStyle: "medium",
+                                        timeStyle: "short",
+                                      },
+                                    ),
+                                  })}
+                                </span>
+                              )
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <AssignedSubject
+                      key={`pairing:${entry.pairing.id}`}
+                      row={row}
+                      pairing={entry.pairing}
+                      canRelease={management && !readOnly}
+                      proposal={
+                        !["HEAD", "ADMIN"].includes(account?.role ?? "")
+                      }
+                      onAttention={revealDetails}
+                    />
+                  ),
+                )}
+              </div>
+            ) : (
+              <p className="muted text-sm">
+                {row.state === "INVALID_REJECTED"
+                  ? appeals("rejected")
+                  : t(row.state === "ABORTED" ? "abortFinal" : "closedFinal")}
+              </p>
+            )}
+            {row.reviews.some((r) => r.state !== "PENDING") && (
+              <details className="mt-4 border-t border-slate-100 pt-3 text-sm">
+                <summary className="min-h-11 cursor-pointer py-3 text-slate-600 lg:min-h-0 lg:py-0">
+                  {t("reviewHistory")}
+                </summary>
+                <ul className="mt-3 space-y-2">
+                  {row.reviews
+                    .filter((r) => r.state !== "PENDING")
+                    .map((r) => (
+                      <li key={r.id}>
+                        {t(
+                          r.kind === "STUDENT_ABORT"
+                            ? "applyAbort"
+                            : r.kind === "SUBJECT_DROP"
+                              ? "applySubjectDrop"
+                              : "scheduleReject",
                         )}
-                      </div>
-                    </div>
-                  );
-                })()
-              ) : (
-                <AssignedSubject
-                  key={`pairing:${entry.pairing.id}`}
-                  row={row}
-                  pairing={entry.pairing}
-                  canRelease={management && !readOnly}
-                  proposal={!["HEAD", "ADMIN"].includes(account?.role ?? "")}
-                  onAttention={revealDetails}
-                />
-              ),
+                        {r.kind === "SUBJECT_DROP" && r.subjectName
+                          ? ` (${r.subjectName})`
+                          : ""}{" "}
+                        · {t(`reviewState.${r.state}`)}
+                        <p className="muted">{r.reason}</p>
+                      </li>
+                    ))}
+                </ul>
+              </details>
             )}
           </div>
-        ) : (
-          <p className="muted text-sm">
-            {row.state === "INVALID_REJECTED"
-              ? appeals("rejected")
-              : t(row.state === "ABORTED" ? "abortFinal" : "closedFinal")}
-          </p>
-        )}
-        {row.reviews.some((r) => r.state !== "PENDING") && (
-          <details className="text-sm">
-            <summary className="min-h-11 cursor-pointer py-3 text-slate-600 lg:min-h-0 lg:py-0">
-              {t("reviewHistory")}
-            </summary>
-            <ul className="mt-3 space-y-2">
-              {row.reviews
-                .filter((r) => r.state !== "PENDING")
-                .map((r) => (
-                  <li key={r.id}>
-                    {t(
-                      r.kind === "STUDENT_ABORT"
-                        ? "applyAbort"
-                        : r.kind === "SUBJECT_DROP"
-                          ? "applySubjectDrop"
-                          : "scheduleReject",
-                    )}
-                    {r.kind === "SUBJECT_DROP" && r.subjectName
-                      ? ` (${r.subjectName})`
-                      : ""}{" "}
-                    · {t(`reviewState.${r.state}`)}
-                    <p className="muted">{r.reason}</p>
-                  </li>
-                ))}
-            </ul>
-          </details>
-        )}
+        </div>
       </div>
-      {resend.isSuccess && (
-        <p role="status" className="text-sm">
-          {t(resend.data.emailSent ? "resendSent" : "resendFailed")}
-        </p>
-      )}
-      {resend.error && (
-        <p role="alert" className="text-red-700">
-          {resend.error.message}
-        </p>
-      )}
     </article>
   );
 }
@@ -1239,10 +1396,10 @@ function AssignedSubject({
     <div
       role="group"
       aria-label={pairing.subject}
-      className="grid min-w-0 items-center gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
+      className="grid min-w-0 items-center gap-x-5 gap-y-2 py-3.5 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,13.5rem)_minmax(0,1fr)]"
     >
       {/* Long words must wrap inside the subject track, never over its controls. */}
-      <span className="max-w-full min-w-0 text-sm font-medium wrap-anywhere whitespace-normal">
+      <span className="max-w-full min-w-0 text-sm font-semibold wrap-anywhere whitespace-normal text-slate-900">
         {pairing.subject}
       </span>
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -1412,22 +1569,23 @@ function Assignment({
         <div
           role="group"
           aria-label={subject.name}
-          className="grid min-w-0 gap-x-3 gap-y-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"
+          className="grid min-w-0 gap-x-5 gap-y-0 py-4 first:pt-0 last:pb-0 lg:grid-cols-[minmax(11rem,13.5rem)_minmax(0,1fr)]"
         >
           {/* Share the field's four rows so the subject centers on the select,
            * independently of wrapped labels and workload guidance. The select
            * keeps its control height when a long subject makes that row taller. */}
           <span
-            className={`max-w-full min-w-0 text-sm font-medium wrap-anywhere whitespace-normal lg:col-start-1 lg:self-center ${!readOnly && !row.isInvalid ? "lg:row-start-2" : ""}`}
+            className={`max-w-full min-w-0 text-sm font-semibold wrap-anywhere whitespace-normal text-slate-900 lg:col-start-1 lg:self-center ${!readOnly && !row.isInvalid ? "mb-2 lg:row-start-2 lg:mb-0" : ""}`}
           >
             {subject.name}
           </span>
           {!readOnly && !row.isInvalid && (
             <QualifiedTutorSelect
               className="lg:col-start-2 lg:row-span-4 lg:row-start-1 lg:grid-rows-subgrid lg:[&_select]:self-center"
+              labelClassName="block text-xs font-medium text-slate-600"
               actions={
                 <button
-                  className="btn-primary min-h-11 lg:min-h-10"
+                  className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
                   disabled={!tutorId || working || needsRefresh}
                   onClick={() => {
                     // A later explicit reassignment starts a new review only after
@@ -1467,7 +1625,7 @@ function Assignment({
         </div>
       )}
       {emailFailed && (
-        <p role="status" className="text-amber-800">
+        <p role="status" className="pt-3 text-sm text-amber-800">
           {t("resendFailed")}
         </p>
       )}

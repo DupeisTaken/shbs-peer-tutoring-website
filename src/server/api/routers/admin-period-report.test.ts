@@ -61,9 +61,11 @@ function createFixture(role: Role = "HEAD") {
       ]),
     },
     tutor: {
-      findMany: vi.fn().mockResolvedValue([
-        { id: "tutor-1", englishName: "Tutor One", status: "ACTIVE" },
-      ]),
+      findMany: vi
+        .fn()
+        .mockResolvedValue([
+          { id: "tutor-1", englishName: "Tutor One", status: "ACTIVE" },
+        ]),
     },
     tutee: {
       count: vi.fn().mockResolvedValue(0),
@@ -235,7 +237,9 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
     // SQL summary aggregates reflect all 3 sessions across the period even when capped to 2.
     mock.$queryRaw
       .mockResolvedValueOnce([{ tutorId: "tutor-1", sessions: 3, earned: 3 }])
-      .mockResolvedValueOnce([{ status: "PRESENT", count: 3, distinctTutees: 2 }]);
+      .mockResolvedValueOnce([
+        { status: "PRESENT", count: 3, distinctTutees: 2 },
+      ]);
     mock.disciplinaryCard.count.mockResolvedValue(3);
     mock.tutorMeeting.count.mockResolvedValue(3);
     mock.tutorApplication.count.mockResolvedValue(3);
@@ -280,9 +284,21 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
       })),
     );
     mock.tutorMeeting.findMany.mockResolvedValue([
-      { id: "m-3", title: "Meeting 3", date: new Date("2026-09-15T00:00:00.000Z") },
-      { id: "m-2", title: "Meeting 2", date: new Date("2026-09-08T00:00:00.000Z") },
-      { id: "m-1", title: "Meeting 1", date: new Date("2026-09-01T00:00:00.000Z") },
+      {
+        id: "m-3",
+        title: "Meeting 3",
+        date: new Date("2026-09-15T00:00:00.000Z"),
+      },
+      {
+        id: "m-2",
+        title: "Meeting 2",
+        date: new Date("2026-09-08T00:00:00.000Z"),
+      },
+      {
+        id: "m-1",
+        title: "Meeting 1",
+        date: new Date("2026-09-01T00:00:00.000Z"),
+      },
     ]);
     // Period-wide meetingStats comes from DB-level groupBy (all 3 meetings), while
     // per-meeting counts query only the 2 bounded meetings.
@@ -443,7 +459,9 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
     const { caller, mock } = createFixture("HEAD");
     mock.$queryRaw
       .mockResolvedValueOnce([{ tutorId: "tutor-1", sessions: 1, earned: 1.5 }])
-      .mockResolvedValueOnce([{ status: "PRESENT", count: 2, distinctTutees: 2 }]);
+      .mockResolvedValueOnce([
+        { status: "PRESENT", count: 2, distinctTutees: 2 },
+      ]);
 
     const primary = {
       id: "sess-a",
@@ -510,7 +528,9 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
     const { caller, mock } = createFixture("HEAD");
     mock.$queryRaw
       .mockResolvedValueOnce([{ tutorId: "tutor-1", sessions: 1, earned: 1.5 }])
-      .mockResolvedValueOnce([{ status: "PRESENT", count: 3, distinctTutees: 3 }]);
+      .mockResolvedValueOnce([
+        { status: "PRESENT", count: 3, distinctTutees: 3 },
+      ]);
 
     const makeSibling = (id: string, subject: string, shCount: number) => ({
       id,
@@ -523,7 +543,11 @@ describe("admin.periodReport query bounds and truncation metadata", () => {
       tutor: { englishName: "Tutor One" },
       pairing: { subject },
       tutees: [
-        { tuteeId: `t-${id}`, status: "PRESENT", tutee: { englishName: `Student ${id}` } },
+        {
+          tuteeId: `t-${id}`,
+          status: "PRESENT",
+          tutee: { englishName: `Student ${id}` },
+        },
       ],
     });
 
@@ -958,5 +982,41 @@ describe("admin.periodReport crewStats merge-chain folding", () => {
         statusRequests: false,
       },
     });
+  });
+
+  it("preserves phone alongside short preferredContact in unmasked signup reports while masking for observers", async () => {
+    const signupRow = {
+      id: "t-phone",
+      createdAt: TERM_DATE,
+      englishName: "Phone Tutee",
+      gradeLevel: "10",
+      status: "ACTIVE",
+      email: "phone@example.test",
+      phone: "555-123-4567",
+      preferredContact: "text me",
+      firstChoice: { name: "Math" },
+      secondChoice: null,
+    };
+
+    const { caller: staffCaller, mock: staffMock } = createFixture("ADMIN");
+    staffMock.tutee.findMany.mockResolvedValue([signupRow]);
+    const staffReport = await staffCaller.admin.periodReport({
+      schoolYear: "26-27",
+      quarter: "Q1",
+      depth: "full",
+      maskPii: false,
+    });
+    expect(staffReport.signups[0]?.contact).toBe("text me (555-123-4567)");
+
+    const { caller: observerCaller, mock: observerMock } =
+      createFixture("VIEWER");
+    observerMock.tutee.findMany.mockResolvedValue([signupRow]);
+    const observerReport = await observerCaller.admin.periodReport({
+      schoolYear: "26-27",
+      quarter: "Q1",
+      depth: "full",
+      maskPii: false,
+    });
+    expect(observerReport.signups[0]?.contact).toBeNull();
   });
 });

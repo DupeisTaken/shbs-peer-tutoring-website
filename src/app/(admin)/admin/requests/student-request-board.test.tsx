@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   SignupAppealReview,
@@ -30,6 +31,8 @@ const mocks = vi.hoisted(() => ({
   accountId: "head",
 }));
 import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createTestQueryClient } from "~/test/query-client";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey, writeViewState } from "~/lib/session-view-state";
@@ -110,7 +113,11 @@ vi.mock("~/trpc/react", () => ({
         useMutation: () => ({ mutateAsync: mocks.appeal }),
       },
       resend: {
-        useMutation: () => ({ mutate: vi.fn(), isPending: false, isSuccess: false }),
+        useMutation: () => ({
+          mutate: vi.fn(),
+          isPending: false,
+          isSuccess: false,
+        }),
       },
       assign: {
         useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -126,7 +133,19 @@ vi.mock("~/trpc/react", () => ({
       },
       legacyReviews: { useQuery: mocks.legacy },
     },
-    admin: { tutors: { useQuery: () => ({ data: [] }) } },
+    admin: {
+      tutors: { useQuery: () => ({ data: [] }) },
+      subjects: { useQuery: () => ({ data: [] }) },
+      subjectEligibility: { useQuery: () => ({ data: [] }) },
+      assignmentWorkloads: {
+        useQuery: () => ({
+          data: undefined,
+          isLoading: false,
+          isError: false,
+          error: null,
+        }),
+      },
+    },
   },
 }));
 beforeEach(() => {
@@ -614,7 +633,11 @@ it("does not carry a resolved notification view into another account or period s
     },
   ];
   const page = (scope: string) => (
-    <SessionViewProvider identity={mocks.accountId} pathname="/admin/requests" verified>
+    <SessionViewProvider
+      identity={mocks.accountId}
+      pathname="/admin/requests"
+      verified
+    >
       <StudentRequestBoard additionalEntries={entries} viewScope={scope} />
     </SessionViewProvider>
   );
@@ -765,14 +788,42 @@ it("does not replay a resolved notification's filters after a manual tab choice 
   ).toBe(JSON.stringify("assigned"));
 });
 
-
 it("routes a legacy workflow review to its source anchor without duplicating assigned counts", () => {
-  window.history.replaceState(null, "", "/admin/requests#request-signup-legacy-source");
-  const review = { id: "legacy-review", legacyTuteeId: "legacy-source", name: "Synthetic legacy", kind: "STUDENT_ABORT", state: "PENDING", reason: "Synthetic withdrawal" };
+  window.history.replaceState(
+    null,
+    "",
+    "/admin/requests#request-signup-legacy-source",
+  );
+  const review = {
+    id: "legacy-review",
+    legacyTuteeId: "legacy-source",
+    name: "Synthetic legacy",
+    kind: "STUDENT_ABORT",
+    state: "PENDING",
+    reason: "Synthetic withdrawal",
+  };
   mocks.legacy.mockReturnValue({ data: [review] });
-  const page = () => <SessionViewProvider identity="head" pathname="/admin/requests" verified><StudentRequestBoard additionalEntries={[{ id: "manual-legacy-source", sourceId: "legacy-source", group: "assigned", submittedAt: new Date(), content: <p>Assigned legacy intake</p> }]} /></SessionViewProvider>;
+  const page = () => (
+    <SessionViewProvider identity="head" pathname="/admin/requests" verified>
+      <StudentRequestBoard
+        additionalEntries={[
+          {
+            id: "manual-legacy-source",
+            sourceId: "legacy-source",
+            group: "assigned",
+            submittedAt: new Date(),
+            content: <p>Assigned legacy intake</p>,
+          },
+        ]}
+      />
+    </SessionViewProvider>
+  );
   const view = render(page());
-  expect(screen.getByRole("tab", { name: "reviews 1" }).getAttribute("aria-selected")).toBe("true");
+  expect(
+    screen
+      .getByRole("tab", { name: "reviews 1" })
+      .getAttribute("aria-selected"),
+  ).toBe("true");
   expect(screen.getByRole("tab", { name: "assigned 0" })).toBeTruthy();
   expect(document.getElementById("request-signup-legacy-source")).toBeTruthy();
   expect(screen.getByText("Synthetic withdrawal")).toBeTruthy();
@@ -1052,4 +1103,119 @@ it("replaces Locked until with cooldown-ended copy on dropped subjects after ser
 
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+it("displays phone alongside preferred contact on request cards and flags phone-only preferences without a phone", () => {
+  mocks.adminRequestsData = [
+    {
+      id: "survey-with-phone",
+      serverNow: new Date("2026-09-26T10:00:00.000Z"),
+      isInvalid: false,
+      invalidatedAt: null,
+      invalidityVersion: 0,
+      canAppeal: false,
+      appeal: null,
+      email: "withphone@example.test",
+      name: "With Phone",
+      username: "withphone",
+      gradeLevel: "10",
+      phone: "555-123-4567",
+      contact: "text me",
+      tuteeId: "tutee-1",
+      submittedAt: new Date("2026-09-01T10:00:00.000Z"),
+      priorityAt: null,
+      state: "OPEN",
+      confirmedAt: new Date("2026-09-01T10:05:00.000Z"),
+      editedAt: null,
+      currentVersion: 1,
+      firstAssignedAt: null,
+      verificationDueAt: null,
+      lastLinkSentAt: null,
+      subjects: [{ id: "subj-math", name: "Math" }],
+      droppedSubjects: [],
+      slots: [],
+      pairings: [],
+      reviews: [],
+    },
+    {
+      id: "survey-missing-phone",
+      serverNow: new Date("2026-09-26T10:00:00.000Z"),
+      isInvalid: false,
+      invalidatedAt: null,
+      invalidityVersion: 0,
+      canAppeal: false,
+      appeal: null,
+      email: "nophone@example.test",
+      name: "Missing Phone",
+      username: "nophone",
+      gradeLevel: null,
+      phone: null,
+      contact: "text me",
+      tuteeId: "tutee-2",
+      submittedAt: new Date("2026-09-02T10:00:00.000Z"),
+      priorityAt: null,
+      state: "OPEN",
+      confirmedAt: new Date("2026-09-02T10:05:00.000Z"),
+      editedAt: null,
+      currentVersion: 1,
+      firstAssignedAt: null,
+      verificationDueAt: null,
+      lastLinkSentAt: null,
+      subjects: [{ id: "subj-math", name: "Math" }],
+      droppedSubjects: [],
+      slots: [],
+      pairings: [],
+      reviews: [],
+    },
+  ];
+
+  render(
+    <QueryClientProvider client={createTestQueryClient()}>
+      <StudentRequestBoard />
+    </QueryClientProvider>,
+  );
+
+  const withPhoneCard = document.getElementById(
+    "request-survey-survey-with-phone",
+  )!;
+  expect(withPhoneCard.textContent).toContain("grade");
+  expect(withPhoneCard.textContent).not.toContain("contactHeading");
+  expect(withPhoneCard.textContent).not.toContain("phone");
+  expect(withPhoneCard.textContent).not.toContain("reach");
+  expect(withPhoneCard.textContent).not.toContain("missingPhoneHint");
+
+  // Full contact & availability opens on demand in a dialog.
+  fireEvent.click(
+    within(withPhoneCard).getByRole("button", {
+      name: "admin.requests.details",
+    }),
+  );
+  const withPhoneDialog = screen.getByRole("dialog");
+  expect(withPhoneDialog.textContent).toContain("contactHeading");
+  expect(withPhoneDialog.textContent).toContain("phone");
+  expect(withPhoneDialog.textContent).toContain("reach");
+  expect(withPhoneDialog.textContent).not.toContain("missingPhoneHint");
+  fireEvent.click(
+    within(withPhoneDialog).getByRole("button", { name: "close" }),
+  );
+
+  const missingPhoneCard = document.getElementById(
+    "request-survey-survey-missing-phone",
+  )!;
+  // Missing-phone warning stays visible on the card; full details live in the dialog.
+  expect(missingPhoneCard.textContent).toContain("missingPhoneHint");
+  expect(missingPhoneCard.textContent).not.toContain("contactHeading");
+  expect(missingPhoneCard.textContent).not.toContain("phone");
+
+  fireEvent.click(
+    within(missingPhoneCard).getByRole("button", {
+      name: "admin.requests.details",
+    }),
+  );
+  const missingPhoneDialog = screen.getByRole("dialog");
+  expect(missingPhoneDialog.textContent).toContain("contactHeading");
+  expect(missingPhoneDialog.textContent).toContain("reach");
+  expect(missingPhoneDialog.textContent).toContain("missingPhoneHint");
+  expect(missingPhoneDialog.textContent).toContain("nophone@example.test");
+  expect(within(missingPhoneDialog).queryByText("phone")).toBeNull();
 });
