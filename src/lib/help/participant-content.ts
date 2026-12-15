@@ -2444,8 +2444,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Use the workspace tabs", "使用工作区页签"),
         body: t(
-          "Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Admin/Head interview chairs also see an Interview Chair tab for scheduling interviews, reviewing panel votes and recording final decisions. Switching these local tabs retains visited editors during the visit.",
-          "日程包含日期辅导、已分配面试、会议及折叠的教室课表；配对包含每周分配；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。担任面试组长的管理员或负责人还会看到“面试组长”页签，用于安排面试、查看评委投票并记录最终决定。在本次访问中切换这些本地页签会保留已打开编辑器。",
+          "Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.",
+          "日程包含日期辅导、已分配面试、会议及折叠的教室课表；配对包含每周分配；管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴还会看到位于“偏好设置”之前的“面试”标签页，用于查看完整面试列表、提交评委投票、展开已完成历史以及进行组长排期与决定；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。在本次访问中切换这些本地页签会保留已打开编辑器。",
         ),
       },
       {
@@ -3217,23 +3217,23 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Open Interview work", "打开面试工作"),
         body: t(
-          "In Schedule open your assigned interview event (or Interviews & History) to inspect the requested subjects, qualification explanation and panel votes. Chairs handle scheduling and final decisions in the separate Interview Chair tab; completed records are in its collapsed history section.",
-          "在日程中打开分配的面试事件（或“面试与历史”），查看申请科目、资质说明与评审投票。组长排期和最终决定位于独立的“面试组长”标签页；已完成记录位于折叠历史区域。",
+          "Open the Interviews tab for your full list of assigned interviews and collapsed completed history, or open a dated interview event directly from Schedule (My Agenda) to inspect requested subjects, qualification explanation and panel votes. Chairs also handle scheduling and final decisions in the Interviews tab.",
+          "打开“面试”标签页查看所有已分配面试及折叠的已完成历史，或在日程（我的日程）中直接打开具体日期的面试事件，查看申请科目、资质说明与评审投票。组长也在“面试”标签页处理排期和最终决定。",
         ),
         screenshot: "tutor-schedule",
       },
       {
         title: t("Submit your own vote", "提交本人的投票"),
         body: t(
-          "Every assigned panelist, including the chair, submits their own vote from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.",
-          "包括组长在内的每位面试委员都在日程中的面试事件里提交本人投票。检查已投票／等待决定。最终决定前每位委员必须投票；仅打开或排期不会计时。",
+          "Every assigned panelist, including the chair, submits their own vote either from the Interviews tab or from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.",
+          "包括组长在内的每位面试委员均可在“面试”标签页或日程中的面试事件里提交本人投票。检查已投票／等待决定。最终决定前每位委员必须投票；仅打开或排期不会计时。",
         ),
       },
       {
         title: t("Chair: schedule and decide", "主席：排期并决定"),
         body: t(
-          "In the Interview Chair tab, an authorized chair schedules the interview and records the outcome after all votes, following the majority and resolving a tie. On approval enter actual completion time, minutes and attending panelists, then review Approve & award hours.",
-          "获授权组长在“面试组长”标签页安排面试，并在全部投票后依据多数意见记录结果，平票时作出决定。批准时填写实际完成时间、分钟数及出席委员，再检查批准并授予时数。",
+          "In the Interviews tab, an authorized chair schedules the interview and records the outcome after all votes, following the majority and resolving a tie. On approval enter actual completion time, minutes and attending panelists, then review Approve & award hours.",
+          "获授权组长在“面试”标签页安排面试，并在全部投票后依据多数意见记录结果，平票时作出决定。批准时填写实际完成时间、分钟数及出席委员，再检查批准并授予时数。",
         ),
       },
       {

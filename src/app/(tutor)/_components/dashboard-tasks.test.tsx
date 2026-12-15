@@ -794,4 +794,46 @@ it("surfaces awaiting-vote and chair-decision cues and links chairs directly to 
   expect(
     screen.getByText("Awaiting your vote (1) · Ready for chair decision (1)"),
   ).toBeTruthy();
+
+  // When the unified Interviews tab is present, Open interviews routes straight to #chair-interviews.
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={messages}
+    >
+      <DashboardTasks
+        status="ACTIVE"
+        interviewsEnabled
+        meetingsEnabled
+        compact
+        hasInterviewsTab
+        now={new Date("2026-10-01T17:00:00Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByRole("link", { name: "Open interviews (2)" }).getAttribute("href"),
+  ).toBe("#chair-interviews");
+
+  // Compact 4-tab workspaces without the Interviews tab fall back to #tutor-appointments.
+  view.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      timeZone="Asia/Shanghai"
+      messages={messages}
+    >
+      <DashboardTasks
+        status="ACTIVE"
+        interviewsEnabled
+        meetingsEnabled
+        compact
+        hasInterviewsTab={false}
+        now={new Date("2026-10-01T17:00:00Z")}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByRole("link", { name: "Open interviews (2)" }).getAttribute("href"),
+  ).toBe("#tutor-appointments");
 });

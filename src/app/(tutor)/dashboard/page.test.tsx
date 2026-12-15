@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   rooms: vi.fn(),
   features: vi.fn(),
   schedule: vi.fn(),
+  tasks: vi.fn(),
   availability: vi.fn(),
   chairCount: vi.fn(),
 }));
@@ -68,8 +69,17 @@ vi.mock("~/app/(tutor)/_components/tutor-pairings", () => ({
   TutorPairings: () => <p>Expanded pairings</p>,
 }));
 vi.mock("~/app/(tutor)/_components/my-interviews", () => ({
-  MyInterviews: ({ audience }: { audience: string }) => (
-    <p>Interview workspace: {audience}</p>
+  MyInterviews: ({
+    audience,
+    showEmpty,
+  }: {
+    audience?: string;
+    showEmpty?: boolean;
+  }) => (
+    <p>
+      Interview workspace: {audience ?? "all"}
+      {showEmpty ? " (empty-ready)" : ""}
+    </p>
   ),
 }));
 vi.mock("~/app/(tutor)/_components/tutor-activation", () => ({
@@ -85,7 +95,10 @@ vi.mock("~/app/(tutor)/_components/subject-willingness", () => ({
   SubjectWillingness: () => null,
 }));
 vi.mock("~/app/(tutor)/_components/dashboard-tasks", () => ({
-  DashboardTasks: () => <p>Task preview</p>,
+  DashboardTasks: (props: unknown) => {
+    mocks.tasks(props);
+    return <p>Task preview</p>;
+  },
 }));
 vi.mock("~/app/(tutor)/_components/tutor-workspace", () => ({
   TutorWorkspace: ({
@@ -160,6 +173,16 @@ it.each(["ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
         interviewsEnabled: true,
         meetingsEnabled: true,
         compact: true,
+        hasInterviewsTab: status === "ACTIVE",
+      }),
+    );
+    expect(mocks.tasks).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status,
+        interviewsEnabled: true,
+        meetingsEnabled: true,
+        compact: true,
+        hasInterviewsTab: status === "ACTIVE",
       }),
     );
     expect(mocks.availability).toHaveBeenCalledWith({
@@ -176,14 +199,14 @@ it.each(["ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
     ).toBeTruthy();
     expect(
       within(screen.getByTestId("schedule-panel")).queryByText(
-        "Interview workspace: chair",
+        /Interview workspace:/,
       ),
     ).toBeNull();
     expect(!!screen.queryByTestId("chair-panel")).toBe(status === "ACTIVE");
     if (status === "ACTIVE") {
       expect(
         within(screen.getByTestId("chair-panel")).getByText(
-          "Interview workspace: chair",
+          "Interview workspace: all (empty-ready)",
         ),
       ).toBeTruthy();
     }
@@ -194,7 +217,7 @@ it.each(["ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
   },
 );
 
-it("omits the Interview chair tab for ordinary tutors without chair assignments and retains it for legacy chairs", async () => {
+it("omits the Interviews tab for ordinary tutors without interview assignments and shows it for assigned panelists", async () => {
   mocks.auth.mockResolvedValue({
     user: { id: "tutor-login", name: "Synthetic Tutor" },
     tutorId: "tutor",
@@ -202,16 +225,40 @@ it("omits the Interview chair tab for ordinary tutors without chair assignments 
   });
   mocks.chairCount.mockResolvedValueOnce(0);
   const first = render(await TutorDashboard());
+  expect(mocks.chairCount).toHaveBeenLastCalledWith({
+    where: { tutorId: "tutor" },
+  });
   expect(screen.queryByTestId("chair-panel")).toBeNull();
   first.unmount();
 
   mocks.chairCount.mockResolvedValueOnce(1);
-  render(await TutorDashboard());
+  const second = render(await TutorDashboard());
+  expect(mocks.chairCount).toHaveBeenLastCalledWith({
+    where: { tutorId: "tutor" },
+  });
   expect(
     within(screen.getByTestId("chair-panel")).getByText(
-      "Interview workspace: chair",
+      "Interview workspace: all (empty-ready)",
     ),
   ).toBeTruthy();
+  second.unmount();
+
+  // Inactive tutors and interview-disabled configurations still omit the Interviews tab.
+  mocks.me.mockResolvedValueOnce({ status: "OPTED_OUT" });
+  mocks.chairCount.mockResolvedValueOnce(1);
+  const inactiveView = render(await TutorDashboard());
+  expect(screen.queryByTestId("chair-panel")).toBeNull();
+  inactiveView.unmount();
+
+  mocks.features.mockResolvedValueOnce({
+    INTERVIEWS: false,
+    MEETINGS: true,
+    DISCIPLINE: true,
+    SERVICE_HOURS: true,
+  });
+  mocks.chairCount.mockResolvedValueOnce(1);
+  render(await TutorDashboard());
+  expect(screen.queryByTestId("chair-panel")).toBeNull();
 });
 
 it.each([

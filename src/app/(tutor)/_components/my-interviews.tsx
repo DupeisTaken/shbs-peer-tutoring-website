@@ -325,7 +325,9 @@ function VoteForm({
 }) {
   const t = useTranslations();
   const utils = api.useUtils();
-  const [comment, setComment] = useState(myVote?.comment ?? "");
+  const serverComment = myVote?.comment ?? "";
+  const [savedComment, setSavedComment] = useState(serverComment);
+  const [comment, setComment] = useState(serverComment);
   const [accepted, setAccepted] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncFailed, setSyncFailed] = useState(false);
@@ -352,12 +354,27 @@ function VoteForm({
   };
   const cast = api.tutor.castInterviewVote.useMutation({
     onMutate: () => setAccepted(false),
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
+      if (variables !== undefined) {
+        setSavedComment(variables.comment ?? "");
+      }
       setAccepted(true);
       await synchronize();
     },
   });
   const pending = !!cast.isPending || syncing;
+  // Sync clean (unedited) vote comments when another surface updates the saved vote,
+  // while preserving dirty local drafts across background refreshes.
+  if (
+    serverComment !== savedComment &&
+    comment === savedComment &&
+    !pending &&
+    !cast.error &&
+    !syncFailed
+  ) {
+    setComment(serverComment);
+    setSavedComment(serverComment);
+  }
   const blocked = votingClosed || pending || syncFailed;
   useLayoutEffect(() => {
     onPendingChange?.(pending);
@@ -778,6 +795,7 @@ function HeadDecision({
 /** Share evidence presentation while keeping chair actions and member voting separate. */
 function InterviewRow({
   interview: a,
+  rowId,
   hidden = false,
   chairActions = true,
   showVote = true,
@@ -786,6 +804,7 @@ function InterviewRow({
   voteForm,
 }: {
   interview: TutorInterview;
+  rowId?: string;
   hidden?: boolean;
   chairActions?: boolean;
   showVote?: boolean;
@@ -801,7 +820,7 @@ function InterviewRow({
   return (
     <div
       key={a.id}
-      id={`completed-interview-${a.id}`}
+      id={rowId}
       hidden={hidden}
       data-interview-id={a.id}
       className="rounded-lg border border-slate-200 p-3"
@@ -1030,8 +1049,11 @@ function InterviewRow({
 
 export function MyInterviews({
   audience = "all",
+  showEmpty = false,
 }: {
   audience?: "all" | "chair" | "panelist";
+  /** Render the workspace card (empty state + manual refresh) even when no interviews exist yet. */
+  showEmpty?: boolean;
 }) {
   const t = useTranslations();
   const utils = api.useUtils();
@@ -1075,12 +1097,13 @@ export function MyInterviews({
     ? list.find((row) => row.id === approval.evidence.id)
     : undefined;
   const chairOnly = audience === "chair";
+  const workspace = chairOnly || showEmpty;
   const refreshing = !!interviews.isFetching;
   const refreshChairWorkspace = () => {
     void interviews.refetch?.();
     void utils.personalSchedule?.interviews?.invalidate();
   };
-  const refreshButton = chairOnly ? (
+  const refreshButton = workspace ? (
     <Button
       size="compact"
       className="gap-1.5"
@@ -1129,7 +1152,7 @@ export function MyInterviews({
     );
 
   if (list.length === 0 && !interviews.error && !interviews.isLoading) {
-    if (!chairOnly) return null;
+    if (!workspace) return null;
     return (
       <section
         id="tutor-interviews"
@@ -1140,8 +1163,20 @@ export function MyInterviews({
           <h2 className="section-title">{t("dashboard.interviews.title")}</h2>
           {refreshButton}
         </div>
-        <p className="muted">{t("tutor.interviews.chairHelp")}</p>
-        <p className="muted text-sm">{t("interviewReview.noChairInterviews")}</p>
+        <p className="muted">
+          {t(
+            chairOnly
+              ? "tutor.interviews.chairHelp"
+              : "tutor.interviews.workspaceHelp",
+          )}
+        </p>
+        <p className="muted text-sm">
+          {t(
+            chairOnly
+              ? "interviewReview.noChairInterviews"
+              : "interviewReview.noAssignedInterviews",
+          )}
+        </p>
       </section>
     );
   }
@@ -1172,7 +1207,13 @@ export function MyInterviews({
         </div>
       </div>
       <p className="muted mt-1 mb-3">
-        {t(chairOnly ? "tutor.interviews.chairHelp" : "tutor.interviews.help")}
+        {t(
+          chairOnly
+            ? "tutor.interviews.chairHelp"
+            : showEmpty
+              ? "tutor.interviews.workspaceHelp"
+              : "tutor.interviews.help",
+        )}
       </p>
       {approvalSaved && (
         <StatusToast
@@ -1263,6 +1304,9 @@ export function MyInterviews({
             <InterviewRow
               key={a.id}
               interview={a}
+              rowId={
+                !isOpenInterview(a) ? `completed-interview-${a.id}` : undefined
+              }
               showVote
               hidden={!isOpenInterview(a) && !historyOpen}
               approvalBlocked={!!approval}

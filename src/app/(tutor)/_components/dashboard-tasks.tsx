@@ -39,12 +39,15 @@ export function DashboardTasks({
   meetingsEnabled,
   now: initialNow,
   compact = false,
+  hasInterviewsTab = false,
 }: {
   status: string;
   interviewsEnabled: boolean;
   meetingsEnabled: boolean;
   now: Date;
   compact?: boolean;
+  /** Route open-interview tasks directly to the unified Interviews tab when present. */
+  hasInterviewsTab?: boolean;
 }) {
   const t = useTranslations("tutor.tasks");
   const groupText = useTranslations("pairingGroups");
@@ -61,13 +64,16 @@ export function DashboardTasks({
   );
   const revealFrame = useRef<number | null>(null);
   const revealTask = useCallback((id: string) => {
-    if (!taskTargets.has(id)) return;
+    if (!taskTargets.has(id) || document.querySelector("dialog[open]")) return;
     if (revealFrame.current !== null) cancelAnimationFrame(revealFrame.current);
     // Keep the anchor's native URL/history behavior; reveal after its default
     // scroll so the measured, possibly wrapped header cannot cover the heading.
     revealFrame.current = requestAnimationFrame(() => {
       revealFrame.current = null;
-      if (window.location.hash === `#${id}`)
+      if (
+        window.location.hash === `#${id}` &&
+        !document.querySelector("dialog[open]")
+      )
         focusVisibleContext(document.getElementById(id));
     });
   }, []);
@@ -204,7 +210,8 @@ export function DashboardTasks({
       ? [
           {
             id:
-              readyForDecision > 0 && awaitingMyVote === 0
+              hasInterviewsTab ||
+              (!compact && readyForDecision > 0 && awaitingMyVote === 0)
                 ? "chair-interviews"
                 : "tutor-interviews",
             label: t("interviews", { count: pendingInterviews }),

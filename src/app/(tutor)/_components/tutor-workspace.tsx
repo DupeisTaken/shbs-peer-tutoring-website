@@ -10,15 +10,14 @@ const basePanels = ["schedule", "pairings", "preferences", "history"] as const;
 const allPanels = [
   "schedule",
   "pairings",
+  "chair",
   "preferences",
   "history",
-  "chair",
 ] as const;
 type Panel = (typeof allPanels)[number];
 export function tutorWorkspacePanel(
   hash: string,
   hasChair = false,
-  pathname = "",
 ): Panel {
   if (hash === "#tutor-pairings") return "pairings";
   if (hash === "#tutor-preferences" || hash === "#qualification-requests")
@@ -26,8 +25,7 @@ export function tutorWorkspacePanel(
   if (hash === "#tutor-history") return "history";
   if (
     hasChair &&
-    (hash === "#chair-interviews" ||
-      (hash === "#tutor-interviews" && pathname !== "/schedule"))
+    (hash === "#chair-interviews" || hash === "#tutor-interviews")
   )
     return "chair";
   return "schedule";
@@ -35,9 +33,9 @@ export function tutorWorkspacePanel(
 const targets: Record<Panel, string> = {
   schedule: "sessions",
   pairings: "tutor-pairings",
+  chair: "chair-interviews",
   preferences: "tutor-preferences",
   history: "tutor-history",
-  chair: "chair-interviews",
 };
 
 /** Both legacy routes render this owner. Panels mount on first access and stay
@@ -74,7 +72,7 @@ export function TutorWorkspace({
       // A native dialog owns focus until deliberately dismissed.
       if (document.querySelector("dialog[open]")) return;
       const hash = window.location.hash;
-      setSelected(tutorWorkspacePanel(hash, hasChair, window.location.pathname));
+      setSelected(tutorWorkspacePanel(hash, hasChair));
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         if (
@@ -103,9 +101,9 @@ export function TutorWorkspace({
       schedule
     ),
     pairings,
+    chair,
     preferences,
     history,
-    chair,
   };
   return (
     <div
@@ -139,13 +137,11 @@ export function TutorWorkspace({
         event.preventDefault();
         // Localize legacy cross-route links without unmounting the live workspace.
         const hash =
-          url.pathname === "/schedule" && url.hash === "#tutor-interviews"
-            ? "#tutor-appointments"
-            : url.pathname === "/dashboard" && url.hash === "#tutor-interviews"
-              ? hasChair
-                ? "#chair-interviews"
-                : "#tutor-appointments"
-              : url.hash;
+          url.hash === "#tutor-interviews"
+            ? hasChair
+              ? "#chair-interviews"
+              : "#tutor-appointments"
+            : url.hash;
         window.history.pushState(null, "", hash);
         window.dispatchEvent(new HashChangeEvent("hashchange"));
       }}

@@ -2849,6 +2849,7 @@
       "scheduled": "Programada: {time}",
       "awaitingSchedule": "A la espera de que el presidente fije una hora.",
       "chairHelp": "Entrevistas que presides. Programa horarios, emite tu voto, revisa los votos del panel y registra las decisiones finales aquí.",
+      "workspaceHelp": "Entrevistas a las que estás asignado. Emite tu voto aquí o desde Horario; quienes presiden también fijan horarios y registran decisiones finales aquí.",
       "voteInSchedule": "Votar en Horario",
       "updateVoteInSchedule": "Actualizar voto en Horario"
     },
@@ -2959,7 +2960,7 @@
       "pairings": "Asignaciones",
       "preferences": "Preferencias",
       "history": "Historial y horas",
-      "chair": "Presidente de entrevista"
+      "chair": "Entrevistas"
     }
   },
   "public": {
@@ -7714,6 +7715,7 @@
     "accessDenied": "El acceso a las entrevistas ya no está disponible. Vuelve a cargar para comprobar tus permisos actuales.",
     "chairNeedsUpdate": "Este panel necesita un presidente Administrador o Responsable. Pide a la gestión que actualice el panel.",
     "noChairInterviews": "No tienes entrevistas asignadas como presidente.",
+    "noAssignedInterviews": "Aún no tienes entrevistas asignadas.",
     "refresh": "Actualizar",
     "refreshing": "Actualizando…",
     "correctionEvidence": {
@@ -8441,7 +8443,7 @@
     "denied": "El acceso a esta fuente de planificación ya no está disponible.",
     "retry": "Reintentar",
     "interviewAttention": "Estas entrevistas aún requieren atención, aunque no tengan una fecha próxima.",
-    "interviewHelp": "Las fechas de entrevista asignadas aparecen en tu agenda. Abre cualquier entrevista para votar; las tareas de presidencia están en la pestaña Presidente de entrevista.",
+    "interviewHelp": "Las fechas de entrevista asignadas aparecen en tu agenda. Abre cualquier entrevista para votar o abre la pestaña Entrevistas para ver tu lista completa, historial y tareas de presidencia.",
     "meetingHelp": "Las próximas fechas aparecen en tu agenda. Abre las reuniones para justificar ausencias y consultar tu historial personal.",
     "calendarScope": "Las suscripciones de calendario incluyen actualmente solo sesiones de tutoría. Las entrevistas y reuniones aparecen aquí en el portal.",
     "task": {

@@ -65,6 +65,7 @@ export function TutorSchedule({
   interviewsEnabled,
   meetingsEnabled,
   compact = false,
+  hasInterviewsTab = false,
   now: initialNow,
 }: {
   active: boolean;
@@ -72,6 +73,8 @@ export function TutorSchedule({
   meetingsEnabled: boolean;
   now: Date;
   compact?: boolean;
+  /** When true, `/schedule#tutor-interviews` is owned by the unified Interviews tab rather than a Schedule modal. */
+  hasInterviewsTab?: boolean;
 }) {
   const t = useTranslations("unifiedSchedule");
   const eventText = useTranslations("agendaEvents");
@@ -136,7 +139,8 @@ export function TutorSchedule({
         interviewsEnabled &&
         !interviewsDenied &&
         (hash === "#tutor-appointments" ||
-          (window.location.pathname === "/schedule" &&
+          (!hasInterviewsTab &&
+            ["/dashboard", "/schedule"].includes(window.location.pathname) &&
             hash === "#tutor-interviews"))
       ) {
         setInterviewId(null);
@@ -153,6 +157,7 @@ export function TutorSchedule({
   }, [
     compact,
     active,
+    hasInterviewsTab,
     interviewsEnabled,
     meetingsEnabled,
     interviewsDenied,
@@ -508,18 +513,6 @@ export function TutorSchedule({
             >
               {t("addExtra")}
             </Button>
-            {active && interviewsEnabled && (
-              <Button
-                size="compact"
-                disabled={interviewsDenied}
-                onClick={() => {
-                  setInterviewId(null);
-                  setAllInterviews(true);
-                }}
-              >
-                {t("interviewWork")}
-              </Button>
-            )}
             {active && meetingsEnabled && (
               <Button
                 size="compact"

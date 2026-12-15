@@ -217,13 +217,13 @@ See the [tutee policy draft](../../prisma/policies/tutee-policy.en.md) or [中�
 
 ## Tutors
 
-`/dashboard` and `/schedule` open the same tabbed **Tutor Workspace**, starting on **Schedule** with four local tabs (plus **Interview Chair** when chairing) and a **Handbook** (`/handbook`) link in the header:
+`/dashboard` and `/schedule` open the same tabbed **Tutor Workspace**, starting on **Schedule** with four local tabs (plus **Interviews** before **Preferences** for Admin/Head chairs and active tutors with assigned interviews) and a **Handbook** (`/handbook`) link in the header:
 
 | Tab | What it holds |
 | --- | --- |
 | **Schedule** | **My Agenda** (dated tutoring, assigned interviews, personal meetings), **Needs Attention** summary, and collapsed **Room Schedule** disclosure |
-| **Interview Chair** *(when chairing)* | Chair **Interviews to Conduct** (scheduling times, casting your own vote inline, reviewing panel votes, manual **Refresh**, final decisions with initial subject confirmation, and collapsed **Completed interviews**) |
 | **Pairings** | **My Pairings** recurring assignment cards, schedule setup, tutee **Details**, and **Combine groups** / **Split this group** |
+| **Interviews** *(chairs & assigned panelists)* | Unified **Interviews to Conduct** list for all your assigned interviews (panelist and chaired): inline voting, manual **Refresh**, collapsed **Completed interviews** history, plus chair scheduling and final decisions with initial subject confirmation |
 | **Preferences** | Entrance cards (**Edit availability ↗**, **Edit willingness ↗**, **Request qualification ↗**) opening modal editors that retain drafts across close/reopen |
 | **History & Hours** | **Service Hours** period totals and breakdowns, **Crew Hours** (separate if applicable), **Meeting History**, and past records |
 
@@ -244,10 +244,10 @@ Pending tutors must confirm whether to participate before tutoring actions appea
   - **Other Time Slots**: non-conflicting slots not selected by everyone.
   - **Unavailable**: disabled slots overlapping another independent teaching block (overrides shared availability; back-to-back slots are allowed).
 
-**Interviews (Schedule tab, Interview Chair tab & Tutor Applications):**
+**Interviews (Schedule tab, Interviews tab & Tutor Applications):**
 
-- Every assigned panelist can cast and update their vote from the interview event in **Schedule** (or via **Interviews & History** for unscheduled or past interviews); chairs can also vote directly inside **Interview Chair**.
-- Chairs manage scheduling (which notifies panelists, notifies existing-tutor qualification applicants in-app, and emails initial applicants the confirmed time), inline chair voting, panel-vote review (with an in-app alert when all panel votes are in plus a manual **Refresh** button), and final decisions in the **Interview Chair** tab (expanded by default, earliest/overdue first, with a collapsed **Completed interviews** section; drafts survive tab switches and refreshes).
+- Every assigned panelist (and chair) can cast and update their vote either from the unified **Interviews** tab (which lists all assigned interviews and collapsed **Completed interviews** history) or directly from dated interview events in **Schedule → My Agenda**.
+- Chairs manage scheduling (which notifies panelists, notifies existing-tutor qualification applicants in-app, and emails initial applicants the confirmed time), inline chair voting, panel-vote review (with an in-app alert when all panel votes are in plus a manual **Refresh** button), and final decisions in the **Interviews** tab (expanded by default, earliest/overdue first, with a collapsed **Completed interviews** section; drafts survive tab switches and refreshes).
 - Panels require **3–8** active distinct tutors (at least one qualified in a requested subject) and an **Admin** or **Head** chair (Coordinators may vote but cannot chair). Collapsed and expanded application cards display `{accepts} accept · {rejects} reject` once votes exist.
 - Every panelist must vote before a final decision; majority decides, with the chair breaking ties.
 - **Approving an initial application** does not restore tutoring access previously revoked by management—Admin/Head must restore access in **Users & Roles** first. Ordinary archived tutors without a restriction can return normally.

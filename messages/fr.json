@@ -2849,6 +2849,7 @@
       "scheduled": "Planifié : {time}",
       "awaitingSchedule": "En attente que le président planifie une heure.",
       "chairHelp": "Entretiens que vous présidez. Planifiez les horaires, exprimez votre vote, consultez les votes du jury et enregistrez les décisions finales ici.",
+      "workspaceHelp": "Entretiens auxquels vous êtes attribué. Exprimez votre vote ici ou depuis Planning ; les présidents fixent aussi les horaires et enregistrent les décisions finales ici.",
       "voteInSchedule": "Voter dans Planning",
       "updateVoteInSchedule": "Modifier mon vote dans Planning"
     },
@@ -2959,7 +2960,7 @@
       "pairings": "Affectations",
       "preferences": "Préférences",
       "history": "Historique et heures",
-      "chair": "Président d'entretien"
+      "chair": "Entretiens"
     }
   },
   "public": {
@@ -7714,6 +7715,7 @@
     "accessDenied": "L’accès aux entretiens n’est plus disponible. Rechargez la vue pour vérifier vos droits actuels.",
     "chairNeedsUpdate": "Ce jury nécessite un président Administrateur ou Responsable. Demandez à la gestion de mettre à jour le jury.",
     "noChairInterviews": "Aucun entretien ne vous est attribué en tant que président.",
+    "noAssignedInterviews": "Aucun entretien ne vous est encore attribué.",
     "refresh": "Actualiser",
     "refreshing": "Actualisation…",
     "correctionEvidence": {
@@ -8441,7 +8443,7 @@
     "denied": "L'accès à cette source de planification n'est plus disponible.",
     "retry": "Réessayer",
     "interviewAttention": "Ces entretiens nécessitent encore attention, même sans date prochaine.",
-    "interviewHelp": "Les entretiens attribués apparaissent dans votre planning. Ouvrez n'importe quel entretien pour voter ; les tâches de présidence se trouvent dans l'onglet Président d'entretien.",
+    "interviewHelp": "Les entretiens attribués apparaissent dans votre planning. Ouvrez un entretien pour voter ou ouvrez l'onglet Entretiens pour consulter la liste complète, l'historique et les tâches de présidence.",
     "meetingHelp": "Les prochaines dates apparaissent dans votre agenda. Ouvrez les réunions pour justifier une absence et consulter votre historique personnel.",
     "calendarScope": "Les abonnements de calendrier n'incluent actuellement que les séances de tutorat. Les entretiens et réunions apparaissent ici sur le portail.",
     "task": {

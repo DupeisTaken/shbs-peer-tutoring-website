@@ -431,7 +431,7 @@ it("keeps unscheduled, chaired, completed, invalid and recalled panel assignment
   ).toBe(true);
 });
 
-it("separates chair duties from member voting in the chair workspace and links to Schedule for voting", () => {
+it("renders chair scheduling/decision controls alongside inline voting in the chair workspace without Schedule vote links", () => {
   state.rows = [
     interview("chair-dated", {
       isHead: true,
@@ -503,4 +503,133 @@ it("refreshes votes in the chair workspace without discarding decision drafts an
       name: "interviewReview.refreshing",
     }).disabled,
   ).toBe(true);
+});
+
+it("shows both chaired and panelist interviews with inline voting and history in the unified Interviews tab", () => {
+  state.rows = [
+    interview("chair-active", {
+      isHead: true,
+      canChair: true,
+      interviewAt: new Date("2026-10-08T08:00:00Z"),
+    }),
+    interview("panelist-active", {
+      isHead: false,
+      canChair: false,
+      interviewAt: new Date("2026-10-09T08:00:00Z"),
+    }),
+    interview("panelist-done", {
+      isHead: false,
+      canChair: false,
+      status: "ACCEPTED",
+    }),
+  ];
+  render(<MyInterviews audience="all" showEmpty />);
+  expect(screen.getByText("tutor.interviews.workspaceHelp")).toBeTruthy();
+  expect(screen.getByText("Applicant chair-active")).toBeTruthy();
+  expect(screen.getByText("Applicant panelist-active")).toBeTruthy();
+  // Both chair and panelist interviews expose inline voting, while only the chair row exposes Set Time.
+  expect(
+    screen.getAllByLabelText("tutor.interviews.voteCommentPlaceholder"),
+  ).toHaveLength(3);
+  expect(screen.getAllByLabelText("tutor.interviews.setTime")).toHaveLength(1);
+  // Completed panelist history lives inside the collapsed Completed interviews disclosure.
+  expect(
+    screen.getByText("Applicant panelist-done").closest("[hidden]"),
+  ).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "interviewReview.refresh" }),
+  );
+  expect(state.refetch).toHaveBeenCalledOnce();
+  expect(state.invalidateSchedule).toHaveBeenCalledOnce();
+});
+
+it("renders an explicit empty state with manual refresh in the unified Interviews tab when no assignments exist", () => {
+  state.rows = [];
+  render(<MyInterviews audience="all" showEmpty />);
+  expect(screen.getByText("dashboard.interviews.title")).toBeTruthy();
+  expect(screen.getByText("tutor.interviews.workspaceHelp")).toBeTruthy();
+  expect(screen.getByText("interviewReview.noAssignedInterviews")).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole("button", { name: "interviewReview.refresh" }),
+  );
+  expect(state.refetch).toHaveBeenCalledOnce();
+  expect(state.invalidateSchedule).toHaveBeenCalledOnce();
+});
+
+it("syncs clean vote comments across surfaces, preserves dirty local drafts, and avoids duplicate completed-interview IDs", () => {
+  state.rows = [
+    interview("sync-row", {
+      isHead: false,
+      canChair: false,
+      myVote: null,
+    }),
+    interview("done-row", {
+      isHead: false,
+      canChair: false,
+      status: "ACCEPTED",
+    }),
+  ];
+  const view = render(
+    <>
+      <MyInterviews audience="all" showEmpty />
+      <ScheduleInterviewDetails
+        enabled
+        applicationId="done-row"
+        onClose={vi.fn()}
+      />
+    </>,
+  );
+  // Only MyInterviews assigns id="completed-interview-*" (and only on completed rows).
+  expect(document.querySelectorAll("#completed-interview-done-row")).toHaveLength(
+    1,
+  );
+  expect(document.querySelector("#completed-interview-sync-row")).toBeNull();
+
+  const commentInput = screen.getAllByLabelText<HTMLInputElement>(
+    "tutor.interviews.voteCommentPlaceholder",
+  )[0]!;
+  expect(commentInput.value).toBe("");
+
+  // A vote saved from another surface updates an untouched VoteForm comment.
+  state.rows = [
+    interview("sync-row", {
+      isHead: false,
+      canChair: false,
+      myVote: { accept: true, comment: "Saved from Schedule" },
+    }),
+    state.rows[1]!,
+  ];
+  view.rerender(
+    <>
+      <MyInterviews audience="all" showEmpty />
+      <ScheduleInterviewDetails
+        enabled
+        applicationId="done-row"
+        onClose={vi.fn()}
+      />
+    </>,
+  );
+  expect(commentInput.value).toBe("Saved from Schedule");
+
+  // Once edited locally, a subsequent server update preserves the dirty draft.
+  fireEvent.change(commentInput, { target: { value: "Unsaved local edit" } });
+  state.rows = [
+    interview("sync-row", {
+      isHead: false,
+      canChair: false,
+      myVote: { accept: true, comment: "Updated elsewhere" },
+    }),
+    state.rows[1]!,
+  ];
+  view.rerender(
+    <>
+      <MyInterviews audience="all" showEmpty />
+      <ScheduleInterviewDetails
+        enabled
+        applicationId="done-row"
+        onClose={vi.fn()}
+      />
+    </>,
+  );
+  expect(commentInput.value).toBe("Unsaved local edit");
 });

@@ -12,7 +12,8 @@ in `Session` and may have a different duration. Implementation:
 **Contents:** [Tutor Schedule workspace](#tutor-schedule-workspace) · [Tutoring pauses and affirmative exceptions](#tutoring-pauses-and-affirmative-exceptions) · [Request profiling and comparison contract](#request-profiling-and-comparison-contract)
 
 Tutors use one workspace at `/dashboard` and the compatible `/schedule` entry.
-Schedule, Pairings, Preferences and History & Hours are local panels. Each panel
+Schedule, Pairings, conditional Interviews (for chairs and active tutors with
+assigned interviews), Preferences, and History & Hours are local panels. Each panel
 mounts on first access and stays mounted while hidden, retaining independent drafts
 and read recovery. Existing fragments select the owning panel; local links between
 these two routes do not discard live editors. An open native dialog retains focus.
@@ -23,12 +24,15 @@ permissions and source-owned writes.
 
 [The workspace](<../../src/app/(tutor)/_components/tutor-workspace.tsx>) places
 compact outstanding tasks above local panels. [Schedule](<../../src/app/(tutor)/_components/tutor-schedule.tsx>)
-uses a compact action row for extra sessions, interviews and meetings instead of
-four repeated overview cards. Feature-disabled appointment sources are not queried
+uses a compact action row for extra sessions and meetings instead of
+four repeated overview cards (interviews live in the unified **Interviews** tab
+and as dated cards in **My Agenda**). Feature-disabled appointment sources are not queried
 or shown. A 24 px section gap separates the complete action and notice block from
-the agenda, including when actions wrap on narrow screens. Chair work remains
-independently owned beside the agenda; ordinary panelists open their own reader
-and voting workflow. Preferences groups availability, workload, willingness and
+the agenda, including when actions wrap on narrow screens. The unified
+**Interviews** tab beside the agenda gives chairs and assigned panelists their
+full interview list, inline voting, collapsed completed history, and chair
+controls, while dated interview events also remain directly openable from
+Schedule's agenda. Preferences groups availability, workload, willingness and
 qualifications without combining their saves. History
 reuses the authorized personal tutor-history reader; existing historical access at
 `/history` remains available independently of current participation policy.
