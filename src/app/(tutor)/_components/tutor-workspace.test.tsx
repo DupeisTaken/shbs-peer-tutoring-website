@@ -29,6 +29,7 @@ function show(locale: "en" | "zh", withChair = false) {
           <div>
             <p>Agenda fixture</p>
             <a href="#chair-interviews">Go to chair</a>
+            <a href="/schedule#tutor-interviews">Legacy schedule interviews</a>
           </div>
         }
         pairings={
@@ -116,25 +117,67 @@ it("opens an explicit legacy target and leaves an open dialog in control", () =>
   expect(tutorWorkspacePanel("#qualification-requests")).toBe("preferences");
   expect(tutorWorkspacePanel("#chair-interviews", false)).toBe("schedule");
   expect(tutorWorkspacePanel("#chair-interviews", true)).toBe("chair");
-  expect(tutorWorkspacePanel("#tutor-interviews", true, "/dashboard")).toBe(
-    "chair",
-  );
-  expect(tutorWorkspacePanel("#tutor-interviews", true, "/schedule")).toBe(
-    "schedule",
-  );
+  expect(tutorWorkspacePanel("#tutor-interviews", true)).toBe("chair");
+  expect(tutorWorkspacePanel("#tutor-interviews", false)).toBe("schedule");
 });
 
 it.each(["en", "zh"] as const)(
-  "renders the separate Interview chair tab in %s, retains its draft, and routes chair/schedule hashes cleanly",
+  "renders the separate Interviews tab before Preferences in %s, retains its draft, and routes chair/schedule hashes cleanly",
   (locale) => {
     const t = (locale === "en" ? en : zh).tutor.workspace;
     const withoutChair = show(locale, false);
     expect(screen.queryByRole("tab", { name: t.chair })).toBeNull();
+    expect(
+      screen.getAllByRole("tab").map((tab) => tab.textContent),
+    ).toEqual([t.schedule, t.pairings, t.preferences, t.history]);
+    fireEvent.click(
+      screen.getByRole("link", { name: "Legacy schedule interviews" }),
+    );
+    expect(window.location.hash).toBe("#tutor-appointments");
     withoutChair.unmount();
 
     window.history.replaceState(null, "", "/dashboard");
     show(locale, true);
-    fireEvent.click(screen.getByRole("tab", { name: t.chair }));
+    expect(
+      screen.getAllByRole("tab").map((tab) => tab.textContent),
+    ).toEqual([t.schedule, t.pairings, t.chair, t.preferences, t.history]);
+    fireEvent.click(
+      screen.getByRole("link", { name: "Legacy schedule interviews" }),
+    );
+    expect(window.location.hash).toBe("#chair-interviews");
+    expect(
+      screen.getByRole("tab", { name: t.chair }).getAttribute("aria-selected"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: t.schedule }));
+    const scheduleTab = screen.getByRole("tab", { name: t.schedule });
+    const pairingsTab = screen.getByRole("tab", { name: t.pairings });
+    const chairTab = screen.getByRole("tab", { name: t.chair });
+    const preferencesTab = screen.getByRole("tab", { name: t.preferences });
+    const historyTab = screen.getByRole("tab", { name: t.history });
+    act(() => {
+      pairingsTab.focus();
+    });
+    act(() => {
+      fireEvent.keyDown(pairingsTab, { key: "ArrowRight" });
+    });
+    expect(document.activeElement).toBe(chairTab);
+    act(() => {
+      fireEvent.keyDown(chairTab, { key: "ArrowRight" });
+    });
+    expect(document.activeElement).toBe(preferencesTab);
+    act(() => {
+      fireEvent.keyDown(preferencesTab, { key: "ArrowRight" });
+    });
+    expect(document.activeElement).toBe(historyTab);
+    act(() => {
+      fireEvent.keyDown(historyTab, { key: "Home" });
+    });
+    expect(document.activeElement).toBe(scheduleTab);
+    act(() => {
+      fireEvent.keyDown(scheduleTab, { key: "End" });
+    });
+    expect(document.activeElement).toBe(historyTab);
+    fireEvent.click(chairTab);
     expect(window.location.hash).toBe("#chair-interviews");
     fireEvent.change(screen.getByLabelText("Chair decision draft"), {
       target: { value: "Unsaved chair note" },

@@ -456,15 +456,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Arrange the interview", "安排面试"),
         t(
-          "The assigned chair opens the Interview Chair tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—casts their own vote from the Schedule tab.",
-          "指定组长在辅导伙伴工作区打开“面试组长”页签（#chair-interviews），在“待进行的面试”中选择“设置时间”。按项目时区输入日期与时间。包括组长在内的每位评委均在“日程”页签提交个人投票。",
+          "The assigned chair opens the Interviews tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—can cast their own vote from either the Interviews tab or the Schedule tab.",
+          "指定组长在辅导伙伴工作区打开“面试”页签（#chair-interviews），在“待进行的面试”中选择“设置时间”。按项目时区输入日期与时间。包括组长在内的每位评委均可在“面试”页签或“日程”页签提交个人投票。",
         ),
       ],
       [
         t("Record the decision", "记录决定"),
         t(
-          "Open Votes & Decision in Tutor Applications or review the panel tally in the Interview Chair tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.",
-          "在“辅导伙伴申请”中打开“投票与决定”，或在“面试组长”页签查看评委票数。全体评委投票后，符合资格的组长在“待进行的面试”中按页面显示的多数或平票规则确认决定。",
+          "Open Votes & Decision in Tutor Applications or review the panel tally in the Interviews tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.",
+          "在“辅导伙伴申请”中打开“投票与决定”，或在“面试”页签查看评委票数。全体评委投票后，符合资格的组长在“待进行的面试”中按页面显示的多数或平票规则确认决定。",
         ),
       ],
       [

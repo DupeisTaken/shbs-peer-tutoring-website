@@ -285,6 +285,7 @@ const ui = (
   meetingsEnabled = true,
   locale = "en",
   compact = false,
+  hasInterviewsTab = false,
 ) => (
   <NextIntlClientProvider
     locale={locale}
@@ -293,6 +294,7 @@ const ui = (
   >
     <TutorSchedule
       compact={compact}
+      hasInterviewsTab={hasInterviewsTab}
       active={active}
       interviewsEnabled={interviewsEnabled}
       meetingsEnabled={meetingsEnabled}
@@ -695,8 +697,8 @@ it("routes missing completion evidence to its management workspace", () => {
   ).toBe("/admin/applications#interview-records");
 });
 
-it("uses compact controls without repeated overview cards and keeps chair work local", () => {
-  render(ui(true, true, true, "en", true));
+it("uses compact controls without repeated overview cards or Interviews & History button and keeps agenda interviews openable", () => {
+  render(ui(true, true, true, "en", true, true));
   expect(
     screen.queryByRole("heading", { name: en.unifiedSchedule.upcoming }),
   ).toBeNull();
@@ -705,18 +707,31 @@ it("uses compact controls without repeated overview cards and keeps chair work l
     screen.getByRole("button", { name: en.unifiedSchedule.addExtra }),
   ).toBeTruthy();
   expect(
+    screen.getByRole("button", { name: en.unifiedSchedule.meetingWork }),
+  ).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: en.unifiedSchedule.interviewWork }),
+  ).toBeNull();
+  expect(
     screen
       .getByRole("link", { name: en.unifiedSchedule.openChair })
       .getAttribute("href"),
   ).toBe("#chair-interviews");
+  // Dated interview cards in My Agenda still open the single-interview modal directly.
   fireEvent.click(
-    screen.getByRole("button", { name: en.unifiedSchedule.interviewWork }),
+    eventCard("interview-panel").getByRole("button", {
+      name: en.unifiedSchedule.openInterview,
+    }),
   );
-  expect(screen.getByRole("dialog").textContent).toContain("Interview history");
+  expect(screen.getByRole("dialog").textContent).toContain("Interview panel");
 });
-it("resolves the legacy schedule interview arrival to the personal reader", () => {
+it("resolves the legacy schedule interview arrival only when the Interviews tab is absent", () => {
   window.history.replaceState(null, "", "/schedule#tutor-interviews");
-  render(ui(true, true, true, "en", true));
+  const withTab = render(ui(true, true, true, "en", true, true));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  withTab.unmount();
+
+  render(ui(true, true, true, "en", true, false));
   expect(screen.getByRole("dialog").textContent).toContain("Interview history");
   window.history.replaceState(null, "", "/");
 });

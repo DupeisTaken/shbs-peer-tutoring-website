@@ -215,9 +215,11 @@ Account authentication, signup confirmation and request-invalidity service mail 
 separate direct/essential flows and are not silently reclassified as optional events.
 
 Panel-assignment and interview-time notices open the tutor's unified workspace
-at `/schedule#tutor-interviews`, where every assigned panelist (including the
-chair) can cast their own vote. Chairs follow `#chair-interviews` (or legacy
-`/dashboard#tutor-interviews`) to the separate **Interview chair** tab in
+at `/schedule#tutor-interviews`, switching directly to the **Interviews** tab
+for chairs and assigned panelists (with a Schedule fallback when the tab is
+absent), while dated interviews also remain openable from **Schedule → My
+Agenda**. Chairs also follow `#chair-interviews` (or legacy
+`/dashboard#tutor-interviews`) to the **Interviews** tab in
 `TutorWorkspace` for scheduling and final decisions. Essential dated-tutoring
 notices use `/schedule#sessions` for tutors and `/student?view=schedule#sessions`
 for tutees. Existing in-app records retain their stored URLs and switch tabs

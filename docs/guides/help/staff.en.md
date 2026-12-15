@@ -198,9 +198,9 @@ Open: `/admin/applications`
 
 1. **Select the panel** Open the applicant's panel editor. Choose 3–8 active account-linked tutors, including at least one with staff-confirmed qualification in an applicant subject. Select an Admin or Head panelist as chair, then review and save the panel.
 
-2. **Arrange the interview** The assigned chair opens the Interview Chair tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—casts their own vote from the Schedule tab.
+2. **Arrange the interview** The assigned chair opens the Interviews tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—can cast their own vote from either the Interviews tab or the Schedule tab.
 
-3. **Record the decision** Open Votes & Decision in Tutor Applications or review the panel tally in the Interview Chair tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.
+3. **Record the decision** Open Votes & Decision in Tutor Applications or review the panel tally in the Interviews tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.
 
 4. **Complete actual attendance** Record actual completion time, duration and attending panelists. For a later correction, enter the reason and review replacement credits before applying or proposing the whole correction.
 

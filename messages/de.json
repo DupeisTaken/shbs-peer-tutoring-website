@@ -2849,6 +2849,7 @@
       "scheduled": "Geplant: {time}",
       "awaitingSchedule": "Warten auf Terminierung durch den Vorsitz.",
       "chairHelp": "Interviews, in denen Sie den Vorsitz führen. Planen Sie Termine, geben Sie Ihre Stimme ab, prüfen Sie die Gremiumsstimmen und halten Sie Entscheidungen hier fest.",
+      "workspaceHelp": "Ihnen zugewiesene Interviews. Geben Sie Ihre Stimme hier oder im Zeitplan ab; der Vorsitz legt hier auch Termine fest und erfasst endgültige Entscheidungen.",
       "voteInSchedule": "Im Zeitplan abstimmen",
       "updateVoteInSchedule": "Stimme im Zeitplan ändern"
     },
@@ -2959,7 +2960,7 @@
       "pairings": "Zuordnungen",
       "preferences": "Einstellungen",
       "history": "Verlauf & Stunden",
-      "chair": "Gesprächsvorsitz"
+      "chair": "Interviews"
     }
   },
   "public": {
@@ -7714,6 +7715,7 @@
     "accessDenied": "Der Zugriff auf Interviews ist nicht mehr verfügbar. Laden Sie die Ansicht neu, um Ihre aktuellen Berechtigungen zu prüfen.",
     "chairNeedsUpdate": "Dieses Gremium benötigt einen Administrator oder Leiter als Vorsitz. Bitten Sie die Verwaltung, das Gremium zu aktualisieren.",
     "noChairInterviews": "Ihnen sind derzeit keine Interviews als Vorsitz zugewiesen.",
+    "noAssignedInterviews": "Ihnen sind noch keine Interviews zugewiesen.",
     "refresh": "Aktualisieren",
     "refreshing": "Wird aktualisiert…",
     "correctionEvidence": {
@@ -8441,7 +8443,7 @@
     "denied": "Der Zugriff auf diese Planungsquelle ist nicht mehr verfügbar.",
     "retry": "Erneut versuchen",
     "interviewAttention": "Diese Interviews erfordern weiterhin Aufmerksamkeit, auch ohne bevorstehendes Datum.",
-    "interviewHelp": "Zugewiesene Interviewtermine erscheinen im Zeitplan. Öffnen Sie ein Interview zum Abstimmen; Vorsitzaufgaben befinden sich im Tab Gesprächsvorsitz.",
+    "interviewHelp": "Zugewiesene Interviewtermine erscheinen im Zeitplan. Öffnen Sie ein Interview zum Abstimmen oder wechseln Sie in den Tab Interviews für die vollständige Liste, den Verlauf und Vorsitzaufgaben.",
     "meetingHelp": "Anstehende Termine erscheinen in Ihrer Agenda. Öffnen Sie die Besprechungen, um Abwesenheiten zu entschuldigen und Ihren persönlichen Verlauf anzusehen.",
     "calendarScope": "Kalenderabonnements enthalten derzeit nur Nachhilfesitzungen. Interviews und Treffen erscheinen hier im Portal.",
     "task": {

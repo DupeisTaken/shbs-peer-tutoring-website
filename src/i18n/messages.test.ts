@@ -587,7 +587,21 @@ describe("English heading and navigation capitalization", () => {
     expect(en.messaging.supervision).toBe("Message Supervision");
     expect(en.signupFields.title).toBe("Signup Forms");
     expect(en.tutor.workspace.history).toBe("History & Hours");
-    expect(en.tutor.workspace.chair).toBe("Interview Chair");
+    expect(en.tutor.workspace.chair).toBe("Interviews");
+    expect(zh.tutor.workspace.chair).toBe("面试");
+    expect(en.unifiedSchedule.interviewHelp).toContain("Interviews tab");
+    expect(zh.unifiedSchedule.interviewHelp).toContain("“面试”标签页");
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      expect(
+        m.tutor.interviews.workspaceHelp,
+        `${locale}: tutor.interviews.workspaceHelp`,
+      ).toMatch(/\S/);
+      expect(
+        m.interviewReview.noAssignedInterviews,
+        `${locale}: interviewReview.noAssignedInterviews`,
+      ).toMatch(/\S/);
+    }
     expect(en.admin.crew.panels.patrol).toBe("Patrol Settings");
     expect(en.recordInspector.nav).toBe("Database Records");
   });

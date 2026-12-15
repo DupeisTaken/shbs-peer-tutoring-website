@@ -45,7 +45,7 @@ export default async function TutorDashboard() {
 
   // Run all independent dashboard SSR reads in a single parallel wave instead of 4 sequential waits.
   const isChairByRole = isInterviewChairRole(session.role);
-  const [me, t, total, features, chairAssignmentCount] = await Promise.all([
+  const [me, t, total, features, interviewAssignmentCount] = await Promise.all([
     api.tutor.me(),
     getTranslations(),
     api.tutor.myMonthlyTotal(),
@@ -53,7 +53,7 @@ export default async function TutorDashboard() {
     isChairByRole
       ? Promise.resolve(0)
       : db.interviewAssignment.count({
-          where: { tutorId: session.tutorId, isHead: true },
+          where: { tutorId: session.tutorId },
         }),
   ]);
 
@@ -64,12 +64,13 @@ export default async function TutorDashboard() {
   const inactive = me.status !== "ACTIVE";
   const pending = me.status === "PENDING";
 
-  // Show the separate Interview chair tab for Admin/Head chairs and any active tutor
-  // retaining a historical chair assignment; regular panelists vote in Schedule.
-  const showChairWorkspace =
+  // Show the unified Interviews tab for Admin/Head chairs and any active tutor with
+  // an assigned interview (chair or panelist, current or historical); dated interview
+  // appointments also remain accessible in Schedule's My Agenda.
+  const showInterviewsWorkspace =
     !inactive &&
     features.INTERVIEWS &&
-    (isChairByRole || chairAssignmentCount > 0);
+    (isChairByRole || interviewAssignmentCount > 0);
 
   return (
     <main id="main-content" tabIndex={-1} className="min-w-0">
@@ -169,6 +170,7 @@ export default async function TutorDashboard() {
             meetingsEnabled={features.MEETINGS}
             now={new Date()}
             compact
+            hasInterviewsTab={showInterviewsWorkspace}
           />
         }
         schedule={
@@ -179,6 +181,7 @@ export default async function TutorDashboard() {
               meetingsEnabled={features.MEETINGS}
               now={new Date()}
               compact
+              hasInterviewsTab={showInterviewsWorkspace}
             />
             <section
               id="room-schedule"
@@ -197,9 +200,9 @@ export default async function TutorDashboard() {
           </div>
         }
         chair={
-          showChairWorkspace ? (
+          showInterviewsWorkspace ? (
             <div id="chair-interviews" tabIndex={-1} className="scroll-mt-6">
-              <MyInterviews audience="chair" />
+              <MyInterviews audience="all" showEmpty />
             </div>
           ) : undefined
         }

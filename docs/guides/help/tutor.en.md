@@ -35,7 +35,7 @@ Open: `/dashboard`
 
 1. **Check activation and policy notices** Open Tutor from the top-bar workspace switcher (or visit /dashboard). If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.
 
-2. **Use the workspace tabs** Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Admin/Head interview chairs also see an Interview Chair tab for scheduling interviews, reviewing panel votes and recording final decisions. Switching these local tabs retains visited editors during the visit.
+2. **Use the workspace tabs** Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.
 
 3. **Follow Needs Attention** Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.
 
@@ -281,11 +281,11 @@ Open: `/dashboard#sessions`
 
 ### Walkthrough
 
-1. **Open Interview work** In Schedule open your assigned interview event (or Interviews & History) to inspect the requested subjects, qualification explanation and panel votes. Chairs handle scheduling and final decisions in the separate Interview Chair tab; completed records are in its collapsed history section.
+1. **Open Interview work** Open the Interviews tab for your full list of assigned interviews and collapsed completed history, or open a dated interview event directly from Schedule (My Agenda) to inspect requested subjects, qualification explanation and panel votes. Chairs also handle scheduling and final decisions in the Interviews tab.
 
-2. **Submit your own vote** Every assigned panelist, including the chair, submits their own vote from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.
+2. **Submit your own vote** Every assigned panelist, including the chair, submits their own vote either from the Interviews tab or from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.
 
-3. **Chair: schedule and decide** In the Interview Chair tab, an authorized chair schedules the interview and records the outcome after all votes, following the majority and resolving a tie. On approval enter actual completion time, minutes and attending panelists, then review Approve & award hours.
+3. **Chair: schedule and decide** In the Interviews tab, an authorized chair schedules the interview and records the outcome after all votes, following the majority and resolving a tie. On approval enter actual completion time, minutes and attending panelists, then review Approve & award hours.
 
 4. **Check completion follow-up** Read the saved decision and completion separately. Acceptance, interview credit and initial invitation setup can apply together; additional qualifications grant subjects without a new registration code. Ask management to correct completion/hours through Interview Records.
 
