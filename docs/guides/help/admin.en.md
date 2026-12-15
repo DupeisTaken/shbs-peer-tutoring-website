@@ -427,7 +427,7 @@ Open: `/admin/applications`
 
 2. **Choose the evidence-based path** If an interview is needed, assign a valid panel and chair using the interview workflow. If the available evidence supports direct acceptance, choose Approve without Interview and read the exact requested grants.
 
-3. **Record the permitted decision** For direct acceptance, enter the required Decision note, review the named applicant, subjects and qualification consequences, then confirm Approve qualification. Rejection follows the interview path: an assigned Admin/Head chair reviews completed panel votes and the required decision note before confirming the panel decision.
+3. **Record the permitted decision** For direct acceptance, enter the required Decision note, review the named applicant, subjects and qualification consequences, then confirm Approve qualification. Rejection follows the interview path: the assigned Admin/Head chair schedules and panelists (including the chair) vote in the Tutor workspace's Interviews tab (#chair-interviews), then the chair opens the application card in Tutor Applications to review completed votes and enter the required decision note before confirming the panel decision.
 
 4. **Verify independent state** Inspect the completed request and Subject Availability grant sources. Confirm willingness and account participation separately; the qualification result does not silently set either.
 

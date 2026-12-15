@@ -1,4 +1,8 @@
 import { describe, expect, it } from "vitest";
+import {
+  ALLOWED_ONBOARDING_FIGURES,
+  accountSetupGuideContent,
+} from "./account-setup-content";
 import { helpArticles } from "./catalogue";
 import { validatePublishedCaptureRoute } from "./capture-route";
 import {
@@ -100,6 +104,54 @@ describe("help screenshot capture recipes", () => {
     expect(byId.get("tutor-membership-hours-step-4")?.route).toBe(
       "/dashboard#tutor-history",
     );
+    expect(byId.get("start-tutoring-step-2")?.route).toBe(
+      "/dashboard#chair-interviews",
+    );
+    expect(byId.get("start-tutoring-step-2")?.accountKey).toBe("tutor");
+    expect(byId.get("start-tutoring-step-2")?.role).toBe("TUTOR");
+    expect(byId.get("tutor-interviews-step-1")?.route).toBe(
+      "/dashboard#chair-interviews",
+    );
+    expect(byId.get("tutor-interviews-step-1")?.accountKey).toBe("tutor");
+    expect(byId.get("tutor-interviews-step-1")?.role).toBe("TUTOR");
+    expect(byId.get("tutor-interviews-step-2")?.route).toBe(
+      "/dashboard#sessions",
+    );
+    expect(byId.get("tutor-interviews-step-2")?.accountKey).toBe("tutor");
+    expect(byId.get("tutor-interviews-step-2")?.role).toBe("TUTOR");
+    expect(byId.get("tutor-interviews-step-3")?.route).toBe(
+      "/dashboard#chair-interviews",
+    );
+    expect(byId.get("tutor-interviews-step-3")?.accountKey).toBe("tutorChair");
+    expect(byId.get("tutor-interviews-step-3")?.role).toBe("ADMIN");
+  });
+
+  it("restricts public account-setup handbook figures to non-staff synthetic captures", () => {
+    const byId = new Map(
+      buildCaptureRecipes().map((recipe) => [recipe.id, recipe]),
+    );
+    for (const figureId of ALLOWED_ONBOARDING_FIGURES) {
+      const recipe = byId.get(figureId);
+      expect(recipe, figureId).toBeDefined();
+      expect(["PUBLIC", "TUTOR"]).toContain(recipe?.role);
+    }
+    const referencedFigures = [
+      ...accountSetupGuideContent.section1.blocks.map(
+        (block) => block.figureId,
+      ),
+      ...accountSetupGuideContent.section2.onboardingSteps.map(
+        (step) => step.figureId,
+      ),
+      accountSetupGuideContent.section2.controlsFigureId,
+      ...accountSetupGuideContent.section2.dailyBlocks.map(
+        (block) => block.figureId,
+      ),
+      accountSetupGuideContent.section2.hoursSection.figureId,
+    ].filter((id): id is string => Boolean(id));
+    expect(referencedFigures.length).toBeGreaterThan(0);
+    for (const figureId of referencedFigures) {
+      expect(ALLOWED_ONBOARDING_FIGURES.has(figureId), figureId).toBe(true);
+    }
   });
 
   it("allows zero-callout recipes while validating selectors and bilingual labels of present callouts", () => {

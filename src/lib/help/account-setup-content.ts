@@ -12,6 +12,20 @@ export const accountSetupHandbookSummary: HelpText = t(
   "涵盖全角色 8 种账号路径、辅导伙伴上手全流程、考勤服务时数公式与核心项目规范。",
 );
 
+/** Explicit allowlist of synthetic onboarding figures permitted in the public
+ * Account Setup & Program Conventions PDF (zero staff/admin/head or private views). */
+export const ALLOWED_ONBOARDING_FIGURES: ReadonlySet<string> = new Set<string>([
+  "choose-registration-step-1",
+  "apply-tutor-step-1",
+  "accept-invitation-step-1",
+  "start-tutoring-step-1",
+  "tutor-subject-qualifications-step-1",
+  "tutor-availability-step-1",
+  "tutor-pairing-time-step-1",
+  "record-attendance-step-1",
+  "tutor-interviews-step-1",
+]);
+
 export type AccountPathMatrixRow = {
   role: HelpText;
   entryRoute: HelpText;
@@ -289,8 +303,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "/tutor-signup →\n/register-account",
         ),
         grantMethod: t(
-          "Panel interview (3-8 tutors + Admin/Head chair) → chair approval auto-issues email-bound 5-char green code (or links verified existing account).",
-          "面试小组（3-8 名辅导伙伴 + 管理员/负责人主持）通过后自动签发绑定邮箱的绿色 5 位邀请码（或直接关联已验证账号）。",
+          "Panel interview (3-8 active tutors, including an Admin/Head chair) → chair approval auto-issues email-bound 5-char green code (or links verified existing account).",
+          "面试小组（3-8 名活跃辅导伙伴，其中 1 名管理员或负责人担任组长）通过后自动签发绑定邮箱的绿色 5 位邀请码（或直接关联已验证账号）。",
         ),
         workspace: t("/dashboard", "/dashboard 工作台"),
         keyRule: t(
@@ -556,16 +570,16 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         step: "02",
         title: t("Attend Your Panel Interview", "参加面试小组面试"),
         detail: t(
-          "An interview panel of 3-8 active tutors plus an Admin or Head chair reviews your subject knowledge and tutoring readiness.",
-          "由 3-8 名活跃辅导伙伴及 1 名管理员或负责人担任主持组成面试小组，共同评定你的学科能力与辅导准备情况。",
+          "An interview panel of 3-8 active tutors — including an Admin or Head chair — reviews your subject knowledge and tutoring readiness.",
+          "由 3-8 名活跃辅导伙伴（其中 1 名管理员或负责人担任面试组长）组成面试小组，共同评定你的学科能力与辅导准备情况。",
         ),
       },
       {
         step: "03",
-        title: t("Chair Approval Issues Your Green Code (or Links Directly)", "主持人批准后签发绿色邀请码（或直接关联）"),
+        title: t("Chair Approval Issues Your Green Code (or Links Directly)", "面试组长批准后签发绿色邀请码（或直接关联）"),
         detail: t(
           "When the interview chair approves your application, the system automatically emails you an email-bound 5-character green code (XXXXX) — or links directly if your verified existing account already matches.",
-          "面试主持人批准申请后，系统会自动向你的邮箱发送绑定该邮箱的绿色 5 位邀请码（XXXXX）；若你已有经验证的同邮箱账号，系统也可直接完成关联。",
+          "面试组长批准申请后，系统会自动向你的邮箱发送绑定该邮箱的绿色 5 位邀请码（XXXXX）；若你已有经验证的同邮箱账号，系统也可直接完成关联。",
         ),
       },
       {
@@ -589,8 +603,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         step: "06",
         title: t("Accept the Published Tutor Policy & Open /dashboard", "阅读并签署辅导伙伴政策，进入 /dashboard"),
         detail: t(
-          "Scroll to the bottom of the published Tutor Policy and complete the 5-second timed confirmation. Once accepted, your Tutor Dashboard (/dashboard) unlocks for pairings, messaging, and attendance.",
-          "将已发布的辅导伙伴政策滚动至底部，并完成 5 秒倒计时确认。签署后即解锁辅导伙伴工作台（/dashboard），可查看配对、消息与考勤。",
+          "Scroll to the bottom of the published Tutor Policy and complete the 5-second timed confirmation. Once accepted, your Tutor Dashboard (/dashboard) unlocks with Schedule, Pairings, Interviews (shown before Preferences for chairs and assigned panelists), Preferences, and History & Hours. Private messages live separately in the top bar at /messages.",
+          "将已发布的辅导伙伴政策滚动至底部，并完成 5 秒倒计时确认。签署后即解锁辅导伙伴工作台（/dashboard），包含日程、配对、面试（对面试组长与已分配评审显示在「偏好设置」之前）、偏好设置以及历史与服务时数。站内私信位于顶部导航栏的 /messages。",
         ),
         figureId: "start-tutoring-step-1",
       },
@@ -750,6 +764,27 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ],
         figureId: "record-attendance-step-1",
       },
+      {
+        heading: t(
+          "Interview Panels & the Unified Interviews Tab",
+          "面试评审与统一「面试」页签",
+        ),
+        bullets: [
+          t(
+            "Where to Find Assigned Interviews: Admin/Head chairs and active tutors with any assigned interview see the Interviews tab (/dashboard#chair-interviews) in 3rd position before Preferences, showing active interviews, inline voting, manual Refresh, and collapsed Completed interviews history. Clicking Open interviews under Needs Attention jumps straight there.",
+            "查看已分配面试：管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴，会在「偏好设置」之前看到第 3 个「面试」页签（/dashboard#chair-interviews），集中显示待处理面试、行内投票、手动刷新以及折叠的「已结束面试」历史。在「待处理事项」中点击「未完成面试」也会直接跳转至此。",
+          ),
+          t(
+            "Schedule → My Agenda vs. Interviews Tab: Once a chair sets a date, that interview also appears in Schedule → My Agenda with View interview and own vote (and Open chair workspace for chairs). Unscheduled interviews and full interview history live in the Interviews tab.",
+            "日程与面试页签分工：组长排定日期后，对应面试也会显示在「日程 → 我的日程」中（提供「查看面试并投票」，组长另见「打开面试组长工作区」）。未排期面试与完整历史记录则统一在「面试」页签查看。",
+          ),
+          t(
+            "Panel Voting & Chair Duties: Every assigned panelist — including the chair — must cast an Accept or Reject vote before a final decision. Chairs set times via Set Time and confirm initial approvals via Chair Decision → Approve → Approve & award hours (bundling completion time, duration, attending panelists, and subject qualifications); additional-qualification interview decisions link to /admin/applications.",
+            "评审投票与组长职责：包括组长在内的每位评审成员均须投出「通过」或「拒绝」票后，方可作出最终决定。组长使用「设置时间」排期，并在「组长决定」下点击「批准」后通过「批准并计入时数」确认初次申请录取（同时记录完成时间、时长、出席人员与科目资格）；加科或升级资格面试的决定则链接至 /admin/applications 完成。",
+          ),
+        ],
+        figureId: "tutor-interviews-step-1",
+      },
     ],
     hoursSection: {
       heading: t(
@@ -832,8 +867,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         {
           title: t("Interview Hours", "面试服务时数"),
           rule: t(
-            "Calculated as actual minutes / 60 for completed interview panels where you served as an interviewer.",
-            "按你实际参与面试小组的分钟数除以 60 计算（实际分钟数 / 60）。",
+            "Calculated as actual minutes / 60 for recorded attending panelists on completed interviews (scheduling or voting alone earns 0 h; recorded by the chair on approval or by staff in Interview Records).",
+            "按已完成面试中实际记录出席的评审分钟数除以 60 计算（仅排期或投票计 0 小时；由组长批准时记录，或由工作人员在「面试记录」中补录）。",
           ),
         },
         {
@@ -981,8 +1016,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           ),
         ],
         watchOut: t(
-          "Holding Coordinator, Admin, or Head rank does not automatically make you a Tutor, Tutee, Crew member, or Translator.",
-          "拥有协调员、管理员或负责人职级并不会自动授予辅导伙伴、学习伙伴、巡查或翻译身份。",
+          "Holding Coordinator, Admin, or Head rank does not automatically make you a Tutor, Tutee, Crew member, or Translator. Chairing an interview panel requires both Admin/Head rank and an active linked Tutor profile (Coordinators may vote as tutor panelists but cannot chair).",
+          "拥有协调员、管理员或负责人职级并不会自动授予辅导伙伴、学习伙伴、巡查或翻译身份。担任面试组长须同时具备管理员或负责人职级以及关联的活跃辅导伙伴档案（协调员可作为辅导伙伴评审成员投票，但不能担任组长）。",
         ),
       },
       {

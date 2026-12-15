@@ -164,7 +164,7 @@ Open: `/admin/applications`
 
 ### Walkthrough
 
-1. **Find the application** At the top, search Name or email and use the application-status, requested-subject, interview-completion and sort filters. Application cards display explicit panel progress alongside accept and reject vote counts. The separate Interview records section searches applicants, panelists or subjects; choose Needs completion, Completed or All there, then Search. Panelist search belongs to that lower section.
+1. **Find the application** At the top, search Name or email and use the application-status, requested-subject, interview-completion and sort filters. Application cards display explicit panel progress alongside accept and reject vote counts. The separate Interview Records section searches applicants, panelists or subjects; choose Needs completion, Completed or All there, then Search. Panelist search belongs to that lower section.
 
 2. **Read the evidence** Expand the record and inspect requested qualification, panel, chair, schedule, completion and account setup status. Open its existing panel link from interview history when relevant.
 
@@ -198,11 +198,11 @@ Open: `/admin/applications`
 
 1. **Select the panel** Open the applicant's panel editor. Choose 3–8 active account-linked tutors, including at least one with staff-confirmed qualification in an applicant subject. Select an Admin or Head panelist as chair, then review and save the panel.
 
-2. **Arrange the interview** The assigned chair opens the Interviews tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—can cast their own vote from either the Interviews tab or the Schedule tab.
+2. **Arrange the interview** The assigned chair opens the Interviews tab in the Tutor workspace (#chair-interviews, positioned before Preferences) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—can cast their own vote in the Interviews tab (or from the dated interview card in Schedule → My Agenda once a time is set).
 
-3. **Record the decision** Open Votes & Decision in Tutor Applications or review the panel tally in the Interviews tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.
+3. **Record the decision** Inspect Votes & Decision inside the expanded application card in Tutor Applications or review the panel tally in the Interviews tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct—confirming initial approvals with Approve & award hours (which bundles completion, duration, attending panelists and confirmed subjects)—or follows the link from Interviews to Tutor Applications for additional-subject and higher-level qualification decisions.
 
-4. **Complete actual attendance** Record actual completion time, duration and attending panelists. For a later correction, enter the reason and review replacement credits before applying or proposing the whole correction.
+4. **Complete actual attendance** For rejected or older interviews needing separate completion—or for later hour corrections—open Interview Records (#interview-records) on Tutor Applications. Record actual completion time, duration and attending panelists, or enter a correction reason and review replacement credits before applying or proposing the whole correction.
 
 ### What happens next
 

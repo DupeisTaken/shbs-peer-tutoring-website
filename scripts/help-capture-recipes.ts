@@ -7,6 +7,7 @@ export type DemoAccountKey =
   | "studentWithdrawn"
   | "tutor"
   | "tutorBob"
+  | "tutorChair"
   | "tutorEvan"
   | "crew"
   | "observer"
@@ -94,6 +95,11 @@ export const DEMO_ACCOUNTS: Record<
     identifier: "bob@example.edu",
     password: "Password123!",
     role: "TUTOR",
+  },
+  tutorChair: {
+    identifier: "chair@example.test",
+    password: "Password123!",
+    role: "ADMIN",
   },
   tutorEvan: {
     identifier: "evan@example.edu",
@@ -697,6 +703,22 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
       '#tutor-activation, section[aria-labelledby="tutor-tasks-heading"]',
   },
 
+  "start-tutoring-step-2": {
+    route: "/dashboard#chair-interviews",
+    accountKey: "tutor",
+    cropSelector: "main",
+    readySelector: '#chair-interviews [data-interview-id]',
+    preCapture: [
+      { kind: "scrollIntoView", selector: "main", block: "start" },
+    ],
+    callouts: [
+      {
+        selector: 'button[role="tab"][id$="-chair"]',
+        label: { en: "Interviews tab", zh: "面试页签" },
+      },
+    ],
+  },
+
   "tutor-availability-step-1": {
     route: "/dashboard#tutor-preferences",
     accountKey: "tutor",
@@ -889,6 +911,23 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
   },
 
   "tutor-interviews-step-1": {
+    route: "/dashboard#chair-interviews",
+    accountKey: "tutor",
+    cropSelector: "#chair-interviews",
+    readySelector: "#chair-interviews [data-interview-id]",
+    preCapture: [
+      { kind: "scrollIntoView", selector: "#chair-interviews", block: "start" },
+    ],
+    callouts: [
+      {
+        selector:
+          '#interview-section-content button[aria-controls*="completed-interview-"]',
+        label: { en: "Completed interviews", zh: "已结束面试" },
+      },
+    ],
+  },
+
+  "tutor-interviews-step-2": {
     route: "/dashboard#sessions",
     accountKey: "tutor",
     cropSelector: '#sessions article[id^="interview-"]',
@@ -899,6 +938,16 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
         selector: '#sessions article[id^="interview-"]',
         block: "center",
       },
+    ],
+  },
+
+  "tutor-interviews-step-3": {
+    route: "/dashboard#chair-interviews",
+    accountKey: "tutorChair",
+    cropSelector: "#chair-interviews",
+    readySelector: '#chair-interviews input[type="datetime-local"]',
+    preCapture: [
+      { kind: "scrollIntoView", selector: "#chair-interviews", block: "start" },
     ],
   },
 
@@ -1175,7 +1224,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
           'div[id^="application-panel-"] label:has(input[type="radio"][name^="head-"])',
         label: {
           en: "Select chair (Admin/Head)",
-          zh: "指定主席（管理员/负责人）",
+          zh: "指定组长（管理员/负责人）",
         },
       },
     ],

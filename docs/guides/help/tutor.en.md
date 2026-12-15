@@ -35,9 +35,9 @@ Open: `/dashboard`
 
 1. **Check activation and policy notices** Open Tutor from the top-bar workspace switcher (or visit /dashboard). If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.
 
-2. **Use the workspace tabs** Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.
+2. **Use the workspace tabs** Schedule holds dated tutoring, dated assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.
 
-3. **Follow Needs Attention** Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.
+3. **Follow Needs Attention** Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Choosing Open interviews jumps straight to the Interviews tab (#chair-interviews) with your awaiting-vote and ready-for-chair-decision counts. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.
 
 ### What happens next
 
@@ -271,9 +271,9 @@ A decline or expiry preserves the lesson. This request has no alternative-time o
 
 ## Vote on an interview or complete chair duties
 
-Review the application, submit your vote and distinguish a decision from recorded hours.
+Review the application, submit your vote from the Interviews tab or Schedule, and distinguish a decision from recorded hours.
 
-Open: `/dashboard#sessions`
+Open: `/dashboard#chair-interviews`
 
 ### Before you start
 
@@ -281,11 +281,11 @@ Open: `/dashboard#sessions`
 
 ### Walkthrough
 
-1. **Open Interview work** Open the Interviews tab for your full list of assigned interviews and collapsed completed history, or open a dated interview event directly from Schedule (My Agenda) to inspect requested subjects, qualification explanation and panel votes. Chairs also handle scheduling and final decisions in the Interviews tab.
+1. **Open Interview work** Admin/Head chairs and active tutors with assigned interviews see the Interviews tab (#chair-interviews) before Preferences (or jump directly there from Needs Attention → Open interviews). Use Interviews for your full active list, manual Refresh, and the collapsed Completed interviews disclosure. Scheduled (dated) interviews also appear in Schedule → My Agenda with View interview and own vote (and Open chair workspace for chairs), while unscheduled interviews live in the Interviews tab.
 
-2. **Submit your own vote** Every assigned panelist, including the chair, submits their own vote either from the Interviews tab or from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.
+2. **Submit your own vote** Every assigned panelist—including the chair—submits their own Accept or Reject vote (with an optional comment) either directly in the Interviews tab or from a dated interview card in Schedule → My Agenda via View interview and own vote. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling alone earns no hours.
 
-3. **Chair: schedule and decide** In the Interviews tab, an authorized chair schedules the interview and records the outcome after all votes, following the majority and resolving a tie. On approval enter actual completion time, minutes and attending panelists, then review Approve & award hours.
+3. **Chair: schedule and decide** In the Interviews tab, an authorized Admin/Head chair uses Set Time to schedule the interview and, after all panelists vote, enters the required Decision comment under Chair Decision following majority and tie rules. On approval of an initial application, enter actual completion time, minutes, attending panelists and confirm subject qualifications, then choose Review approval & hours → Approve & award hours. For additional-subject or higher-level qualification interviews, follow the link from Interviews to Tutor Applications to record the final decision there.
 
 4. **Check completion follow-up** Read the saved decision and completion separately. Acceptance, interview credit and initial invitation setup can apply together; additional qualifications grant subjects without a new registration code. Ask management to correct completion/hours through Interview Records.
 
@@ -317,7 +317,7 @@ Open: `/dashboard#sessions`
 
 2. **Submit or cancel your excuse** Use the excuse action, supply the requested reason and confirm at least 45 minutes before the meeting starts. You may cancel your own eligible excuse before that same deadline; excuse controls hide automatically once the 45-minute cutoff passes. Staff-recorded statuses require staff correction.
 
-3. **Read Meeting History** Open Meeting History, then a school-year/quarter group for recorded attendance. Semester mode groups both constituent quarters. Period not recorded remains explicit; future meetings recorded under other periods appear separately.
+3. **Read Meetings & History** Open Meetings & History in Schedule, then a school-year/quarter group for recorded attendance. Semester mode groups both constituent quarters. Period not recorded remains explicit; future meetings recorded under other periods appear separately.
 
 ### What happens next
 
