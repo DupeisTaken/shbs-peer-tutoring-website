@@ -166,12 +166,6 @@ describe("maintained help catalogue completeness", () => {
           const callouts = screenshot
             ? getStepCallouts(stepForCaptureView(step, view), screenshot)
             : (stepForCaptureView(step, view).callouts ?? []);
-          if (hasBakedScreenshots) {
-            expect(
-              !!step.focus || callouts.length > 0,
-              `${article.slug}: screenshot direction`,
-            ).toBe(true);
-          }
           // Field labels can be a complete single character, such as 名 or 姓.
           // Use the rendering schema; guide prose retains its stricter check.
           expect(

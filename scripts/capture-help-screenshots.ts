@@ -610,11 +610,14 @@ async function collectViewportGeometry(page: PlaywrightPage): Promise<{
 export async function measureFrameCallouts(
   page: Pick<PlaywrightPage, "locator">,
   recipe: Pick<CaptureRecipe, "callouts">,
-  stepTitle: { en: string; zh: string },
+  _stepTitle: { en: string; zh: string },
   frame: BoundingBox,
 ): Promise<PlacedCallout[]> {
+  if (!recipe.callouts?.length) {
+    return [];
+  }
   const result: PlacedCallout[] = [];
-  for (const calloutDef of recipe.callouts ?? []) {
+  for (const calloutDef of recipe.callouts) {
     const box = await measureLocatorBox(page.locator(calloutDef.selector).first());
     if (box && boxVisibleFraction(box, frame) >= 0.35) {
       result.push({
@@ -628,45 +631,6 @@ export async function measureFrameCallouts(
         label: calloutDef.label,
       });
     }
-  }
-  if (result.length === 0) {
-    for (const fallbackSelector of [
-      "main h1",
-      "h1",
-      "main form button[type='submit']",
-      "main button",
-      "main input",
-    ]) {
-      const box = await page
-        .locator(fallbackSelector)
-        .first()
-        .boundingBox({ timeout: 500 })
-        .catch(() => null);
-      if (
-        box &&
-        box.width > 12 &&
-        box.height > 12 &&
-        boxVisibleFraction(box, frame) >= 0.35
-      ) {
-        result.push({
-          bounds: normalizeCalloutBounds(
-            box,
-            frame.x,
-            frame.y,
-            frame.width,
-            frame.height,
-          ),
-          label: { en: stepTitle.en, zh: stepTitle.zh },
-        });
-        break;
-      }
-    }
-  }
-  if (result.length === 0) {
-    result.push({
-      bounds: { x: 0.04, y: 0.04, width: 0.35, height: 0.08 },
-      label: { en: stepTitle.en, zh: stepTitle.zh },
-    });
   }
   return result;
 }

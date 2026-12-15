@@ -59,22 +59,3 @@ export function getStepFocus(step: HelpStep, locale: HelpLocale) {
   });
   return repeatedByCallout ? undefined : focus;
 }
-
-/** State records describe capture evidence. Publish only authored captions that add context. */
-export function getScreenshotCaption(
-  step: HelpStep,
-  screenshot: HelpScreenshot,
-  locale: HelpLocale,
-) {
-  const caption = screenshot.caption?.[locale];
-  const repeated = [
-    ...stepCopy(step, locale),
-    copyKey(step.focus?.[locale]),
-    ...getDisplayCallouts(step, screenshot, locale).map((callout) =>
-      copyKey(callout.label[locale]),
-    ),
-  ];
-  return caption?.trim() && !repeated.includes(copyKey(caption))
-    ? caption.trim()
-    : undefined;
-}

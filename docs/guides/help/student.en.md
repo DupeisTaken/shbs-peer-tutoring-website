@@ -30,11 +30,7 @@ Open: `/student?view=dashboard`
 
 1. **Start with Dashboard** Open Tutee from the top-bar workspace switcher and read current session and request summaries. Use Request a Tutor beside the workspace title for a new eligible request, or choose My Tutors & Schedule for the complete current assignment list.
 
-   Look for: Workspace navigation and current task summaries
-
 2. **Read schedule status carefully** Check tutor, subject, weekly time and room. Awaiting schedule means a tutor is assigned but no time has been confirmed. Use dated session cards for agreed moves/extras, and confirm individual dates with your tutor.
-
-   Look for: Assigned subject, tutor, time and room
 
 3. **Move to the task you need** The workspace has five tabs: Dashboard, My Tutors & Schedule, Requests (enrollment, edits, subject drops and withdrawal), Attendance (records and feedback) and Support (disciplinary cards, appeals and a link to Messages). Messages (/messages) and Account Settings (/my-account) open as standalone pages from the top-bar account menu. Previous/Next controls belong to their individual lists.
 
@@ -63,8 +59,6 @@ Open: `/student?view=requests`
 ### Walkthrough
 
 1. **Open Current Request** In Requests review request status, original priority (or Priority reset after reopening a dropped subject), current choices, Your Tutor Assignments, Dropped Subjects and any review notice. Closed contains retained terminal/history entries.
-
-   Look for: Current Request and its edit, subject-drop and recall actions
 
 2. **Edit eligible current answers** Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.
 
@@ -98,8 +92,6 @@ Open: `/student?view=requests`
 
 1. **Open Participation** In Requests → Participation choose Request withdrawal…. Check that the button names the correct current quarter or semester.
 
-   Look for: Participation and Request withdrawal
-
 2. **Give the reason and review** Enter your reason, review which participation ends, wait for the three-second confirmation and submit. Cancel or Escape before submission leaves participation unchanged.
 
 3. **Follow the decision** Check the pending request and later approval or decline. Assignment remains active while review is pending. A declined request leaves participation in place and lets you submit a fresh request. If a submission response is interrupted, use Check submission to confirm whether it was saved, or Start fresh review with your retained reason if it was not. If an accepted submission cannot refresh, use the read-only retry.
@@ -130,7 +122,7 @@ Open: `/student?view=requests`
 
 1. **Read the invalidity notice** Open Review a Flagged Request in Requests and check its appeal status. You can also use the private link in the notice for this request. Complete sign-in or verification if prompted.
 
-   Look for: Invalid request reason and appeal action
+   Look for: Flagged-request notices and appeal status appear under Current Request when a request is marked invalid
 
 2. **Submit a reasoned appeal** Choose the appeal action, explain why the flag should be reviewed and submit once. Keep the page open while sending; a saved receipt is not an accepted appeal decision.
 
@@ -162,15 +154,9 @@ Open: `/student?view=attendance`
 
 1. **Open Attendance** Read recorded sessions across intakes and select the relevant lesson for feedback. Check the visibility explanation before submitting: feedback is management-only by default, with optional sharing to that session's tutor.
 
-   Look for: Recorded session and feedback visibility
-
 2. **Submit your feedback** Enter the requested feedback and save once. If visibility is being checked or unavailable, use its retry to verify the current setting rather than assuming an older setting applies.
 
-   Look for: Expanded Session Feedback rating, comment and save controls
-
 3. **Review and appeal your card** In Support, find your card and read its reason, displayed appeal deadline and status. Submit one reasoned appeal by the end of the fifth school day after its recorded issue date in the program time zone. Return to Support to check the decision.
-
-   Look for: Your cards, appeal reason and status
 
 ### What happens next
 
@@ -200,7 +186,7 @@ Open: `/student?view=requests`
 
 1. **Select owned previous pairings** On Dashboard or Requests read the continuation deadline in program timezone. Select the prior tutor/subject pairings you want and choose Review selected pairings. The shortcut hides automatically once the one-hour window ends, while preserving any filed receipt or in-flight submission.
 
-   Look for: Eligible continuation choices and named deadline when offered
+   Look for: Continuation choices and their deadline appear on this Requests page only during the one-hour Q1→Q2 or Q3→Q4 window
 
 2. **Review and sign** Read tutors, subjects and inherited weekly times, then review the current policy, agree and sign. Your request may contain at most two distinct subjects, including subjects already requested this quarter. Choose Join selected pairings.
 
@@ -232,9 +218,7 @@ Open: `/student?view=schedule`
 
 ### Walkthrough
 
-1. **Open the exact session** In My Tutors & Schedule choose the dated lesson and use its suggestion or response action. Message to coordinate helps discuss a time, but a message alone does not formally accept a change.
-
-   Look for: Dated session and pending proposal actions
+1. **Open the exact session** In My Tutors & Schedule choose the dated lesson and use Suggest a time (or a pending proposal's response action). Message to coordinate helps discuss a time, but a message alone does not formally accept a change.
 
 2. **Review scope, time and location** Read which tutees are affected, the original/proposed times and assigned room or Online. Accept a workable proposal. Rejecting a tutor's first single-tutee proposal requires an alternative; review the final-proposal consequence before responding.
 

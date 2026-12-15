@@ -66,8 +66,6 @@ Open: `/admin`
 
 1. **Open management** Choose Management from the top-bar workspace switcher. On a phone, open the menu button beside the centered workspace switcher to reveal the same navigation groups.
 
-   Look for: Start with the overview and the grouped navigation at the left.
-
 2. **Open Activity** Read the named queues and open the relevant request. Check its period, current status and person before acting; a notification is a shortcut to the record, not a decision.
 
 3. **Find the right record** Use the page search, filters and rightmost Actions column. A sortable heading cycles ascending, descending and original order. Clear filters when looking for missing records.
@@ -101,8 +99,6 @@ Open: `/admin/requests`
 ### Walkthrough
 
 1. **Choose the request tab** Open Signup Requests → Needs matching. Find the student in the list and expand the request. Check its source and verification labels, subject choices, available times and current answer revisions.
-
-   Look for: Use Needs matching, then Select tutor on the relevant subject choice.
 
 2. **Compare tutors** Choose Select tutor for one choice. Review qualification, willingness, availability, assigned teaching blocks and the tutor's preferred maximum. Preferred capacity is advisory; it is not an automatic prohibition.
 
@@ -138,8 +134,6 @@ Open: `/admin/requests`
 
 1. **Inspect the exact request** Open Signup Requests or Tutor Applications. Use Request validity to find flagged or unflagged entries, then open the request before making a change.
 
-   Look for: Find Request validity, Flag invalid and Review invalid flag on the request.
-
 2. **Explain the flag or correction** Choose Flag invalid or Review invalid flag → Clear invalid flag. Enter a reason suitable for the submitter to read, review the named entry, then save or submit for review.
 
 3. **Check email and appeals** Read the invalidity dialog's email state and latest appeal. Refresh status reads only. Admin/Head may retry an eligible failed status email and decide a tutee invalidity appeal after reading its full reason.
@@ -171,8 +165,6 @@ Open: `/admin/applications`
 ### Walkthrough
 
 1. **Find the application** At the top, search Name or email and use the application-status, requested-subject, interview-completion and sort filters. Application cards display explicit panel progress alongside accept and reject vote counts. The separate Interview records section searches applicants, panelists or subjects; choose Needs completion, Completed or All there, then Search. Panelist search belongs to that lower section.
-
-   Look for: Use the application filters and expand the intended application.
 
 2. **Read the evidence** Expand the record and inspect requested qualification, panel, chair, schedule, completion and account setup status. Open its existing panel link from interview history when relevant.
 
@@ -206,8 +198,6 @@ Open: `/admin/applications`
 
 1. **Select the panel** Open the applicant's panel editor. Choose 3–8 active account-linked tutors, including at least one with staff-confirmed qualification in an applicant subject. Select an Admin or Head panelist as chair, then review and save the panel.
 
-   Look for: Expand the applicant to find panel assignment and interview management.
-
 2. **Arrange the interview** The assigned chair opens the Interview Chair tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—casts their own vote from the Schedule tab.
 
 3. **Record the decision** Open Votes & Decision in Tutor Applications or review the panel tally in the Interview Chair tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.
@@ -239,8 +229,6 @@ Open: `/admin/subject-availability`
 ### Walkthrough
 
 1. **Find and expand the tutor** Open Subject Availability below Tutor Roster. Search the tutor or subject and expand the tutor to see grouped subjects and named level variants.
-
-   Look for: Expand a tutor and use Qualified, Pending Review or Willing to tutor.
 
 2. **Apply one local filter** Choose Qualified, Pending Review or Willing to tutor for that tutor. Click the selected filter again to clear it; it combines with page-level search and filters.
 
@@ -274,8 +262,6 @@ Open: `/admin/subject-availability`
 
 1. **Read the recorded grant** In Subject Availability, expand the tutor and locate the exact subject variant. Read its qualification evidence, existing approval sources and independent willingness before using the manual approval action.
 
-   Look for: Expand the tutor and inspect the exact variant and its approval source.
-
 2. **Check and grant the qualification** In Edit details, check the named tutor, subject and level. Inspect the group's lower levels, then choose Approve this subject. In the confirmation dialog, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Approve this subject. Admin and Head apply the grant directly. A Coordinator follows the pending proposal in Management Actions.
 
 3. **Remove only the intended source** Open Edit details for the variant with direct approval. Read its direct and inherited sources before choosing Remove approval source. In the confirmation dialog, enter the required Reason for Intervention, wait through the 3-second countdown and confirm Remove approval source. Once the change is applied, reopen the record and check which qualifications still have another source.
@@ -306,9 +292,7 @@ Open: `/admin/tutors`
 
 ### Walkthrough
 
-1. **Choose current or past records** Search the tutor's saved names and inspect the current/past filters. Read status and academic summary before opening View user details.
-
-   Look for: Find Edit profile and View user details in the rightmost Actions column.
+1. **Choose current or past records** Search the tutor's saved names and use Show past tutors when searching past rosters. Read status and academic summary before opening View user details.
 
 2. **Read or edit the profile** View details shows grouped subjects, qualification sources, willingness, login status and account policy history. Use Edit profile for permitted changes and review old enrollment academics separately from current account academics.
 
@@ -342,8 +326,6 @@ Open: `/admin/tutees`
 
 1. **Find the enrollment** Choose Current, History or All Records and search saved first, last, preferred or additional-language names. Inspect the record's period rather than assuming one row represents all enrollments.
 
-   Look for: Use Current, History or All Records, then View details at the right.
-
 2. **Open full details** Choose View details in Actions. Read enrollment summary, first/second choices, email/account information and tutoring history. Use Previous/Next for history and Close to return to the same roster.
 
 3. **Edit the right evidence** Use Edit Profile for permitted contact/profile changes. Admin/Head manage historical links and invitations there. Compare original enrollment academics with current account academics before correcting either.
@@ -375,8 +357,6 @@ Open: `/admin/pairings`
 ### Walkthrough
 
 1. **Inspect the existing assignment** Search/filter Pairings and open View details. Read the tutor, subject, students, schedule, room intent and explicit group membership before editing.
-
-   Look for: Use View details or Edit in the Pairings table's Actions column.
 
 2. **Edit the intended fields** Open Edit and choose the correct tutor, subject, students and recurring time. Search does not remove already selected students; inspect the complete selected list before saving.
 
@@ -410,8 +390,6 @@ Open: `/admin/pairings`
 
 1. **Read the room state** Open View details to distinguish Awaiting schedule, Needs room, No physical room and legacy unallocated records. Use Needs room to show actual shortages rather than every x badge.
 
-   Look for: Inspect Room badges, Needs room and Auto assign all unassigned sessions.
-
 2. **Choose room intent** Edit the pairing and select Automatic room allocation, a fixed staff-selected room, or No physical room. Review group subjects affected. A fixed room must be deliberately released to Automatic if desired.
 
 3. **Retry or batch allocate** After capacity becomes available, retry the shortage or choose Auto assign all unassigned sessions. Review the full unfiltered reservation list; a combined group appears once. Confirm or submit for review.
@@ -443,8 +421,6 @@ Open: `/admin/time-slots`
 ### Walkthrough
 
 1. **Read existing slots** Open Time Slots and locate the relevant day/time in the list. Read its Active state and inspect the program timezone before entering clock times.
-
-   Look for: Use the time-slot list and its named row actions.
 
 2. **Create or edit** Use the add or edit action, enter the labelled day and start/end values, and read validation. Review which existing assignments may use the slot before saving.
 
@@ -478,8 +454,6 @@ Open: `/admin/rooms`
 
 1. **Inspect the room** Open Rooms, locate the saved room name and choose Edit details to inspect its recurring unavailable periods. Check existing bookings in Pairings before changing room availability.
 
-   Look for: Open room actions and the room-unavailability grid.
-
 2. **Edit catalogue details** Use Add Room for a new name or the existing room's edit action to rename it. Review deletion separately and inspect affected-booking consequences. Use the room-order editor when changing allocation priority/order.
 
 3. **Configure availability and blocked periods** Choose Edit details. Under Available Time Slots, choose either All catalog time slots or Only selected time slots and save your selection. Under Unavailable Periods, optionally add, edit or remove recurring weekly blocked periods with Day, Start time, End time and Reason. Coordinators submit changes for Admin/Head approval.
@@ -511,8 +485,6 @@ Open: `/admin/subjects`
 ### Walkthrough
 
 1. **Find the course group** Open Subjects & Levels and search the saved course/group/variant names. Inspect inactive entries as well as the currently offered catalogue.
-
-   Look for: Use course search, group/level editors and visible-row batch selection.
 
 2. **Edit an individual course or level** In the group editor choose the offered levels, then Save group; unselected levels become inactive. Select an offering again and save to restore it. Level-name and prefix fields save when you leave them; AP-score toggles and ordering arrows submit immediately. Read the saved or Coordinator review-request result after each change.
 
@@ -546,8 +518,6 @@ Open: `/admin/tutor-requests`
 
 1. **Find the pending request** In Tutor Status, check the tutor, request type and reason. An opt-out may show the approval date and number of affected students. Check current membership in Tutor Roster and earlier decisions in the Audit Log if you have access.
 
-   Look for: Find the pending tutor, request type, reason and available decision controls.
-
 2. **Check eligibility and timing** Opt-out approval requires seven elapsed days; reentry has no seven-day wait. Confirm the request is still pending and membership has not changed since submission.
 
 3. **Submit the decision** Check the tutor, reason and any affected students, then choose Approve or Deny to open the confirmation dialog. Approving an opt-out requires waiting through a 3-second countdown before confirming Approve; approving a reentry request or choosing Deny confirms in the dialog without a countdown. Verify the updated roster after a direct decision or follow the Coordinator proposal in Management Actions.
@@ -579,8 +549,6 @@ Open: `/admin/tutee-requests`
 ### Walkthrough
 
 1. **Choose the correct request section** Open Tutee Withdrawals. Separate self-submitted withdrawals (whole-period or single-subject drops) from tutor-relayed requests and read the student, source, scope and submitted time.
-
-   Look for: Read source, scope and effective date in Tutee Withdrawals.
 
 2. **Review effective timing** Read the approval-dependent effective date for a self-request. Tutor relays retain their own seven-day recall window and exact scheduled effective time; staff can cancel a relay before it takes effect.
 
@@ -614,8 +582,6 @@ Open: `/admin/crew-review`
 
 1. **Review the application** Open Action Queue → Crew Review (/admin/crew-review) and inspect the verified application and current membership. Approve or decline the intended application after reading its reason and identity.
 
-   Look for: Use Crew Review, Crew Roster, Rooms patrol order and the Attendance Submissions patrol tab.
-
 2. **Follow invitation setup** An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check Issued Codes on Crew Review (revoking an unused code in Registration Codes returns the application to pending review) instead of assuming approval created a login.
 
 3. **Review opt-out or reentry** Read membership requests separately in Crew Review. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.
@@ -647,8 +613,6 @@ Open: `/admin/meetings`
 ### Walkthrough
 
 1. **Choose the period and meeting** Meetings starts in the current program period, including meetings already held. Open Meeting History and a labelled period for earlier records; Show past tutors changes people, not meeting periods.
-
-   Look for: Open a meeting for attendance; use Meeting History for previous periods.
 
 2. **Create a meeting or review deletion** In the current period, enter Meeting title, Date and Time, check the date and program timezone, then choose Create. Use a meeting's Delete action for its separate named confirmation; Cancel returns without deleting it.
 
@@ -682,8 +646,6 @@ Open: `/admin/attendance`
 
 1. **Find the submitted session** Open Attendance Submissions and use the available person/date/period filters. Read the actual time, room, tutor/student attendance, comments and any cards rather than relying on the recurring plan.
 
-   Look for: Locate the lesson and open its full attendance details before correcting.
-
 2. **Open the correction** Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together.
 
 3. **Review all consequences** Read any recalculated credits, flags, deductions or participation effects. Submit the complete correction through direct Admin/Head application or the eligible Coordinator review path.
@@ -715,8 +677,6 @@ Open: `/admin/session-flags`
 ### Walkthrough
 
 1. **Read all evidence** Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning SessionFlags created when a tutor confirms an attendance submission of at least 5 minutes after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift; service hours are held at 0 pending review). Inspect the lesson, claimed time/location, warning reasons and any Crew observations.
-
-   Look for: Open a flagged lesson to inspect patrol discrepancies or submission warnings.
 
 2. **Record a reasoned decision** Open the flag review, read its prior status and choose Dismiss as Valid, Record Warning, Apply Penalty or Escalate for Removal (penalties and escalations require a note and timed confirmation). Dismissing a submission-warning flag as valid automatically restores the session's computed service hours and notifies the tutor.
 
@@ -750,8 +710,6 @@ Open: `/admin/discipline`
 
 1. **Inspect the card evidence** In Tutee Discipline, find the named card in Pending Review. Read its reason, issuer and recorded session context. Open View details in Tutee Standing to check the student's current effective cards.
 
-   Look for: Open the card's review and full record before deciding.
-
 2. **Review validation** Choose Edit on the named pending card. Check its reason and add relevant context in Review note. Choosing Valid or Invalid opens a confirmation dialog with a 3-second countdown before you confirm; Invalid also requires a Reason for Intervention in the dialog when Review note is empty. Changes to a prior decision follow current Admin/Head review rules.
 
 3. **Open card appeals** In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, enter the required reason in the confirmation dialog (Overturn Card also waits through a 3-second countdown) and choose Submit. Use the School calendar in Program Settings link to check which days count as school days.
@@ -783,8 +741,6 @@ Open: `/admin/student-support`
 ### Walkthrough
 
 1. **Choose the support panel** Open Tutee Support. Use Feedback for staff-authorized feedback, or Appeals for pending/resolved disciplinary appeals. Staff access to feedback is independent of the share-with-tutors setting.
-
-   Look for: Choose Feedback or Appeals; each list keeps its own page controls.
 
 2. **Read the full context** Read the name, subject, rating, full feedback and last update on the feedback card. For an appeal, read the card reason and appeal text on its entry. Use each list's own pagination when more records are available. Switching panels keeps current filters and drafts.
 
@@ -818,8 +774,6 @@ Open: `/admin/service-hours`
 
 1. **Select the reporting period** Open Service Hours and choose the intended period. Read the complete program totals before narrowing the roster.
 
-   Look for: Compare the period totals above the roster with its Active/Inactive/All filters.
-
 2. **Filter the roster independently** Choose Active, Inactive or All, then filter records/no records in the period and search by name. A recorded zero or offsetting deduction still counts as a record.
 
 3. **Switch Summary and Breakdown** Use Summary for totals and Details, or Breakdown for earned hours, extras and deductions. Open the person's details to inspect the source contributions rather than adding display subtotals together.
@@ -851,8 +805,6 @@ Open: `/admin/hour-adjustments`
 ### Walkthrough
 
 1. **Check existing adjustments** Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.
-
-   Look for: Use the creation action, then inspect Tutor, Month, Type, Amount and Reason.
 
 2. **Enter the adjustment** Choose New Hour Adjustment, read the manual-entry warning, check the acknowledgement and choose Continue to form. Select Tutor, Month and Type, enter a positive amount in the form's half-hour increments, such as 0.5, and give a specific reason. Check whether the type adds or deducts hours, wait through the 3-second review countdown, then choose Add.
 
@@ -886,8 +838,6 @@ Open: `/admin/service-hours`
 
 1. **Edit the recipient draft** Under School reports, choose Add recipient and enter each school email plus optional internal label. Use Edit or Remove for existing entries. Finish or cancel the recipient editor before saving the schedule.
 
-   Look for: Find recipient editing, the schedule and saved report delivery history.
-
 2. **Review schedule and timezone** Review the timezone and default noon on the last day of the month, or set month-specific dates. Save through the displayed approval path. List edits remain drafts until this save; saving settings sends no report.
 
 3. **Inspect an edition's delivery** Admin/Head can open School Delivery Status and check the state, attempts and any delivery notice. Retry delivery reuses the same saved edition and link when eligible. Report link opened records access separately from transport acceptance. Automated link checks can trigger it too.
@@ -918,9 +868,7 @@ Open: `/admin/history`
 
 ### Walkthrough
 
-1. **Choose scope** Open Reports and select the intended period/report. Wait for the required records and inspect the report title and date scope before interpreting totals.
-
-   Look for: Choose a period and report, then inspect masking and output controls.
+1. **Choose scope** Open Reports and select the intended period/report. Check Mask personal details if privacy masking is needed. Wait for the required records and inspect the report title and date scope before interpreting totals.
 
 2. **Inspect detail and privacy** Open relevant breakdowns and review the privacy/masking selection. Observer reports remain restricted; revealing a roster row elsewhere does not authorize private report data.
 
@@ -954,8 +902,6 @@ Open: `/admin/announcements`
 
 1. **Start a draft** Open Announcements and its creation action. Enter the title/body and relevant options. Closing and reopening preserves the draft during this visit; navigating away does not.
 
-   Look for: Use the creation action and the audience's Include/Exclude controls.
-
 2. **Review the audience** Choose the audience filters and individual Include/Exclude overrides. Open the recipient preview and read the fixed count and actual intended recipients before publishing.
 
 3. **Publish and verify** Review the named announcement and publish or submit for review. Check the applied state and recipient snapshot; a pending proposal is not yet a published announcement.
@@ -987,8 +933,6 @@ Open: `/admin/landing`
 ### Walkthrough
 
 1. **Choose a content area** Open Landing Page and choose Layout, Main Page Content, Sections, Program News, Pages or Images. Use the arrow keys to move focus between tabs, then Enter or Space to open the focused tab.
-
-   Look for: Use Layout, Main Page Content, Sections, Program News, Pages and Images tabs.
 
 2. **Edit the current draft** Choose Language and edit the intended field. Fields with their own Save keep independent drafts across tabs and languages during this visit. In Pages, leaving a title or page-address field submits its change. Show in top nav submits immediately.
 
@@ -1022,8 +966,6 @@ Open: `/admin/policies`
 
 1. **Choose the document** Open Policies and choose Tutor Policy or Tutee Policy. On a fresh site the editors begin blank; obtain the school's reviewed wording before publication.
 
-   Look for: Choose Tutor Policy or Tutee Policy and the editing language.
-
 2. **Save the reviewed English source** Choose English and review the document title, version and policy text. Admin/Head use Save to publish. Coordinators use Request Admin approval. Check the resulting version before adding translations.
 
 3. **Save each translation** Choose another editing language, enter the reviewed translation and save it explicitly. Opened language drafts survive switching during the visit but are not stored by browser reload or navigation.
@@ -1055,8 +997,6 @@ Open: `/admin/registration-codes`
 ### Walkthrough
 
 1. **Choose the permitted invitation kind** Open Registration Codes. Admin/Head may issue Tutor, Crew, Admin or Coordinator invitations. Coordinators may request Tutor/Crew invitations for review, not management-rank grants. No code grants Head.
-
-   Look for: Inspect the role on the invitation card and active/used/expired states.
 
 2. **Check binding and issue** Select Account type, enter For (Label) and optional Bind to Email, then check the role and recipient binding. Choosing Issue Code (Admin/Head) or Request Admin Approval (Coordinator) opens a confirmation dialog with a 3-second countdown and a required Reason for Intervention. After confirming, Admin/Head issue directly and email any bound recipient best-effort when security mail is configured; read the resulting expiry and Active status on the card or list. A Coordinator's issuance request remains pending until approved.
 
@@ -1090,8 +1030,6 @@ Open: `/admin/users`
 
 1. **Combine search and filters** Open Users & Roles and search the person. Combine Role and Account filters, exclusions, historical-record visibility and unverified-account visibility. Tutor Status appears only for a Tutor-only included-role selection.
 
-   Look for: Read User, Login setup, Roles & participation and Actions independently.
-
 2. **Read login readiness separately** Distinguish Setup complete, Setup incomplete, Invitation pending and No direct login attached. A complete setup does not guarantee current access; suspension and participation status remain independent.
 
 3. **Open User details** Read Login, Permissions and memberships, Attached participant profiles, Historical records and Combined records. Inspect exact account policy acceptance history and original enrollment academics without assuming names prove ownership.
@@ -1123,8 +1061,6 @@ Open: `/admin/users`
 ### Walkthrough
 
 1. **Choose the exact source** Find the account or unlinked participant and open Edit profile. Compare current account academics with the participant's original enrollment evidence before deciding which profile needs correction.
-
-   Look for: Open Edit profile and review each section's own Save action.
 
 2. **Edit one section** Update the named fields in that section. For academic records, confirm grade and reference school year or explicit graduation/departure state; do not use the username's suffix as academic evidence.
 
@@ -1158,8 +1094,6 @@ Open: `/admin/academic-corrections`
 
 1. **Find the historical source** Under Reports & Data, open Academic Corrections, choose Tutor or Tutee and search the exact participant. Read original enrollment year, grade/reference year and any existing evidence gaps.
 
-   Look for: Choose Tutor/Tutee records and inspect before/after evidence in the correction preview.
-
 2. **Prepare the correction** Edit the intended historical fields and reason. For a batch, use the offered CSV format/export and keep its source fingerprints; the website and CSV share the validated preview.
 
 3. **Review every before/after value** Inspect the full correction review, original sources and changed academic values. Admin/Head apply directly; a Coordinator submits the complete batch for review.
@@ -1191,8 +1125,6 @@ Open: `/admin/approvals`
 ### Walkthrough
 
 1. **Prepare the change in its own page** Edit the intended operation where its records live, inspect the proposed values and any offered consequence review, then choose the shown request/review action. Coordinator authority is explicit; an unavailable action is not a generic permission to propose it elsewhere.
-
-   Look for: Use status/requester filters and open the exact request's evidence.
 
 2. **Open the request receipt** When Submitted for Review appears, open its Management Actions link and verify requester, target, operation, submitted time and captured before/after evidence.
 
@@ -1226,8 +1158,6 @@ Open: `/admin/audit`
 
 1. **Set the filters** Under Reports & Data, open Audit Log and choose actor, event, operation, record or date filters. Date controls use the displayed program timezone. Actors with the same name remain separate stable accounts; removed users appear as Former account.
 
-   Look for: Use the actor/event/operation/record/date filters, then Actions → Details.
-
 2. **Open event details** Choose Actions → Details to inspect recorded actor/account IDs, target, operation, exact timestamp including UTC, approval link and undo time. A proposal and its applied action are separate events.
 
 3. **Read captured values** Inspect the readable before/after fields and evidence. Use View stored JSON when exact types, field names or escaped text matter. Missing detailed evidence means it was not recorded, not that the current profile supplies it.
@@ -1259,8 +1189,6 @@ Open: `/admin/recovery`
 ### Walkthrough
 
 1. **Identify the target** Under Reports & Data, open Recovery and select the captured initial admission from recorded evidence. Use exact actor/record references from Audit Log or Database Records rather than a similar name.
-
-   Look for: Choose the exact captured admission and inspect the complete recovery plan.
 
 2. **Preview the complete plan** Read the original effect, later dependent actions and resulting before/after records. The website supports a complete plan with at most one later dependent action; longer chains require the operator CLI.
 
@@ -1294,8 +1222,6 @@ Open: `/admin/program`
 
 1. **Inspect the current period** Open Program Settings → Recruitment and Refresh and read the current period and displayed timezone. Inspect Tutor and Tutee intake separately, including acceptance, opening, closing and setup prerequisites.
 
-   Look for: Open Recruitment and Refresh and distinguish current from next-period editors.
-
 2. **Edit current recruitment** Use the current-period editor for the intended recruitment window. Review the saved dates/timezone and any independent acceptance switches before saving or submitting the permitted proposal.
 
 3. **Prepare future openings** Use the separate next-period Tutor/Tutee editors. Confirm the named destination, choose an opening or an explicit clear, then save. An unset preparation preserves the destination's existing opening/default; clear removes only the opening restriction.
@@ -1327,8 +1253,6 @@ Open: `/admin/program`
 ### Walkthrough
 
 1. **Inspect the calendar** Open Program Settings → Recruitment and Refresh. Holidays & Tutoring Pauses combines school-holiday ranges and tutoring pauses/notices in one sortable table alongside individual date overrides in the program timezone.
-
-   Look for: In Recruitment and Refresh, find School calendar and no-tutoring notices.
 
 2. **Save or remove an override** Choose the intended date and school-day value, then review and save through the shown authority path. Use the explicit remove/reset action to restore normal calendar behavior for a date.
 
@@ -1366,8 +1290,6 @@ Open: `/admin/signup-forms`
 
 1. **Choose the form and field** Open Signup Forms and choose the intended form, such as Tutor signup. Read the current field requirements and choose Configure on the named row. Select Required, Optional or Hidden for that field.
 
-   Look for: Choose the signup form and inspect each Required/Optional/Hidden choice.
-
 2. **Review name and grade policy** Open Program Settings → Account Settings → Names and Grades. Check the name options in Display preview and review Offered grades for future confirmations. Expand Name Field Requirements to check Latin-letter and other name rules for each account type.
 
 3. **Save the intended scope** Review the intended requirement in the field's Configure dialog. Admin/Head use Save to apply the setting. Coordinators use Submit for approval. Check the field row after a successful save.
@@ -1400,8 +1322,6 @@ Open: `/admin/program`
 
 1. **Inspect delivery before changing policy** Open Program Settings → Deployment Configurations → Email Notifications. Read Email Delivery Status for security and program mail; when Aliyun Direct Mail quota keys are configured, Admin/Head also see the Email Quota card (daily 200-email free usage and remaining balance) here and on the Home dashboard. Open School Report Email Preview and check Email HTML or Plain Text. A preview sends nothing. Operators configure SMTP on the host.
 
-   Look for: Use Account Settings and Deployment Configurations; each control saves independently.
-
 2. **Review email and notification requirements** Read the consequences beside Enable email notifications. Changing that switch submits the delivery setting through your current authority. In Required notifications, review the locks you want to change and choose Save requirements or Cancel. Locks govern separate user preferences.
 
 3. **Review account/access controls** Inspect secondary-email binding and CAPTCHA settings in their labelled controls, then save only the intended setting through its offered authority path. Role/user contact permissions require Admin/Head directly; Coordinators cannot propose contact-permission changes.
@@ -1432,9 +1352,7 @@ Open: `/admin/program`
 
 ### Walkthrough
 
-1. **Read the effective modules** Open Program Settings → Optional Features. Read the effective and pending states for the intended module, such as Crew, Interviews, Meetings, Service Hours or automatic room assignment.
-
-   Look for: Open Optional Features and compare effective versus pending values.
+1. **Read the effective modules** Open Program Settings → Optional Features. Read each module's effective status badge beside its next-refresh toggle (such as Crew, Interviews, Meetings, Service Hours or automatic room assignment) to distinguish effective and pending states.
 
 2. **Prepare the intended switch** Set the switch to the intended next state. For Admin/Head this stages the change immediately. Coordinator changes go to Admin review. The current state stays effective until the official refresh activates the staged choice.
 
@@ -1468,11 +1386,9 @@ Open: `/admin/help`
 
 1. **Open handbook downloads** Open Help Center from the top bar and select PDF Handbooks (or open /admin/help directly). Visitors and participants can download handbooks for their own authorized collections; staff can distribute participant training handbooks, while Admin and Head editions follow current authority.
 
-   Look for: Choose a permitted handbook audience and its English or Chinese PDF download.
+2. **Choose language and audience** Choose the role handbook you need and select English or 中文 PDF. Each file is stamped with the download date and time in both its cover metadata and filename. Inspect its cover metadata, article list and end-of-PDF Capture sources block before sharing.
 
-2. **Choose language and audience** Choose the role handbook you need and select English or 中文 PDF. Each file is stamped with the download date and time in both its cover metadata and filename. Inspect its title, article list and screenshot captions before sharing.
-
-3. **Check screenshot provenance** Read the guide's screenshot source details for capture revision, date and route. Screenshots are baked in GitHub Actions from production builds using synthetic demo data and packaged via the help-assets-latest release; captures.json in Git records the lightweight baseline.
+3. **Check screenshot provenance** Open the guide page's Screenshot Details drawer—or read the end-of-PDF Capture sources block—for the capture revision, release baseline and capture date. Screenshots are baked in GitHub Actions from production builds using synthetic demo data and packaged via the help-assets-latest release; captures.json in Git records the lightweight baseline.
 
 4. **Keep the GitHub copy synchronized** Use the repository's generated help catalogue for GitHub reading and the maintained refresh instructions for screenshot/PDF updates. Change the shared content source and regenerate outputs together rather than editing an exported handbook independently.
 
@@ -1501,8 +1417,6 @@ Open: `/admin/program`
 ### Walkthrough
 
 1. **Inspect the effective region** Open Program Settings → Recruitment and Refresh → Program Time Zone. Read the current IANA region and choose the proposed region. The UTC offset can vary with the preview date.
-
-   Look for: Use Program timezone's Preview date and proposed-region selector.
 
 2. **Compare seasonal examples** Change Preview date to inspect seasonal offsets and the current/proposed local-time examples. It compares the same 12:00 UTC reference instant in both regions; changing this preview date does not save a program setting.
 

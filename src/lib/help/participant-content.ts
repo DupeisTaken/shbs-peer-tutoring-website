@@ -29,16 +29,16 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Follow the task guide", "按任务指南操作"),
         body: t(
-          "Choose Read guide, check Prerequisites, then follow numbered steps and Look for directions beside the screens. Use Contents to jump to Expected Result, How It Works, or Troubleshooting. Open this page opens the actual feature; reading instructions grants no access.",
-          "选择阅读指南，先检查准备工作，再按编号步骤及截图旁的请找到提示操作。可用目录跳转至预期结果、运作原理或问题排查。打开相关页面会进入实际功能；阅读说明不会授予权限。",
+          "Choose Read guide, check Prerequisites, then follow numbered steps and any Look for directions. Use Contents to jump to Expected Result, How It Works, or Troubleshooting. Open this page opens the actual feature; reading instructions grants no access.",
+          "选择阅读指南，先检查准备工作，再按编号步骤及“请找到”提示操作。可用目录跳转至预期结果、运作原理或问题排查。打开相关页面会进入实际功能；阅读说明不会授予权限。",
         ),
         screenshot: "help-article",
       },
       {
         title: t("Enlarge and identify a screenshot", "放大并识别截图"),
         body: t(
-          "Select the screenshot to enlarge it. Open Capture details for the original image, route, date and source revision. About these screenshots identifies the development baseline and server. Screens use synthetic demonstration accounts.",
-          "选择截图将其放大。展开截图详情可查看原图、路径、日期及源代码版本。关于这些截图列明开发版本基线及服务器。截图使用虚构演示账号。",
+          "Select any screenshot to open its full-size view, then choose Open original full screenshot to inspect the untouched image. Open Screenshot Details at the bottom of the guide for the capture date, release baseline and source revision. Screens use synthetic demonstration accounts.",
+          "选择截图将其放大，并可点击“打开原始完整截图”查看原图。展开指南底部的“截图说明”可查看截图时间、发布版本基线及源代码版本。截图使用虚构演示账号。",
         ),
       },
       {
@@ -79,8 +79,8 @@ export const participantArticles: HelpArticle[] = [
           "截图语言或控件不同",
         ),
         solution: t(
-          "Check Capture details and use the named controls in your interface. If the guide shows an English screen, the callouts still follow the guide language. Report a persistent mismatch with the guide title and capture date.",
-          "查看截图详情，并按本人界面的控件名称操作。如果指南显示英文界面，标注仍使用指南语言。若持续存在差异，请报告指南标题及截图日期。",
+          "Check Screenshot Details at the bottom of the guide and use the named controls in your interface. If the guide shows an English screen, any callouts still follow the guide language. Report a persistent mismatch with the guide title and capture date.",
+          "查看指南底部的“截图说明”，并按本人界面的控件名称操作。如果指南显示英文界面，标注仍使用指南语言。若持续存在差异，请报告指南标题及截图时间。",
         ),
       },
     ],
@@ -226,10 +226,6 @@ export const participantArticles: HelpArticle[] = [
           "选择“申请辅导”，填写必填姓名、联系方式偏好、科目和可用时间。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
         ),
         screenshot: "signup",
-        focus: t(
-          "Required fields, subject choices and policy agreement",
-          "必填项、科目选择和政策同意区",
-        ),
       },
       {
         title: t("Verify this submission", "验证本次提交"),
@@ -245,7 +241,10 @@ export const participantArticles: HelpArticle[] = [
           "在邀请弹窗中选择“完成账号确认”。核对本次答案和已签政策，仅补充缺少的登录资料。已有账号需完成正常登录和双重验证，再明确接受本次申请。",
         ),
         screenshot: "invitation",
-        focus: t("Continue to account review", "继续账号确认"),
+        focus: t(
+          "The shared account-review page (/register-account) opened from your invitation popup or code",
+          "通过邀请弹窗或邀请码进入的统一账号确认页面（/register-account）",
+        ),
       },
       {
         title: t("Check the confirmed request", "查看确认后的申请"),
@@ -328,7 +327,6 @@ export const participantArticles: HelpArticle[] = [
           "选择“成为辅导伙伴”，填写必填身份和联系信息，选择最多三个开放科目，并按要求说明资质、成绩、AP分数或自学经历。",
         ),
         screenshot: "tutor-signup",
-        focus: t("Subject qualification questions", "科目资质问题"),
       },
       {
         title: t("Read and submit", "阅读并提交"),
@@ -409,11 +407,10 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Apply and verify", "申请并验证"),
         body: t(
-          "Complete Join the crew and enter the emailed verification code. This sends the application to staff; it does not create a login or Crew membership.",
-          "填写“加入巡查团队”并输入邮件验证码。此操作仅将申请送交工作人员，不会创建登录账号或巡查资格。",
+          "Complete Join the crew and enter the emailed verification code. This sends the application to staff; it does not create a login or Crew membership. To check an existing application later, return here and choose the Check Existing Application tab.",
+          "填写“加入巡查团队”并输入邮件验证码。此操作仅将申请送交工作人员，不会创建登录账号或巡查资格。之后如需查询已有申请，返回本页并切换至“查询已有申请”页签。",
         ),
         screenshot: "crew-signup",
-        focus: t("Application and check-status entry", "申请及状态查询入口"),
       },
       {
         title: t("Check an existing application", "查询现有申请"),
@@ -484,10 +481,6 @@ export const participantArticles: HelpArticle[] = [
           "选择“注册为观察员”，填写所需姓名、所属机构和邮箱，然后验证邮件中的初始验证码。",
         ),
         screenshot: "viewer-signup",
-        focus: t(
-          "Viewer Registration name, affiliation and email fields",
-          "观察员注册的姓名、所属机构及邮箱字段",
-        ),
       },
       {
         title: t("Continue from the invitation", "通过邀请继续"),
@@ -560,10 +553,6 @@ export const participantArticles: HelpArticle[] = [
           "打开“使用邀请码注册”，或登录后选择“添加权限”。在绿色邀请码框中输入五位字母数字组合，然后选择“继续”。仍有效的旧版长码或数字码必须完整输入。",
         ),
         screenshot: "invitation",
-        focus: t(
-          "Green invitation code field and Continue",
-          "绿色邀请码输入框与继续按钮",
-        ),
       },
       {
         title: t("Prove mailbox ownership", "证明邮箱所有权"),
@@ -750,10 +739,6 @@ export const participantArticles: HelpArticle[] = [
           "点击顶部栏的标志与当前工作区名称，可切换至本人有权限的其他区域：管理区（只读观察员显示项目概览）、辅导伙伴、学习伙伴、巡查队、翻译、项目主页和帮助中心。点击最右侧账号菜单可打开账号设置、我的辅导历史与退出登录；任意页面顶部栏均提供帮助中心（?）按钮。快捷入口不会授予缺失的参与资格。",
         ),
         screenshot: "account",
-        focus: t(
-          "Top-bar workspace switcher, account menu and Help Center button",
-          "顶部工作区切换菜单、账号菜单与帮助中心按钮",
-        ),
       },
       {
         title: t("Use mobile and language controls", "使用手机与语言控件"),
@@ -836,10 +821,6 @@ export const participantArticles: HelpArticle[] = [
           "“更改已保存”表示写入已接受。“已提交审核”表示提案待审，实时记录尚未改变。列表不可用并不表示列表为空。",
         ),
         screenshot: "account",
-        focus: t(
-          "Section-specific save, error or recovery message",
-          "各区域的保存、错误或恢复提示",
-        ),
       },
       {
         title: t("Retry the correct operation", "重试正确操作"),
@@ -925,10 +906,6 @@ export const participantArticles: HelpArticle[] = [
           "在资料区域按需编辑名字、姓氏、惯用名或其他语言姓名。拉丁字段允许带重音字母、空格、撇号和连字符；其他文字请填入其他语言姓名。",
         ),
         screenshot: "account",
-        focus: t(
-          "Profile fields followed by this section's save and Cancel controls",
-          "资料字段及下方当前区域的保存与取消按钮",
-        ),
       },
       {
         title: t("Save this section", "保存当前区域"),
@@ -1018,10 +995,6 @@ export const participantArticles: HelpArticle[] = [
           "选择“检查学业信息”或“编辑学业信息”，查看已存年级、参考学年及任何需要检查确认的提示。",
         ),
         screenshot: "account-academics",
-        focus: t(
-          "Opened academic editor, grade choice and reference school year",
-          "已打开的学业编辑器、年级选择及参考学年",
-        ),
       },
       {
         title: t("Choose a truthful value", "选择真实信息"),
@@ -1096,10 +1069,6 @@ export const participantArticles: HelpArticle[] = [
           "在辅导伙伴设置中直接使用“离校状态”；通用账号设置则选择学业信息旁的“我已转学离校”。选择适用的“变更”，填写“审核理由”，再选择“申请变更”。阅读“核对离校变更”后选择“确认变更”，仅提交管理员审核，并不代表离校已获批准。",
         ),
         screenshot: "account-departure",
-        focus: t(
-          "School Departure review, departure type and reason",
-          "离校审核、离校类型及原因",
-        ),
       },
       {
         title: t("Wait for the decision", "等待决定"),
@@ -1181,10 +1150,6 @@ export const participantArticles: HelpArticle[] = [
           "在账号设置中找到密码或双重验证控件。输入当前密码，并按提示完成邮件安全验证码。",
         ),
         screenshot: "account-password",
-        focus: t(
-          "Current password, new password and the password confirmation action",
-          "当前密码、新密码及密码确认操作",
-        ),
       },
       {
         title: t("Confirm the intended change", "确认所需更改"),
@@ -1193,10 +1158,6 @@ export const participantArticles: HelpArticle[] = [
           "修改密码时输入八至一千零二十四字符的新密码，再使用该区域的确认操作。更改双重验证时，核对正在启用还是关闭个人偏好，并单独确认。",
         ),
         screenshot: "account-twofactor",
-        focus: t(
-          "Two-factor preference and its independent security confirmation",
-          "双重验证偏好及其独立安全确认",
-        ),
       },
       {
         title: t("Sign in again after password change", "修改密码后重新登录"),
@@ -1276,10 +1237,6 @@ export const participantArticles: HelpArticle[] = [
           "启用备用邮箱绑定时，输入新地址和当前密码，然后填写该邮箱收到的验证码。最多允许五个备用地址，待验证地址也计入。",
         ),
         screenshot: "account-emails",
-        focus: t(
-          "Associated Emails and verification state",
-          "关联邮箱与验证状态",
-        ),
       },
       {
         title: t("Handle a pending address", "处理待验证地址"),
@@ -1366,10 +1323,6 @@ export const participantArticles: HelpArticle[] = [
           "通知类别按分组排列并提供全局快捷开关，仅显示你账号有权限使用的类别。你可以分别设置每个类别的未读角标与可选邮件。日程提醒仅支持邮件；管理员要求开启的选项保持锁定勾选，无法关闭。",
         ),
         screenshot: "account-notifications",
-        focus: t(
-          "Notification categories and Email language",
-          "通知类别与邮件语言",
-        ),
       },
       {
         title: t(
@@ -1457,10 +1410,6 @@ export const participantArticles: HelpArticle[] = [
           "学习伙伴在本人页面打开概览；辅导伙伴通过/dashboard打开辅导政策提醒。跟随适用政策提示阅读所选译文，无译文时使用英语。兼有两种资格的账号需分别检查两项适用政策。",
         ),
         screenshot: "policy",
-        focus: t(
-          "Opened policy document, scroll area and agreement controls",
-          "已打开的政策文件、滚动区域及同意控件",
-        ),
       },
       {
         title: t("Read to the end and agree", "阅读到底并同意"),
@@ -1538,10 +1487,6 @@ export const participantArticles: HelpArticle[] = [
           "从顶部账号菜单打开消息（/messages；学习伙伴也可从支持页打开，管理团队使用 /admin/messages）。按姓名或用户名搜索，选择最多二十位联系人，并在发送前核对已选列表。",
         ),
         screenshot: "student-messages",
-        focus: t(
-          "Recipient search, selected contacts and composer",
-          "收件人搜索、已选联系人和编辑框",
-        ),
       },
       {
         title: t("Write and send once", "编辑并发送一次"),
@@ -1565,10 +1510,6 @@ export const participantArticles: HelpArticle[] = [
         body: t(
           "In Your Messages, choose Mark as Read on an unread incoming message. This saves immediately without a confirmation dialog. After the list refreshes, its Mark as Read button and unread left-border highlight disappear; opening the inbox or replying alone does not mark it read. Use this list's Next for older messages and Previous to return, checking the displayed page number and disabled buttons. Message read state and bell notices are independent; mark the notice read using the bell's own controls if needed.",
           "在“我的消息”中，对尚未阅读的收到消息选择“标为已读”。此操作立即保存，没有确认对话框。列表刷新后，该消息的“标为已读”按钮和彩色未读左边框消失；仅打开收件箱或回复不会将其标为已读。使用此列表的“下一页”翻阅较早消息、“上一页”返回，并留意显示的页码和禁用按钮。消息已读状态与铃铛通知相互独立；如需把通知标为已读，请使用铃铛自身的已读控件。",
-        ),
-        focus: t(
-          "Incoming Mark as Read, its saved result and the Your Messages pager",
-          "收到消息的标为已读按钮、保存结果与我的消息分页控件",
         ),
       },
     ],
@@ -1644,10 +1585,6 @@ export const participantArticles: HelpArticle[] = [
           "从账号菜单选择“我的辅导历史”。接受辅导和提供辅导分别列出。查看原时期、记录及课次数，再选择最右侧的查看历史。",
         ),
         screenshot: "history",
-        focus: t(
-          "Received/provided history and View History",
-          "接受／提供辅导历史与查看历史入口",
-        ),
       },
       {
         title: t("Browse the retained evidence", "浏览保留证据"),
@@ -1812,10 +1749,6 @@ export const participantArticles: HelpArticle[] = [
           "从顶部工作区切换菜单打开“学习伙伴”，阅读当前课次及申请概览。新的符合条件申请可使用工作区标题旁的申请辅导，或选择我的辅导伙伴与课表查看完整当前分配。",
         ),
         screenshot: "student-dashboard",
-        focus: t(
-          "Workspace navigation and current task summaries",
-          "工作区导航与当前任务概览",
-        ),
       },
       {
         title: t("Read schedule status carefully", "仔细查看课表状态"),
@@ -1824,10 +1757,6 @@ export const participantArticles: HelpArticle[] = [
           "检查辅导伙伴、科目、每周时间和教室。等待排课表示已分配辅导伙伴，但时间未确认。通过日期课次卡查看已约定调整或加课，并与辅导伙伴确认具体日期。",
         ),
         screenshot: "student-schedule",
-        focus: t(
-          "Assigned subject, tutor, time and room",
-          "已分配科目、辅导伙伴、时间和教室",
-        ),
       },
       {
         title: t("Move to the task you need", "进入所需任务"),
@@ -1904,10 +1833,6 @@ export const participantArticles: HelpArticle[] = [
           "在申请页检查状态、原优先时间（或重新开启已退出科目后的“优先级已重置”）、当前选择、辅导伙伴安排、已退出科目及审核提示。已关闭列表保留终止及历史记录。",
         ),
         screenshot: "student-requests",
-        focus: t(
-          "Current Request and its edit, subject-drop and recall actions",
-          "当前申请及编辑、单科退出与撤回操作",
-        ),
       },
       {
         title: t("Edit eligible current answers", "编辑可修改的当前答案"),
@@ -1996,7 +1921,6 @@ export const participantArticles: HelpArticle[] = [
           "在申请→参与情况中选择申请退出，检查按钮标明正确当前学季或学期。",
         ),
         screenshot: "student-requests",
-        focus: t("Participation and Request withdrawal", "参与情况与申请退出"),
       },
       {
         title: t("Give the reason and review", "填写原因并检查"),
@@ -2072,8 +1996,8 @@ export const participantArticles: HelpArticle[] = [
         ),
         screenshot: "student-requests",
         focus: t(
-          "Invalid request reason and appeal action",
-          "申请无效原因与申诉操作",
+          "Flagged-request notices and appeal status appear under Current Request when a request is marked invalid",
+          "申请被标记为无效时，复核提示与申诉状态显示在当前申请下方",
         ),
       },
       {
@@ -2155,8 +2079,8 @@ export const participantArticles: HelpArticle[] = [
         ),
         screenshot: "signup",
         focus: t(
-          "Request a Tutor is the originating public application shown here; the appeal itself opens from your private notice email",
-          "图中申请辅导是原公开申请入口；申诉本身通过本人私密通知邮件打开",
+          "The private appeal page opened from your notice email (shown here with a demonstration request)",
+          "通过通知邮件中的私密链接打开的申诉页面（此处使用演示申请展示）",
         ),
       },
       {
@@ -2247,10 +2171,6 @@ export const participantArticles: HelpArticle[] = [
           "查看不同招募时期的课次，选择对应课次提交反馈。提交前检查可见范围：反馈默认仅管理团队可见，可选共享给该课辅导伙伴。",
         ),
         screenshot: "student-attendance",
-        focus: t(
-          "Recorded session and feedback visibility",
-          "已记录课次与反馈可见范围",
-        ),
       },
       {
         title: t("Submit your feedback", "提交反馈"),
@@ -2259,10 +2179,6 @@ export const participantArticles: HelpArticle[] = [
           "填写所需反馈并保存一次。可见范围正在检查或不可用时，使用其重试确认当前设置，不要假定旧设置仍适用。",
         ),
         screenshot: "student-feedback",
-        focus: t(
-          "Expanded Session Feedback rating, comment and save controls",
-          "展开的课次反馈评分、评论及保存控件",
-        ),
       },
       {
         title: t("Review and appeal your card", "查看并申诉本人的纪律卡"),
@@ -2271,10 +2187,6 @@ export const participantArticles: HelpArticle[] = [
           "在“支持”中找到本人纪律卡，查看原因、页面显示的申诉期限及状态。须在项目时区下签发日期后的第五个上课日结束前，提交一次有依据的申诉。之后返回“支持”查看决定。",
         ),
         screenshot: "student-support",
-        focus: t(
-          "Your cards, appeal reason and status",
-          "本人纪律卡、申诉原因和状态",
-        ),
       },
     ],
     expected: t(
@@ -2350,8 +2262,8 @@ export const participantArticles: HelpArticle[] = [
         ),
         screenshot: "student-requests",
         focus: t(
-          "Eligible continuation choices and named deadline when offered",
-          "出现时的可延续选择及明确截止时间",
+          "Continuation choices and their deadline appear on this Requests page only during the one-hour Q1→Q2 or Q3→Q4 window",
+          "可延续选择与截止时间仅在 Q1→Q2 或 Q3→Q4 的一小时开放窗口内显示于本申请页",
         ),
       },
       {
@@ -2434,14 +2346,10 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Open the exact session", "打开具体课次"),
         body: t(
-          "In My Tutors & Schedule choose the dated lesson and use its suggestion or response action. Message to coordinate helps discuss a time, but a message alone does not formally accept a change.",
-          "在我的辅导伙伴与课表中选择具体日期课次，使用建议或回应操作。可先通过协调消息讨论时间，但消息本身不正式接受变更。",
+          "In My Tutors & Schedule choose the dated lesson and use Suggest a time (or a pending proposal's response action). Message to coordinate helps discuss a time, but a message alone does not formally accept a change.",
+          "在我的辅导伙伴与课表中选择具体日期课次，使用“建议时间”（或待处理提议的回应操作）。可先通过“发消息协商”讨论时间，但消息本身不正式接受变更。",
         ),
         screenshot: "student-schedule",
-        focus: t(
-          "Dated session and pending proposal actions",
-          "具体日期课次及待回应提议操作",
-        ),
       },
       {
         title: t("Review scope, time and location", "核对范围、时间与地点"),
@@ -2532,10 +2440,6 @@ export const participantArticles: HelpArticle[] = [
           "从顶部工作区切换菜单打开“辅导伙伴”（或访问/dashboard）。待确认时，通过页面选项和审核确认是否参与。进行参与操作前，阅读并接受当前辅导政策。",
         ),
         screenshot: "tutor-overview",
-        focus: t(
-          "Participation notice, Needs Attention and workspace panels",
-          "参与提示、待处理任务和工作区页签",
-        ),
       },
       {
         title: t("Use the workspace tabs", "使用工作区页签"),
@@ -2616,10 +2520,6 @@ export const participantArticles: HelpArticle[] = [
           "打开偏好→我的可用时间，选择编辑可用时间以打开编辑对话框。选择可授课的目录星期及时间段，再选择保存可用时间。取消会恢复上次读取的选择；关闭并重新打开对话框会保留未保存草稿。",
         ),
         screenshot: "tutor-availability",
-        focus: t(
-          "Weekday time choices and Save Availability",
-          "星期时间选择与保存可用时间",
-        ),
       },
       {
         title: t("Save Preferred Sessions separately", "单独保存期望课次数"),
@@ -2698,10 +2598,6 @@ export const participantArticles: HelpArticle[] = [
           "打开我的科目意愿→编辑意愿。对已批准开放科目选择愿意辅导或不愿辅导。每次选择立即保存；继续前检查结果。未记录表示尚未保存选择。",
         ),
         screenshot: "tutor-preferences",
-        focus: t(
-          "Subject Willingness and Subject Qualifications",
-          "科目意愿与科目资质",
-        ),
       },
       {
         title: t(
@@ -2787,10 +2683,6 @@ export const participantArticles: HelpArticle[] = [
           "打开配对，查看每组科目、每周时间、教室状态及不同学习伙伴。选择学习伙伴旁的详情，查看已存可用时间、验证期限及待审事项。",
         ),
         screenshot: "tutor-pairings",
-        focus: t(
-          "Pairing schedule selector before the tutee list and Details",
-          "学习伙伴列表之前的配对时间选择器与详情",
-        ),
       },
       {
         title: t("Compare the time groups", "比较时间分组"),
@@ -2880,10 +2772,6 @@ export const participantArticles: HelpArticle[] = [
           "在我的配对中，每个配对默认独立为一组。点击合并配对组，勾选两个或更多含学习伙伴的组，然后选择合并所选。不兼容的卡片会自动禁用；沿共同学生或科目方向勾选卡片时，系统会自动勾选必需的配套卡片（并显示提示），确保组内每位学习伙伴都已拥有每个所选科目。",
         ),
         screenshot: "tutor-pairings",
-        focus: t(
-          "Unified pairing group cards with inline combine selection and split controls",
-          "统一的配对组卡片及行内合并勾选与拆分操作",
-        ),
       },
       {
         title: t(
@@ -2895,10 +2783,6 @@ export const participantArticles: HelpArticle[] = [
           "在合并配对组对话框中选择主配对，可保持等待排课或选择一个共享目录时段。保存前核对学生、科目、时间及教室影响。",
         ),
         screenshot: "tutor-grouping",
-        focus: t(
-          "Primary member and shared schedule in the group action dialog",
-          "配对组对话框中的主配对及共享时间",
-        ),
       },
       {
         title: t("Repair or split deliberately", "明确修复或拆分"),
@@ -2973,10 +2857,6 @@ export const participantArticles: HelpArticle[] = [
           "在日程中打开具体课次的“记录考勤”。考勤自项目时区下计划日期的 00:00 起开放，课次结束后也会保留在“待记录考勤”中。早于计划日期，或未排期、已取消、已暂停及换期暂停的课次均无法提交。核对捕获的科目和学习伙伴（包括单独改期人员），不要借其他课次补录缺失历史。",
         ),
         screenshot: "tutor-schedule",
-        focus: t(
-          "Scheduled session ready for Record attendance",
-          "可点击“记录考勤”的计划课次",
-        ),
       },
       {
         title: t("Record actual time and location", "记录实际时间与地点"),
@@ -2985,10 +2865,6 @@ export const participantArticles: HelpArticle[] = [
           "确认实际起止时间、教室或线上。计划课次为四十五分钟，但出勤记录实际时长。手动修改的实际时间若超出常规白天时段（06:00–22:00），提交前须二次确认。出勤记录允许同时间共用同一教室，如实历史记录不会预订未来教室。",
         ),
         screenshot: "tutor-attendance",
-        focus: t(
-          "Actual times, location and attendance rows",
-          "实际时间、地点及出勤行",
-        ),
       },
       {
         title: t("Complete every attendance row", "填写每人的出勤"),
@@ -3081,10 +2957,6 @@ export const participantArticles: HelpArticle[] = [
           "在课表中选择改期或新增加课。常规课因无辅导通知而暂停时，可选择安排例外辅导，为受影响学习伙伴提议需明确约定的日期例外。必要时先发送协调消息；聊天不等于正式接受课表变更。",
         ),
         screenshot: "tutor-schedule",
-        focus: t(
-          "Session action menu and dated event",
-          "课次操作菜单与具体日期事件",
-        ),
       },
       {
         title: t("Choose scope, time and mode", "选择范围、时间与方式"),
@@ -3093,10 +2965,6 @@ export const participantArticles: HelpArticle[] = [
           "可保留“包含本次辅导的所有学习伙伴”，或取消勾选后选一人。选择“线下 — 自动分配教室”或“线上”。修改起止时间时，计划时长仍保持四十五分钟。若提议时间超出常规白天时段（06:00–22:00），发送前须勾选非常规时间确认框。",
         ),
         screenshot: "tutor-session-plan",
-        focus: t(
-          "Proposal editor with included tutees, date/time and In person or Online",
-          "提议编辑器中的学习伙伴范围、日期时间及线下或线上方式",
-        ),
       },
       {
         title: t("Review availability and suggested room", "核对可用情况和建议教室"),
@@ -3191,10 +3059,6 @@ export const participantArticles: HelpArticle[] = [
           "在课表打开加课卡并选择取消加课。可用全部查找两周即将发生窗口之外的加课，包括已改期加课。",
         ),
         screenshot: "tutor-schedule",
-        focus: t(
-          "Agreed Extra card and Cancel Extra Session",
-          "已约定加课卡与取消加课",
-        ),
       },
       {
         title: t("Review the participants", "核对参与者"),
@@ -3272,10 +3136,6 @@ export const participantArticles: HelpArticle[] = [
           "学习伙伴打开我的辅导伙伴与课表，辅导伙伴打开/dashboard#sessions的课表。选择日历订阅，并阅读私密链接说明及当前可用状态。",
         ),
         screenshot: "student-schedule",
-        focus: t(
-          "Calendar subscription controls when available",
-          "可用时的日历订阅控件",
-        ),
       },
       {
         title: t("Create and copy the private link", "创建并复制私密链接"),
@@ -3361,10 +3221,6 @@ export const participantArticles: HelpArticle[] = [
           "在日程中打开分配的面试事件（或“面试与历史”），查看申请科目、资质说明与评审投票。组长排期和最终决定位于独立的“面试组长”标签页；已完成记录位于折叠历史区域。",
         ),
         screenshot: "tutor-schedule",
-        focus: t(
-          "Interview card, vote status and action",
-          "面试卡、投票状态及操作",
-        ),
       },
       {
         title: t("Submit your own vote", "提交本人的投票"),
@@ -3447,7 +3303,6 @@ export const participantArticles: HelpArticle[] = [
           "在课表中选择会议卡，查看日期、项目时区和出勤或请假状态。等待工作人员记录出勤的会议不要求本人自行登记。",
         ),
         screenshot: "tutor-schedule",
-        focus: t("Meeting card and excuse state", "会议卡及请假状态"),
       },
       {
         title: t("Submit or cancel your excuse", "提交或取消请假"),
@@ -3526,10 +3381,6 @@ export const participantArticles: HelpArticle[] = [
           "在账号设置打开“权限与成员资格”，填写可选原因，核对申请并在三秒暂停后确认。工作人员获准在七天后批准；批准前继续参与。待审申请可通过独立撤回控件取消。",
         ),
         screenshot: "tutor-membership",
-        focus: t(
-          "Tutor participation request and pending state",
-          "辅导参与申请与待处理状态",
-        ),
       },
       {
         title: t(
@@ -3558,10 +3409,6 @@ export const participantArticles: HelpArticle[] = [
           "查看报告时期、辅导获得时数、额外时数和扣除。检查课次、面试、会议扣时及手动调整。巡查时数单独计算，不包含在辅导总时数内。",
         ),
         screenshot: "tutor-history",
-        focus: t(
-          "Selected period and earned/extras/deductions",
-          "所选时期及获得、额外、扣除时数",
-        ),
       },
     ],
     expected: t(
@@ -3630,10 +3477,6 @@ export const participantArticles: HelpArticle[] = [
           "从工作区或账号菜单打开巡查，按列表中的教室顺序检查。每到一间教室，选择实际学生人数：0、1、2、3 或 4+。页面会自动记录每次选择的时间；再次选择会替换该教室的人数和时间。至少记录一间教室。",
         ),
         screenshot: "patrol",
-        focus: t(
-          "Ordered rooms and selected headcount buttons",
-          "按顺序排列的教室及已选人数按钮",
-        ),
       },
       {
         title: t("Check selections and submit", "核对选项并提交巡查"),
@@ -3723,10 +3566,6 @@ export const participantArticles: HelpArticle[] = [
           "打开巡查，查看当前状态及待处理资格申请。仅有巡查资格不会授予辅导分配或管理权限。",
         ),
         screenshot: "patrol",
-        focus: t(
-          "Crew status and membership request controls",
-          "巡查状态与资格申请控件",
-        ),
       },
       {
         title: t("Request or recall opt-out", "申请或撤回退出"),
@@ -3805,10 +3644,6 @@ export const participantArticles: HelpArticle[] = [
           "从顶部工作区切换菜单打开“项目概览”。手机端打开顶部工作区切换器旁的导航菜单；可用页面随模块及权限变化。",
         ),
         screenshot: "observer",
-        focus: t(
-          "Read-only navigation and permitted summaries",
-          "只读导航与允许查看的概览",
-        ),
       },
       {
         title: t("Read and filter summaries", "阅读并筛选概览"),
@@ -3882,10 +3717,6 @@ export const participantArticles: HelpArticle[] = [
           "打开翻译，选择界面文字或网站文字，再选择目标语言及准确位置／分组。搜索界面字符串并展开分组后编辑，保留变量及原意。",
         ),
         screenshot: "localization",
-        focus: t(
-          "Interface text, Website text, Draft Review and language selector",
-          "界面文字、网站文字、草稿审核及语言选择",
-        ),
       },
       {
         title: t("Submit using the correct control", "使用对应方式提交"),
@@ -3977,10 +3808,6 @@ export const participantArticles: HelpArticle[] = [
           "阅读本人工作区上方的公告卡片。置顶公告即使曾确认仍会保留，也没有收起按钮。普通公告提供收起按钮时可使用，关闭后的公告仍可在已关闭的公告中展开查看。定向公告使用发布时确定的受众，不能代他人确认。",
         ),
         screenshot: "tutor-overview",
-        focus: t(
-          "Announcements above the tutor workspace",
-          "辅导伙伴页面上方公告",
-        ),
       },
       {
         title: t("Inspect the shared room schedule", "查看共享教室课表"),
@@ -3989,10 +3816,6 @@ export const participantArticles: HelpArticle[] = [
           "在辅导伙伴工作区的“日程”页签中展开教室课表区域（#room-schedule），查看公开计划教室安排。核对具体时间及教室详情，完成后收起区域。此视图不会显示私人面试证据，也不会为本人预订教室。",
         ),
         screenshot: "tutor-pairings",
-        focus: t(
-          "Shared Room Schedule disclosure in the Schedule tab",
-          "日程页签中的共享教室课表区域",
-        ),
       },
       {
         title: t("Read your learners' standing", "查看本人学习伙伴状态"),

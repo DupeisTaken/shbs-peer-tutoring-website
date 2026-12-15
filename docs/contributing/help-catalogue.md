@@ -18,8 +18,9 @@ directions, prerequisites, outcomes and troubleshooting together. Each article's
    its audience's default grouping, and set `requiresPrivateLink` for email-only
    workflows so readers use their own link.
 3. Keep every step's screenshot ID (`<guide-slug>-step-<one-based-number>`, plus
-   optional `-view-2`, `-view-3` supplements) and bilingual `focus` / `callouts`
-   accurate.
+   optional `-view-2`, `-view-3` supplements) accurate, and add `focus` or
+   bilingual `callouts` only when they meet the
+   [highlight policy](#capture-receipts-crops-callouts-and-privacy) below.
 4. Regenerate the Markdown exports and verify:
 
 ```sh
@@ -121,8 +122,39 @@ environment.
   captures are still rejected by [`help-capture-validation.ts`](../../scripts/help-capture-validation.ts).
 - **Step bindings:** Each baked frame binds to its guide slug, one-based step,
   bilingual title, and `directionsSha256(step.body)`.
-- **Callouts:** Normalized `bounds` (`0`–`1`) identify targets on the frame.
-  Website overlays ([`annotated-screenshot.tsx`](../../src/app/help/annotated-screenshot.tsx)),
+- **Caption-free figures & page-level provenance:** Screenshots on `/help`,
+  GitHub Markdown exports, and PDF handbooks render without per-figure captions
+  or metadata footers; orientation and provenance come from step headings,
+  `Open: /route` header strips, the guide's `Screenshot Details` drawer, PDF
+  cover metadata, and the end-of-PDF `Capture sources` block. Keep accessible
+  `alt` / `aria-label` text, multi-view labels (`View N`), narrow-frame callout
+  legends (only when a figure has callouts), and a lightweight locale-mismatch
+  note only when `screenshot.locale !== locale`.
+- **Selective, explicit-mention-only highlights (`callouts`) and `step.focus`:**
+  Empty `callouts: []` is the default and is accepted by capture scripts and
+  validators (`scripts/capture-help-screenshots.ts` returns `[]` without
+  synthesizing fallback boxes when a recipe defines no callouts). Add a callout
+  in [`help-capture-recipes.ts`](../../scripts/help-capture-recipes.ts) only
+  when **both** gates hold:
+  1. *Explicit-mention gate:* the specific control or concept is explicitly
+     named in **that same step's `body`** in both English and Chinese (never
+     highlight something mentioned only in `focus` or a later step).
+  2. *Confusing-parts-only gate:* a first-time reader looking at the
+     unannotated screenshot would plausibly miss the control (buried filter
+     pill, collapsed disclosure, hidden modal toggle, non-obvious icon/brand
+     dropdown, secondary sub-tab, privacy checkbox, DST preview date) or
+     confuse it with an adjacent/similar control (such as `Message to
+     coordinate` vs `Reschedule Session`, `Release assignment` vs `Edit signup
+     answers`, `Qualification` vs `Willingness`, or `Effective` vs `Staged
+     next-refresh`). Never highlight whole forms, cards, sections, tables,
+     `<thead>`, obvious main inputs/Submit buttons, or sole controls in tightly
+     cropped frames.
+  Likewise, keep `step.focus` (`Look for:`) only when it adds genuine scanning
+  guidance not already stated in `step.body` (and never on screenshot-less
+  steps).
+- **Callout rendering:** Normalized `bounds` (`0`–`1`) identify targets on the
+  frame when callouts are present. Website overlays
+  ([`annotated-screenshot.tsx`](../../src/app/help/annotated-screenshot.tsx)),
   PDF vectors ([`pdf.ts`](../../src/server/help/pdf.ts)) and GitHub WebP exports
   ([`annotation-assets.ts`](../../src/app/help/annotation-assets.ts)) share one
   layout solver ([`screenshot-annotations.ts`](../../src/app/help/screenshot-annotations.ts))

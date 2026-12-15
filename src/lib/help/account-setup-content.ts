@@ -41,7 +41,6 @@ export type GuideSubBlock = {
     body: HelpText;
   };
   figureId?: string;
-  figureCaption?: HelpText;
 };
 
 export type TutorControlCard = {
@@ -136,7 +135,6 @@ export type AccountSetupGuideContent = {
       title: HelpText;
       detail: HelpText;
       figureId?: string;
-      figureCaption?: HelpText;
     }[];
     controlsHeading: HelpText;
     controlsIntro: HelpText;
@@ -146,7 +144,6 @@ export type AccountSetupGuideContent = {
       body: HelpText;
     };
     controlsFigureId: string;
-    controlsFigureCaption: HelpText;
     dailyBlocks: GuideSubBlock[];
     hoursSection: {
       heading: HelpText;
@@ -169,7 +166,6 @@ export type AccountSetupGuideContent = {
         rule: HelpText;
       }[];
       figureId?: string;
-      figureCaption?: HelpText;
     };
   };
   section3: {
@@ -555,10 +551,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "最多选择 3 门学科并填写各科资质说明，使用蓝色 4 位邮箱验证码完成验证，并阅读辅导伙伴政策后提交申请。",
         ),
         figureId: "apply-tutor-step-1",
-        figureCaption: t(
-          "Tutor application form (/tutor-signup) showing subject selection and qualifications.",
-          "辅导伙伴申请页（/tutor-signup），展示学科选择与资质填写。",
-        ),
       },
       {
         step: "02",
@@ -584,10 +576,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "新用户请在 15 分钟内打开 /register-account 输入绿色 5 位邀请码（最多尝试 6 次）。已有账号者请先登录并在「账号菜单 → 添加权限」中兑换。",
         ),
         figureId: "accept-invitation-step-1",
-        figureCaption: t(
-          "Redeeming a green 5-character invitation code at /register-account.",
-          "在 /register-account 兑换绿色 5 位邀请码的界面。",
-        ),
       },
       {
         step: "05",
@@ -605,10 +593,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "将已发布的辅导伙伴政策滚动至底部，并完成 5 秒倒计时确认。签署后即解锁辅导伙伴工作台（/dashboard），可查看配对、消息与考勤。",
         ),
         figureId: "start-tutoring-step-1",
-        figureCaption: t(
-          "Tutor Workspace (/dashboard) with weekly schedule, pairing groups, and hour totals.",
-          "辅导伙伴工作台（/dashboard），展示每周安排、配对分组与服务时数总计。",
-        ),
       },
     ],
     controlsHeading: t(
@@ -698,10 +682,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
       ),
     },
     controlsFigureId: "tutor-subject-qualifications-step-1",
-    controlsFigureCaption: t(
-      "Subject qualifications and willingness list in Tutor Preferences.",
-      "辅导伙伴偏好设置中的学科资质与辅导意愿列表。",
-    ),
     dailyBlocks: [
       {
         heading: t(
@@ -727,10 +707,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           ),
         ],
         figureId: "tutor-availability-step-1",
-        figureCaption: t(
-          "Weekly availability grid and Preferred Weekly Sessions setting.",
-          "每周可用时段网格与期望每周课次设置。",
-        ),
       },
       {
         heading: t(
@@ -752,10 +728,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           ),
         ],
         figureId: "tutor-pairing-time-step-1",
-        figureCaption: t(
-          "Selecting weekly slot and managing dated sessions from a Tutor pairing card.",
-          "在辅导伙伴配对卡片上选择常规时段并管理单次课程。",
-        ),
       },
       {
         heading: t(
@@ -777,10 +749,6 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           ),
         ],
         figureId: "record-attendance-step-1",
-        figureCaption: t(
-          "Selecting a session to log attendance in Tutor Schedule (/dashboard#sessions).",
-          "在辅导伙伴日程（/dashboard#sessions）中选择课次并提交考勤。",
-        ),
       },
     ],
     hoursSection: {

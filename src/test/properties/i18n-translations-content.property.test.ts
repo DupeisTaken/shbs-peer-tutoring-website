@@ -141,10 +141,7 @@ import {
   validateScreenshotState,
   type HelpScreenshot,
 } from "~/lib/help/screenshots";
-import {
-  getDisplayCallouts,
-  getScreenshotCaption,
-} from "~/lib/help/screenshot-copy";
+import { getDisplayCallouts } from "~/lib/help/screenshot-copy";
 import {
   layoutHelpCallouts,
   validateHelpCallouts,
@@ -3222,7 +3219,7 @@ describe("help center access, capture route, image budget, screenshot copy/annot
     );
   });
 
-  it("stepForCaptureView, validateScreenshotState, getDisplayCallouts, getScreenshotCaption, validateHelpCallouts, and layoutHelpCallouts enforce annotation invariants", () => {
+  it("stepForCaptureView, validateScreenshotState, getDisplayCallouts, validateHelpCallouts, and layoutHelpCallouts enforce annotation invariants", () => {
     const makeShot = (
       overrides: Partial<HelpScreenshot> = {},
     ): HelpScreenshot => ({
@@ -3341,62 +3338,6 @@ describe("help center access, capture route, image budget, screenshot copy/annot
           };
           const displayed = getDisplayCallouts(step, makeShot({ locale }), locale);
           expect(displayed).toEqual([callouts[0], callouts[4]]);
-        },
-      ),
-      { numRuns: PROP_RUNS.fast },
-    );
-
-    // getScreenshotCaption suppresses echoes of title/body/focus/callout labels
-    fc.assert(
-      fc.property(
-        fc.constantFrom<HelpLocale>("en", "zh"),
-        lowerAlphaArb(4, 12),
-        lowerAlphaArb(4, 12),
-        lowerAlphaArb(4, 12),
-        (locale, titleWord, bodyWord, extraWord) => {
-          fc.pre(
-            titleWord !== bodyWord &&
-              titleWord !== extraWord &&
-              bodyWord !== extraWord,
-          );
-          const step: HelpStep = {
-            title: { en: `Title ${titleWord}`, zh: `Title ${titleWord}` },
-            body: {
-              en: `First ${bodyWord}. Second ${extraWord}.`,
-              zh: `First ${bodyWord}. Second ${extraWord}.`,
-            },
-            focus: { en: `Focus ${titleWord}`, zh: `Focus ${titleWord}` },
-            callouts: [
-              {
-                bounds: { x: 0.2, y: 0.2, width: 0.1, height: 0.05 },
-                label: { en: `Callout ${bodyWord}`, zh: `Callout ${bodyWord}` },
-              },
-            ],
-          };
-
-          // Echoes are suppressed
-          for (const echoed of [
-            `title ${titleWord}!`,
-            `First ${bodyWord}`,
-            `focus ${titleWord}`,
-            `callout ${bodyWord}`,
-          ]) {
-            const shot = makeShot({
-              locale,
-              caption: { en: echoed, zh: echoed },
-            });
-            expect(getScreenshotCaption(step, shot, locale)).toBeUndefined();
-          }
-
-          // Novel caption is preserved and trimmed
-          const novel = `  Unique note ${titleWord}_${bodyWord}_${extraWord}  `;
-          const novelShot = makeShot({
-            locale,
-            caption: { en: novel, zh: novel },
-          });
-          expect(getScreenshotCaption(step, novelShot, locale)).toBe(
-            novel.trim(),
-          );
         },
       ),
       { numRuns: PROP_RUNS.fast },

@@ -514,23 +514,15 @@ export function layoutHelpCallouts(
 
 export const annotationLabels = {
   en: {
-    annotated: "Open annotated full screenshot",
     original: "Open original full screenshot",
     back: "Back to this guide step",
     pan: "This view keeps the original screenshot dimensions. Scroll horizontally or vertically to inspect every control.",
-    source: "Capture source",
-    details: "Capture details",
     open: "Open full screenshot",
-    marker: "Callout",
   },
   zh: {
-    annotated: "打开完整标注截图",
     original: "打开原始完整截图",
     back: "返回本指南步骤",
     pan: "此视图保留原始截图尺寸，可横向或纵向滚动查看每个控件。",
-    source: "截图来源",
-    details: "截图详情",
     open: "打开完整截图",
-    marker: "标注",
   },
 } as const;

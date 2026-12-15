@@ -4,7 +4,6 @@ import type { HelpScreenshot } from "./screenshots";
 import { getStepCallouts } from "./screenshots";
 import {
   getDisplayCallouts,
-  getScreenshotCaption,
   getStepFocus,
 } from "./screenshot-copy";
 import type { HelpStep } from "./types";
@@ -89,28 +88,7 @@ describe("screenshot guidance", () => {
     expect(getDisplayCallouts(signIn, omittedFieldsScreenshot, "zh")).toEqual([]);
   });
 
-  it("publishes new context and suppresses receipt, step and callout echoes", () => {
-    expect(getScreenshotCaption(step, screenshot, "en")).toBeUndefined();
-    const repeated = {
-      ...screenshot,
-      caption: text("CHECK the delivery!", "检查投递！"),
-    };
-    expect(getScreenshotCaption(step, repeated, "en")).toBeUndefined();
-    expect(getScreenshotCaption(step, repeated, "zh")).toBeUndefined();
-    expect(
-      getScreenshotCaption(
-        step,
-        { ...screenshot, caption: text("Delivery.", "单独投递。") },
-        "en",
-      ),
-    ).toBeUndefined();
-    const caption = text(
-      "Each recipient has a separate record.",
-      "每位收件人均有独立记录。",
-    );
-    expect(getScreenshotCaption(step, { ...screenshot, caption }, "zh")).toBe(
-      caption.zh,
-    );
+  it("publishes new focus hints and suppresses step and callout echoes", () => {
     expect(
       getStepFocus(
         {
@@ -127,5 +105,10 @@ describe("screenshot guidance", () => {
         "zh",
       ),
     ).toBeUndefined();
+    const novel = text(
+      "Each recipient has a separate record.",
+      "每位收件人均有独立记录。",
+    );
+    expect(getStepFocus({ ...step, focus: novel }, "zh")).toBe(novel.zh);
   });
 });

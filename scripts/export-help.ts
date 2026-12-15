@@ -10,7 +10,6 @@ import {
 import {
   getHelpScreenshot,
   getLocalizedReleaseRef,
-  getScreenshotSource,
   getStepCallouts,
   getStepCaptureViews,
   stepForCaptureView,
@@ -19,10 +18,7 @@ import {
 } from "../src/lib/help/screenshots";
 import type { HelpArticle, HelpLocale, HelpStep } from "../src/lib/help/types";
 import type { HelpScreenshot } from "../src/lib/help/screenshots";
-import {
-  getScreenshotCaption,
-  getStepFocus,
-} from "../src/lib/help/screenshot-copy";
+import { getStepFocus } from "../src/lib/help/screenshot-copy";
 import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
 import {
   annotationOverlaySvg,
@@ -236,7 +232,6 @@ for (const audience of helpAudiences) {
           }
           const frameStep = stepForCaptureView(step, view);
           const annotations = layoutHelpCallouts(frameStep, screenshot, locale);
-          const caption = getScreenshotCaption(frameStep, screenshot, locale);
           const viewLabel = `${label("View", "视图")} ${view}`;
           const description = [
             views.length > 1 ? viewLabel : step.title[locale],
@@ -253,7 +248,6 @@ for (const audience of helpAudiences) {
             view,
             annotations.length > 0,
           );
-          const source = getScreenshotSource(screenshot, locale);
           lines.push(
             ...(views.length > 1 ? [`   **${viewLabel}**`, ""] : []),
             `   ![${text(description).replace(/([\\\[\]])/g, "\\$1")}](${imageFile})`,
@@ -264,25 +258,12 @@ for (const audience of helpAudiences) {
                 `   - **${annotation.number}.** ${text(annotation.text)}`,
                 "",
               ]),
-            ...(caption ? [`   ${text(caption)}`, ""] : []),
             ...(screenshot.locale !== locale
               ? [
                   `   ${screenshot.locale === "en" ? label("English screen", "英文界面") : label("Chinese screen", "中文界面")}`,
                   "",
                 ]
               : []),
-            "   <details>",
-            `   <summary>${label("Capture details", "截图详情")}</summary>`,
-            "",
-            ...(screenshot.state && !caption
-              ? [`   ${text(screenshot.state[locale])}`, ""]
-              : []),
-            `   ${screenshot.route} · ${screenshot.locale.toUpperCase()} · ${screenshot.capturedAt.slice(0, 10)}`,
-            "",
-            `   [${label("Original full screenshot", "原始完整截图")}](assets/${screenshot.file}) · \`${source.revision}\` · ${text(source.label)}`,
-            "",
-            "   </details>",
-            "",
           );
         }
       }

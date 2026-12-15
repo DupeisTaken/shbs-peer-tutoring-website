@@ -37,8 +37,6 @@ Open: `/admin/requests`
 
 1. **Confirm ordinary paths cannot resolve it** Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment is enough. Only if an extraordinary override is needed, open the student's request and choose Edit signup answers, then compare current answers with the retained original signature and policy revision.
 
-   Look for: Open the request's answer editor only as a last resort and review affected assigned choices.
-
 2. **Edit only the necessary answers** Update only the required fields in Edit signup answers and check which subjects are already assigned. Changing or removing an assigned subject is high-consequence: saving will automatically release that subject's current assignment.
 
 3. **Complete the timed consequence review** Choose Review signup changes and wait through the 5-second consequence review. Verify the identified student, changed answers and every assignment that will be released before confirming. Cancel returns to the draft without writing.
@@ -70,8 +68,6 @@ Open: `/admin/service-hours`
 ### Walkthrough
 
 1. **Open School reports** In Service Hours, open School reports and the opening-balance review. Inspect all people requiring reconciliation, including identity warnings and excluded archive-source counts.
-
-   Look for: Open School reports and review opening balances and identity warnings.
 
 2. **Confirm the person and account** Review each person's original evidence and school-account reference. Resolve missing or conflicting identities through the existing account/record workflows before reporting.
 
@@ -105,8 +101,6 @@ Open: `/admin/service-hours`
 
 1. **Choose month and preview** Open School reports, choose the month and inspect each person's posting instructions plus the HTML/plain-text school email preview. A preview sends nothing and has no live report link.
 
-   Look for: Use the report preview and saved-edition controls under School reports.
-
 2. **Review and issue once** Read the issuance review, then issue the report. Save and inspect the returned edition rather than repeating generation when a refresh fails.
 
 3. **Inspect exact posting amounts** The highlighted Hours amount is what to enter once. Open Details for school-account references, separate tutoring/Crew values and carry explanations. Do not separately post Carry In, Raw Change or Carry Out.
@@ -139,8 +133,6 @@ Open: `/admin/users`
 
 1. **Verify current identity and access** Open User details and inspect live login status, management rank, Tutor/Tutee/Crew memberships, Translator assignment, suspension and school departure. Read each action's eligibility before changing it.
 
-   Look for: Use the exact account's Actions and read current permissions in User details.
-
 2. **Use setup or recovery appropriately** Use Send Setup Link in Users & Roles for eligible unfinished setup. For a ready account, direct the owner to Forgot password on Sign In. The application delivers the setup or recovery link to the eligible recipient through that workflow.
 
 3. **Review authority and suspension changes** For permitted non-Head rank grants/revocations or participant access changes, review the named account and consequences and complete required password/review. For Review appeal, read the complete account appeal before approving or denying.
@@ -172,8 +164,6 @@ Open: `/admin/users`
 ### Walkthrough
 
 1. **Inspect the current handle** Open Users & Roles and verify the exact login and linked tutor. For a verified eligible account without a handle, Admin/Head can use Assign Username and confirm in the dialog; reading the directory alone does not allocate one.
-
-   Look for: Find Assign Username or the Username section inside Edit Profile.
 
 2. **Edit explicitly** In Edit Profile → Username, enter 1–64 ASCII letters or digits and the required Reason for Intervention. Surrounding whitespace is trimmed and letters become lowercase. Review the old/new handles and the stated authority path.
 
@@ -243,8 +233,6 @@ Open: `/admin/users`
 
 1. **Find the original archive** Use Show past tutors/Show historical records and open Edit profile on the exact archive, or open Combined records for a reviewed historical group. Inspect original enrollment and existing retained owner.
 
-   Look for: Use historical Edit profile or User details → Combined records.
-
 2. **Choose link or invitation** For an existing verified owner use the reviewed Combine records/history linking pathway. To invite an alumnus without a login, choose Set up historical access and review the recipient and every included source.
 
 3. **Review ownership or delivery** Record identity evidence and provide current-password confirmation for a retained-owner correction when required. Send only the reviewed invitation scope; later additions to a group do not expand a pending invitation.
@@ -275,9 +263,7 @@ Open: `/admin/users`
 
 ### Walkthrough
 
-1. **Choose the correction boundary** Open Combined records and identify whether the error concerns directory grouping, who reads retired-account history, or future active work. Use the corresponding named workflow; one cannot substitute for another.
-
-   Look for: Open User details → Combined records and choose the exact correction workflow.
+1. **Choose the correction boundary** Open User details → Combined records and identify whether the error concerns directory grouping, who reads retired-account history, or future active work. Use the corresponding named workflow; one cannot substitute for another.
 
 2. **Separate a mistaken grouping** In Separate Mistakenly Grouped Records, select sources to move and Review separation. Keep each login with its current records and retained history. Review both resulting identities, evidence and password before confirming; both require fresh participation review afterward.
 
@@ -311,8 +297,6 @@ Open: `/admin/approvals`
 
 1. **Read the complete request** Open Management Actions and filter pending requests. Read requester, exact target, operation and captured before/after evidence. Follow the owning-record link when additional context is needed.
 
-   Look for: Open a pending request and compare its recorded evidence before approving.
-
 2. **Compare current authority and evidence** Check that the request still matches current target data and authority. A compatible old proposal can be reviewed under current policy; stale or incompatible evidence requires rejection/return and a fresh request.
 
 3. **Decide with a note** Enter the required review note, check the exact request, then choose Approve and Apply or Reject with Feedback. Complete the consequence review and fresh-password confirmation when the operation offers or requires them. Requests without an extra consequence review submit directly from the decision button.
@@ -344,8 +328,6 @@ Open: `/admin/database`
 ### Walkthrough
 
 1. **Select an approved table** Under Reports & Data, open Database Records and choose Database table. Read its primary-key fields and Field Access Policy. Metadata only means rows are not queried under the current policy.
-
-   Look for: Choose Database table and optionally apply an exact JSON primary key.
 
 2. **Browse or enter an exact key** Leave Exact primary key blank to browse, or enter a JSON object containing every primary-key field with scalar values and choose Apply key filter. Use Previous/Next for the resulting pages.
 
@@ -379,8 +361,6 @@ Open: `/admin/records`
 
 1. **Download an archive or templates** Under Reports & Data, open Program Records and choose Export CSV archive or Download CSV templates. Read the listed export scope. Preserve the ZIP/CSV headers and stable source IDs. A full backup is a separate operator workflow.
 
-   Look for: Use Export, Templates and the selected-file import preview.
-
 2. **Prepare related files together** Use the offered UTF-8 CSV formats and include related files together. Under Import Past Records, select the CSV files or ZIP archive. Check the selected file, parsed CSV count and displayed limits before previewing.
 
 3. **Preview before import** Choose Preview import and check New records and Already present for each record type. If a conflict or missing dependency is reported, correct the named file or row and preview again.
@@ -413,8 +393,6 @@ Open: `/admin/messages/supervision`
 
 1. **Find the disclosed conversation** Open Message Supervision. Search by name, username or message text, then check participants and visibility. Use View conversation to narrow the disclosed messages to that pair.
 
-   Look for: Use Supervision for reviewed conversations; Own inbox returns to your messages.
-
 2. **Record the review reason** Enter a review reason of at least five characters and choose Open audited review on the exact message. Read the content and audit history. Supervision applies to messages covered by the disclosed rule.
 
 3. **Moderate explicitly** Check the exact message, then choose Hide from participants or Restore for participants to open the moderation confirmation dialog. Enter a Reason for Intervention of at least five characters inside the dialog, wait through the 3-second countdown and confirm. Check the resulting visibility and audit history. Use the separate account permission controls to restrict or restore contact access.
@@ -445,9 +423,7 @@ Open: `/admin/applications`
 
 ### Walkthrough
 
-1. **Inspect the exact added request** Open Tutor Applications and locate the additional-subject or higher-level request. Read requested subject/level, the tutor's reason, captured qualification evidence and current status.
-
-   Look for: Expand an additional request and find Approve without Interview and Decision note.
+1. **Inspect the exact added request** Open Tutor Applications and use the application-type filter to locate the additional-subject or higher-level request. Read requested subject/level, the tutor's reason, captured qualification evidence and current status.
 
 2. **Choose the evidence-based path** If an interview is needed, assign a valid panel and chair using the interview workflow. If the available evidence supports direct acceptance, choose Approve without Interview and read the exact requested grants.
 
@@ -480,8 +456,6 @@ Open: `/localization?view=review`
 ### Walkthrough
 
 1. **Inspect the draft card** Open Localization → Draft Review and use its status filter to find pending or historical drafts. Inspect the language, key and destination shown on the intended draft card, then compare the original and proposed wording.
-
-   Look for: Open translation review and select the language and destination being reviewed.
 
 2. **Publish or reject the exact draft** Read the complete change and its destination before approving/publishing or rejecting with the offered review controls. A pending draft remains unpublished until the authorized review completes.
 

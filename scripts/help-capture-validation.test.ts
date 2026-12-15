@@ -186,6 +186,42 @@ void test("validateCaptureReceipt verifies identity, hash, bitmap dimensions, ro
   const bytes = makeJpeg(1280, 800);
   const valid = makeCapture({}, bytes);
   assert.doesNotThrow(() => validateCaptureReceipt(valid, bytes));
+  assert.doesNotThrow(() =>
+    validateCaptureReceipt({ ...valid, callouts: [] }, bytes),
+  );
+
+  assert.throws(
+    () =>
+      validateCaptureReceipt(
+        {
+          ...valid,
+          callouts: [
+            {
+              bounds: { x: 0.9, y: 0.2, width: 0.3, height: 0.1 },
+              label: { en: "Out of bounds", zh: "越界" },
+            },
+          ],
+        },
+        bytes,
+      ),
+    /Screenshot callout bounds must fit the full image/,
+  );
+  assert.throws(
+    () =>
+      validateCaptureReceipt(
+        {
+          ...valid,
+          callouts: [
+            {
+              bounds: { x: 0.1, y: 0.2, width: 0.2, height: 0.1 },
+              label: { en: "Open dashboard", zh: "  " },
+            },
+          ],
+        },
+        bytes,
+      ),
+    /Screenshot callouts require English and Chinese labels/,
+  );
 
   assert.throws(
     () => validateCaptureReceipt({ ...valid, id: "../escape" }, bytes),
@@ -378,14 +414,10 @@ void test("validateStepCaptureCoverage enforces coverage, binding, crop/aspect b
     /Step capture needs a recorded review after capture/,
   );
 
-  // Missing callouts fails.
-  assert.throws(
-    () =>
-      validateStepCaptureCoverage(
-        [article],
-        [makeCapture({ callouts: [] })],
-      ),
-    /Step capture needs reviewed in-image labels/,
+  // Empty callouts array is valid when the screenshot is self-explanatory.
+  assert.deepEqual(
+    validateStepCaptureCoverage([article], [makeCapture({ callouts: [] })]),
+    { steps: 1, illustrated: 1, missing: [] },
   );
 
   // Invalid callout bounds fail via layoutHelpCallouts.
@@ -407,6 +439,25 @@ void test("validateStepCaptureCoverage enforces coverage, binding, crop/aspect b
     /Screenshot callout bounds must fit the full image/,
   );
 
+  // Blank bilingual callout labels still fail via layoutHelpCallouts.
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage(
+        [article],
+        [
+          makeCapture({
+            callouts: [
+              {
+                bounds: { x: 0.1, y: 0.2, width: 0.2, height: 0.1 },
+                label: { en: "Open dashboard", zh: " " },
+              },
+            ],
+          }),
+        ],
+      ),
+    /Screenshot callouts require English and Chinese labels/,
+  );
+
   // Orphan step capture pointing to missing step fails.
   assert.throws(
     () =>
@@ -418,7 +469,7 @@ void test("validateStepCaptureCoverage enforces coverage, binding, crop/aspect b
   );
 });
 
-void test("capture-help-screenshots validates crop intersection for explicit recipe.callouts and fallbacks", async () => {
+void test("capture-help-screenshots validates crop intersection for explicit recipe.callouts and returns [] when none match or none are configured", async () => {
   assert.equal(
     boxIntersectsFrame({ x: 100, y: 100, width: 80, height: 40 }, 50, 50, 400, 300),
     true,
@@ -484,26 +535,31 @@ void test("capture-help-screenshots validates crop intersection for explicit rec
     height: 0.13333,
   });
 
-  // When every explicit callout is off-crop, fallbacks also enforce X+Y intersection.
-  const fallback = await measureFrameCallouts(
+  // When a recipe intentionally configures zero callouts (empty or omitted),
+  // measureFrameCallouts returns [] instead of synthesizing fallback boxes.
+  assert.deepEqual(
+    await measureFrameCallouts(fakePage, { callouts: [] }, stepTitle, frame),
+    [],
+  );
+  assert.deepEqual(
+    await measureFrameCallouts(fakePage, {}, stepTitle, frame),
+    [],
+  );
+
+  // When every explicit callout is off-crop or missing, measureFrameCallouts returns []
+  // rather than synthesizing a fake h1 or hardcoded box.
+  const allOffCrop = await measureFrameCallouts(
     fakePage,
     {
       callouts: [
         { selector: "#off-crop-right", label: { en: "Off right", zh: "右侧越界" } },
+        { selector: "#missing", label: { en: "Missing", zh: "缺失" } },
       ],
     },
     stepTitle,
     frame,
   );
-  assert.equal(fallback.length, 1);
-  assert.deepEqual(fallback[0]?.label, stepTitle);
-  // Selected `h1` (x=120..300) rather than X-off-crop `main h1` (x=700..900).
-  assert.deepEqual(fallback[0]?.bounds, {
-    x: 0.05,
-    y: 0.1,
-    width: 0.45,
-    height: 0.10667,
-  });
+  assert.deepEqual(allOffCrop, []);
 });
 
 void test("capture-help-screenshots aligns callout layout probes with post-resize encoded dimensions", () => {

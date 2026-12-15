@@ -115,7 +115,9 @@ it("rechecks live article access and conceals the full view after revocation", a
       .getByRole("link", { name: "Open original full screenshot" })
       .getAttribute("href"),
   ).toBe("/api/help/images/staff-state?locale=en");
-  expect(screen.getByText("b".repeat(40))).toBeTruthy();
+  expect(screen.queryByText("Capture details")).toBeNull();
+  expect(screen.queryByText("b".repeat(40))).toBeNull();
+  expect(document.querySelectorAll("figcaption")).toHaveLength(0);
   mock.audiences = ["public"];
   await expect(
     HelpStepScreenshotPage({
@@ -138,6 +140,7 @@ it("keeps Chinese guide labels with an explicitly identified English fallback ca
     "阅读证据",
   );
   expect(screen.getByText(/英文界面/)).toBeTruthy();
+  expect(screen.queryByText("截图详情")).toBeNull();
   expect(screen.getByRole("region", { name: "打开完整截图" }).tabIndex).toBe(0);
 });
 

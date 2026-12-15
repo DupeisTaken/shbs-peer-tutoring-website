@@ -52,7 +52,6 @@ const sources = [
         "src/app/student/views.ts",
         "src/app/help/screenshot-annotations.ts",
         "src/app/help/annotated-screenshot.tsx",
-        "src/app/help/screenshot-caption.tsx",
         "src/app/help/step-screenshot-gallery.tsx",
         "src/app/help/annotation-assets.ts",
         "src/app/help/[slug]/screenshots/[step]/page.tsx",
