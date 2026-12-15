@@ -742,7 +742,7 @@
     "viewerSignupHelp": "学校教师、家长及高校工作人员",
     "tagline": "同伴辅导项目",
     "heroTitle": "一起学习，共同成长。",
-    "intro": "在 {appTitle}，辅导伙伴（Tutor）与学习伙伴（Tutee）都是一起学习、相互支持的同学。你可以在擅长的科目上分享经验，也可以在需要帮助时向同伴请教，在交流中共同进步。",
+    "intro": "在 {appTitle}，辅导伙伴（Tutor）与学习伙伴（Tutee）都是一起学习、相互支持的同学，共同分享经验并一起进步。",
     "ctaPrimary": "申请辅导",
     "ctaSecondary": "成为辅导伙伴",
     "features": {
@@ -756,7 +756,7 @@
       },
       "team": {
         "title": "面向团队",
-        "body": "集中管理申请、配对、考勤和项目记录。"
+        "body": "通过教室巡查协助核实考勤，集中统筹申请、配对与项目记录，或通过只读概览关注项目动态。"
       }
     },
     "footer": "© {appTitle}。",
@@ -774,6 +774,11 @@
     "detail": {
       "hiddenNote": "在该板块显示之前，此页面对访客隐藏。",
       "hiddenPageNote": "此页面在设为显示之前对访客隐藏。"
+    },
+    "stage": {
+      "signInCue": "已有账号？",
+      "programInfoLabel": "项目信息",
+      "viewerAudience": "面向学校教师、家长及高校工作人员"
     }
   },
   "dashboard": {

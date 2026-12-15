@@ -742,7 +742,7 @@
     "viewerSignupHelp": "Lehrkräfte, Eltern & Hochschulpersonal",
     "tagline": "Peer-Tutoring-Programm",
     "heroTitle": "Gemeinsam lernen. Gemeinsam wachsen.",
-    "intro": "Bei {appTitle} lernen Tutoren und Lernende als Gleichaltrige gemeinsam und unterstützen einander. Teilen Sie Erfahrungen in Fächern, die Sie gut kennen, bitten Sie Mitlernende bei Bedarf um Hilfe und wachsen Sie gemeinsam.",
+    "intro": "Bei {appTitle} lernen Tutoren und Lernende als Gleichaltrige gemeinsam und unterstützen einander über Fächer und Termine hinweg.",
     "ctaPrimary": "Tutor anfragen",
     "ctaSecondary": "Tutor werden",
     "features": {
@@ -756,7 +756,7 @@
       },
       "team": {
         "title": "Fürs Team",
-        "body": "Koordinieren Sie Bewerbungen, Zuordnungen, Anwesenheit und Programmaufzeichnungen an einem Ort."
+        "body": "Unterstützen Sie Sitzungen durch Rundgänge, koordinieren Sie Bewerbungen, Zuordnungen und Anwesenheit oder verfolgen Sie das Programm in einer schreibgeschützten Übersicht."
       }
     },
     "footer": "© {appTitle}.",
@@ -774,6 +774,11 @@
     "detail": {
       "hiddenNote": "Diese Seite ist für Besucher verborgen, bis der Abschnitt sichtbar ist.",
       "hiddenPageNote": "Diese Seite ist für Besucher verborgen, bis die Seite sichtbar ist."
+    },
+    "stage": {
+      "signInCue": "Bereits ein Konto?",
+      "programInfoLabel": "Programminformationen",
+      "viewerAudience": "Für Lehrkräfte, Eltern & Hochschulpersonal"
     }
   },
   "dashboard": {

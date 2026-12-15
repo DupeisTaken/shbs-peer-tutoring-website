@@ -32,7 +32,7 @@ Use this guide with the website address supplied by your program. Page names mat
 
 ## Before you start
 
-Read the **About** page (`/about`) and **Privacy policy** (`/privacy`) from the homepage information menu or footer without signing in (both stay readable during policy renewal). All bundled languages (`en`, `zh`, `es`, `ja`, `ko`, `el`, `de`, `fr`) are provided; custom added locales show English. The About page introduces the student-run program, shows live cumulative session and minute totals, lists the current Program Head contact, and explains each role—including that **Viewers** are read-only spectators who do not participate in program operations.
+Read the **About** page (`/about`) and **Privacy Policy** (`/privacy`) from the homepage **Program Information** bar, header menu, or footer without signing in (both stay readable during policy renewal). All bundled languages (`en`, `zh`, `es`, `ja`, `ko`, `el`, `de`, `fr`) are provided; custom added locales show English. The About page introduces the student-run program, shows live cumulative session and minute totals, lists the current Program Head contact, and explains each role—including that **Viewers** are read-only spectators who do not participate in program operations.
 
 Operators must configure email delivery and publish the school's current policies before opening intake. Repository [policy drafts](policies/README.md) are templates for adaptation; editing a draft does not publish a live policy.
 
@@ -64,7 +64,7 @@ These rules apply across the website unless a workflow notes otherwise:
 Published links use short paths (`/register`, `/tutee`, `/tutor`, `/viewer`, `/crew`), which redirect to their descriptive pages while preserving query parameters. Old `/signup` and `/signup/account` bookmarks remain valid. See the [URL convention](../reference/technical-report.md#public-signup-url-convention).
 
 - **Register with an Invitation Code** (`/register` → `/register-account`): enter a 5-character invitation or staff registration code and click **Continue**. Codes without verified-browser proof require email verification before review.
-- **Register as a Viewer** (`/viewer` → `/viewer-signup`): available when public Viewer signup is enabled. Verify your email to open the invitation popup (no staff key needed). New accounts become read-only Viewers; existing accounts sign in without changing membership.
+- **Follow the Program / Register as a Viewer** (`/viewer` → `/viewer-signup`): available directly below the homepage hero (and on the sign-in page) when public Viewer signup is enabled. Verify your email to open the invitation popup (no staff key needed). New accounts become read-only Viewers; existing accounts sign in without changing membership.
 - **Request a Tutor** (`/tutee` → `/tutee-signup`): submit the full tutee application and policy agreement, verify the 4-digit email code (or confirmation link), then finish account review from the invitation popup.
 - **Join the Crew** (`/crew` → `/crew-signup`): submit application details and verify your email to queue the application for staff review. Use the same page with a fresh email code to check status or claim an approved application's invitation.
 

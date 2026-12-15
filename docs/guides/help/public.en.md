@@ -62,11 +62,11 @@ Open: `/signin`
 
 ### Before you start
 
-- Use the website address supplied by your program. Read Privacy policy from the homepage information menu/footer or /privacy before providing personal information; all bundled languages are available.
+- Use the website address supplied by your program. Read Privacy Policy from the homepage Program Information bar, header menu, footer, or /privacy before providing personal information; all bundled languages are available.
 
 ### Walkthrough
 
-1. **Choose what you need** From Home, choose Request a Tutor to receive tutoring, Become a Tutor to apply to teach, or Join the crew for room patrol. Use Register as a Viewer for read-only observation when available.
+1. **Choose what you need** From Home, choose Request a Tutor, Become a Tutor, Join the Crew, or Sign In if you already have an account. Directly below the hero, use the Program Information bar for About the Program, Help Center, Privacy Policy, and Follow the Program (read-only Viewer registration when enabled).
 
 2. **Use an invitation when you have one** Choose Register with an Invitation Code. Existing accounts can use Add access from their account menu instead of creating another account.
 
@@ -199,7 +199,7 @@ Open: `/viewer-signup`
 
 ### Walkthrough
 
-1. **Enter Viewer details** Choose Register as a Viewer and supply the requested name, affiliation and email. Verify the initial emailed code.
+1. **Enter Viewer details** Choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page) and supply the requested name, affiliation and email. Verify the initial emailed code.
 
 2. **Continue from the invitation** Use the invitation popup's continuation link. A new account reviews the prefilled details and creates missing credentials. You can copy or optionally email its separate invitation code.
 

@@ -42,10 +42,7 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
-        title: t(
-          "Download an offline PDF handbook",
-          "下载离线 PDF 手册",
-        ),
+        title: t("Download an offline PDF handbook", "下载离线 PDF 手册"),
         body: t(
           "Sign in to reveal current account, participation and assigned-role guides. Select PDF Handbooks in Help Center to download English or Chinese handbooks for every collection available to you, stamped with the download date and time. Staff can also open /admin/help to distribute training editions. Old FAQ links continue to this catalogue.",
           "登录后显示当前账号、参与资格及分工对应指南。在帮助中心选择PDF操作手册，可下载本人可用指南集的中英文PDF，并附带下载日期与时间。工作人员也可打开 /admin/help 分发培训版本。旧常见问题链接会继续进入本目录。",
@@ -116,16 +113,16 @@ export const participantArticles: HelpArticle[] = [
     route: "/signin",
     prerequisites: [
       t(
-        "Use the website address supplied by your program. Read Privacy policy from the homepage information menu/footer or /privacy before providing personal information; all bundled languages are available.",
-        "使用项目团队提供的网站地址。提供个人信息前，请通过首页信息菜单、页脚或/privacy阅读隐私政策，支持全部内置语言版本。",
+        "Use the website address supplied by your program. Read Privacy Policy from the homepage Program Information bar, header menu, footer, or /privacy before providing personal information; all bundled languages are available.",
+        "使用项目团队提供的网站地址。提供个人信息前，请通过首页的“项目信息”栏、顶部菜单、页脚或 /privacy 阅读隐私政策，支持全部内置语言版本。",
       ),
     ],
     steps: [
       {
         title: t("Choose what you need", "选择所需服务"),
         body: t(
-          "From Home, choose Request a Tutor to receive tutoring, Become a Tutor to apply to teach, or Join the crew for room patrol. Use Register as a Viewer for read-only observation when available.",
-          "在首页选择“申请辅导”接受辅导、“成为辅导伙伴”申请授课，或“加入巡查团队”申请巡查。只需查看信息时，可在开放期间选择“注册为观察员”。",
+          "From Home, choose Request a Tutor, Become a Tutor, Join the Crew, or Sign In if you already have an account. Directly below the hero, use the Program Information bar for About the Program, Help Center, Privacy Policy, and Follow the Program (read-only Viewer registration when enabled).",
+          "在首页直接选择“申请辅导”、“成为辅导伙伴”、“加入巡查队”，已有账号可点击“登录”。首屏下方的“项目信息”栏提供关于项目、帮助中心、隐私政策，以及观察员注册开放时的“关注项目”。",
         ),
         screenshot: "signin",
       },
@@ -181,6 +178,8 @@ export const participantArticles: HelpArticle[] = [
       "accept-invitation",
     ],
     sources: [
+      "src/app/_components/landing-view.tsx",
+      "src/app/_components/landing-hero-actions.tsx",
       "src/app/signin/page.tsx",
       "src/app/register/page.tsx",
       "src/app/signup/signup-opening-notice.tsx",
@@ -477,8 +476,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Enter Viewer details", "填写观察员信息"),
         body: t(
-          "Choose Register as a Viewer and supply the requested name, affiliation and email. Verify the initial emailed code.",
-          "选择“注册为观察员”，填写所需姓名、所属机构和邮箱，然后验证邮件中的初始验证码。",
+          "Choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page) and supply the requested name, affiliation and email. Verify the initial emailed code.",
+          "在首页点击“关注项目”（或在登录页选择“注册为观察员”），填写所需姓名、所属机构和邮箱，然后验证邮件中的初始验证码。",
         ),
         screenshot: "viewer-signup",
       },
@@ -733,7 +732,10 @@ export const participantArticles: HelpArticle[] = [
     ],
     steps: [
       {
-        title: t("Use the workspace switcher and account menu", "使用工作区切换菜单与账号菜单"),
+        title: t(
+          "Use the workspace switcher and account menu",
+          "使用工作区切换菜单与账号菜单",
+        ),
         body: t(
           "Select the brand and current area title in the top bar to switch between the other areas your account can access: Management (or Program Overview for read-only observers), Tutor, Tutee, Crew, Translations, Program Home and Help Center. Open your account menu at the far right for Account Settings, My Tutoring History and Sign Out, or use the top-bar Help Center (?) button on any page. A shortcut does not grant a missing membership.",
           "点击顶部栏的标志与当前工作区名称，可切换至本人有权限的其他区域：管理区（只读观察员显示项目概览）、辅导伙伴、学习伙伴、巡查队、翻译、项目主页和帮助中心。点击最右侧账号菜单可打开账号设置、我的辅导历史与退出登录；任意页面顶部栏均提供帮助中心（?）按钮。快捷入口不会授予缺失的参与资格。",
@@ -2837,10 +2839,7 @@ export const participantArticles: HelpArticle[] = [
   {
     slug: "record-attendance",
     audience: "tutor",
-    title: t(
-      "Record attendance for a tutoring session",
-      "记录辅导课出勤",
-    ),
+    title: t("Record attendance for a tutoring session", "记录辅导课出勤"),
     summary: t(
       "Open the exact dated lesson on or after its planned date and record what actually happened once.",
       "在计划日期当天或之后打开具体日期课次，如实记录实际情况并提交一次。",
@@ -2970,7 +2969,10 @@ export const participantArticles: HelpArticle[] = [
         screenshot: "tutor-session-plan",
       },
       {
-        title: t("Review availability and suggested room", "核对可用情况和建议教室"),
+        title: t(
+          "Review availability and suggested room",
+          "核对可用情况和建议教室",
+        ),
         body: t(
           "Choose Review Proposal and inspect the suggested room before sending. Review creates no reservation. Physical room assignments on dated proposals are suggested and non-binding: if the suggested room is occupied or no classroom is free at that time, submission and agreement are not blocked—you can still proceed and use another available classroom or space outside of classrooms. Online remains an explicit choice and is never selected silently; tutor or tutee time conflicts still block submission.",
           "选择“核对提议”并在发送前查看建议教室。核对不会创建预订。单次提议中的实体教室分配仅供参考，不具强制约束力：若建议教室已被占用或该时段暂无可用教室，不会阻止提交或达成一致，你仍可继续并改用其他可用教室或教室外的可用地点。线上仍须明确选择，系统不会静默切换为线上；辅导伙伴或学习伙伴的时间冲突仍会阻止提交。",

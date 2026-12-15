@@ -15,7 +15,9 @@ vi.mock("~/lib/portal-access", async (importOriginal) => {
 });
 
 import {
+  resolveLandingHeroCtas,
   resolveSignedInLandingLinks,
+  type LandingHeroLabels,
   type SignedInLandingAccount,
   type SignedInLandingLinkLabels,
 } from "./signed-in-landing-links";
@@ -87,7 +89,15 @@ describe("resolveSignedInLandingLinks", () => {
       }),
     ).toEqual({ byPath: {} });
 
-    for (const role of ["HEAD", "ADMIN", "COORDINATOR", "VIEWER", "TUTOR", "STUDENT", "CREW"]) {
+    for (const role of [
+      "HEAD",
+      "ADMIN",
+      "COORDINATOR",
+      "VIEWER",
+      "TUTOR",
+      "STUDENT",
+      "CREW",
+    ]) {
       expect(
         resolveSignedInLandingLinks({
           account: {
@@ -197,5 +207,341 @@ describe("resolveSignedInLandingLinks", () => {
       href: "/dashboard",
       label: labels.enterTutor,
     });
+  });
+});
+
+describe("resolveLandingHeroCtas", () => {
+  const heroLabels: LandingHeroLabels = {
+    requestTutor: "Request a Tutor",
+    becomeTutor: "Become a Tutor",
+    becomeCrew: "Join the Crew",
+    viewerSignup: "Follow the Program",
+    viewerSignupHelp: "Faculty, parents & college staff",
+    signIn: "Sign In",
+  };
+
+  it("handles all guest CREW x VIEWER_SIGNUP feature permutations cleanly", () => {
+    const bothOn = resolveLandingHeroCtas({
+      signedInLinks: undefined,
+      crewEnabled: true,
+      viewerSignupEnabled: true,
+      labels: heroLabels,
+    });
+    expect(bothOn.isSignedIn).toBe(false);
+    expect(bothOn.primary).toEqual({
+      href: "/tutee",
+      label: "Request a Tutor",
+      tone: "primary",
+      kind: "join",
+    });
+    expect(bothOn.secondary.map((a) => a.href)).toEqual(["/tutor", "/crew"]);
+    expect(bothOn.signInAction?.href).toBe("/signin");
+    expect(bothOn.viewerAction).toEqual({
+      href: "/viewer",
+      label: "Follow the Program",
+      description: "Faculty, parents & college staff",
+      tone: "primary",
+      kind: "viewer",
+    });
+
+    const crewOff = resolveLandingHeroCtas({
+      signedInLinks: null,
+      crewEnabled: false,
+      viewerSignupEnabled: true,
+      labels: heroLabels,
+    });
+    expect(crewOff.secondary.map((a) => a.href)).toEqual(["/tutor"]);
+    expect(crewOff.viewerAction?.href).toBe("/viewer");
+    expect(crewOff.signInAction?.href).toBe("/signin");
+
+    const viewerOff = resolveLandingHeroCtas({
+      signedInLinks: undefined,
+      crewEnabled: true,
+      viewerSignupEnabled: false,
+      labels: heroLabels,
+    });
+    expect(viewerOff.secondary.map((a) => a.href)).toEqual(["/tutor", "/crew"]);
+    expect(viewerOff.viewerAction).toBeNull();
+    expect(viewerOff.signInAction?.href).toBe("/signin");
+
+    const bothOff = resolveLandingHeroCtas({
+      signedInLinks: undefined,
+      crewEnabled: false,
+      viewerSignupEnabled: false,
+      labels: heroLabels,
+    });
+    expect(bothOff.secondary.map((a) => a.href)).toEqual(["/tutor"]);
+    expect(bothOff.viewerAction).toBeNull();
+    expect(bothOff.signInAction?.href).toBe("/signin");
+  });
+
+  it("deduplicates workspaces, suppresses /signin and /viewer, and promotes primary workspace for signed-in accounts", () => {
+    const cases: {
+      name: string;
+      account: SignedInLandingAccount;
+      crewEnabled: boolean;
+      viewerSignupEnabled: boolean;
+      expectedPrimaryHref: string;
+      expectedSecondaryHrefs: string[];
+    }[] = [
+      {
+        name: "Tutee-only",
+        account: { role: "STUDENT", tuteeMember: true },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/student",
+        expectedSecondaryHrefs: ["/tutor", "/crew"],
+      },
+      {
+        name: "Tutor-only",
+        account: { role: "TUTOR", tutorId: "t-1", tutor: { status: "ACTIVE" } },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/dashboard",
+        expectedSecondaryHrefs: ["/tutee", "/crew"],
+      },
+      {
+        name: "Crew-only with CREW=true",
+        account: { role: "CREW", crewStatus: "ACTIVE" },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/patrol",
+        expectedSecondaryHrefs: ["/tutee", "/tutor"],
+      },
+      {
+        name: "Crew-only with CREW=false (no /signin or /patrol loop)",
+        account: { role: "CREW", crewStatus: "ACTIVE" },
+        crewEnabled: false,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/tutee",
+        expectedSecondaryHrefs: ["/tutor"],
+      },
+      {
+        name: "Tutor + Crew",
+        account: {
+          role: "TUTOR",
+          tutorId: "t-1",
+          tutor: { status: "ACTIVE" },
+          crewStatus: "ACTIVE",
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/dashboard",
+        expectedSecondaryHrefs: ["/patrol", "/tutee"],
+      },
+      {
+        name: "Admin with VIEWER_SIGNUP=false still gets /admin",
+        account: { role: "ADMIN" },
+        crewEnabled: true,
+        viewerSignupEnabled: false,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: ["/tutee", "/tutor", "/crew"],
+      },
+      {
+        name: "Viewer with VIEWER_SIGNUP=false gets /admin overview only and hides join portals",
+        account: { role: "VIEWER" },
+        crewEnabled: false,
+        viewerSignupEnabled: false,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: [],
+      },
+      {
+        name: "Viewer with VIEWER_SIGNUP=true gets /admin overview only and hides join portals",
+        account: { role: "VIEWER" },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: [],
+      },
+      {
+        name: "Full multi-role HEAD + Tutor + Tutee + Crew + Translator gets all 5 workspaces",
+        account: fullPrivilegedStaff,
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: [
+          "/dashboard",
+          "/student",
+          "/patrol",
+          "/localization",
+        ],
+      },
+      {
+        name: "Tutor + assigned Translator gets /dashboard, /localization, and open joins",
+        account: {
+          role: "TUTOR",
+          tutorId: "t-1",
+          tutor: { status: "ACTIVE" },
+          canTranslate: true,
+        },
+        crewEnabled: false,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/dashboard",
+        expectedSecondaryHrefs: ["/localization", "/tutee"],
+      },
+      {
+        name: "Departed tutor with active observer gets /admin, /dashboard, /student without join CTAs",
+        account: {
+          role: "TUTOR",
+          tutorId: "t-1",
+          tutor: { status: "GRADUATED" },
+          tutorAccessRevoked: false,
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: false,
+            tutorDerived: true,
+          },
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: ["/dashboard", "/student"],
+      },
+      {
+        name: "Departed tutor with revoked tutor access omits both /admin (tutor-derived) and /dashboard",
+        account: {
+          role: "TUTOR",
+          tutorId: "t-1",
+          tutor: { status: "GRADUATED" },
+          tutorAccessRevoked: true,
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: false,
+            tutorDerived: true,
+          },
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/student",
+        expectedSecondaryHrefs: [],
+      },
+      {
+        name: "Translator-only gets /localization",
+        account: { role: "STUDENT", canTranslate: true },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/localization",
+        expectedSecondaryHrefs: ["/tutee", "/tutor", "/crew"],
+      },
+      {
+        name: "Departed observer (active) gets /admin and /student without join CTAs",
+        account: {
+          role: "STUDENT",
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: false,
+            tutorDerived: false,
+          },
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: false,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: ["/student"],
+      },
+      {
+        name: "Departed observer (revoked) gets /student without /admin or join CTAs",
+        account: {
+          role: "STUDENT",
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: true,
+            tutorDerived: false,
+          },
+        },
+        crewEnabled: false,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/student",
+        expectedSecondaryHrefs: [],
+      },
+      {
+        name: "Bare signed-in account gets join links without /signin loop",
+        account: { role: "STUDENT" },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/tutee",
+        expectedSecondaryHrefs: ["/tutor", "/crew"],
+      },
+    ];
+
+    for (const tc of cases) {
+      const signedInLinks = resolveSignedInLandingLinks({
+        account: tc.account,
+        crewEnabled: tc.crewEnabled,
+        labels,
+      });
+      const result = resolveLandingHeroCtas({
+        signedInLinks,
+        crewEnabled: tc.crewEnabled,
+        viewerSignupEnabled: tc.viewerSignupEnabled,
+        labels: heroLabels,
+      });
+
+      expect(result.isSignedIn, tc.name).toBe(true);
+      expect(result.signInAction, tc.name).toBeNull();
+      expect(result.viewerAction, tc.name).toBeNull();
+      expect(result.primary.href, tc.name).toBe(tc.expectedPrimaryHref);
+      expect(result.primary.tone, tc.name).toBe("primary");
+      expect(
+        result.secondary.map((a) => a.href),
+        tc.name,
+      ).toEqual(tc.expectedSecondaryHrefs);
+
+      const allHrefs = [
+        result.primary.href,
+        ...result.secondary.map((a) => a.href),
+      ];
+      expect(new Set(allHrefs).size, tc.name).toBe(allHrefs.length);
+      expect(allHrefs, tc.name).not.toContain("/signin");
+      expect(allHrefs, tc.name).not.toContain("/viewer");
+      if (!tc.crewEnabled) {
+        expect(allHrefs, tc.name).not.toContain("/crew");
+        expect(allHrefs, tc.name).not.toContain("/patrol");
+      }
+    }
+  });
+
+  it("recovers safely if a malformed signedInLinks map points to forbidden or external URLs", () => {
+    const result = resolveLandingHeroCtas({
+      signedInLinks: {
+        byPath: {
+          "/tutee": { href: "/signin/?callbackUrl=/", label: "Bad Signin" },
+          "/tutor": { href: "/VIEWER-SIGNUP/#top", label: "Bad Viewer" },
+          "/crew": { href: "/patrol?tab=1", label: "Stale Patrol" },
+          "/signin": { href: "/\\evil.example/phish", label: "Backslash" },
+          "/viewer": { href: "/admin\u0000evil", label: "Control Char" },
+        },
+      },
+      crewEnabled: false,
+      viewerSignupEnabled: true,
+      labels: heroLabels,
+    });
+
+    expect(result.isSignedIn).toBe(true);
+    expect(result.signInAction).toBeNull();
+    expect(result.viewerAction).toBeNull();
+    expect(result.primary.href).toBe("/tutee");
+    expect(result.secondary.map((a) => a.href)).toEqual(["/tutor"]);
+
+    // Departed fallback with empty/sanitized map never emits /tutee.
+    const departedEmpty = resolveLandingHeroCtas({
+      signedInLinks: { byPath: {}, departed: true },
+      crewEnabled: true,
+      viewerSignupEnabled: true,
+      labels: heroLabels,
+    });
+    expect(departedEmpty.primary.href).toBe("/history");
+    expect(departedEmpty.primary.kind).toBe("workspace");
+    expect(departedEmpty.secondary).toEqual([]);
+
+    // Viewer fallback with empty/sanitized map never emits /tutee, /tutor, or /crew.
+    const viewerEmpty = resolveLandingHeroCtas({
+      signedInLinks: { byPath: {}, viewer: true },
+      crewEnabled: true,
+      viewerSignupEnabled: true,
+      labels: heroLabels,
+    });
+    expect(viewerEmpty.primary.href).toBe("/admin");
+    expect(viewerEmpty.primary.kind).toBe("workspace");
+    expect(viewerEmpty.secondary).toEqual([]);
   });
 });

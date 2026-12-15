@@ -74,6 +74,8 @@
     "audience": "public",
     "route": "/signin",
     "sources": [
+      "src/app/_components/landing-view.tsx",
+      "src/app/_components/landing-hero-actions.tsx",
       "src/app/signin/page.tsx",
       "src/app/register/page.tsx",
       "src/app/signup/signup-opening-notice.tsx",

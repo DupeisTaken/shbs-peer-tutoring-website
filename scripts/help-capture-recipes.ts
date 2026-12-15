@@ -185,14 +185,6 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
     route: "/",
     cropSelector: null,
     readySelector: 'main a[href="/tutee"]',
-    preCapture: [
-      {
-        kind: "click",
-        selector: 'header nav button[aria-haspopup="dialog"]',
-        waitFor: 'header [role="dialog"]',
-        optional: true,
-      },
-    ],
   },
 
   "request-tutoring-step-1": {
@@ -707,10 +699,8 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
     route: "/dashboard#chair-interviews",
     accountKey: "tutor",
     cropSelector: "main",
-    readySelector: '#chair-interviews [data-interview-id]',
-    preCapture: [
-      { kind: "scrollIntoView", selector: "main", block: "start" },
-    ],
+    readySelector: "#chair-interviews [data-interview-id]",
+    preCapture: [{ kind: "scrollIntoView", selector: "main", block: "start" }],
     callouts: [
       {
         selector: 'button[role="tab"][id$="-chair"]',

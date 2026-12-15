@@ -12,20 +12,24 @@ import { isLocale, LOCALES } from "~/i18n/config";
 import { getAboutContent } from "~/lib/about-content";
 import { getPrivacyPolicy } from "~/lib/privacy-policy";
 
-const mocks = vi.hoisted(() => ({
-  locale: "en",
-  timeZone: "Asia/Shanghai",
-  features: { VIEWER_SIGNUP: false },
-  blocks: [] as { id: string; type: "HERO" | "NEWS" }[],
-  news: [] as {
-    id: string;
-    title: string;
-    body: string;
-    date: string | null;
-    published: boolean;
-  }[],
-  navPages: [] as { slug: string; label: string; labelLocale: string }[],
-}));
+const mocks = vi.hoisted(() => {
+  const overrides: Record<string, string> = {};
+  return {
+    locale: "en",
+    timeZone: "Asia/Shanghai",
+    features: { CREW: false, VIEWER_SIGNUP: false },
+    overrides,
+    blocks: [] as { id: string; type: "HERO" | "NEWS" }[],
+    news: [] as {
+      id: string;
+      title: string;
+      body: string;
+      date: string | null;
+      published: boolean;
+    }[],
+    navPages: [] as { slug: string; label: string; labelLocale: string }[],
+  };
+});
 vi.mock("next-intl/server", () => ({
   getLocale: async () => mocks.locale,
   getTimeZone: async () => mocks.timeZone,
@@ -36,7 +40,7 @@ vi.mock("~/server/program/features", () => ({
   getFeatures: async () => mocks.features,
 }));
 vi.mock("~/server/home/content", () => ({
-  getHomeOverrides: async () => ({}),
+  getHomeOverrides: async () => mocks.overrides,
   applyHomeVars: (text: string) => text,
 }));
 vi.mock("~/server/home/news", () => ({
@@ -70,7 +74,8 @@ afterEach(() => {
   cleanup();
   mocks.locale = "en";
   mocks.timeZone = "Asia/Shanghai";
-  mocks.features = { VIEWER_SIGNUP: false };
+  mocks.features = { CREW: false, VIEWER_SIGNUP: false };
+  mocks.overrides = {};
   mocks.blocks = [];
   mocks.news = [];
   mocks.navPages = [];
@@ -125,7 +130,9 @@ it.each([...LOCALES, "custom"])(
     const menuPrivacy = dialog.getByRole("link", { name: privacyLabel });
     expect(menuPrivacy.getAttribute("href")).toBe("/privacy");
     expect(menuPrivacy.lang).toBe(expectedLang);
-    expect(dialog.queryByRole("link", { name: "Duplicate seed about" })).toBeNull();
+    expect(
+      dialog.queryByRole("link", { name: "Duplicate seed about" }),
+    ).toBeNull();
   },
 );
 
@@ -204,7 +211,7 @@ it("replaces hero CTA links for signed-in roles on Program Home but leaves previ
 });
 
 it("includes the viewer role background description under Follow the Program when viewer signup is enabled", async () => {
-  mocks.features = { VIEWER_SIGNUP: true };
+  mocks.features = { CREW: false, VIEWER_SIGNUP: true };
   render(await LandingView({}));
   const menuName = "nav.signInAndJoin";
   fireEvent.click(screen.getByRole("button", { name: menuName }));
@@ -218,4 +225,183 @@ it("includes the viewer role background description under Follow the Program whe
     .map((el) => el.getAttribute("href"));
   expect(allHrefs[0]).toBe("/tutee");
   expect(allHrefs[allHrefs.length - 1]).toBe("/signin");
+});
+
+it("renders hero participation buttons, Sign In, Program Information bar with fallback langs, and Viewer row", async () => {
+  mocks.blocks = [{ id: "hero-1", type: "HERO" }];
+  mocks.features = { CREW: true, VIEWER_SIGNUP: true };
+  mocks.navPages = [
+    { slug: "faq-guide", label: "FAQ Guide", labelLocale: "en" },
+  ];
+  render(await LandingView({}));
+
+  const main = screen.getByRole("main");
+  expect(
+    within(main).getByRole("link", { name: "ctaPrimary" }).getAttribute("href"),
+  ).toBe("/tutee");
+  expect(
+    within(main)
+      .getByRole("link", { name: "ctaSecondary" })
+      .getAttribute("href"),
+  ).toBe("/tutor");
+  expect(
+    within(main)
+      .getByRole("link", { name: "nav.becomeCrew" })
+      .getAttribute("href"),
+  ).toBe("/crew");
+  expect(
+    within(main)
+      .getByRole("link", { name: "nav.teamSignin" })
+      .getAttribute("href"),
+  ).toBe("/signin");
+
+  const infoNav = within(main).getByRole("navigation", {
+    name: "nav.accessProgramInformation",
+  });
+  expect(within(infoNav).getByText("stage.programInfoLabel")).toBeTruthy();
+  expect(
+    within(infoNav)
+      .getByRole("link", { name: "FAQ Guide" })
+      .getAttribute("lang"),
+  ).toBe("en");
+  expect(
+    within(infoNav).getByRole("link", { name: "title" }).getAttribute("href"),
+  ).toBe("/help");
+  expect(infoNav.querySelector('a[href="/privacy"]')).toBeTruthy();
+
+  expect(
+    within(main)
+      .getByRole("link", { name: "nav.viewerSignup" })
+      .getAttribute("href"),
+  ).toBe("/viewer");
+  expect(within(main).getByText("stage.viewerAudience")).toBeTruthy();
+});
+
+it("omits guest Sign In and Viewer row for signed-in accounts while promoting workspace links", async () => {
+  mocks.blocks = [{ id: "hero-1", type: "HERO" }];
+  mocks.features = { CREW: false, VIEWER_SIGNUP: true };
+  const { unmount } = render(
+    await LandingView({
+      signedInHeader: <header data-header="workspace" />,
+      signedInLinks: { byPath: {} },
+    }),
+  );
+
+  const bareMain = screen.getByRole("main");
+  expect(
+    within(bareMain).queryByRole("link", { name: "nav.teamSignin" }),
+  ).toBeNull();
+  expect(
+    within(bareMain).queryByRole("link", { name: "nav.viewerSignup" }),
+  ).toBeNull();
+  expect(
+    within(bareMain)
+      .getByRole("link", { name: "ctaPrimary" })
+      .getAttribute("href"),
+  ).toBe("/tutee");
+  unmount();
+
+  mocks.features = { CREW: true, VIEWER_SIGNUP: true };
+  render(
+    await LandingView({
+      signedInHeader: <header data-header="workspace" />,
+      signedInLinks: {
+        byPath: {
+          "/signin": { href: "/admin", label: "Enter Program Overview" },
+        },
+        viewer: true,
+      },
+    }),
+  );
+  const viewerMain = screen.getByRole("main");
+  expect(
+    within(viewerMain)
+      .getByRole("link", { name: "Enter Program Overview" })
+      .getAttribute("href"),
+  ).toBe("/admin");
+  expect(
+    within(viewerMain).queryByRole("link", { name: "ctaPrimary" }),
+  ).toBeNull();
+  expect(
+    within(viewerMain).queryByRole("link", { name: "ctaSecondary" }),
+  ).toBeNull();
+  expect(
+    within(viewerMain).queryByRole("link", { name: "nav.becomeCrew" }),
+  ).toBeNull();
+  expect(
+    within(viewerMain).queryByRole("link", { name: "nav.teamSignin" }),
+  ).toBeNull();
+  expect(
+    within(viewerMain).queryByRole("link", { name: "nav.viewerSignup" }),
+  ).toBeNull();
+});
+
+it("handles whitespace CTA overrides, heroImageId start alignment, preview stripping, and departed signed-in accounts", async () => {
+  mocks.blocks = [{ id: "hero-1", type: "HERO" }];
+  mocks.features = { CREW: true, VIEWER_SIGNUP: true };
+  mocks.overrides = {
+    ctaPrimary: "   ",
+    ctaSecondary: "\t ",
+    heroImageId: "hero-img-42",
+  };
+  const { container, unmount } = render(
+    await LandingView({
+      preview: true,
+      signedInHeader: <header data-header="workspace" />,
+      signedInLinks: {
+        byPath: { "/signin": { href: "/admin", label: "Enter Admin Area" } },
+      },
+    }),
+  );
+
+  // Preview mode strips both signedInHeader and signedInLinks -> guest hero CTAs + fallback labels.
+  expect(container.querySelector('[data-header="workspace"]')).toBeNull();
+  const previewMain = screen.getByRole("main");
+  expect(
+    within(previewMain)
+      .getByRole("link", { name: "ctaPrimary" })
+      .getAttribute("href"),
+  ).toBe("/tutee");
+  expect(
+    within(previewMain)
+      .getByRole("link", { name: "ctaSecondary" })
+      .getAttribute("href"),
+  ).toBe("/tutor");
+  expect(
+    container.querySelector('img[src="/api/images/hero-img-42"]'),
+  ).toBeTruthy();
+  expect(container.querySelector(".justify-start")).toBeTruthy();
+  unmount();
+
+  // Departed signed-in account sees workspace links only, with zero join CTAs.
+  mocks.overrides = {};
+  render(
+    await LandingView({
+      signedInHeader: <header data-header="workspace" />,
+      signedInLinks: {
+        byPath: {
+          "/signin": { href: "/admin", label: "Enter Program Overview" },
+          "/tutee": { href: "/student", label: "Enter Tutee Page" },
+        },
+        departed: true,
+      },
+    }),
+  );
+  const departedMain = screen.getByRole("main");
+  expect(
+    within(departedMain)
+      .getByRole("link", { name: "Enter Program Overview" })
+      .getAttribute("href"),
+  ).toBe("/admin");
+  expect(
+    within(departedMain)
+      .getByRole("link", { name: "Enter Tutee Page" })
+      .getAttribute("href"),
+  ).toBe("/student");
+  expect(
+    within(departedMain).queryByRole("link", { name: "ctaPrimary" }),
+  ).toBeNull();
+  expect(
+    within(departedMain).queryByRole("link", { name: "nav.becomeCrew" }),
+  ).toBeNull();
 });
