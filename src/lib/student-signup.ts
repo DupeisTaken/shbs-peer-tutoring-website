@@ -49,3 +49,66 @@ export const signedInSurveyAnswersInput = z.object({
 });
 
 export const surveyToken = z.string().regex(/^[a-f0-9]{64}$/);
+
+export const INSUFFICIENT_AVAILABILITY_SLOTS_ERROR =
+  "Choose at least as many available time slots as requested subjects.";
+export const REOPEN_INSUFFICIENT_AVAILABILITY_SLOTS_ERROR =
+  "Add at least as many available time slots as requested subjects before reopening this subject.";
+
+/**
+ * Count distinct active (non-dropped) subjects requested by a tutee.
+ */
+export function demandedTuteeSubjectCount(
+  choiceIds: readonly (string | null | undefined)[],
+  droppedSubjectIds: readonly string[] = [],
+): number {
+  const dropped = new Set(
+    droppedSubjectIds
+      .map((id) => id.trim())
+      .filter((id) => id.length > 0),
+  );
+  const distinct = new Set<string>();
+  for (const id of choiceIds) {
+    if (typeof id !== "string") continue;
+    const trimmed = id.trim();
+    if (!trimmed || dropped.has(trimmed)) continue;
+    distinct.add(trimmed);
+  }
+  return distinct.size;
+}
+
+/**
+ * Minimum number of distinct active availability time slots expected when
+ * availability is required. Each requested subject represents a weekly tutoring
+ * session, so requesting N >= 2 active subjects requires at least N time slots.
+ */
+export function minimumTuteeAvailabilitySlots(
+  choiceIds: readonly (string | null | undefined)[],
+  droppedSubjectIds: readonly string[] = [],
+): number {
+  return Math.max(1, demandedTuteeSubjectCount(choiceIds, droppedSubjectIds));
+}
+
+/**
+ * Check whether the selected distinct availability slots satisfy the subject
+ * session-count requirement.
+ */
+export function hasEnoughTuteeAvailabilitySlots(
+  slotIds: readonly string[],
+  choiceIds: readonly (string | null | undefined)[],
+  options: {
+    availabilityRequired?: boolean;
+    droppedSubjectIds?: readonly string[];
+  } = {},
+): boolean {
+  const { availabilityRequired = true, droppedSubjectIds = [] } = options;
+  if (!availabilityRequired) return true;
+  const required = minimumTuteeAvailabilitySlots(choiceIds, droppedSubjectIds);
+  const distinctSlots = new Set<string>();
+  for (const id of slotIds) {
+    if (typeof id !== "string") continue;
+    const trimmed = id.trim();
+    if (trimmed) distinctSlots.add(trimmed);
+  }
+  return distinctSlots.size >= required;
+}

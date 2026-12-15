@@ -3008,7 +3008,8 @@
         "none": "— なし —"
       },
       "help": {
-        "preferredContact": "チュータリングのマッチングについて連絡する最適な方法と時間を教えてください。"
+        "preferredContact": "チュータリングのマッチングについて連絡する最適な方法と時間を教えてください。",
+        "multiSubjectAvailability": "{count}科目を希望する場合は、少なくとも{count}つの利用可能な時間帯を選択してください。"
       },
       "noSlots": "タイムスロットはまだ公開されていません。後でご確認ください。",
       "agree": "<policy>{appTitle} ポリシー</policy>を読み、遵守することに同意します。",
@@ -5463,7 +5464,9 @@
       "save": "空き時間を保存",
       "saving": "保存中…",
       "saved": "空き時間を保存しました。",
-      "refreshFailed": "空き時間は保存されましたが、画面の更新に失敗しました。再試行して最新の状態を確認してください。"
+      "refreshFailed": "空き時間は保存されましたが、画面の更新に失敗しました。再試行して最新の状態を確認してください。",
+      "multiSubjectHelp": "申請に有効な科目が{count}つ含まれているため、少なくとも{count}つの時間帯を選択してください。",
+      "selectAtLeastForSubjects": "有効な{count}科目のため、少なくとも{count}つの有効な時間帯を選択してください。"
     }
   },
   "accountProfile": {
@@ -9320,7 +9323,8 @@
     "selectDate": "日付を選択してください。",
     "enterId": "レコードIDを入力してください。",
     "enterPastDate": "過去の有効な日時を入力してください。",
-    "enterDurationRange": "{min} から {max} までの整数の分数を入力してください。"
+    "enterDurationRange": "{min} から {max} までの整数の分数を入力してください。",
+    "selectAtLeastSlotsForSubjects": "{count}科目を希望する場合は、少なくとも{count}つの時間帯を選択してください。"
   },
   "disciplineIndicators": {
     "standingSummary": "規律状況：レッド {red}、イエロー {yellow}（{total}枠中{filled}枠）",

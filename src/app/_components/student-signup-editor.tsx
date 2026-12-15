@@ -13,6 +13,10 @@ import {
   unsplitLegacyName,
 } from "~/lib/person-name";
 import { signupSettings, missingTuteeFields } from "~/lib/signup-fields";
+import {
+  hasEnoughTuteeAvailabilitySlots,
+  minimumTuteeAvailabilitySlots,
+} from "~/lib/student-signup";
 import { canReopenSubjectDrop } from "~/lib/subject-drop";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -79,6 +83,7 @@ function SignupEditorForm({
   managed: boolean;
 }) {
   const t = useTranslations("signupEditing");
+  const validationText = useTranslations("formValidation");
   const labels = useTranslations();
   const locale = useLocale();
   const format = useFormatter();
@@ -308,11 +313,51 @@ function SignupEditorForm({
     !!snapshot && !!query.data && snapshot.version !== query.data.version;
   const authority = query.data ?? snapshot;
   const fields = options.data?.fields ?? signupSettings(null).tutee;
+  const available = options.data?.slots ?? [];
+  const locked = new Set(
+    authority?.assignedSubjectIds ?? snapshot?.assignedSubjectIds ?? [],
+  );
+  const droppedIds = new Set(
+    authority?.droppedSubjectIds ?? snapshot?.droppedSubjectIds ?? [],
+  );
   const missing = draft
     ? missingTuteeFields({ ...draft, signatureName: "" }, fields).filter(
         (key) => key !== "signatureName",
       )
     : ["draft"];
+  const effectiveSecondChoiceId =
+    draft &&
+    (fields.secondSubject !== "hidden" ||
+      locked.has(draft.secondChoiceId ?? "") ||
+      droppedIds.has(draft.secondChoiceId ?? "") ||
+      Boolean(authority?.assignmentsUnresolved))
+      ? draft.secondChoiceId
+      : undefined;
+  const draftChoiceIds = draft
+    ? [draft.firstChoiceId, effectiveSecondChoiceId].filter(
+        (value): value is string =>
+          typeof value === "string" && value.length > 0,
+      )
+    : [];
+  const activeDroppedInDraft = [...droppedIds].filter((subjectId) =>
+    draftChoiceIds.includes(subjectId),
+  );
+  const requiredSlotCount = minimumTuteeAvailabilitySlots(
+    draftChoiceIds,
+    activeDroppedInDraft,
+  );
+  const activeSlotIdSet = new Set(available.map((slot) => slot.id));
+  const selectedActiveSlotIds = draft
+    ? draft.slotIds.filter((slotId) => activeSlotIdSet.has(slotId))
+    : [];
+  const availabilityTooFew =
+    !!draft &&
+    !!options.data &&
+    fields.availability === "required" &&
+    !hasEnoughTuteeAvailabilitySlots(selectedActiveSlotIds, draftChoiceIds, {
+      availabilityRequired: true,
+      droppedSubjectIds: activeDroppedInDraft,
+    });
   const missingReason = managed && !overrideReason.trim();
   const blocked =
     busy ||
@@ -326,6 +371,7 @@ function SignupEditorForm({
     acceptedVersion !== null ||
     !!approvalId ||
     missing.length > 0 ||
+    availabilityTooFew ||
     missingReason;
   if (revoked)
     return (
@@ -359,16 +405,10 @@ function SignupEditorForm({
     />
   );
   if (!snapshot || !draft) return feedback;
-  const locked = new Set(
-    authority?.assignedSubjectIds ?? snapshot.assignedSubjectIds,
-  );
   const droppedList =
     authority?.droppedSubjects ?? snapshot.droppedSubjects ?? [];
   const droppedById = new Map(
     droppedList.map((entry) => [entry.subjectId, entry]),
-  );
-  const droppedIds = new Set(
-    authority?.droppedSubjectIds ?? snapshot.droppedSubjectIds ?? [],
   );
   const droppedLockedIds = new Set(
     authority?.droppedLockedSubjectIds ??
@@ -392,7 +432,6 @@ function SignupEditorForm({
       (subject) => !catalog.some((active) => active.id === subject.id),
     ),
   ];
-  const available = options.data?.slots ?? [];
   const slots = [
     ...available,
     ...snapshot.persistedSlots.filter(
@@ -672,6 +711,15 @@ function SignupEditorForm({
                 {t("availabilityHelp")}
                 <FieldRequirement state={fields.availability} />
               </p>
+              {!!options.data &&
+                fields.availability === "required" &&
+                requiredSlotCount > 1 && (
+                <p className="muted text-xs">
+                  {labels("public.signup.help.multiSubjectAvailability", {
+                    count: requiredSlotCount,
+                  })}
+                </p>
+              )}
               <div className="grid gap-2 sm:grid-cols-2">
                 {slots.map((slot) => (
                   <label
@@ -698,6 +746,15 @@ function SignupEditorForm({
                   </label>
                 ))}
               </div>
+              {availabilityTooFew && (
+                <p role="alert" className="text-sm text-red-700">
+                  {requiredSlotCount > 1
+                    ? validationText("selectAtLeastSlotsForSubjects", {
+                        count: requiredSlotCount,
+                      })
+                    : validationText("selectAtLeastOneSlot")}
+                </p>
+              )}
             </FormSection>
           )}
           <FormSection title={labels("signupSections.agreementTitle")}>

@@ -41,6 +41,10 @@ import {
   normalizeTuteeFields,
   missingTuteeFields,
 } from "~/lib/signup-fields";
+import {
+  hasEnoughTuteeAvailabilitySlots,
+  minimumTuteeAvailabilitySlots,
+} from "~/lib/student-signup";
 import { api, type RouterInputs } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { useBranding } from "~/app/_components/branding-provider";
@@ -478,7 +482,10 @@ export function SignupForm({
   const signupBlocked = signupRestriction?.blocked ?? false;
   const missing = [
     ...(!courses.length ? ["subjects"] : []),
-    ...(fields.availability === "required" && !slots.length ? ["slots"] : []),
+    ...(fields.availability === "required" &&
+    slots.length < (fields.secondSubject === "required" ? 2 : 1)
+      ? ["slots"]
+      : []),
     ...(!policy.data?.body?.trim() || !policy.data?.revision ? ["policy"] : []),
   ];
   const readOnly =
@@ -534,8 +541,22 @@ export function SignupForm({
   const firstChoiceInvalid = !firstChoiceId;
   const secondChoiceInvalid =
     fields.secondSubject === "required" && !secondChoiceId;
-  const availabilityInvalid =
-    fields.availability === "required" && effectiveSlotIds.length === 0;
+  const demandedChoiceIds = [
+    firstChoiceId,
+    fields.secondSubject !== "hidden" ? secondChoiceId : "",
+  ].filter(Boolean);
+  const requiredSlotCount = minimumTuteeAvailabilitySlots(demandedChoiceIds);
+  const availabilityInvalid = !hasEnoughTuteeAvailabilitySlots(
+    effectiveSlotIds,
+    demandedChoiceIds,
+    { availabilityRequired: fields.availability === "required" },
+  );
+  const availabilityErrorText =
+    requiredSlotCount > 1
+      ? validationText("selectAtLeastSlotsForSubjects", {
+          count: requiredSlotCount,
+        })
+      : validationText("selectAtLeastOneSlot");
   const agreedInvalid = !agreed;
   const signatureInvalid =
     fields.signatureName === "required" && !signatureName.trim();
@@ -1125,6 +1146,15 @@ export function SignupForm({
                 {t("signupFields.labels.availability")}
                 <FieldRequirement state={fields.availability} />
               </legend>
+              {fields.availability === "required" &&
+                slots.length > 0 &&
+                requiredSlotCount > 1 && (
+                  <p className="muted text-xs">
+                    {t("public.signup.help.multiSubjectAvailability", {
+                      count: requiredSlotCount,
+                    })}
+                  </p>
+                )}
               {slots.length === 0 ? (
                 <p className="muted mt-1">{t("public.signup.noSlots")}</p>
               ) : (
@@ -1166,7 +1196,16 @@ export function SignupForm({
                     </div>
                   )}
                   {useAccountAvailability ? (
-                    <div className="field-group-surface mt-2 space-y-3">
+                    <div
+                      data-invalid={
+                        attempted && availabilityInvalid ? "true" : undefined
+                      }
+                      className={`mt-2 space-y-3 ${
+                        attempted && availabilityInvalid
+                          ? "field-group-invalid"
+                          : "field-group-surface"
+                      }`}
+                    >
                       {accountSlotsByDay.map(([day, daySlots]) => (
                         <div key={day}>
                           <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
@@ -1187,6 +1226,11 @@ export function SignupForm({
                           </div>
                         </div>
                       ))}
+                      <FieldError>
+                        {attempted && availabilityInvalid
+                          ? availabilityErrorText
+                          : null}
+                      </FieldError>
                     </div>
                   ) : (
                     <div
@@ -1234,7 +1278,7 @@ export function SignupForm({
                       ))}
                       <FieldError>
                         {attempted && availabilityInvalid
-                          ? validationText("selectAtLeastOneSlot")
+                          ? availabilityErrorText
                           : null}
                       </FieldError>
                     </div>

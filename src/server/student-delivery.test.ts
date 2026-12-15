@@ -110,7 +110,7 @@ async function signup() {
       preferredContact: email,
       firstChoiceId: "delivery-subject",
       secondChoiceId: "delivery-second-subject",
-      slotIds: ["delivery-slot"],
+      slotIds: ["delivery-slot", "delivery-slot-2"],
       signatureName: "Delivery Student",
       agreed: true,
       policyRevision: revision,
@@ -221,15 +221,25 @@ beforeEach(async () => {
   await db.subject.create({
     data: { id: "delivery-second-subject", name: "Physics", active: true },
   });
-  await db.timeSlot.create({
-    data: {
-      id: "delivery-slot",
-      label: "After school",
-      dayOfWeek: 1,
-      startMin: 930,
-      endMin: 990,
-      active: true,
-    },
+  await db.timeSlot.createMany({
+    data: [
+      {
+        id: "delivery-slot",
+        label: "After school",
+        dayOfWeek: 1,
+        startMin: 930,
+        endMin: 990,
+        active: true,
+      },
+      {
+        id: "delivery-slot-2",
+        label: "Wednesday after school",
+        dayOfWeek: 3,
+        startMin: 930,
+        endMin: 990,
+        active: true,
+      },
+    ],
   });
   await db.tutor.create({
     data: {

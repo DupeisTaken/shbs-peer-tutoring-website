@@ -337,4 +337,163 @@ describe("TuteeScheduleAvailability", () => {
     );
     expect(screen.getByRole("button", { name: /Wed block A/ })).toBeTruthy();
   });
+
+  it("requires at least 2 slots when an open request has 2 active subjects, and only 1 when the second subject is dropped", () => {
+    mocks.mine.mockReturnValue({
+      data: [
+        {
+          id: "req-2",
+          state: "OPEN",
+          currentVersion: 4,
+          subjects: [
+            { id: "math", name: "Mathematics" },
+            { id: "phys", name: "Physics" },
+          ],
+          droppedSubjects: [],
+          slots: [
+            {
+              id: "slot-mon",
+              label: "Mon block A",
+              dayOfWeek: 1,
+              startMin: 930,
+              endMin: 990,
+            },
+            {
+              id: "slot-wed",
+              label: "Wed block A",
+              dayOfWeek: 3,
+              startMin: 960,
+              endMin: 1020,
+            },
+          ],
+        },
+      ],
+      error: null,
+      isFetching: false,
+      isSuccess: true,
+    });
+
+    const view = render(wrap(<TuteeScheduleAvailability />));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: new RegExp(en.tuteePortal.availability.edit),
+      }),
+    );
+
+    const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: en.tuteePortal.availability.save,
+    });
+    expect(saveButton.disabled).toBe(false);
+
+    // Deselecting down to 1 slot must disable Save and display the 2-slot alert.
+    fireEvent.click(screen.getByRole("button", { name: /Wed block A/ }));
+    expect(saveButton.disabled).toBe(true);
+    expect(
+      screen.getByText(
+        "Choose at least 2 active time slots for your 2 active subjects.",
+      ),
+    ).toBeTruthy();
+
+    // Re-selecting the second slot re-enables Save.
+    fireEvent.click(screen.getByRole("button", { name: /Wed block A/ }));
+    expect(saveButton.disabled).toBe(false);
+    view.unmount();
+
+    // When Physics is dropped, 1 active subject requires only 1 slot.
+    mocks.mine.mockReturnValue({
+      data: [
+        {
+          id: "req-3",
+          state: "OPEN",
+          currentVersion: 5,
+          subjects: [
+            { id: "math", name: "Mathematics" },
+            { id: "phys", name: "Physics" },
+          ],
+          droppedSubjects: [{ subjectId: "phys" }],
+          slots: [
+            {
+              id: "slot-mon",
+              label: "Mon block A",
+              dayOfWeek: 1,
+              startMin: 930,
+              endMin: 990,
+            },
+          ],
+        },
+      ],
+      error: null,
+      isFetching: false,
+      isSuccess: true,
+    });
+
+    render(wrap(<TuteeScheduleAvailability />));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: new RegExp(en.tuteePortal.availability.edit),
+      }),
+    );
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.tuteePortal.availability.save,
+      }).disabled,
+    ).toBe(false);
+  });
+
+  it("allows saving 1 slot for 2 active subjects when tutee availability is configured as optional", () => {
+    mocks.signupOptions.mockReturnValue({
+      data: {
+        slots: [
+          {
+            id: "slot-mon",
+            label: "Mon block A",
+            dayOfWeek: 1,
+            startMin: 930,
+            endMin: 990,
+          },
+          {
+            id: "slot-wed",
+            label: "Wed block A",
+            dayOfWeek: 3,
+            startMin: 960,
+            endMin: 1020,
+          },
+        ],
+        fields: {
+          availability: "optional",
+        },
+      },
+      error: null,
+      isFetching: false,
+      refetch: vi.fn(),
+    });
+
+    render(
+      wrap(
+        <TuteeAvailabilityDialog
+          requestId="req-opt"
+          initialSlotIds={["slot-mon"]}
+          currentVersion={1}
+          requiredSlotCount={2}
+          onClose={vi.fn()}
+        />,
+      ),
+    );
+
+    expect(
+      screen.queryByText(
+        "Choose at least 2 active time slots for your 2 active subjects.",
+      ),
+    ).toBeNull();
+    const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: en.tuteePortal.availability.save,
+    });
+    expect(saveButton.disabled).toBe(false);
+    fireEvent.click(saveButton);
+    expect(mocks.editAvailability).toHaveBeenCalledWith({
+      id: "req-opt",
+      slotIds: ["slot-mon"],
+      expectedVersion: 1,
+    });
+  });
 });

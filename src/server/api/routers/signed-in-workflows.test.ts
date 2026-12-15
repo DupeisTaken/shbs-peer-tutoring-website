@@ -37,7 +37,7 @@ afterAll(async () => {
 
 describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSignupReceipt)", () => {
   async function seedTuteeIntakeFixture() {
-    const [term, math, physics, slot, user] = await Promise.all([
+    const [term, math, physics, slot, slot2, user] = await Promise.all([
       db.term.create({
         data: {
           schoolYear: "25-26",
@@ -53,6 +53,15 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
         data: {
           label: "Mon 3:30-4:30",
           dayOfWeek: 1,
+          startMin: 930,
+          endMin: 990,
+          active: true,
+        },
+      }),
+      db.timeSlot.create({
+        data: {
+          label: "Wed 3:30-4:30",
+          dayOfWeek: 3,
           startMin: 930,
           endMin: 990,
           active: true,
@@ -85,11 +94,11 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
     if (!policy) throw new Error("Expected published tutee policy.");
 
     const session = makeSession(user.id, "VIEWER", user.name!, user.email);
-    return { term, math, physics, slot, user, policy, session };
+    return { term, math, physics, slot, slot2, user, policy, session };
   }
 
   it("submits a confirmed signed-in survey, promotes VIEWER to STUDENT, supports idempotent retries and receipt recovery", async () => {
-    const { term, math, physics, slot, user, policy, session } =
+    const { term, math, physics, slot, slot2, user, policy, session } =
       await seedTuteeIntakeFixture();
     const client = callerFor(session);
     const clientKey = randomUUID();
@@ -99,11 +108,24 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
       gradeLevel: "10",
       firstChoiceId: math.id,
       secondChoiceId: physics.id,
-      slotIds: [slot.id],
+      slotIds: [slot.id, slot2.id],
       signatureName: "Jordan Lee",
       agreed: true as const,
       policyRevision: policy.revision,
     };
+
+    // Demanding 2 subjects with only 1 availability slot must be rejected.
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        slotIds: [slot.id],
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        "Choose at least as many available time slots as requested subjects.",
+    });
 
     const receipt = await client.tutee.submitSignedInSurvey({
       ...answers,
@@ -219,7 +241,7 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
   });
 
   it("eagerly expires an overdue unconfirmed survey via trpc.ts allowlist before accepting a fresh signed-in signup (#1013)", async () => {
-    const { term, math, physics, slot, user, policy, session } =
+    const { term, math, physics, slot, slot2, user, policy, session } =
       await seedTuteeIntakeFixture();
     const overdue = await db.studentSurvey.create({
       data: {
@@ -249,7 +271,7 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
       gradeLevel: "10",
       firstChoiceId: math.id,
       secondChoiceId: physics.id,
-      slotIds: [slot.id],
+      slotIds: [slot.id, slot2.id],
       signatureName: "Jordan Lee",
       agreed: true,
       policyRevision: policy.revision,

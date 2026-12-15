@@ -24,7 +24,11 @@ import {
   tutoringSignupEmailCopy,
 } from "./email/direct-email-copy";
 import { getProgramTimeZone } from "./program/time-zone-reader";
-import { surveyInput } from "~/lib/student-signup";
+import {
+  INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
+  hasEnoughTuteeAvailabilitySlots,
+  surveyInput,
+} from "~/lib/student-signup";
 export { surveyInput, surveyToken } from "~/lib/student-signup";
 import { normalizeGrade } from "~/lib/academics";
 import {
@@ -415,6 +419,17 @@ export async function submitSurvey(
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Choose distinct active subjects and available time slots.",
+      });
+    if (
+      !hasEnoughTuteeAvailabilitySlots(
+        slots,
+        [input.firstChoiceId, input.secondChoiceId],
+        { availabilityRequired: fields.availability === "required" },
+      )
+    )
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
       });
     const row = await tx.studentSurvey.create({
       data: {

@@ -34,6 +34,7 @@ import {
   canRequestSubjectDrop,
   requiresQuarterWithdrawal,
 } from "~/lib/subject-drop";
+import { minimumTuteeAvailabilitySlots } from "~/lib/student-signup";
 import { getSessionReadReceipts } from "~/lib/session-read-receipts";
 import { studentAbortReasonHash } from "~/lib/student-abort-intent";
 import { useStudentSignupRestriction } from "./signup-restriction";
@@ -1020,6 +1021,12 @@ function useCurrentRequests({
           requestContext={context(editingAvailability)}
           initialSlotIds={editingAvailability.slots.map((slot) => slot.id)}
           currentVersion={editingAvailability.currentVersion}
+          requiredSlotCount={minimumTuteeAvailabilitySlots(
+            editingAvailability.subjects.map((subject) => subject.id),
+            (editingAvailability.droppedSubjects ?? []).map(
+              (drop) => drop.subjectId,
+            ),
+          )}
           onClose={() => setEditingAvailabilityId(null)}
         />
       )}

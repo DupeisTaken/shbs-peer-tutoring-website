@@ -99,7 +99,7 @@ Open: `/tutee-signup`
 
 ### Walkthrough
 
-1. **Complete the request** Choose Request a Tutor. Enter the required names, contact preference, subject choices and available catalogue times. Read the policy, scroll to its end, agree and sign before Save and verify email.
+1. **Complete the request** Choose Request a Tutor. Enter the required names, contact preference, subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.
 
 2. **Verify this submission** Enter the four-digit emailed verification code, keeping leading zeros. An existing emailed confirmation link can also be opened and explicitly confirmed. Use the code step's resend if mail is missing.
 

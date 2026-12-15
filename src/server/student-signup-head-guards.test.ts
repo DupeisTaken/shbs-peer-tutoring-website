@@ -44,7 +44,10 @@ beforeEach(async () => {
   await db.subject.createMany({ data: [
     { id: "math", name: "Mathematics" }, { id: "science", name: "Science" }, { id: "writing", name: "Writing" },
   ] });
-  await db.timeSlot.create({ data: { id: "monday", label: "Monday", dayOfWeek: 1, startMin: 960, endMin: 1020 } });
+  await db.timeSlot.createMany({ data: [
+    { id: "monday", label: "Monday", dayOfWeek: 1, startMin: 960, endMin: 1020 },
+    { id: "tuesday", label: "Tuesday", dayOfWeek: 2, startMin: 960, endMin: 1020 },
+  ] });
   await db.policyDocument.create({ data: { slug: "tutee-policy", locale: "en", title: "Policy", body: "Original signed policy" } });
 });
 afterAll(() => db.$disconnect());
@@ -53,7 +56,7 @@ async function fixture(options: { attendance?: boolean; secondAssignment?: boole
   const policy = await currentPolicy(db, "tutee-policy");
   const payload = surveyInput.parse({
     englishName: "Request Name", email: "owner@example.test", preferredContact: "Original contact",
-    firstChoiceId: "math", secondChoiceId: "science", slotIds: ["monday"],
+    firstChoiceId: "math", secondChoiceId: "science", slotIds: ["monday", "tuesday"],
     signatureName: "Original Signature", agreed: true, policyRevision: policy.revision,
   });
   const tutor = await db.tutor.create({ data: { id: "tutor", englishName: "Synthetic Tutor", status: "ACTIVE" } });
@@ -66,7 +69,7 @@ async function fixture(options: { attendance?: boolean; secondAssignment?: boole
     id: "tutee", englishName: "Canonical Owner", email: payload.email,
     preferredContact: payload.preferredContact, firstChoiceId: "math", secondChoiceId: "science",
     intakeTermId: termId, signupSource: "SELF_SERVICE", status: "ACTIVE",
-    availabilities: { create: { slotId: "monday" } },
+    availabilities: { create: [{ slotId: "monday" }, { slotId: "tuesday" }] },
   } });
   const user = await db.user.create({ data: {
     id: "owner", email: payload.email, name: "Canonical Owner", username: "canonicalowner",

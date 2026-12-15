@@ -916,8 +916,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ),
         steps: [
           t(
-            "Check the recruitment window preview on /tutee-signup. Your queue priority is recorded on your first saved submission.",
-            "在 /tutee-signup 查看招募开放窗口预览。你的排队优先级在首次保存提交时即被记录。",
+            "Check the recruitment window preview on /tutee-signup. When requesting two or more subjects, select at least as many available time slots as requested subjects. Your queue priority is recorded on your first saved submission.",
+            "在 /tutee-signup 查看招募开放窗口预览。申请两门及以上科目时，请至少选择与科目数量相同的可用时间段。你的排队优先级在首次保存提交时即被记录。",
           ),
           t(
             "Verify your email with the blue 4-digit code and complete registration. Once your first tutor assignment is created, a fixed 7-day verification deadline begins — resends or replacement codes NEVER extend that 7-day deadline.",

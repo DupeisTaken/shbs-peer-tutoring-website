@@ -100,7 +100,10 @@ async function fixture(options: { manualA?: boolean; pendingOriginalWithdrawal?:
   await db.subject.createMany({ data: [
     { id: "math", name: "Mathematics" }, { id: "science", name: "Science" }, { id: "english", name: "English" },
   ] });
-  await db.timeSlot.create({ data: { id: "monday", label: "Monday", dayOfWeek: 1, startMin: 930, endMin: 990 } });
+  await db.timeSlot.createMany({ data: [
+    { id: "monday", label: "Monday", dayOfWeek: 1, startMin: 930, endMin: 990 },
+    { id: "tuesday", label: "Tuesday", dayOfWeek: 2, startMin: 930, endMin: 990 },
+  ] });
   await db.policyDocument.create({ data: { slug: "tutee-policy", locale: "en", title: "Synthetic policy", body: "Original consent evidence" } });
   const policy = await currentPolicy(db, "tutee-policy");
   await db.tutor.create({ data: { id: "tutor", englishName: "Synthetic Tutor", status: "ACTIVE" } });
@@ -113,14 +116,14 @@ async function fixture(options: { manualA?: boolean; pendingOriginalWithdrawal?:
       firstName: "Synthetic", lastName: suffix.toUpperCase(), englishName: `Synthetic ${suffix.toUpperCase()}`,
       email: `${suffix}@example.test`, preferredContact: `Original ${suffix} contact`, phone: "Synthetic phone", gradeLevel: "10",
       firstChoiceId: suffix === "a" ? "math" : "english", secondChoiceId: suffix === "a" ? "science" : undefined,
-      slotIds: ["monday"], signatureName: `Original ${suffix} signature`, agreed: true, policyRevision: policy.revision,
+      slotIds: suffix === "a" ? ["monday", "tuesday"] : ["monday"], signatureName: `Original ${suffix} signature`, agreed: true, policyRevision: policy.revision,
     });
     await db.tutee.create({ data: {
       id: `tutee-${suffix}`, personId: "person", englishName: payload.englishName,
       firstName: payload.firstName, lastName: payload.lastName, email: payload.email,
       preferredContact: payload.preferredContact, firstChoiceId: payload.firstChoiceId, secondChoiceId: payload.secondChoiceId,
       intakeTermId: termId, signupSource: options.manualA && suffix === "a" ? "STAFF" : "SELF_SERVICE", status: options.manualA && suffix === "a" ? "ACTIVE" : "PENDING", gradeLevel: "10",
-      availabilities: { create: { slotId: "monday" } },
+      availabilities: { create: payload.slotIds.map((slotId) => ({ slotId })) },
     } });
     await db.user.create({ data: {
       id: `owner-${suffix}`, personId: "person", name: payload.englishName,
@@ -261,7 +264,7 @@ it.each(["head", "admin"])("lets %s release only the transferred request's exact
 it("retains a canonical member needed by another exact request when Head releases the original request", async () => {
   const f = await fixture();
   const c = await f.owner.studentWorkflow.signup({ id: "request-c" });
-  await f.owner.studentWorkflow.editSignup(edit(c.id, c.version, { ...c.answers, secondChoiceId: "science" }));
+  await f.owner.studentWorkflow.editSignup(edit(c.id, c.version, { ...c.answers, secondChoiceId: "science", slotIds: ["monday", "tuesday"] }));
   // Separate shared-member domain control: admit another request's exact authority
   // through the owning recorder, after the public transfer chain proved reachability.
   const sourceC = await db.studentSurvey.findUniqueOrThrow({ where: { id: c.id } });

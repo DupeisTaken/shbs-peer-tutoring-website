@@ -819,11 +819,39 @@ describe("survey-first enrollment", () => {
     await db.subject.create({
       data: { id: "aaa-science", name: "Science", active: true },
     });
-    await submitSurvey(db, { ...input(), secondChoiceId: "aaa-science" });
+    await db.timeSlot.create({
+      data: {
+        id: "survey-slot-2",
+        label: "Wednesday After School",
+        dayOfWeek: 3,
+        startMin: 960,
+        endMin: 1020,
+        active: true,
+      },
+    });
+    await expect(
+      submitSurvey(db, {
+        ...input(),
+        secondChoiceId: "aaa-science",
+        slotIds: ["survey-slot"],
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        "Choose at least as many available time slots as requested subjects.",
+    });
+    await submitSurvey(db, {
+      ...input(),
+      secondChoiceId: "aaa-science",
+      slotIds: ["survey-slot", "survey-slot-2"],
+    });
     expect(await inspectSurvey(db, lastToken())).toMatchObject({
       subjects: ["Mathematics", "Science"],
       preferredContact: email,
-      slots: [{ id: "survey-slot", startMin: 960 }],
+      slots: [
+        { id: "survey-slot", startMin: 960 },
+        { id: "survey-slot-2", startMin: 960 },
+      ],
     });
   });
   it("does not auto-link a public student to a legacy tutor with the same email", async () => {

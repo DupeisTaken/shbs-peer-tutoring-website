@@ -176,7 +176,7 @@ it("stamps reopenedAt without resetting priorityAt when headEditSignup replaces 
     gradeLevel: "10",
     firstChoiceId: "subj-math",
     secondChoiceId: "subj-econ",
-    slotIds: ["slot-mon"],
+    slotIds: ["slot-mon", "slot-tue"],
   };
   const row = {
     id: "synthetic-survey",
@@ -241,8 +241,13 @@ it("stamps reopenedAt without resetting priorityAt when headEditSignup replaces 
       count: vi.fn(async () => 2),
     },
     timeSlot: {
-      findMany: vi.fn(async () => [{ id: "slot-mon", active: true }]),
-      count: vi.fn(async () => 1),
+      findMany: vi.fn(async () => [
+        { id: "slot-mon", active: true },
+        { id: "slot-tue", active: true },
+      ]),
+      count: vi.fn(async ({ where }: { where?: { id?: { in: string[] } } }) =>
+        where?.id?.in ? where.id.in.length : 2,
+      ),
     },
     studentRequestExecutionAssignment: { findMany: vi.fn(async () => []) },
     pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
@@ -307,4 +312,118 @@ it("stamps reopenedAt without resetting priorityAt when headEditSignup replaces 
     "subj-math",
   ]);
   expect(auditCreateArg?.data.details?.effects?.priorityReset).toBeUndefined();
+});
+
+it("rejects headEditSignup when replacing a dropped subject restores 2 active subjects with only 1 availability slot", async () => {
+  const initialPayload = {
+    firstName: "Sam",
+    lastName: "Tutee",
+    englishName: "Sam Tutee",
+    email: "sam@example.test",
+    preferredContact: "WeChat: sam",
+    gradeLevel: "10",
+    firstChoiceId: "subj-math",
+    secondChoiceId: "subj-econ",
+    slotIds: ["slot-1"],
+    signatureName: "Sam Tutee",
+    agreed: true,
+    policyRevision: "rev-1",
+  };
+  const row = {
+    id: "survey-head-1slot",
+    email: "sam@example.test",
+    intakeTermId: "term-1",
+    state: "OPEN",
+    confirmedAt: new Date("2026-09-01T10:05:00.000Z"),
+    verificationDueAt: null,
+    tuteeId: "tutee-1",
+    submittedAt: new Date("2026-09-01T10:00:00.000Z"),
+    priorityAt: null,
+    payload: initialPayload,
+    currentPayload: initialPayload,
+    currentVersion: 1,
+    invalidatedAt: null,
+    tutee: null,
+  };
+  const tx = {
+    $executeRaw: vi.fn(async () => 1),
+    $queryRaw: vi.fn(async () => []),
+    studentSurvey: {
+      findUnique: vi.fn(async () => row),
+      findUniqueOrThrow: vi.fn(async () => row),
+    },
+    user: {
+      findUniqueOrThrow: vi.fn(async () => ({
+        id: "head-actor",
+        name: "Head Admin",
+        role: "HEAD",
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        schoolDeparture: null,
+      })),
+    },
+    studentSignupRevision: {
+      findUnique: vi.fn(async () => null),
+    },
+    term: {
+      findUnique: vi.fn(async () => ({ id: "term-1", active: true })),
+    },
+    programSettings: { findUnique: vi.fn(async () => null) },
+    subject: {
+      findMany: vi.fn(async () => [
+        { id: "subj-math", name: "Math", active: true },
+        { id: "subj-econ", name: "Econ", active: true },
+        { id: "subj-phys", name: "Physics", active: true },
+      ]),
+      count: vi.fn(async () => 2),
+    },
+    timeSlot: {
+      findMany: vi.fn(async () => [{ id: "slot-1", active: true }]),
+      count: vi.fn(async () => 1),
+    },
+    studentRequestExecutionAssignment: { findMany: vi.fn(async () => []) },
+    pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+    participantConsolidation: { findMany: vi.fn(async () => []) },
+    pairingTutee: { findMany: vi.fn(async () => []) },
+    pairing: {
+      findMany: vi.fn(async () => []),
+    },
+    studentRequestReview: {
+      findMany: vi.fn(async () => [
+        {
+          id: "drop-review-math",
+          subjectId: "subj-math",
+          reopenEligibleAt: new Date(Date.now() + 7 * 86_400_000),
+        },
+      ]),
+    },
+  } as unknown as TransactionDb;
+
+  await expect(
+    editStudentSignupAnswers(
+      tx,
+      "head-actor",
+      {
+        id: row.id,
+        expectedVersion: 1,
+        clientKey: "00000000-0000-4000-8000-000000000003",
+        answers: {
+          ...initialPayload,
+          firstChoiceId: "subj-phys",
+          slotIds: ["slot-1"],
+        },
+      },
+      {
+        signedTicket: "head-ticket",
+        releaseChangedAssignments: true,
+        reason: "Replace dropped Math with Physics",
+      },
+      vi.fn(async () => undefined),
+    ),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message:
+      "Choose at least as many available time slots as requested subjects.",
+  });
 });

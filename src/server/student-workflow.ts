@@ -63,6 +63,12 @@ import {
   stampStudentAssignment,
 } from "./student-request-state";
 import { droppedSignupSubjects } from "./student-signup-state";
+import { getSignupSettings } from "./program/signup-fields";
+import {
+  INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
+  REOPEN_INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
+  hasEnoughTuteeAvailabilitySlots,
+} from "~/lib/student-signup";
 import { recordDomainAudit } from "./audit/evidence";
 import {
   SUBJECT_DROP_COOLDOWN_DAYS,
@@ -450,6 +456,7 @@ export async function editStudentAvailability(
     await lockCatalogue(tx);
     const row = await ownedRequest(tx, userId, id);
     await requireSchoolParticipation(tx, userId);
+    await lockEntity(tx, "signup-fields");
     const ids = [...new Set(slotIds)];
     await tx.$queryRaw`SELECT id FROM "TimeSlot" WHERE id = ANY(${ids}::text[]) ORDER BY id FOR SHARE`;
     if (
@@ -464,6 +471,23 @@ export async function editStudentAvailability(
         code: "CONFLICT",
         message: "This changed since you loaded it — refresh and try again.",
       });
+    const signupFields = (await getSignupSettings(tx)).tutee;
+    const currentAnswers = surveyInput.parse(currentStudentSignupPayload(row));
+    const dropped = await droppedSignupSubjects(tx, row.id, [
+      currentAnswers.firstChoiceId,
+      currentAnswers.secondChoiceId,
+    ]);
+    if (
+      !hasEnoughTuteeAvailabilitySlots(
+        ids,
+        [currentAnswers.firstChoiceId, currentAnswers.secondChoiceId],
+        {
+          availabilityRequired: signupFields.availability === "required",
+          droppedSubjectIds: dropped.subjectIds,
+        },
+      )
+    )
+      fail(INSUFFICIENT_AVAILABILITY_SLOTS_ERROR);
     const old = await tx.tuteeAvailability.findMany({
       where: { tuteeId: row.tuteeId! },
     });
@@ -1166,6 +1190,40 @@ export async function reopenDroppedSubject(
           : [];
         if (currentPairings.some((pairing) => pairing.subject === subject.name))
           fail("This subject is already assigned.");
+        const signupFields = (await getSignupSettings(tx)).tutee;
+        if (signupFields.availability === "required") {
+          const dropped = await droppedSignupSubjects(tx, row.id, [
+            input.firstChoiceId,
+            input.secondChoiceId,
+          ]);
+          const remainingDroppedAfterReopen = dropped.subjectIds.filter(
+            (subjectId) => subjectId !== review.subjectId,
+          );
+          const activeSlotIds = row.tuteeId
+            ? (
+                await tx.tuteeAvailability.findMany({
+                  where: { tuteeId: row.tuteeId, slot: { active: true } },
+                  select: { slotId: true },
+                })
+              ).map((entry) => entry.slotId)
+            : (
+                await tx.timeSlot.findMany({
+                  where: { id: { in: input.slotIds }, active: true },
+                  select: { id: true },
+                })
+              ).map((slot) => slot.id);
+          if (
+            !hasEnoughTuteeAvailabilitySlots(
+              activeSlotIds,
+              [input.firstChoiceId, input.secondChoiceId],
+              {
+                availabilityRequired: true,
+                droppedSubjectIds: remainingDroppedAfterReopen,
+              },
+            )
+          )
+            fail(REOPEN_INSUFFICIENT_AVAILABILITY_SLOTS_ERROR);
+        }
         const claimed = await tx.studentRequestReview.updateMany({
           where: {
             id: reviewId,

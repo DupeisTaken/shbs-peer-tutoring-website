@@ -363,6 +363,95 @@ describe("Signed-in tutee signup", () => {
     ).toBeTruthy();
   });
 
+  it("blocks signed-in submission when saved account availability has only 1 slot for 2 requested subjects until a second slot is selected", async () => {
+    mocks.tuteeOptions.mockReturnValue({
+      isFetchedAfterMount: true,
+      data: {
+        subjects: [
+          { id: "math", name: "Math" },
+          { id: "chem", name: "Chemistry" },
+        ],
+        slots: [
+          { id: "slot-mon", label: "Mon A", dayOfWeek: 1, startMin: 900, endMin: 960 },
+          { id: "slot-thu", label: "Thu A", dayOfWeek: 4, startMin: 900, endMin: 960 },
+        ],
+        fields: signupSettings({
+          tutee: {
+            preferredContact: "optional",
+            availability: "required",
+            signatureName: "hidden",
+            phone: "optional",
+            secondSubject: "optional",
+            gradeLevel: "optional",
+          },
+        }).tutee,
+        transition: transitionFixture(),
+        signedInAccount: {
+          ready: true,
+          needsOnboarding: false,
+          name: "Alex Student",
+          firstName: "Alex",
+          lastName: "Student",
+          preferredName: null,
+          alternativeNames: null,
+          legacyName: null,
+          email: "alex@example.test",
+          role: "STUDENT",
+          gradeLevel: "10",
+          phone: null,
+          preferredContact: "WeChat: alex10",
+          accountSlotIds: ["slot-mon"],
+          hasOpenConfirmedRequest: false,
+        },
+      },
+      refetch: vi.fn(),
+    });
+
+    render(wrap(<SignupForm />));
+
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /First Choice/i }),
+      { target: { value: "math" } },
+    );
+    fireEvent.change(
+      screen.getByRole("combobox", { name: /Second Subject/i }),
+      { target: { value: "chem" } },
+    );
+    fireEvent.click(screen.getByLabelText("Accept policy"));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.public.signedInSignup.tuteeSubmit,
+      }),
+    );
+
+    expect(mocks.tuteeSubmitSignedIn).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Select at least 2 time slots for 2 requested subjects."),
+    ).toBeTruthy();
+
+    // Switch to custom times, add the second slot, and submit.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.public.signedInSignup.chooseDifferentTimes,
+      }),
+    );
+    fireEvent.click(screen.getByLabelText(/Thu A/));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.public.signedInSignup.tuteeSubmit,
+      }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.tuteeSubmitSignedIn).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.tuteeSubmitSignedIn.mock.calls[0]?.[0]).toMatchObject({
+      firstChoiceId: "math",
+      secondChoiceId: "chem",
+      slotIds: ["slot-mon", "slot-thu"],
+    });
+  });
+
   it("lets signed-in tutees choose between saved account availability and custom times", async () => {
     mocks.tuteeOptions.mockReturnValue({
       isFetchedAfterMount: true,

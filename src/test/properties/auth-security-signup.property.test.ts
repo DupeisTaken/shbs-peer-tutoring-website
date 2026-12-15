@@ -140,7 +140,12 @@ import {
   type TuteeFields,
   type TutorSubjectFields,
 } from "~/lib/signup-fields";
-import { surveyInput } from "~/lib/student-signup";
+import {
+  demandedTuteeSubjectCount,
+  hasEnoughTuteeAvailabilitySlots,
+  minimumTuteeAvailabilitySlots,
+  surveyInput,
+} from "~/lib/student-signup";
 import {
   isLiveUnconfirmedSurvey,
   isOverdueUnconfirmedSurvey,
@@ -2387,6 +2392,90 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+
+    // Multi-subject availability slot count invariant: demanding N >= 2 active
+    // subjects requires at least N distinct non-empty availability slots.
+    const subjectChoiceArb = fc.array(
+      fc.oneof(
+        safeIdArb(1, 8),
+        fc.constant(""),
+        fc.constant("   "),
+        fc.constant(null),
+        fc.constant(undefined),
+      ),
+      { maxLength: 6 },
+    );
+    const slotListArb = fc.array(
+      fc.oneof(safeIdArb(1, 8), fc.constant(""), fc.constant("   ")),
+      { maxLength: 8 },
+    );
+
+    fc.assert(
+      fc.property(
+        subjectChoiceArb,
+        fc.array(safeIdArb(1, 8), { maxLength: 4 }),
+        slotListArb,
+        fc.boolean(),
+        (choices, dropped, slots, availabilityRequired) => {
+          const demanded = demandedTuteeSubjectCount(choices, dropped);
+          const minSlots = minimumTuteeAvailabilitySlots(choices, dropped);
+          expect(minSlots).toBe(Math.max(1, demanded));
+
+          // Permutation and duplicate invariance
+          const reversedChoices = [...choices].reverse();
+          const duplicatedChoices = [...choices, ...choices];
+          expect(demandedTuteeSubjectCount(reversedChoices, dropped)).toBe(demanded);
+          expect(demandedTuteeSubjectCount(duplicatedChoices, dropped)).toBe(demanded);
+
+          const reversedSlots = [...slots].reverse();
+          const duplicatedSlots = [...slots, ...slots];
+          const enough = hasEnoughTuteeAvailabilitySlots(slots, choices, {
+            availabilityRequired,
+            droppedSubjectIds: dropped,
+          });
+          expect(
+            hasEnoughTuteeAvailabilitySlots(reversedSlots, choices, {
+              availabilityRequired,
+              droppedSubjectIds: dropped,
+            }),
+          ).toBe(enough);
+          expect(
+            hasEnoughTuteeAvailabilitySlots(duplicatedSlots, choices, {
+              availabilityRequired,
+              droppedSubjectIds: dropped,
+            }),
+          ).toBe(enough);
+
+          if (!availabilityRequired) {
+            expect(enough).toBe(true);
+          } else {
+            const distinctValidSlots = new Set(
+              slots.map((s) => s.trim()).filter(Boolean),
+            );
+            expect(enough).toBe(distinctValidSlots.size >= minSlots);
+            // Monotonicity: adding a slot never breaks eligibility
+            expect(
+              hasEnoughTuteeAvailabilitySlots([...slots, "extra-slot"], choices, {
+                availabilityRequired: true,
+                droppedSubjectIds: dropped,
+              }),
+            ).toBe(distinctValidSlots.size + (distinctValidSlots.has("extra-slot") ? 0 : 1) >= minSlots);
+            // Monotonicity: dropping an additional subject never raises required slots
+            if (choices.length > 0) {
+              const firstValid = choices.find(
+                (c): c is string => typeof c === "string" && c.trim().length > 0,
+              );
+              if (firstValid) {
+                expect(
+                  minimumTuteeAvailabilitySlots(choices, [...dropped, firstValid]),
+                ).toBeLessThanOrEqual(minSlots);
+              }
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 

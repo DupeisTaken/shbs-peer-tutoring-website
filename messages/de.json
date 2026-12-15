@@ -3008,7 +3008,8 @@
         "none": "— keine —"
       },
       "help": {
-        "preferredContact": "Teilen Sie uns die beste Möglichkeit und Zeit mit, Sie wegen Ihrer Tutor-Zuordnung zu kontaktieren."
+        "preferredContact": "Teilen Sie uns die beste Möglichkeit und Zeit mit, Sie wegen Ihrer Tutor-Zuordnung zu kontaktieren.",
+        "multiSubjectAvailability": "Wählen Sie mindestens {count} verfügbare Zeitfenster für Ihre {count} gewünschten Fächer aus."
       },
       "noSlots": "Noch keine Zeitfenster veröffentlicht. Bitte später wiederkommen.",
       "agree": "Ich habe die <policy>{appTitle}-Richtlinie</policy> gelesen und stimme zu, sie einzuhalten.",
@@ -5463,7 +5464,9 @@
       "save": "Verfügbarkeit speichern",
       "saving": "Wird gespeichert…",
       "saved": "Verfügbarkeit gespeichert.",
-      "refreshFailed": "Die Verfügbarkeit wurde gespeichert, aber das Aktualisieren ist fehlgeschlagen. Versuchen Sie es erneut."
+      "refreshFailed": "Die Verfügbarkeit wurde gespeichert, aber das Aktualisieren ist fehlgeschlagen. Versuchen Sie es erneut.",
+      "multiSubjectHelp": "Da Ihre Anfrage {count} aktive Fächer umfasst, wählen Sie mindestens {count} Zeitfenster aus.",
+      "selectAtLeastForSubjects": "Wählen Sie mindestens {count} aktive Zeitfenster für Ihre {count} aktiven Fächer aus."
     }
   },
   "accountProfile": {
@@ -9320,7 +9323,8 @@
     "selectDate": "Wähle ein Datum aus.",
     "enterId": "Gib eine Datensatz-ID ein.",
     "enterPastDate": "Geben Sie ein gültiges Datum und eine gültige Uhrzeit in der Vergangenheit ein.",
-    "enterDurationRange": "Geben Sie eine ganze Zahl an Minuten zwischen {min} und {max} ein."
+    "enterDurationRange": "Geben Sie eine ganze Zahl an Minuten zwischen {min} und {max} ein.",
+    "selectAtLeastSlotsForSubjects": "Wählen Sie mindestens {count} Zeitfenster für {count} gewünschte Fächer aus."
   },
   "disciplineIndicators": {
     "standingSummary": "Disziplinarstand: {red} Rot, {yellow} Gelb ({filled} von {total} Feldern)",

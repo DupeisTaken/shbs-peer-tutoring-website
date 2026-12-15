@@ -1,5 +1,10 @@
 import { expect, it } from "vitest";
-import { surveyInput } from "./student-signup";
+import {
+  demandedTuteeSubjectCount,
+  hasEnoughTuteeAvailabilitySlots,
+  minimumTuteeAvailabilitySlots,
+  surveyInput,
+} from "./student-signup";
 
 const intake = {
   englishName: "  Alex Lin  ",
@@ -50,4 +55,31 @@ it("still rejects invalid elements within the size limit", () => {
   expect(result.error.issues).toEqual([
     expect.objectContaining({ code: "invalid_type", path: ["slotIds", 1] }),
   ]);
+});
+
+it("requires at least as many distinct availability slots as active demanded subjects", () => {
+  expect(demandedTuteeSubjectCount(["math"])).toBe(1);
+  expect(demandedTuteeSubjectCount(["math", "physics"])).toBe(2);
+  expect(demandedTuteeSubjectCount(["math", "physics", "chem"])).toBe(3);
+  expect(demandedTuteeSubjectCount(["math", "physics"], ["physics"])).toBe(1);
+
+  expect(minimumTuteeAvailabilitySlots([])).toBe(1);
+  expect(minimumTuteeAvailabilitySlots(["math"])).toBe(1);
+  expect(minimumTuteeAvailabilitySlots(["math", "physics"])).toBe(2);
+  expect(minimumTuteeAvailabilitySlots(["math", "physics"], ["physics"])).toBe(1);
+
+  expect(hasEnoughTuteeAvailabilitySlots(["s1"], ["math"])).toBe(true);
+  expect(hasEnoughTuteeAvailabilitySlots(["s1"], ["math", "physics"])).toBe(false);
+  expect(hasEnoughTuteeAvailabilitySlots(["s1", "s1"], ["math", "physics"])).toBe(false);
+  expect(hasEnoughTuteeAvailabilitySlots(["s1", "s2"], ["math", "physics"])).toBe(true);
+  expect(
+    hasEnoughTuteeAvailabilitySlots(["s1"], ["math", "physics"], {
+      droppedSubjectIds: ["physics"],
+    }),
+  ).toBe(true);
+  expect(
+    hasEnoughTuteeAvailabilitySlots([], ["math", "physics"], {
+      availabilityRequired: false,
+    }),
+  ).toBe(true);
 });

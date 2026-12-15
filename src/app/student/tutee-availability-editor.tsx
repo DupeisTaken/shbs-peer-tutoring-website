@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
+import { minimumTuteeAvailabilitySlots } from "~/lib/student-signup";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
@@ -25,26 +26,29 @@ export function TuteeAvailabilityDialog({
   requestContext,
   initialSlotIds,
   currentVersion,
+  requiredSlotCount = 1,
   onClose,
 }: {
   requestId: string;
   requestContext?: string;
   initialSlotIds: string[];
   currentVersion: number;
+  requiredSlotCount?: number;
   onClose: () => void;
 }) {
   const t = useTranslations("tuteePortal.availability");
+  const minSelected = Math.max(1, requiredSlotCount);
   return (
     <ProfileDialog title={t("title")} size="wide" onClose={onClose}>
       {requestContext && (
         <p className="mb-3 text-sm font-medium break-words">{requestContext}</p>
       )}
-      <p className="muted mb-4 text-sm leading-relaxed">{t("help")}</p>
       <TuteeAvailabilityEditorForm
         key={requestId}
         requestId={requestId}
         initialSlotIds={initialSlotIds}
         currentVersion={currentVersion}
+        requiredSlotCount={minSelected}
         onClose={onClose}
       />
     </ProfileDialog>
@@ -55,11 +59,13 @@ function TuteeAvailabilityEditorForm({
   requestId,
   initialSlotIds,
   currentVersion,
+  requiredSlotCount,
   onClose,
 }: {
   requestId: string;
   initialSlotIds: string[];
   currentVersion: number;
+  requiredSlotCount: number;
   onClose: () => void;
 }) {
   const t = useTranslations("tuteePortal.availability");
@@ -224,61 +230,86 @@ function TuteeAvailabilityEditorForm({
     else void options.refetch();
   };
 
+  const availabilityRequired =
+    (options.data?.fields?.availability ?? "required") === "required";
+  const effectiveMinSelected = availabilityRequired
+    ? Math.max(1, requiredSlotCount)
+    : 1;
+
   return (
-    <SlotAvailabilityEditor
-      slots={slots}
-      hasData={!!options.data}
-      queryError={!!options.error}
-      isFetching={options.isFetching}
-      denied={denied}
-      selected={selected}
-      minSelected={1}
-      ownPending={ownPending}
-      locked={locked}
-      cancelDisabled={ownPending}
-      saved={save.isSuccess}
-      saveError={save.error?.message ?? null}
-      saveErrorCode={save.error?.data?.code ?? null}
-      localizeSaveError
-      sync={sync}
-      className="space-y-4"
-      emptyClassName="muted text-sm"
-      labels={{
-        accessDenied: recovery("accessDenied"),
-        loading: t("loading"),
-        loadFailed: recovery("loadFailed"),
-        refreshQueryFailed: recovery("refreshFailed"),
-        empty: t("empty"),
-        selectAtLeastOne: t("selectAtLeastOne"),
-        save: t("save"),
-        saving: t("saving"),
-        saved: t("saved"),
-        cancel: ui("cancel"),
-        retry: ui("retry"),
-        reload: editingText("reload"),
-        refreshFailed: t("refreshFailed"),
-      }}
-      onToggle={toggle}
-      onSave={() => {
-        if (locked || selected.length === 0 || admitted.current) return;
-        admitted.current = true;
-        submittedSlotIds.current = selected;
-        save.mutate({
-          id: requestId,
-          slotIds: selected,
-          expectedVersion,
-        });
-      }}
-      onCancel={() => {
-        setDraft(null);
-        save.reset();
-        onClose();
-      }}
-      onRetry={retry}
-      onRetrySync={retrySync}
-      onReloadConflict={() => void reloadConflict()}
-      onDismissFeedback={() => save.reset?.()}
-    />
+    <>
+      <p className="muted mb-4 text-sm leading-relaxed">
+        {t("help")}
+        {effectiveMinSelected > 1 && (
+          <>
+            {" "}
+            {t("multiSubjectHelp", { count: effectiveMinSelected })}
+          </>
+        )}
+      </p>
+      <SlotAvailabilityEditor
+        slots={slots}
+        hasData={!!options.data}
+        queryError={!!options.error}
+        isFetching={options.isFetching}
+        denied={denied}
+        selected={selected}
+        minSelected={effectiveMinSelected}
+        ownPending={ownPending}
+        locked={locked}
+        cancelDisabled={ownPending}
+        saved={save.isSuccess}
+        saveError={save.error?.message ?? null}
+        saveErrorCode={save.error?.data?.code ?? null}
+        localizeSaveError
+        sync={sync}
+        className="space-y-4"
+        emptyClassName="muted text-sm"
+        labels={{
+          accessDenied: recovery("accessDenied"),
+          loading: t("loading"),
+          loadFailed: recovery("loadFailed"),
+          refreshQueryFailed: recovery("refreshFailed"),
+          empty: t("empty"),
+          selectAtLeastOne:
+            effectiveMinSelected > 1
+              ? t("selectAtLeastForSubjects", { count: effectiveMinSelected })
+              : t("selectAtLeastOne"),
+          save: t("save"),
+          saving: t("saving"),
+          saved: t("saved"),
+          cancel: ui("cancel"),
+          retry: ui("retry"),
+          reload: editingText("reload"),
+          refreshFailed: t("refreshFailed"),
+        }}
+        onToggle={toggle}
+        onSave={() => {
+          if (
+            locked ||
+            selected.length < effectiveMinSelected ||
+            admitted.current
+          )
+            return;
+          admitted.current = true;
+          submittedSlotIds.current = selected;
+          save.mutate({
+            id: requestId,
+            slotIds: selected,
+            expectedVersion,
+          });
+        }}
+        onCancel={() => {
+          setDraft(null);
+          save.reset();
+          onClose();
+        }}
+        onRetry={retry}
+        onRetrySync={retrySync}
+        onReloadConflict={() => void reloadConflict()}
+        onDismissFeedback={() => save.reset?.()}
+      />
+    </>
   );
 }
 
@@ -357,6 +388,10 @@ export function TuteeScheduleAvailability() {
             .join(" · ")}
           initialSlotIds={editing.slots.map((slot) => slot.id)}
           currentVersion={editing.currentVersion}
+          requiredSlotCount={minimumTuteeAvailabilitySlots(
+            editing.subjects.map((subject) => subject.id),
+            (editing.droppedSubjects ?? []).map((drop) => drop.subjectId),
+          )}
           onClose={() => setEditingId(null)}
         />
       )}

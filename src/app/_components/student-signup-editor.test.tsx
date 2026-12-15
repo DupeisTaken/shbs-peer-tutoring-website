@@ -16,6 +16,7 @@ import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { StudentSignupEditor } from "./student-signup-editor";
 import { SignupEmailField } from "../signup/signup-email-field";
+import { signupSettings } from "~/lib/signup-fields";
 import { createTestQueryClient } from "~/test/query-client";
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
@@ -149,7 +150,7 @@ const source = (version = 0) => ({
     preferredContact: "Original contact",
     firstChoiceId: "math",
     secondChoiceId: "science",
-    slotIds: ["monday"],
+    slotIds: ["monday", "tuesday"],
   },
   originalSignature: "Original signature",
   originalPolicyRevision: "original-policy",
@@ -650,4 +651,114 @@ it("locks a dropped subject during cooldown, then unlocks it for self-edits with
   expect(
     screen.getByText(en.signupEditing.droppedEditPriorityWarning),
   ).toBeTruthy();
+});
+
+it("requires at least 2 availability slots when 2 active subjects are selected, and only 1 when the second subject is cleared or dropped", () => {
+  current = {
+    ...source(),
+    answers: {
+      ...source().answers,
+      firstChoiceId: "math",
+      secondChoiceId: "science",
+      slotIds: ["monday"],
+    },
+  };
+  const mounted = render(view());
+  const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.signupEditing.save,
+  });
+  expect(saveButton.disabled).toBe(true);
+  expect(
+    screen.getByText("Select at least 2 time slots for 2 requested subjects."),
+  ).toBeTruthy();
+
+  // Selecting a second active slot unlocks Save
+  fireEvent.click(screen.getByLabelText(/Tue/));
+  expect(saveButton.disabled).toBe(false);
+
+  // Unchecking the second slot re-blocks Save; clearing the second subject unlocks Save with 1 slot
+  fireEvent.click(screen.getByLabelText(/Tue/));
+  expect(saveButton.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Second Subject/i), {
+    target: { value: "" },
+  });
+  expect(saveButton.disabled).toBe(false);
+
+  // Keeping 1 active subject + 1 dropped subject allows saving with 1 slot
+  mounted.unmount();
+  current = {
+    ...source(),
+    answers: {
+      ...source().answers,
+      firstChoiceId: "math",
+      secondChoiceId: "science",
+      slotIds: ["monday"],
+    },
+    droppedSubjectIds: ["science"],
+    droppedLockedSubjectIds: ["science"],
+    droppedSubjects: [
+      {
+        reviewId: "drop-sci",
+        subjectId: "science",
+        reopenEligibleAt: new Date(Date.now() + 86_400_000),
+        canEditOrReopen: false,
+      },
+    ],
+  };
+  render(view());
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.signupEditing.save,
+    }).disabled,
+  ).toBe(false);
+});
+
+it("ignores an unassigned historical secondChoiceId when secondSubject is hidden and does not flash availability error while options are loading", () => {
+  current = {
+    ...source(),
+    answers: {
+      ...source().answers,
+      firstChoiceId: "math",
+      secondChoiceId: "science",
+      slotIds: ["monday"],
+    },
+  };
+  // While signupOptions is still loading, availability error must not flash
+  mocks.options.mockReturnValue({
+    data: undefined,
+    isFetching: true,
+    error: null,
+    refetch: mocks.catalog,
+  });
+  const loadingView = render(view());
+  expect(
+    screen.queryByText("Select at least 2 time slots for 2 requested subjects."),
+  ).toBeNull();
+  expect(screen.queryByText(en.formValidation.selectAtLeastOneSlot)).toBeNull();
+  loadingView.unmount();
+
+  // When secondSubject is hidden and secondChoiceId is unassigned/not dropped, 1 slot suffices
+  mocks.options.mockReturnValue({
+    data: {
+      ...catalog,
+      fields: signupSettings({
+        tutee: {
+          secondSubject: "hidden",
+          availability: "required",
+        },
+      }).tutee,
+    },
+    isFetching: false,
+    error: null,
+    refetch: mocks.catalog,
+  });
+  render(view());
+  expect(
+    screen.queryByText("Select at least 2 time slots for 2 requested subjects."),
+  ).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.signupEditing.save,
+    }).disabled,
+  ).toBe(false);
 });

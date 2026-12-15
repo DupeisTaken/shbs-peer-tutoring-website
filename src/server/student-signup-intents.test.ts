@@ -124,6 +124,7 @@ beforeEach(async () => {
   await db.timeSlot.createMany({ data: [
     { id: "monday", label: "Monday", dayOfWeek: 1, startMin: 960, endMin: 1020 },
     { id: "tuesday", label: "Tuesday", dayOfWeek: 2, startMin: 960, endMin: 1020 },
+    { id: "wednesday", label: "Wednesday", dayOfWeek: 3, startMin: 960, endMin: 1020 },
   ] });
   await db.policyDocument.create({ data: {
     slug: "tutee-policy", locale: "en", title: "Synthetic policy", body: "Original policy evidence.",
@@ -137,7 +138,7 @@ async function answers(overrides: Record<string, unknown> = {}) {
   const parsed = surveyInput.parse({
     expectedTermId: termId,
     englishName: "Original Request Name", email, preferredContact: "Original contact",
-    firstChoiceId: "math", secondChoiceId: "science", slotIds: ["monday"],
+    firstChoiceId: "math", secondChoiceId: "science", slotIds: ["monday", "tuesday"],
     signatureName: "Original Signature", agreed: true, policyRevision: policy.revision,
     ...overrides,
   });
@@ -165,7 +166,7 @@ async function existing(options: { confirmed?: boolean; mfa?: boolean } = {}) {
     id: "existing-tutee", englishName: "Canonical Owner", email,
     preferredContact: payload.preferredContact, firstChoiceId: "math", secondChoiceId: "science",
     intakeTermId: termId, signupSource: "SELF_SERVICE",
-    availabilities: { create: { slotId: "monday" } },
+    availabilities: { create: [{ slotId: "monday" }, { slotId: "tuesday" }] },
   } });
   const user = await db.user.update({ where: { id: initial.id }, data: {
     studentId: tutee.id, tuteeMember: true,
@@ -671,7 +672,7 @@ it("archives each changed answer snapshot exactly and retains assignment and ses
   } });
   const join = await db.pairingTutee.findMany();
   const attendance = await db.sessionTutee.findMany();
-  const first = await staged({ ...payload, phone: "first", preferredContact: "First", slotIds: ["tuesday"] });
+  const first = await staged({ ...payload, phone: "first", preferredContact: "First", slotIds: ["tuesday", "wednesday"] });
   await complete(first.intent.id, user.id);
   const second = await staged({ ...payload, phone: "second", preferredContact: "Second", secondChoiceId: "writing" });
   await complete(second.intent.id, user.id);
@@ -1231,4 +1232,41 @@ it("rejects completing a public signup intent that drops the only remaining acti
   await expect(
     redeemAccountInvitation(db, { ...profile, ...invite }, user.id),
   ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+});
+
+it("rejects staging a public signup intent with 2 active subjects and only 1 slot, while allowing 1 slot when one subject is dropped", async () => {
+  const input = await answers();
+  await expect(
+    stageStudentSignupIntent(
+      db,
+      { ...input, slotIds: [input.slotIds[0]!] },
+      randomUUID(),
+    ),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message:
+      "Choose at least as many available time slots as requested subjects.",
+  });
+
+  const { user, row, payload } = await existing();
+  await db.studentRequestReview.create({
+    data: {
+      surveyId: row.id,
+      kind: "SUBJECT_DROP",
+      requestedByUserId: user.id,
+      state: "APPROVED",
+      subjectId: payload.secondChoiceId!,
+      reason: "Dropped second subject",
+      resolvedAt: new Date(),
+      reopenEligibleAt: new Date(Date.now() + 7 * 24 * 60 * 60_000),
+    },
+  });
+  const stagedOneActive = await staged({
+    ...payload,
+    slotIds: [payload.slotIds[0]!],
+  });
+  const invite = await invitation(stagedOneActive.intent.id);
+  await expect(
+    redeemAccountInvitation(db, { ...profile, ...invite }, user.id),
+  ).resolves.toMatchObject({ ok: true, completed: true, kind: "TUTEE" });
 });

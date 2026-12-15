@@ -222,8 +222,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Complete the request", "填写申请"),
         body: t(
-          "Choose Request a Tutor. Enter the required names, contact preference, subject choices and available catalogue times. Read the policy, scroll to its end, agree and sign before Save and verify email.",
-          "选择“申请辅导”，填写必填姓名、联系方式偏好、科目和可用时间。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
+          "Choose Request a Tutor. Enter the required names, contact preference, subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.",
+          "选择“申请辅导”，填写必填姓名、联系方式偏好、科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段）。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
         ),
         screenshot: "signup",
       },
@@ -1837,8 +1837,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Edit eligible current answers", "编辑可修改的当前答案"),
         body: t(
-          "Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.",
-          "选择“编辑报名回答”，可更新允许修改的姓名字段、年级、电话、首选联系方式、尚未分配科目（或已满 14 天冷却期的已退出科目）及可用时间（也可直接通过申请卡上的“编辑可用时间”更新）。原始登录邮箱、签名及政策版本保持只读。核对草稿后选择“保存报名回答”；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。已分配科目与处于冷却期的已退出科目不能在此修改：常规情况请使用“退出此科目…”（保留另一科目时）、辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人覆盖修改。",
+          "Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card; requests with two or more active subjects require at least as many active availability time slots). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.",
+          "选择“编辑报名回答”，可更新允许修改的姓名字段、年级、电话、首选联系方式、尚未分配科目（或已满 14 天冷却期的已退出科目）及可用时间（也可直接通过申请卡上的“编辑可用时间”更新；包含两门及以上有效科目的申请至少须保留与科目数量相同的可用时段）。原始登录邮箱、签名及政策版本保持只读。核对草稿后选择“保存报名回答”；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。已分配科目与处于冷却期的已退出科目不能在此修改：常规情况请使用“退出此科目…”（保留另一科目时）、辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人覆盖修改。",
         ),
       },
       {
@@ -1854,8 +1854,8 @@ export const participantArticles: HelpArticle[] = [
           "退出或重新开启单一已分配科目",
         ),
         body: t(
-          "When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a 14-day cooldown during which it cannot be reopened or changed in Edit Signup Answers. After 14 days, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject; either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.",
-          "若退出一门已分配科目后，当前申请至少还保留另一门未退出的科目，可在“当前申请”→“辅导伙伴安排”中点击该科目的“退出此科目…”，填写原因并等待三秒确认后提交。工作人员批准前课程照常进行，期间显示“单科退出申请待审核”。批准后仅该科目结束（其余科目保持有效），并移入“已退出科目”（标记为“已退出”）且锁定 14 天冷却期，期间不能重新开启或在“编辑报名回答”中更改。14 天冷却期结束后，可选择“重新开启科目…”（三秒确认）放回匹配队列，或选择“修改科目…”（或通过“编辑报名回答”）更换其他科目；重新开启或更换科目都会将匹配排队优先级重置为当前时间（显示“优先级已重置”），同时保持另一门有效安排不变。",
+          "When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a 14-day cooldown during which it cannot be reopened or changed in Edit Signup Answers. After 14 days, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject (ensure you have at least as many active available time slots as active subjects first); either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.",
+          "若退出一门已分配科目后，当前申请至少还保留另一门未退出的科目，可在“当前申请”→“辅导伙伴安排”中点击该科目的“退出此科目…”，填写原因并等待三秒确认后提交。工作人员批准前课程照常进行，期间显示“单科退出申请待审核”。批准后仅该科目结束（其余科目保持有效），并移入“已退出科目”（标记为“已退出”）且锁定 14 天冷却期，期间不能重新开启或在“编辑报名回答”中更改。14 天冷却期结束后，可选择“重新开启科目…”（三秒确认）放回匹配队列，或选择“修改科目…”（或通过“编辑报名回答”）更换其他科目（请先确保已选择不少于有效科目数量的有效可用时间段）；重新开启或更换科目都会将匹配排队优先级重置为当前时间（显示“优先级已重置”），同时保持另一门有效安排不变。",
         ),
       },
     ],
