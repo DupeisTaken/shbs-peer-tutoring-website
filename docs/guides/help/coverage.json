@@ -1542,6 +1542,7 @@
     "sources": [
       "src/app/(tutor)/dashboard/page.tsx",
       "src/app/(tutor)/_components/tutor-workspace.tsx",
+      "src/app/(tutor)/_components/dashboard-tasks.tsx",
       "src/app/(tutor)/_components/tutor-activation.tsx"
     ],
     "covers": [
@@ -1552,7 +1553,8 @@
       "legacy dashboard fragments"
     ],
     "screenshots": [
-      "tutor-overview"
+      "tutor-overview",
+      "start-tutoring-step-2"
     ],
     "steps": [
       {
@@ -1570,9 +1572,15 @@
       },
       {
         "number": 2,
-        "screenshot": null,
+        "screenshot": "start-tutoring-step-2",
         "supplementaryScreenshots": [],
-        "views": [],
+        "views": [
+          {
+            "id": "start-tutoring-step-2",
+            "view": 1,
+            "callouts": []
+          }
+        ],
         "callouts": []
       },
       {
@@ -2052,10 +2060,13 @@
   {
     "slug": "tutor-interviews",
     "audience": "tutor",
-    "route": "/dashboard#sessions",
+    "route": "/dashboard#chair-interviews",
     "sources": [
+      "src/app/(tutor)/_components/tutor-workspace.tsx",
+      "src/app/(tutor)/_components/dashboard-tasks.tsx",
       "src/app/(tutor)/_components/my-interviews.tsx",
       "src/app/(tutor)/_components/schedule-interview-details.tsx",
+      "src/app/_components/interview-approval-dialog.tsx",
       "src/server/api/routers/interview-management.ts"
     ],
     "covers": [
@@ -2069,16 +2080,18 @@
       "panel chair restrictions"
     ],
     "screenshots": [
-      "tutor-schedule"
+      "tutor-interviews-step-1",
+      "tutor-interviews-step-2",
+      "tutor-interviews-step-3"
     ],
     "steps": [
       {
         "number": 1,
-        "screenshot": "tutor-schedule",
+        "screenshot": "tutor-interviews-step-1",
         "supplementaryScreenshots": [],
         "views": [
           {
-            "id": "tutor-schedule",
+            "id": "tutor-interviews-step-1",
             "view": 1,
             "callouts": []
           }
@@ -2087,16 +2100,28 @@
       },
       {
         "number": 2,
-        "screenshot": null,
+        "screenshot": "tutor-interviews-step-2",
         "supplementaryScreenshots": [],
-        "views": [],
+        "views": [
+          {
+            "id": "tutor-interviews-step-2",
+            "view": 1,
+            "callouts": []
+          }
+        ],
         "callouts": []
       },
       {
         "number": 3,
-        "screenshot": null,
+        "screenshot": "tutor-interviews-step-3",
         "supplementaryScreenshots": [],
-        "views": [],
+        "views": [
+          {
+            "id": "tutor-interviews-step-3",
+            "view": 1,
+            "callouts": []
+          }
+        ],
         "callouts": []
       },
       {
@@ -2803,6 +2828,8 @@
     "sources": [
       "src/app/_components/interview-panel-editor.tsx",
       "src/app/_components/interview-management.tsx",
+      "src/app/(tutor)/_components/my-interviews.tsx",
+      "src/app/_components/interview-approval-dialog.tsx",
       "src/server/api/routers/interview-management.ts",
       "src/server/interviews.ts"
     ],

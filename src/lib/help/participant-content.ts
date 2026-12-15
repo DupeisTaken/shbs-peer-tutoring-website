@@ -2444,15 +2444,16 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Use the workspace tabs", "使用工作区页签"),
         body: t(
-          "Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.",
-          "日程包含日期辅导、已分配面试、会议及折叠的教室课表；配对包含每周分配；管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴还会看到位于“偏好设置”之前的“面试”标签页，用于查看完整面试列表、提交评委投票、展开已完成历史以及进行组长排期与决定；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。在本次访问中切换这些本地页签会保留已打开编辑器。",
+          "Schedule holds dated tutoring, dated assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Admin/Head chairs and active tutors with assigned interviews also see an Interviews tab before Preferences for their full interview list, panel voting, collapsed completed history, and chair scheduling/decisions. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Switching these local tabs retains visited editors during the visit.",
+          "日程包含日期辅导、已安排日期的面试、会议及折叠的教室课表；配对包含每周分配；管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴还会看到位于“偏好设置”之前的“面试”页签，用于查看完整面试列表、提交评审投票、查看折叠的“已结束面试”历史以及进行组长排期与决定；偏好设置包含可用时间、期望课次数和科目选择；历史与服务时数包含保留证据。在本次访问中切换这些本地页签会保留已打开编辑器。",
         ),
+        screenshot: "start-tutoring-step-2",
       },
       {
         title: t("Follow Needs Attention", "跟进待处理任务"),
         body: t(
-          "Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.",
-          "打开待确认排课、缺少出勤、面试投票或会议任务。需要处理表示等待本人操作；已投票／等待决定表示投票已保存，但面试仍未结束。",
+          "Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Choosing Open interviews jumps straight to the Interviews tab (#chair-interviews) with your awaiting-vote and ready-for-chair-decision counts. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.",
+          "打开待确认排课、缺少出勤、面试投票或会议任务。点击“未完成面试”会直接跳转到“面试”页签（#chair-interviews），并显示待你投票与待组长最终决定的数量。需处理表示等待本人操作；已投票／等待决定表示投票已保存，但面试仍未结束。",
         ),
       },
     ],
@@ -2476,6 +2477,7 @@ export const participantArticles: HelpArticle[] = [
       },
     ],
     related: [
+      "tutor-interviews",
       "tutor-availability",
       "tutor-pairing-time",
       "record-attendance",
@@ -2484,6 +2486,7 @@ export const participantArticles: HelpArticle[] = [
     sources: [
       "src/app/(tutor)/dashboard/page.tsx",
       "src/app/(tutor)/_components/tutor-workspace.tsx",
+      "src/app/(tutor)/_components/dashboard-tasks.tsx",
       "src/app/(tutor)/_components/tutor-activation.tsx",
     ],
     covers: [
@@ -2627,7 +2630,7 @@ export const participantArticles: HelpArticle[] = [
     explanation: [
       t(
         "Pending, rejected or recalled requests do not change existing qualifications. Admin/Head may approve directly with a decision note or assign an interview; interview rejection requires the authorized chair and votes. Approval captures lower offered levels at that time; later catalogue reordering does not change saved grants.",
-        "待审、被拒或撤回申请不会改变现有资质。管理员／负责人可附决定说明直接批准或安排面试；面试拒绝需要获授权主席及投票。批准会记录当时开放的较低等级，之后目录重排不会改变已存授权。",
+        "待审、被拒或撤回申请不会改变现有资质。管理员／负责人可附决定说明直接批准或安排面试；面试拒绝需要获授权面试组长及投票。批准会记录当时开放的较低等级，之后目录重排不会改变已存授权。",
       ),
     ],
     troubleshooting: [
@@ -3200,41 +3203,43 @@ export const participantArticles: HelpArticle[] = [
     audience: "tutor",
     title: t(
       "Vote on an interview or complete chair duties",
-      "进行面试投票或履行主席职责",
+      "进行面试投票或履行面试组长职责",
     ),
     summary: t(
-      "Review the application, submit your vote and distinguish a decision from recorded hours.",
-      "检查申请、提交本人投票，并区分决定与已记录时数。",
+      "Review the application, submit your vote from the Interviews tab or Schedule, and distinguish a decision from recorded hours.",
+      "在“面试”页签或“日程”中查看申请、提交本人投票，并区分决定与已记录时数。",
     ),
-    route: "/dashboard#sessions",
+    route: "/dashboard#chair-interviews",
     prerequisites: [
       t(
         "You are an assigned eligible panelist. Scheduling and final decisions require the selected Admin/Head tutor chair; applicants cannot review themselves.",
-        "本人为已分配的合格面试委员。排期及最终决定要求所选管理员／负责人辅导伙伴主席；申请人不能自评。",
+        "本人为已分配的合格评审成员。排期及最终决定要求所选管理员／负责人辅导伙伴担任面试组长；申请人不能自评。",
       ),
     ],
     steps: [
       {
         title: t("Open Interview work", "打开面试工作"),
         body: t(
-          "Open the Interviews tab for your full list of assigned interviews and collapsed completed history, or open a dated interview event directly from Schedule (My Agenda) to inspect requested subjects, qualification explanation and panel votes. Chairs also handle scheduling and final decisions in the Interviews tab.",
-          "打开“面试”标签页查看所有已分配面试及折叠的已完成历史，或在日程（我的日程）中直接打开具体日期的面试事件，查看申请科目、资质说明与评审投票。组长也在“面试”标签页处理排期和最终决定。",
+          "Admin/Head chairs and active tutors with assigned interviews see the Interviews tab (#chair-interviews) before Preferences (or jump directly there from Needs Attention → Open interviews). Use Interviews for your full active list, manual Refresh, and the collapsed Completed interviews disclosure. Scheduled (dated) interviews also appear in Schedule → My Agenda with View interview and own vote (and Open chair workspace for chairs), while unscheduled interviews live in the Interviews tab.",
+          "管理员或负责人面试组长以及有已分配面试的活跃辅导伙伴，会在“偏好设置”之前看到“面试”页签（#chair-interviews），也可在“待处理事项”中点击“未完成面试”直接跳转。“面试”页签展示全部待处理面试、手动“刷新”以及折叠的“已结束面试”历史。已排定日期的面试也会出现在“日程 → 我的日程”中（提供“查看面试并投票”，组长另见“打开面试组长工作区”）；尚未排期的面试则在“面试”页签统一查看。",
         ),
-        screenshot: "tutor-schedule",
+        screenshot: "tutor-interviews-step-1",
       },
       {
         title: t("Submit your own vote", "提交本人的投票"),
         body: t(
-          "Every assigned panelist, including the chair, submits their own vote either from the Interviews tab or from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.",
-          "包括组长在内的每位面试委员均可在“面试”标签页或日程中的面试事件里提交本人投票。检查已投票／等待决定。最终决定前每位委员必须投票；仅打开或排期不会计时。",
+          "Every assigned panelist—including the chair—submits their own Accept or Reject vote (with an optional comment) either directly in the Interviews tab or from a dated interview card in Schedule → My Agenda via View interview and own vote. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling alone earns no hours.",
+          "包括面试组长在内的每位评审成员，均可在“面试”页签直接提交“通过”或“拒绝”投票（可附可选备注），或在“日程 → 我的日程”中打开已排期面试卡的“查看面试并投票”进行投票。检查“已投票”／“等待决定”状态。最终决定前每位评审成员必须投票；仅打开或排期不会计时。",
         ),
+        screenshot: "tutor-interviews-step-2",
       },
       {
-        title: t("Chair: schedule and decide", "主席：排期并决定"),
+        title: t("Chair: schedule and decide", "面试组长：排期并决定"),
         body: t(
-          "In the Interviews tab, an authorized chair schedules the interview and records the outcome after all votes, following the majority and resolving a tie. On approval enter actual completion time, minutes and attending panelists, then review Approve & award hours.",
-          "获授权组长在“面试”标签页安排面试，并在全部投票后依据多数意见记录结果，平票时作出决定。批准时填写实际完成时间、分钟数及出席委员，再检查批准并授予时数。",
+          "In the Interviews tab, an authorized Admin/Head chair uses Set Time to schedule the interview and, after all panelists vote, enters the required Decision comment under Chair Decision following majority and tie rules. On approval of an initial application, enter actual completion time, minutes, attending panelists and confirm subject qualifications, then choose Review approval & hours → Approve & award hours. For additional-subject or higher-level qualification interviews, follow the link from Interviews to Tutor Applications to record the final decision there.",
+          "获授权的管理员或负责人面试组长在“面试”页签使用“设置时间”安排面试；全体评审投票后，在“组长决定”下填写必填的“决定备注”，并依据多数与平票规则记录结果。批准初次申请时，填写实际完成时间、分钟数、出席人员并确认科目资格，再点击“核对批准与时数”→“批准并计入时数”。加科或升级资格面试的最终决定，请按“面试”页签中的链接前往“辅导伙伴申请”页面记录。",
         ),
+        screenshot: "tutor-interviews-step-3",
       },
       {
         title: t("Check completion follow-up", "检查完成后续"),
@@ -3246,12 +3251,12 @@ export const participantArticles: HelpArticle[] = [
     ],
     expected: t(
       "Your vote is saved, or the authorized chair's final decision and actual attendance credit are recorded.",
-      "本人投票已保存，或获授权主席最终决定及实际出席时数已记录。",
+      "本人投票已保存，或获授权面试组长的最终决定及实际出席时数已记录。",
     ),
     explanation: [
       t(
         "Coordinators may vote as panelists but cannot chair. A missing or demoted chair blocks new scheduling/decision/first completion until management fixes the panel; existing historical completion corrections retain their recorded chair. A completed interview can still await votes or decision.",
-        "协调员可作为委员投票，但不能担任主席。缺少主席或主席降职时，新排期、决定及首次完成受阻，需管理团队修正面试组；已有历史完成更正保留原主席。面试已完成仍可能等待投票或决定。",
+        "协调员可作为评审成员投票，但不能担任面试组长。缺少组长或组长降职时，新排期、决定及首次完成受阻，需管理团队修正面试小组；已有历史完成更正保留原组长。面试已完成仍可能等待投票或决定。",
       ),
     ],
     troubleshooting: [
@@ -3259,14 +3264,21 @@ export const participantArticles: HelpArticle[] = [
         problem: t("The decision is blocked", "决定被阻止"),
         solution: t(
           "Check every vote, eligible active panelists, subject qualifications and a selected current Admin/Head chair. Restricted applicant access may require a separate management restoration; retrying acceptance cannot bypass it.",
-          "检查全部投票、有效活跃委员、科目资质及当前管理员／负责人主席。申请人权限限制可能需单独管理恢复；重复批准不能绕过。",
+          "检查全部投票、有效活跃评审、科目资质及当前管理员／负责人面试组长。申请人权限限制可能需单独管理恢复；重复批准不能绕过。",
         ),
       },
     ],
-    related: ["tutor-subject-qualifications", "tutor-membership-hours"],
+    related: [
+      "start-tutoring",
+      "tutor-subject-qualifications",
+      "tutor-membership-hours",
+    ],
     sources: [
+      "src/app/(tutor)/_components/tutor-workspace.tsx",
+      "src/app/(tutor)/_components/dashboard-tasks.tsx",
       "src/app/(tutor)/_components/my-interviews.tsx",
       "src/app/(tutor)/_components/schedule-interview-details.tsx",
+      "src/app/_components/interview-approval-dialog.tsx",
       "src/server/api/routers/interview-management.ts",
     ],
     covers: [
@@ -3312,10 +3324,10 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
-        title: t("Read Meeting History", "查看会议历史"),
+        title: t("Read Meetings & History", "查看会议与历史"),
         body: t(
-          "Open Meeting History, then a school-year/quarter group for recorded attendance. Semester mode groups both constituent quarters. Period not recorded remains explicit; future meetings recorded under other periods appear separately.",
-          "打开会议历史，再选择学年／学季组查看已记录出勤。学期模式合并该学期两个学季。未记录时期会明确标示；记录于其他时期的未来会议单独呈现。",
+          "Open Meetings & History in Schedule, then a school-year/quarter group for recorded attendance. Semester mode groups both constituent quarters. Period not recorded remains explicit; future meetings recorded under other periods appear separately.",
+          "在日程中打开“会议与历史”，再选择学年／学季组查看已记录出勤。学期模式合并该学期两个学季。未记录时期会明确标示；记录于其他时期的未来会议单独呈现。",
         ),
       },
     ],
@@ -3433,7 +3445,12 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
     ],
-    related: ["record-attendance", "tutor-meetings", "find-own-history"],
+    related: [
+      "record-attendance",
+      "tutor-interviews",
+      "tutor-meetings",
+      "find-own-history",
+    ],
     sources: [
       "src/app/_components/account-settings.tsx",
       "src/app/_components/tutor-membership-section.tsx",

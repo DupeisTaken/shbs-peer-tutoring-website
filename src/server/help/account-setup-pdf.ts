@@ -2,6 +2,7 @@ import "server-only";
 import PDFDocument from "pdfkit";
 import { helpArticles } from "~/lib/help/catalogue";
 import {
+  ALLOWED_ONBOARDING_FIGURES,
   accountSetupGuideContent,
   accountSetupHandbookTitle,
   type CodeTypeComparison,
@@ -584,19 +585,6 @@ export async function writeAccountSetupPdfToStream(
       doc.x = margin;
       doc.y = topY + cardH + 12;
     };
-
-    // Explicit allowlist of synthetic onboarding figures permitted in the public
-    // Account Setup & Program Conventions PDF (zero staff/admin/head or private views).
-    const ALLOWED_ONBOARDING_FIGURES = new Set<string>([
-      "choose-registration-step-1",
-      "apply-tutor-step-1",
-      "accept-invitation-step-1",
-      "start-tutoring-step-1",
-      "tutor-subject-qualifications-step-1",
-      "tutor-availability-step-1",
-      "tutor-pairing-time-step-1",
-      "record-attendance-step-1",
-    ]);
 
     const drawOptionalFigure = async (figureId: string | undefined) => {
       if (!figureId || !ALLOWED_ONBOARDING_FIGURES.has(figureId)) return;

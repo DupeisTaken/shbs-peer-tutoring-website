@@ -375,15 +375,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Find the application", "查找申请"),
         t(
-          "At the top, search Name or email and use the application-status, requested-subject, interview-completion and sort filters. Application cards display explicit panel progress alongside accept and reject vote counts. The separate Interview records section searches applicants, panelists or subjects; choose Needs completion, Completed or All there, then Search. Panelist search belongs to that lower section.",
-          "在顶部按姓名或邮箱搜索，并使用申请状态、申请科目、面试完成情况及排序筛选。申请卡片会明确显示评审进度以及同意与拒绝票数。独立的面试记录区域支持搜索申请人、评审或科目；在该处选择待完成、已完成或全部，再点击搜索。按评审搜索应使用下方区域。",
+          "At the top, search Name or email and use the application-status, requested-subject, interview-completion and sort filters. Application cards display explicit panel progress alongside accept and reject vote counts. The separate Interview Records section searches applicants, panelists or subjects; choose Needs completion, Completed or All there, then Search. Panelist search belongs to that lower section.",
+          "在顶部按姓名或邮箱搜索，并使用申请状态、申请科目、面试完成情况及排序筛选。申请卡片会明确显示评审进度以及同意与拒绝票数。独立的“面试记录”区域支持搜索申请人、评审或科目；在该处选择待完成、已完成或全部，再点击搜索。按评审搜索应使用下方区域。",
         ),
       ],
       [
         t("Read the evidence", "阅读证据"),
         t(
           "Expand the record and inspect requested qualification, panel, chair, schedule, completion and account setup status. Open its existing panel link from interview history when relevant.",
-          "展开记录，查看申请资格、评委组、主席、安排、完成情况及账号设置状态。必要时从面试历史打开对应评委链接。",
+          "展开记录，查看申请资格、评审组、组长、安排、完成情况及账号设置状态。必要时从面试历史打开对应评审组链接。",
         ),
       ],
       [
@@ -438,68 +438,70 @@ export const managementArticles: HelpArticle[] = [
   }),
   guide({
     slug: "manage-interview-panels",
-    title: t("Assign and complete an interview panel", "分配并完成面试评委组"),
+    title: t("Assign and complete an interview panel", "分配并完成面试评审组"),
     summary: t(
       "Choose a qualified panel and valid chair, schedule the interview, then record its actual completion.",
-      "选择合资格评委和有效主席、安排面试，并记录实际完成情况。",
+      "选择合资格评审和有效组长、安排面试，并记录实际完成情况。",
     ),
     route: "/admin/applications",
     screenshot: "admin-applications",
     steps: [
       [
-        t("Select the panel", "选择评委组"),
+        t("Select the panel", "选择评审组"),
         t(
           "Open the applicant's panel editor. Choose 3–8 active account-linked tutors, including at least one with staff-confirmed qualification in an applicant subject. Select an Admin or Head panelist as chair, then review and save the panel.",
-          "打开申请人评委编辑器。选择3至8名关联活跃账号的辅导伙伴，其中至少一人在申请科目具备工作人员确认资格；再选择其中一名管理员或负责人担任主席，审阅后保存。",
+          "打开申请人评审组编辑器。选择3至8名关联活跃账号的辅导伙伴，其中至少一人在申请科目具备工作人员确认资格；再选择其中一名管理员或负责人担任组长，审阅后保存。",
         ),
       ],
       [
         t("Arrange the interview", "安排面试"),
         t(
-          "The assigned chair opens the Interviews tab in the Tutor workspace (#chair-interviews) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—can cast their own vote from either the Interviews tab or the Schedule tab.",
-          "指定组长在辅导伙伴工作区打开“面试”页签（#chair-interviews），在“待进行的面试”中选择“设置时间”。按项目时区输入日期与时间。包括组长在内的每位评委均可在“面试”页签或“日程”页签提交个人投票。",
+          "The assigned chair opens the Interviews tab in the Tutor workspace (#chair-interviews, positioned before Preferences) and chooses Set Time under Interviews to Conduct. Enter the date and time in the program time zone. Each panelist—including the chair—can cast their own vote in the Interviews tab (or from the dated interview card in Schedule → My Agenda once a time is set).",
+          "指定组长在辅导伙伴工作区打开位于“偏好设置”之前的“面试”页签（#chair-interviews），在“待进行的面试”中选择“设置时间”。按项目时区输入日期与时间。包括组长在内的每位评审均可在“面试”页签提交个人投票，排定日期后也可在“日程 → 我的日程”的面试卡片中投票。",
         ),
       ],
       [
         t("Record the decision", "记录决定"),
         t(
-          "Open Votes & Decision in Tutor Applications or review the panel tally in the Interviews tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct and confirms the decision from there.",
-          "在“辅导伙伴申请”中打开“投票与决定”，或在“面试”页签查看评委票数。全体评委投票后，符合资格的组长在“待进行的面试”中按页面显示的多数或平票规则确认决定。",
+          "Inspect Votes & Decision inside the expanded application card in Tutor Applications or review the panel tally in the Interviews tab. After all panelists vote, an eligible chair follows the displayed majority or tie rules under Interviews to Conduct—confirming initial approvals with Approve & award hours (which bundles completion, duration, attending panelists and confirmed subjects)—or follows the link from Interviews to Tutor Applications for additional-subject and higher-level qualification decisions.",
+          "在“辅导伙伴申请”展开的申请卡片中查看“投票与决定”，或在“面试”页签查看评审票数。全体评审投票后，符合资格的组长在“待进行的面试”中按页面显示的多数或平票规则确认初次申请决定（批准时通过“批准并计入时数”一并记录完成情况、时长、出席人员与确认科目）；加科或升级资格面试则按“面试”页签中的链接前往“辅导伙伴申请”记录决定。",
         ),
       ],
       [
         t("Complete actual attendance", "完成实际出席记录"),
         t(
-          "Record actual completion time, duration and attending panelists. For a later correction, enter the reason and review replacement credits before applying or proposing the whole correction.",
-          "记录实际完成时间、时长及出席评委。后续修正时填写原因，审阅替换的学时后再应用或提出整个修正。",
+          "For rejected or older interviews needing separate completion—or for later hour corrections—open Interview Records (#interview-records) on Tutor Applications. Record actual completion time, duration and attending panelists, or enter a correction reason and review replacement credits before applying or proposing the whole correction.",
+          "对于未通过或旧面试的单独完成登记，以及后续服务时数更正，请打开“辅导伙伴申请”中的“面试记录”（#interview-records）。记录实际完成时间、时长及出席评审；后续修正时填写原因，审阅替换的服务时数后再应用或提出整个修正。",
         ),
       ],
     ],
     expected: t(
       "The saved panel, chair, schedule, votes, decision and completion remain attached to the application.",
-      "保存的评委、主席、安排、投票、决定及完成情况均保留在申请中。",
+      "保存的评审组、组长、安排、投票、决定及完成情况均保留在申请中。",
     ),
     explanation: [
       t(
         "A valid Admin/Head chair is required for new scheduling, decisions and first completion. Historical hour correction retains the recorded chair rather than rechecking today's rank. Qualification, tutoring willingness and account access remain separate.",
-        "新的安排、决定及首次完成需要有效管理员或负责人主席。历史学时修正保留记录中的主席，而非重新检查其当前职位。资格、辅导意愿和账号权限仍彼此独立。",
+        "新的安排、决定及首次完成需要有效管理员或负责人组长。历史服务时数修正保留记录中的组长，而非重新检查其当前职位。资格、辅导意愿和账号权限仍彼此独立。",
       ),
     ],
     troubleshooting: [
       {
         problem: t(
           "Panel or completion controls are blocked",
-          "评委或完成控件被阻止",
+          "评审或完成控件被阻止",
         ),
         solution: t(
           "Check active panel membership, recorded qualifications, the chair's current authority and the Interviews feature. History remains readable when interviews are off; writes wait until the module and eligibility permit them.",
-          "检查评委活跃状态、已记录资格、主席当前权限及面试功能。关闭面试后历史仍可读；写入须待模块和资格允许。",
+          "检查评审活跃状态、已记录资格、组长当前权限及面试功能。关闭面试后历史仍可读；写入须待模块和资格允许。",
         ),
       },
     ],
     sources: [
       "src/app/_components/interview-panel-editor.tsx",
       "src/app/_components/interview-management.tsx",
+      "src/app/(tutor)/_components/my-interviews.tsx",
+      "src/app/_components/interview-approval-dialog.tsx",
       "src/server/api/routers/interview-management.ts",
       "src/server/interviews.ts",
     ],
@@ -4571,14 +4573,14 @@ export const managementArticles: HelpArticle[] = [
         t("Choose the evidence-based path", "选择有依据路径"),
         t(
           "If an interview is needed, assign a valid panel and chair using the interview workflow. If the available evidence supports direct acceptance, choose Approve without Interview and read the exact requested grants.",
-          "若需面试，应使用面试流程分配有效评委和主席。若现有证据支持直接接受，选择无需面试批准并阅读准确申请资格授予。",
+          "若需面试，应使用面试流程分配有效评审和组长。若现有证据支持直接接受，选择无需面试批准并阅读准确申请资格授予。",
         ),
       ],
       [
         t("Record the permitted decision", "记录允许的决定"),
         t(
-          "For direct acceptance, enter the required Decision note, review the named applicant, subjects and qualification consequences, then confirm Approve qualification. Rejection follows the interview path: an assigned Admin/Head chair reviews completed panel votes and the required decision note before confirming the panel decision.",
-          "直接接受时，填写必要决定说明，审核具体申请人、科目及资格后果，再确认批准资格。拒绝须使用面试路径：指定管理员或负责人主席审核全部评委投票及必要决定说明后，再确认评委组决定。",
+          "For direct acceptance, enter the required Decision note, review the named applicant, subjects and qualification consequences, then confirm Approve qualification. Rejection follows the interview path: the assigned Admin/Head chair schedules and panelists (including the chair) vote in the Tutor workspace's Interviews tab (#chair-interviews), then the chair opens the application card in Tutor Applications to review completed votes and enter the required decision note before confirming the panel decision.",
+          "直接接受时，填写必要决定说明，审核具体申请人、科目及资格后果，再确认批准资格。拒绝须使用面试路径：由指定管理员或负责人组长在辅导伙伴工作区的“面试”页签（#chair-interviews）排期、包括组长在内的评审投票，随后组长在“辅导伙伴申请”的对应卡片中审核全部投票并填写必要决定说明，再确认评审组决定。",
         ),
       ],
       [
