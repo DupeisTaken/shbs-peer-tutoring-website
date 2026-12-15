@@ -98,7 +98,7 @@ export async function LandingView({
       : []),
   ];
   const joinItems = [
-    { href: "/tutee", label: t("nav.requestTutor"), strong: true },
+    { href: "/tutee", label: t("nav.requestTutor") },
     { href: "/tutor", label: t("nav.becomeTutor") },
     ...(features.CREW ? [{ href: "/crew", label: t("nav.becomeCrew") }] : []),
   ];
@@ -338,16 +338,9 @@ export async function LandingView({
                 panelWidth="wide"
                 compact
                 items={[
-                  {
-                    href: "/signin",
-                    label: t("nav.teamSignin"),
-                    strong: true,
-                  },
-                  ...joinItems.map((item, idx) => ({
+                  ...joinItems.map((item) => ({
                     ...item,
-                    strong: false,
                     group: t("nav.joinProgram"),
-                    separatorBefore: idx === 0,
                   })),
                   ...informationItems.map((item, idx) => ({
                     ...item,
@@ -355,6 +348,10 @@ export async function LandingView({
                     separatorBefore: idx === 0,
                   })),
                 ]}
+                footerAction={{
+                  href: "/signin",
+                  label: t("nav.teamSignin"),
+                }}
               />
             </HeaderMenuGroup>
           }

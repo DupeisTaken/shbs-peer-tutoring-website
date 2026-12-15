@@ -23,6 +23,7 @@ describe("HeaderMenu", () => {
     fireEvent.click(trigger);
     const link = screen.getByRole("link", { name: "English label" });
     expect(link.lang).toBe("en");
+    expect(link.className).not.toContain("mx-1.5");
     expect(link.getAttribute("href")).toBe("/p/synthetic");
     expect(trigger.closest("[lang]")?.getAttribute("lang")).toBe("zh");
     expect(
@@ -127,5 +128,168 @@ describe("HeaderMenu", () => {
     expect(link.textContent).toContain(
       "For school faculty, parents, college staff, and guests",
     );
+  });
+
+  it("groups consecutive items into sections with divider breathing room and anchors footerAction at the bottom", () => {
+    render(
+      <HeaderMenu
+        label="Sign In & Join"
+        panelWidth="wide"
+        compact
+        items={[
+          { href: "/tutee", label: "Request a Tutor", group: "Join the Program" },
+          { href: "/tutor", label: "Become a Tutor", group: "Join the Program" },
+          {
+            href: "/about",
+            label: "About the Program",
+            group: "Access Program Information",
+            separatorBefore: true,
+          },
+          {
+            href: "/privacy",
+            label: "Privacy policy",
+            group: "Access Program Information",
+          },
+        ]}
+        footerAction={{ href: "/signin", label: "Sign In" }}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "Sign In & Join" });
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole("dialog", { name: "Sign In & Join" });
+    const links = Array.from(dialog.querySelectorAll("a"));
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/tutee",
+      "/tutor",
+      "/about",
+      "/privacy",
+      "/signin",
+    ]);
+
+    const joinHeading = screen.getByText("Join the Program");
+    const infoHeading = screen.getByText("Access Program Information");
+    expect(dialog.className).toContain("mt-3");
+    expect(dialog.className).toContain("lg:mt-5");
+    expect(dialog.className).toContain("w-64");
+    expect(joinHeading.className).not.toContain("first:pt-1");
+    expect(joinHeading.className).toContain("pb-0.5");
+    expect(joinHeading.className).toContain("lg:pb-1.5");
+    expect(joinHeading.parentElement?.className).toContain("pt-3");
+    expect(joinHeading.parentElement?.className).toContain("lg:pt-2");
+    expect(infoHeading.className).not.toContain("first:pt-1");
+    expect(infoHeading.parentElement?.className).toContain("border-t");
+    expect(infoHeading.parentElement?.className).toContain("pt-4.5");
+    expect(infoHeading.parentElement?.className).toContain("lg:pt-3.5");
+
+    const signInLink = screen.getByRole("link", { name: "Sign In" });
+    const requestTutorLink = screen.getByRole("link", {
+      name: "Request a Tutor",
+    });
+    expect(requestTutorLink.className).toContain("mx-1.5");
+    expect(signInLink.className).not.toContain("mx-1.5");
+    expect(signInLink.className).toContain("text-accent-700");
+    expect(signInLink.className).toContain("px-3");
+    expect(signInLink.parentElement?.className).toContain("border-t");
+    const arrowIcon = signInLink.querySelector('svg[aria-hidden="true"]');
+    expect(arrowIcon).toBeTruthy();
+    const arrowClass = arrowIcon?.getAttribute("class") ?? "";
+    expect(arrowClass).toContain("rtl:rotate-180");
+    expect(arrowClass).toContain("motion-safe:group-hover/footer:translate-x-0.5");
+    expect(arrowClass).toContain(
+      "motion-safe:rtl:group-hover/footer:-translate-x-0.5",
+    );
+    expect(arrowClass).toContain("motion-reduce:transition-none");
+    fireEvent.click(signInLink);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog", { name: "Sign In & Join" })).toBeNull();
+  });
+
+  it("renders a footerAction-only menu even when items is empty and preserves footerAction lang", () => {
+    render(
+      <div lang="zh">
+        <HeaderMenu
+          label="Account"
+          items={[]}
+          footerAction={{
+            href: "/signin",
+            label: "Sign In",
+            lang: "en",
+          }}
+        />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    const link = screen.getByRole("link", { name: "Sign In" });
+    expect(link.getAttribute("href")).toBe("/signin");
+    expect(link.lang).toBe("en");
+    expect(link.className).toContain("text-accent-700");
+    expect(link.parentElement?.className).not.toContain("border-t");
+  });
+
+  it("omits a stray top divider for children when items is empty and avoids duplicating headings on intra-group separators", () => {
+    const { unmount } = render(
+      <HeaderMenu label="Controls" items={[]}>
+        <p>Only custom controls</p>
+      </HeaderMenu>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Controls" }));
+    const customText = screen.getByText("Only custom controls");
+    expect(customText.parentElement?.className).not.toContain("border-t");
+    unmount();
+
+    render(
+      <HeaderMenu
+        label="Grouped"
+        items={[
+          {
+            href: "/a",
+            label: "Alpha",
+            group: "Resources",
+            separatorBefore: true,
+          },
+          {
+            href: "/b",
+            label: "Beta",
+            group: "Resources",
+            separatorBefore: true,
+          },
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Grouped" }));
+    expect(screen.getAllByText("Resources")).toHaveLength(1);
+    const alphaSection = screen.getByText("Resources").parentElement;
+    expect(alphaSection?.className).not.toContain("border-t");
+    const betaLink = screen.getByRole("link", { name: "Beta" });
+    expect(betaLink.className).toContain("mx-1.5");
+    expect(betaLink.parentElement?.parentElement?.className).toContain(
+      "border-t",
+    );
+  });
+
+  it("renders nothing when items, children, and footerAction are all absent, and separates children from footerAction with a hairline divider", () => {
+    const { container, unmount } = render(
+      <HeaderMenu label="Empty" items={[]} />,
+    );
+    expect(container.firstChild).toBeNull();
+    unmount();
+
+    render(
+      <HeaderMenu
+        label="Controls"
+        items={[]}
+        footerAction={{ href: "/signin", label: "Sign In" }}
+      >
+        <p>Custom controls</p>
+      </HeaderMenu>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Controls" }));
+    const customText = screen.getByText("Custom controls");
+    expect(customText.parentElement?.className).not.toContain("border-t");
+    const signInLink = screen.getByRole("link", { name: "Sign In" });
+    expect(signInLink.parentElement?.className).toContain("border-t");
   });
 });

@@ -272,12 +272,18 @@ export function SelectorRecipe({ locale }: { locale: "en" | "zh" }) {
                   className="popover-surface absolute left-0 z-30 mt-2 w-[min(15.5rem,calc(100vw-2rem))] p-1.5"
                 >
                   <div className="divide-y divide-slate-100">
-                    {menuGroups.map((group) => (
+                    {menuGroups.map((group, groupIndex) => (
                       <div
                         key={group.key}
-                        className="py-1 first:pt-0.5 last:pb-0.5"
+                        className={
+                          groupIndex === 0
+                            ? "pt-3 pb-1.5 lg:pt-2"
+                            : groupIndex === menuGroups.length - 1
+                              ? "pt-4.5 lg:pt-3.5"
+                              : "pt-4.5 pb-1.5 lg:pt-3.5"
+                        }
                       >
-                        <p className="px-2.5 pt-1 pb-1 text-[10.5px] font-semibold tracking-wider text-slate-500 uppercase">
+                        <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-wider text-slate-600 uppercase lg:pb-1.5">
                           {group.title}
                         </p>
                         <div className="grid gap-0.5">
@@ -293,10 +299,10 @@ export function SelectorRecipe({ locale }: { locale: "en" | "zh" }) {
                                     .closest("details")
                                     ?.removeAttribute("open");
                                 }}
-                                className={`focus-visible:ring-accent-500 flex min-h-11 w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm font-medium transition focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 ${
+                                className={`focus-visible:ring-accent-500 mx-1.5 flex min-h-11 items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-8 ${
                                   active
                                     ? "bg-accent-50 text-accent-800"
-                                    : "text-slate-700 hover:bg-slate-50 hover:text-slate-950"
+                                    : "text-slate-700 hover:bg-slate-100/80 hover:text-slate-950"
                                 }`}
                               >
                                 <span className="min-w-0 truncate">

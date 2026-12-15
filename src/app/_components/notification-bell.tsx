@@ -220,7 +220,7 @@ export function NotificationBell({
 
       <div
         ref={panelRef}
-        className="popover-surface absolute end-0 z-30 mt-2 hidden w-[min(24rem,calc(100vw-2rem))] overflow-hidden group-open:block"
+        className="popover-surface absolute end-0 z-30 mt-3 hidden w-[min(24rem,calc(100vw-2rem))] overflow-hidden group-open:block lg:mt-5"
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
           <span className="text-sm font-semibold text-slate-900">
