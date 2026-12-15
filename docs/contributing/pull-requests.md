@@ -3,7 +3,12 @@
 Keep a change focused on its linked [issue](issues.md). Lead the PR description
 with the concrete problem and resulting behavior; list the checks, source revision
 and any unverified scope. Close delivered issues through the PR, while leaving
-broader trackers open until their full scope is complete.
+broader trackers open until their full scope is complete. Before opening or
+merging a PR that changes real functionality or UI, check whether the
+[Help catalogue and handbooks](help-catalogue.md#add-or-update-a-guide) (EN/ZH
+guides, account-setup content, capture recipes, regenerated exports, and
+source-fingerprint advisories) need matching updates and record the outcome in
+the [handoff record](verification.md#handoff-record).
 
 For delegated work, the lead integrates the changes, verifies them locally and
 batches them into one push. Check queued and active runs before opening a PR,

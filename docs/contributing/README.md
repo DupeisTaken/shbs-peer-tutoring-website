@@ -24,8 +24,11 @@ operate it. Proposed designs stay in issues until reviewed and delivered.
    when fixing bugs or changing domain invariants), and run the
    [required checks](verification.md#required-checks).
    UI changes also need screenshots of the gallery and affected real pages.
-5. Update the owning documentation and prepare a [PR](pull-requests.md) with its
-   linked issue, source revision, checked cases, results and unverified scope.
+5. Update the owning documentation — including the
+   [Help catalogue and handbooks](help-catalogue.md#add-or-update-a-guide)
+   whenever real functionality or UI changes — and prepare a
+   [PR](pull-requests.md) with its linked issue, source revision, checked
+   cases, results and unverified scope.
 
 ## Working principles
 

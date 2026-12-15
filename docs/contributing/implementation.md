@@ -84,6 +84,12 @@ components and domain tests before extending them.
    When adding or changing pure domain rules, parsers, permissions, formatting or
    state transitions, consider adding or updating the owning
    [property-based regression suite](verification.md#property-based-regression-suites).
+   Whenever a change alters real user-facing functionality or UI screens/controls,
+   check and update affected EN/ZH guides and account-setup content in
+   `src/lib/help/*`, update `scripts/help-capture-recipes.ts` if screens or
+   controls changed, regenerate exports with `npm run help:export`, and verify
+   with `npm run help:check` / `npm run docs:check` per
+   [Help catalogue maintenance](help-catalogue.md#add-or-update-a-guide).
 
 For a named deletion, this adapter follows the existing
 [Announcements integration](<../../src/app/(admin)/admin/announcements/page.tsx>).
