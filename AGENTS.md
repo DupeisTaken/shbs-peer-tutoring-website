@@ -9,6 +9,7 @@ design conventions, implementation recipes, verification and documentation rules
 - [Design conventions](docs/contributing/design.md) and [interaction patterns](docs/contributing/interaction-patterns.md)
 - [Add an action or feature](docs/contributing/implementation.md#add-an-action-or-feature)
 - [Required checks and handoff](docs/contributing/verification.md#required-checks); when fixing bugs or changing domain invariants, consider adding or updating [property-based regression tests](docs/contributing/verification.md#property-based-regression-suites)
+- [Help catalogue and handbooks](docs/contributing/help-catalogue.md#add-or-update-a-guide): whenever implementing real functionality or UI changes, check and update affected EN/ZH guides, account-setup content, capture recipes and exports (`npm run help:export`, `npm run help:check`)
 
 Use the [documentation hub](docs/README.md) to find current technical reference
 and user/operator guides. Inspect the checkout, branch, revision and working-tree

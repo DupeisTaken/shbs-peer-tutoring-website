@@ -1,31 +1,52 @@
 # Maintain the visual help catalogue
 
 The maintained article records live in
-[`src/lib/help`](../../src/lib/help). Participant and management records share
-one [schema](../../src/lib/help/types.ts). The website, GitHub Markdown editions
-and downloadable PDF handbooks consume those same records. Keep task-specific
-directions, prerequisites, outcomes and troubleshooting together. Each article's
-`sources` and `covers` fields make functional coverage reviewable.
+[`src/lib/help`](../../src/lib/help) (`participant-content.ts`,
+`management-content.ts`, and cross-role `account-setup-content.ts`). Participant
+and management records share one [schema](../../src/lib/help/types.ts). The
+website, GitHub Markdown editions and downloadable PDF handbooks consume those
+same records. Keep task-specific directions, prerequisites, outcomes and
+troubleshooting together. Each article's `sources` and `covers` fields make
+functional coverage reviewable.
+
+Whenever a change alters real user-facing functionality, workflows, permissions,
+routes, or UI screens/controls, check and update the affected Help catalogue
+guides, account-setup handbook content, screenshot capture recipes, and exported
+Markdown guides in the same PR.
 
 ## Add or update a guide
 
 1. Inspect the actual source and current UI, including the existing role and
    approval checks. The catalogue describes those checks without changing them.
-2. Update both English and Chinese records using the website's participant names
-   and exact visible controls (aligned with [writing UI copy](design.md#writing-ui-copy)).
-   Prefer a verb-led task title. Link related guides by slug; unavailable related
-   guides are filtered on the server. Set `category` when the task differs from
-   its audience's default grouping, and set `requiresPrivateLink` for email-only
-   workflows so readers use their own link.
+   Run `npm run help:check` to see any source-fingerprint drift advisory listing
+   tracked files touched by your change.
+2. Update both English and Chinese records across
+   [`src/lib/help/`](../../src/lib/help) — role guides (`participant-content.ts`,
+   `management-content.ts`) and cross-role account-setup content
+   (`account-setup-content.ts`) — using the website's participant names and
+   exact visible controls (aligned with
+   [writing UI copy](design.md#writing-ui-copy)). Keep each guide's `sources`
+   and `covers` metadata accurate, prefer a verb-led task title, link related
+   guides by slug (unavailable related guides are filtered on the server), set
+   `category` when the task differs from its audience's default grouping, and
+   set `requiresPrivateLink` for email-only workflows so readers use their own
+   link.
 3. Keep every step's screenshot ID (`<guide-slug>-step-<one-based-number>`, plus
-   optional `-view-2`, `-view-3` supplements) accurate, and add `focus` or
-   bilingual `callouts` only when they meet the
+   optional `-view-2`, `-view-3` supplements) accurate, and check/update
+   screenshot capture recipes (routes, pre-capture steps, crop targets, and
+   `callouts`) in
+   [`scripts/help-capture-recipes.ts`](../../scripts/help-capture-recipes.ts)
+   whenever screens, tabs, dialogs, or controls change. Add `focus` or bilingual
+   `callouts` only when they meet the
    [highlight policy](#capture-receipts-crops-callouts-and-privacy) below.
-4. Regenerate the Markdown exports and verify:
+4. Regenerate the Markdown exports and verify with `npm run help:check` (or full
+   `npm run docs:check`), checking PDF font coverage if new Chinese characters
+   were added and reviewing any source-fingerprint drift advisory per
+   [Freshness and regression checks](#freshness-and-regression-checks):
 
 ```sh
 npm run help:export
-npm run help:check
+npm run help:check   # standalone check; also run inside npm run docs:check
 ```
 
 Complete the normal [required checks](verification.md#required-checks) for
@@ -198,9 +219,13 @@ environment.
   and validates every baked JPEG's SHA-256, dimensions, bindings and callouts
   whenever screenshots are present (pass `--require-captures` to enforce
   baked binaries).
-- Source-file fingerprint drift is reported as an advisory during `help:check`
-  so unrelated PRs are not blocked; run `npm run help:check-sources` to enforce
-  zero drift during a Help refresh, and record reviewed fingerprints with:
+- Source-file fingerprint drift against `docs/guides/help/source-fingerprints.json`
+  is reported as an advisory during `help:check` so unrelated PRs are not
+  blocked — treat that list as a review prompt whenever a change touches tracked
+  UI, copy, or workflow sources, updating affected guides and capture recipes in
+  the same PR. Run `npm run help:check-sources` to enforce zero drift during a
+  Help refresh, and record reviewed fingerprints (only after affected guides and
+  captures have been reviewed) with:
 
 ```sh
 npx tsx scripts/check-help-captures.ts --record-sources --review-note="Reviewed affected guides"

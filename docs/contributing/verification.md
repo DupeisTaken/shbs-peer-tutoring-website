@@ -29,6 +29,7 @@ Run all commands from the repository root:
 | Demo seed | Run twice on a disposable DB, then `npx tsx --conditions=react-server prisma/verify-demo.ts` |
 | Interface copy | Update every catalog in `messages/` per [Writing UI copy](design.md#writing-ui-copy) and run `npx vitest run src/i18n --maxWorkers=1` |
 | User interface | Desktop/mobile EN/ZH screenshots and checks of interaction, loading, errors and permissions |
+| User-facing behavior or UI (Help & handbooks) | Review affected `src/lib/help/*` guides and `scripts/help-capture-recipes.ts`, run `npm run help:export`, and verify with `npm run help:check` / `npm run docs:check` (watch source-fingerprint drift advisories; see [Help catalogue](help-catalogue.md#add-or-update-a-guide)) |
 
 Integration tests reset fixtures. Use the isolated loopback `shbs_shipping_test`
 database per [test setup](local-development.md#5-run-the-tests); never run
@@ -186,6 +187,11 @@ main-branch runs, manual campaigns and other repos share the same pool.
   collapsed before/after logs in ignored `outputs/` or `.validation/` — never
   commit reports, screenshots or browser session logs. Preserve earlier reports as
   historical evidence rather than rewriting them.
+- Check whether the UI change affects any Help guide steps, visible control
+  names, or screenshot capture recipes per
+  [Help catalogue maintenance](help-catalogue.md#add-or-update-a-guide),
+  regenerating exports with `npm run help:export` and reviewing `npm run help:check`
+  source-fingerprint advisories.
 
 ## UI pattern gallery
 
@@ -321,5 +327,8 @@ In the PR description, record:
   desktop/mobile) and exact commands/results.
 - Full-suite runs separately from focused reruns, current evidence separately from
   historical reports, and any remaining unverified scope.
+- Help catalogue and handbook status for functionality or UI changes (updated
+  guides/recipes and `npm run help:export` / `npm run help:check` results, or why
+  no Help update was needed, noting any source-fingerprint drift advisory).
 - Keep local evidence in ignored `outputs/` or `.validation/`; see
   [documentation ownership](documentation.md#historical-evidence-and-continuation-notes).

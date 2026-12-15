@@ -25,11 +25,18 @@ specific section links for long references.
 Edit Markdown directly; it remains readable without compilation. Update the existing
 section when behavior changes rather than appending a feature diary or a page per fix.
 Run `npm run docs:check` for links, headings, guide discoverability, ownership
-regressions, user roles and issue forms. It does not fetch external links or establish
-application behavior. Follow [required checks](verification.md#required-checks) too.
+regressions, user roles, issue forms and Help catalogue checks (`help:check`).
+It does not fetch external links or establish application behavior. Follow
+[required checks](verification.md#required-checks) too.
 
 The [Help catalogue](../guides/help/README.md) is generated from bilingual
-application records so website, Markdown and PDF editions stay aligned.
+application records (`src/lib/help/*`) so website, Markdown and PDF editions
+stay aligned. Whenever a change alters real functionality or UI, check and
+update affected EN/ZH guides and account-setup content, update
+`scripts/help-capture-recipes.ts` when screens or controls change, regenerate
+Markdown exports with `npm run help:export`, and verify with `npm run help:check`
+/ `npm run docs:check` (reviewing `source-fingerprints.json` drift advisories)
+per [Help catalogue maintenance](help-catalogue.md#add-or-update-a-guide).
 Only the generated Markdown editions and lightweight JSON manifests
 (`captures.json`, `coverage.json`, `source-fingerprints.json`) are committed in
 `docs/guides/help/`, verified by `help:check`. Screenshot JPEGs
@@ -40,9 +47,9 @@ Only the generated Markdown editions and lightweight JSON manifests
 so Git stays free of large binary blobs.
 These JSON manifests are the specific exception to the Markdown-only maintained
 documentation policy; arbitrary images, PDFs and reports remain local evidence.
-Follow the [capture procedure](help-catalogue.md) when updating guides or baking
-screenshots; additional review screenshots and reports still belong in ignored
-local evidence.
+Follow the [capture procedure](help-catalogue.md) when baking screenshots;
+additional review screenshots and reports still belong in ignored local
+evidence.
 
 ## Historical evidence and continuation notes
 
