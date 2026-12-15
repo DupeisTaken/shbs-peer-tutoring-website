@@ -110,12 +110,8 @@ export async function UserAvatar({
         <ChevronDownIcon className="group-open:text-accent-600 hidden h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180 lg:block" />
       </summary>
 
-      <div
-        className={`popover-surface absolute right-0 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] overflow-y-auto p-3 ${
-          compactAtDesktop ? "lg:p-2.5" : ""
-        }`}
-      >
-        <div className="border-b border-slate-100 pb-2.5">
+      <div className="popover-surface absolute end-0 z-30 mt-3 max-h-[calc(100dvh-8.75rem)] w-[min(15.5rem,calc(100vw-2rem))] overflow-y-auto p-1.5 lg:mt-4.5 lg:max-h-[calc(100dvh-5.25rem)]">
+        <div className="border-b border-slate-100 px-2.5 pt-2 pb-2.5">
           <p className="truncate text-sm font-semibold text-slate-900">
             {name}
           </p>
@@ -131,22 +127,18 @@ export async function UserAvatar({
           {grouped.map((section) => (
             <div
               key={section.group}
-              className={`py-2 ${compactAtDesktop ? "lg:py-1.5" : ""}`}
+              className="pt-4.5 pb-1.5 lg:pt-3.5"
             >
-              <p className="px-2 pb-1 text-[11px] font-semibold tracking-wide text-slate-600 uppercase">
+              <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-wider text-slate-600 uppercase lg:pb-1.5">
                 {section.title}
               </p>
-              <div
-                className={`grid gap-0.5 ${
-                  compactAtDesktop ? "lg:gap-0" : ""
-                }`}
-              >
+              <div className="grid gap-0.5">
                 {section.items.map((item) => (
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`nav-link flex min-h-11 items-center text-sm ${
-                      compactAtDesktop ? "lg:min-h-0 lg:py-1.5" : ""
+                    className={`nav-link mx-1.5 flex min-h-11 items-center rounded-lg px-2.5 text-sm text-slate-700 hover:bg-slate-100/80 hover:text-slate-950 ${
+                      compactAtDesktop ? "lg:min-h-8 lg:py-1.5" : ""
                     }`}
                   >
                     {item.label}
@@ -156,14 +148,10 @@ export async function UserAvatar({
             </div>
           ))}
         </div>
-        <div
-          className={`border-t border-slate-100 pt-2 ${
-            compactAtDesktop ? "lg:pt-1.5" : ""
-          }`}
-        >
+        <div className="border-t border-slate-100 pt-2">
           <SignOutButton
-            className={`btn-secondary min-h-11 w-full ${
-              compactAtDesktop ? "lg:min-h-0 lg:py-1.5" : ""
+            className={`btn-secondary min-h-11 w-full rounded-lg ${
+              compactAtDesktop ? "lg:min-h-8 lg:py-1.5" : ""
             }`}
           />
         </div>

@@ -212,4 +212,10 @@ it("includes the viewer role background description under Follow the Program whe
   const link = menu.getByRole("link", { name: /nav\.viewerSignup/ });
   expect(link.getAttribute("href")).toBe("/viewer");
   expect(link.textContent).toContain("viewerSignupHelp");
+
+  const allHrefs = menu
+    .getAllByRole("link")
+    .map((el) => el.getAttribute("href"));
+  expect(allHrefs[0]).toBe("/tutee");
+  expect(allHrefs[allHrefs.length - 1]).toBe("/signin");
 });

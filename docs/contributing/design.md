@@ -314,14 +314,24 @@ so keyboard navigation, screen-reader announcements and OS mobile pickers stay i
   `UserAvatar`, `ThemeSwitcher`, `NotificationBell` and workspace switchers) share the
   sculpted `.popover-surface` card (`rounded-xl border border-slate-200/90 bg-white
   shadow-xl shadow-slate-900/10 ring-1 ring-slate-900/5`) and rotating `ChevronDownIcon`
-  triggers with `DetailsAutoClose` or Escape/outside-click handling. Keep in-flow
-  collapsible sections (`DisclosureSection` / `DisclosureIcon`) visually distinct from
-  floating menus.
+  triggers with `DetailsAutoClose` or Escape/outside-click handling. Header popovers
+  clear the header's bottom hairline cleanly (`mt-3 lg:mt-5` on compact `32 px`
+  triggers, `mt-3 lg:mt-4.5` on `UserAvatar`, `mt-2 lg:mt-4` on `WorkspaceSwitcher`)
+  with `100dvh` height budgets rather than straddling the header border. Grouped menus
+  keep more vertical breathing room above each uppercase section heading than between
+  that heading and its items (`pt-3 lg:pt-2` on titled first sections, omitted when
+  untitled; `pt-4.5 lg:pt-3.5` below dividers; `pt-1 pb-0.5 lg:pb-1.5 text-[11px]`
+  `text-slate-600` headings; `min-h-11 lg:min-h-8` text rows or `40 px` icon-chip rows
+  in `WorkspaceSwitcher`), align section headings and top-level footer actions on the
+  outer inner rail inside `p-1.5`, and inset titled text-only child rows symmetrically
+  (`mx-1.5`) so hover pills stay centered while reinforcing parent-child hierarchy. Keep
+  in-flow collapsible sections (`DisclosureSection` / `DisclosureIcon`) visually
+  distinct from floating menus.
 
 ## Mobile header hierarchy
 
 - Pair the official PT `BrandMark` logo with a bold franchise-style wordmark (`text-xl font-bold tracking-tight lg:text-lg`) inside the `(Logo) Title ⌄` workspace switcher across signed-in workspaces (`Management` for staff, `Program Overview` for Viewers/read-only observers, `Tutor`, `Tutee`, `Crew`, `Translations`, `Help Center`, `Signup Forms` on signup routes, and the configured site title on signed-in Program Home). Clicking opens an access-gated selector for the user's other authorized areas plus `Program Home` and `Help Center`, omitting whichever area is currently open and keeping `Signup Forms` out of the selector.
-- Program Home (`/`) is the default entry for both guests and signed-in accounts (suspended accounts still redirect to `/suspended`). Show the configured program title (`SHBS Peer Tutoring`) beside the PT logo. For guests, merge `Sign In`, `Join the Program`, and `Access Program Information` into one far-right `Sign In & Join` menu after `?`, `Theme`, and `Language`; when signed in, hide guest actions, show the workspace switcher and account menu, and replace signup CTAs/links with direct workspace entry links (`Enter Tutor Page`, `Enter Tutee Page`, `Enter Crew Page`, etc.) whenever the account already holds that role.
+- Program Home (`/`) is the default entry for both guests and signed-in accounts (suspended accounts still redirect to `/suspended`). Show the configured program title (`SHBS Peer Tutoring`) beside the PT logo. For guests, merge `Join the Program`, `Access Program Information`, and a bottom `Sign In` footer action into one far-right `Sign In & Join` menu after `?`, `Theme`, and `Language`; when signed in, hide guest actions, show the workspace switcher and account menu, and replace signup CTAs/links with direct workspace entry links (`Enter Tutor Page`, `Enter Tutee Page`, `Enter Crew Page`, etc.) whenever the account already holds that role.
 - Public signup forms (`/tutee-signup`, `/tutor-signup`, `/crew-signup`, `/viewer-signup`, `/register` and their confirmation/appeal routes) show `Signup Forms` beside the PT logo (using `WorkspaceHeader` when signed in and `PublicHeader` when signed out) while keeping `Signup Forms` out of the workspace switcher selection.
 - On desktop (`lg+`), keep the signed-in right-side order unified with mobile Row 2: **Help Center (`?`, hidden when already on `/help`) → Theme → Language → Notifications (Bell) `|` Account identity menu (`Name` / `@username · Role ⌄`, no circular avatar, far right)**, using soft circular `32px` desktop utility badges and a compact pill language selector.
 - Both `WorkspaceHeader` and `PublicHeader` act as the top-tier supervising chrome across every workspace (`max-w-7xl` with `px-3 sm:px-4 lg:px-6`, `border-t-[2.5px] border-t-[color:var(--action-background)]`, `bg-white/95` and a subtle bottom shadow) so the global bar keeps balanced outer side margins on desktop, stays horizontally steady across route changes, aligns flush with `max-w-7xl` Management, and visually supervises `max-w-6xl` Tutor/Tutee/Translations/Help and `max-w-5xl` Crew/Workflow/Home beneath it.

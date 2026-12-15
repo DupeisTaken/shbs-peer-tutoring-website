@@ -206,13 +206,24 @@ export function WorkspaceSwitcher({
 
       <nav
         aria-label={menuLabel}
-        className="popover-surface absolute left-1/2 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto p-1.5 lg:left-0 lg:translate-x-0"
+        className="popover-surface absolute left-1/2 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto p-1.5 lg:left-0 lg:mt-4 lg:translate-x-0"
       >
         <div className="divide-y divide-slate-100">
-          {sections.map((section) => (
-            <div key={section.key} className="py-1 first:pt-0.5 last:pb-0.5">
+          {sections.map((section, sectionIndex) => (
+            <div
+              key={section.key}
+              className={
+                sections.length === 1
+                  ? undefined
+                  : sectionIndex === 0
+                    ? "pt-3 pb-1.5 lg:pt-2"
+                    : sectionIndex === sections.length - 1
+                      ? "pt-4.5 lg:pt-3.5"
+                      : "pt-4.5 pb-1.5 lg:pt-3.5"
+              }
+            >
               {sections.length > 1 ? (
-                <p className="px-2.5 pt-1 pb-1 text-[10.5px] font-semibold tracking-wider text-slate-500 uppercase">
+                <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold tracking-wider text-slate-600 uppercase lg:pb-1.5">
                   {section.title}
                 </p>
               ) : null}
@@ -222,7 +233,7 @@ export function WorkspaceSwitcher({
                     key={item.id}
                     href={item.href}
                     prefetch={false}
-                    className="group/item focus-visible:ring-accent-500 flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 hover:text-slate-950 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 lg:text-[13.5px]"
+                    className="group/item focus-visible:ring-accent-500 flex min-h-11 items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100/80 hover:text-slate-950 focus-visible:ring-2 focus-visible:outline-hidden lg:min-h-9 lg:text-[13.5px]"
                   >
                     <span className="group-hover/item:bg-accent-50 group-hover/item:text-accent-700 flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-600 transition">
                       <AreaIcon id={item.id} />

@@ -180,7 +180,9 @@ export function ThemeSwitcher({
           ref={panelRef}
           role="dialog"
           aria-label={t("components.theme.label")}
-          className="popover-surface absolute right-0 z-30 mt-2 w-44 p-3"
+          className={`popover-surface absolute right-0 z-30 w-44 p-3 ${
+            compact ? "mt-5" : compactAtDesktop ? "mt-3 lg:mt-5" : "mt-2"
+          }`}
         >
           <p className="pb-2 text-xs font-medium text-slate-500">
             {t("components.theme.label")}
