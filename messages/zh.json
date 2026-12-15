@@ -3008,7 +3008,8 @@
         "none": "— 无 —"
       },
       "help": {
-        "preferredContact": "告诉我们就辅导匹配联系你的最佳方式和时间。"
+        "preferredContact": "告诉我们就辅导匹配联系你的最佳方式和时间。",
+        "multiSubjectAvailability": "申请 {count} 门科目时，请至少选择 {count} 个可用时间段。"
       },
       "noSlots": "目前还没有发布任何时间段，请稍后再来查看。",
       "agree": "我已阅读并同意遵守 <policy>{appTitle} 政策</policy>。",
@@ -5463,7 +5464,9 @@
       "save": "保存可用时间",
       "saving": "正在保存…",
       "saved": "可用时间已保存。",
-      "refreshFailed": "可用时间已保存，但刷新失败。请重试以查看最新时段。"
+      "refreshFailed": "可用时间已保存，但刷新失败。请重试以查看最新时段。",
+      "multiSubjectHelp": "由于你的申请包含 {count} 门有效科目，请至少选择 {count} 个可用时段。",
+      "selectAtLeastForSubjects": "你的申请包含 {count} 门有效科目，请至少选择 {count} 个启用中的时段。"
     }
   },
   "accountProfile": {
@@ -9320,7 +9323,8 @@
     "selectDate": "请选择日期。",
     "enterId": "请输入记录 ID。",
     "enterPastDate": "请输入过去的有效日期和时间。",
-    "enterDurationRange": "请输入 {min} 到 {max} 之间的整数分钟数。"
+    "enterDurationRange": "请输入 {min} 到 {max} 之间的整数分钟数。",
+    "selectAtLeastSlotsForSubjects": "申请 {count} 门科目时请至少选择 {count} 个时间段。"
   },
   "disciplineIndicators": {
     "standingSummary": "纪律状态：{red} 张红牌，{yellow} 张黄牌（已满 {filled}/{total} 格）",

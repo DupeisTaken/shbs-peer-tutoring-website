@@ -254,6 +254,9 @@ export async function stageStudentSignupIntent(
       tx,
       posted,
       stageRetainedSubjectIds,
+      undefined,
+      "WRITE",
+      stagedDropped.subjectIds,
     );
     const fields = (await getSignupSettings(tx)).tutee;
     const input = { ...normalizeTuteeFields(posted, fields), ...answers };
@@ -581,6 +584,9 @@ export async function completeStudentSignupIntent(
     tx,
     posted,
     retainedSubjectIds,
+    undefined,
+    "WRITE",
+    dropped.subjectIds,
   );
   const fields = (await getSignupSettings(tx)).tutee;
   // Normalize once for current answers, retaining locked hidden second choices. Staged

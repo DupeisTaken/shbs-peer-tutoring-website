@@ -3,7 +3,11 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { surveyInput } from "~/lib/student-signup";
+import {
+  INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
+  hasEnoughTuteeAvailabilitySlots,
+  surveyInput,
+} from "~/lib/student-signup";
 import { validateChoices, type ChoiceValidationMode } from "./student-signup-validation";
 import {
   currentStudentSignupPayload,
@@ -255,6 +259,7 @@ export async function normalizeStudentSignupAnswers(
   retainedSubjectIds: string[] = [],
   previous?: z.infer<typeof studentSignupAnswersInput>,
   mode: ChoiceValidationMode = "WRITE",
+  droppedSubjectIds: string[] = [],
 ) {
   if (mode === "WRITE") await lockEntity(tx, "signup-fields");
   const fields = (await getSignupSettings(tx)).tutee;
@@ -354,6 +359,23 @@ export async function normalizeStudentSignupAnswers(
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Choose distinct active subjects and available time slots.",
+    });
+  const activeDroppedIds = droppedSubjectIds.filter((subjectId) =>
+    [answers.firstChoiceId, answers.secondChoiceId].includes(subjectId),
+  );
+  if (
+    !hasEnoughTuteeAvailabilitySlots(
+      answers.slotIds,
+      [answers.firstChoiceId, answers.secondChoiceId],
+      {
+        availabilityRequired: fields.availability === "required",
+        droppedSubjectIds: activeDroppedIds,
+      },
+    )
+  )
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
     });
   // JSON removes undefined optional answers; current projection treats omission as clearing.
   return JSON.parse(
@@ -500,6 +522,18 @@ export async function editStudentSignupAnswers(
         code: "CONFLICT",
         message: "SIGNUP_ASSIGNMENT_UNKNOWN",
       });
+    const postedSelected = [
+      input.answers.firstChoiceId,
+      input.answers.secondChoiceId,
+    ].filter(Boolean);
+    if (
+      !management &&
+      lockedSubjectIds.some((subjectId) => !postedSelected.includes(subjectId))
+    )
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "SIGNUP_ASSIGNED_SUBJECT_LOCKED",
+      });
     const answers = await normalizeStudentSignupAnswers(
       tx,
       input.answers,
@@ -510,6 +544,8 @@ export async function editStudentSignupAnswers(
           ]
         : retainedSubjectIds,
       previous,
+      "WRITE",
+      dropped.subjectIds,
     );
     const selected = [answers.firstChoiceId, answers.secondChoiceId].filter(
       Boolean,

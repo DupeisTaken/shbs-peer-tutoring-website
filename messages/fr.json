@@ -3008,7 +3008,8 @@
         "none": "— aucun —"
       },
       "help": {
-        "preferredContact": "Indiquez-nous le meilleur moyen et moment pour vous contacter au sujet de votre tutorat."
+        "preferredContact": "Indiquez-nous le meilleur moyen et moment pour vous contacter au sujet de votre tutorat.",
+        "multiSubjectAvailability": "Sélectionnez au moins {count} créneaux horaires disponibles pour vos {count} matières demandées."
       },
       "noSlots": "Aucun créneau n'est encore publié. Revenez plus tard.",
       "agree": "J'ai lu et j'accepte de respecter la <policy>politique {appTitle}</policy>.",
@@ -5463,7 +5464,9 @@
       "save": "Enregistrer les disponibilités",
       "saving": "Enregistrement…",
       "saved": "Disponibilités enregistrées.",
-      "refreshFailed": "Les disponibilités ont été enregistrées, mais l’actualisation a échoué. Réessayez pour afficher les derniers créneaux."
+      "refreshFailed": "Les disponibilités ont été enregistrées, mais l’actualisation a échoué. Réessayez pour afficher les derniers créneaux.",
+      "multiSubjectHelp": "Comme votre demande comprend {count} matières actives, sélectionnez au moins {count} créneaux horaires.",
+      "selectAtLeastForSubjects": "Choisissez au moins {count} créneaux horaires actifs pour vos {count} matières actives."
     }
   },
   "accountProfile": {
@@ -9320,7 +9323,8 @@
     "selectDate": "Sélectionnez une date.",
     "enterId": "Saisissez un identifiant d’enregistrement.",
     "enterPastDate": "Saisissez une date et une heure valides dans le passé.",
-    "enterDurationRange": "Saisissez un nombre entier de minutes compris entre {min} et {max}."
+    "enterDurationRange": "Saisissez un nombre entier de minutes compris entre {min} et {max}.",
+    "selectAtLeastSlotsForSubjects": "Sélectionnez au moins {count} créneaux horaires pour {count} matières demandées."
   },
   "disciplineIndicators": {
     "standingSummary": "Statut disciplinaire : {red} rouge, {yellow} jaune ({filled} sur {total} cases)",

@@ -136,7 +136,7 @@ After confirmation:
 ### Apply and confirm
 
 1. Open **Request a Tutor** on the home page or tutee workspace header when intake is open.
-2. Fill in your name, email, contact preference, subjects, and availability; scroll through and sign the current tutee policy.
+2. Fill in your name, email, contact preference, subjects, and availability (when requesting two or more subjects, select at least as many available time slots as requested subjects); scroll through and sign the current tutee policy.
 3. Click **Save and verify email**. Your first eligible submission sets your queue priority.
 4. Follow **Submit request → Verify email → Finish account review**: enter the 4-digit email code (or confirm the email link), then click **Finish account review** from the invitation popup to complete `/register-account` and set any missing credentials.
 5. Open **Tutee → Requests** from the workspace switcher to verify your confirmed request.

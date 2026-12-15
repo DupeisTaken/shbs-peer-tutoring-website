@@ -1335,3 +1335,106 @@ it("surfaces periodChanged instead of silently retargeting draftTerm if the user
     ).toBe(false),
   );
 });
+
+it("requires at least 2 availability time slots when a tutee selects 2 subjects", async () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [
+        { id: "math", name: "Math" },
+        { id: "physics", name: "Physics" },
+      ],
+      slots: [
+        { id: "slot-mon", label: "Mon A", dayOfWeek: 1, startMin: 900, endMin: 960 },
+        { id: "slot-wed", label: "Wed A", dayOfWeek: 3, startMin: 900, endMin: 960 },
+      ],
+      fields: signupSettings({
+        tutee: {
+          preferredContact: "optional",
+          phone: "hidden",
+          gradeLevel: "hidden",
+          signatureName: "hidden",
+          secondSubject: "optional",
+          availability: "required",
+        },
+      }).tutee,
+    },
+    refetch: mocks.retry,
+  });
+
+  const view = render(<SignupForm />);
+  fireEvent.change(
+    screen.getByLabelText("firstName signupFields.required"),
+    { target: { value: "Alex" } },
+  );
+  fireEvent.change(
+    screen.getByLabelText("lastName signupFields.optional"),
+    { target: { value: "Lin" } },
+  );
+  fireEvent.change(view.container.querySelector('input[type="email"]')!, {
+    target: { value: "alex@example.test" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/public\.signup\.fields\.firstChoice/),
+    { target: { value: "math" } },
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields\.labels\.secondSubject/),
+    { target: { value: "physics" } },
+  );
+  // Guidance note appears for 2 requested subjects.
+  expect(
+    screen.getByText("public.signup.help.multiSubjectAvailability"),
+  ).toBeTruthy();
+
+  // Select only 1 slot and accept policy -> submit must be blocked with multi-subject error.
+  fireEvent.click(screen.getByLabelText(/Mon A/));
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.submit(view.container.querySelector("form")!);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("selectAtLeastSlotsForSubjects")).toBeTruthy();
+
+  // Select a second slot -> submit succeeds with both slots.
+  fireEvent.click(screen.getByLabelText(/Wed A/));
+  fireEvent.submit(view.container.querySelector("form")!);
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    firstChoiceId: "math",
+    secondChoiceId: "physics",
+    slotIds: ["slot-mon", "slot-wed"],
+  });
+});
+
+it("blocks submission setup when secondSubject and availability are both required but only 1 active slot exists", () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [
+        { id: "math", name: "Math" },
+        { id: "physics", name: "Physics" },
+      ],
+      slots: [
+        { id: "slot-mon", label: "Mon A", dayOfWeek: 1, startMin: 900, endMin: 960 },
+      ],
+      fields: signupSettings({
+        tutee: {
+          preferredContact: "optional",
+          phone: "hidden",
+          gradeLevel: "hidden",
+          signatureName: "hidden",
+          secondSubject: "required",
+          availability: "required",
+        },
+      }).tutee,
+    },
+    refetch: mocks.retry,
+  });
+
+  render(<SignupForm />);
+  expect(screen.getByRole("status").textContent).toContain("setup");
+  expect(
+    screen
+      .getAllByRole("textbox")
+      .every((input) => input.matches(":disabled")),
+  ).toBe(true);
+});

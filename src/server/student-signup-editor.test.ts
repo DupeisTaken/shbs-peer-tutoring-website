@@ -71,7 +71,7 @@ async function fixture() {
     preferredContact: "Original contact",
     firstChoiceId: "math",
     secondChoiceId: "science",
-    slotIds: ["monday"],
+    slotIds: ["monday", "tuesday"],
     signatureName: "Original Signature",
     agreed: true,
     policyRevision: policy.revision,
@@ -85,7 +85,7 @@ async function fixture() {
       secondChoiceId: "science",
       intakeTermId: "signup-edit-term",
       signupSource: "SELF_SERVICE",
-      availabilities: { create: { slotId: "monday" } },
+      availabilities: { create: [{ slotId: "monday" }, { slotId: "tuesday" }] },
     },
   });
   const user = await db.user.create({
@@ -381,4 +381,37 @@ it("retains inactive assigned choices, permits other edits, rejects dropping the
     }),
   ).resolves.toMatchObject({ version: 2 });
   expect(await db.pairingTutee.count()).toBe(1);
+});
+
+it("enforces at least 2 distinct active availability slots when editing a 2-subject request", async () => {
+  const { user, payload } = await fixture();
+  await expect(
+    editOwnedStudentSignup(
+      db,
+      user.id,
+      draft({ ...payload, slotIds: ["monday"] }),
+    ),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message:
+      "Choose at least as many available time slots as requested subjects.",
+  });
+  await expect(
+    editOwnedStudentSignup(
+      db,
+      user.id,
+      draft({ ...payload, slotIds: ["monday", "monday"] }),
+    ),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message:
+      "Choose at least as many available time slots as requested subjects.",
+  });
+  await expect(
+    editOwnedStudentSignup(
+      db,
+      user.id,
+      draft({ ...payload, secondChoiceId: "", slotIds: ["monday"] }),
+    ),
+  ).resolves.toEqual({ ok: true, version: 1 });
 });

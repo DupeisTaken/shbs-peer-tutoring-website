@@ -161,6 +161,14 @@ beforeEach(async () => {
         endMin: 1020,
         active: true,
       },
+      {
+        id: "wed",
+        label: "Wednesday",
+        dayOfWeek: 3,
+        startMin: 960,
+        endMin: 1020,
+        active: true,
+      },
     ],
   });
   await db.user.create({
@@ -504,7 +512,7 @@ describe("Issue #1171: read-only inspectOwnedStudentSignup, canonical lock order
       preferredContact: "lock-student@example.test",
       firstChoiceId: "math",
       secondChoiceId: "science",
-      slotIds: ["mon"],
+      slotIds: ["mon", "tue"],
       signatureName: "Lock Student",
       agreed: true,
       policyRevision: tuteePolicy.revision,
@@ -519,7 +527,7 @@ describe("Issue #1171: read-only inspectOwnedStudentSignup, canonical lock order
         secondChoiceId: "science",
         intakeTermId: "term-1",
         signupSource: "SELF_SERVICE",
-        availabilities: { create: { slotId: "mon" } },
+        availabilities: { create: [{ slotId: "mon" }, { slotId: "tue" }] },
       },
     });
     await db.user.create({
@@ -697,7 +705,7 @@ describe("Issue #1171: read-only inspectOwnedStudentSignup, canonical lock order
 
     const availLocks = spyLockOrder();
     try {
-      await editStudentAvailability(db, "owner-lock", survey.id, ["tue"], 1);
+      await editStudentAvailability(db, "owner-lock", survey.id, ["tue", "wed"], 1);
     } finally {
       availLocks.restore();
     }

@@ -183,7 +183,7 @@ export const studentWorkflowCheckpointAdapter: CheckpointAdapter = {
       ];
       let normalizedPreview: unknown = null;
       const validation = await eligibilityBlocker(async () => {
-        normalizedPreview = await normalizeStudentSignupAnswers(tx, saved.answers, retainedSubjectIds, current.answers, "READ_ONLY");
+        normalizedPreview = await normalizeStudentSignupAnswers(tx, saved.answers, retainedSubjectIds, current.answers, "READ_ONLY", effectiveDroppedSubjectIds);
       });
       const subjectIds = [...new Set([saved.answers.firstChoiceId, saved.answers.secondChoiceId,
         current.answers.firstChoiceId, current.answers.secondChoiceId, ...retainedSubjectIds].filter((value): value is string => !!value))];

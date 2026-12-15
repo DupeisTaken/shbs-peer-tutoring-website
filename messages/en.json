@@ -3008,7 +3008,8 @@
         "none": "— None —"
       },
       "help": {
-        "preferredContact": "Tell us the best way and time to contact you about your tutoring match."
+        "preferredContact": "Tell us the best way and time to contact you about your tutoring match.",
+        "multiSubjectAvailability": "Select at least {count} available time slots for your {count} requested subjects."
       },
       "noSlots": "No time slots are published yet. Please check back later.",
       "agree": "I have read and agree to abide by the <policy>{appTitle} Policy</policy>.",
@@ -5463,7 +5464,9 @@
       "save": "Save Availability",
       "saving": "Saving…",
       "saved": "Availability saved.",
-      "refreshFailed": "Availability was saved, but refreshing failed. Retry to view the latest times."
+      "refreshFailed": "Availability was saved, but refreshing failed. Retry to view the latest times.",
+      "multiSubjectHelp": "Because your request includes {count} active subjects, select at least {count} time slots.",
+      "selectAtLeastForSubjects": "Choose at least {count} active time slots for your {count} active subjects."
     }
   },
   "accountProfile": {
@@ -9320,7 +9323,8 @@
     "selectDate": "Select a date.",
     "enterId": "Enter a record ID.",
     "enterPastDate": "Enter a valid date and time in the past.",
-    "enterDurationRange": "Enter a whole number of minutes between {min} and {max}."
+    "enterDurationRange": "Enter a whole number of minutes between {min} and {max}.",
+    "selectAtLeastSlotsForSubjects": "Select at least {count} time slots for {count} requested subjects."
   },
   "disciplineIndicators": {
     "standingSummary": "Discipline standing: {red} red, {yellow} yellow ({filled} of {total} slots)",

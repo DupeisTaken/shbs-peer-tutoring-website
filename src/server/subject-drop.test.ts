@@ -106,6 +106,7 @@ vi.mock("~/env", () => ({ env: {} }));
 import {
   applySubjectDrop,
   assignStudentRequest,
+  editStudentAvailability,
   reopenDroppedSubject,
   resolveStudentReview,
 } from "./student-workflow";
@@ -118,7 +119,7 @@ const basePayload = {
   gradeLevel: "10",
   firstChoiceId: "subj-math",
   secondChoiceId: "subj-econ",
-  slotIds: ["slot-1"],
+  slotIds: ["slot-1", "slot-2"],
   signatureName: "Sam Tutee",
   agreed: true,
   policyRevision: "rev-1",
@@ -508,6 +509,9 @@ function createFixture(overrides?: {
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => data),
     },
     tuteeAvailability: {
+      findMany: vi.fn(async () =>
+        survey.currentPayload.slotIds.map((slotId: string) => ({ slotId })),
+      ),
       deleteMany: vi.fn(async () => ({ count: 0 })),
       createMany: vi.fn(async () => ({ count: 1 })),
     },
@@ -833,15 +837,160 @@ describe("single-subject drop, cooldown lock, reopen & privacy isolation", () =>
     expect(f.survey.currentVersion).toBe(2);
 
     // Changing dropped Math to Physics after cooldown resolves the drop review and resets priorityAt
+    // (requires at least 2 active slots now that 2 subjects are active again)
+    await expect(
+      editStudentSignupAnswers(f.tx, "student-user", {
+        id: "survey-1",
+        expectedVersion: 2,
+        clientKey: "00000000-0000-4000-8000-000000000104",
+        answers: { ...baseEditAnswers, firstChoiceId: "subj-phys", slotIds: ["slot-1"] },
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Choose at least as many available time slots as requested subjects.",
+    });
+
     await editStudentSignupAnswers(f.tx, "student-user", {
       id: "survey-1",
       expectedVersion: 2,
       clientKey: "00000000-0000-4000-8000-000000000103",
-      answers: { ...baseEditAnswers, firstChoiceId: "subj-phys" },
+      answers: {
+        ...baseEditAnswers,
+        firstChoiceId: "subj-phys",
+        slotIds: ["slot-1", "slot-2"],
+      },
     });
     expect(f.reviews[0]!.reopenedAt).toBeInstanceOf(Date);
     expect(f.survey.priorityAt).toEqual(f.reviews[0]!.reopenedAt);
     expect(f.survey.submittedAt).toEqual(originalSubmittedAt);
     expect(f.survey.currentVersion).toBe(3);
+  });
+
+  it("blocks reopening a dropped subject when fewer than 2 active availability slots are saved", async () => {
+    const f = createFixture({
+      payload: { slotIds: ["slot-1"] },
+      assignments: [
+        {
+          surveyId: "survey-1",
+          pairingId: "pair-econ",
+          tuteeId: "tutee-1",
+          sourceTuteeId: "tutee-1",
+        },
+      ],
+      reviews: [
+        {
+          id: "drop-rev-1",
+          surveyId: "survey-1",
+          kind: "SUBJECT_DROP",
+          pairingId: "pair-math",
+          subjectId: "subj-math",
+          requestedByUserId: "student-user",
+          reason: "Too busy",
+          state: "APPROVED",
+          createdAt: new Date("2026-09-10T00:00:00.000Z"),
+          resolvedAt: new Date("2026-09-11T00:00:00.000Z"),
+          resolvedByUserId: "admin-user",
+          reopenEligibleAt: new Date(Date.now() - 60_000),
+          reopenedAt: null,
+        },
+      ],
+    });
+
+    await expect(
+      reopenDroppedSubject(
+        f.tx,
+        "student-user",
+        "survey-1",
+        "drop-rev-1",
+        "reopen-ticket-low-slots",
+      ),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Add at least as many available time slots as requested subjects before reopening this subject.",
+    });
+  });
+
+  it("enforces at least 2 distinct active slots in editStudentAvailability for 2 active subjects, and 1 slot once a subject is dropped", async () => {
+    const f = createFixture();
+    // 2 active subjects -> 1 slot or duplicate slot must be rejected
+    await expect(
+      editStudentAvailability(f.tx, "student-user", "survey-1", ["slot-1"], 1),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Choose at least as many available time slots as requested subjects.",
+    });
+    await expect(
+      editStudentAvailability(
+        f.tx,
+        "student-user",
+        "survey-1",
+        ["slot-1", "slot-1"],
+        1,
+      ),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message:
+        "Choose at least as many available time slots as requested subjects.",
+    });
+
+    // 2 distinct active slots -> accepted (matches existing slots, returns ok)
+    await expect(
+      editStudentAvailability(
+        f.tx,
+        "student-user",
+        "survey-1",
+        ["slot-1", "slot-2"],
+        1,
+      ),
+    ).resolves.toMatchObject({ ok: true });
+
+    // Once Math is dropped (1 active subject remaining), 1 slot is allowed
+    f.reviews.push({
+      id: "drop-rev-avail",
+      surveyId: "survey-1",
+      kind: "SUBJECT_DROP",
+      pairingId: "pair-math",
+      subjectId: "subj-math",
+      requestedByUserId: "student-user",
+      reason: "Schedule change",
+      state: "APPROVED",
+      createdAt: new Date("2026-09-10T00:00:00.000Z"),
+      resolvedAt: new Date("2026-09-11T00:00:00.000Z"),
+      resolvedByUserId: "admin-user",
+      reopenEligibleAt: new Date(Date.now() + 86_400_000),
+      reopenedAt: null,
+    });
+    (f.tx as unknown as { tutee: Record<string, unknown> }).tutee.findUnique =
+      vi.fn(async () => ({ englishName: "Sam Tutee" }));
+    await expect(
+      editStudentAvailability(f.tx, "student-user", "survey-1", ["slot-1"], 1),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("returns CONFLICT before multi-subject slot count check when expectedVersion is stale, and allows 1 slot when availability is optional", async () => {
+    const f = createFixture();
+    // Stale expectedVersion (0 vs 1) must report CONFLICT even when only 1 slot is posted for 2 subjects
+    await expect(
+      editStudentAvailability(f.tx, "student-user", "survey-1", ["slot-1"], 0),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+
+    // When tutee availability is configured as optional, 1 active slot is allowed for 2 active subjects
+    (
+      f.tx as unknown as {
+        programSettings: { findUnique: ReturnType<typeof vi.fn> };
+        tutee: Record<string, unknown>;
+      }
+    ).programSettings.findUnique = vi.fn(async () => ({
+      signupFields: { tutee: { availability: "optional" } },
+    }));
+    (f.tx as unknown as { tutee: Record<string, unknown> }).tutee.findUnique =
+      vi.fn(async () => ({ englishName: "Sam Tutee" }));
+    await expect(
+      editStudentAvailability(f.tx, "student-user", "survey-1", ["slot-1"], 1),
+    ).resolves.toMatchObject({ ok: true });
   });
 });

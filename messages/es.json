@@ -3008,7 +3008,8 @@
         "none": "— ninguna —"
       },
       "help": {
-        "preferredContact": "Indícanos la mejor forma y hora de contactarte sobre tu emparejamiento de tutoría."
+        "preferredContact": "Indícanos la mejor forma y hora de contactarte sobre tu emparejamiento de tutoría.",
+        "multiSubjectAvailability": "Selecciona al menos {count} franjas horarias disponibles para tus {count} asignaturas solicitadas."
       },
       "noSlots": "Aún no se han publicado horarios. Vuelve más tarde.",
       "agree": "He leído y acepto cumplir la <policy>Política de {appTitle}</policy>.",
@@ -5463,7 +5464,9 @@
       "save": "Guardar disponibilidad",
       "saving": "Guardando…",
       "saved": "Disponibilidad guardada.",
-      "refreshFailed": "La disponibilidad se guardó, pero falló la actualización. Reintenta para ver los horarios más recientes."
+      "refreshFailed": "La disponibilidad se guardó, pero falló la actualización. Reintenta para ver los horarios más recientes.",
+      "multiSubjectHelp": "Como tu solicitud incluye {count} asignaturas activas, selecciona al menos {count} franjas horarias.",
+      "selectAtLeastForSubjects": "Elige al menos {count} franjas horarias activas para tus {count} asignaturas activas."
     }
   },
   "accountProfile": {
@@ -9320,7 +9323,8 @@
     "selectDate": "Selecciona una fecha.",
     "enterId": "Ingresa un ID de registro.",
     "enterPastDate": "Introduce una fecha y hora válidas en el pasado.",
-    "enterDurationRange": "Introduce un número entero de minutos entre {min} y {max}."
+    "enterDurationRange": "Introduce un número entero de minutos entre {min} y {max}.",
+    "selectAtLeastSlotsForSubjects": "Selecciona al menos {count} franjas horarias para {count} asignaturas solicitadas."
   },
   "disciplineIndicators": {
     "standingSummary": "Estado disciplinario: {red} rojas, {yellow} amarillas ({filled} de {total} casillas)",
