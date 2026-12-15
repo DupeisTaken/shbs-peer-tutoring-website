@@ -76,6 +76,12 @@ vi.mock("~/trpc/react", () => ({
     admin: {
       tutors: { useQuery: () => ({ data: [], isSuccess: true }) },
       declineSignup: { useMutation: () => ({ mutateAsync: mocks.decline }) },
+      sendAccountVerification: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+      setSignupInvalidity: {
+        useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+      },
       assignSignup: {
         useMutation: () => ({
           mutateAsync: mocks.assign,

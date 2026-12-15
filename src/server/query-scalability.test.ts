@@ -102,7 +102,10 @@ describe("database query scalability & O(1) batching regressions", () => {
       releasedAt: i % 5 === 0 ? new Date("2026-01-01T00:00:00Z") : null,
     }));
     const successors = [
-      { sourcePairingId: "pairing-superseded", targetPairingId: "pairing-target" },
+      {
+        sourcePairingId: "pairing-superseded",
+        targetPairingId: "pairing-target",
+      },
     ];
     const pairingTutees = surveys.map((s, i) => ({
       pairingId: i === 150 ? "pairing-target" : `pairing-${i}`,
@@ -143,7 +146,8 @@ describe("database query scalability & O(1) batching regressions", () => {
             if (where.OR) {
               return where.OR.some(
                 (cond) =>
-                  cond.pairingId === pt.pairingId && cond.tuteeId === pt.tuteeId,
+                  cond.pairingId === pt.pairingId &&
+                  cond.tuteeId === pt.tuteeId,
               );
             }
             if (typeof where.tuteeId === "string") {
@@ -240,7 +244,14 @@ describe("database query scalability & O(1) batching regressions", () => {
       return [];
     });
     const timeSlotFindMany = track("timeSlot.findMany", async () => [
-      { id: "slot-1", label: "Mon 3:30", dayOfWeek: 1, startMin: 930, endMin: 975, active: true },
+      {
+        id: "slot-1",
+        label: "Mon 3:30",
+        dayOfWeek: 1,
+        startMin: 930,
+        endMin: 975,
+        active: true,
+      },
     ]);
 
     const tx = {
@@ -264,7 +275,10 @@ describe("database query scalability & O(1) batching regressions", () => {
         count: track("studentRequestReview.count", async () => 3),
       },
       studentRequestExecutionAssignment: {
-        findMany: track("studentRequestExecutionAssignment.findMany", async () => []),
+        findMany: track(
+          "studentRequestExecutionAssignment.findMany",
+          async () => [],
+        ),
       },
       pairingExecutionSuccessor: {
         findMany: track("pairingExecutionSuccessor.findMany", async () => []),
@@ -289,6 +303,9 @@ describe("database query scalability & O(1) batching regressions", () => {
       },
       programFeature: {
         findMany: track("programFeature.findMany", async () => []),
+      },
+      programSettings: {
+        findUnique: track("programSettings.findUnique", async () => null),
       },
       $queryRaw: track("$queryRaw", async () => [
         {
@@ -383,7 +400,11 @@ describe("database query scalability & O(1) batching regressions", () => {
       },
     } as unknown as DomainDb;
 
-    const map = await batchStudentScheduleRequestSources(db, "tutor-1", members);
+    const map = await batchStudentScheduleRequestSources(
+      db,
+      "tutor-1",
+      members,
+    );
     expect(map.size).toBe(50);
     // 7 constant queries for 50 members (vs ~500+ queries previously).
     expect(calls.length).toBeLessThanOrEqual(7);
@@ -484,10 +505,12 @@ describe("database query scalability & O(1) batching regressions", () => {
         }),
       },
       user: {
-        findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => {
-          bump();
-          return users.filter((u) => where.id.in.includes(u.id));
-        }),
+        findMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] } } }) => {
+            bump();
+            return users.filter((u) => where.id.in.includes(u.id));
+          },
+        ),
       },
     } as unknown as DomainDb;
 
@@ -500,7 +523,11 @@ describe("database query scalability & O(1) batching regressions", () => {
     expect(totalQueries).toBeLessThanOrEqual(7);
 
     // Byte-for-byte identical fingerprint & payload against single-record reader.
-    for (const recordId of ["legacy-tutee:tu-0", "legacy-tutee:tu-19", "legacy-tutor:tr-5"]) {
+    for (const recordId of [
+      "legacy-tutee:tu-0",
+      "legacy-tutee:tu-19",
+      "legacy-tutor:tr-5",
+    ]) {
       const single = await historicalAcademicSnapshot(db, recordId);
       const batched = batch.get(recordId)!;
       expect(batched.preserved).toBe(false);
@@ -547,8 +574,7 @@ describe("database query scalability & O(1) batching regressions", () => {
       ),
       "utf8",
     );
-    const createIndexRegex =
-      /CREATE INDEX "([^"]+)" ON "([^"]+)"\(([^)]+)\);/g;
+    const createIndexRegex = /CREATE INDEX "([^"]+)" ON "([^"]+)"\(([^)]+)\);/g;
     const matches = [...migration.matchAll(createIndexRegex)];
     expect(matches.length).toBeGreaterThanOrEqual(45);
 
@@ -563,7 +589,10 @@ describe("database query scalability & O(1) batching regressions", () => {
       const modelMatch = new RegExp(
         `model\\s+${modelName}\\s*\\{([\\s\\S]*?)\\n\\}`,
       ).exec(schema);
-      expect(modelMatch, `Missing model ${modelName} in schema.prisma`).toBeTruthy();
+      expect(
+        modelMatch,
+        `Missing model ${modelName} in schema.prisma`,
+      ).toBeTruthy();
       expect(
         modelMatch![1],
         `Missing @@index([${cols.join(", ")}]) on model ${modelName}`,
@@ -593,8 +622,12 @@ describe("database query scalability & O(1) batching regressions", () => {
     );
     const validateSql = readFileSync(validatePath, "utf8");
     expect(validateSql).toContain("SET LOCAL lock_timeout");
-    expect(validateSql).toContain('VALIDATE CONSTRAINT "EmailDelivery_request_source_check"');
-    expect(validateSql).toContain('VALIDATE CONSTRAINT "EmailDelivery_userId_fkey"');
+    expect(validateSql).toContain(
+      'VALIDATE CONSTRAINT "EmailDelivery_request_source_check"',
+    );
+    expect(validateSql).toContain(
+      'VALIDATE CONSTRAINT "EmailDelivery_userId_fkey"',
+    );
 
     const emailDeliveryBlock = /model\s+EmailDelivery\s*\{([\s\S]*?)\n\}/.exec(
       schema,
@@ -637,9 +670,10 @@ describe("database query scalability & O(1) batching regressions", () => {
           /CREATE INDEX CONCURRENTLY "([^"]+)" ON "([^"]+)"\(([^)]+)\);/g,
         ),
       ];
-      expect(matches, `Expected single CONCURRENTLY index in ${dir}`).toHaveLength(
-        1,
-      );
+      expect(
+        matches,
+        `Expected single CONCURRENTLY index in ${dir}`,
+      ).toHaveLength(1);
       const [, indexName, modelName, rawCols] = matches[0]!;
       const cols = rawCols!
         .split(",")
@@ -652,7 +686,10 @@ describe("database query scalability & O(1) batching regressions", () => {
       const modelMatch = new RegExp(
         `model\\s+${modelName}\\s*\\{([\\s\\S]*?)\\n\\}`,
       ).exec(schema);
-      expect(modelMatch, `Missing model ${modelName} in schema.prisma`).toBeTruthy();
+      expect(
+        modelMatch,
+        `Missing model ${modelName} in schema.prisma`,
+      ).toBeTruthy();
       expect(
         modelMatch![1],
         `Missing @@index([${cols.join(", ")}]) on model ${modelName}`,

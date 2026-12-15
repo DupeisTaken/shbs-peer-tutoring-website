@@ -41,33 +41,37 @@ function makeLeasePrimitives() {
   const held = new Map<string, string>();
   const tx = {
     $executeRaw: vi.fn(async () => 0),
-    $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      const sql = strings.join("?");
-      if (sql.includes('INSERT INTO "SignupLease"')) {
-        const lane = String(values[0]);
-        const owner = String(values[1]);
-        const slot = `${lane}:1`;
-        if (held.has(slot)) return [];
-        held.set(slot, owner);
-        return [{ slot }];
-      }
-      return [];
-    }),
+    $queryRaw: vi.fn(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes('INSERT INTO "SignupLease"')) {
+          const lane = String(values[0]);
+          const owner = String(values[1]);
+          const slot = `${lane}:1`;
+          if (held.has(slot)) return [];
+          held.set(slot, owner);
+          return [{ slot }];
+        }
+        return [];
+      },
+    ),
   };
   return {
     held,
     $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) =>
       fn(tx),
     ),
-    $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-      const sql = strings.join("?");
-      if (sql.includes('DELETE FROM "SignupLease"')) {
-        const slot = String(values[0]);
-        const owner = String(values[1]);
-        if (held.get(slot) === owner) held.delete(slot);
-      }
-      return 1;
-    }),
+    $executeRaw: vi.fn(
+      async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes('DELETE FROM "SignupLease"')) {
+          const slot = String(values[0]);
+          const owner = String(values[1]);
+          if (held.get(slot) === owner) held.delete(slot);
+        }
+        return 1;
+      },
+    ),
   };
 }
 
@@ -112,17 +116,18 @@ describe("Issue #1013 zero-DB unit tests: resend guards, <24h clamp, single-flig
       $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => {
         const probe = {
           ...txClient,
-          $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
-            if (strings.join("?").includes('INSERT INTO "SignupLease"')) {
-              return lease.$transaction(async (ltx) =>
-                (ltx as { $queryRaw: (...a: unknown[]) => Promise<unknown> }).$queryRaw(
-                  strings,
-                  ...values,
-                ),
-              );
-            }
-            return [];
-          }),
+          $queryRaw: vi.fn(
+            async (strings: TemplateStringsArray, ...values: unknown[]) => {
+              if (strings.join("?").includes('INSERT INTO "SignupLease"')) {
+                return lease.$transaction(async (ltx) =>
+                  (
+                    ltx as { $queryRaw: (...a: unknown[]) => Promise<unknown> }
+                  ).$queryRaw(strings, ...values),
+                );
+              }
+              return [];
+            },
+          ),
         };
         return fn(probe);
       }),
@@ -130,9 +135,11 @@ describe("Issue #1013 zero-DB unit tests: resend guards, <24h clamp, single-flig
     } as unknown as DomainDb;
 
     expect(await resendSurvey(db, "student@example.test", false)).toBe(true);
-    expect(await resendSurveyResult(db, "student@example.test", false)).toEqual({
-      emailSent: false,
-    });
+    expect(await resendSurveyResult(db, "student@example.test", false)).toEqual(
+      {
+        emailSent: false,
+      },
+    );
     expect(mocks.send).not.toHaveBeenCalled();
     expect(updateMany).not.toHaveBeenCalled();
   });
@@ -331,17 +338,26 @@ describe("Issue #1013 zero-DB unit tests: resend guards, <24h clamp, single-flig
           }),
         ]),
       },
-      subject: { findMany: vi.fn(async () => [{ id: "subj-1", name: "Math" }]) },
+      subject: {
+        findMany: vi.fn(async () => [{ id: "subj-1", name: "Math" }]),
+      },
       tutee: { findMany: vi.fn(async () => []) },
       timeSlot: {
         findMany: vi.fn(async () => [
-          { id: "slot-1", label: "Mon", dayOfWeek: 1, startMin: 900, endMin: 960 },
+          {
+            id: "slot-1",
+            label: "Mon",
+            dayOfWeek: 1,
+            startMin: 900,
+            endMin: 960,
+          },
         ]),
       },
       studentRequestExecutionAssignment: { findMany: vi.fn(async () => []) },
       pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
       participantConsolidation: { findMany: vi.fn(async () => []) },
       pairingTutee: { findMany: vi.fn(async () => []) },
+      programSettings: { findUnique: vi.fn(async () => null) },
     } as unknown as DomainDb;
 
     const rows = await studentRequestRows(tx, undefined, undefined, true);
