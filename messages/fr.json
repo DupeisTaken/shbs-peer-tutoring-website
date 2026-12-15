@@ -742,7 +742,7 @@
     "viewerSignupHelp": "Enseignants, parents et personnel universitaire",
     "tagline": "Programme de tutorat par les pairs",
     "heroTitle": "Apprendre ensemble. Progresser ensemble.",
-    "intro": "Chez {appTitle}, tuteurs et élèves sont des camarades qui apprennent ensemble et s’entraident. Partagez votre expérience dans les matières que vous maîtrisez, demandez de l’aide si besoin et progressez ensemble.",
+    "intro": "Au sein de {appTitle}, tuteurs et élèves sont des camarades qui apprennent ensemble et s’entraident au fil des matières et des séances.",
     "ctaPrimary": "Demander un tuteur",
     "ctaSecondary": "Devenir tuteur",
     "features": {
@@ -756,7 +756,7 @@
       },
       "team": {
         "title": "Pour l'équipe",
-        "body": "Coordonnez les candidatures, les binômes, les présences et les archives du programme au même endroit."
+        "body": "Soutenez les séances par des rondes en salle, coordonnez candidatures, binômes et présences, ou suivez le programme via un aperçu en lecture seule."
       }
     },
     "footer": "© {appTitle}.",
@@ -774,6 +774,11 @@
     "detail": {
       "hiddenNote": "Cette page est masquée aux visiteurs tant que la section n’est pas affichée.",
       "hiddenPageNote": "Cette page est masquée aux visiteurs tant que la page n’est pas affichée."
+    },
+    "stage": {
+      "signInCue": "Déjà un compte ?",
+      "programInfoLabel": "Informations du programme",
+      "viewerAudience": "Pour les enseignants, parents et personnel universitaire"
     }
   },
   "dashboard": {

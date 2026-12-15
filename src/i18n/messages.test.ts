@@ -969,12 +969,16 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
   const flatByLocale = Object.fromEntries(
     LOCALES.map((locale) => [
       locale,
-      flattenMessages(bundledMessages[locale] as unknown as Record<string, unknown>),
+      flattenMessages(
+        bundledMessages[locale] as unknown as Record<string, unknown>,
+      ),
     ]),
   ) as Record<Locale, Record<string, string>>;
 
   const enFlat = flatByLocale.en;
-  const nonEnLocales = LOCALES.filter((locale): locale is Exclude<Locale, "en"> => locale !== "en");
+  const nonEnLocales = LOCALES.filter(
+    (locale): locale is Exclude<Locale, "en"> => locale !== "en",
+  );
   const extraLocales: readonly Locale[] = ["es", "fr", "de", "ja", "ko", "el"];
   const nonLatinLocales: readonly Locale[] = ["zh", "ja", "ko", "el"];
 
@@ -1036,7 +1040,10 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
       de: new Set(["admin.landing.layout.blockTypes.RICH_TEXT"]),
     };
 
-    const nonLatinExactAllowlist: Record<"zh" | "ja" | "ko" | "el", Set<string>> = {
+    const nonLatinExactAllowlist: Record<
+      "zh" | "ja" | "ko" | "el",
+      Set<string>
+    > = {
       zh: new Set([
         ...globalTokenAllowlist,
         "auth.register.step.email.placeholder",
@@ -1142,7 +1149,9 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
           .split(/\s+/)
           .filter((token) => /[A-Za-z]/.test(token));
         if (latinWords.length >= 2 || stripped.length >= 15) {
-          untranslatedPhrases.push(`${locale}:${key} = ${JSON.stringify(enVal)}`);
+          untranslatedPhrases.push(
+            `${locale}:${key} = ${JSON.stringify(enVal)}`,
+          );
         }
       }
     }
@@ -1151,13 +1160,16 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
     // 3. Non-Latin locales (zh/ja/ko/el) must not leave even single-word Latin keys verbatim-English.
     const untranslatedNonLatin: string[] = [];
     for (const locale of nonLatinLocales) {
-      const allowed = nonLatinExactAllowlist[locale as "zh" | "ja" | "ko" | "el"];
+      const allowed =
+        nonLatinExactAllowlist[locale as "zh" | "ja" | "ko" | "el"];
       for (const [key, enVal] of Object.entries(enFlat)) {
         if (flatByLocale[locale][key] !== enVal) continue;
         const stripped = extractLiteralWords(enVal);
         if (!/[A-Za-z]/.test(stripped)) continue;
         if (allowed.has(key)) continue;
-        untranslatedNonLatin.push(`${locale}:${key} = ${JSON.stringify(enVal)}`);
+        untranslatedNonLatin.push(
+          `${locale}:${key} = ${JSON.stringify(enVal)}`,
+        );
       }
     }
     expect(untranslatedNonLatin).toEqual([]);
@@ -1207,7 +1219,8 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
       "corrections.schoolTime",
       "admin.program.signupWindow.timeZone",
       ...Object.keys(enFlat).filter(
-        (k) => k.startsWith("signupTransition.") || k.startsWith("signupBanner."),
+        (k) =>
+          k.startsWith("signupTransition.") || k.startsWith("signupBanner."),
       ),
     ];
     const hardcodedRe =
@@ -1226,7 +1239,9 @@ describe("cross-locale ICU parity, untranslated-English guards, and R2 copy accu
     expect(zh.admin.reports.sections.adjustments).toBe("时数调整");
     expect(zh.admin.reports.stat.total).toBe("总时数");
     expect(zh.approvals.review.fields.penaltyHours).toBe("扣除时数");
-    expect(zh.auditEventDetails.presentation.fields.penaltyHours).toBe("扣除时数");
+    expect(zh.auditEventDetails.presentation.fields.penaltyHours).toBe(
+      "扣除时数",
+    );
     expect(zh.tuteeHistory.amendments).toBe("时数调整");
     expect(zh.accountDeletion.counts.patrols).toBe("巡查记录");
     expect(zh.accountDeletion.counts.observations).toBe("巡查观察记录");
@@ -1370,15 +1385,29 @@ describe("UI copy regressions (#1056)", () => {
           "workflow.subjectDropReopenBlockedByAbort",
           m.workflow.subjectDropReopenBlockedByAbort,
         ],
-        ["admin.registrationCodes.expiredOn", m.admin.registrationCodes.expiredOn],
+        [
+          "admin.registrationCodes.expiredOn",
+          m.admin.registrationCodes.expiredOn,
+        ],
         ["admin.registrationCodes.usedOn", m.admin.registrationCodes.usedOn],
         ["workflows.appealDeadlinePassed", m.workflows.appealDeadlinePassed],
+        ["landing.stage.signInCue", m.landing.stage.signInCue],
+        ["landing.stage.programInfoLabel", m.landing.stage.programInfoLabel],
+        ["landing.stage.viewerAudience", m.landing.stage.viewerAudience],
       ] as const) {
         expect(value.trim(), `${locale}.${key}`).not.toBe("");
       }
-      expect(m.admin.registrationCodes.expiredOn, `${locale}: expiredOn`).toContain("{date}");
-      expect(m.admin.registrationCodes.usedOn, `${locale}: usedOn`).toContain("{date}");
-      expect(m.workflows.appealDeadlinePassed, `${locale}: appealDeadlinePassed`).toContain("{date}");
+      expect(
+        m.admin.registrationCodes.expiredOn,
+        `${locale}: expiredOn`,
+      ).toContain("{date}");
+      expect(m.admin.registrationCodes.usedOn, `${locale}: usedOn`).toContain(
+        "{date}",
+      );
+      expect(
+        m.workflows.appealDeadlinePassed,
+        `${locale}: appealDeadlinePassed`,
+      ).toContain("{date}");
     }
   });
 });

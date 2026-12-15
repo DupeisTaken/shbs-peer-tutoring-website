@@ -13,10 +13,14 @@ import { APP_TITLE, SUPPORT_EMAIL } from "~/lib/branding";
 import { getAboutContent } from "~/lib/about-content";
 import { getPrivacyPolicy } from "~/lib/privacy-policy";
 import {
-  resolveSignedInLink,
+  resolveLandingHeroCtas,
   type SignedInLinkMap,
 } from "~/lib/signed-in-landing-links";
 import { ServerMarkdown } from "~/app/_components/server-markdown";
+import {
+  LandingHeroActions,
+  LandingInfoBand,
+} from "~/app/_components/landing-hero-actions";
 import { LandingSections } from "~/app/_components/landing-sections";
 import {
   RichTextBlock,
@@ -25,12 +29,7 @@ import {
   ColumnsBlock,
 } from "~/app/_components/page-blocks";
 import { HeaderMenu, HeaderMenuGroup } from "~/app/_components/header-menu";
-import {
-  ArrowRightIcon,
-  BookOpenIcon,
-  LayersIcon,
-  UsersIcon,
-} from "~/app/_components/icons";
+import { BookOpenIcon, LayersIcon, UsersIcon } from "~/app/_components/icons";
 import { PublicHeader } from "~/app/_components/public-header";
 
 /**
@@ -51,6 +50,7 @@ export async function LandingView({
   signedInLinks?: SignedInLinkMap;
 }) {
   const activeSignedInLinks = preview ? undefined : signedInLinks;
+  const activeSignedInHeader = preview ? undefined : signedInHeader;
   const [locale, timeZone] = await Promise.all([getLocale(), getTimeZone()]);
   const [features, overrides, news, sections, layout, navPages, t, tc, help] =
     await Promise.all([
@@ -102,6 +102,34 @@ export async function LandingView({
     { href: "/tutor", label: t("nav.becomeTutor") },
     ...(features.CREW ? [{ href: "/crew", label: t("nav.becomeCrew") }] : []),
   ];
+  const heroInfoItems = [
+    { href: "/about", label: about.navTitle, lang: about.lang },
+    { href: "/help", label: help("title") },
+    { href: "/privacy", label: privacy.title, lang: privacy.lang },
+    ...navPages
+      .filter((page) => page.slug !== "faq" && page.slug !== "about")
+      .map((page) => ({
+        href: `/p/${page.slug}`,
+        label: page.label,
+        lang: page.labelLocale,
+      })),
+  ];
+  const crewEnabled = Boolean(features.CREW);
+  const viewerSignupEnabled = Boolean(features.VIEWER_SIGNUP);
+  const heroCtas = resolveLandingHeroCtas({
+    signedInLinks: activeSignedInLinks,
+    crewEnabled,
+    viewerSignupEnabled,
+    labels: {
+      requestTutor: text("ctaPrimary").trim() || t("ctaPrimary"),
+      becomeTutor: text("ctaSecondary").trim() || t("ctaSecondary"),
+      becomeCrew: t("nav.becomeCrew"),
+      viewerSignup: t("nav.viewerSignup"),
+      viewerSignupHelp: t("stage.viewerAudience"),
+      signIn: t("nav.teamSignin"),
+    },
+  });
+  const tagline = text("tagline").trim();
 
   // The page owns one primary heading even when editors remove or repeat a hero.
   const primaryHero = layout.find((block) => block.type === "HERO");
@@ -109,85 +137,75 @@ export async function LandingView({
     switch (block.type) {
       case "HERO":
         return (
-          <section className="hero-grid-bg relative overflow-hidden border-b border-slate-200/80 bg-white">
-            <div
-              aria-hidden="true"
-              className="from-accent-50/70 pointer-events-none absolute inset-x-0 top-0 h-44 bg-gradient-to-b to-transparent"
-            />
-            <div
-              className={`relative mx-auto max-w-5xl px-4 py-14 sm:py-20 lg:py-24 ${
-                heroImageId
-                  ? "grid items-center gap-10 lg:grid-cols-12"
-                  : "text-center"
-              }`}
-            >
-              <div className={heroImageId ? "lg:col-span-7" : "mx-auto max-w-3xl"}>
-                <span className="border-accent-200 bg-accent-50 text-accent-800 mb-5 inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold tracking-wide">
-                  {text("tagline")}
-                </span>
-                <GradientTitle
-                  text={text("heroTitle")}
-                  primary={block === primaryHero}
-                  centered={!heroImageId}
-                />
-                <p
-                  className={`mt-5 text-base leading-7 text-slate-600 sm:text-lg ${
-                    heroImageId ? "max-w-xl" : "mx-auto max-w-2xl"
-                  }`}
-                >
-                  {text("intro")}
-                </p>
+          <>
+            <section className="hero-grid-bg relative overflow-hidden border-b border-slate-200/80 bg-white">
+              <div
+                aria-hidden="true"
+                className="from-accent-50/70 pointer-events-none absolute inset-x-0 top-0 h-44 bg-gradient-to-b to-transparent"
+              />
+              <div
+                className={`relative mx-auto max-w-5xl px-4 py-10 sm:py-12 lg:py-14 ${
+                  heroImageId
+                    ? "grid items-center gap-10 lg:grid-cols-12"
+                    : "text-center"
+                }`}
+              >
                 <div
-                  className={`mt-8 grid max-w-sm grid-cols-1 gap-3 sm:flex sm:max-w-none sm:flex-wrap sm:items-center ${
-                    heroImageId ? "" : "mx-auto sm:justify-center"
-                  }`}
+                  className={
+                    heroImageId ? "min-w-0 lg:col-span-7" : "mx-auto max-w-4xl"
+                  }
                 >
-                  {(() => {
-                    const primary = resolveSignedInLink(
-                      "/tutee",
-                      activeSignedInLinks,
-                    );
-                    const secondary = resolveSignedInLink(
-                      "/tutor",
-                      activeSignedInLinks,
-                    );
-                    return (
-                      <>
-                        <Link
-                          href={primary?.href ?? "/tutee"}
-                          className="btn-primary min-h-11"
-                        >
-                          <span>{primary?.label ?? text("ctaPrimary")}</span>
-                          <ArrowRightIcon />
-                        </Link>
-                        <Link
-                          href={secondary?.href ?? "/tutor"}
-                          className="btn-secondary min-h-11"
-                        >
-                          {secondary?.label ?? text("ctaSecondary")}
-                        </Link>
-                      </>
-                    );
-                  })()}
-                </div>
-              </div>
-              {heroImageId && (
-                <div className="lg:col-span-5">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={`/api/images/${heroImageId}`}
-                    alt=""
-                    className="h-auto max-h-88 w-full rounded-2xl border border-slate-200 object-cover shadow-md"
+                  {tagline ? (
+                    <p className="text-accent-800 mb-2.5 text-sm font-semibold tracking-tight">
+                      {tagline}
+                    </p>
+                  ) : null}
+                  <GradientTitle
+                    text={text("heroTitle")}
+                    primary={block === primaryHero}
+                    centered={!heroImageId}
+                  />
+                  <p
+                    className={`mt-4 text-base leading-7 text-slate-600 sm:text-lg ${
+                      heroImageId ? "max-w-xl" : "mx-auto max-w-2xl"
+                    }`}
+                  >
+                    {text("intro")}
+                  </p>
+                  <LandingHeroActions
+                    primary={heroCtas.primary}
+                    secondary={heroCtas.secondary}
+                    signInAction={heroCtas.signInAction}
+                    returningMemberLabel={t("stage.signInCue")}
+                    centered={!heroImageId}
                   />
                 </div>
-              )}
-            </div>
-          </section>
+                {heroImageId && (
+                  <div className="lg:col-span-5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={`/api/images/${heroImageId}`}
+                      alt=""
+                      className="h-auto max-h-88 w-full rounded-2xl border border-slate-200 object-cover shadow-md"
+                    />
+                  </div>
+                )}
+              </div>
+            </section>
+            {block === primaryHero && (
+              <LandingInfoBand
+                infoItems={heroInfoItems}
+                viewerAction={heroCtas.viewerAction}
+                programInfoLabel={t("stage.programInfoLabel")}
+                infoNavLabel={t("nav.accessProgramInformation")}
+              />
+            )}
+          </>
         );
 
       case "FEATURES":
         return (
-          <section className="mx-auto max-w-5xl px-4 py-12 sm:py-16">
+          <section className="mx-auto max-w-5xl px-4 py-8 sm:py-10">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:gap-5">
               <FeatureCard
                 icon={<BookOpenIcon />}
@@ -217,8 +235,7 @@ export async function LandingView({
                 sections={sections.map((s) => ({
                   id: s.id,
                   title: s.title,
-                  lang:
-                    s.locale && s.locale !== locale ? s.locale : undefined,
+                  lang: s.locale && s.locale !== locale ? s.locale : undefined,
                   bodyNode:
                     s.mode === "INLINE" ? (
                       <ServerMarkdown signedInLinks={activeSignedInLinks}>
@@ -326,7 +343,7 @@ export async function LandingView({
         />
       )}
 
-      {signedInHeader ?? (
+      {activeSignedInHeader ?? (
         <PublicHeader
           skipLabel={tc("skipToContent")}
           trailingAction={
@@ -450,7 +467,7 @@ function FeatureCard({
   body: string;
 }) {
   return (
-    <div className="card hover:border-accent-200 p-5 text-center transition hover:shadow-md sm:p-6 sm:text-left">
+    <div className="card hover:border-accent-200 p-5 text-center transition hover:shadow-md sm:p-6 sm:text-start">
       <div className="bg-accent-50 text-accent-700 ring-accent-200/70 mx-auto inline-flex h-10 w-10 items-center justify-center rounded-xl ring-1 sm:mx-0">
         {icon}
       </div>
@@ -474,9 +491,9 @@ function GradientTitle({
   // contrast in every accent theme (including amber, sky and emerald) and across EN/ZH scripts.
   return (
     <Heading
-      className={`${centered ? "mx-auto max-w-sm sm:max-w-none" : ""} text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-5xl lg:text-6xl`}
+      className={`${centered ? "mx-auto max-w-sm sm:max-w-none" : ""} text-3xl leading-tight font-extrabold tracking-tight text-balance sm:text-5xl lg:text-[3.25rem] lg:leading-[1.1]`}
     >
-      <span className="from-accent-800 via-accent-700 to-accent-600 bg-gradient-to-r bg-clip-text text-transparent">
+      <span className="from-accent-800 via-accent-700 to-accent-600 bg-gradient-to-r bg-clip-text text-transparent forced-colors:text-[CanvasText]">
         {text}
       </span>
     </Heading>

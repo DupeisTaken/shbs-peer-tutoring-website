@@ -742,7 +742,7 @@
     "viewerSignupHelp": "Faculty, parents & college staff",
     "tagline": "Peer Tutoring Program",
     "heroTitle": "Learn together. Grow together.",
-    "intro": "At {appTitle}, tutors and tutees are fellow students who learn together and support one another. Share experience in subjects you know well, ask peers for help where you need it, and grow together.",
+    "intro": "At {appTitle}, tutors and tutees are fellow students who learn together and support one another across subjects and sessions.",
     "ctaPrimary": "Request a Tutor",
     "ctaSecondary": "Become a Tutor",
     "features": {
@@ -756,7 +756,7 @@
       },
       "team": {
         "title": "For the Team",
-        "body": "Coordinate applications, pairings, attendance and program records in one place."
+        "body": "Support sessions through room patrols, coordinate applications, pairings and attendance, or follow program activity with a read-only overview."
       }
     },
     "footer": "© {appTitle}.",
@@ -774,6 +774,11 @@
     "detail": {
       "hiddenNote": "This page is hidden from visitors until the section is shown.",
       "hiddenPageNote": "This page is hidden from visitors until the page is shown."
+    },
+    "stage": {
+      "signInCue": "Already have an account?",
+      "programInfoLabel": "Program Information",
+      "viewerAudience": "For faculty, parents & college staff"
     }
   },
   "dashboard": {

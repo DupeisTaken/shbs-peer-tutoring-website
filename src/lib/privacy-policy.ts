@@ -18,7 +18,7 @@ export const PRIVACY_POLICY_UPDATED = "2026-10-30";
 
 const en: PrivacyPolicy = {
   lang: "en",
-  title: "Privacy policy",
+  title: "Privacy Policy",
   introduction:
     "This policy explains how the peer-tutoring website handles information when you browse, create an account or take part in the program.",
   updatedLabel: "Last updated",

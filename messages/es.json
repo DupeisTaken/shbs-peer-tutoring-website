@@ -742,7 +742,7 @@
     "viewerSignupHelp": "Docentes, padres y personal universitario",
     "tagline": "Programa de Tutoría entre Pares",
     "heroTitle": "Aprendamos juntos. Crezcamos juntos.",
-    "intro": "En {appTitle}, los tutores y estudiantes son compañeros que aprenden juntos y se apoyan mutuamente. Comparte experiencia en las materias que dominas, pide ayuda cuando la necesites y crece junto a tus compañeros.",
+    "intro": "En {appTitle}, los tutores y estudiantes son compañeros que aprenden juntos y se apoyan mutuamente en cada materia y sesión.",
     "ctaPrimary": "Solicitar un tutor",
     "ctaSecondary": "Hazte tutor",
     "features": {
@@ -756,7 +756,7 @@
       },
       "team": {
         "title": "Para el equipo",
-        "body": "Coordina solicitudes, emparejamientos, asistencia y registros del programa en un solo lugar."
+        "body": "Apoya las sesiones mediante rondas en aulas, coordina solicitudes, emparejamientos y asistencia, o sigue el programa con una vista de solo lectura."
       }
     },
     "footer": "© {appTitle}.",
@@ -774,6 +774,11 @@
     "detail": {
       "hiddenNote": "Esta página está oculta para los visitantes hasta que la sección se muestre.",
       "hiddenPageNote": "Esta página está oculta para los visitantes hasta que se muestre la página."
+    },
+    "stage": {
+      "signInCue": "¿Ya tienes una cuenta?",
+      "programInfoLabel": "Información del Programa",
+      "viewerAudience": "Para docentes, padres y personal universitario"
     }
   },
   "dashboard": {

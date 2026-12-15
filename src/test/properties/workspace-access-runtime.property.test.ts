@@ -8,6 +8,7 @@ import { Prisma } from "../../../generated/prisma";
 import type { Quarter } from "~/lib/period";
 import { portalAccess } from "~/lib/portal-access";
 import {
+  resolveLandingHeroCtas,
   resolveSignedInLink,
   resolveSignedInLandingLinks,
   type SignedInLandingAccount,
@@ -237,9 +238,8 @@ const PG_SYSTEM_COLUMNS = new Set([
 function stripSqlCommentsAndStrings(sql: string): string {
   // Single-pass lexer so `--` or `/*` inside a single-quoted string literal
   // never eats the closing quote and masks subsequent SQL.
-  return sql.replace(
-    /'(?:''|[^'])*'|--[^\r\n]*|\/\*[\s\S]*?\*\//g,
-    (match) => (match.startsWith("'") ? "''" : " "),
+  return sql.replace(/'(?:''|[^'])*'|--[^\r\n]*|\/\*[\s\S]*?\*\//g, (match) =>
+    match.startsWith("'") ? "''" : " ",
   );
 }
 
@@ -370,7 +370,9 @@ function validateRawSqlAgainstSchema(
   label: string,
 ): string[] {
   const errors: string[] = [];
-  const cleaned = neutralizeSqlFromFunctions(stripSqlCommentsAndStrings(rawSql));
+  const cleaned = neutralizeSqlFromFunctions(
+    stripSqlCommentsAndStrings(rawSql),
+  );
 
   // 1. Validate every quoted PostgreSQL enum/type cast (`::"Enum"`, `::public."Enum"`, `CAST(... AS "Enum")`).
   for (const match of cleaned.matchAll(
@@ -489,8 +491,9 @@ function validateRawSqlAgainstSchema(
     // (such as the 11 unaliased management queue-count subqueries on /admin SSR),
     // validate unaliased quoted column identifiers against that table's columns.
     const hasJoin = /\bJOIN\b/i.test(branch);
-    const hasUnquotedFrom =
-      /\bFROM\s+(?:ONLY\s+)?(?!(?:"?public"?\.)?")/i.test(branch);
+    const hasUnquotedFrom = /\bFROM\s+(?:ONLY\s+)?(?!(?:"?public"?\.)?")/i.test(
+      branch,
+    );
     const hasWithClause = /\bWITH\b/i.test(branch);
     if (
       boundTables.size === 1 &&
@@ -654,7 +657,11 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
           expect(composed.values).toEqual([...clauseVals, tailVal]);
           for (const val of composed.values) {
             expect(val).not.toBeInstanceOf(SqlCtor);
-            if (val !== null && typeof val === "object" && !Array.isArray(val)) {
+            if (
+              val !== null &&
+              typeof val === "object" &&
+              !Array.isArray(val)
+            ) {
               expect("strings" in val && "values" in val).toBe(false);
             }
           }
@@ -1065,10 +1072,7 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
             exprProducesSql(expr.whenFalse, knownSqlSymbols)
           );
         }
-        if (
-          ts.isIdentifier(expr) &&
-          knownSqlSymbols.has(expr.text)
-        ) {
+        if (ts.isIdentifier(expr) && knownSqlSymbols.has(expr.text)) {
           return true;
         }
         if (ts.isCallExpression(expr)) {
@@ -1193,9 +1197,7 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
           if (
             ts.isIdentifier(n) &&
             sqlSymbols.has(n.text) &&
-            !(
-              ts.isPropertyAccessExpression(n.parent) && n.parent.name === n
-            )
+            !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)
           ) {
             found = true;
             return;
@@ -1243,7 +1245,9 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
             rhs === "Sql" ||
             prismaErrorAliases.has(rhs)
           ) {
-            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            const { line } = sf.getLineAndCharacterOfPosition(
+              node.getStart(sf),
+            );
             instanceofPrismaViolations.push(`${rel}:${line + 1} (${rhs})`);
           }
         }
@@ -1286,10 +1290,10 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
     const SqlCtor = Prisma.empty.constructor;
     await fc.assert(
       fc.asyncProperty(
-        fc.array(
-          fc.array(safeIdArb(3, 12), { minLength: 0, maxLength: 6 }),
-          { minLength: 1, maxLength: 14 },
-        ),
+        fc.array(fc.array(safeIdArb(3, 12), { minLength: 0, maxLength: 6 }), {
+          minLength: 1,
+          maxLength: 14,
+        }),
         fc.constantFrom<"rooms" | "group">("rooms", "group"),
         async (rawUnits, kind) => {
           let seq = 0;
@@ -1430,7 +1434,9 @@ describe("Cluster 2: Repo-wide raw SQL schema alignment against prisma/schema.pr
                 tag.name.text === "sql"));
           if (isSqlTag) {
             inspectedQueries += 1;
-            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            const { line } = sf.getLineAndCharacterOfPosition(
+              node.getStart(sf),
+            );
             schemaErrors.push(
               ...validateRawSqlAgainstSchema(
                 templateToSqlText(node.template),
@@ -1449,7 +1455,9 @@ describe("Cluster 2: Repo-wide raw SQL schema alignment against prisma/schema.pr
           const firstArg = node.arguments[0]!;
           if (ts.isStringLiteral(firstArg)) {
             inspectedQueries += 1;
-            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            const { line } = sf.getLineAndCharacterOfPosition(
+              node.getStart(sf),
+            );
             schemaErrors.push(
               ...validateRawSqlAgainstSchema(
                 firstArg.text,
@@ -1459,7 +1467,9 @@ describe("Cluster 2: Repo-wide raw SQL schema alignment against prisma/schema.pr
             );
           } else if (ts.isTemplateLiteral(firstArg)) {
             inspectedQueries += 1;
-            const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+            const { line } = sf.getLineAndCharacterOfPosition(
+              node.getStart(sf),
+            );
             schemaErrors.push(
               ...validateRawSqlAgainstSchema(
                 templateToSqlText(firstArg),
@@ -1788,7 +1798,9 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
               {
                 $queryRaw: vi
                   .fn()
-                  .mockResolvedValue([makeFingerprintRow({ ...flags, ...delta })]),
+                  .mockResolvedValue([
+                    makeFingerprintRow({ ...flags, ...delta }),
+                  ]),
               } as never,
               { id: "user-1", tutorId: "tutor-1", sessionVersion: 1 },
               input,
@@ -1892,7 +1904,11 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
 
           if (!isElevated) {
             expect(navCounts).toEqual({});
-            expect(triage).toEqual({ totalOpen: 0, activeQueues: 0, items: [] });
+            expect(triage).toEqual({
+              totalOpen: 0,
+              activeQueues: 0,
+              items: [],
+            });
             expect(queryRaw).not.toHaveBeenCalled();
             return;
           }
@@ -2015,8 +2031,8 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
 
           const inactive = Boolean(
             account.suspendedAt ??
-              account.mergedIntoId ??
-              account.recoveryVoidedAt,
+            account.mergedIntoId ??
+            account.recoveryVoidedAt,
           );
 
           if (inactive) {
@@ -2139,7 +2155,9 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
           expect(
             resolveSignedInLink("https://evil.example/viewer", landing),
           ).toBeNull();
-          expect(resolveSignedInLink("//evil.example/viewer", landing)).toBeNull();
+          expect(
+            resolveSignedInLink("//evil.example/viewer", landing),
+          ).toBeNull();
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -2160,51 +2178,172 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
     });
 
     fc.assert(
-      fc.property(
-        prototypeKeyArb,
-        safeIdArb(1, 12),
-        (protoKey, queryVal) => {
-          expect(resolveSignedInLink(protoKey, landing)).toBeNull();
-          expect(resolveSignedInLink(`/${protoKey}`, landing)).toBeNull();
-          expect(
-            resolveSignedInLink(`/viewer?next=${queryVal}#top`, landing),
-          ).toEqual({
-            href: "/admin",
-            label: LANDING_LABELS.enterAdmin,
-          });
-          expect(
-            resolveSignedInLink(`/viewer-signup?ref=${queryVal}`, landing),
-          ).toEqual({
-            href: "/admin",
-            label: LANDING_LABELS.enterAdmin,
-          });
-          expect(
-            resolveSignedInLink(`/signup?ref=${queryVal}`, landing),
-          ).toEqual({
+      fc.property(prototypeKeyArb, safeIdArb(1, 12), (protoKey, queryVal) => {
+        expect(resolveSignedInLink(protoKey, landing)).toBeNull();
+        expect(resolveSignedInLink(`/${protoKey}`, landing)).toBeNull();
+        expect(
+          resolveSignedInLink(`/viewer?next=${queryVal}#top`, landing),
+        ).toEqual({
+          href: "/admin",
+          label: LANDING_LABELS.enterAdmin,
+        });
+        expect(
+          resolveSignedInLink(`/viewer-signup?ref=${queryVal}`, landing),
+        ).toEqual({
+          href: "/admin",
+          label: LANDING_LABELS.enterAdmin,
+        });
+        expect(resolveSignedInLink(`/signup?ref=${queryVal}`, landing)).toEqual(
+          {
             href: "/student",
             label: LANDING_LABELS.enterTutee,
+          },
+        );
+        expect(
+          resolveSignedInLink(`/tutor-signup?ref=${queryVal}`, landing),
+        ).toEqual({
+          href: "/dashboard",
+          label: LANDING_LABELS.enterTutor,
+        });
+        expect(
+          resolveSignedInLink(`/crew-signup?ref=${queryVal}`, landing),
+        ).toEqual({
+          href: "/patrol",
+          label: LANDING_LABELS.enterCrew,
+        });
+        expect(
+          resolveSignedInLink(`/signin?callbackUrl=${queryVal}`, landing),
+        ).toEqual({
+          href: "/admin",
+          label: LANDING_LABELS.enterAdmin,
+        });
+      }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("resolveLandingHeroCtas preserves href uniqueness, Crew/Viewer gating, and signed-in invariants across all accounts", () => {
+    const heroLabels = {
+      requestTutor: "Request a Tutor",
+      becomeTutor: "Become a Tutor",
+      becomeCrew: "Join the Crew",
+      viewerSignup: "Follow the Program",
+      viewerSignupHelp: "Faculty, parents & college staff",
+      signIn: "Sign In",
+    };
+
+    const accountArb: fc.Arbitrary<SignedInLandingAccount> = fc.record({
+      role: fc.constantFrom(...ROLES),
+      suspendedAt: fc.option(boundedDateArb, { nil: null }),
+      mergedIntoId: fc.option(safeIdArb(2, 12), { nil: null }),
+      recoveryVoidedAt: fc.option(boundedDateArb, { nil: null }),
+      studentId: fc.option(safeIdArb(2, 12), { nil: null }),
+      tuteeMember: fc.boolean(),
+      crewStatus: fc.option(
+        fc.constantFrom(
+          "ACTIVE",
+          "PENDING",
+          "SUSPENDED",
+          "OPTED_OUT",
+          "INACTIVE",
+        ),
+        { nil: null },
+      ),
+      tutorId: fc.option(safeIdArb(2, 12), { nil: null }),
+      tutorAccessRevoked: fc.boolean(),
+      canTranslate: fc.boolean(),
+      schoolDeparture: fc.option(
+        fc.record({
+          reason: fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), {
+            nil: null,
+          }),
+          observerRevoked: fc.boolean(),
+          tutorDerived: fc.boolean(),
+        }),
+        { nil: null },
+      ),
+      tutor: fc.option(
+        fc.record({
+          status: fc.constantFrom(
+            "ACTIVE",
+            "PENDING",
+            "PAUSED",
+            "GRADUATED",
+            "ARCHIVED",
+          ),
+        }),
+        { nil: null },
+      ),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.option(accountArb, { nil: null }),
+        fc.boolean(),
+        fc.boolean(),
+        (account, crewEnabled, viewerSignupEnabled) => {
+          const inactive = Boolean(
+            account?.suspendedAt ??
+            account?.mergedIntoId ??
+            account?.recoveryVoidedAt,
+          );
+          const signedInLinks =
+            account && !inactive
+              ? resolveSignedInLandingLinks({
+                  account,
+                  crewEnabled,
+                  labels: LANDING_LABELS,
+                })
+              : undefined;
+
+          const hero = resolveLandingHeroCtas({
+            signedInLinks,
+            crewEnabled,
+            viewerSignupEnabled,
+            labels: heroLabels,
           });
-          expect(
-            resolveSignedInLink(`/tutor-signup?ref=${queryVal}`, landing),
-          ).toEqual({
-            href: "/dashboard",
-            label: LANDING_LABELS.enterTutor,
-          });
-          expect(
-            resolveSignedInLink(`/crew-signup?ref=${queryVal}`, landing),
-          ).toEqual({
-            href: "/patrol",
-            label: LANDING_LABELS.enterCrew,
-          });
-          expect(
-            resolveSignedInLink(`/signin?callbackUrl=${queryVal}`, landing),
-          ).toEqual({
-            href: "/admin",
-            label: LANDING_LABELS.enterAdmin,
-          });
+
+          const allActions = [
+            hero.primary,
+            ...hero.secondary,
+            ...(hero.signInAction ? [hero.signInAction] : []),
+            ...(hero.viewerAction ? [hero.viewerAction] : []),
+          ];
+          const hrefs = allActions.map((a) => a.href);
+          expect(new Set(hrefs).size).toBe(hrefs.length);
+          expect(hero.primary.tone).toBe("primary");
+
+          if (!crewEnabled) {
+            expect(hrefs).not.toContain("/crew");
+            expect(hrefs).not.toContain("/patrol");
+          }
+
+          if (signedInLinks) {
+            expect(hero.isSignedIn).toBe(true);
+            expect(hero.signInAction).toBeNull();
+            expect(hero.viewerAction).toBeNull();
+            expect(hrefs).not.toContain("/signin");
+            expect(hrefs).not.toContain("/viewer");
+
+            const access = portalAccess(account!);
+            if (access.canReadManagement) {
+              expect(hero.primary.href).toBe("/admin");
+            }
+            if (!access.canParticipate) {
+              expect(hrefs).not.toContain("/tutee");
+              expect(hrefs).not.toContain("/tutor");
+              expect(hrefs).not.toContain("/crew");
+            }
+          } else {
+            expect(hero.isSignedIn).toBe(false);
+            expect(hero.signInAction?.href).toBe("/signin");
+            expect(hero.viewerAction?.href ?? null).toBe(
+              viewerSignupEnabled ? "/viewer" : null,
+            );
+          }
         },
       ),
-      { numRuns: PROP_RUNS.fast },
+      { numRuns: PROP_RUNS.standard },
     );
   });
 
@@ -2251,12 +2390,21 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
           let plain: unknown;
           if (wrapMode === "direct") {
             foreign = new ForeignRealmError(code, secretMsg, email, statusCode);
-            plain = { name: "ForeignPrismaError", code, message: secretMsg, email };
+            plain = {
+              name: "ForeignPrismaError",
+              code,
+              message: secretMsg,
+              email,
+            };
           } else if (wrapMode === "cause") {
             foreign = new Error(secretMsg, {
               cause: new ForeignRealmError(code, secretMsg, email, statusCode),
             });
-            plain = { name: "Error", message: secretMsg, cause: { code, email } };
+            plain = {
+              name: "Error",
+              message: secretMsg,
+              cause: { code, email },
+            };
           } else if (wrapMode === "driverAdapterOriginalCode") {
             foreign = Object.assign(new Error(secretMsg), {
               code: "P2010",
