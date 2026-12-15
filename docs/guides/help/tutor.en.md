@@ -35,8 +35,6 @@ Open: `/dashboard`
 
 1. **Check activation and policy notices** Open Tutor from the top-bar workspace switcher (or visit /dashboard). If Pending, confirm whether you will participate using the displayed choice and review. Read and accept any current tutor policy before participation actions.
 
-   Look for: Participation notice, Needs Attention and workspace panels
-
 2. **Use the workspace tabs** Schedule holds dated tutoring, assigned interviews, meetings and the collapsed Room Schedule disclosure. Pairings holds recurring assignments. Preferences holds availability, workload and subject choices. History & Hours holds retained evidence. Admin/Head interview chairs also see an Interview Chair tab for scheduling interviews, reviewing panel votes and recording final decisions. Switching these local tabs retains visited editors during the visit.
 
 3. **Follow Needs Attention** Open the task for an unconfirmed schedule, missing attendance, interview vote or meeting. Needs Action requires your work; Vote recorded / Awaiting decision means your vote is saved while the interview is still open.
@@ -66,8 +64,6 @@ Open: `/dashboard#tutor-preferences`
 ### Walkthrough
 
 1. **Open Edit availability** Open Preferences → My Time Availability and choose Edit availability to open the editor dialog. Select the catalogue weekday/time slots you can teach and choose Save Availability. Cancel restores the last loaded time selection; closing and reopening the dialog retains unsaved drafts.
-
-   Look for: Weekday time choices and Save Availability
 
 2. **Save Preferred Sessions separately** In the same dialog under Preferred Sessions, choose a required count from 0–4, then use its own Save. New tutors start at 1, and zero means prefer no assignments. Saving availability does not save this separate draft.
 
@@ -99,8 +95,6 @@ Open: `/dashboard#tutor-preferences`
 
 1. **Edit willingness for approved subjects** Open My Subject Willingness → Edit willingness. Choose Willing to Tutor or Unwilling to Tutor for each offered approved subject. Each choice saves immediately; check the result before continuing. Not recorded means no choice was saved.
 
-   Look for: Subject Willingness and Subject Qualifications
-
 2. **Request a new subject or higher level** In Subject Qualifications choose Request qualification to open the dialog, pick the subject/level, explain your qualifications and submit (closing and reopening keeps your unsaved draft). Under Your Requests use Pending, Approved, Rejected or Recalled filters and expand history to read decision notes and granted subjects.
 
 3. **Recall an eligible pending request** Choose Recall request while Pending or Interview, review the named subject and confirm. A recalled request cannot be reopened or approved; submit a fresh request later when ready.
@@ -130,8 +124,6 @@ Open: `/dashboard#tutor-pairings`
 ### Walkthrough
 
 1. **Inspect My Pairings** Open Pairings. Read each group's subjects, weekly time, room status and distinct tutees. Choose Details beside a tutee to inspect saved availability, verification deadline and pending reviews.
-
-   Look for: Pairing schedule selector before the tutee list and Details
 
 2. **Compare the time groups** Use the default time selector. Both Available requires the same saved catalogue slot for you and every current tutee; Other Time Slots lacks that shared evidence. Unavailable choices are disabled when they overlap another teaching block.
 
@@ -165,11 +157,7 @@ Open: `/dashboard#tutor-pairings`
 
 1. **Select groups to combine** Every pairing starts as its own group in My Pairings. Choose Combine groups, select two or more populated groups, and choose Combine selected. Incompatible cards dim and disable automatically; choosing a card along a shared student or subject axis automatically selects required companion cards (with a status notice) so every student in the combined group has every selected subject.
 
-   Look for: Unified pairing group cards with inline combine selection and split controls
-
 2. **Choose the primary member and shared schedule** In the Combine Pairing Groups dialog choose the primary member, then leave the group Awaiting schedule or choose one shared catalogue slot. Review students, subjects, time and room consequences before saving.
-
-   Look for: Primary member and shared schedule in the group action dialog
 
 3. **Repair or split deliberately** Choose Split this group or Repair or split directly on a combined group card. Two-assignment groups dissolve into separate single-assignment groups; larger groups can split completely or keep two to six valid assignments together (retaining an unpublished confirmed interval only when membership is unchanged). Leaving assignments keep their students/subjects/room but return to Awaiting schedule until separately scheduled.
 
@@ -199,11 +187,7 @@ Open: `/dashboard#sessions`
 
 1. **Choose the session** In Schedule, open Record attendance on the exact lesson. Attendance opens at 00:00 on the planned session date in the program time zone and remains available under Needs Attendance after the lesson ends. Submissions before the planned date, or for unscheduled, cancelled, paused or suppressed sessions, are blocked. Check the captured subjects and tutees, including separately rescheduled participants, and do not use another lesson to record missing history.
 
-   Look for: Scheduled session ready for Record attendance
-
 2. **Record actual time and location** Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. Manually edited actual times outside typical daytime hours (06:00–22:00) require confirmation before saving. Multiple sessions may share a room in attendance reports, and a truthful historical report does not reserve a future room.
-
-   Look for: Actual times, location and attendance rows
 
 3. **Complete every attendance row** Record your attendance and every student's actual attendance. Supply required absence/excuse reasons, comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.
 
@@ -235,11 +219,7 @@ Open: `/dashboard#sessions`
 
 1. **Open the session action** In Schedule choose Reschedule Session or Add Extra Session. For a regular lesson paused by a no-tutoring notice, choose Arrange exception to propose an explicitly agreed dated exception for the affected learners. Use Message to coordinate first when useful; chat does not formally accept a schedule change.
 
-   Look for: Session action menu and dated event
-
 2. **Choose scope, time and mode** Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.
-
-   Look for: Proposal editor with included tutees, date/time and In person or Online
 
 3. **Review availability and suggested room** Choose Review Proposal and inspect the suggested room before sending. Review creates no reservation. Physical room assignments on dated proposals are suggested and non-binding: if the suggested room is occupied or no classroom is free at that time, submission and agreement are not blocked—you can still proceed and use another available classroom or space outside of classrooms. Online remains an explicit choice and is never selected silently; tutor or tutee time conflicts still block submission.
 
@@ -273,8 +253,6 @@ Open: `/dashboard#sessions`
 
 1. **Find the agreed extra** In Schedule open the extra's card and choose Cancel Extra Session. Use All to find extras beyond the two-week Upcoming window, including a moved extra.
 
-   Look for: Agreed Extra card and Cancel Extra Session
-
 2. **Review the participants** Include all current tutees or choose one, then review the exact date, time and people. Close or Cancel before submission sends nothing. Send only the reviewed cancellation request.
 
 3. **Check agreement and the result** Each included tutee can Accept cancellation or Decline cancellation. The extra remains scheduled until agreement under essential-email response rules. Check the saved request separately from actual cancellation.
@@ -304,8 +282,6 @@ Open: `/dashboard#sessions`
 ### Walkthrough
 
 1. **Open Interview work** In Schedule open your assigned interview event (or Interviews & History) to inspect the requested subjects, qualification explanation and panel votes. Chairs handle scheduling and final decisions in the separate Interview Chair tab; completed records are in its collapsed history section.
-
-   Look for: Interview card, vote status and action
 
 2. **Submit your own vote** Every assigned panelist, including the chair, submits their own vote from the interview event in Schedule. Check Vote recorded / Awaiting decision. Every panelist must vote before the final decision; opening or scheduling earns no hours.
 
@@ -339,8 +315,6 @@ Open: `/dashboard#sessions`
 
 1. **Open the meeting** In Schedule choose the meeting card. Read its date, program timezone and attendance or excuse state. A meeting awaiting staff attendance does not ask you to record your own attendance.
 
-   Look for: Meeting card and excuse state
-
 2. **Submit or cancel your excuse** Use the excuse action, supply the requested reason and confirm at least 45 minutes before the meeting starts. You may cancel your own eligible excuse before that same deadline; excuse controls hide automatically once the 45-minute cutoff passes. Staff-recorded statuses require staff correction.
 
 3. **Read Meeting History** Open Meeting History, then a school-year/quarter group for recorded attendance. Semester mode groups both constituent quarters. Period not recorded remains explicit; future meetings recorded under other periods appear separately.
@@ -371,15 +345,11 @@ Open: `/my-account#tutor-membership`
 
 1. **Request or recall your opt-out** In Account Settings open Access & Membership, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, allowed only after seven days. Use the separate recall control to withdraw a pending request.
 
-   Look for: Tutor participation request and pending state
-
 2. **Request reentry or confirm a new semester** An opted-out tutor can request reentry without a seven-day wait, but approval remains required. Only one pending membership request is allowed. After semester refresh, pending continuing tutors directly choose available or opting out in the activation prompt.
 
 3. **Relay only an eligible student's request** For a non-survey enrolled student use the relay action in pairing Details, add an optional reason and review. It processes after a seven-day recall window unless recalled or cancelled. Survey students request whole-period withdrawal in their own workspace; schedule conflicts use their own review.
 
 4. **Inspect History & Hours** Read the reporting period, earned tutoring hours, extras and deductions. Review sessions, interviews, meeting deductions and manual adjustments. Crew Hours is separate and is not included in the tutoring total.
-
-   Look for: Selected period and earned/extras/deductions
 
 ### What happens next
 
@@ -407,11 +377,7 @@ Open: `/dashboard`
 
 1. **Read addressed announcements** Read the announcement cards above your workspace. Pinned posts stay visible even after an earlier acknowledgement; they have no Dismiss button. Use Dismiss on an ordinary post when offered; dismissed posts remain readable under Dismissed Announcements. Addressed posts use the audience captured at publication; another tutor's notice is not yours to acknowledge.
 
-   Look for: Announcements above the tutor workspace
-
 2. **Inspect the shared room schedule** In the Schedule tab of your Tutor workspace, expand the Room Schedule section (#room-schedule) to read planned public room commitments. Read the exact time and room details, and collapse the disclosure when finished. It does not display private interview evidence or reserve a room for you.
-
-   Look for: Shared Room Schedule disclosure in the Schedule tab
 
 3. **Read your learners' standing** When discipline history is available, expand a tutee's timeline to inspect card color, date and pending/valid outcome. Tutors see standing and outcomes, never the private card reasons. Request new cards only through the relevant attendance form with an actual reason.
 

@@ -24,8 +24,6 @@ Open: `/admin`
 
 1. **Enter the read-only portal** Open Program Overview from the top-bar workspace switcher. On mobile open the navigation menu beside the centered workspace switcher; available pages reflect enabled modules and your permission.
 
-   Look for: Read-only navigation and permitted summaries
-
 2. **Read and filter summaries** Browse allowed names, schedules, statuses, ratings and totals. Use available search, period filters and sortable headings; these only change the view. Read published policies and announcements through their permitted pages.
 
 3. **Use your own account separately** Open Account Settings or My Tutoring History for your own eligible records. If you need participant access, request it or review an authorized Add access invitation; do not create a duplicate account.

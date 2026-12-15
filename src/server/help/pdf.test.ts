@@ -5,6 +5,7 @@ import os from "node:os";
 import PDFDocument from "pdfkit";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { layoutHelpCallouts } from "~/app/help/screenshot-annotations";
+import type { HelpHandbookId } from "~/lib/help/catalogue";
 import type * as ScreenshotsModule from "~/lib/help/screenshots";
 import type { HelpScreenshot } from "~/lib/help/screenshots";
 import { getHelpScreenshot, getScreenshotSource } from "~/lib/help/screenshots";
@@ -20,17 +21,22 @@ import {
 const primary = "observe-program-step-1";
 const supplemental = "observe-program-step-2";
 const simple = "account-emails-step-1";
+const narrow = "observe-mobile-step-1";
 const tutorApplyShot = "apply-tutor-step-1";
 
 const mock = vi.hoisted(() => ({
   repeatAnnotatedStep: false,
   gallery: false,
+  narrow: false,
   noScreenshots: false,
   pagination: undefined as "grouped" | "oversized" | undefined,
   fixtureTitle: { en: "Find the control", zh: "找到控件" },
   fixtureDirections: { en: "Read the marked fields.", zh: "阅读标注的内容。" },
   fixtures: new Map<string, { meta: HelpScreenshot; bytes: Buffer }>(),
 }));
+
+const groupedDirections = (locale: HelpLocale) =>
+  Array.from({ length: 4 }, () => mock.fixtureDirections[locale]).join("\n");
 
 const oversizedDirections = (locale: HelpLocale) =>
   Array.from(
@@ -51,8 +57,8 @@ vi.mock("~/lib/help/catalogue", () => {
         summary:
           mock.pagination === "grouped"
             ? {
-                en: "Read these prerequisites.\n".repeat(12).trimEnd(),
-                zh: "请先阅读准备事项。\n".repeat(12).trimEnd(),
+                en: "Read these prerequisites.\n".repeat(14).trimEnd(),
+                zh: "请先阅读准备事项。\n".repeat(14).trimEnd(),
               }
             : text,
         route: "/help",
@@ -66,18 +72,26 @@ vi.mock("~/lib/help/catalogue", () => {
                     en: oversizedDirections("en"),
                     zh: oversizedDirections("zh"),
                   }
-                : mock.pagination
-                  ? mock.fixtureDirections
+                : mock.pagination === "grouped"
+                  ? {
+                      en: groupedDirections("en"),
+                      zh: groupedDirections("zh"),
+                    }
                   : { en: "中文", zh: "中文" },
-            screenshot: mock.pagination
-              ? primary
-              : mock.repeatAnnotatedStep || mock.gallery
+            screenshot: mock.narrow
+              ? narrow
+              : mock.pagination
                 ? primary
-                : simple,
+                : mock.repeatAnnotatedStep || mock.gallery
+                  ? primary
+                  : simple,
             ...(mock.pagination === "grouped" || mock.gallery
               ? { supplementaryScreenshots: [supplemental] }
               : {}),
-            ...(!mock.pagination && !mock.repeatAnnotatedStep && !mock.gallery
+            ...(!mock.pagination &&
+            !mock.repeatAnnotatedStep &&
+            !mock.gallery &&
+            !mock.narrow
               ? { callouts: [] }
               : {}),
             focus: text,
@@ -141,6 +155,7 @@ beforeAll(async () => {
     width: number,
     height: number,
     callouts: HelpScreenshot["callouts"],
+    caption?: HelpScreenshot["caption"],
   ) => {
     const bytes = await sharp({
       create: {
@@ -169,6 +184,7 @@ beforeAll(async () => {
         sourceRevision: "8540496ad9f7c9e64c436270e5e466724c58bb81",
         sourceLabel: "Synthetic test fixture",
         state: { en: "Observer view is open", zh: "观察者视图已打开" },
+        ...(caption ? { caption } : {}),
         callouts,
       },
     });
@@ -194,7 +210,25 @@ beforeAll(async () => {
       label: { en: "Verify status", zh: "确认状态" },
     },
   ]);
-  await makeFixture(simple, 1280, 720, []);
+  await makeFixture(simple, 1280, 720, [], {
+    en: "Suppressed authored caption",
+    zh: "隐藏的配图说明",
+  });
+  await makeFixture(
+    narrow,
+    390,
+    844,
+    [
+      {
+        bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.08 },
+        label: { en: "Tap to confirm", zh: "点击确认" },
+      },
+    ],
+    {
+      en: "Suppressed narrow caption",
+      zh: "隐藏的窄屏说明",
+    },
+  );
   await makeFixture(tutorApplyShot, 1280, 800, [
     {
       bounds: { x: 0.14, y: 0.22, width: 0.28, height: 0.08 },
@@ -206,6 +240,7 @@ beforeAll(async () => {
 beforeEach(() => {
   mock.repeatAnnotatedStep = false;
   mock.gallery = false;
+  mock.narrow = false;
   mock.noScreenshots = false;
   mock.pagination = undefined;
 });
@@ -251,7 +286,11 @@ it("includes every supplemental screenshot within the same numbered instruction"
   expect(pdf).toContain("/FontFile2");
 });
 
-async function traceRendering(locale: HelpLocale, downloadedAt?: Date) {
+async function traceRendering(
+  locale: HelpLocale,
+  downloadedAt?: Date,
+  audience: HelpHandbookId = "observer",
+) {
   const text: { value: string; page: number; finishPage: number }[] = [];
   const images: { page: number; sha256: string }[] = [];
   const prototype = PDFDocument.prototype as Pick<
@@ -283,7 +322,7 @@ async function traceRendering(locale: HelpLocale, downloadedAt?: Date) {
     return Reflect.apply(drawImage, this, args);
   });
   try {
-    await renderHelpPdf("observer", locale, downloadedAt);
+    await renderHelpPdf(audience, locale, downloadedAt);
     return {
       images,
       text,
@@ -311,7 +350,7 @@ it.each(["en", "zh"] as const)(
     const firstPage = rendered.completeRowsOn(first.page);
     expect(firstPage).toContain(locale === "zh" ? "操作步骤" : "Walkthrough");
     expect(firstPage).toContain(`1. ${mock.fixtureTitle[locale]}`);
-    expect(firstPage).toContain(mock.fixtureDirections[locale]);
+    expect(firstPage).toContain(groupedDirections(locale));
     expect(firstPage).toContain(locale === "zh" ? "视图 1" : "View 1");
     expect(rendered.completeRowsOn(second.page)).toContain(
       locale === "zh" ? "步骤 1 · 视图 2（续）" : "Step 1 · View 2 (continued)",
@@ -322,7 +361,10 @@ it.each(["en", "zh"] as const)(
       const draw = rendered.images[index]!;
       const source = getScreenshotSource(screenshot, locale);
       const annotations = layoutHelpCallouts(
-        { title: mock.fixtureTitle, body: mock.fixtureDirections },
+        {
+          title: mock.fixtureTitle,
+          body: { en: groupedDirections("en"), zh: groupedDirections("zh") },
+        },
         screenshot,
         locale,
       );
@@ -330,7 +372,7 @@ it.each(["en", "zh"] as const)(
       expect(draw.sha256).toBe(screenshot.sha256);
       expect(annotations.length).toBeGreaterThanOrEqual(2);
       expect(samePage).not.toContain(screenshot.state?.[locale]);
-      expect(samePage).toContain(
+      expect(samePage).not.toContain(
         `${screenshot.route} · ${screenshot.locale.toUpperCase()} · ${screenshot.capturedAt.slice(0, 10)} · ${source.revision.slice(0, 12)}`,
       );
       expect(
@@ -339,6 +381,50 @@ it.each(["en", "zh"] as const)(
         ),
       ).toHaveLength(1);
     }
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "renders %s empty-callout figures cleanly without per-figure captions or metadata while preserving Capture sources and narrow-figure legends",
+  async (locale) => {
+    const emptyRendered = await traceRendering(locale);
+    expect(emptyRendered.images).toHaveLength(1);
+    const simpleShot = getHelpScreenshot(simple, locale)!;
+    const simpleSource = getScreenshotSource(simpleShot, locale);
+    const emptyTexts = emptyRendered.text.map((row) => row.value);
+    expect(emptyTexts).not.toContain(simpleShot.caption?.[locale]);
+    expect(emptyTexts).not.toContain(simpleShot.state?.[locale]);
+    expect(emptyTexts).not.toContain(
+      `${simpleShot.route} · ${simpleShot.locale.toUpperCase()} · ${simpleShot.capturedAt.slice(0, 10)} · ${simpleSource.revision.slice(0, 12)}`,
+    );
+    expect(
+      emptyRendered.text.filter(
+        ({ value }) =>
+          value === `${simpleSource.revision} · ${simpleSource.label}`,
+      ),
+    ).toHaveLength(1);
+
+    mock.narrow = true;
+    const narrowRendered = await traceRendering(locale);
+    expect(narrowRendered.images).toHaveLength(1);
+    const narrowShot = getHelpScreenshot(narrow, locale)!;
+    const narrowSource = getScreenshotSource(narrowShot, locale);
+    const narrowPage = narrowRendered.completeRowsOn(
+      narrowRendered.images[0]!.page,
+    );
+    expect(narrowPage).toContain(
+      locale === "zh" ? "1. 点击确认" : "1. Tap to confirm",
+    );
+    expect(narrowPage).not.toContain(narrowShot.caption?.[locale]);
+    expect(narrowPage).not.toContain(
+      `${narrowShot.route} · ${narrowShot.locale.toUpperCase()} · ${narrowShot.capturedAt.slice(0, 10)} · ${narrowSource.revision.slice(0, 12)}`,
+    );
+    expect(
+      narrowRendered.text.filter(
+        ({ value }) =>
+          value === `${narrowSource.revision} · ${narrowSource.label}`,
+      ),
+    ).toHaveLength(1);
   },
 );
 
@@ -456,6 +542,21 @@ it.each(["en", "zh"] as const)(
     expect(byteLength).toBe(bytes.byteLength);
     const streamed = Buffer.from(await new Response(stream).arrayBuffer());
     expect(streamed.byteLength).toBe(bytes.byteLength);
+
+    // Per-figure metadata footers are omitted while end-of-PDF CAPTURE SOURCES stays intact.
+    const rendered = await traceRendering(locale, downloadedAt, "account-setup");
+    expect(rendered.images).toHaveLength(1);
+    const shot = getHelpScreenshot(tutorApplyShot, locale)!;
+    const source = getScreenshotSource(shot, locale);
+    const allTexts = rendered.text.map((row) => row.value);
+    expect(allTexts).not.toContain(
+      `${shot.route} · ${shot.locale.toUpperCase()} · ${shot.capturedAt.slice(0, 10)} · ${source.revision.slice(0, 12)}`,
+    );
+    expect(
+      rendered.text.filter(
+        ({ value }) => value === `${source.revision} · ${source.label}`,
+      ),
+    ).toHaveLength(1);
   },
 );
 

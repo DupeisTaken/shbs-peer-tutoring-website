@@ -21,7 +21,7 @@ import {
   helpCaptureInfo,
 } from "~/lib/help/screenshots";
 import type { HelpLocale } from "~/lib/help/types";
-import { getScreenshotCaption, getStepFocus } from "~/lib/help/screenshot-copy";
+import { getStepFocus } from "~/lib/help/screenshot-copy";
 import { writeAccountSetupPdfToStream } from "./account-setup-pdf";
 import { readScreenshot } from "./assets";
 import {
@@ -37,7 +37,7 @@ export function pdfImageHeight(
 ) {
   const naturalHeight = (contentWidth * viewport.height) / viewport.width;
   // Tall full-page captures become microscopic when clamped to 300 pt; let them
-  // occupy most of a page while leaving room for caption/legend rows below.
+  // occupy most of a page while leaving room for legend rows below.
   const isTall =
     captureMode === "full-page" || viewport.height / viewport.width > 1.05;
   const maxHeight = isTall ? Math.max(300, maxPageHeight - 110) : 300;
@@ -602,7 +602,6 @@ async function writeHelpPdfToStream(
             screenshot.captureMode,
           );
           const frameStep = stepForCaptureView(step, view);
-          const caption = getScreenshotCaption(frameStep, screenshot, locale);
           const scale = imageHeight / screenshot.viewport.height;
           const inline = layoutHelpCallouts(frameStep, screenshot, locale);
           const annotations = inline.some(
@@ -613,28 +612,19 @@ async function writeHelpPdfToStream(
             : inline;
           const source = getScreenshotSource(screenshot, locale);
           sources.set(`${source.revision}:${source.label}`, source);
-          const rows = [
-            ...(caption
-              ? [{ value: caption, size: 8.5, kind: "caption" as const }]
-              : []),
-            ...annotations
-              .filter((annotation) => !annotation.showLabel)
-              .map(({ number, text: labelText }) => ({
-                value: `${number}. ${labelText}`,
+          const rows = annotations
+            .filter((annotation) => !annotation.showLabel)
+            .map(({ number, text: labelText }) => {
+              const value = `${number}. ${labelText}`;
+              return {
+                value,
                 size: 8.5,
-                kind: "legend" as const,
-              })),
-            {
-              value: `${screenshot.route} · ${screenshot.locale.toUpperCase()} · ${screenshot.capturedAt.slice(0, 10)} · ${source.revision.slice(0, 12)}`,
-              size: 7.5,
-              kind: "meta" as const,
-            },
-          ].map((row) => ({
-            ...row,
-            height: measureText(row.value, row.size, captionStyle),
-          }));
+                height: measureText(value, 8.5, captionStyle),
+              };
+            });
           const label =
             views.length > 1 ? `${text("View", "视图")} ${view}` : "";
+          const rowsHeight = rows.reduce((height, row) => height + row.height, 0);
           return {
             screenshot,
             imageHeight,
@@ -646,9 +636,7 @@ async function writeHelpPdfToStream(
               `步骤 ${index + 1} · 视图 ${view}（续）`,
             ),
             height:
-              imageHeight +
-              captionGap +
-              rows.reduce((height, row) => height + row.height, 0),
+              imageHeight + (rows.length > 0 ? captionGap + rowsHeight : 0),
           };
         });
 
@@ -722,8 +710,9 @@ async function writeHelpPdfToStream(
           let label = doc.page === stepPage ? figure.label : continuedLabel;
           const labelHeight = captionHeight(label);
           const continuedHeight = captionHeight(continuedLabel);
-          const imageAndLabelHeight = labelHeight + imageHeight + captionGap;
-          const firstRowHeight = rows[0]!.height;
+          const imageAndLabelHeight =
+            labelHeight + imageHeight + (rows.length > 0 ? captionGap : 0);
+          const firstRowHeight = rows[0]?.height ?? 0;
           const minimumHeight =
             imageAndLabelHeight + firstRowHeight <= pageHeight()
               ? imageAndLabelHeight + firstRowHeight
@@ -930,32 +919,24 @@ async function writeHelpPdfToStream(
           }
 
           doc.x = margin;
-          doc.y = imageY + imageHeight + captionGap;
-          for (const { value, size, height, kind } of rows) {
-            if (height > remainingHeight()) {
-              doc.addPage();
-              writeText(continuedLabel, 8.5, captionStyle);
+          if (rows.length > 0) {
+            doc.y = imageY + imageHeight + captionGap;
+            for (const { value, size, height } of rows) {
+              if (height > remainingHeight()) {
+                doc.addPage();
+                writeText(continuedLabel, 8.5, captionStyle);
+              }
+              doc
+                .font(fontFor(value, "medium"))
+                .fontSize(size)
+                .fillColor(palette.ink)
+                .text(value, margin, doc.y, captionStyle.options);
+              doc.moveDown(captionStyle.after);
             }
-            doc
-              .font(
-                kind === "meta"
-                  ? fontFor(value, "mono")
-                  : kind === "legend"
-                    ? fontFor(value, "medium")
-                    : fontFor(value, "regular"),
-              )
-              .fontSize(size)
-              .fillColor(
-                kind === "meta"
-                  ? palette.muted
-                  : kind === "legend"
-                    ? palette.ink
-                    : palette.body,
-              )
-              .text(value, margin, doc.y, captionStyle.options);
-            doc.moveDown(captionStyle.after);
+            doc.moveDown(0.35);
+          } else {
+            doc.y = imageY + imageHeight + 10;
           }
-          doc.moveDown(0.35);
         }
       }
 

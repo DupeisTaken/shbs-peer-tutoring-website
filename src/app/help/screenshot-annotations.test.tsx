@@ -801,3 +801,26 @@ it("keeps narrow-frame controls clear with target numbers and a readable externa
       .classList.contains("sr-only"),
   ).toBe(false);
 });
+
+it("renders the raw screenshot without an overlay or callout legend when callouts are empty", () => {
+  expect(() => validateHelpCallouts([])).not.toThrow();
+  const { container } = render(
+    <AnnotatedScreenshot
+      step={step}
+      screenshot={{ ...screenshot, callouts: [] }}
+      locale="en"
+      src="/api/help/images/reviewed-step"
+      alt="Self-explanatory screen"
+      href="/help/account-profile/screenshots/1"
+      linkLabel="Open full screenshot"
+    />,
+  );
+  expect(screen.getByRole("img").getAttribute("src")).toBe(
+    "/api/help/images/reviewed-step",
+  );
+  expect(
+    screen.getByRole("link", { name: "Open full screenshot" }).getAttribute("href"),
+  ).toBe("/help/account-profile/screenshots/1");
+  expect(container.querySelector("svg")).toBeNull();
+  expect(container.querySelector("ol")).toBeNull();
+});

@@ -167,16 +167,52 @@ describe("exact full-step capture coverage", () => {
     ).toThrow("0/1");
   });
 
-  it("rejects presentation crops, unreviewed targets and incomplete source/state", () => {
+  it("accepts zero-callout captures while rejecting presentation crops, invalid callouts, and incomplete source/state", () => {
     expect(() =>
       validateStepCaptureCoverage(
         [article],
         [{ ...frame(), crop: { x: 1, y: 1, width: 1265, height: 712 } }],
       ),
     ).toThrow("full viewport");
-    expect(() =>
+    expect(
       validateStepCaptureCoverage([article], [{ ...frame(), callouts: [] }]),
-    ).toThrow("in-image labels");
+    ).toEqual({
+      steps: 1,
+      illustrated: 1,
+      missing: [],
+    });
+    expect(() =>
+      validateStepCaptureCoverage(
+        [article],
+        [
+          {
+            ...frame(),
+            callouts: [
+              {
+                bounds: { x: 0.9, y: 0.3, width: 0.2, height: 0.08 },
+                label: { en: "Save", zh: "保存" },
+              },
+            ],
+          },
+        ],
+      ),
+    ).toThrow("bounds must fit");
+    expect(() =>
+      validateStepCaptureCoverage(
+        [article],
+        [
+          {
+            ...frame(),
+            callouts: [
+              {
+                bounds: { x: 0.2, y: 0.3, width: 0.2, height: 0.08 },
+                label: { en: "Save", zh: "" },
+              },
+            ],
+          },
+        ],
+      ),
+    ).toThrow("English and Chinese");
     expect(() =>
       validateStepCaptureCoverage(
         [article],
@@ -302,7 +338,7 @@ describe("exact full-step capture coverage", () => {
     );
   });
 
-  it("requires each supplemental view to keep its own exact binding and reviewed labels", () => {
+  it("requires each supplemental view to keep its own exact binding and valid annotations", () => {
     const supplementary = {
       ...frame(),
       id: "review-change-step-1-view-2",
@@ -330,12 +366,29 @@ describe("exact full-step capture coverage", () => {
     expect(() => validateStepCaptureCoverage([gallery], [frame()])).toThrow(
       "view-2",
     );
-    expect(() =>
+    expect(
       validateStepCaptureCoverage(
         [gallery],
         [frame(), { ...supplementary, callouts: [] }],
+      ).illustrated,
+    ).toBe(1);
+    expect(() =>
+      validateStepCaptureCoverage(
+        [gallery],
+        [
+          frame(),
+          {
+            ...supplementary,
+            callouts: [
+              {
+                bounds: { x: 0.95, y: 0.2, width: 0.2, height: 0.1 },
+                label: title,
+              },
+            ],
+          },
+        ],
       ),
-    ).toThrow("in-image labels");
+    ).toThrow("bounds must fit");
     expect(() =>
       validateStepCaptureCoverage(
         [gallery],
@@ -397,6 +450,37 @@ describe("capture bitmap integrity", () => {
     };
     expect(() => validateCaptureReceipt(capture, jpeg)).not.toThrow();
     expect(() =>
+      validateCaptureReceipt({ ...capture, callouts: [] }, jpeg),
+    ).not.toThrow();
+    expect(() =>
+      validateCaptureReceipt(
+        {
+          ...capture,
+          callouts: [
+            {
+              bounds: { x: 0.9, y: 0.2, width: 0.3, height: 0.1 },
+              label: { en: "Save", zh: "保存" },
+            },
+          ],
+        },
+        jpeg,
+      ),
+    ).toThrow("bounds must fit");
+    expect(() =>
+      validateCaptureReceipt(
+        {
+          ...capture,
+          callouts: [
+            {
+              bounds: { x: 0.2, y: 0.3, width: 0.2, height: 0.08 },
+              label: { en: "Save", zh: " " },
+            },
+          ],
+        },
+        jpeg,
+      ),
+    ).toThrow("English and Chinese");
+    expect(() =>
       validateCaptureReceipt(
         { ...capture, viewport: { width: 1265, height: 713 } },
         jpeg,
@@ -429,16 +513,16 @@ describe("capture bitmap integrity", () => {
   });
 });
 
-it("uses decoded capture metadata and the maintained caption controls in the font corpus", async () => {
+it("uses decoded capture metadata and maintained screenshot viewer labels in the font corpus", async () => {
   const escaped = JSON.parse(
     '{"state":"\\u9f98","callouts":[{"label":"\\u6807\\u6ce8"}]}',
   ) as unknown;
   expect(assembleHelpFontCorpus(escaped, ["Fixed PDF label"])).toContain("龘");
   const corpus = await getHelpFontCorpus();
-  expect(corpus).toContain("Capture details");
-  expect(corpus).toContain("截图详情");
+  expect(corpus).toContain("Open original full screenshot");
+  expect(corpus).toContain("打开原始完整截图");
   expect(corpus).toContain("screenshots");
-  expect(corpus).toContain("Capture source");
+  expect(corpus).toContain("Open full screenshot");
   expect(corpus).toContain("Account Setup & Program Conventions");
   expect(corpus).toContain("账号设置与项目规范指南");
   expect(corpus).toContain("ProfileCompletionGate");

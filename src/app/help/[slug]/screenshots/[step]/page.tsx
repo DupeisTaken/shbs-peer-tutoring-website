@@ -10,7 +10,7 @@ import {
 import { helpLocale } from "~/lib/help/types";
 import { getHelpAccess } from "~/server/help/access";
 import { AnnotatedScreenshot } from "../../../annotated-screenshot";
-import { ScreenshotCaption } from "../../../screenshot-caption";
+import { helpCopy } from "../../../copy";
 import { annotationLabels } from "../../../screenshot-annotations";
 
 /** Resolve the live article allowlist before returning a full-size image view.
@@ -51,6 +51,12 @@ export default async function HelpStepScreenshotPage({
   const copy = annotationLabels[locale];
   const frameStep = stepForCaptureView(step, viewNumber);
   const rawHref = `/api/help/images/${screenshot.id}?locale=${locale}`;
+  const fallbackLanguage =
+    screenshot.locale !== locale
+      ? screenshot.locale === "zh"
+        ? helpCopy[locale].chinese
+        : helpCopy[locale].english
+      : undefined;
   return (
     <main
       id="main-content"
@@ -118,11 +124,11 @@ export default async function HelpStepScreenshotPage({
             />
           </div>
         </div>
-        <ScreenshotCaption
-          screenshot={screenshot}
-          step={frameStep}
-          locale={locale}
-        />
+        {fallbackLanguage && (
+          <figcaption className="border-t border-slate-200 px-4 py-2 text-xs leading-5 text-slate-600 sm:px-5">
+            {fallbackLanguage}
+          </figcaption>
+        )}
       </figure>
     </main>
   );

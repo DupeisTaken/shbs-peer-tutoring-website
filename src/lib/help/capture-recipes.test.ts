@@ -100,11 +100,28 @@ describe("help screenshot capture recipes", () => {
     expect(byId.get("tutor-membership-hours-step-4")?.route).toBe(
       "/dashboard#tutor-history",
     );
-    for (const recipe of byId.values()) {
-      expect(
-        recipe.callouts?.length ?? 0,
-        `missing explicit callouts for ${recipe.id}`,
-      ).toBeGreaterThan(0);
+  });
+
+  it("allows zero-callout recipes while validating selectors and bilingual labels of present callouts", () => {
+    for (const recipe of buildCaptureRecipes()) {
+      if (recipe.callouts === undefined) continue;
+      expect(Array.isArray(recipe.callouts), recipe.id).toBe(true);
+      expect(recipe.callouts.length, recipe.id).toBeLessThanOrEqual(12);
+      for (const [index, callout] of recipe.callouts.entries()) {
+        const context = `${recipe.id}.callouts[${index}]`;
+        expect(typeof callout.selector, context).toBe("string");
+        expect(callout.selector.trim().length, context).toBeGreaterThan(0);
+        expect(typeof callout.label.en, `${context}.label.en`).toBe("string");
+        expect(
+          callout.label.en.trim().length,
+          `${context}.label.en`,
+        ).toBeGreaterThan(0);
+        expect(typeof callout.label.zh, `${context}.label.zh`).toBe("string");
+        expect(
+          callout.label.zh.trim().length,
+          `${context}.label.zh`,
+        ).toBeGreaterThan(0);
+      }
     }
   });
 });

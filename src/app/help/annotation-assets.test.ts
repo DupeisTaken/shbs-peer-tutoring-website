@@ -125,6 +125,23 @@ it("omits text pills and leaders on narrow PNGs while preserving numbered target
   expect(svg.match(/<rect\b/g)).toHaveLength(2);
 });
 
+it("produces an empty overlay SVG and stable recipe hash when callouts are empty", () => {
+  const emptyStep: HelpStep = { title, body: title, callouts: [] };
+  const svg = annotationOverlaySvg(emptyStep, { ...screenshot, callouts: [] }, "en");
+  expect(svg).toContain('width="1440" height="1000"');
+  expect(svg).not.toContain("<rect");
+  expect(svg).not.toContain("<circle");
+  expect(svg).not.toContain("<line");
+  expect(svg).not.toContain("<path");
+  const recipe = annotationRecipeHash(
+    { ...screenshot, callouts: [] },
+    svg,
+    emptyStep,
+    "en",
+  );
+  expect(recipe).toMatch(/^[a-f0-9]{64}$/);
+});
+
 const hash = (value: Uint8Array) =>
   createHash("sha256").update(value).digest("hex");
 

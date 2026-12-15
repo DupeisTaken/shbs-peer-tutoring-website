@@ -5,7 +5,6 @@ import {
 } from "~/lib/help/screenshots";
 import type { HelpLocale, HelpStep } from "~/lib/help/types";
 import { AnnotatedScreenshot } from "./annotated-screenshot";
-import { ScreenshotCaption } from "./screenshot-caption";
 import { annotationLabels } from "./screenshot-annotations";
 import { helpCopy } from "./copy";
 
@@ -59,14 +58,26 @@ export function StepScreenshotGallery({
         const frameStep = stepForCaptureView(step, view);
         const viewLabel = `${locale === "zh" ? "视图" : "View"} ${view}`;
         const linkLabel = `${imageCopy.open} · ${step.title[locale]}${resolved.length > 1 ? ` · ${viewLabel}` : ""}`;
+        const fallbackLanguage =
+          screenshot.locale !== locale
+            ? screenshot.locale === "zh"
+              ? copy.chinese
+              : copy.english
+            : undefined;
         return (
           <figure key={id} className="border-t border-slate-200 bg-slate-50/80">
             {resolved.length > 1 && (
-              <p className="px-4 pt-3 pb-2 text-xs font-semibold tracking-wide text-slate-500 uppercase sm:px-5">
+              <p className="px-4 pt-3 pb-2 text-xs font-semibold tracking-wide text-slate-600 uppercase sm:px-5">
                 {viewLabel}
               </p>
             )}
-            <div className="px-3 pt-3 pb-1 sm:px-4 sm:pt-4">
+            <div
+              className={
+                resolved.length > 1
+                  ? "px-3 pb-3 sm:px-4 sm:pb-4"
+                  : "p-3 sm:p-4"
+              }
+            >
               <div className="overflow-hidden rounded-lg border border-slate-200/90 bg-white shadow-sm">
                 <AnnotatedScreenshot
                   step={frameStep}
@@ -79,12 +90,11 @@ export function StepScreenshotGallery({
                 />
               </div>
             </div>
-            <ScreenshotCaption
-              screenshot={screenshot}
-              step={frameStep}
-              locale={locale}
-              originalHref={imageHref}
-            />
+            {fallbackLanguage && (
+              <figcaption className="border-t border-slate-200 px-4 py-2 text-xs leading-5 text-slate-600 sm:px-5">
+                {fallbackLanguage}
+              </figcaption>
+            )}
           </figure>
         );
       })}

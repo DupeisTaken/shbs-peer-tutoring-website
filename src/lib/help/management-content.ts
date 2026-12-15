@@ -12,7 +12,7 @@ type ManagementGuide = Omit<
   audience?: HelpAudience;
   prerequisites?: HelpText[];
   screenshot: string;
-  focus: HelpText;
+  focus?: HelpText;
   steps: [HelpText, HelpText][];
 };
 
@@ -38,7 +38,7 @@ function guide({
     steps: steps.map(([title, body], index) => ({
       title,
       body,
-      ...(index === 0 ? { screenshot, focus } : {}),
+      ...(index === 0 ? { screenshot, ...(focus ? { focus } : {}) } : {}),
     })),
   };
 }
@@ -53,10 +53,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin",
     screenshot: "admin-overview",
-    focus: t(
-      "Start with the overview and the grouped navigation at the left.",
-      "从概览及左侧分组导航开始。",
-    ),
     steps: [
       [
         t("Open management", "进入管理区"),
@@ -132,10 +128,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/requests",
     screenshot: "admin-requests",
-    focus: t(
-      "Use Needs matching, then Select tutor on the relevant subject choice.",
-      "选择待匹配，然后在相应科目志愿上使用选择辅导伙伴。",
-    ),
     steps: [
       [
         t("Choose the request tab", "选择申请标签页"),
@@ -221,10 +213,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/requests",
     screenshot: "admin-requests",
-    focus: t(
-      "Find Request validity, Flag invalid and Review invalid flag on the request.",
-      "在申请中找到申请有效性、标记无效及查看无效标记。",
-    ),
     steps: [
       [
         t("Inspect the exact request", "检查具体申请"),
@@ -305,10 +293,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/requests",
     screenshot: "admin-requests",
-    focus: t(
-      "Open the request's answer editor only as a last resort and review affected assigned choices.",
-      "仅在最后手段时打开申请的编辑报名回答并复核受影响的已分配志愿。",
-    ),
     prerequisites: [
       t(
         "Admin or Head access (Coordinators can only propose via Management Actions) and confirmation that ordinary pathways—student self-edits of unassigned details/choices, tutor schedule-conflict review, or reviewed withdrawal workflows—cannot resolve the situation. Review the original submission before editing.",
@@ -387,10 +371,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/applications",
     screenshot: "admin-applications",
-    focus: t(
-      "Use the application filters and expand the intended application.",
-      "使用申请筛选并展开目标申请。",
-    ),
     steps: [
       [
         t("Find the application", "查找申请"),
@@ -465,10 +445,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/applications",
     screenshot: "admin-applications",
-    focus: t(
-      "Expand the applicant to find panel assignment and interview management.",
-      "展开申请人，找到评委分配及面试管理。",
-    ),
     steps: [
       [
         t("Select the panel", "选择评委组"),
@@ -550,10 +526,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/subject-availability",
     screenshot: "admin-subject-availability",
-    focus: t(
-      "Expand a tutor and use Qualified, Pending Review or Willing to tutor.",
-      "展开辅导伙伴并使用已获资格、待审核或愿意辅导筛选。",
-    ),
     steps: [
       [
         t("Find and expand the tutor", "查找并展开辅导伙伴"),
@@ -627,10 +599,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/subject-availability",
     screenshot: "admin-subject-availability",
-    focus: t(
-      "Expand the tutor and inspect the exact variant and its approval source.",
-      "展开辅导伙伴，检查具体级别及其批准来源。",
-    ),
     prerequisites: [
       t(
         "Current management access. Admin/Head apply manual grants/source removals; Coordinators submit permitted changes for review. Additional qualification-application decisions use a separate Admin/Head workflow.",
@@ -711,16 +679,12 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/tutors",
     screenshot: "admin-tutors",
-    focus: t(
-      "Find Edit profile and View user details in the rightmost Actions column.",
-      "在最右侧操作列找到编辑资料与查看用户详情。",
-    ),
     steps: [
       [
         t("Choose current or past records", "选择当前或历史记录"),
         t(
-          "Search the tutor's saved names and inspect the current/past filters. Read status and academic summary before opening View user details.",
-          "按辅导伙伴保存姓名搜索并检查当前、历史筛选。打开查看用户详情前阅读状态与学业摘要。",
+          "Search the tutor's saved names and use Show past tutors when searching past rosters. Read status and academic summary before opening View user details.",
+          "按辅导伙伴保存姓名搜索，查找历史名册时使用显示往届辅导伙伴。打开查看用户详情前阅读状态与学业摘要。",
         ),
       ],
       [
@@ -794,10 +758,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/tutees",
     screenshot: "admin-tutees",
-    focus: t(
-      "Use Current, History or All Records, then View details at the right.",
-      "选择当前、历史或所有记录，再使用右侧查看详情。",
-    ),
     steps: [
       [
         t("Find the enrollment", "查找入组记录"),
@@ -874,10 +834,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/pairings",
     screenshot: "admin-pairings",
-    focus: t(
-      "Use View details or Edit in the Pairings table's Actions column.",
-      "使用配对表操作列的查看详情或编辑。",
-    ),
     steps: [
       [
         t("Inspect the existing assignment", "检查现有配对"),
@@ -954,10 +910,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/pairings",
     screenshot: "admin-pairings",
-    focus: t(
-      "Inspect Room badges, Needs room and Auto assign all unassigned sessions.",
-      "查看教室标记、需要教室筛选及自动分配所有未分配课程。",
-    ),
     steps: [
       [
         t("Read the room state", "阅读教室状态"),
@@ -1032,10 +984,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/time-slots",
     screenshot: "admin-time-slots",
-    focus: t(
-      "Use the time-slot list and its named row actions.",
-      "使用时间段列表及其明确的行操作。",
-    ),
     steps: [
       [
         t("Read existing slots", "查看现有时间段"),
@@ -1107,10 +1055,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/rooms",
     screenshot: "admin-rooms",
-    focus: t(
-      "Open room actions and the room-unavailability grid.",
-      "打开教室操作及教室不可用时段网格。",
-    ),
     steps: [
       [
         t("Inspect the room", "检查教室"),
@@ -1185,10 +1129,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/subjects",
     screenshot: "admin-subjects",
-    focus: t(
-      "Use course search, group/level editors and visible-row batch selection.",
-      "使用课程搜索、分组与级别编辑器及可见行批量选择。",
-    ),
     steps: [
       [
         t("Find the course group", "查找课程分组"),
@@ -1264,10 +1204,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/tutor-requests",
     screenshot: "admin-tutor-requests",
-    focus: t(
-      "Find the pending tutor, request type, reason and available decision controls.",
-      "找到待处理申请的辅导伙伴、申请类型、原因及可用决定控件。",
-    ),
     steps: [
       [
         t("Find the pending request", "找到待处理申请"),
@@ -1342,10 +1278,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/tutee-requests",
     screenshot: "admin-tutee-requests",
-    focus: t(
-      "Read source, scope and effective date in Tutee Withdrawals.",
-      "在退出申请与移除中阅读来源、范围及生效日期。",
-    ),
     steps: [
       [
         t("Choose the correct request section", "选择正确申请区"),
@@ -1423,10 +1355,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/crew-review",
     screenshot: "admin-crew",
-    focus: t(
-      "Use Crew Review, Crew Roster, Rooms patrol order and the Attendance Submissions patrol tab.",
-      "使用巡查队审核、巡查队名册、教室巡查顺序以及考勤提交记录中的巡查标签页。",
-    ),
     steps: [
       [
         t("Review the application", "审核申请"),
@@ -1506,10 +1434,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/meetings",
     screenshot: "admin-meetings",
-    focus: t(
-      "Open a meeting for attendance; use Meeting History for previous periods.",
-      "打开会议填写出席，使用会议历史查看先前学期。",
-    ),
     steps: [
       [
         t("Choose the period and meeting", "选择学期及会议"),
@@ -1587,10 +1511,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/attendance",
     screenshot: "admin-attendance",
-    focus: t(
-      "Locate the lesson and open its full attendance details before correcting.",
-      "定位课程，修正前先打开完整出勤详情。",
-    ),
     steps: [
       [
         t("Find the submitted session", "查找已提交课程"),
@@ -1667,10 +1587,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/session-flags",
     screenshot: "admin-session-flags",
-    focus: t(
-      "Open a flagged lesson to inspect patrol discrepancies or submission warnings.",
-      "打开被标记课次，核对巡查人数差异或考勤提交提示。",
-    ),
     steps: [
       [
         t("Read all evidence", "阅读全部证据"),
@@ -1750,10 +1666,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/discipline",
     screenshot: "admin-discipline",
-    focus: t(
-      "Open the card's review and full record before deciding.",
-      "决定前打开纪律卡审核及完整记录。",
-    ),
     steps: [
       [
         t("Inspect the card evidence", "检查纪律卡证据"),
@@ -1829,10 +1741,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/student-support",
     screenshot: "admin-student-support",
-    focus: t(
-      "Choose Feedback or Appeals; each list keeps its own page controls.",
-      "选择反馈或申诉；每个列表有独立分页。",
-    ),
     steps: [
       [
         t("Choose the support panel", "选择支持面板"),
@@ -1905,10 +1813,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/service-hours",
     screenshot: "admin-service-hours",
-    focus: t(
-      "Compare the period totals above the roster with its Active/Inactive/All filters.",
-      "比较名册上方的学期总计及活跃、非活跃、全部筛选。",
-    ),
     steps: [
       [
         t("Select the reporting period", "选择统计时段"),
@@ -1981,10 +1885,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/hour-adjustments",
     screenshot: "admin-hour-adjustments",
-    focus: t(
-      "Use the creation action, then inspect Tutor, Month, Type, Amount and Reason.",
-      "使用创建操作，再核对辅导伙伴、月份、类型、数量及原因。",
-    ),
     steps: [
       [
         t("Check existing adjustments", "检查现有调整"),
@@ -2056,10 +1956,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/service-hours",
     screenshot: "admin-school-reports",
-    focus: t(
-      "Open School reports and review opening balances and identity warnings.",
-      "打开学校报表并审核期初余额及身份警告。",
-    ),
     prerequisites: [
       t(
         "Admin or Head authority, Service Hours enabled, and school confirmation of already-reported hours and account references.",
@@ -2142,10 +2038,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/service-hours",
     screenshot: "admin-school-reports",
-    focus: t(
-      "Use the report preview and saved-edition controls under School reports.",
-      "使用学校报表中的预览及已保存版本控件。",
-    ),
     prerequisites: [
       t(
         "Admin/Head access, resolved opening/identity reviews and enabled program mail/Service Hours prerequisites.",
@@ -2233,10 +2125,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/service-hours",
     screenshot: "admin-school-reports",
-    focus: t(
-      "Find recipient editing, the schedule and saved report delivery history.",
-      "找到收件人编辑、计划及已保存报表投递历史。",
-    ),
     steps: [
       [
         t("Edit the recipient draft", "编辑收件人草稿"),
@@ -2313,16 +2201,12 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/history",
     screenshot: "admin-history",
-    focus: t(
-      "Choose a period and report, then inspect masking and output controls.",
-      "选择学期及报表，再检查遮蔽与输出控件。",
-    ),
     steps: [
       [
         t("Choose scope", "选择范围"),
         t(
-          "Open Reports and select the intended period/report. Wait for the required records and inspect the report title and date scope before interpreting totals.",
-          "打开报表并选择预期学期和报表。等必要记录加载后，先检查标题及日期范围，再理解总计。",
+          "Open Reports and select the intended period/report. Check Mask personal details if privacy masking is needed. Wait for the required records and inspect the report title and date scope before interpreting totals.",
+          "打开报表并选择预期学期和报表。如需遮蔽隐私，可勾选隐藏个人信息。等必要记录加载后，先检查标题及日期范围，再理解总计。",
         ),
       ],
       [
@@ -2389,10 +2273,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/announcements",
     screenshot: "admin-announcements",
-    focus: t(
-      "Use the creation action and the audience's Include/Exclude controls.",
-      "使用创建操作及受众的包含、排除控件。",
-    ),
     steps: [
       [
         t("Start a draft", "开始草稿"),
@@ -2464,10 +2344,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/landing",
     screenshot: "admin-landing",
-    focus: t(
-      "Use Layout, Main Page Content, Sections, Program News, Pages and Images tabs.",
-      "使用“布局”“主页面内容”“板块”“项目动态”“页面”和“图片”选项卡。",
-    ),
     prerequisites: [
       t(
         "Current Coordinator/Admin/Head access and an explicit Translator assignment. Management rank alone does not grant Landing Editor access.",
@@ -2556,10 +2432,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/policies",
     screenshot: "admin-policies",
-    focus: t(
-      "Choose Tutor Policy or Tutee Policy and the editing language.",
-      "选择辅导伙伴政策或学习伙伴政策及编辑语言。",
-    ),
     steps: [
       [
         t("Choose the document", "选择文档"),
@@ -2635,10 +2507,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/registration-codes",
     screenshot: "admin-registration-codes",
-    focus: t(
-      "Inspect the role on the invitation card and active/used/expired states.",
-      "检查邀请卡角色及有效、已用、已过期状态。",
-    ),
     steps: [
       [
         t("Choose the permitted invitation kind", "选择允许邀请类型"),
@@ -2719,10 +2587,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Read User, Login setup, Roles & participation and Actions independently.",
-      "分别阅读用户、登录设置、角色及参与、操作各列。",
-    ),
     steps: [
       [
         t("Combine search and filters", "组合搜索及筛选"),
@@ -2797,10 +2661,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Open Edit profile and review each section's own Save action.",
-      "打开编辑资料并检查各区块自己的保存操作。",
-    ),
     steps: [
       [
         t("Choose the exact source", "选择准确来源"),
@@ -2877,10 +2737,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Use the exact account's Actions and read current permissions in User details.",
-      "使用具体账号操作，并在用户详情阅读当前权限。",
-    ),
     prerequisites: [
       t(
         "Current Admin or Head access. Follow each dedicated review/password requirement; current Head leadership uses a separate workflow.",
@@ -2965,10 +2821,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Find Assign Username or the Username section inside Edit Profile.",
-      "找到分配用户名，或“编辑个人资料”中的用户名区块。",
-    ),
     prerequisites: [
       t(
         "Current management access. Admin and Head apply account username edits directly, use Assign Username, and edit unlinked tutor-roster handles. Coordinators can propose account username edits in Edit Profile → Username for Admin/Head review.",
@@ -3151,10 +3003,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Use historical Edit profile or User details → Combined records.",
-      "使用历史资料编辑或用户详情→合并记录。",
-    ),
     prerequisites: [
       t(
         "Admin/Head access and reviewed ownership evidence for every source. A private recipient mailbox must be verified through the recipient workflow.",
@@ -3240,10 +3088,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Open User details → Combined records and choose the exact correction workflow.",
-      "打开用户详情→合并记录，选择准确修正流程。",
-    ),
     prerequisites: [
       t(
         "Admin/Head access, exact source evidence and current-password confirmation. These dedicated corrections are not ordinary Coordinator proposals.",
@@ -3254,8 +3098,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose the correction boundary", "选择修正边界"),
         t(
-          "Open Combined records and identify whether the error concerns directory grouping, who reads retired-account history, or future active work. Use the corresponding named workflow; one cannot substitute for another.",
-          "打开合并记录，确定错误涉及目录分组、退休账号历史读取人，还是未来活跃工作。使用相应明确流程；三者不能互相替代。",
+          "Open User details → Combined records and identify whether the error concerns directory grouping, who reads retired-account history, or future active work. Use the corresponding named workflow; one cannot substitute for another.",
+          "打开用户详情→合并记录，确定错误涉及目录分组、退休账号历史读取人，还是未来活跃工作。使用相应明确流程；三者不能互相替代。",
         ),
       ],
       [
@@ -3330,10 +3174,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/academic-corrections",
     screenshot: "admin-academic-corrections",
-    focus: t(
-      "Choose Tutor/Tutee records and inspect before/after evidence in the correction preview.",
-      "选择辅导伙伴或学习伙伴记录，并在修正预览检查前后证据。",
-    ),
     steps: [
       [
         t("Find the historical source", "查找历史来源"),
@@ -3406,10 +3246,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/approvals",
     screenshot: "admin-approvals",
-    focus: t(
-      "Use status/requester filters and open the exact request's evidence.",
-      "使用状态及申请人筛选，并打开准确申请证据。",
-    ),
     steps: [
       [
         t("Prepare the change in its own page", "在对应页面准备变更"),
@@ -3483,10 +3319,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/approvals",
     screenshot: "admin-approvals",
-    focus: t(
-      "Open a pending request and compare its recorded evidence before approving.",
-      "打开待处理申请，批准前比较记录证据。",
-    ),
     prerequisites: [
       t(
         "Current Admin/Head review authority for the operation. Head alone reviews official refresh requests; only Head can review their own eligible management proposal.",
@@ -3571,10 +3403,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/audit",
     screenshot: "admin-audit",
-    focus: t(
-      "Use the actor/event/operation/record/date filters, then Actions → Details.",
-      "使用操作人、事件、操作、记录、日期筛选，再选择操作→详情。",
-    ),
     steps: [
       [
         t("Set the filters", "设置筛选"),
@@ -3653,10 +3481,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/recovery",
     screenshot: "admin-recovery",
-    focus: t(
-      "Choose the exact captured admission and inspect the complete recovery plan.",
-      "选择准确捕获准入并检查完整恢复计划。",
-    ),
     steps: [
       [
         t("Identify the target", "识别目标"),
@@ -3733,10 +3557,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/database",
     screenshot: "admin-database",
-    focus: t(
-      "Choose Database table and optionally apply an exact JSON primary key.",
-      "选择数据库表，并可选应用准确JSON主键。",
-    ),
     prerequisites: [
       t(
         "Admin or Head access. The inspector is read-only and follows a field/table policy; it is not unrestricted database administration.",
@@ -3823,10 +3643,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/records",
     screenshot: "admin-records",
-    focus: t(
-      "Use Export, Templates and the selected-file import preview.",
-      "使用导出、模板及已选文件导入预览。",
-    ),
     prerequisites: [
       t(
         "Admin/Head access for templates, previews, imports and exports. Review archival purpose and storage before moving participant records.",
@@ -3913,10 +3729,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/messages/supervision",
     screenshot: "admin-supervision",
-    focus: t(
-      "Use Supervision for reviewed conversations; Own inbox returns to your messages.",
-      "监管用于审阅会话；个人收件箱返回自己的消息。",
-    ),
     prerequisites: [
       t(
         "Current Admin or Head message-supervision authority. Coordinators and participant inbox access do not grant supervision.",
@@ -4002,10 +3814,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/program",
     screenshot: "admin-program",
-    focus: t(
-      "Open Recruitment and Refresh and distinguish current from next-period editors.",
-      "打开招募及换期，并区分当前及下一学期编辑器。",
-    ),
     steps: [
       [
         t("Inspect the current period", "检查当前学期"),
@@ -4084,10 +3892,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/program",
     screenshot: "admin-program",
-    focus: t(
-      "In Recruitment and Refresh, find School calendar and no-tutoring notices.",
-      "在招募及换期中找到学校日历及不辅导通知。",
-    ),
     steps: [
       [
         t("Inspect the calendar", "检查日历"),
@@ -4190,10 +3994,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/signup-forms",
     screenshot: "admin-signup-forms",
-    focus: t(
-      "Choose the signup form and inspect each Required/Optional/Hidden choice.",
-      "选择报名表并检查各必填、可选、隐藏选项。",
-    ),
     steps: [
       [
         t("Choose the form and field", "选择表单及字段"),
@@ -4273,10 +4073,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/program",
     screenshot: "admin-program",
-    focus: t(
-      "Use Account Settings and Deployment Configurations; each control saves independently.",
-      "使用账号设置及部署配置；各控件独立保存。",
-    ),
     steps: [
       [
         t("Inspect delivery before changing policy", "变更政策前检查投递"),
@@ -4357,16 +4153,12 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/program",
     screenshot: "admin-program",
-    focus: t(
-      "Open Optional Features and compare effective versus pending values.",
-      "打开可选功能，比较已生效与待生效值。",
-    ),
     steps: [
       [
         t("Read the effective modules", "阅读已生效模块"),
         t(
-          "Open Program Settings → Optional Features. Read the effective and pending states for the intended module, such as Crew, Interviews, Meetings, Service Hours or automatic room assignment.",
-          "打开项目设置→可选功能。阅读预期模块已生效及待生效状态，例如巡查队、面试、会议、服务时数或自动教室分配。",
+          "Open Program Settings → Optional Features. Read each module's effective status badge beside its next-refresh toggle (such as Crew, Interviews, Meetings, Service Hours or automatic room assignment) to distinguish effective and pending states.",
+          "打开项目设置→可选功能。对照查看各模块（如巡查队、面试、会议、服务时数或自动教室分配）的当前生效状态标记与暂存至下次换期的开关，区分已生效与待生效状态。",
         ),
       ],
       [
@@ -4440,10 +4232,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/program",
     screenshot: "admin-program",
-    focus: t(
-      "Read the destination and full refresh effects before typing REFRESH.",
-      "输入REFRESH前阅读目标及完整换期影响。",
-    ),
     prerequisites: [
       t(
         "Current Head authority and complete current-period/destination evidence. Admin can request refresh; only Head applies or schedules the official action.",
@@ -4527,10 +4315,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/users",
     screenshot: "admin-users",
-    focus: t(
-      "Use the dedicated leadership-transfer action, separate from ordinary role edits.",
-      "使用专用负责人转移操作，与普通角色编辑分开。",
-    ),
     prerequisites: [
       t(
         "You are the current Head, know your current password and have reviewed the intended eligible Admin/Coordinator successor.",
@@ -4541,8 +4325,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Identify the successor", "识别继任者"),
         t(
-          "In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone.",
-          "在用户与角色打开预期符合条件管理员或协调员，检查准确账号ID、当前状态及权限。不要仅凭显示姓名选择。",
+          "In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone. Leadership transfer uses the separate Make Head control in Edit profile rather than ordinary role edits.",
+          "在用户与角色打开预期符合条件管理员或协调员，检查准确账号ID、当前状态及权限。不要仅凭显示姓名选择。负责人职权转移在“编辑资料”中使用独立的“设为负责人”操作，而非普通角色编辑。",
         ),
       ],
       [
@@ -4612,10 +4396,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/help",
     screenshot: "admin-help",
-    focus: t(
-      "Choose a permitted handbook audience and its English or Chinese PDF download.",
-      "选择允许的手册角色及其中英文PDF下载。",
-    ),
     steps: [
       [
         t("Open handbook downloads", "打开手册下载"),
@@ -4627,15 +4407,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose language and audience", "选择语言及角色"),
         t(
-          "Choose the role handbook you need and select English or 中文 PDF. Each file is stamped with the download date and time in both its cover metadata and filename. Inspect its title, article list and screenshot captions before sharing.",
-          "选择所需角色手册，再选择英文或中文PDF。文件封面元数据及文件名均附带下载日期与时间。分享前请检查标题、文章清单及截图说明。",
+          "Choose the role handbook you need and select English or 中文 PDF. Each file is stamped with the download date and time in both its cover metadata and filename. Inspect its cover metadata, article list and end-of-PDF Capture sources block before sharing.",
+          "选择所需角色手册，再选择英文或中文PDF。文件封面元数据及文件名均附带下载日期与时间。分享前请检查封面元数据、文章清单及PDF文末的截图来源部分。",
         ),
       ],
       [
         t("Check screenshot provenance", "检查截图来源"),
         t(
-          "Read the guide's screenshot source details for capture revision, date and route. Screenshots are baked in GitHub Actions from production builds using synthetic demo data and packaged via the help-assets-latest release; captures.json in Git records the lightweight baseline.",
-          "查看指南截图来源详情中的版本、日期及路径。截图由 GitHub Actions 基于生产构建及虚构示例数据自动生成，并通过 help-assets-latest 发布包提供；Git 中的 captures.json 仅保存基础基线信息。",
+          "Open the guide page's Screenshot Details drawer—or read the end-of-PDF Capture sources block—for the capture revision, release baseline and capture date. Screenshots are baked in GitHub Actions from production builds using synthetic demo data and packaged via the help-assets-latest release; captures.json in Git records the lightweight baseline.",
+          "打开指南页面的“截图说明”折叠区，或查看PDF文末的截图来源部分，了解截图版本、发布版本基线及截图时间。截图由 GitHub Actions 基于生产构建及虚构示例数据自动生成，并通过 help-assets-latest 发布包提供；Git 中的 captures.json 仅保存基础基线信息。",
         ),
       ],
       [
@@ -4689,10 +4469,6 @@ export const managementArticles: HelpArticle[] = [
     route: "/",
     requiresPrivateLink: true,
     screenshot: "school-report",
-    focus: t(
-      "Use your own emailed View Month Report link; the screenshot uses a synthetic report with no reusable token.",
-      "使用本人邮件中的查看月度报表链接；截图使用合成报表且没有可复用令牌。",
-    ),
     prerequisites: [
       t(
         "An authorized school recipient's live report-only link from the report email. No site login is required. This guide never contains a live access token.",
@@ -4777,10 +4553,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/applications",
     screenshot: "admin-applications",
-    focus: t(
-      "Expand an additional request and find Approve without Interview and Decision note.",
-      "展开额外申请，找到无需面试批准及决定说明。",
-    ),
     prerequisites: [
       t(
         "Admin/Head authority for qualificationApplication.decide. Coordinator manual-grant proposals in Subject Availability are a separate workflow.",
@@ -4791,8 +4563,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Inspect the exact added request", "检查准确额外申请"),
         t(
-          "Open Tutor Applications and locate the additional-subject or higher-level request. Read requested subject/level, the tutor's reason, captured qualification evidence and current status.",
-          "打开辅导伙伴申请并定位加科或升级申请。阅读申请科目、级别、辅导伙伴原因、捕获资格证据及当前状态。",
+          "Open Tutor Applications and use the application-type filter to locate the additional-subject or higher-level request. Read requested subject/level, the tutor's reason, captured qualification evidence and current status.",
+          "打开辅导伙伴申请，使用申请类型筛选定位加科或升级申请。阅读申请科目、级别、辅导伙伴原因、捕获资格证据及当前状态。",
         ),
       ],
       [
@@ -4866,10 +4638,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/localization?view=review",
     screenshot: "localization",
-    focus: t(
-      "Open translation review and select the language and destination being reviewed.",
-      "打开翻译审核并选择要审阅语言和目标。",
-    ),
     prerequisites: [
       t(
         "Admin/Head review/publish authority. Editing translations remains a separate explicit Translator assignment; review authority alone does not grant the editor.",
@@ -4952,10 +4720,6 @@ export const managementArticles: HelpArticle[] = [
     ),
     route: "/admin/program",
     screenshot: "admin-program",
-    focus: t(
-      "Use Program timezone's Preview date and proposed-region selector.",
-      "使用项目时区的预览日期及拟选区域选择器。",
-    ),
     steps: [
       [
         t("Inspect the effective region", "检查生效区域"),

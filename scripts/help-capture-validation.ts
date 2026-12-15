@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import type { HelpArticle, HelpText } from "../src/lib/help/types";
 import type { HelpScreenshot } from "../src/lib/help/screenshots";
 import {
-  getStepCallouts,
   stepForCaptureView,
   validateScreenshotState,
 } from "../src/lib/help/screenshots";
-import { layoutHelpCallouts } from "../src/app/help/screenshot-annotations";
+import {
+  layoutHelpCallouts,
+  validateHelpCallouts,
+} from "../src/app/help/screenshot-annotations";
 import { validatePublishedCaptureRoute } from "../src/lib/help/capture-route";
 
 type ReviewedCapture = HelpScreenshot & {
@@ -93,6 +95,11 @@ export function validateCaptureReceipt(
     throw new Error(`Screenshot dimensions differ from its bitmap: ${key}`);
   validatePublishedCaptureRoute(screenshot.route);
   validateScreenshotState(screenshot);
+  if (screenshot.callouts !== undefined) {
+    if (!Array.isArray(screenshot.callouts))
+      throw new Error(`Invalid screenshot callouts: ${key}`);
+    validateHelpCallouts(screenshot.callouts);
+  }
   if (
     !screenshot.role?.trim() ||
     !Number.isFinite(Date.parse(screenshot.capturedAt))
@@ -252,10 +259,6 @@ export function validateStepCaptureCoverage(
           )
             throw new Error(
               `Step capture needs a recorded review after capture: ${key}`,
-            );
-          if (!getStepCallouts(frameStep, capture).length)
-            throw new Error(
-              `Step capture needs reviewed in-image labels or reviewed targets omitted from the guide: ${key}`,
             );
           // Resolve both language editions, selecting positions by the actual frame
           // locale. This also catches invalid boxes, crops and labels too tall to fit.

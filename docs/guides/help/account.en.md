@@ -35,8 +35,6 @@ Open: `/my-account`
 
 1. **Use the workspace switcher and account menu** Select the brand and current area title in the top bar to switch between the other areas your account can access: Management (or Program Overview for read-only observers), Tutor, Tutee, Crew, Translations, Program Home and Help Center. Open your account menu at the far right for Account Settings, My Tutoring History and Sign Out, or use the top-bar Help Center (?) button on any page. A shortcut does not grant a missing membership.
 
-   Look for: Top-bar workspace switcher, account menu and Help Center button
-
 2. **Use mobile and language controls** On narrow screens use the menu button beside the centered workspace switcher to open management navigation; choose a link, Close or Escape to dismiss it. Use the language selector and theme control in the second header row. Scroll wide tables inside their own region.
 
 3. **Follow your notifications** Open the bell, select a notice to its related task, mark individual notices read or choose Mark all as read. Use Notification preferences to control badges and optional email separately.
@@ -68,8 +66,6 @@ Open: `/my-account`
 ### Walkthrough
 
 1. **Read the specific status** Changes saved means the write was accepted. Submitted for Review means a proposal is pending and live records have not changed. An unavailable list is not an empty list.
-
-   Look for: Section-specific save, error or recovery message
 
 2. **Retry the correct operation** If saving failed, correct the error and deliberately retry. If saving succeeded but refresh failed, choose Retry refresh or Check request result: these read the accepted result instead of submitting it again.
 
@@ -103,8 +99,6 @@ Open: `/my-account`
 
 1. **Edit available name fields** In the profile section edit First Name, Last Name, Preferred Name or Name in Another Language when available. Latin fields accept accented letters, spaces, apostrophes and hyphens; use the other-language field for other scripts.
 
-   Look for: Profile fields followed by this section's save and Cancel controls
-
 2. **Save this section** Choose Save Profile in Account Settings to save the name fields together. Cancel restores the last loaded values. Password, emails, academics and membership each have their own actions and are not saved by this button.
 
 3. **Review participation or an invitation** Use the membership controls to request eligible participation, or Add access to review a supplied invitation. A participant request cannot grant a management rank; check its pending decision before assuming access changed.
@@ -137,8 +131,6 @@ Open: `/my-account#academic-details`
 
 1. **Review the current report** Choose Review Academic Details or Edit Academic Details. Read the saved grade, reference school year and any Needs Review & Confirmation notice.
 
-   Look for: Opened academic editor, grade choice and reference school year
-
 2. **Choose a truthful value** Select an offered grade, Unknown, Graduated or Not Applicable as appropriate. The current school year is filled automatically. Confirm the report; this saves academics separately from profile names.
 
 3. **Inspect confirmation history** Open Confirmation History to read recorded values, source and dates. If an invitation completion points here, finish confirmation and then follow the normal tutor activation or Crew reentry workflow.
@@ -168,8 +160,6 @@ Open: `/my-account#academic-details`
 ### Walkthrough
 
 1. **Open School Departure** In tutor Settings use School Departure directly; in shared Account Settings choose I have transferred away beside Academic Details. Select the applicable Change, enter Reason for review and choose Request change. Read Review departure change, then choose Confirm change to submit for Admin review; this does not approve departure.
-
-   Look for: School Departure review, departure type and reason
 
 2. **Wait for the decision** Check the departure request and history. Admin/Head review it; submitting alone does not confirm departure. After confirmation, Program Overview in the workspace switcher opens masked read-only summaries.
 
@@ -201,11 +191,7 @@ Open: `/my-account#account-password`
 
 1. **Open the security section** In Account Settings find the password or two-factor controls. Enter your current password and complete the requested email security code when prompted.
 
-   Look for: Current password, new password and the password confirmation action
-
 2. **Confirm the intended change** For password change, enter a new password of 8–1,024 characters and use that section's confirmation. For two-factor, review whether you are enabling or disabling the personal preference and confirm separately.
-
-   Look for: Two-factor preference and its independent security confirmation
 
 3. **Sign in again after password change** An accepted password change returns you to Sign In and revokes other existing sessions. Use the new password; retain access to the primary mailbox if two-factor is required.
 
@@ -236,8 +222,6 @@ Open: `/my-account#associated-emails`
 ### Walkthrough
 
 1. **Add and verify an address** When Secondary-Email Binding is enabled, enter the new address and current password, then enter its emailed code. Up to five secondary addresses, including pending ones, are allowed.
-
-   Look for: Associated Emails and verification state
 
 2. **Handle a pending address** Re-enter Current password to unlock Resend code or Cancel pending. Use Resend code for an expired or missing code, or Cancel pending beside the address to remove its request. Codes last ten minutes, permit five attempts and have a one-minute resend interval.
 
@@ -271,8 +255,6 @@ Open: `/my-account#notification-preferences`
 
 1. **Choose badges and optional email** Categories are organized into groups with global quick toggles, showing only categories your account has permission for. Set each category's unread badge and optional-email choices separately. Upcoming reminders are email-only, and administrator-required choices stay ticked in gray and cannot be edited.
 
-   Look for: Notification categories and Email language
-
 2. **Choose delivery language and addresses** Choose English or 中文 for emails, and optionally include verified secondary addresses when offered. Save applies this section; Cancel discards its draft. Email language does not change the website language.
 
 3. **Use an unsubscribe link deliberately** An optional notice's Unsubscribe link opens a review page without changing anything, pre-selecting that email's category. Check one, several, or all active optional categories across the four groups and confirm. Turning emails back on requires signing in to Notification preferences.
@@ -305,8 +287,6 @@ Open: `/student?view=dashboard`
 
 1. **Open the required document** For tutee participation open Dashboard in the tutee workspace; tutors open /dashboard for their tutor-policy reminder. Follow the applicable policy notice and read the selected translation, with English fallback. Accounts with both types review both applicable policies.
 
-   Look for: Opened policy document, scroll area and agreement controls
-
 2. **Read to the end and agree** Scroll to the bottom inside the policy text box using touch, mouse or keyboard. Then deliberately check the agreement, supply a signature when requested and complete the five-second confirmation. The timer never submits automatically.
 
 3. **Reopen without changing acceptance** Tutors can choose current policy in the accepted-policy message to read the latest document. Close, Escape or the backdrop dismisses its reader. Viewing alone records no acceptance.
@@ -337,15 +317,11 @@ Open: `/messages`
 
 1. **Open Messages** Open Messages (/messages) from the top-bar account menu (tutees can also open it from Support; management uses /admin/messages). Search by name or username, select up to 20 contacts and review the selected list before sending.
 
-   Look for: Recipient search, selected contacts and composer
-
 2. **Write and send once** Read the disclosure above the composer, enter your text and send. A message to several people creates separate private deliveries; recipients do not see the other recipients or their replies.
 
 3. **Reply or return to your draft** Choose Reply on a message. The composer names its sender and focuses the message field. Cancel reply returns to your separate general draft; a successful reply also returns there.
 
 4. **Mark incoming messages read and browse history** In Your Messages, choose Mark as Read on an unread incoming message. This saves immediately without a confirmation dialog. After the list refreshes, its Mark as Read button and unread left-border highlight disappear; opening the inbox or replying alone does not mark it read. Use this list's Next for older messages and Previous to return, checking the displayed page number and disabled buttons. Message read state and bell notices are independent; mark the notice read using the bell's own controls if needed.
-
-   Look for: Incoming Mark as Read, its saved result and the Your Messages pager
 
 ### What happens next
 
@@ -374,8 +350,6 @@ Open: `/history`
 ### Walkthrough
 
 1. **Open My Tutoring History** Use My Tutoring History in the account menu. Separate sections show tutoring received and tutoring provided. Read the original period, record and session count, then choose the rightmost View History.
-
-   Look for: Received/provided history and View History
 
 2. **Browse the retained evidence** Use each session, meeting and amendment list's own page controls. Tutor session-hour summaries exclude separate manual hour amendments; inspect those separately when comparing totals.
 
@@ -406,8 +380,6 @@ Open: `/student?view=schedule`
 ### Walkthrough
 
 1. **Open your session calendar controls** Open My Tutors & Schedule in the tutee workspace, or Schedule at /dashboard#sessions for tutors. Choose Calendar subscription and read the private-link guidance and current availability.
-
-   Look for: Calendar subscription controls when available
 
 2. **Create and copy the private link** Choose Create private link, review that creating a link revokes previous links, then confirm Create private link. Copy the displayed Private subscription link into your calendar app before closing this dialog. The URL is shown only for this opening; opening the dialog later does not reveal it again.
 

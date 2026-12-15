@@ -16,7 +16,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("renders each frame's own labels, provenance and protected full-context links", () => {
+it("renders each frame's own labels and protected full-context links without per-figure metadata chrome", () => {
   const title = { en: "Review both panels", zh: "检查两个面板" };
   const step: HelpStep = {
     title,
@@ -42,6 +42,7 @@ it("renders each frame's own labels, provenance and protected full-context links
     sourceRevision: (id === "first-state" ? "b" : "c").repeat(40),
     sourceLabel: "Reviewed development baseline",
     state: { en: `${id} state`, zh: `${id}状态` },
+    caption: { en: "Suppressed caption", zh: "隐藏说明" },
     callouts: [
       {
         bounds: { x: 0.5, y: 0.4, width: 0.2, height: 0.1 },
@@ -82,11 +83,44 @@ it("renders each frame's own labels, provenance and protected full-context links
     "/help/review-panels/screenshots/2?view=2",
   ]);
   expect(screen.queryByText("Review both panels")).toBeNull();
-  const details = screen
-    .getAllByText("Capture details")
-    .map((summary) => summary.closest("details"));
-  expect(details.every((item) => !item?.open)).toBe(true);
-  expect(details[0]?.textContent).toContain("b".repeat(40));
-  expect(details[1]?.textContent).toContain("c".repeat(40));
-  expect(details[1]?.textContent).toContain("second-state state");
+  expect(screen.queryByText("Capture details")).toBeNull();
+  expect(screen.queryByText("Suppressed caption")).toBeNull();
+  expect(screen.queryByText("second-state state")).toBeNull();
+  expect(screen.queryByText("b".repeat(40))).toBeNull();
+  expect(screen.queryByText("c".repeat(40))).toBeNull();
+  expect(document.querySelectorAll("figcaption")).toHaveLength(0);
+});
+
+it("shows a subtle locale-mismatch indicator only when screenshot locale differs from guide locale", () => {
+  const title = { en: "Review panel", zh: "检查面板" };
+  const step: HelpStep = {
+    title,
+    body: title,
+    screenshot: "fallback-state",
+  };
+  mock.screenshot.mockReturnValue({
+    id: "fallback-state",
+    file: "fallback-state.en.jpg",
+    locale: "en",
+    role: "TUTOR",
+    route: "/dashboard",
+    capturedAt: "2026-11-16T00:00:00Z",
+    viewport: { width: 1280, height: 720 },
+    sha256: "a".repeat(64),
+    sourceRevision: "b".repeat(40),
+    sourceLabel: "Reviewed development baseline",
+    callouts: [],
+  } satisfies HelpScreenshot);
+  render(
+    <StepScreenshotGallery
+      slug="review-panel"
+      step={step}
+      number={1}
+      locale="zh"
+    />,
+  );
+  const captions = document.querySelectorAll("figcaption");
+  expect(captions).toHaveLength(1);
+  expect(captions[0]?.textContent).toBe("英文界面");
+  expect(screen.queryByText("截图详情")).toBeNull();
 });

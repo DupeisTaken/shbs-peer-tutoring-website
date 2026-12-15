@@ -598,15 +598,11 @@ export async function writeAccountSetupPdfToStream(
       "record-attendance-step-1",
     ]);
 
-    const drawOptionalFigure = async (
-      figureId: string | undefined,
-      captionText: HelpText | undefined,
-    ) => {
+    const drawOptionalFigure = async (figureId: string | undefined) => {
       if (!figureId || !ALLOWED_ONBOARDING_FIGURES.has(figureId)) return;
       const screenshot = getHelpScreenshot(figureId, locale);
       if (!screenshot) return;
 
-      const caption = captionText ? pick(captionText) : "";
       const naturalH =
         (width * screenshot.viewport.height) / screenshot.viewport.width;
       const maxFigH = 250;
@@ -617,8 +613,8 @@ export async function writeAccountSetupPdfToStream(
       );
       const scale = imageWidth / screenshot.viewport.width;
       const stepForCallouts = findStepForScreenshot(figureId) ?? {
-        title: captionText ?? { en: figureId, zh: figureId },
-        body: captionText ?? { en: figureId, zh: figureId },
+        title: { en: figureId, zh: figureId },
+        body: { en: figureId, zh: figureId },
       };
       const inline = layoutHelpCallouts(stepForCallouts, screenshot, locale);
       const annotations = inline.some(
@@ -630,22 +626,18 @@ export async function writeAccountSetupPdfToStream(
       const source = getScreenshotSource(screenshot, locale);
       sources.set(`${source.revision}:${source.label}`, source);
 
-      const metaLine = `${screenshot.route} · ${screenshot.locale.toUpperCase()} · ${screenshot.capturedAt.slice(0, 10)} · ${source.revision.slice(0, 12)}`;
       const legendLines = annotations
         .filter((ann) => !ann.showLabel)
         .map((ann) => `${ann.number}. ${ann.text}`);
 
-      let footerH = 10;
-      if (caption) {
-        doc.font(fontFor(caption, "medium")).fontSize(8.2);
-        footerH += doc.heightOfString(caption, { width, lineGap: 2 }) + 3;
+      let footerH = 0;
+      if (legendLines.length > 0) {
+        footerH += 6;
+        for (const leg of legendLines) {
+          doc.font(fontFor(leg, "regular")).fontSize(8);
+          footerH += doc.heightOfString(leg, { width, lineGap: 1.5 }) + 2;
+        }
       }
-      for (const leg of legendLines) {
-        doc.font(fontFor(leg, "regular")).fontSize(8);
-        footerH += doc.heightOfString(leg, { width, lineGap: 1.5 }) + 2;
-      }
-      doc.font("Geist-Mono").fontSize(7.2);
-      footerH += doc.heightOfString(metaLine, { width }) + 6;
 
       ensureSpace(imageHeight + footerH + 10);
 
@@ -793,30 +785,21 @@ export async function writeAccountSetupPdfToStream(
       }
 
       doc.x = margin;
-      doc.y = imageY + imageHeight + 6;
-      if (caption) {
-        doc
-          .font(fontFor(caption, "medium"))
-          .fontSize(8.2)
-          .fillColor(palette.ink)
-          .text(caption, margin, doc.y, { width, lineGap: 2 });
-        doc.y += 2;
+      if (legendLines.length > 0) {
+        doc.y = imageY + imageHeight + 6;
+        for (const leg of legendLines) {
+          doc
+            .font(fontFor(leg, "regular"))
+            .fontSize(8)
+            .fillColor(palette.body)
+            .text(leg, margin, doc.y, { width, lineGap: 1.5 });
+          doc.y += 1.5;
+        }
+        doc.x = margin;
+        doc.y += 10;
+      } else {
+        doc.y = imageY + imageHeight + 10;
       }
-      for (const leg of legendLines) {
-        doc
-          .font(fontFor(leg, "regular"))
-          .fontSize(8)
-          .fillColor(palette.body)
-          .text(leg, margin, doc.y, { width, lineGap: 1.5 });
-        doc.y += 1.5;
-      }
-      doc
-        .font("Geist-Mono")
-        .fontSize(7.2)
-        .fillColor(palette.muted)
-        .text(metaLine, margin, doc.y, { width });
-      doc.x = margin;
-      doc.y += 10;
     };
 
     const drawSubBlock = async (block: GuideSubBlock) => {
@@ -854,7 +837,7 @@ export async function writeAccountSetupPdfToStream(
       } else {
         doc.y += 4;
       }
-      await drawOptionalFigure(block.figureId, block.figureCaption);
+      await drawOptionalFigure(block.figureId);
     };
 
     const drawTutorControlCard = (control: TutorControlCard) => {
@@ -1336,7 +1319,7 @@ export async function writeAccountSetupPdfToStream(
       doc.x = margin;
       doc.y += 7;
 
-      await drawOptionalFigure(stage.figureId, stage.figureCaption);
+      await drawOptionalFigure(stage.figureId);
     }
 
     // Three Separate Tutor Controls
@@ -1355,10 +1338,7 @@ export async function writeAccountSetupPdfToStream(
       bodyColor: palette.emeraldInk,
       fontSize: 8.8,
     });
-    await drawOptionalFigure(
-      guide.section2.controlsFigureId,
-      guide.section2.controlsFigureCaption,
-    );
+    await drawOptionalFigure(guide.section2.controlsFigureId);
 
     // Availability, Pairing Groups, Dated Sessions, Attendance Warnings
     for (const block of guide.section2.dailyBlocks) {
@@ -1481,7 +1461,7 @@ export async function writeAccountSetupPdfToStream(
     }
     if (hrs.figureId) {
       doc.y += 4;
-      await drawOptionalFigure(hrs.figureId, hrs.figureCaption);
+      await drawOptionalFigure(hrs.figureId);
     }
 
     // =========================================================================

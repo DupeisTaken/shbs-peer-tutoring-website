@@ -25,8 +25,6 @@ Open: `/admin/program`
 
 1. **Review status and openings** Open Program Settings → Recruitment and Refresh and find the unified Program Refresh card. Check the transition header, live schedule status, any staged optional features, and the compact embedded Next-Period Recruitment openings.
 
-   Look for: Read the destination and full refresh effects before typing REFRESH.
-
 2. **Read all refresh effects** Expand Effects & full refresh details to inspect participation, scheduling and destination consequences. Resolve stale preparations and review current mail, policies, subjects, rooms and operator readiness before admitting the refresh.
 
 3. **Schedule or run from one entrance** Use Authorize Refresh, which defaults to Schedule for later (or switch to Refresh now in the same entrance when advancing immediately). Enter REFRESH, open the final named consequence review and confirm; use Cancel scheduled refresh to remove an active or paused schedule.
@@ -57,9 +55,7 @@ Open: `/admin/users`
 
 ### Walkthrough
 
-1. **Identify the successor** In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone.
-
-   Look for: Use the dedicated leadership-transfer action, separate from ordinary role edits.
+1. **Identify the successor** In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone. Leadership transfer uses the separate Make Head control in Edit profile rather than ordinary role edits.
 
 2. **Open the dedicated transfer** In Edit profile, open Roles and Participation and choose Make Head. Review the named successor and confirm that the outgoing Head will become an Admin.
 

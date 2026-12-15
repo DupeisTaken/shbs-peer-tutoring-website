@@ -34,9 +34,9 @@ Open: `/help`
 
 1. **Search or filter the catalogue** Open Help Center from the top bar on any page or from the landing-page footer. Search a task or symptom such as password, attendance or approval; search includes instructions and troubleshooting. Use Guide audience and Browse by task to narrow results, and Clear filters to reset search and both filters.
 
-2. **Follow the task guide** Choose Read guide, check Prerequisites, then follow numbered steps and Look for directions beside the screens. Use Contents to jump to Expected Result, How It Works, or Troubleshooting. Open this page opens the actual feature; reading instructions grants no access.
+2. **Follow the task guide** Choose Read guide, check Prerequisites, then follow numbered steps and any Look for directions. Use Contents to jump to Expected Result, How It Works, or Troubleshooting. Open this page opens the actual feature; reading instructions grants no access.
 
-3. **Enlarge and identify a screenshot** Select the screenshot to enlarge it. Open Capture details for the original image, route, date and source revision. About these screenshots identifies the development baseline and server. Screens use synthetic demonstration accounts.
+3. **Enlarge and identify a screenshot** Select any screenshot to open its full-size view, then choose Open original full screenshot to inspect the untouched image. Open Screenshot Details at the bottom of the guide for the capture date, release baseline and source revision. Screens use synthetic demonstration accounts.
 
 4. **Download an offline PDF handbook** Sign in to reveal current account, participation and assigned-role guides. Select PDF Handbooks in Help Center to download English or Chinese handbooks for every collection available to you, stamped with the download date and time. Staff can also open /admin/help to distribute training editions. Old FAQ links continue to this catalogue.
 
@@ -52,7 +52,7 @@ Audience and task filters only narrow guides already authorized by the server. T
 
 - **No guide matches or your role collection is missing** Try a shorter phrase and Clear filters. Sign in with the intended account. If the collection still does not appear, ask management to check current membership/assignment and permissions; a filter or old bookmark cannot grant access.
 
-- **The image language or controls differ** Check Capture details and use the named controls in your interface. If the guide shows an English screen, the callouts still follow the guide language. Report a persistent mismatch with the guide title and capture date.
+- **The image language or controls differ** Check Screenshot Details at the bottom of the guide and use the named controls in your interface. If the guide shows an English screen, any callouts still follow the guide language. Report a persistent mismatch with the guide title and capture date.
 
 ## Choose the right registration path
 
@@ -101,13 +101,11 @@ Open: `/tutee-signup`
 
 1. **Complete the request** Choose Request a Tutor. Enter the required names, contact preference, subject choices and available catalogue times. Read the policy, scroll to its end, agree and sign before Save and verify email.
 
-   Look for: Required fields, subject choices and policy agreement
-
 2. **Verify this submission** Enter the four-digit emailed verification code, keeping leading zeros. An existing emailed confirmation link can also be opened and explicitly confirmed. Use the code step's resend if mail is missing.
 
 3. **Finish the shared account review** In the invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts complete normal sign-in and any two-factor check, then explicitly accept the request.
 
-   Look for: Continue to account review
+   Look for: The shared account-review page (/register-account) opened from your invitation popup or code
 
 4. **Check the confirmed request** Open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.
 
@@ -141,8 +139,6 @@ Open: `/tutor-signup`
 
 1. **Enter your application** Choose Become a Tutor. Fill required identity and contact fields, select up to three offered subjects and explain the requested qualifications, grades, AP scores or self-study experience when applicable.
 
-   Look for: Subject qualification questions
-
 2. **Read and submit** Read the displayed tutor policy and complete its agreement. Check the saved application receipt; wait for the team to arrange screening or an interview.
 
 3. **Follow your accepted invitation** After acceptance, use the supplied Tutor code or setup invitation, verify your email and finish shared account review. Then open the tutor workspace and check activation and current policy requirements.
@@ -173,9 +169,7 @@ Open: `/crew-signup`
 
 ### Walkthrough
 
-1. **Apply and verify** Complete Join the crew and enter the emailed verification code. This sends the application to staff; it does not create a login or Crew membership.
-
-   Look for: Application and check-status entry
+1. **Apply and verify** Complete Join the crew and enter the emailed verification code. This sends the application to staff; it does not create a login or Crew membership. To check an existing application later, return here and choose the Check Existing Application tab.
 
 2. **Check an existing application** On the same page, enter its email in the status-check flow and verify a fresh mailbox code. Pending and rejected applications show their status without an invitation.
 
@@ -207,8 +201,6 @@ Open: `/viewer-signup`
 
 1. **Enter Viewer details** Choose Register as a Viewer and supply the requested name, affiliation and email. Verify the initial emailed code.
 
-   Look for: Viewer Registration name, affiliation and email fields
-
 2. **Continue from the invitation** Use the invitation popup's continuation link. A new account reviews the prefilled details and creates missing credentials. You can copy or optionally email its separate invitation code.
 
 3. **Read the permitted summaries** Open the read-only management area. If the email already belongs to an account, this public flow signs into that existing account without adding Viewer or changing its access.
@@ -238,8 +230,6 @@ Open: `/register-account`
 ### Walkthrough
 
 1. **Enter the whole invitation code** Open Register with an Invitation Code, or Add access when signed in. Enter the five-character letters-and-numbers code in the green invitation field and choose Continue. Older valid longer or numeric codes must be entered in full.
-
-   Look for: Green invitation code field and Continue
 
 2. **Prove mailbox ownership** When requested, enter the separate emailed verification code in the blue field. Back or Edit Identity corrects earlier details before verification but requires fresh proof. An email-bound staff key keeps that address read only.
 
@@ -341,7 +331,7 @@ Open the complete private link from your email.
 
 1. **Find your request's notice email** Open the invalid-signup notice in the mailbox used for the application. Choose Review and appeal or Appeal this decision, as shown in the notice. Use the complete private link. It opens the appeal page for that request.
 
-   Look for: Request a Tutor is the originating public application shown here; the appeal itself opens from your private notice email
+   Look for: The private appeal page opened from your notice email (shown here with a demonstration request)
 
 2. **Check the available request status** Check whether the appeal form is available or the page shows a saved appeal status. An older request may also show its type and original submission time. The private link permits review of this request's appeal only.
 
@@ -374,8 +364,6 @@ Open the complete private link from your email.
 ### Walkthrough
 
 1. **Open the saved report** From your school email choose View Month Report. Check month and edition, then choose English or 中文. The live link grants report access, so share it only with authorized recipients.
-
-   Look for: Use your own emailed View Month Report link; the screenshot uses a synthetic report with no reusable token.
 
 2. **Read the exact amount** Use the highlighted Hours value once for the named person. Click Hours or — to open Details and verify the school-account reference. For a correction, find the comparison row for the edition already entered and use the incremental amount shown there.
 
