@@ -1,11 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import { useSessionAccessDenied, useSessionPageScroll, useSessionViewState } from "~/app/_components/session-view-state";
+import {
+  useSessionAccessDenied,
+  useSessionPageScroll,
+  useSessionViewState,
+} from "~/app/_components/session-view-state";
 import { viewEnum } from "~/lib/session-view-state";
 import { useTranslations } from "next-intl";
 import { FieldDialog } from "~/app/_components/signup-field-dialog";
+import { SignupContactSettings } from "~/app/_components/signup-contact-settings";
 import { ProgramNameSettings } from "~/app/_components/program-name-settings";
+import { DEFAULT_TUTEE_CONTACT_CONFIG } from "~/lib/signup-contact-config";
 import { api } from "~/trpc/react";
 import { InlineNotice } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
@@ -25,8 +31,18 @@ export default function SignupFormsPage() {
   const utils = api.useUtils();
   const denied = useSessionAccessDenied(query);
   const namesDenied = useSessionAccessDenied(names);
-  const [form, setForm] = useSessionViewState<SignupFormKind>({ id: "signup-forms.form.v1", initialState: "tutee", parse: viewEnum(["tutee", "tutor"]), enabled: !denied });
-  useSessionPageScroll({ id: "signup-forms", scope: form, ready: !!query.data && !!names.data, enabled: !denied && !namesDenied });
+  const [form, setForm] = useSessionViewState<SignupFormKind>({
+    id: "signup-forms.form.v1",
+    initialState: "tutee",
+    parse: viewEnum(["tutee", "tutor"]),
+    enabled: !denied,
+  });
+  useSessionPageScroll({
+    id: "signup-forms",
+    scope: form,
+    ready: !!query.data && !!names.data,
+    enabled: !denied && !namesDenied,
+  });
   const [edit, setEdit] = useState<{ field: string; state: FieldState } | null>(
     null,
   );
@@ -59,6 +75,8 @@ export default function SignupFormsPage() {
       </div>
     );
   const { fields, canEdit, secondaryEmailBindingEnabled } = query.data;
+  const contactConfig =
+    query.data.contactConfig ?? DEFAULT_TUTEE_CONTACT_CONFIG;
   return (
     <div className="max-w-3xl space-y-5">
       <header>
@@ -114,45 +132,65 @@ export default function SignupFormsPage() {
           setSaved(false);
         }}
       >
-        <section className="card overflow-hidden" aria-label={t(form)}>
-          <ol className="divide-y divide-slate-200">
-            {SIGNUP_FIELDS[form]
-              .filter((field) => field.key !== "name")
-              .map((field) => (
-                <li
-                  key={field.key}
-                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
-                >
-                  <div className="min-w-0">
-                    <p className="font-medium">{t(`labels.${field.label}`)}</p>
-                    <p className="muted mt-1 text-sm">
-                      {t(field.locked ? "locked" : fields[form][field.key]!)}
-                    </p>
-                  </div>
-                  {!field.locked && canEdit && (
-                    <button
-                      type="button"
-                      className="btn-secondary min-h-11 lg:min-h-8 lg:py-0"
-                      aria-label={t("configureField", {
-                        field: t(`labels.${field.label}`),
-                      })}
-                      onClick={() => {
-                        save.reset();
-                        setReloadError(null);
-                        setSaved(false);
-                        setEdit({
-                          field: field.key,
-                          state: fields[form][field.key]!,
-                        });
-                      }}
-                    >
-                      {t("configure")}
-                    </button>
-                  )}
-                </li>
-              ))}
-          </ol>
-        </section>
+        <div className="space-y-5">
+          <section className="card overflow-hidden" aria-label={t(form)}>
+            <ol className="divide-y divide-slate-200">
+              {SIGNUP_FIELDS[form]
+                .filter((field) => field.key !== "name")
+                .map((field) => (
+                  <li
+                    key={field.key}
+                    className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium">
+                        {t(`labels.${field.label}`)}
+                      </p>
+                      <p className="muted mt-1 text-sm">
+                        {t(field.locked ? "locked" : fields[form][field.key]!)}
+                      </p>
+                    </div>
+                    {!field.locked && canEdit && (
+                      <button
+                        type="button"
+                        className="btn-secondary min-h-11 lg:min-h-8 lg:py-0"
+                        aria-label={t("configureField", {
+                          field: t(`labels.${field.label}`),
+                        })}
+                        onClick={() => {
+                          save.reset();
+                          setReloadError(null);
+                          setSaved(false);
+                          setEdit({
+                            field: field.key,
+                            state: fields[form][field.key]!,
+                          });
+                        }}
+                      >
+                        {t("configure")}
+                      </button>
+                    )}
+                  </li>
+                ))}
+            </ol>
+          </section>
+          {form === "tutee" && (
+            <SignupContactSettings
+              config={contactConfig}
+              canEdit={canEdit}
+              canApply={query.data.canApply}
+              onReload={async () => {
+                const result = await query.refetch();
+                if (!result.isSuccess || !result.data) {
+                  throw new Error(result.error?.message ?? t("loadFailed"));
+                }
+                return (
+                  result.data.contactConfig ?? DEFAULT_TUTEE_CONTACT_CONFIG
+                );
+              }}
+            />
+          )}
+        </div>
       </SectionTabs>
       {saved && (
         <StatusToast tone="success" announcement="status">

@@ -168,7 +168,8 @@ function emailOrigin() {
   } catch {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
-      message: "Signup links are temporarily unavailable. Contact the program team.",
+      message:
+        "Signup links are temporarily unavailable. Contact the program team.",
     });
   }
 }
@@ -731,6 +732,7 @@ export async function inspectSurvey(db: DomainDb, token: string) {
     ].map(
       (id) => subjects.find((s) => s.id === id)?.name ?? "Unavailable subject",
     ),
+    phone: input.phone?.trim() ? input.phone.trim() : null,
     preferredContact: input.preferredContact,
     slots,
   };
@@ -768,7 +770,9 @@ export async function confirmSurvey(
       where: {
         OR: [
           { email: lookupEmail },
-          { emails: { some: { email: lookupEmail, verifiedAt: { not: null } } } },
+          {
+            emails: { some: { email: lookupEmail, verifiedAt: { not: null } } },
+          },
         ],
       },
     });

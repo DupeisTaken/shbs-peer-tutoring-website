@@ -75,7 +75,7 @@ export function InvalidityFilter({
   );
 }
 
-type ReviewProps = {
+export type ReviewProps = {
   record: InvalidityRecord;
   name: string;
   canFlag: boolean;
@@ -87,6 +87,10 @@ type ReviewProps = {
 };
 type ReviewSession = { props: ReviewProps; open: boolean; launch: number };
 const ReviewHost = createContext<((props: ReviewProps) => void) | null>(null);
+
+export function useRequestInvalidityOpener() {
+  return useContext(ReviewHost);
+}
 
 /** A review belongs to the queue, not to a filtered card. Once opened, its owner
  * stays mounted through polling, filter/group changes and partial refresh failures.
@@ -408,7 +412,9 @@ function RequestInvalidityReview({
                     required
                     maxLength={1000}
                     aria-invalid={
-                      reasonAttempted && !draft?.reason.trim() ? true : undefined
+                      reasonAttempted && !draft?.reason.trim()
+                        ? true
+                        : undefined
                     }
                     aria-describedby={
                       reasonAttempted && !draft?.reason.trim()

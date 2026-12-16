@@ -1008,7 +1008,25 @@
       },
       "emailVerifiedShort": "Verified",
       "emailUnverifiedShort": "Unverified",
-      "emailUnknownShort": "Verification not recorded"
+      "emailUnknownShort": "Verification not recorded",
+      "contactHeading": "Contact",
+      "phone": "Phone: {phone}",
+      "missingPhoneHint": "No phone number on file for texting or calling.",
+      "contactAndAvailability": "Contact & availability",
+      "contactAndAvailabilityTitle": "{name} · Contact & Availability",
+      "availabilityTitle": "{name} · Availability",
+      "details": "Details",
+      "actions": "Actions",
+      "viewAccount": "View account",
+      "resendSetupLink": "Resend setup link",
+      "signupDetailsTitle": "{name} · Signup Details",
+      "submissionSection": "Submission",
+      "subjectsRequested": "Subjects requested",
+      "gradeAndSource": "Grade & source",
+      "submittedLabel": "Submitted",
+      "editedAtLabel": "Edited {when}",
+      "statusLabel": "Status",
+      "statusInvalid": "Flagged invalid"
     },
     "readOnly": {
       "banner": "Read-only management access: browse permitted summaries; personal contact details are hidden."
@@ -3005,16 +3023,19 @@
       },
       "placeholders": {
         "gradeLevel": "e.g. 10",
-        "preferredContact": "e.g. text me at 555-123-4567, or email me (best after 4pm)",
+        "preferredContact": "e.g. Text after 4pm or WeChat: handle",
         "selectCourse": "Select a subject…",
-        "signature": "Your full name"
+        "signature": "Your full name",
+        "phone": "e.g. 555-123-4567"
       },
       "options": {
         "none": "— None —"
       },
       "help": {
-        "preferredContact": "Tell us the best way and time to contact you about your tutoring match.",
-        "multiSubjectAvailability": "Select at least {count} available time slots for your {count} requested subjects."
+        "preferredContact": "Choose a method above or tell us the best way and time to reach you about your tutoring match.",
+        "multiSubjectAvailability": "Select at least {count} available time slots for your {count} requested subjects.",
+        "phone": "Include a phone number if you would like us to text or call you.",
+        "phoneNeededForContact": "Enter your phone number above so we can text or call you."
       },
       "noSlots": "No time slots are published yet. Please check back later.",
       "agree": "I have read and agree to abide by the <policy>{appTitle} Policy</policy>.",
@@ -3022,7 +3043,14 @@
       "submitting": "Submitting…",
       "quarter": "Quarter · {period}",
       "semester": "Semester · {period}",
-      "unavailable": "Tutoring requests are not open yet. Please check back later or contact the program team."
+      "unavailable": "Tutoring requests are not open yet. Please check back later or contact the program team.",
+      "contactMethodLabel": "Preferred Contact Method",
+      "contactMethods": {
+        "email": "Email",
+        "text": "Text / SMS",
+        "call": "Phone Call",
+        "other": "Other"
+      }
     },
     "tutorSignup": {
       "title": "Apply to Become a Peer Tutor",
@@ -3714,7 +3742,8 @@
     "reviewTitle": "Email verified — finish account review",
     "requestIncomplete": "Signup incomplete",
     "requestConfirmed": "Request confirmed",
-    "incompleteHelp": "Email verification or final account review is still needed."
+    "incompleteHelp": "Email verification or final account review is still needed.",
+    "phoneReview": "Phone: {phone}"
   },
   "workflow": {
     "actionFailed": "This action could not be confirmed. Your draft is retained.",
@@ -4404,7 +4433,8 @@
         "admin_updateRoomAvailability": "Update room available time slots",
         "admin_batchCreateRoomUnavailabilities": "Block availability for multiple rooms",
         "admin_batchDeleteRoomUnavailabilities": "Remove blocked periods from multiple rooms",
-        "admin_batchUpdateRoomUnavailabilities": "Update blocked periods for multiple rooms"
+        "admin_batchUpdateRoomUnavailabilities": "Update blocked periods for multiple rooms",
+        "program_setSignupContactOptions": "Change tutee signup contact methods and samples"
       },
       "decisionRequestHelp": "Approve runs the proposed action above. Decline cancels this proposal without changing anything. A short note is required.",
       "confirmPassword": "Confirm your account password",
@@ -5771,7 +5801,28 @@
       "apScore": "AP score",
       "selfStudyNote": "Self-study details"
     },
-    "requirementsHelp": "Field Requirements and Email Settings"
+    "requirementsHelp": "Field Requirements and Email Settings",
+    "contactOptions": {
+      "title": "Contact Methods and Samples",
+      "help": "Choose which contact methods tutees can select and customize the example placeholders shown on the tutee signup form. Existing submissions stay unchanged.",
+      "phoneSampleLabel": "Phone Sample",
+      "contactSampleLabel": "Default Contact Sample",
+      "samplesHelp": "Leave a sample blank to keep the built-in translated example for each language.",
+      "methodsHeading": "Selectable Contact Methods",
+      "addMethod": "Add Method",
+      "methodLabel": "Method Name",
+      "methodLabelPlaceholder": "e.g. WeChat or Discord",
+      "methodSample": "Sample Placeholder",
+      "requiresPhone": "Requires phone number",
+      "requiresPhoneBadge": "Requires phone",
+      "moveUp": "Move up",
+      "moveDown": "Move down",
+      "remove": "Remove",
+      "save": "Save Contact Options",
+      "propose": "Submit for Approval",
+      "restoreDefaults": "Restore Defaults",
+      "saved": "Contact methods and samples saved. New submissions use the updated options."
+    }
   },
   "courseGroups": {
     "title": "Subjects & Levels",
@@ -9329,12 +9380,65 @@
     "enterId": "Enter a record ID.",
     "enterPastDate": "Enter a valid date and time in the past.",
     "enterDurationRange": "Enter a whole number of minutes between {min} and {max}.",
-    "selectAtLeastSlotsForSubjects": "Select at least {count} time slots for {count} requested subjects."
+    "selectAtLeastSlotsForSubjects": "Select at least {count} time slots for {count} requested subjects.",
+    "enterPhoneForContact": "Enter your phone number so we can text or call you.",
+    "includePhoneInContact": "Include your phone number here if you would like us to text or call you."
   },
   "disciplineIndicators": {
     "standingSummary": "Discipline standing: {red} red, {yellow} yellow ({filled} of {total} slots)",
     "redCard": "Red card",
     "yellowCard": "Yellow card",
     "cardCounts": "{red} red, {yellow} yellow"
+  },
+  "requestAccount": {
+    "title": "{name} · Account & History",
+    "newStudent": "New student",
+    "returningStudent": "Returning student",
+    "suspended": "Suspended",
+    "accountStatus": {
+      "registered": "Account registered",
+      "setup_pending": "Setup pending",
+      "unlinked": "No linked account"
+    },
+    "registeredLabel": "Registered",
+    "notLinkedYet": "Not linked yet",
+    "accountLabel": "Account",
+    "attendanceSummaryLabel": "Attendance",
+    "sessionTotals": "{total, plural, one {# session} other {# sessions}} ({present} present)",
+    "noSessionsYet": "No sessions yet",
+    "priorTermsCount": "{count, plural, one {# prior term} other {# prior terms}}",
+    "unlinkedAwaitingHint": "This account will link once the student completes email confirmation.",
+    "unlinkedLegacyHint": "This signup is not linked to a registered account yet.",
+    "otherRoles": "Also active as: {roles}",
+    "currentPairingsLabel": "Current pairings",
+    "historicalPairingsTitle": "Historical Pairings",
+    "sessionsTruncated": "Showing most recent 200 sessions",
+    "noHistoricalPairings": "No recorded attendance sessions yet.",
+    "currentTermTag": "Current term",
+    "pairingSessionsCount": "{count, plural, one {# session} other {# sessions}}",
+    "pairingAttendanceBreakdown": "{present} present · {excused} excused · {unexcused} unexcused",
+    "openPairingLink": "Open pairing",
+    "timeColumn": "Time",
+    "participationDetailsTitle": "Participation Details",
+    "enrollmentsSectionTitle": "Enrollment & Academic History ({count})",
+    "noEnrollments": "No enrollment records on file yet.",
+    "standingSectionTitle": "Standing & Withdrawals ({cards} Cards · {removals} Records)",
+    "disciplineCardsHeading": "Valid Disciplinary Cards",
+    "redCard": "Red",
+    "yellowCard": "Yellow",
+    "withdrawalsHeading": "Withdrawal & Removal Records",
+    "removalKind": {
+      "VOLUNTARY": "Voluntary withdrawal",
+      "PUNISHMENT": "Disciplinary removal"
+    },
+    "removalState": {
+      "PENDING": "Pending",
+      "APPROVED": "Approved",
+      "DENIED": "Cancelled",
+      "RECALLED": "Recalled",
+      "REINSTATED": "Reinstated"
+    },
+    "cleanStanding": "No valid disciplinary cards or withdrawal records on file.",
+    "adminLinksLabel": "Open in Management"
   }
 }

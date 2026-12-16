@@ -1008,7 +1008,25 @@
       },
       "emailVerifiedShort": "Επαληθευμένο",
       "emailUnverifiedShort": "Μη επαληθευμένο",
-      "emailUnknownShort": "Δεν έχει καταγραφεί επαλήθευση"
+      "emailUnknownShort": "Δεν έχει καταγραφεί επαλήθευση",
+      "contactHeading": "Επικοινωνία",
+      "phone": "Τηλέφωνο: {phone}",
+      "missingPhoneHint": "Δεν έχει καταχωρηθεί τηλέφωνο για SMS ή κλήση.",
+      "contactAndAvailability": "Επικοινωνία και διαθεσιμότητα",
+      "contactAndAvailabilityTitle": "{name} · Επικοινωνία και διαθεσιμότητα",
+      "availabilityTitle": "{name} · Διαθεσιμότητα",
+      "details": "Λεπτομέρειες",
+      "actions": "Ενέργειες",
+      "viewAccount": "Προβολή λογαριασμού",
+      "resendSetupLink": "Επαναποστολή συνδέσμου ρύθμισης",
+      "signupDetailsTitle": "{name} · Λεπτομέρειες εγγραφής",
+      "submissionSection": "Υποβολή",
+      "subjectsRequested": "Ζητούμενα μαθήματα",
+      "gradeAndSource": "Τάξη και πηγή",
+      "submittedLabel": "Υποβλήθηκε",
+      "editedAtLabel": "Επεξεργάστηκε {when}",
+      "statusLabel": "Κατάσταση",
+      "statusInvalid": "Επισημάνθηκε ως άκυρο"
     },
     "readOnly": {
       "banner": "Πρόσβαση διαχείρισης μόνο για ανάγνωση: δείτε τις επιτρεπόμενες επισκοπήσεις· τα προσωπικά στοιχεία επικοινωνίας είναι κρυφά."
@@ -3005,16 +3023,19 @@
       },
       "placeholders": {
         "gradeLevel": "π.χ. 10",
-        "preferredContact": "π.χ. στείλτε μου μήνυμα στο 555-123-4567, ή email (καλύτερα μετά τις 4μμ)",
+        "preferredContact": "π.χ. SMS μετά τις 4 μ.μ. ή WeChat: όνομα",
         "selectCourse": "Επιλέξτε μάθημα…",
-        "signature": "Το πλήρες όνομά σας"
+        "signature": "Το πλήρες όνομά σας",
+        "phone": "π.χ. 555-123-4567"
       },
       "options": {
         "none": "— καμία —"
       },
       "help": {
-        "preferredContact": "Πείτε μας τον καλύτερο τρόπο και ώρα επικοινωνίας για την αντιστοίχισή σας.",
-        "multiSubjectAvailability": "Επιλέξτε τουλάχιστον {count} διαθέσιμα χρονικά διαστήματα για τα {count} μαθήματα που ζητήσατε."
+        "preferredContact": "Επιλέξτε έναν τρόπο παραπάνω ή γράψτε τον καλύτερο τρόπο και ώρα επικοινωνίας για το ταίριασμα φροντιστηρίου.",
+        "multiSubjectAvailability": "Επιλέξτε τουλάχιστον {count} διαθέσιμα χρονικά διαστήματα για τα {count} μαθήματα που ζητήσατε.",
+        "phone": "Προσθέστε αριθμό τηλεφώνου αν θέλετε να επικοινωνήσουμε με SMS ή κλήση.",
+        "phoneNeededForContact": "Συμπληρώστε παραπάνω τον αριθμό τηλεφώνου σας ώστε να μπορούμε να στείλουμε SMS ή να καλέσουμε."
       },
       "noSlots": "Δεν έχουν δημοσιευτεί ακόμη χρονοθυρίδες. Παρακαλώ ελέγξτε αργότερα.",
       "agree": "Έχω διαβάσει και συμφωνώ να τηρώ την <policy>Πολιτική {appTitle}</policy>.",
@@ -3022,7 +3043,14 @@
       "submitting": "Υποβολή…",
       "quarter": "Τρίμηνο · {period}",
       "semester": "Εξάμηνο · {period}",
-      "unavailable": "Οι αιτήσεις φροντιστηρίου δεν έχουν ανοίξει ακόμη. Ελέγξτε ξανά αργότερα ή επικοινωνήστε με την ομάδα του προγράμματος."
+      "unavailable": "Οι αιτήσεις φροντιστηρίου δεν έχουν ανοίξει ακόμη. Ελέγξτε ξανά αργότερα ή επικοινωνήστε με την ομάδα του προγράμματος.",
+      "contactMethodLabel": "Προτιμώμενος τρόπος επικοινωνίας",
+      "contactMethods": {
+        "email": "Ηλ. ταχυδρομείο",
+        "text": "Μήνυμα / SMS",
+        "call": "Τηλεφωνική κλήση",
+        "other": "Άλλο"
+      }
     },
     "tutorSignup": {
       "title": "Αίτηση για ομαδικός βοηθός",
@@ -3714,7 +3742,8 @@
     "reviewTitle": "Το email επαληθεύτηκε — ολοκληρώστε τον έλεγχο λογαριασμού",
     "requestIncomplete": "Η εγγραφή δεν ολοκληρώθηκε",
     "requestConfirmed": "Το αίτημα επιβεβαιώθηκε",
-    "incompleteHelp": "Απαιτείται ακόμη επαλήθευση email ή τελικός έλεγχος λογαριασμού."
+    "incompleteHelp": "Απαιτείται ακόμη επαλήθευση email ή τελικός έλεγχος λογαριασμού.",
+    "phoneReview": "Τηλέφωνο: {phone}"
   },
   "workflow": {
     "actionFailed": "Αυτή η ενέργεια δεν μπόρεσε να επιβεβαιωθεί. Το προσχέδιό σας διατηρείται.",
@@ -4404,7 +4433,8 @@
         "admin_updateRoomAvailability": "Ενημέρωση διαθέσιμων θυρίδων αίθουσας",
         "admin_batchCreateRoomUnavailabilities": "Αποκλεισμός διαθεσιμότητας για πολλές αίθουσες",
         "admin_batchDeleteRoomUnavailabilities": "Αφαίρεση αποκλεισμένων περιόδων από πολλές αίθουσες",
-        "admin_batchUpdateRoomUnavailabilities": "Ενημέρωση αποκλεισμένων περιόδων για πολλές αίθουσες"
+        "admin_batchUpdateRoomUnavailabilities": "Ενημέρωση αποκλεισμένων περιόδων για πολλές αίθουσες",
+        "program_setSignupContactOptions": "Αλλαγή τρόπων επικοινωνίας και παραδειγμάτων εγγραφής"
       },
       "decisionRequestHelp": "Η «Έγκριση και εφαρμογή» εκτελεί την αιτούμενη ενέργεια, ακόμη και αν αυτή είναι απόρριψη. Η «Απόρριψη με σχόλια» απορρίπτει την πρόταση χωρίς αλλαγές. Προσθέστε σημείωση που εξηγεί την απόφασή σας.",
       "confirmPassword": "Επιβεβαιώστε τον κωδικό πρόσβασης του λογαριασμού σας",
@@ -5771,7 +5801,28 @@
       "apScore": "Βαθμολογία AP",
       "selfStudyNote": "Λεπτομέρειες αυτομελέτης"
     },
-    "requirementsHelp": "Απαιτήσεις πεδίων και ρυθμίσεις email"
+    "requirementsHelp": "Απαιτήσεις πεδίων και ρυθμίσεις email",
+    "contactOptions": {
+      "title": "Τρόποι επικοινωνίας και παραδείγματα",
+      "help": "Ορίστε ποιους τρόπους επικοινωνίας μπορούν να επιλέγουν οι μαθητές και προσαρμόστε τα παραδείγματα στη φόρμα εγγραφής. Οι υπάρχουσες αιτήσεις παραμένουν αμετάβλητες.",
+      "phoneSampleLabel": "Παράδειγμα τηλεφώνου",
+      "contactSampleLabel": "Προεπιλεγμένο παράδειγμα επικοινωνίας",
+      "samplesHelp": "Αφήστε κενό ένα παράδειγμα για να διατηρηθεί το ενσωματωμένο κείμενο κάθε γλώσσας.",
+      "methodsHeading": "Επιλέξιμοι τρόποι επικοινωνίας",
+      "addMethod": "Προσθήκη τρόπου",
+      "methodLabel": "Όνομα τρόπου",
+      "methodLabelPlaceholder": "π.χ. WeChat ή Discord",
+      "methodSample": "Παράδειγμα πεδίου",
+      "requiresPhone": "Απαιτεί αριθμό τηλεφώνου",
+      "requiresPhoneBadge": "Απαιτεί τηλέφωνο",
+      "moveUp": "Μετακίνηση πάνω",
+      "moveDown": "Μετακίνηση κάτω",
+      "remove": "Αφαίρεση",
+      "save": "Αποθήκευση επιλογών επικοινωνίας",
+      "propose": "Υποβολή για έγκριση",
+      "restoreDefaults": "Επαναφορά προεπιλογών",
+      "saved": "Οι τρόποι επικοινωνίας και τα παραδείγματα αποθηκεύτηκαν. Οι νέες αιτήσεις θα χρησιμοποιούν τις ενημερωμένες επιλογές."
+    }
   },
   "courseGroups": {
     "title": "Μαθήματα & Επίπεδα",
@@ -9329,12 +9380,65 @@
     "enterId": "Εισαγάγετε αναγνωριστικό εγγραφής.",
     "enterPastDate": "Εισαγάγετε μια έγκυρη ημερομηνία και ώρα στο παρελθόν.",
     "enterDurationRange": "Εισαγάγετε έναν ακέραιο αριθμό λεπτών μεταξύ {min} και {max}.",
-    "selectAtLeastSlotsForSubjects": "Επιλέξτε τουλάχιστον {count} χρονικά διαστήματα για {count} ζητούμενα μαθήματα."
+    "selectAtLeastSlotsForSubjects": "Επιλέξτε τουλάχιστον {count} χρονικά διαστήματα για {count} ζητούμενα μαθήματα.",
+    "enterPhoneForContact": "Συμπληρώστε τον αριθμό τηλεφώνου σας ώστε να μπορούμε να στείλουμε SMS ή να καλέσουμε.",
+    "includePhoneInContact": "Συμπεριλάβετε εδώ τον αριθμό τηλεφώνου σας αν θέλετε να επικοινωνήσουμε με SMS ή κλήση."
   },
   "disciplineIndicators": {
     "standingSummary": "Πειθαρχική κατάσταση: {red} κόκκινες, {yellow} κίτρινες ({filled} από {total} θέσεις)",
     "redCard": "Κόκκινη κάρτα",
     "yellowCard": "Κίτρινη κάρτα",
     "cardCounts": "{red} κόκκινες, {yellow} κίτρινες"
+  },
+  "requestAccount": {
+    "title": "{name} · Λογαριασμός και ιστορικό",
+    "newStudent": "Νέος μαθητής",
+    "returningStudent": "Επιστρέφων μαθητής",
+    "suspended": "Σε αναστολή",
+    "accountStatus": {
+      "registered": "Εγγεγραμμένος λογαριασμός",
+      "setup_pending": "Εκκρεμεί ρύθμιση",
+      "unlinked": "Χωρίς συνδεδεμένο λογαριασμό"
+    },
+    "registeredLabel": "Εγγραφή λογαριασμού",
+    "notLinkedYet": "Δεν έχει συνδεθεί ακόμη",
+    "accountLabel": "Λογαριασμός",
+    "attendanceSummaryLabel": "Παρουσίες",
+    "sessionTotals": "{total, plural, one {# συνεδρία} other {# συνεδρίες}} ({present} παρών)",
+    "noSessionsYet": "Καμία συνεδρία ακόμη",
+    "priorTermsCount": "{count, plural, one {# προηγούμενη περίοδος} other {# προηγούμενες περίοδοι}}",
+    "unlinkedAwaitingHint": "Ο λογαριασμός θα συνδεθεί μόλις ολοκληρωθεί η επιβεβαίωση email.",
+    "unlinkedLegacyHint": "Αυτή η εγγραφή δεν έχει συνδεθεί ακόμη με εγγεγραμμένο λογαριασμό.",
+    "otherRoles": "Επίσης ενεργός ως: {roles}",
+    "currentPairingsLabel": "Τρέχουσες αντιστοιχίσεις",
+    "historicalPairingsTitle": "Ιστορικές αντιστοιχίσεις",
+    "sessionsTruncated": "Εμφάνιση των πιο πρόσφατων 200 συνεδριών",
+    "noHistoricalPairings": "Δεν υπάρχουν ακόμη καταγεγραμμένες συνεδρίες παρουσιών.",
+    "currentTermTag": "Τρέχουσα περίοδος",
+    "pairingSessionsCount": "{count, plural, one {# συνεδρία} other {# συνεδρίες}}",
+    "pairingAttendanceBreakdown": "{present} παρών · {excused} δικαιολογημένη · {unexcused} αδικαιολόγητη",
+    "openPairingLink": "Άνοιγμα αντιστοίχισης",
+    "timeColumn": "Ώρα",
+    "participationDetailsTitle": "Λεπτομέρειες συμμετοχής",
+    "enrollmentsSectionTitle": "Ιστορικό εγγραφών και τάξης ({count})",
+    "noEnrollments": "Δεν υπάρχουν ακόμη εγγραφές.",
+    "standingSectionTitle": "Πειθαρχία και αποχωρήσεις ({cards} κάρτες · {removals} εγγραφές)",
+    "disciplineCardsHeading": "Έγκυρες πειθαρχικές κάρτες",
+    "redCard": "Κόκκινη",
+    "yellowCard": "Κίτρινη",
+    "withdrawalsHeading": "Αιτήματα αποχώρησης και αφαίρεσης",
+    "removalKind": {
+      "VOLUNTARY": "Εκούσια αποχώρηση",
+      "PUNISHMENT": "Πειθαρχική αφαίρεση"
+    },
+    "removalState": {
+      "PENDING": "Σε εκκρεμότητα",
+      "APPROVED": "Εγκρίθηκε",
+      "DENIED": "Ακυρώθηκε",
+      "RECALLED": "Ανακλήθηκε",
+      "REINSTATED": "Επαναφέρθηκε"
+    },
+    "cleanStanding": "Δεν υπάρχουν έγκυρες πειθαρχικές κάρτες ή εγγραφές αποχώρησης.",
+    "adminLinksLabel": "Άνοιγμα στη διαχείριση"
   }
 }

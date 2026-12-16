@@ -449,3 +449,30 @@ it("shows verified contact without offering setup and removes private content wh
   expect(mock.emailMounted).not.toHaveBeenCalled();
   expect(screen.getByText("English literature")).toBeTruthy();
 });
+
+it("displays phone and preferred contact for staff while keeping both hidden from read-only observers", () => {
+  const record = row({
+    phone: "555-867-5309",
+    preferredContact: "text me",
+  });
+  const view = render(<Harness record={record} />);
+  open();
+  expect(screen.getByText("555-867-5309")).toBeTruthy();
+  expect(screen.getByText("text me")).toBeTruthy();
+  expect(screen.queryByText(en.admin.requests.missingPhoneHint)).toBeNull();
+
+  view.rerender(<Harness record={record} readOnly />);
+  expect(screen.queryByText("555-867-5309")).toBeNull();
+  expect(screen.queryByText("text me")).toBeNull();
+});
+
+it("shows the missing-phone hint in tutee details when preferred contact asks to text with no phone on file", () => {
+  const record = row({
+    phone: null,
+    preferredContact: "text me",
+  });
+  render(<Harness record={record} />);
+  open();
+  expect(screen.getByText("text me")).toBeTruthy();
+  expect(screen.getByText(en.admin.requests.missingPhoneHint)).toBeTruthy();
+});

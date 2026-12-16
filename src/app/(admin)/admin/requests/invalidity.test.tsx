@@ -308,6 +308,12 @@ vi.mock("~/trpc/react", () => ({
       },
     },
     admin: {
+      sendAccountVerification: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+      requestAccountSummary: {
+        useQuery: () => ({ data: undefined, isLoading: false, error: null }),
+      },
       declineSignup: {
         useMutation: () => {
           mocks.constructDecline();
@@ -482,13 +488,30 @@ it("never constructs a decline mutation in the observer page", () => {
   ).toBeNull();
 });
 
+function openActionsMenu(
+  scope: HTMLElement | null = null,
+  locale: "en" | "zh" = "en",
+) {
+  const messages = locale === "zh" ? zh : en;
+  const trigger = scope
+    ? within(scope).getByRole("button", {
+        name: new RegExp(`^${messages.admin.requests.actions}`),
+      })
+    : screen.getByRole("button", {
+        name: new RegExp(`^${messages.admin.requests.actions}`),
+      });
+  fireEvent.click(trigger);
+  return screen.getByRole("menu");
+}
+
 it("conceals an open decline review when only the legacy-review prerequisite denies access", async () => {
   mocks.survey = false;
   mocks.invalid = false;
   mocks.source = "STAFF";
   const view = render(content(true));
+  const menu = openActionsMenu();
   fireEvent.click(
-    screen.getByRole("button", { name: en.admin.requests.decline }),
+    within(menu).getByRole("menuitem", { name: en.admin.requests.decline }),
   );
   expect(await screen.findByRole("dialog")).toBeTruthy();
   mocks.legacyReviewsDenied = true;
@@ -648,11 +671,21 @@ it.each(
         }),
       );
     }
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: messages.admin.requests.details,
+      }),
+    );
     expect(
       screen.getByText(
         messages.workflow.emailStatus.replace("{status}", status),
       ),
     ).toBeTruthy();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.tablePatterns.close,
+      }),
+    );
     // Contact uncertainty must not alter the existing manual-intake assignment rules.
     expect(screen.getAllByRole("combobox").length).toBeGreaterThan(0);
     expect(screen.queryByText(messages.workflow.verified)).toBeNull();
@@ -668,6 +701,11 @@ it("uses retained ownership only without a current user and refreshes contact ev
     emailVerifiedAt: new Date("2026-10-01"),
   };
   const view = render(content(true));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.admin.requests.details,
+    }),
+  );
   expect(screen.getByText("Email: Verified")).toBeTruthy();
   mocks.legacyUser = {
     email: "different@example.test",
@@ -681,6 +719,11 @@ it("uses retained ownership only without a current user and refreshes contact ev
   expect(screen.queryByText("Email: Unverified")).toBeNull();
   fireEvent.click(
     screen.getByRole("button", { name: en.workflow.requestFilter.all }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.admin.requests.details,
+    }),
   );
   expect(screen.getByText("Email: Unverified")).toBeTruthy();
   mocks.legacyUser.emailVerifiedAt = new Date("2026-10-02");
@@ -699,7 +742,17 @@ it.each([null, "", "   "])(
       emailVerifiedAt: new Date("2026-10-01"),
     };
     render(content(true));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.admin.requests.details,
+      }),
+    );
     expect(screen.queryByText(/^Email:/)).toBeNull();
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: en.tablePatterns.close,
+      }),
+    );
     expect(screen.getAllByRole("combobox").length).toBeGreaterThan(0);
   },
 );
@@ -713,8 +766,17 @@ it("does not compare masked owner/contact addresses for read-only observers", ()
     emailVerifiedAt: new Date("2026-10-01"),
   };
   render(content(true, true));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.requests.details }),
+  );
   expect(screen.queryByText(/^Email:/)).toBeNull();
+  expect(screen.queryByText("Private")).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
+  expect(
+    screen.queryByRole("button", {
+      name: new RegExp(`^${en.admin.requests.actions}`),
+    }),
+  ).toBeNull();
 });
 
 it.each([true, false])(
@@ -741,9 +803,11 @@ it("keeps a flagged public request visible in Closed without assignment controls
   show();
   expect(screen.getByText("Public survey student")).toBeTruthy();
   expect(screen.getByText("Invalid entry")).toBeTruthy();
+  const menu = openActionsMenu();
   expect(
-    screen.getByRole("button", { name: "Review invalid flag" }),
+    within(menu).getByRole("menuitem", { name: "Review invalid flag" }),
   ).toBeTruthy();
+  fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByText("Private staff reason")).toBeNull();
   fireEvent.click(
@@ -789,12 +853,14 @@ it("includes legacy public signups in the invalid filter and blocks further assi
     screen.getByRole("button", { name: en.workflow.requestFilter.invalid }),
   );
   expect(screen.getByText(/Legacy public student/)).toBeTruthy();
+  const menu = openActionsMenu();
   expect(
-    screen.getByRole("button", { name: "Review invalid flag" }),
+    within(menu).getByRole("menuitem", { name: "Review invalid flag" }),
   ).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: en.admin.requests.decline }),
+    within(menu).queryByRole("menuitem", { name: en.admin.requests.decline }),
   ).toBeNull();
+  fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("combobox")).toBeNull();
 });
 
@@ -803,7 +869,10 @@ it("does not offer invalid flags for staff-created intake rows", () => {
   mocks.invalid = false;
   mocks.source = "STAFF";
   show(true);
-  expect(screen.queryByRole("button", { name: "Flag invalid" })).toBeNull();
+  const menu = openActionsMenu();
+  expect(
+    within(menu).queryByRole("menuitem", { name: "Flag invalid" }),
+  ).toBeNull();
 });
 
 it("keeps the viewer's legacy summary free of private flag actions and reasons", () => {
@@ -811,7 +880,9 @@ it("keeps the viewer's legacy summary free of private flag actions and reasons",
   show(true, true);
   expect(screen.getByText("Invalid entry")).toBeTruthy();
   expect(
-    screen.queryByRole("button", { name: "Review invalid flag" }),
+    screen.queryByRole("button", {
+      name: new RegExp(`^${en.admin.requests.actions}`),
+    }),
   ).toBeNull();
   expect(screen.queryByText("Private staff reason")).toBeNull();
   expect(screen.queryByRole("combobox")).toBeNull();
@@ -833,7 +904,9 @@ it.each([
     fireEvent.click(
       screen.getByRole("button", { name: en.workflow.requestFilter.open }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Flag invalid" }));
+    fireEvent.click(
+      within(openActionsMenu()).getByRole("menuitem", { name: "Flag invalid" }),
+    );
     fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
       target: { value: "My pending signup review" },
     });
@@ -892,7 +965,7 @@ it.each([
       }),
     );
     fireEvent.click(
-      screen.getByRole("button", {
+      within(openActionsMenu()).getByRole("menuitem", {
         name: clearing ? "Review invalid flag" : "Flag invalid",
       }),
     );
@@ -1106,15 +1179,21 @@ it.each(["en", "zh"] as const)(
     ).toBeTruthy();
     expect(screen.getByText("#1")).toBeTruthy();
     expect(screen.getByText(messages.survey.requestIncomplete)).toBeTruthy();
+    const menu = openActionsMenu(null, locale);
     expect(
-      screen.getByRole("button", { name: messages.workflow.resend }),
+      within(menu).getByRole("menuitem", {
+        name: messages.admin.requests.resendSetupLink,
+      }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: messages.signupEditing.edit }),
+      within(menu).getByRole("menuitem", { name: messages.signupEditing.edit }),
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: messages.requestInvalidity.flag }),
+      within(menu).getByRole("menuitem", {
+        name: messages.requestInvalidity.flag,
+      }),
     ).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("combobox")).toBeNull();
     view.rerender(content(false, false, locale));
     expect(control.getAttribute("aria-expanded")).toBe("false");
@@ -1201,15 +1280,20 @@ it.each(["en", "zh"] as const)(
         .filter((button) => !button.hasAttribute("aria-controls"))
         .map((button) => button.textContent),
     ).toEqual([
-      messages.requestInvalidity.flag,
-      messages.workflow.resend,
-      messages.signupEditing.edit,
+      messages.admin.requests.details,
+      messages.admin.requests.actions,
     ]);
+    const menu = openActionsMenu(header, locale);
     expect(
-      within(card).getAllByRole("button", {
-        name: messages.signupEditing.edit,
-      }),
-    ).toHaveLength(1);
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
+      messages.admin.requests.viewAccount,
+      messages.admin.requests.resendSetupLink,
+      messages.signupEditing.edit,
+      messages.requestInvalidity.flag,
+    ]);
     expect(within(header).queryByRole("combobox")).toBeNull();
   },
 );
@@ -1369,16 +1453,17 @@ it("keeps invalid unverified requests reviewable while disabling resend and matc
     .getByRole("heading", { name: "Public survey student" })
     .closest("article")!;
   const header = card.querySelector("header")!;
+  const menu = openActionsMenu(header);
   expect(
-    within(header).getByRole("button", { name: en.requestInvalidity.review }),
+    within(menu).getByRole("menuitem", { name: en.requestInvalidity.review }),
   ).toBeTruthy();
   expect(
-    within(header).getByRole<HTMLButtonElement>("button", {
-      name: en.workflow.resend,
+    within(menu).getByRole<HTMLButtonElement>("menuitem", {
+      name: en.admin.requests.resendSetupLink,
     }).disabled,
   ).toBe(true);
   expect(
-    within(header).getByRole("button", { name: en.signupEditing.edit }),
+    within(menu).getByRole("menuitem", { name: en.signupEditing.edit }),
   ).toBeTruthy();
   expect(within(card).queryByRole("combobox")).toBeNull();
 });
@@ -1404,12 +1489,16 @@ it.each(["RECALLED", "DISQUALIFIED", "ABORTED", "INVALID_REJECTED"])(
     const card = screen
       .getByRole("heading", { name: "Public survey student" })
       .closest("article")!;
+    const menu = openActionsMenu(card);
     expect(
-      within(card).getByRole("button", { name: en.signupEditing.edit }),
+      within(menu).getByRole("menuitem", { name: en.signupEditing.edit }),
     ).toBeTruthy();
     expect(
-      within(card).queryByRole("button", { name: en.workflow.resend }),
+      within(menu).queryByRole("menuitem", {
+        name: en.admin.requests.resendSetupLink,
+      }),
     ).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
     expect(
       within(card).queryByRole("button", {
         name: /Release assignment|Propose releasing assignment/,
@@ -1967,10 +2056,13 @@ it.each([false, true])(
     fireEvent.click(screen.getByRole("tab", { name: /^Needs review 1$/ }));
     expect(screen.queryByText(en.workflow.emptySection)).toBeNull();
     if (!legacy) expect(screen.getByText("Synthetic correction")).toBeTruthy();
-    else
+    else {
+      const menu = openActionsMenu();
       expect(
-        screen.getByRole("button", { name: "Review invalid flag" }),
+        within(menu).getByRole("menuitem", { name: "Review invalid flag" }),
       ).toBeTruthy();
+      fireEvent.keyDown(document, { key: "Escape" });
+    }
     mocks.appealState = "REJECTED";
     mocks.legacyAppeal = false;
     view.rerender(content(legacy));
@@ -2166,7 +2258,9 @@ it("retains an open invalidity draft when an unverified request confirms under t
       name: en.workflow.requestFilter.unverified,
     }),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Flag invalid" }));
+  fireEvent.click(
+    within(openActionsMenu()).getByRole("menuitem", { name: "Flag invalid" }),
+  );
   fireEvent.change(within(screen.getByRole("dialog")).getByRole("textbox"), {
     target: { value: "Pending unverified flag draft" },
   });

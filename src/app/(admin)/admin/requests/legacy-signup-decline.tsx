@@ -259,7 +259,11 @@ export function DeclinedLegacySignupCard({
             })}
           </p>
           {source.email && <p className="break-words">{source.email}</p>}
-          {source.phone && <p className="break-words">{source.phone}</p>}
+          {source.phone && (
+            <p className="break-words tabular-nums">
+              {requests("phone", { phone: source.phone })}
+            </p>
+          )}
           {source.preferredContact && (
             <p className="break-words">
               {requests("reach", { contact: source.preferredContact })}

@@ -1008,7 +1008,25 @@
       },
       "emailVerifiedShort": "인증됨",
       "emailUnverifiedShort": "미인증",
-      "emailUnknownShort": "인증 기록 없음"
+      "emailUnknownShort": "인증 기록 없음",
+      "contactHeading": "연락처",
+      "phone": "전화: {phone}",
+      "missingPhoneHint": "문자나 전화 연락에 사용할 전화번호가 등록되어 있지 않습니다.",
+      "contactAndAvailability": "연락처 및 가능 시간",
+      "contactAndAvailabilityTitle": "{name} · 연락처 및 가능 시간",
+      "availabilityTitle": "{name} · 가능 시간",
+      "details": "세부 정보",
+      "actions": "작업",
+      "viewAccount": "계정 보기",
+      "resendSetupLink": "설정 링크 다시 보내기",
+      "signupDetailsTitle": "{name} · 신청 세부 정보",
+      "submissionSection": "신청 정보",
+      "subjectsRequested": "신청 과목",
+      "gradeAndSource": "학년 및 경로",
+      "submittedLabel": "제출 시각",
+      "editedAtLabel": "수정됨 {when}",
+      "statusLabel": "상태",
+      "statusInvalid": "무효 표시됨"
     },
     "readOnly": {
       "banner": "관리 영역은 읽기 전용입니다. 허용된 요약을 볼 수 있으며 개인 연락처 정보는 숨겨집니다."
@@ -3005,16 +3023,19 @@
       },
       "placeholders": {
         "gradeLevel": "예: 10",
-        "preferredContact": "예: 555-123-4567로 문자, 또는 이메일 (오후 4시 이후 선호)",
+        "preferredContact": "예: 오후 4시 이후 문자 또는 WeChat: ID",
         "selectCourse": "과목 선택…",
-        "signature": "전체 이름"
+        "signature": "전체 이름",
+        "phone": "예: 010-1234-5678"
       },
       "options": {
         "none": "— 없음 —"
       },
       "help": {
-        "preferredContact": "튜터링 매칭에 대해 연락할 최선의 방법과 시간을 알려주세요.",
-        "multiSubjectAvailability": "{count}개 과목을 신청할 때는 이용 가능한 시간대를 최소 {count}개 이상 선택하세요."
+        "preferredContact": "위에서 방법을 선택하거나 튜터링 매칭 연락에 가장 편한 방법과 시간을 알려 주세요.",
+        "multiSubjectAvailability": "{count}개 과목을 신청할 때는 이용 가능한 시간대를 최소 {count}개 이상 선택하세요.",
+        "phone": "문자나 전화로 연락받기를 원하시면 전화번호를 입력해 주세요.",
+        "phoneNeededForContact": "문자나 전화로 연락할 수 있도록 위 칸에 전화번호를 입력해 주세요."
       },
       "noSlots": "아직 공개된 시간대가 없습니다. 나중에 다시 확인하세요.",
       "agree": "<policy>{appTitle} 정책</policy>을 읽고 이에 동의합니다.",
@@ -3022,7 +3043,14 @@
       "submitting": "제출 중…",
       "quarter": "분기 · {period}",
       "semester": "학기 · {period}",
-      "unavailable": "튜터링 신청이 아직 열리지 않았습니다. 나중에 다시 확인하거나 프로그램 팀에 문의해 주세요."
+      "unavailable": "튜터링 신청이 아직 열리지 않았습니다. 나중에 다시 확인하거나 프로그램 팀에 문의해 주세요.",
+      "contactMethodLabel": "선호 연락 방법",
+      "contactMethods": {
+        "email": "이메일",
+        "text": "문자 / SMS",
+        "call": "전화",
+        "other": "기타"
+      }
     },
     "tutorSignup": {
       "title": "또래 튜터 지원",
@@ -3714,7 +3742,8 @@
     "reviewTitle": "이메일 인증 완료 — 계정 확인을 마치세요",
     "requestIncomplete": "등록 미완료",
     "requestConfirmed": "신청 확정",
-    "incompleteHelp": "이메일 인증 또는 최종 계정 확인이 아직 필요합니다."
+    "incompleteHelp": "이메일 인증 또는 최종 계정 확인이 아직 필요합니다.",
+    "phoneReview": "전화: {phone}"
   },
   "workflow": {
     "actionFailed": "이 작업을 확인할 수 없습니다. 작성 중인 초안은 유지됩니다.",
@@ -4404,7 +4433,8 @@
         "admin_updateRoomAvailability": "강의실 사용 가능 시간대 업데이트",
         "admin_batchCreateRoomUnavailabilities": "여러 교실에 사용 불가 시간대 일괄 설정",
         "admin_batchDeleteRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 삭제",
-        "admin_batchUpdateRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 수정"
+        "admin_batchUpdateRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 수정",
+        "program_setSignupContactOptions": "신청 연락 방법 및 예시 변경"
       },
       "decisionRequestHelp": "'승인 및 적용'은 원래 신청을 거부하는 작업을 포함하여 제안된 작업을 실행합니다. '피드백과 함께 거부'는 이 제안을 거부하고 변경하지 않습니다. 어느 쪽이든 결정 사유를 메모에 작성하세요.",
       "confirmPassword": "계정 비밀번호 확인",
@@ -5771,7 +5801,28 @@
       "apScore": "AP 점수",
       "selfStudyNote": "독학 세부 정보"
     },
-    "requirementsHelp": "필드 요구 사항 및 이메일 설정"
+    "requirementsHelp": "필드 요구 사항 및 이메일 설정",
+    "contactOptions": {
+      "title": "연락 방법 및 입력 예시",
+      "help": "튜티 신청 양식에서 선택할 수 있는 연락 방법과 입력 예시 문구를 설정합니다. 기존 신청 내역은 유지됩니다.",
+      "phoneSampleLabel": "전화번호 예시",
+      "contactSampleLabel": "기본 연락 안내 예시",
+      "samplesHelp": "비워 두면 각 언어의 기본 번역 예시가 사용됩니다.",
+      "methodsHeading": "선택 가능한 연락 방법",
+      "addMethod": "방법 추가",
+      "methodLabel": "방법 이름",
+      "methodLabelPlaceholder": "예: WeChat 또는 Discord",
+      "methodSample": "입력 예시",
+      "requiresPhone": "전화번호 입력 필요",
+      "requiresPhoneBadge": "전화 필요",
+      "moveUp": "위로",
+      "moveDown": "아래로",
+      "remove": "삭제",
+      "save": "연락 설정 저장",
+      "propose": "승인 요청",
+      "restoreDefaults": "기본값 복원",
+      "saved": "연락 방법과 예시가 저장되었습니다. 새 신청부터 적용됩니다."
+    }
   },
   "courseGroups": {
     "title": "과목 및 수준",
@@ -9329,12 +9380,65 @@
     "enterId": "기록 ID를 입력해 주세요.",
     "enterPastDate": "과거의 유효한 날짜와 시간을 입력하세요.",
     "enterDurationRange": "{min}에서 {max} 사이의 정수 분을 입력하세요.",
-    "selectAtLeastSlotsForSubjects": "{count}개 과목을 신청하려면 시간대를 최소 {count}개 이상 선택하세요."
+    "selectAtLeastSlotsForSubjects": "{count}개 과목을 신청하려면 시간대를 최소 {count}개 이상 선택하세요.",
+    "enterPhoneForContact": "문자나 전화로 연락할 수 있도록 전화번호를 입력해 주세요.",
+    "includePhoneInContact": "문자나 전화로 연락받기를 원하시면 여기에 전화번호를 함께 적어 주세요."
   },
   "disciplineIndicators": {
     "standingSummary": "징계 현황: 레드 {red}, 옐로 {yellow} ({total}칸 중 {filled}칸)",
     "redCard": "레드카드",
     "yellowCard": "옐로카드",
     "cardCounts": "레드 {red}, 옐로 {yellow}"
+  },
+  "requestAccount": {
+    "title": "{name} · 계정 및 이력",
+    "newStudent": "신규 학생",
+    "returningStudent": "기존 학생",
+    "suspended": "정지됨",
+    "accountStatus": {
+      "registered": "계정 등록됨",
+      "setup_pending": "설정 대기 중",
+      "unlinked": "연결된 계정 없음"
+    },
+    "registeredLabel": "계정 등록일",
+    "notLinkedYet": "아직 연결되지 않음",
+    "accountLabel": "계정",
+    "attendanceSummaryLabel": "출석 요약",
+    "sessionTotals": "총 {total}회 ({present}회 출석)",
+    "noSessionsYet": "세션 기록 없음",
+    "priorTermsCount": "이전 학기 {count}개",
+    "unlinkedAwaitingHint": "학생이 이메일 확인을 마치면 계정이 연결됩니다.",
+    "unlinkedLegacyHint": "이 신청은 아직 등록된 계정과 연결되지 않았습니다.",
+    "otherRoles": "추가 역할: {roles}",
+    "currentPairingsLabel": "현재 매칭",
+    "historicalPairingsTitle": "이전 매칭 이력",
+    "sessionsTruncated": "최근 200개 세션만 표시 중",
+    "noHistoricalPairings": "기록된 출석 세션이 아직 없습니다.",
+    "currentTermTag": "현재 학기",
+    "pairingSessionsCount": "{count}회",
+    "pairingAttendanceBreakdown": "출석 {present} · 사유 결석 {excused} · 무단 결석 {unexcused}",
+    "openPairingLink": "매칭 열기",
+    "timeColumn": "시간",
+    "participationDetailsTitle": "참여 세부 정보",
+    "enrollmentsSectionTitle": "신청 및 학적 이력 ({count})",
+    "noEnrollments": "등록된 신청 이력이 없습니다.",
+    "standingSectionTitle": "징계 및 탈퇴 이력 (카드 {cards} · 기록 {removals})",
+    "disciplineCardsHeading": "유효한 징계 카드",
+    "redCard": "레드",
+    "yellowCard": "옐로",
+    "withdrawalsHeading": "탈퇴 및 제외 기록",
+    "removalKind": {
+      "VOLUNTARY": "자발적 탈퇴",
+      "PUNISHMENT": "징계 제외"
+    },
+    "removalState": {
+      "PENDING": "대기 중",
+      "APPROVED": "승인됨",
+      "DENIED": "취소됨",
+      "RECALLED": "철회됨",
+      "REINSTATED": "복구됨"
+    },
+    "cleanStanding": "유효한 징계 카드나 탈퇴 기록이 없습니다.",
+    "adminLinksLabel": "관리 페이지에서 열기"
   }
 }

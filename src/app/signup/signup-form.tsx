@@ -1,5 +1,6 @@
 "use client";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
+import { WarningIcon } from "~/app/_components/icons";
 import Link from "next/link";
 import {
   FormSection,
@@ -45,8 +46,17 @@ import {
   hasEnoughTuteeAvailabilitySlots,
   minimumTuteeAvailabilitySlots,
 } from "~/lib/student-signup";
+import { hasPhoneNumberDigits } from "~/lib/contact-preference";
+import {
+  DEFAULT_TUTEE_CONTACT_CONFIG,
+  applyConfiguredContactMethod,
+  configuredContactRequiresPhone,
+  detectConfiguredContactMethod,
+  resolveContactMethods,
+} from "~/lib/signup-contact-config";
 import { api, type RouterInputs } from "~/trpc/react";
-import { formatWeekday, minToHm } from "~/lib/time";
+import { AvailabilitySlotPicker } from "~/app/_components/availability-slot-picker";
+import { AvailabilitySummary } from "~/app/_components/availability-summary";
 import { useBranding } from "~/app/_components/branding-provider";
 import { PolicyAgreement } from "~/app/_components/policy-agreement";
 import {
@@ -66,6 +76,87 @@ import {
   type PublicSignupTransition,
 } from "~/lib/public-signup-transition";
 import type { RecoverySignupDraft } from "~/lib/recovery-workflow";
+
+function ContactMethodIcon({
+  method,
+  requiresPhone = false,
+  className = "h-[15px] w-[15px]",
+}: {
+  method: string;
+  requiresPhone?: boolean;
+  className?: string;
+}) {
+  const iconKind =
+    method === "email" ||
+    method === "text" ||
+    method === "call" ||
+    method === "other"
+      ? method
+      : requiresPhone
+        ? "call"
+        : "text";
+  switch (iconKind) {
+    case "email":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+        </svg>
+      );
+    case "text":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      );
+    case "call":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+        </svg>
+      );
+    case "other":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="currentColor"
+        >
+          <circle cx="5" cy="12" r="1.75" />
+          <circle cx="12" cy="12" r="1.75" />
+          <circle cx="19" cy="12" r="1.75" />
+        </svg>
+      );
+  }
+}
 
 const DETERMINISTIC_REJECTION_CODES = new Set([
   "BAD_REQUEST",
@@ -94,7 +185,8 @@ function isDeterministicClientRejection(error: unknown): boolean {
     return true;
   }
   return (
-    typeof data.code === "string" && DETERMINISTIC_REJECTION_CODES.has(data.code)
+    typeof data.code === "string" &&
+    DETERMINISTIC_REJECTION_CODES.has(data.code)
   );
 }
 
@@ -390,12 +482,9 @@ export function SignupForm({
   const [preferredContactTouched, setPreferredContactTouched] = useState(
     Boolean(recoveryDraft?.answers.preferredContact),
   );
-  if (
-    isSignedInReady &&
-    signedInAccount.phone &&
-    !phoneTouched &&
-    !phone
-  ) {
+  const [otherContactSelected, setOtherContactSelected] = useState(false);
+  const preferredContactRef = useRef<HTMLInputElement>(null);
+  if (isSignedInReady && signedInAccount.phone && !phoneTouched && !phone) {
     setPhone(signedInAccount.phone);
     setPhoneTouched(true);
   }
@@ -446,27 +535,9 @@ export function SignupForm({
   };
   const courses = options.data?.subjects ?? [];
   const slots = useMemo(() => options.data?.slots ?? [], [options.data]);
-
-  // Group slots by day of week for a tidy availability picker.
-  const slotsByDay = useMemo(() => {
-    const map = new Map<number, typeof slots>();
-    for (const s of slots) {
-      const arr = map.get(s.dayOfWeek) ?? [];
-      arr.push(s);
-      map.set(s.dayOfWeek, arr);
-    }
-    return [...map.entries()].sort((a, b) => a[0] - b[0]);
-  }, [slots]);
-  const accountSlotsByDay = useMemo(() => {
+  const accountSlots = useMemo(() => {
     const selected = new Set(accountSlotIds);
-    const map = new Map<number, typeof slots>();
-    for (const s of slots) {
-      if (!selected.has(s.id)) continue;
-      const arr = map.get(s.dayOfWeek) ?? [];
-      arr.push(s);
-      map.set(s.dayOfWeek, arr);
-    }
-    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+    return slots.filter((s) => selected.has(s.id));
   }, [accountSlotIds, slots]);
 
   const toggleSlot = (id: string) => {
@@ -534,10 +605,65 @@ export function SignupForm({
     ((fields.gradeLevel === "required" && !gradeLevel.trim()) ||
       (Boolean(gradeLevel) &&
         !profilePolicy.offeredGrades.includes(Number(gradeLevel))));
+  const builtinContactLabels = useMemo(
+    () => ({
+      email: t("public.signup.contactMethods.email"),
+      text: t("public.signup.contactMethods.text"),
+      call: t("public.signup.contactMethods.call"),
+      other: t("public.signup.contactMethods.other"),
+    }),
+    [t],
+  );
+  const contactConfig =
+    options.data?.contactConfig ?? DEFAULT_TUTEE_CONTACT_CONFIG;
+  const contactMethodOptions = useMemo(
+    () => resolveContactMethods(contactConfig, builtinContactLabels),
+    [contactConfig, builtinContactLabels],
+  );
+  const phoneSamplePlaceholder = contactConfig.phoneSample.trim()
+    ? contactConfig.phoneSample
+    : t("public.signup.placeholders.phone");
+  const defaultContactSamplePlaceholder = contactConfig.contactSample.trim()
+    ? contactConfig.contactSample
+    : t("public.signup.placeholders.preferredContact");
+  const detectedContactMethod =
+    fields.preferredContact !== "hidden"
+      ? detectConfiguredContactMethod(
+          preferredContact,
+          contactMethodOptions,
+          builtinContactLabels,
+        )
+      : null;
+  const selectedContactMethod =
+    detectedContactMethod ??
+    (otherContactSelected && contactMethodOptions.some((m) => m.isOther)
+      ? "other"
+      : null);
+  const selectedContactOption =
+    contactMethodOptions.find(
+      (option) => option.id === selectedContactMethod,
+    ) ?? null;
+  // Hidden phone prefills are stripped by normalizeTuteeFields on submit, so
+  // validation must treat hidden phone as unavailable rather than satisfied.
+  const effectivePhone = fields.phone === "hidden" ? "" : phone;
+  const contactNeedsPhone =
+    fields.preferredContact !== "hidden" &&
+    !effectivePhone.trim() &&
+    !hasPhoneNumberDigits(preferredContact) &&
+    configuredContactRequiresPhone(
+      preferredContact,
+      contactMethodOptions,
+      selectedContactMethod,
+    );
+  const phoneNeededByContact = fields.phone !== "hidden" && contactNeedsPhone;
   const emailInvalid = !isSignedInReady && !isValidEmailAddress(email);
-  const phoneInvalid = fields.phone === "required" && !phone.trim();
+  const phoneInvalid =
+    (fields.phone === "required" || phoneNeededByContact) && !phone.trim();
+  const preferredContactNeedsNumberInline =
+    fields.phone === "hidden" && contactNeedsPhone;
   const preferredContactInvalid =
-    fields.preferredContact === "required" && !preferredContact.trim();
+    (fields.preferredContact === "required" && !preferredContact.trim()) ||
+    preferredContactNeedsNumberInline;
   const firstChoiceInvalid = !firstChoiceId;
   const secondChoiceInvalid =
     fields.secondSubject === "required" && !secondChoiceId;
@@ -589,7 +715,7 @@ export function SignupForm({
             <h2 className="text-xl font-semibold text-slate-900">
               {t("public.signedInSignup.tuteeConfirmedTitle")}
             </h2>
-            <p className="text-sm text-slate-700 [overflow-wrap:anywhere]">
+            <p className="text-sm [overflow-wrap:anywhere] text-slate-700">
               {t("public.signedInSignup.tuteeConfirmedBody", {
                 email: acknowledgement.email,
               })}
@@ -801,7 +927,7 @@ export function SignupForm({
       <form
         ref={containerRef}
         noValidate
-        className="card space-y-6 p-6"
+        className="card space-y-7 p-6 sm:p-8"
         onInputCapture={() => {
           if (!hasEnteredDraft) setHasEnteredDraft(true);
         }}
@@ -894,7 +1020,7 @@ export function SignupForm({
             captcha.pending
           }
           aria-busy={submitting || working}
-          className="min-w-0 space-y-6"
+          className="min-w-0 space-y-7"
           aria-label={t("recruitment.responses")}
         >
           <FormSection title={t("signupSections.identityTitle")}>
@@ -913,432 +1039,530 @@ export function SignupForm({
                 )}
               </>
             )}
-            {/* Align identity labels with the email help trigger's mobile touch target. */}
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 [&_.label]:min-h-11 [&_.label]:content-center lg:[&_.label]:min-h-0">
-              <div className="sm:col-span-2">
-                {isSignedInReady ? (
-                  <SignedInPrefilledNameFields
-                    accountType="STUDENT"
-                    account={signedInAccount}
-                  />
-                ) : (
-                  <PersonNameFields
-                    onPolicyAvailabilityChange={observeNamePolicy}
-                    accountType="STUDENT"
-                    value={names}
-                    onChange={setNames}
-                    showValidation={attempted}
-                  />
-                )}
-              </div>
-              {fields.gradeLevel !== "hidden" && (
-                <div className="min-w-0">
-                  <label className="block space-y-1">
-                    <span className="label">
-                      {t("public.signup.fields.gradeLevel")}
-                      <FieldRequirement state={fields.gradeLevel} />
-                    </span>
-                    <OfferedGradeSelect
-                      required={fields.gradeLevel === "required"}
-                      invalid={attempted && gradeInvalid}
-                      describedBy={
-                        attempted && gradeInvalid
-                          ? "signup-grade-error"
-                          : undefined
-                      }
-                      value={gradeLevel}
-                      onChange={(next) => {
-                        setGradeTouched(true);
-                        setGradeLevel(next);
-                      }}
-                      offeredGrades={profilePolicy.offeredGrades}
-                    />
-                  </label>
-                  <FieldError id="signup-grade-error">
-                    {attempted && gradeInvalid
-                      ? validationText("selectGrade")
-                      : null}
-                  </FieldError>
-                </div>
+            <div className="space-y-4">
+              {isSignedInReady ? (
+                <SignedInPrefilledNameFields
+                  accountType="STUDENT"
+                  account={signedInAccount}
+                />
+              ) : (
+                <PersonNameFields
+                  onPolicyAvailabilityChange={observeNamePolicy}
+                  accountType="STUDENT"
+                  value={names}
+                  onChange={setNames}
+                  showValidation={attempted}
+                />
               )}
-              <SignupEmailField
-                value={isSignedInReady ? signedInAccount.email : email}
-                onChange={setEmail}
-                disabled={readOnly}
-                readOnly={isSignedInReady}
-                invalid={!isSignedInReady && attempted && emailInvalid}
-                errorMessage={
-                  !isSignedInReady && attempted && emailInvalid
-                    ? validationText("enterValidEmail")
-                    : undefined
+              <div
+                className={
+                  fields.gradeLevel !== "hidden"
+                    ? "grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] [&_.label]:min-h-11 [&_.label]:content-center lg:[&_.label]:min-h-0"
+                    : "min-w-0"
                 }
-              />
-              {fields.phone !== "hidden" && (
-                <div className="min-w-0">
-                  <label className="block space-y-1">
-                    <span className="label">
-                      {t("public.signup.fields.phone")}
-                      <FieldRequirement state={fields.phone} />
-                    </span>
-                    <input
-                      className="input min-h-11 lg:min-h-10"
-                      required={fields.phone === "required"}
-                      aria-invalid={
-                        attempted && phoneInvalid ? true : undefined
-                      }
-                      aria-describedby={
-                        attempted && phoneInvalid
-                          ? "signup-phone-error"
-                          : undefined
-                      }
-                      value={phone}
-                      onChange={(e) => {
-                        setPhoneTouched(true);
-                        setPhone(e.target.value);
-                      }}
-                    />
-                  </label>
-                  <FieldError id="signup-phone-error">
-                    {attempted && phoneInvalid
-                      ? validationText("requiredField")
-                      : null}
-                  </FieldError>
-                </div>
-              )}
+              >
+                {fields.gradeLevel !== "hidden" && (
+                  <div className="min-w-0">
+                    <label className="block space-y-1">
+                      <span className="label">
+                        {t("public.signup.fields.gradeLevel")}
+                        <FieldRequirement state={fields.gradeLevel} />
+                      </span>
+                      <OfferedGradeSelect
+                        required={fields.gradeLevel === "required"}
+                        invalid={attempted && gradeInvalid}
+                        describedBy={
+                          attempted && gradeInvalid
+                            ? "signup-grade-error"
+                            : undefined
+                        }
+                        value={gradeLevel}
+                        onChange={(next) => {
+                          setGradeTouched(true);
+                          setGradeLevel(next);
+                        }}
+                        offeredGrades={profilePolicy.offeredGrades}
+                      />
+                    </label>
+                    <FieldError id="signup-grade-error">
+                      {attempted && gradeInvalid
+                        ? validationText("selectGrade")
+                        : null}
+                    </FieldError>
+                  </div>
+                )}
+                <SignupEmailField
+                  value={isSignedInReady ? signedInAccount.email : email}
+                  onChange={setEmail}
+                  disabled={readOnly}
+                  readOnly={isSignedInReady}
+                  invalid={!isSignedInReady && attempted && emailInvalid}
+                  errorMessage={
+                    !isSignedInReady && attempted && emailInvalid
+                      ? validationText("enterValidEmail")
+                      : undefined
+                  }
+                />
+              </div>
             </div>
 
-            {/* Preferred contact — make it unmistakable how to reach this student. */}
-            {fields.preferredContact !== "hidden" && (
-              <div>
-                <label className="block space-y-1">
-                  <span className="label">
-                    {t("signupFields.labels.preferredContact")}
-                    <FieldRequirement state={fields.preferredContact} />
-                  </span>
-                  <input
-                    className="input min-h-11 lg:min-h-10"
-                    value={preferredContact}
-                    onChange={(e) => {
-                      setPreferredContactTouched(true);
-                      setPreferredContact(e.target.value);
-                    }}
-                    placeholder={t(
-                      "public.signup.placeholders.preferredContact",
+            {/* Flush reach-methods group keeps every form input on one vertical rail. */}
+            {(fields.preferredContact !== "hidden" ||
+              fields.phone !== "hidden") && (
+              <div className="space-y-4">
+                {fields.preferredContact !== "hidden" && (
+                  <div className="space-y-1.5">
+                    <p id="signup-contact-methods-label" className="label">
+                      {t("public.signup.contactMethodLabel")}
+                      <FieldRequirement state="optional" />
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby="signup-contact-methods-label"
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                    >
+                      {contactMethodOptions.map((option) => (
+                        <ChoiceButton
+                          key={option.id}
+                          size="standard"
+                          selected={selectedContactMethod === option.id}
+                          className="aria-pressed:ring-accent-500/25 aria-pressed:hover:border-accent-500 aria-pressed:hover:bg-accent-50 aria-pressed:hover:text-accent-800 w-full gap-2 px-3 py-2 text-sm transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 aria-pressed:ring-1 motion-reduce:transition-none"
+                          onClick={() => {
+                            setHasEnteredDraft(true);
+                            setPreferredContactTouched(true);
+                            setOtherContactSelected(option.isOther);
+                            setPreferredContact((current) =>
+                              applyConfiguredContactMethod(
+                                current,
+                                option,
+                                contactMethodOptions,
+                              ),
+                            );
+                            if (option.isOther) {
+                              preferredContactRef.current?.focus();
+                            }
+                          }}
+                        >
+                          <ContactMethodIcon
+                            method={option.id}
+                            requiresPhone={option.requiresPhone}
+                            className="h-[15px] w-[15px] shrink-0"
+                          />
+                          <span className="min-w-0 leading-snug break-words">
+                            {option.label}
+                          </span>
+                        </ChoiceButton>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {fields.phone !== "hidden" && (
+                  <div className="min-w-0">
+                    <label className="block space-y-1">
+                      <span className="label">
+                        {t("public.signup.fields.phone")}
+                        <FieldRequirement
+                          state={
+                            phoneNeededByContact ? "required" : fields.phone
+                          }
+                        />
+                      </span>
+                      <input
+                        type="tel"
+                        autoComplete="tel"
+                        maxLength={40}
+                        className="input min-h-11 tabular-nums lg:min-h-10"
+                        placeholder={phoneSamplePlaceholder}
+                        required={
+                          fields.phone === "required" || phoneNeededByContact
+                        }
+                        aria-invalid={
+                          attempted && phoneInvalid ? true : undefined
+                        }
+                        aria-describedby={
+                          attempted && phoneInvalid
+                            ? phoneNeededByContact
+                              ? "signup-phone-error"
+                              : "signup-phone-help signup-phone-error"
+                            : "signup-phone-help"
+                        }
+                        value={phone}
+                        onChange={(e) => {
+                          setPhoneTouched(true);
+                          setPhone(e.target.value);
+                        }}
+                      />
+                    </label>
+                    {!(attempted && phoneInvalid && phoneNeededByContact) && (
+                      <span
+                        id="signup-phone-help"
+                        className={
+                          phoneNeededByContact
+                            ? "mt-1.5 flex items-start gap-1.5 border-l-2 border-amber-500 pl-2.5 text-xs font-medium text-amber-900"
+                            : "muted mt-1.5 block text-xs"
+                        }
+                      >
+                        {phoneNeededByContact && (
+                          <WarningIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                        )}
+                        <span className="min-w-0">
+                          {t(
+                            phoneNeededByContact
+                              ? "public.signup.help.phoneNeededForContact"
+                              : "public.signup.help.phone",
+                          )}
+                        </span>
+                      </span>
                     )}
-                    required={fields.preferredContact === "required"}
-                    aria-invalid={
-                      attempted && preferredContactInvalid ? true : undefined
-                    }
-                    aria-describedby={
-                      attempted && preferredContactInvalid
-                        ? "signup-preferred-contact-help signup-preferred-contact-error"
-                        : "signup-preferred-contact-help"
-                    }
-                  />
-                </label>
-                <span
-                  id="signup-preferred-contact-help"
-                  className="muted mt-1 block text-xs"
-                >
-                  {t("public.signup.help.preferredContact")}
-                </span>
-                <FieldError id="signup-preferred-contact-error">
-                  {attempted && preferredContactInvalid
-                    ? validationText("requiredField")
-                    : null}
-                </FieldError>
+                    <FieldError id="signup-phone-error">
+                      {attempted && phoneInvalid
+                        ? validationText(
+                            phoneNeededByContact
+                              ? "enterPhoneForContact"
+                              : "requiredField",
+                          )
+                        : null}
+                    </FieldError>
+                  </div>
+                )}
+
+                {fields.preferredContact !== "hidden" && (
+                  <div className="min-w-0">
+                    <label className="block space-y-1">
+                      <span className="label">
+                        {t("signupFields.labels.preferredContact")}
+                        <FieldRequirement state={fields.preferredContact} />
+                      </span>
+                      <input
+                        ref={preferredContactRef}
+                        className="input min-h-11 lg:min-h-10"
+                        maxLength={200}
+                        value={preferredContact}
+                        onChange={(e) => {
+                          setPreferredContactTouched(true);
+                          const next = e.target.value;
+                          if (next.trim()) {
+                            const detected = detectConfiguredContactMethod(
+                              next,
+                              contactMethodOptions,
+                              builtinContactLabels,
+                            );
+                            if (detected && detected !== "other") {
+                              setOtherContactSelected(false);
+                            }
+                          }
+                          setPreferredContact(next);
+                        }}
+                        placeholder={
+                          selectedContactOption &&
+                          selectedContactOption.sample.length > 0
+                            ? selectedContactOption.sample
+                            : defaultContactSamplePlaceholder
+                        }
+                        required={fields.preferredContact === "required"}
+                        aria-invalid={
+                          attempted && preferredContactInvalid
+                            ? true
+                            : undefined
+                        }
+                        aria-describedby={
+                          attempted && preferredContactInvalid
+                            ? preferredContactNeedsNumberInline
+                              ? "signup-preferred-contact-error"
+                              : "signup-preferred-contact-help signup-preferred-contact-error"
+                            : "signup-preferred-contact-help"
+                        }
+                      />
+                    </label>
+                    {!(
+                      attempted &&
+                      preferredContactInvalid &&
+                      preferredContactNeedsNumberInline
+                    ) && (
+                      <span
+                        id="signup-preferred-contact-help"
+                        className={
+                          preferredContactNeedsNumberInline
+                            ? "mt-1.5 flex items-start gap-1.5 border-l-2 border-amber-500 pl-2.5 text-xs font-medium text-amber-900"
+                            : "muted mt-1.5 block text-xs"
+                        }
+                      >
+                        {preferredContactNeedsNumberInline && (
+                          <WarningIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                        )}
+                        <span className="min-w-0">
+                          {preferredContactNeedsNumberInline
+                            ? validationText("includePhoneInContact")
+                            : t("public.signup.help.preferredContact")}
+                        </span>
+                      </span>
+                    )}
+                    <FieldError id="signup-preferred-contact-error">
+                      {attempted && preferredContactInvalid
+                        ? validationText(
+                            preferredContactNeedsNumberInline
+                              ? "includePhoneInContact"
+                              : "requiredField",
+                          )
+                        : null}
+                    </FieldError>
+                  </div>
+                )}
               </div>
             )}
           </FormSection>
-          <FormSection title={t("signupSections.subjectsTitle")}>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="min-w-0">
-                <label className="block space-y-1">
-                  <span className="label">
-                    {t("public.signup.fields.firstChoice")}
-                    <FieldRequirement state="required" />
-                  </span>
-                  <select
-                    className="select min-h-11 lg:min-h-10"
-                    value={firstChoiceId}
-                    aria-invalid={
-                      attempted && firstChoiceInvalid ? true : undefined
-                    }
-                    aria-describedby={
-                      attempted && firstChoiceInvalid
-                        ? "signup-first-choice-error"
-                        : undefined
-                    }
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setFirstChoiceId(next);
-                      // Removing an option does not clear a controlled select's
-                      // draft. Keep the posted second choice aligned with None;
-                      // required-second validation then requests a replacement.
-                      setSecondChoiceId((previous) =>
-                        previous === next ? "" : previous,
-                      );
-                    }}
-                    required
-                  >
-                    <option value="">
-                      {t("public.signup.placeholders.selectCourse")}
-                    </option>
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <FieldError id="signup-first-choice-error">
-                  {attempted && firstChoiceInvalid
-                    ? validationText("selectSubject")
-                    : null}
-                </FieldError>
-              </div>
-              {fields.secondSubject !== "hidden" && (
+          <div className="border-t border-slate-200/75 pt-7">
+            <FormSection title={t("signupSections.subjectsTitle")}>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="min-w-0">
                   <label className="block space-y-1">
                     <span className="label">
-                      {t("signupFields.labels.secondSubject")}
-                      <FieldRequirement state={fields.secondSubject} />
+                      {t("public.signup.fields.firstChoice")}
+                      <FieldRequirement state="required" />
                     </span>
                     <select
                       className="select min-h-11 lg:min-h-10"
-                      required={fields.secondSubject === "required"}
+                      value={firstChoiceId}
                       aria-invalid={
-                        attempted && secondChoiceInvalid ? true : undefined
+                        attempted && firstChoiceInvalid ? true : undefined
                       }
                       aria-describedby={
-                        attempted && secondChoiceInvalid
-                          ? "signup-second-choice-error"
+                        attempted && firstChoiceInvalid
+                          ? "signup-first-choice-error"
                           : undefined
                       }
-                      value={secondChoiceId}
-                      onChange={(e) => setSecondChoiceId(e.target.value)}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setFirstChoiceId(next);
+                        // Removing an option does not clear a controlled select's
+                        // draft. Keep the posted second choice aligned with None;
+                        // required-second validation then requests a replacement.
+                        setSecondChoiceId((previous) =>
+                          previous === next ? "" : previous,
+                        );
+                      }}
+                      required
                     >
                       <option value="">
-                        {t("public.signup.options.none")}
+                        {t("public.signup.placeholders.selectCourse")}
                       </option>
-                      {courses
-                        .filter((c) => c.id !== firstChoiceId)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
+                      {courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
                     </select>
                   </label>
-                  <FieldError id="signup-second-choice-error">
-                    {attempted && secondChoiceInvalid
+                  <FieldError id="signup-first-choice-error">
+                    {attempted && firstChoiceInvalid
                       ? validationText("selectSubject")
                       : null}
                   </FieldError>
                 </div>
-              )}
-            </div>
-          </FormSection>
+                {fields.secondSubject !== "hidden" && (
+                  <div className="min-w-0">
+                    <label className="block space-y-1">
+                      <span className="label">
+                        {t("signupFields.labels.secondSubject")}
+                        <FieldRequirement state={fields.secondSubject} />
+                      </span>
+                      <select
+                        className="select min-h-11 lg:min-h-10"
+                        required={fields.secondSubject === "required"}
+                        aria-invalid={
+                          attempted && secondChoiceInvalid ? true : undefined
+                        }
+                        aria-describedby={
+                          attempted && secondChoiceInvalid
+                            ? "signup-second-choice-error"
+                            : undefined
+                        }
+                        value={secondChoiceId}
+                        onChange={(e) => setSecondChoiceId(e.target.value)}
+                      >
+                        <option value="">
+                          {t("public.signup.options.none")}
+                        </option>
+                        {courses
+                          .filter((c) => c.id !== firstChoiceId)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <FieldError id="signup-second-choice-error">
+                      {attempted && secondChoiceInvalid
+                        ? validationText("selectSubject")
+                        : null}
+                    </FieldError>
+                  </div>
+                )}
+              </div>
+            </FormSection>
+          </div>
           {/* Availability retains native checkbox selection and configured marking. */}
           {fields.availability !== "hidden" && (
-            <fieldset className="min-w-0 space-y-3">
-              <legend className="section-title">
-                {t("signupFields.labels.availability")}
-                <FieldRequirement state={fields.availability} />
-              </legend>
-              {fields.availability === "required" &&
-                slots.length > 0 &&
-                requiredSlotCount > 1 && (
-                  <p className="muted text-xs">
-                    {t("public.signup.help.multiSubjectAvailability", {
-                      count: requiredSlotCount,
-                    })}
-                  </p>
-                )}
-              {slots.length === 0 ? (
-                <p className="muted mt-1">{t("public.signup.noSlots")}</p>
-              ) : (
-                <>
-                  {hasAccountAvailability && (
-                    <div className="space-y-2">
-                      <div
-                        role="group"
-                        aria-label={t(
-                          "public.signedInSignup.availabilityChoiceLabel",
-                        )}
-                        className="flex flex-wrap gap-2"
-                      >
-                        <ChoiceButton
-                          selected={useAccountAvailability}
-                          onClick={() => setAvailabilityMode("account")}
+            <div className="border-t border-slate-200/75 pt-7">
+              <fieldset
+                aria-describedby={
+                  attempted && availabilityInvalid
+                    ? "signup-availability-error"
+                    : undefined
+                }
+                className="min-w-0 space-y-3"
+              >
+                <legend className="section-title">
+                  {t("signupFields.labels.availability")}
+                  <FieldRequirement state={fields.availability} />
+                </legend>
+                {fields.availability === "required" &&
+                  slots.length > 0 &&
+                  requiredSlotCount > 1 && (
+                    <p className="muted text-xs">
+                      {t("public.signup.help.multiSubjectAvailability", {
+                        count: requiredSlotCount,
+                      })}
+                    </p>
+                  )}
+                {slots.length === 0 ? (
+                  <p className="muted mt-1">{t("public.signup.noSlots")}</p>
+                ) : (
+                  <>
+                    {hasAccountAvailability && (
+                      <div className="space-y-2">
+                        <div
+                          role="group"
+                          aria-label={t(
+                            "public.signedInSignup.availabilityChoiceLabel",
+                          )}
+                          className="flex flex-wrap gap-2"
                         >
-                          {t("public.signedInSignup.useAccountAvailability")}
-                        </ChoiceButton>
-                        <ChoiceButton
-                          selected={!useAccountAvailability}
-                          onClick={() => {
-                            if (!slotDraftTouched && slotIds.length === 0) {
-                              setSlotIds(accountSlotIds);
-                            }
-                            setAvailabilityMode("custom");
-                          }}
-                        >
-                          {t("public.signedInSignup.chooseDifferentTimes")}
-                        </ChoiceButton>
+                          <ChoiceButton
+                            selected={useAccountAvailability}
+                            onClick={() => setAvailabilityMode("account")}
+                          >
+                            {t("public.signedInSignup.useAccountAvailability")}
+                          </ChoiceButton>
+                          <ChoiceButton
+                            selected={!useAccountAvailability}
+                            onClick={() => {
+                              if (!slotDraftTouched && slotIds.length === 0) {
+                                setSlotIds(accountSlotIds);
+                              }
+                              setAvailabilityMode("custom");
+                            }}
+                          >
+                            {t("public.signedInSignup.chooseDifferentTimes")}
+                          </ChoiceButton>
+                        </div>
+                        <p className="muted text-xs">
+                          {t(
+                            useAccountAvailability
+                              ? "public.signedInSignup.useAccountAvailabilityHelp"
+                              : "public.signedInSignup.chooseDifferentTimesHelp",
+                          )}
+                        </p>
                       </div>
-                      <p className="muted text-xs">
-                        {t(
-                          useAccountAvailability
-                            ? "public.signedInSignup.useAccountAvailabilityHelp"
-                            : "public.signedInSignup.chooseDifferentTimesHelp",
-                        )}
-                      </p>
-                    </div>
-                  )}
-                  {useAccountAvailability ? (
-                    <div
-                      data-invalid={
-                        attempted && availabilityInvalid ? "true" : undefined
-                      }
-                      className={`mt-2 space-y-3 ${
-                        attempted && availabilityInvalid
-                          ? "field-group-invalid"
-                          : "field-group-surface"
-                      }`}
-                    >
-                      {accountSlotsByDay.map(([day, daySlots]) => (
-                        <div key={day}>
-                          <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-                            {formatWeekday(day, locale)}
-                          </p>
-                          <div className="mt-1 flex flex-wrap gap-2">
-                            {daySlots.map((s) => (
-                              <span
-                                key={s.id}
-                                className="border-accent-500 bg-accent-50 text-accent-800 inline-flex min-h-10 items-center rounded-md border px-3 py-1.5 text-sm font-medium"
-                              >
-                                {s.label}{" "}
-                                <span className="ml-1 text-current opacity-90">
-                                  ({minToHm(s.startMin)}–{minToHm(s.endMin)})
-                                </span>
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                      <FieldError>
-                        {attempted && availabilityInvalid
-                          ? availabilityErrorText
-                          : null}
-                      </FieldError>
-                    </div>
-                  ) : (
-                    <div
-                      data-invalid={
-                        attempted && availabilityInvalid ? "true" : undefined
-                      }
-                      className={`mt-2 space-y-3 ${
-                        attempted && availabilityInvalid
-                          ? "field-group-invalid"
-                          : "field-group-surface"
-                      }`}
-                    >
-                      {slotsByDay.map(([day, daySlots]) => (
-                        <div key={day}>
-                          <p className="text-xs font-semibold tracking-wide text-slate-600 uppercase">
-                            {formatWeekday(day, locale)}
-                          </p>
-                          <div className="mt-1 flex flex-wrap gap-2">
-                            {daySlots.map((s) => {
-                              const checked = slotIds.includes(s.id);
-                              return (
-                                <label
-                                  key={s.id}
-                                  className={`focus-within:ring-accent-500 inline-flex min-h-11 cursor-pointer items-center rounded-md border px-3 py-1.5 text-sm transition focus-within:ring-2 ${
-                                    checked
-                                      ? "border-accent-500 bg-accent-50 text-accent-700"
-                                      : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-                                  }`}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    className="sr-only"
-                                    checked={checked}
-                                    onChange={() => toggleSlot(s.id)}
-                                  />
-                                  {s.label}{" "}
-                                  <span className="text-slate-600">
-                                    ({minToHm(s.startMin)}–{minToHm(s.endMin)})
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                      <FieldError>
-                        {attempted && availabilityInvalid
-                          ? availabilityErrorText
-                          : null}
-                      </FieldError>
-                    </div>
-                  )}
-                </>
-              )}
-            </fieldset>
+                    )}
+                    {useAccountAvailability ? (
+                      <div
+                        data-invalid={
+                          attempted && availabilityInvalid ? "true" : undefined
+                        }
+                        className={`mt-2 space-y-2 ${
+                          attempted && availabilityInvalid
+                            ? "field-group-invalid"
+                            : "field-group-surface"
+                        }`}
+                      >
+                        <AvailabilitySummary
+                          slots={accountSlots}
+                          density="relaxed"
+                          showLabels
+                        />
+                        <FieldError id="signup-availability-error">
+                          {attempted && availabilityInvalid
+                            ? availabilityErrorText
+                            : null}
+                        </FieldError>
+                      </div>
+                    ) : (
+                      <div className="mt-2 space-y-1.5">
+                        <AvailabilitySlotPicker
+                          slots={slots}
+                          selectedIds={slotIds}
+                          onToggle={toggleSlot}
+                          invalid={attempted && availabilityInvalid}
+                        />
+                        <FieldError id="signup-availability-error">
+                          {attempted && availabilityInvalid
+                            ? availabilityErrorText
+                            : null}
+                        </FieldError>
+                      </div>
+                    )}
+                  </>
+                )}
+              </fieldset>
+            </div>
           )}
 
           {/* Policy agreement (gated on reading the policy) + signature */}
-          <FormSection title={t("signupSections.agreementTitle")}>
-            <PolicyAgreement
-              key={policy.data?.revision}
-              messageKey="public.signup.agree"
-              appTitle={APP_TITLE}
-              policy={policy.data}
-              checked={agreed}
-              invalid={attempted && agreedInvalid}
-              errorMessage={
-                attempted && agreedInvalid
-                  ? validationText("agreePolicy")
-                  : undefined
-              }
-              onChange={(value) =>
-                setAgreedRevision(
-                  value ? (policy.data?.revision ?? null) : null,
-                )
-              }
-            />
-            {fields.signatureName !== "hidden" && (
-              <div>
-                <label className="block space-y-1">
-                  <span className="label">
-                    {t("signupFields.labels.signatureName")}
-                    <FieldRequirement state={fields.signatureName} />
-                  </span>
-                  <input
-                    className="input min-h-11 lg:min-h-10"
-                    value={signatureName}
-                    onChange={(e) => setSignatureName(e.target.value)}
-                    placeholder={t("public.signup.placeholders.signature")}
-                    required={fields.signatureName === "required"}
-                    aria-invalid={
-                      attempted && signatureInvalid ? true : undefined
-                    }
-                    aria-describedby={
-                      attempted && signatureInvalid
-                        ? "signup-signature-error"
-                        : undefined
-                    }
-                  />
-                </label>
-                <FieldError id="signup-signature-error">
-                  {attempted && signatureInvalid
-                    ? validationText("enterSignature")
-                    : null}
-                </FieldError>
-              </div>
-            )}
-          </FormSection>
+          <div className="border-t border-slate-200/75 pt-7">
+            <FormSection title={t("signupSections.agreementTitle")}>
+              <PolicyAgreement
+                key={policy.data?.revision}
+                messageKey="public.signup.agree"
+                appTitle={APP_TITLE}
+                policy={policy.data}
+                checked={agreed}
+                invalid={attempted && agreedInvalid}
+                errorMessage={
+                  attempted && agreedInvalid
+                    ? validationText("agreePolicy")
+                    : undefined
+                }
+                onChange={(value) =>
+                  setAgreedRevision(
+                    value ? (policy.data?.revision ?? null) : null,
+                  )
+                }
+              />
+              {fields.signatureName !== "hidden" && (
+                <div>
+                  <label className="block space-y-1">
+                    <span className="label">
+                      {t("signupFields.labels.signatureName")}
+                      <FieldRequirement state={fields.signatureName} />
+                    </span>
+                    <input
+                      className="input min-h-11 lg:min-h-10"
+                      value={signatureName}
+                      onChange={(e) => setSignatureName(e.target.value)}
+                      placeholder={t("public.signup.placeholders.signature")}
+                      required={fields.signatureName === "required"}
+                      aria-invalid={
+                        attempted && signatureInvalid ? true : undefined
+                      }
+                      aria-describedby={
+                        attempted && signatureInvalid
+                          ? "signup-signature-error"
+                          : undefined
+                      }
+                    />
+                  </label>
+                  <FieldError id="signup-signature-error">
+                    {attempted && signatureInvalid
+                      ? validationText("enterSignature")
+                      : null}
+                  </FieldError>
+                </div>
+              )}
+            </FormSection>
+          </div>
 
           <FormActions>
             <Button

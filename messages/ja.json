@@ -1008,7 +1008,25 @@
       },
       "emailVerifiedShort": "確認済み",
       "emailUnverifiedShort": "未確認",
-      "emailUnknownShort": "確認情報なし"
+      "emailUnknownShort": "確認情報なし",
+      "contactHeading": "連絡先",
+      "phone": "電話：{phone}",
+      "missingPhoneHint": "SMSや電話での連絡に使える電話番号が未登録です。",
+      "contactAndAvailability": "連絡先と空き時間",
+      "contactAndAvailabilityTitle": "{name} · 連絡先と空き時間",
+      "availabilityTitle": "{name} · 空き時間",
+      "details": "詳細",
+      "actions": "操作",
+      "viewAccount": "アカウントを見る",
+      "resendSetupLink": "設定リンクを再送",
+      "signupDetailsTitle": "{name} · 申込詳細",
+      "submissionSection": "申込内容",
+      "subjectsRequested": "希望科目",
+      "gradeAndSource": "学年・経路",
+      "submittedLabel": "提出日時",
+      "editedAtLabel": "編集 {when}",
+      "statusLabel": "状態",
+      "statusInvalid": "無効フラグあり"
     },
     "readOnly": {
       "banner": "管理エリアは閲覧専用です。許可された概要を閲覧できます。個人の連絡先情報は非表示です。"
@@ -3005,16 +3023,19 @@
       },
       "placeholders": {
         "gradeLevel": "例：10",
-        "preferredContact": "例：555-123-4567にテキスト、またはメール（午後4時以降が最適）",
+        "preferredContact": "例：16時以降にSMS、またはWeChat: ID",
         "selectCourse": "科目を選択…",
-        "signature": "氏名"
+        "signature": "氏名",
+        "phone": "例：090-1234-5678"
       },
       "options": {
         "none": "— なし —"
       },
       "help": {
-        "preferredContact": "チュータリングのマッチングについて連絡する最適な方法と時間を教えてください。",
-        "multiSubjectAvailability": "{count}科目を希望する場合は、少なくとも{count}つの利用可能な時間帯を選択してください。"
+        "preferredContact": "上の方法を選ぶか、マッチング連絡に都合のよい方法と時間帯を入力してください。",
+        "multiSubjectAvailability": "{count}科目を希望する場合は、少なくとも{count}つの利用可能な時間帯を選択してください。",
+        "phone": "SMSや電話での連絡を希望する場合は電話番号を入力してください。",
+        "phoneNeededForContact": "SMSや電話で連絡できるよう、上の欄に電話番号を入力してください。"
       },
       "noSlots": "タイムスロットはまだ公開されていません。後でご確認ください。",
       "agree": "<policy>{appTitle} ポリシー</policy>を読み、遵守することに同意します。",
@@ -3022,7 +3043,14 @@
       "submitting": "提出中…",
       "quarter": "四半期 · {period}",
       "semester": "学期 · {period}",
-      "unavailable": "個別指導の申請はまだ開始されていません。後ほど再度確認するか、プログラムチームにお問い合わせください。"
+      "unavailable": "個別指導の申請はまだ開始されていません。後ほど再度確認するか、プログラムチームにお問い合わせください。",
+      "contactMethodLabel": "希望する連絡方法",
+      "contactMethods": {
+        "email": "メール",
+        "text": "SMS・テキスト",
+        "call": "電話",
+        "other": "その他"
+      }
     },
     "tutorSignup": {
       "title": "チューターに応募",
@@ -3714,7 +3742,8 @@
     "reviewTitle": "メール確認済み — アカウント確認を完了してください",
     "requestIncomplete": "登録未完了",
     "requestConfirmed": "申請確認済み",
-    "incompleteHelp": "メール確認または最終的なアカウント確認が必要です。"
+    "incompleteHelp": "メール確認または最終的なアカウント確認が必要です。",
+    "phoneReview": "電話：{phone}"
   },
   "workflow": {
     "actionFailed": "この操作を確認できませんでした。下書きは保持されています。",
@@ -4404,7 +4433,8 @@
         "admin_updateRoomAvailability": "教室の利用可能な時間枠を更新",
         "admin_batchCreateRoomUnavailabilities": "複数教室に利用不可時間帯を一括設定",
         "admin_batchDeleteRoomUnavailabilities": "複数教室の利用不可時間帯を一括削除",
-        "admin_batchUpdateRoomUnavailabilities": "複数教室の利用不可時間帯を一括編集"
+        "admin_batchUpdateRoomUnavailabilities": "複数教室の利用不可時間帯を一括編集",
+        "program_setSignupContactOptions": "申込みの連絡方法と入力例を変更"
       },
       "decisionRequestHelp": "「承認して適用」は、元の申請を却下する操作も含め、提案された操作を実行します。「フィードバックを付けて却下」は、この提案を却下し、変更を行いません。どちらの場合も判断の理由を備考に記入してください。",
       "confirmPassword": "アカウントのパスワードを確認",
@@ -5771,7 +5801,28 @@
       "apScore": "APスコア",
       "selfStudyNote": "独学の詳細"
     },
-    "requirementsHelp": "項目の必須設定とメール設定"
+    "requirementsHelp": "項目の必須設定とメール設定",
+    "contactOptions": {
+      "title": "連絡方法と入力例",
+      "help": "学習パートナー申込みフォームで選択できる連絡方法や入力欄の例文をカスタマイズします。既存の申込み内容は変更されません。",
+      "phoneSampleLabel": "電話番号の入力例",
+      "contactSampleLabel": "連絡希望の標準入力例",
+      "samplesHelp": "空欄にすると各言語の標準の例文が使用されます。",
+      "methodsHeading": "選択可能な連絡方法",
+      "addMethod": "方法を追加",
+      "methodLabel": "連絡方法名",
+      "methodLabelPlaceholder": "例：WeChat や Discord",
+      "methodSample": "入力例テキスト",
+      "requiresPhone": "電話番号の入力を必須にする",
+      "requiresPhoneBadge": "電話必須",
+      "moveUp": "上へ",
+      "moveDown": "下へ",
+      "remove": "削除",
+      "save": "連絡設定を保存",
+      "propose": "承認を申請",
+      "restoreDefaults": "初期設定に戻す",
+      "saved": "連絡方法と入力例を保存しました。今後の申込みに反映されます。"
+    }
   },
   "courseGroups": {
     "title": "科目とレベル",
@@ -9329,12 +9380,65 @@
     "enterId": "レコードIDを入力してください。",
     "enterPastDate": "過去の有効な日時を入力してください。",
     "enterDurationRange": "{min} から {max} までの整数の分数を入力してください。",
-    "selectAtLeastSlotsForSubjects": "{count}科目を希望する場合は、少なくとも{count}つの時間帯を選択してください。"
+    "selectAtLeastSlotsForSubjects": "{count}科目を希望する場合は、少なくとも{count}つの時間帯を選択してください。",
+    "enterPhoneForContact": "SMSや電話で連絡できるよう、電話番号を入力してください。",
+    "includePhoneInContact": "SMSや電話での連絡を希望する場合は、ここに電話番号を記入してください。"
   },
   "disciplineIndicators": {
     "standingSummary": "規律状況：レッド {red}、イエロー {yellow}（{total}枠中{filled}枠）",
     "redCard": "レッドカード",
     "yellowCard": "イエローカード",
     "cardCounts": "レッド {red}、イエロー {yellow}"
+  },
+  "requestAccount": {
+    "title": "{name} · アカウントと履歴",
+    "newStudent": "新規生徒",
+    "returningStudent": "継続生徒",
+    "suspended": "停止中",
+    "accountStatus": {
+      "registered": "アカウント登録済み",
+      "setup_pending": "設定待ち",
+      "unlinked": "アカウント未連携"
+    },
+    "registeredLabel": "アカウント登録日",
+    "notLinkedYet": "未連携",
+    "accountLabel": "アカウント",
+    "attendanceSummaryLabel": "出席状況",
+    "sessionTotals": "計 {total} 回（出席 {present} 回）",
+    "noSessionsYet": "セッション履歴なし",
+    "priorTermsCount": "過去の期間 {count} 件",
+    "unlinkedAwaitingHint": "メール確認が完了するとアカウントが連携されます。",
+    "unlinkedLegacyHint": "この申込はまだ登録アカウントと連携されていません。",
+    "otherRoles": "その他の役割: {roles}",
+    "currentPairingsLabel": "今期のペア",
+    "historicalPairingsTitle": "過去のペア履歴",
+    "sessionsTruncated": "直近 200 件のセッションを表示しています",
+    "noHistoricalPairings": "記録された出席セッションはまだありません。",
+    "currentTermTag": "今期",
+    "pairingSessionsCount": "{count} 回",
+    "pairingAttendanceBreakdown": "出席 {present} · 公欠 {excused} · 無断欠席 {unexcused}",
+    "openPairingLink": "ペアを開く",
+    "timeColumn": "時間",
+    "participationDetailsTitle": "参加の詳細",
+    "enrollmentsSectionTitle": "申込・学年履歴（{count}）",
+    "noEnrollments": "登録履歴はまだありません。",
+    "standingSectionTitle": "規律・退会履歴（カード {cards} · 記録 {removals}）",
+    "disciplineCardsHeading": "有効な規律カード",
+    "redCard": "レッド",
+    "yellowCard": "イエロー",
+    "withdrawalsHeading": "退会・除外記録",
+    "removalKind": {
+      "VOLUNTARY": "自主退会",
+      "PUNISHMENT": "規律による除外"
+    },
+    "removalState": {
+      "PENDING": "保留中",
+      "APPROVED": "承認済み",
+      "DENIED": "キャンセル",
+      "RECALLED": "取り下げ",
+      "REINSTATED": "復帰済み"
+    },
+    "cleanStanding": "有効な規律カードや退会記録はありません。",
+    "adminLinksLabel": "管理画面で開く"
   }
 }

@@ -7,10 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import {
-  QueryClientProvider,
-  useQuery,
-} from "@tanstack/react-query";
+import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BrandingProvider } from "~/app/_components/branding-provider";
 import { resolveBranding } from "~/lib/branding-config";
@@ -497,7 +494,9 @@ it("resets mutation errors in returnToEditing, renders submitError outside the d
   mocks.receipt.mockResolvedValueOnce(null);
   fireEvent.click(screen.getByRole("button", { name: "returnToEditing" }));
   await waitFor(() =>
-    expect(screen.getByDisplayValue("Student").matches(":disabled")).toBe(false),
+    expect(screen.getByDisplayValue("Student").matches(":disabled")).toBe(
+      false,
+    ),
   );
   expect(mocks.submitReset).toHaveBeenCalledOnce();
   expect(mocks.receiptReset).toHaveBeenCalledOnce();
@@ -1301,11 +1300,11 @@ it("surfaces periodChanged instead of silently retargeting draftTerm if the user
   const view = render(<SignupForm />);
 
   // User starts filling out the form and agrees to policy under cached q1.
-  fireEvent.change(
-    screen.getByLabelText("firstName signupFields.required"),
-    { target: { value: "EarlyTypist" } },
-  );
-  const policyCheckbox = screen.getByLabelText<HTMLInputElement>("Accept policy");
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "EarlyTypist" },
+  });
+  const policyCheckbox =
+    screen.getByLabelText<HTMLInputElement>("Accept policy");
   fireEvent.click(policyCheckbox);
   expect(policyCheckbox.checked).toBe(true);
 
@@ -1345,8 +1344,20 @@ it("requires at least 2 availability time slots when a tutee selects 2 subjects"
         { id: "physics", name: "Physics" },
       ],
       slots: [
-        { id: "slot-mon", label: "Mon A", dayOfWeek: 1, startMin: 900, endMin: 960 },
-        { id: "slot-wed", label: "Wed A", dayOfWeek: 3, startMin: 900, endMin: 960 },
+        {
+          id: "slot-mon",
+          label: "Mon A",
+          dayOfWeek: 1,
+          startMin: 900,
+          endMin: 960,
+        },
+        {
+          id: "slot-wed",
+          label: "Wed A",
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 960,
+        },
       ],
       fields: signupSettings({
         tutee: {
@@ -1363,14 +1374,12 @@ it("requires at least 2 availability time slots when a tutee selects 2 subjects"
   });
 
   const view = render(<SignupForm />);
-  fireEvent.change(
-    screen.getByLabelText("firstName signupFields.required"),
-    { target: { value: "Alex" } },
-  );
-  fireEvent.change(
-    screen.getByLabelText("lastName signupFields.optional"),
-    { target: { value: "Lin" } },
-  );
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Alex" },
+  });
+  fireEvent.change(screen.getByLabelText("lastName signupFields.optional"), {
+    target: { value: "Lin" },
+  });
   fireEvent.change(view.container.querySelector('input[type="email"]')!, {
     target: { value: "alex@example.test" },
   });
@@ -1414,7 +1423,13 @@ it("blocks submission setup when secondSubject and availability are both require
         { id: "physics", name: "Physics" },
       ],
       slots: [
-        { id: "slot-mon", label: "Mon A", dayOfWeek: 1, startMin: 900, endMin: 960 },
+        {
+          id: "slot-mon",
+          label: "Mon A",
+          dayOfWeek: 1,
+          startMin: 900,
+          endMin: 960,
+        },
       ],
       fields: signupSettings({
         tutee: {
@@ -1433,8 +1448,231 @@ it("blocks submission setup when secondSubject and availability are both require
   render(<SignupForm />);
   expect(screen.getByRole("status").textContent).toContain("setup");
   expect(
-    screen
-      .getAllByRole("textbox")
-      .every((input) => input.matches(":disabled")),
+    screen.getAllByRole("textbox").every((input) => input.matches(":disabled")),
   ).toBe(true);
+});
+
+it("requires a phone number when a tutee asks to be texted or called, and submits both once entered", async () => {
+  render(<SignupForm />);
+
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Taylor" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "taylor@example.test" },
+  });
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "public.signup.fields.firstChoice signupFields.required",
+    }),
+    { target: { value: "math" } },
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /900|15:00/ }));
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.change(screen.getByLabelText(/signupFields.labels.signatureName/), {
+    target: { value: "Taylor" },
+  });
+
+  // Pick "Text / SMS" quick method without entering a phone number.
+  fireEvent.click(
+    screen.getByRole("button", { name: "public.signup.contactMethods.text" }),
+  );
+  expect(
+    screen.getByLabelText<HTMLInputElement>(
+      /signupFields.labels.preferredContact/,
+    ).value,
+  ).toBe("public.signup.contactMethods.text");
+
+  // Phone dynamically marks itself required and blocks submitting "text me" with no number.
+  const phoneInput = screen.getByLabelText<HTMLInputElement>(
+    /public.signup.fields.phone/,
+  );
+  expect(phoneInput.hasAttribute("required")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("enterPhoneForContact")).toBeTruthy();
+
+  // Entering a phone number clears the blocker and submits both phone and preferredContact.
+  fireEvent.change(phoneInput, { target: { value: "555-123-4567" } });
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    phone: "555-123-4567",
+    preferredContact: "public.signup.contactMethods.text",
+  });
+});
+
+it("asks for an inline phone number when phone is hidden and preferredContact asks to text", async () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "hidden",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+    },
+    refetch: mocks.retry,
+  });
+  render(<SignupForm />);
+
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Jordan" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "jordan@example.test" },
+  });
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "public.signup.fields.firstChoice signupFields.required",
+    }),
+    { target: { value: "math" } },
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields.labels.preferredContact/),
+    { target: { value: "text me" } },
+  );
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("includePhoneInContact")).toBeTruthy();
+
+  fireEvent.change(
+    screen.getByLabelText(/signupFields.labels.preferredContact/),
+    { target: { value: "text me at 555-123-4567" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    preferredContact: "text me at 555-123-4567",
+  });
+});
+
+it("still requires an inline phone number when phone is hidden even if a recovery draft prefilled phone", () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "hidden",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+    },
+    refetch: mocks.retry,
+  });
+  render(
+    <SignupForm
+      recoveryDraft={{
+        draftId: "draft-hidden-phone",
+        version: 1,
+        answers: {
+          firstName: "Recovered",
+          lastName: "Student",
+          englishName: "Recovered Student",
+          phone: "555-0199",
+          preferredContact: "text me",
+          firstChoiceId: "math",
+          slotIds: [],
+        },
+      }}
+    />,
+  );
+
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "recovered@example.test" },
+  });
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+
+  // Hidden phone will be stripped by normalizeTuteeFields, so "text me" must stay blocked.
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("includePhoneInContact")).toBeTruthy();
+});
+
+it("marks Other as selected and focuses the preferred contact input when clicked", () => {
+  render(<SignupForm />);
+  const otherButton = screen.getByRole("button", {
+    name: "public.signup.contactMethods.other",
+  });
+  const contactInput = screen.getByLabelText<HTMLInputElement>(
+    /signupFields.labels.preferredContact/,
+  );
+
+  fireEvent.click(otherButton);
+  expect(otherButton.getAttribute("aria-pressed")).toBe("true");
+  expect(document.activeElement).toBe(contactInput);
+});
+
+it("renders admin-defined contact methods, editable samples, and custom requiresPhone validation", async () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "optional",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+      contactConfig: {
+        version: 2,
+        phoneSample: "e.g. +86 138-0000-0000",
+        contactSample: "e.g. WeChat ID or evenings",
+        methods: [
+          {
+            id: "wechat",
+            label: "WeChat",
+            requiresPhone: false,
+            sample: "e.g. WeChat ID: student123",
+          },
+          {
+            id: "whatsapp",
+            label: "WhatsApp",
+            requiresPhone: true,
+            sample: "e.g. Best after 5pm",
+          },
+        ],
+      },
+    },
+    refetch: mocks.retry,
+  });
+  render(<SignupForm />);
+
+  const phoneInput = screen.getByLabelText<HTMLInputElement>(
+    /public.signup.fields.phone/,
+  );
+  const contactInput = screen.getByLabelText<HTMLInputElement>(
+    /signupFields.labels.preferredContact/,
+  );
+  expect(phoneInput.placeholder).toBe("e.g. +86 138-0000-0000");
+  expect(contactInput.placeholder).toBe("e.g. WeChat ID or evenings");
+
+  // Picking custom non-phone method updates placeholder to its method-specific sample.
+  fireEvent.click(screen.getByRole("button", { name: "WeChat" }));
+  expect(contactInput.value).toBe("WeChat");
+  expect(contactInput.placeholder).toBe("e.g. WeChat ID: student123");
+  expect(phoneInput.hasAttribute("required")).toBe(false);
+
+  // Picking custom phone-required method updates placeholder and requires Phone.
+  fireEvent.click(screen.getByRole("button", { name: "WhatsApp" }));
+  expect(contactInput.value).toBe("WhatsApp");
+  expect(contactInput.placeholder).toBe("e.g. Best after 5pm");
+  expect(phoneInput.hasAttribute("required")).toBe(true);
 });

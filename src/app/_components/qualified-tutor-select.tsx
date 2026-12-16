@@ -24,6 +24,7 @@ export function QualifiedTutorSelect({
   retainedTutor,
   leading,
   actions,
+  labelClassName = "label mb-0",
   className = "",
 }: {
   tutors: QualificationOption[];
@@ -37,6 +38,8 @@ export function QualifiedTutorSelect({
   /** Row companions align with the select box, excluding its label and guidance. */
   leading?: ReactNode;
   actions?: ReactNode;
+  /** Allows callers with a prominent sibling subject heading to step down the label scale. */
+  labelClassName?: string;
   /** A caller may place the complete field in its own grid without changing other layouts. */
   className?: string;
 }) {
@@ -71,18 +74,20 @@ export function QualifiedTutorSelect({
   };
   return (
     // Explicit rows support wrapped labels without language-dependent offsets.
+    // Spacing lives on visible slots rather than grid gap-y so an empty workload
+    // row never injects phantom space below the helper text.
     <div
-      className={`grid w-full min-w-0 gap-x-3 gap-y-1 ${leading ? "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]" : actions ? "lg:grid-cols-[minmax(0,1fr)_auto]" : ""} ${className}`}
+      className={`grid w-full min-w-0 gap-x-3 gap-y-0 ${leading ? "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto]" : actions ? "lg:grid-cols-[minmax(0,1fr)_auto]" : ""} ${className}`}
     >
       {leading && (
-        <div className="min-w-0 text-sm lg:col-start-1 lg:row-start-2 lg:self-center">
+        <div className="min-w-0 pb-2 text-sm lg:col-start-1 lg:row-start-2 lg:self-center lg:pb-0">
           {leading}
         </div>
       )}
       <label
         className={`grid min-w-0 grid-rows-subgrid text-sm ${leading ? "row-span-2 lg:col-start-2" : "row-span-2"}`}
       >
-        <span className="label mb-0">{label}</span>
+        <span className={`${labelClassName} pb-1.5`}>{label}</span>
         <select
           className="select min-h-11 lg:min-h-10"
           value={value}
@@ -125,16 +130,9 @@ export function QualifiedTutorSelect({
           </optgroup>
         </select>
       </label>
-      {actions && (
-        <div
-          className={`flex flex-wrap items-center gap-2 ${leading ? "lg:col-start-3" : "lg:col-start-2"} lg:row-start-2`}
-        >
-          {actions}
-        </div>
-      )}
       <p
         id={helpId}
-        className={`text-xs text-slate-500 ${leading ? "lg:col-start-2" : "lg:col-start-1"}`}
+        className={`pt-1.5 text-xs text-slate-500 ${leading ? "lg:col-start-2" : "lg:col-start-1"} lg:row-start-3`}
         role={grants.error || subjects.error ? "alert" : undefined}
       >
         {grants.error || subjects.error
@@ -149,11 +147,18 @@ export function QualifiedTutorSelect({
                   ? t("noneQualified")
                   : t("groupHelp")}
       </p>
+      {actions && (
+        <div
+          className={`flex flex-wrap items-center gap-2 pt-2.5 ${leading ? "lg:col-start-3" : "lg:col-start-2"} lg:row-start-2 lg:pt-0`}
+        >
+          {actions}
+        </div>
+      )}
       {/* Contain the clipped absolute helper locally so its static position cannot
           enlarge the document beyond a bounded management pane. */}
       <div
         id={workloadId}
-        className={`relative min-w-0 space-y-2 ${leading ? "lg:col-span-2 lg:col-start-2" : "lg:col-span-full lg:col-start-1"}`}
+        className={`relative min-w-0 [&>:not(.sr-only)]:mt-2 ${leading ? "lg:col-span-2 lg:col-start-2" : "lg:col-span-full lg:col-start-1"} lg:row-start-4`}
       >
         <p className="sr-only">{workloadText("compactHelp")}</p>
         <AssignmentWorkloadFeedback />

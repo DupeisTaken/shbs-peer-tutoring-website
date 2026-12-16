@@ -1000,7 +1000,25 @@
       },
       "emailVerifiedShort": "已验证",
       "emailUnverifiedShort": "未验证",
-      "emailUnknownShort": "未记录验证信息"
+      "emailUnknownShort": "未记录验证信息",
+      "contactHeading": "联系方式",
+      "phone": "电话：{phone}",
+      "missingPhoneHint": "未登记可用于短信或电话联系的电话号码。",
+      "contactAndAvailability": "联系方式与可用时间",
+      "contactAndAvailabilityTitle": "{name} · 联系方式与可用时间",
+      "availabilityTitle": "{name} · 可用时间",
+      "details": "详情",
+      "actions": "操作",
+      "viewAccount": "查看账号",
+      "resendSetupLink": "重发设置链接",
+      "signupDetailsTitle": "{name} · 报名详情",
+      "submissionSection": "提交信息",
+      "subjectsRequested": "申请科目",
+      "gradeAndSource": "年级与来源",
+      "submittedLabel": "提交时间",
+      "editedAtLabel": "修改于 {when}",
+      "statusLabel": "状态",
+      "statusInvalid": "已标记为无效"
     },
     "readOnly": {
       "banner": "管理区域为只读：可查看允许浏览的项目概览，个人联系方式已隐藏。"
@@ -3005,16 +3023,19 @@
       },
       "placeholders": {
         "gradeLevel": "例如 10",
-        "preferredContact": "例如：发短信到 555-123-4567，或给我发邮件（下午 4 点后最佳）",
+        "preferredContact": "例如：下午 4 点后发短信，或微信：账号",
         "selectCourse": "选择科目…",
-        "signature": "你的全名"
+        "signature": "你的全名",
+        "phone": "例如：138-0000-0000"
       },
       "options": {
         "none": "— 无 —"
       },
       "help": {
-        "preferredContact": "告诉我们就辅导匹配联系你的最佳方式和时间。",
-        "multiSubjectAvailability": "申请 {count} 门科目时，请至少选择 {count} 个可用时间段。"
+        "preferredContact": "可在上方选择首选方式，或告诉我们最方便联系你确认辅导安排的方式和时间。",
+        "multiSubjectAvailability": "申请 {count} 门科目时，请至少选择 {count} 个可用时间段。",
+        "phone": "如果你希望我们发短信或打电话联系你，请填写电话号码。",
+        "phoneNeededForContact": "请在上方填写电话号码，以便我们通过短信或电话联系你。"
       },
       "noSlots": "目前还没有发布任何时间段，请稍后再来查看。",
       "agree": "我已阅读并同意遵守 <policy>{appTitle} 政策</policy>。",
@@ -3022,7 +3043,14 @@
       "submitting": "提交中…",
       "quarter": "季度 · {period}",
       "semester": "学期 · {period}",
-      "unavailable": "辅导申请暂未开放，请稍后再试或联系项目团队。"
+      "unavailable": "辅导申请暂未开放，请稍后再试或联系项目团队。",
+      "contactMethodLabel": "首选联系方式",
+      "contactMethods": {
+        "email": "邮箱",
+        "text": "短信",
+        "call": "电话",
+        "other": "其他"
+      }
     },
     "tutorSignup": {
       "title": "申请成为辅导伙伴",
@@ -3714,7 +3742,8 @@
     "reviewTitle": "邮箱已验证，请完成账号确认",
     "requestIncomplete": "报名未完成",
     "requestConfirmed": "申请已确认",
-    "incompleteHelp": "仍需完成邮箱验证或最后的账号确认。"
+    "incompleteHelp": "仍需完成邮箱验证或最后的账号确认。",
+    "phoneReview": "电话：{phone}"
   },
   "workflow": {
     "actionFailed": "无法确认此操作是否成功。你的草稿已保留。",
@@ -4404,7 +4433,8 @@
         "admin_updateRoomAvailability": "更新教室可用时间段",
         "admin_batchCreateRoomUnavailabilities": "批量设置多间教室不可用时段",
         "admin_batchDeleteRoomUnavailabilities": "批量移除多间教室不可用时段",
-        "admin_batchUpdateRoomUnavailabilities": "批量修改多间教室不可用时段"
+        "admin_batchUpdateRoomUnavailabilities": "批量修改多间教室不可用时段",
+        "program_setSignupContactOptions": "更改学习伙伴报名联系方式与示例"
       },
       "decisionRequestHelp": "“批准并执行”会按上方提案生效；“驳回”则不作任何更改。请填写简短说明。",
       "confirmPassword": "确认你的账号密码",
@@ -5771,7 +5801,28 @@
       "apScore": "AP成绩",
       "selfStudyNote": "自学详情"
     },
-    "requirementsHelp": "字段要求与邮箱设置"
+    "requirementsHelp": "字段要求与邮箱设置",
+    "contactOptions": {
+      "title": "联系方式选项与示例",
+      "help": "自定义学习伙伴报名表单中可选择的联系方式以及输入框示例文本。已提交的报名记录保持不变。",
+      "phoneSampleLabel": "电话示例",
+      "contactSampleLabel": "默认联系说明示例",
+      "samplesHelp": "留空时将自动使用各语言内置的默认示例。",
+      "methodsHeading": "可选联系方式",
+      "addMethod": "添加方式",
+      "methodLabel": "方式名称",
+      "methodLabelPlaceholder": "例如：微信 或 Discord",
+      "methodSample": "该方式的示例提示",
+      "requiresPhone": "需要填写电话号码",
+      "requiresPhoneBadge": "需填电话",
+      "moveUp": "上移",
+      "moveDown": "下移",
+      "remove": "移除",
+      "save": "保存联系方式设置",
+      "propose": "提交审批",
+      "restoreDefaults": "恢复默认",
+      "saved": "联系方式选项与示例已保存。新提交的报名将使用更新后的设置。"
+    }
   },
   "courseGroups": {
     "title": "科目与级别",
@@ -9329,12 +9380,65 @@
     "enterId": "请输入记录 ID。",
     "enterPastDate": "请输入过去的有效日期和时间。",
     "enterDurationRange": "请输入 {min} 到 {max} 之间的整数分钟数。",
-    "selectAtLeastSlotsForSubjects": "申请 {count} 门科目时请至少选择 {count} 个时间段。"
+    "selectAtLeastSlotsForSubjects": "申请 {count} 门科目时请至少选择 {count} 个时间段。",
+    "enterPhoneForContact": "请输入你的电话号码，以便我们通过短信或电话联系你。",
+    "includePhoneInContact": "如果你希望我们发短信或打电话联系你，请在此附上你的电话号码。"
   },
   "disciplineIndicators": {
     "standingSummary": "纪律状态：{red} 张红牌，{yellow} 张黄牌（已满 {filled}/{total} 格）",
     "redCard": "红牌",
     "yellowCard": "黄牌",
     "cardCounts": "{red} 张红牌，{yellow} 张黄牌"
+  },
+  "requestAccount": {
+    "title": "{name} · 账号与参与记录",
+    "newStudent": "新生",
+    "returningStudent": "往期学习伙伴",
+    "suspended": "已停用",
+    "accountStatus": {
+      "registered": "账号已注册",
+      "setup_pending": "待完成设置",
+      "unlinked": "未关联账号"
+    },
+    "registeredLabel": "注册时间",
+    "notLinkedYet": "尚未关联",
+    "accountLabel": "账号",
+    "attendanceSummaryLabel": "出勤概览",
+    "sessionTotals": "共 {total} 次辅导（{present} 次出勤）",
+    "noSessionsYet": "暂无辅导记录",
+    "priorTermsCount": "曾参与 {count} 个往期学期",
+    "unlinkedAwaitingHint": "学生完成邮箱确认后将自动关联账号。",
+    "unlinkedLegacyHint": "该报名记录尚未关联到已注册账号。",
+    "otherRoles": "同时担任：{roles}",
+    "currentPairingsLabel": "本学期配对",
+    "historicalPairingsTitle": "历史配对（按考勤记录）",
+    "sessionsTruncated": "仅显示最近 200 次辅导记录",
+    "noHistoricalPairings": "暂无已记录的考勤辅导。",
+    "currentTermTag": "当前学期",
+    "pairingSessionsCount": "{count} 次辅导",
+    "pairingAttendanceBreakdown": "{present} 出勤 · {excused} 请假 · {unexcused} 无故缺勤",
+    "openPairingLink": "打开此配对",
+    "timeColumn": "时间",
+    "participationDetailsTitle": "参与详情",
+    "enrollmentsSectionTitle": "报名与学籍历史（{count}）",
+    "noEnrollments": "暂无报名记录。",
+    "standingSectionTitle": "纪律与退出记录（{cards} 张纪律卡 · {removals} 条记录）",
+    "disciplineCardsHeading": "有效纪律卡",
+    "redCard": "红牌",
+    "yellowCard": "黄牌",
+    "withdrawalsHeading": "退出与移除记录",
+    "removalKind": {
+      "VOLUNTARY": "主动退出",
+      "PUNISHMENT": "纪律移除"
+    },
+    "removalState": {
+      "PENDING": "待处理",
+      "APPROVED": "已批准",
+      "DENIED": "已取消",
+      "RECALLED": "已撤回",
+      "REINSTATED": "已恢复"
+    },
+    "cleanStanding": "暂无有效纪律卡或退出记录。",
+    "adminLinksLabel": "在管理后台中打开"
   }
 }

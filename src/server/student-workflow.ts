@@ -9,7 +9,12 @@ import {
   requireSchoolParticipation,
   requireStudentSchoolParticipation,
 } from "./school-departure";
-import { executionParticipantId, executionPairingId, pairingEvidenceIds, supersededPairingIds } from "./participant-execution";
+import {
+  executionParticipantId,
+  executionPairingId,
+  pairingEvidenceIds,
+  supersededPairingIds,
+} from "./participant-execution";
 import {
   admitStudentRequestExecution,
   releaseStudentRequestExecution,
@@ -20,10 +25,15 @@ import {
   currentStudentSignupPayload,
   effectiveStudentSignupEditedAt,
 } from "./student-signup-answers";
+import { getSignupSettingsBundle } from "./program/signup-fields";
+import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
 import { isOverdueUnconfirmedSurvey } from "./live-unconfirmed-survey";
 import { synchronizeStudentSignupAnswers } from "./student-signup-revisions";
 import { lockCatalogue } from "./qualifications";
-import { withRecoveryDeliverySource, type RecoveryDeliverySource } from "./recovery/delivery-effects";
+import {
+  withRecoveryDeliverySource,
+  type RecoveryDeliverySource,
+} from "./recovery/delivery-effects";
 import {
   assertRequestProcessable,
   lockStudentRequestReview,
@@ -31,7 +41,10 @@ import {
 } from "~/server/request-invalidity";
 import { findAccountPolicy } from "./policy-acceptance";
 import { enforceAssignmentQualification } from "./assignment-qualification";
-import { applyQuarterWithdrawal, lockQuarterWithdrawalScope } from "./student-quarter-withdrawal";
+import {
+  applyQuarterWithdrawal,
+  lockQuarterWithdrawalScope,
+} from "./student-quarter-withdrawal";
 import { TRPCError } from "@trpc/server";
 import { approvalScope } from "./db-scope";
 import { ownedStudentIds } from "./student-ownership";
@@ -381,14 +394,18 @@ export async function assignStudentRequest(
       input.secondChoiceId,
     ]);
     if (dropped.subjectIds.includes(subjectId))
-      fail("This subject was dropped by the tutee and is locked until reopened.");
+      fail(
+        "This subject was dropped by the tutee and is locked until reopened.",
+      );
     const subject = await tx.subject.findUnique({ where: { id: subjectId } });
     const tutor = await tx.tutor.findUnique({ where: { id: tutorId } });
     if (!subject?.active || tutor?.status !== "ACTIVE")
       fail("Choose an active subject and tutor.");
     const source = await materializeStudent(tx, row);
     await requireStudentSchoolParticipation(tx, source.id);
-    const student = await tx.tutee.findUniqueOrThrow({ where: { id: await executionParticipantId(tx, "TUTEE", source.id) } });
+    const student = await tx.tutee.findUniqueOrThrow({
+      where: { id: await executionParticipantId(tx, "TUTEE", source.id) },
+    });
     await requireStudentSchoolParticipation(tx, student.id);
     await preserveHistoricalAcademics(tx, "TUTEE", student.id);
     const existing = await tx.pairingTutee.findFirst({
@@ -410,8 +427,15 @@ export async function assignStudentRequest(
         endMin: 990,
       },
     });
-    await admitStudentRequestExecution(tx, { ...row, tuteeId: source.id }, pairing.id, student.id);
-    await tx.pairingTutee.create({ data: { pairingId: pairing.id, tuteeId: student.id } });
+    await admitStudentRequestExecution(
+      tx,
+      { ...row, tuteeId: source.id },
+      pairing.id,
+      student.id,
+    );
+    await tx.pairingTutee.create({
+      data: { pairingId: pairing.id, tuteeId: student.id },
+    });
     await tx.tutee.update({
       where: { id: student.id },
       data: { status: "ACTIVE" },
@@ -769,38 +793,45 @@ export async function batchStudentScheduleRequestSources(
   >();
   if (!members.length) return result;
 
-  const keyOf = (pairingId: string, tuteeId: string) => `${pairingId}:${tuteeId}`;
+  const keyOf = (pairingId: string, tuteeId: string) =>
+    `${pairingId}:${tuteeId}`;
   const pairingIds = [...new Set(members.map((m) => m.pairingId))];
   const tuteeIds = [...new Set(members.map((m) => m.tuteeId))];
 
-  const [authorizedMembers, successors, maps, directSurveys] = await Promise.all([
-    db.pairingTutee.findMany({
-      where: {
-        OR: members.map((m) => ({ pairingId: m.pairingId, tuteeId: m.tuteeId })),
-        pairing: { tutorId, term: { active: true } },
-        tutee: { status: { not: "INACTIVE" } },
-      },
-      select: {
-        pairingId: true,
-        tuteeId: true,
-        pairing: { select: { termId: true, term: { select: { name: true } } } },
-      },
-    }),
-    db.pairingExecutionSuccessor.findMany({
-      select: { sourcePairingId: true, targetPairingId: true },
-    }),
-    db.studentRequestExecutionAssignment.findMany({
-      where: {
-        pairingId: { in: pairingIds },
-        tuteeId: { in: tuteeIds },
-      },
-      select: { surveyId: true, pairingId: true, tuteeId: true },
-    }),
-    db.studentSurvey.findMany({
-      where: { tuteeId: { in: tuteeIds } },
-      select: { id: true, tuteeId: true },
-    }),
-  ]);
+  const [authorizedMembers, successors, maps, directSurveys] =
+    await Promise.all([
+      db.pairingTutee.findMany({
+        where: {
+          OR: members.map((m) => ({
+            pairingId: m.pairingId,
+            tuteeId: m.tuteeId,
+          })),
+          pairing: { tutorId, term: { active: true } },
+          tutee: { status: { not: "INACTIVE" } },
+        },
+        select: {
+          pairingId: true,
+          tuteeId: true,
+          pairing: {
+            select: { termId: true, term: { select: { name: true } } },
+          },
+        },
+      }),
+      db.pairingExecutionSuccessor.findMany({
+        select: { sourcePairingId: true, targetPairingId: true },
+      }),
+      db.studentRequestExecutionAssignment.findMany({
+        where: {
+          pairingId: { in: pairingIds },
+          tuteeId: { in: tuteeIds },
+        },
+        select: { surveyId: true, pairingId: true, tuteeId: true },
+      }),
+      db.studentSurvey.findMany({
+        where: { tuteeId: { in: tuteeIds } },
+        select: { id: true, tuteeId: true },
+      }),
+    ]);
 
   const supersededSet = new Set(successors.map((s) => s.sourcePairingId));
   const authorizedByKey = new Map(
@@ -923,7 +954,10 @@ export async function batchStudentScheduleRequestSources(
       const payload = currentStudentSignupPayload(row);
       let pending = false;
       for (const review of row.reviews) {
-        if (review.pairingId && resolvePairingId(review.pairingId) === member.pairingId)
+        if (
+          review.pairingId &&
+          resolvePairingId(review.pairingId) === member.pairingId
+        )
           pending = true;
       }
       sources.push({
@@ -975,7 +1009,9 @@ export async function applySubjectDrop(
       `${id}:${pairingId}`,
     );
     const assignments = await studentRequestExecutionAssignments(tx, row);
-    const member = assignments.find((assignment) => assignment.pairingId === pairingId);
+    const member = assignments.find(
+      (assignment) => assignment.pairingId === pairingId,
+    );
     if (!member) fail("That subject assignment is no longer active.");
     const pairing = await tx.pairing.findUnique({
       where: { id: pairingId },
@@ -998,7 +1034,9 @@ export async function applySubjectDrop(
       (subject) => subject.name === pairing.subject,
     );
     if (!matchedSubject)
-      fail("That assignment does not match one of your current requested subjects.");
+      fail(
+        "That assignment does not match one of your current requested subjects.",
+      );
     if (
       await tx.studentRequestReview.count({
         where: { surveyId: id, kind: "STUDENT_ABORT", state: "PENDING" },
@@ -1038,7 +1076,9 @@ export async function applySubjectDrop(
       }
     }
     const dropped = await droppedSignupSubjects(tx, row.id, choiceIds);
-    if (!canRequestSubjectDrop(choiceIds, matchedSubject.id, dropped.subjectIds))
+    if (
+      !canRequestSubjectDrop(choiceIds, matchedSubject.id, dropped.subjectIds)
+    )
       fail(
         "This is your only remaining subject. Use whole-period withdrawal instead.",
       );
@@ -1165,15 +1205,23 @@ export async function reopenDroppedSubject(
         if (review.reopenedAt) fail("This subject has already been reopened.");
         const now = new Date();
         if (!canReopenSubjectDrop(review, now))
-          fail("This subject cannot be reopened until the cooldown period ends.");
+          fail(
+            "This subject cannot be reopened until the cooldown period ends.",
+          );
         if (
           await tx.studentRequestReview.count({
             where: { surveyId: id, kind: "STUDENT_ABORT", state: "PENDING" },
           })
         )
-          fail("Cannot reopen a subject while a whole-period withdrawal is pending.");
+          fail(
+            "Cannot reopen a subject while a whole-period withdrawal is pending.",
+          );
         const input = surveyInput.parse(currentStudentSignupPayload(row));
-        if (![input.firstChoiceId, input.secondChoiceId].includes(review.subjectId))
+        if (
+          ![input.firstChoiceId, input.secondChoiceId].includes(
+            review.subjectId,
+          )
+        )
           fail("This subject is no longer on your current signup request.");
         const subject = await tx.subject.findUnique({
           where: { id: review.subjectId },
@@ -1276,26 +1324,82 @@ export async function reopenDroppedSubject(
 
 /** The tutor may inspect only original requests owning this exact current member.
  * Survey signatures, contact details and policy evidence never leave this read. */
-export async function studentScheduleRequestSources(db: DomainDb, tutorId: string, tuteeId: string, pairingId: string) {
-  const member = await db.pairingTutee.findFirst({ where: {
-    pairingId, tuteeId, pairing: { tutorId, term: { active: true } },
-    tutee: { status: { not: "INACTIVE" } },
-  }, select: { pairing: { select: { termId: true } } } });
-  if (!member || (await supersededPairingIds(db)).includes(pairingId)) throw new TRPCError({ code: "FORBIDDEN" });
-  const maps = await db.studentRequestExecutionAssignment.findMany({ where: { pairingId, tuteeId } });
-  const direct = await db.studentSurvey.findUnique({ where: { tuteeId }, select: { id: true } });
-  const possible = await db.studentSurvey.findMany({ where: {
-    id: { in: [...maps.map((mapping) => mapping.surveyId), ...(direct ? [direct.id] : [])] },
-    state: "OPEN", intakeTermId: member.pairing.termId,
-  }, include: { reviews: { where: { state: "PENDING", kind: "SCHEDULE_CONFLICT" }, select: { pairingId: true } } }, orderBy: [{ submittedAt: "asc" }, { id: "asc" }] });
-  const term = await db.term.findUniqueOrThrow({ where: { id: member.pairing.termId }, select: { name: true } });
+export async function studentScheduleRequestSources(
+  db: DomainDb,
+  tutorId: string,
+  tuteeId: string,
+  pairingId: string,
+) {
+  const member = await db.pairingTutee.findFirst({
+    where: {
+      pairingId,
+      tuteeId,
+      pairing: { tutorId, term: { active: true } },
+      tutee: { status: { not: "INACTIVE" } },
+    },
+    select: { pairing: { select: { termId: true } } },
+  });
+  if (!member || (await supersededPairingIds(db)).includes(pairingId))
+    throw new TRPCError({ code: "FORBIDDEN" });
+  const maps = await db.studentRequestExecutionAssignment.findMany({
+    where: { pairingId, tuteeId },
+  });
+  const direct = await db.studentSurvey.findUnique({
+    where: { tuteeId },
+    select: { id: true },
+  });
+  const possible = await db.studentSurvey.findMany({
+    where: {
+      id: {
+        in: [
+          ...maps.map((mapping) => mapping.surveyId),
+          ...(direct ? [direct.id] : []),
+        ],
+      },
+      state: "OPEN",
+      intakeTermId: member.pairing.termId,
+    },
+    include: {
+      reviews: {
+        where: { state: "PENDING", kind: "SCHEDULE_CONFLICT" },
+        select: { pairingId: true },
+      },
+    },
+    orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+  });
+  const term = await db.term.findUniqueOrThrow({
+    where: { id: member.pairing.termId },
+    select: { name: true },
+  });
   const sources = [];
   for (const row of possible) {
-    if (!(await studentRequestExecutionAssignments(db, row)).some((assignment) => assignment.pairingId === pairingId && assignment.tuteeId === tuteeId)) continue;
+    if (
+      !(await studentRequestExecutionAssignments(db, row)).some(
+        (assignment) =>
+          assignment.pairingId === pairingId && assignment.tuteeId === tuteeId,
+      )
+    )
+      continue;
     const payload = currentStudentSignupPayload(row);
     let pending = false;
-    for (const review of row.reviews) if (review.pairingId && await executionPairingId(db, review.pairingId) === pairingId) pending = true;
-    sources.push({ surveyId: row.id, sourceTuteeId: row.tuteeId!, name: typeof payload.englishName === "string" ? payload.englishName : "—", termId: row.intakeTermId, termName: term.name, submittedAt: row.submittedAt, pending, verified: !!row.confirmedAt, verificationDueAt: row.verificationDueAt, editedAt: effectiveStudentSignupEditedAt(row) });
+    for (const review of row.reviews)
+      if (
+        review.pairingId &&
+        (await executionPairingId(db, review.pairingId)) === pairingId
+      )
+        pending = true;
+    sources.push({
+      surveyId: row.id,
+      sourceTuteeId: row.tuteeId!,
+      name: typeof payload.englishName === "string" ? payload.englishName : "—",
+      termId: row.intakeTermId,
+      termName: term.name,
+      submittedAt: row.submittedAt,
+      pending,
+      verified: !!row.confirmedAt,
+      verificationDueAt: row.verificationDueAt,
+      editedAt: effectiveStudentSignupEditedAt(row),
+    });
   }
   // A released or closed survey never turns into a new legacy request.
   return { sources, legacy: !maps.length && !direct };
@@ -1343,11 +1447,20 @@ export async function applyScheduleRejection(
       throw new TRPCError({ code: "FORBIDDEN" });
     await lockPolicy(tx, "tutor-policy");
     await requirePolicy(tx, userId, "tutor-policy");
-    const choices = await studentScheduleRequestSources(tx, tutorId, tuteeId, pairingId);
-    if (!surveyId && choices.sources.length > 1) fail("Select the original request for this shared assignment.");
-    const selected = surveyId ? choices.sources.find((source) => source.surveyId === surveyId) : choices.sources[0];
+    const choices = await studentScheduleRequestSources(
+      tx,
+      tutorId,
+      tuteeId,
+      pairingId,
+    );
+    if (!surveyId && choices.sources.length > 1)
+      fail("Select the original request for this shared assignment.");
+    const selected = surveyId
+      ? choices.sources.find((source) => source.surveyId === surveyId)
+      : choices.sources[0];
     if (surveyId && !selected) throw new TRPCError({ code: "FORBIDDEN" });
-    if (!selected && !choices.legacy) fail("No open original request owns this assignment.");
+    if (!selected && !choices.legacy)
+      fail("No open original request owns this assignment.");
     if (!selected) {
       await lockEntity(tx, `legacy-student:${tuteeId}`);
       await consumeStudentAction(
@@ -1402,7 +1515,16 @@ export async function applyScheduleRejection(
       "SCHEDULE",
       `${pairingId}:${tuteeId}${surveyId ? `:${surveyId}` : ""}`,
     );
-    if (!(await studentRequestExecutionAssignments(tx, row)).some((assignment) => assignment.pairingId === pairingId && assignment.tuteeId === tuteeId)) throw new TRPCError({ code: "CONFLICT", message: "This assignment changed. Reload the request and try again." });
+    if (
+      !(await studentRequestExecutionAssignments(tx, row)).some(
+        (assignment) =>
+          assignment.pairingId === pairingId && assignment.tuteeId === tuteeId,
+      )
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This assignment changed. Reload the request and try again.",
+      });
     if (selected.pending) fail("A schedule review is already pending.");
     if (
       await tx.studentRequestReview.count({
@@ -1600,11 +1722,20 @@ export async function resolveStudentReview(
         { id: userId },
         async () => {
           await consumeStudentAction(tx, ticket, userId, "APPROVE", id);
-          await applyQuarterWithdrawal(tx, scope, { actorId: userId, now: new Date() });
-          for (const profile of scope.manual) await notifyLegacySchedule(
-            tx, profile.id, scope.owner!.id, "student_withdrawal_approved", undefined,
-            scope.term!.id, { entity: "StudentRequestReview", recordId: id },
-          );
+          await applyQuarterWithdrawal(tx, scope, {
+            actorId: userId,
+            now: new Date(),
+          });
+          for (const profile of scope.manual)
+            await notifyLegacySchedule(
+              tx,
+              profile.id,
+              scope.owner!.id,
+              "student_withdrawal_approved",
+              undefined,
+              scope.term!.id,
+              { entity: "StudentRequestReview", recordId: id },
+            );
           return { ok: true };
         },
         { prelockedProfiles: true },
@@ -1625,7 +1756,9 @@ export async function resolveStudentReview(
           if (review.state !== "PENDING")
             fail("This application has already been processed.");
           if (review.kind === "SUBJECT_DROP")
-            fail("Single-subject drop reviews apply only to self-service signup requests.");
+            fail(
+              "Single-subject drop reviews apply only to self-service signup requests.",
+            );
           await consumeStudentAction(
             tx,
             ticket,
@@ -1634,9 +1767,20 @@ export async function resolveStudentReview(
             id,
           );
           if (approve) {
-            if (!review.pairingId || (await supersededPairingIds(tx)).includes(review.pairingId) ||
-              await tx.studentRequestExecutionAssignment.count({ where: { pairingId: review.pairingId, tuteeId: review.legacyTuteeId!, releasedAt: null } }))
-              fail("This assignment now has exact request ownership. Decline this outdated review and review its current original request.");
+            if (
+              !review.pairingId ||
+              (await supersededPairingIds(tx)).includes(review.pairingId) ||
+              (await tx.studentRequestExecutionAssignment.count({
+                where: {
+                  pairingId: review.pairingId,
+                  tuteeId: review.legacyTuteeId!,
+                  releasedAt: null,
+                },
+              }))
+            )
+              fail(
+                "This assignment now has exact request ownership. Decline this outdated review and review its current original request.",
+              );
             const requester = await tx.user.findUnique({
               where: { id: review.requestedByUserId },
               select: { tutorId: true },
@@ -1665,8 +1809,19 @@ export async function resolveStudentReview(
               fail(
                 "The tutor assignment changed. Decline this outdated application.",
               );
-            if (!(await tx.pairingTutee.count({ where: { tuteeId: review.legacyTuteeId!, pairingId: { notIn: await supersededPairingIds(tx) }, pairing: { term: { active: true } } } })))
-              await tx.tutee.update({ where: { id: review.legacyTuteeId! }, data: { status: "PENDING" } });
+            if (
+              !(await tx.pairingTutee.count({
+                where: {
+                  tuteeId: review.legacyTuteeId!,
+                  pairingId: { notIn: await supersededPairingIds(tx) },
+                  pairing: { term: { active: true } },
+                },
+              }))
+            )
+              await tx.tutee.update({
+                where: { id: review.legacyTuteeId! },
+                data: { status: "PENDING" },
+              });
           }
           await tx.studentRequestReview.update({
             where: { id },
@@ -1735,8 +1890,12 @@ export async function resolveStudentReview(
               fail(
                 "This assignment changed after the drop request was submitted. Decline this outdated application.",
               );
-            const choiceIds = [input.firstChoiceId, input.secondChoiceId].filter(
-              (value): value is string => typeof value === "string" && value.length > 0,
+            const choiceIds = [
+              input.firstChoiceId,
+              input.secondChoiceId,
+            ].filter(
+              (value): value is string =>
+                typeof value === "string" && value.length > 0,
             );
             let subjectId = review.subjectId;
             if (!subjectId) {
@@ -1745,7 +1904,8 @@ export async function resolveStudentReview(
                 select: { id: true, name: true },
               });
               subjectId =
-                choiceSubjects.find((s) => s.name === pairing.subject)?.id ?? null;
+                choiceSubjects.find((s) => s.name === pairing.subject)?.id ??
+                null;
             }
             const dropped = await droppedSignupSubjects(tx, row.id, choiceIds);
             if (
@@ -1871,20 +2031,38 @@ export async function resolveStudentReview(
             where: { id: review.requestedByUserId },
             select: { tutorId: true },
           });
-          const currentPairingId = review.pairingId ? await executionPairingId(tx, review.pairingId) : null;
-          const member = (await studentRequestExecutionAssignments(tx, row)).find((assignment) => assignment.pairingId === currentPairingId);
+          const currentPairingId = review.pairingId
+            ? await executionPairingId(tx, review.pairingId)
+            : null;
+          const member = (
+            await studentRequestExecutionAssignments(tx, row)
+          ).find((assignment) => assignment.pairingId === currentPairingId);
           // A successor retains the original tutor as evidence after the original
           // login loses its live pointer; unrelated request assignments survive.
-          const sourceTutorId = currentPairingId && currentPairingId !== review.pairingId
-            ? (await tx.pairing.findUnique({ where: { id: review.pairingId! }, select: { tutorId: true } }))?.tutorId
-            : requester?.tutorId;
+          const sourceTutorId =
+            currentPairingId && currentPairingId !== review.pairingId
+              ? (
+                  await tx.pairing.findUnique({
+                    where: { id: review.pairingId! },
+                    select: { tutorId: true },
+                  })
+                )?.tutorId
+              : requester?.tutorId;
           if (
-            !sourceTutorId || !member ||
+            !sourceTutorId ||
+            !member ||
             !(await tx.pairingTutee.count({
               where: {
                 pairingId: member.pairingId,
                 tuteeId: member.tuteeId,
-                pairing: { tutorId: await executionParticipantId(tx, "TUTOR", sourceTutorId), term: { active: true } },
+                pairing: {
+                  tutorId: await executionParticipantId(
+                    tx,
+                    "TUTOR",
+                    sourceTutorId,
+                  ),
+                  term: { active: true },
+                },
               },
             }))
           )
@@ -1900,7 +2078,10 @@ export async function resolveStudentReview(
             { entity: "StudentRequestReview", recordId: id },
           );
           await preserveHistoricalAcademics(tx, "TUTEE", member.tuteeId);
-          await releaseStudentRequestExecution(tx, row, { pairingId: member.pairingId, unassignedStatus: "PENDING" });
+          await releaseStudentRequestExecution(tx, row, {
+            pairingId: member.pairingId,
+            unassignedStatus: "PENDING",
+          });
           const relatedPairingIds = await pairingEvidenceIds(tx, [
             member.pairingId,
           ]);
@@ -2023,33 +2204,35 @@ export async function studentRequestRows(
       });
       if (!term) return [];
       const owned = userId ? await ownedStudentIds(tx, userId) : null;
-      const [rows, subjects, profiles, slots] = await Promise.all([
-        tx.studentSurvey.findMany({
-          where: {
-            intakeTermId: term.id,
-            ...(owned ? { tuteeId: { in: owned } } : email ? { email } : {}),
-          },
-          orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
-          include: {
-            reviews: { orderBy: { createdAt: "desc" } },
-            signupAppeals: { orderBy: { createdAt: "desc" } },
-          },
-        }),
-        tx.subject.findMany({ select: { id: true, name: true } }),
-        tx.tutee.findMany({
-          where: {
-            intakeTermId: term.id,
-            ...(owned ? { id: { in: owned } } : email ? { email } : {}),
-          },
-          include: {
-            user: { select: { username: true } },
-            availabilities: { include: { slot: true } },
-          },
-        }),
-        tx.timeSlot.findMany({
-          orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
-        }),
-      ]);
+      const [rows, subjects, profiles, slots, signupSettingsBundle] =
+        await Promise.all([
+          tx.studentSurvey.findMany({
+            where: {
+              intakeTermId: term.id,
+              ...(owned ? { tuteeId: { in: owned } } : email ? { email } : {}),
+            },
+            orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+            include: {
+              reviews: { orderBy: { createdAt: "desc" } },
+              signupAppeals: { orderBy: { createdAt: "desc" } },
+            },
+          }),
+          tx.subject.findMany({ select: { id: true, name: true } }),
+          tx.tutee.findMany({
+            where: {
+              intakeTermId: term.id,
+              ...(owned ? { id: { in: owned } } : email ? { email } : {}),
+            },
+            include: {
+              user: { select: { username: true } },
+              availabilities: { include: { slot: true } },
+            },
+          }),
+          tx.timeSlot.findMany({
+            orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
+          }),
+          getSignupSettingsBundle(tx),
+        ]);
       const reviewPairingIds = [
         ...new Set(
           rows.flatMap((row) =>
@@ -2138,7 +2321,14 @@ export async function studentRequestRows(
           name: input.englishName,
           // Current rendering may use a linked handle without rewriting intake evidence.
           username: profile?.user?.username ?? null,
+          gradeLevel: input.gradeLevel?.trim() ? input.gradeLevel.trim() : null,
+          phone: input.phone?.trim() ? input.phone.trim() : null,
           contact: input.preferredContact,
+          contactMissingPhone: missingPhoneForStoredContact(
+            input.preferredContact,
+            input.phone,
+            signupSettingsBundle.contactConfig,
+          ),
           tuteeId: row.tuteeId,
           submittedAt: row.submittedAt,
           priorityAt: row.priorityAt,
@@ -2162,7 +2352,8 @@ export async function studentRequestRows(
           droppedSubjects: (() => {
             const choiceIds = new Set(
               [input.firstChoiceId, input.secondChoiceId].filter(
-                (value): value is string => typeof value === "string" && value.length > 0,
+                (value): value is string =>
+                  typeof value === "string" && value.length > 0,
               ),
             );
             const seen = new Set<string>();
@@ -2175,7 +2366,8 @@ export async function studentRequestRows(
             }> = [];
             for (const r of row.reviews) {
               if (!isActiveSubjectDrop(r) || !r.subjectId) continue;
-              if (!choiceIds.has(r.subjectId) || seen.has(r.subjectId)) continue;
+              if (!choiceIds.has(r.subjectId) || seen.has(r.subjectId))
+                continue;
               seen.add(r.subjectId);
               const matched = subjectById.get(r.subjectId);
               const pairing = r.pairingId
@@ -2197,7 +2389,9 @@ export async function studentRequestRows(
             : slots.filter((s) => slotIdSet!.has(s.id)),
           pairings: [...assignedPairingIds]
             .map((pairingId) => currentPairingById.get(pairingId))
-            .filter((p): p is (typeof currentPairings)[number] => p !== undefined),
+            .filter(
+              (p): p is (typeof currentPairings)[number] => p !== undefined,
+            ),
           reviews: row.reviews.map((r) => {
             const assignment = r.pairingId
               ? (reviewPairingById.get(r.pairingId) ?? null)

@@ -9,7 +9,7 @@ import {
 import { readPublicSignupTransition } from "~/server/program/public-signup-transition";
 import { readStudentSignupRestriction } from "~/server/student-intake-restriction";
 import { inTransaction } from "~/server/transactions";
-import { getSignupSettings } from "~/server/program/signup-fields";
+import { getSignupSettingsBundle } from "~/server/program/signup-fields";
 import { courseChoices } from "~/server/course-choices";
 import { issueSurveyAccountInvitation } from "~/server/auth/account-invitations";
 import { z } from "zod";
@@ -344,7 +344,7 @@ export const tuteeRouter = createTRPCRouter({
   /** Options needed to render the public signup form: active subjects + active time slots. */
   signupOptions: publicProcedure.query(async ({ ctx }) =>
     withSignupAdmission(ctx.db, ctx.headers, "read", undefined, async () => {
-      const [subjects, slots, settings] = await Promise.all([
+      const [subjects, slots, settingsBundle] = await Promise.all([
         courseChoices(ctx.db, { active: true }),
         ctx.db.timeSlot.findMany({
           where: { active: true },
@@ -357,7 +357,7 @@ export const tuteeRouter = createTRPCRouter({
             endMin: true,
           },
         }),
-        getSignupSettings(ctx.db),
+        getSignupSettingsBundle(ctx.db),
       ]);
       const activeSlotIds = slots.map((slot) => slot.id);
       const intake = await inTransaction(ctx.db, async (tx) => {
@@ -447,7 +447,8 @@ export const tuteeRouter = createTRPCRouter({
       return {
         subjects: subjects.map(({ id, name }) => ({ id, name })),
         slots,
-        fields: settings.tutee,
+        fields: settingsBundle.fields.tutee,
+        contactConfig: settingsBundle.contactConfig,
         recruitment: {
           enabled: transition.current?.window.enabled ?? false,
           opensAt: transition.current?.window.opensAt ?? null,

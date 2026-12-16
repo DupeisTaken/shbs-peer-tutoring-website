@@ -31,6 +31,7 @@ const accountAccessOperations = new Set([
   "program.removeCalendarDay",
   "program.setProfilePolicy",
   "program.setSignupField",
+  "program.setSignupContactOptions",
   "program.setEmailNotifications",
   "program.setNotificationLocks",
   "program.setSecondaryEmailBinding",
@@ -99,6 +100,7 @@ export const APPROVAL_OPERATIONS: Record<string, string> = {
   "program.setCaptcha": "ProgramSettings",
   "program.setProfilePolicy": "ProgramSettings",
   "program.setSignupField": "ProgramSettings",
+  "program.setSignupContactOptions": "ProgramSettings",
   "program.setEmailNotifications": "ProgramSettings",
   "program.setNotificationLocks": "ProgramSettings",
   "program.setSecondaryEmailBinding": "ProgramSettings",
@@ -265,6 +267,7 @@ const significantSettings = new Set([
   "program.setCaptcha",
   "program.setProfilePolicy",
   "program.setSignupField",
+  "program.setSignupContactOptions",
   "program.setEmailNotifications",
   "program.setSecondaryEmailBinding",
   "program.setTimeZone",
@@ -345,10 +348,13 @@ export function classifyApproval(
 ): ApprovalAuthority | null {
   if (!Object.hasOwn(APPROVAL_OPERATIONS, operation)) return null;
   // Required notifications take effect immediately and never admit Coordinator proposals.
-  if (operation === "program.setNotificationLocks") return {
-    category: "SIGNIFICANT_SETTING", directRoles: ["ADMIN", "HEAD"],
-    requesterRoles: ["ADMIN", "HEAD"], reviewerRoles: ["ADMIN", "HEAD"],
-  };
+  if (operation === "program.setNotificationLocks")
+    return {
+      category: "SIGNIFICANT_SETTING",
+      directRoles: ["ADMIN", "HEAD"],
+      requesterRoles: ["ADMIN", "HEAD"],
+      reviewerRoles: ["ADMIN", "HEAD"],
+    };
   // Causal admission recovery uses ordinary management review. The domain
   // service still enforces complete evidence and the website's 0/1 event cap.
   if (operation === "recovery.voidAdmission")

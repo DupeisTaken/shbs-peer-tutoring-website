@@ -16,6 +16,7 @@ import { signupSettings } from "~/lib/signup-fields";
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   mutate: vi.fn(),
+  contactMutate: vi.fn(),
   reset: vi.fn(),
   invalidate: vi.fn(),
   refetch: vi.fn(),
@@ -33,6 +34,12 @@ vi.mock("~/trpc/react", async () => ({
           mutate: mocks.mutate,
           reset: mocks.reset,
           error: mocks.error,
+        }),
+      },
+      setSignupContactOptions: {
+        useMutation: () => ({
+          mutate: mocks.contactMutate,
+          isPending: false,
         }),
       },
     },
@@ -217,7 +224,9 @@ it("retains a queued Coordinator field draft as pending instead of saved or fail
   expect(
     screen.getByRole<HTMLInputElement>("radio", { name: "Hidden" }).checked,
   ).toBe(true);
-  expect(screen.getByRole("status").textContent).toContain(en.approvals.queuedBody);
+  expect(screen.getByRole("status").textContent).toContain(
+    en.approvals.queuedBody,
+  );
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reload settings" })).toBeNull();
   expect(props.onSave).toHaveBeenCalledWith("hidden");
@@ -303,5 +312,55 @@ it("preserves a queued field draft and expected state through failed and success
   );
   expect(mocks.mutate).toHaveBeenLastCalledWith(
     expect.objectContaining({ state: "optional", expectedState: "optional" }),
+  );
+});
+
+it("lets admins customize contact selection methods and editable samples on the tutee tab", () => {
+  wrap(<SignupFormsPage />);
+  expect(
+    screen.getByRole("heading", { name: en.signupFields.contactOptions.title }),
+  ).toBeTruthy();
+
+  fireEvent.change(
+    screen.getByLabelText(en.signupFields.contactOptions.phoneSampleLabel),
+    { target: { value: "e.g. +86 138-0000-0000" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.signupFields.contactOptions.addMethod,
+    }),
+  );
+  const nameInputs = screen.getAllByLabelText<HTMLInputElement>(
+    en.signupFields.contactOptions.methodLabel,
+  );
+  fireEvent.change(nameInputs[nameInputs.length - 1]!, {
+    target: { value: "WeChat" },
+  });
+  const sampleInputs = screen.getAllByLabelText<HTMLInputElement>(
+    en.signupFields.contactOptions.methodSample,
+  );
+  fireEvent.change(sampleInputs[sampleInputs.length - 1]!, {
+    target: { value: "e.g. WeChat ID: myhandle" },
+  });
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.signupFields.contactOptions.propose,
+    }),
+  );
+  expect(mocks.contactMutate).toHaveBeenCalledTimes(1);
+  const submitted = mocks.contactMutate.mock.calls[0]?.[0] as {
+    expectedVersion: number;
+    phoneSample: string;
+    methods: Array<{ label: string; requiresPhone: boolean; sample: string }>;
+  };
+  expect(submitted.expectedVersion).toBe(0);
+  expect(submitted.phoneSample).toBe("e.g. +86 138-0000-0000");
+  expect(submitted.methods).toContainEqual(
+    expect.objectContaining({
+      label: "WeChat",
+      requiresPhone: false,
+      sample: "e.g. WeChat ID: myhandle",
+    }),
   );
 });

@@ -3,10 +3,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
-import { useFormatter, useLocale, useTranslations } from "next-intl";
+import { useFormatter, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSessionAccessDenied } from "./session-view-state";
+import { WarningIcon } from "./icons";
 import {
   nameDraft,
   personNameEdit,
@@ -17,8 +18,16 @@ import {
   hasEnoughTuteeAvailabilitySlots,
   minimumTuteeAvailabilitySlots,
 } from "~/lib/student-signup";
+import { hasPhoneNumberDigits } from "~/lib/contact-preference";
+import {
+  DEFAULT_TUTEE_CONTACT_CONFIG,
+  applyConfiguredContactMethod,
+  configuredContactRequiresPhone,
+  detectConfiguredContactMethod,
+  resolveContactMethods,
+} from "~/lib/signup-contact-config";
 import { canReopenSubjectDrop } from "~/lib/subject-drop";
-import { formatWeekday, minToHm } from "~/lib/time";
+import { AvailabilitySlotPicker } from "./availability-slot-picker";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { TimedActionDialog } from "./timed-action-dialog";
@@ -26,7 +35,7 @@ import { ProfileDialog } from "./profile-dialog";
 import { ConfiguredPersonNameFields as PersonNameFields } from "./person-name-fields";
 import { FieldRequirement } from "./field-requirement";
 import { OfferedGradeSelect, useProfilePolicy } from "./profile-policy";
-import { Button } from "./ui/button";
+import { Button, ChoiceButton } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { StatusToast } from "./ui/top-toast";
 import {
@@ -40,6 +49,87 @@ import { useDialogPending } from "./ui/modal";
 
 type Snapshot = RouterOutputs["studentWorkflow"]["signup"];
 type Answers = Snapshot["answers"];
+
+function ContactMethodIcon({
+  method,
+  requiresPhone = false,
+  className = "h-[15px] w-[15px]",
+}: {
+  method: string;
+  requiresPhone?: boolean;
+  className?: string;
+}) {
+  const iconKind =
+    method === "email" ||
+    method === "text" ||
+    method === "call" ||
+    method === "other"
+      ? method
+      : requiresPhone
+        ? "call"
+        : "text";
+  switch (iconKind) {
+    case "email":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+        </svg>
+      );
+    case "text":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      );
+    case "call":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.75"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+        </svg>
+      );
+    case "other":
+      return (
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className={className}
+          fill="currentColor"
+        >
+          <circle cx="5" cy="12" r="1.75" />
+          <circle cx="12" cy="12" r="1.75" />
+          <circle cx="19" cy="12" r="1.75" />
+        </svg>
+      );
+  }
+}
 
 /** Mount only when the owner opens the editor. Each opening owns one draft/version;
  * background reads cannot replace it, and a successful write is never replayed by Retry. */
@@ -85,10 +175,14 @@ function SignupEditorForm({
   const t = useTranslations("signupEditing");
   const validationText = useTranslations("formValidation");
   const labels = useTranslations();
-  const locale = useLocale();
   const format = useFormatter();
   const emailHelpId = useId();
+  const phoneHelpId = useId();
+  const contactMethodsLabelId = useId();
+  const preferredContactHelpId = useId();
   const subjectNotePrefix = useId();
+  const [otherContactSelected, setOtherContactSelected] = useState(false);
+  const preferredContactRef = useRef<HTMLInputElement>(null);
   const utils = api.useUtils();
   const queryClient = useQueryClient();
   const queryProcedure = managed
@@ -144,7 +238,9 @@ function SignupEditorForm({
     if (!revoked) return;
     queryClient.removeQueries({
       queryKey: trpcQueryKey(
-        managed ? api.studentWorkflow.managedSignup : api.studentWorkflow.signup,
+        managed
+          ? api.studentWorkflow.managedSignup
+          : api.studentWorkflow.signup,
         ["studentWorkflow", managed ? "managedSignup" : "signup"],
         { id: requestId },
       ),
@@ -176,6 +272,7 @@ function SignupEditorForm({
   const adopt = (fresh: Snapshot) => {
     setSnapshot(fresh);
     setDraft(fresh.answers);
+    setOtherContactSelected(false);
     setOverrideReason("");
     attempt.current = null;
     setHasAttempt(false);
@@ -440,6 +537,50 @@ function SignupEditorForm({
   ];
   const currentNames = nameDraft(draft);
   const legacyName = unsplitLegacyName(snapshot.answers);
+  const builtinContactLabels = {
+    email: labels("public.signup.contactMethods.email"),
+    text: labels("public.signup.contactMethods.text"),
+    call: labels("public.signup.contactMethods.call"),
+    other: labels("public.signup.contactMethods.other"),
+  };
+  const contactConfig =
+    options.data?.contactConfig ?? DEFAULT_TUTEE_CONTACT_CONFIG;
+  const contactMethodOptions = resolveContactMethods(
+    contactConfig,
+    builtinContactLabels,
+  );
+  const phoneSamplePlaceholder = contactConfig.phoneSample.trim()
+    ? contactConfig.phoneSample
+    : labels("public.signup.placeholders.phone");
+  const defaultContactSamplePlaceholder = contactConfig.contactSample.trim()
+    ? contactConfig.contactSample
+    : labels("public.signup.placeholders.preferredContact");
+  const detectedContactMethod = detectConfiguredContactMethod(
+    draft.preferredContact,
+    contactMethodOptions,
+    builtinContactLabels,
+  );
+  const selectedContactMethod =
+    detectedContactMethod ??
+    (otherContactSelected && contactMethodOptions.some((m) => m.isOther)
+      ? "other"
+      : null);
+  const selectedContactOption =
+    contactMethodOptions.find(
+      (option) => option.id === selectedContactMethod,
+    ) ?? null;
+  const effectivePhone = fields.phone === "hidden" ? "" : (draft.phone ?? "");
+  const contactNeedsPhone =
+    fields.preferredContact !== "hidden" &&
+    !effectivePhone.trim() &&
+    !hasPhoneNumberDigits(draft.preferredContact) &&
+    configuredContactRequiresPhone(
+      draft.preferredContact,
+      contactMethodOptions,
+      selectedContactMethod,
+    );
+  const phoneMissing = fields.phone !== "hidden" && contactNeedsPhone;
+  const inlinePhoneMissing = fields.phone === "hidden" && contactNeedsPhone;
   const subjectSelect = (
     key: "firstChoiceId" | "secondChoiceId",
     required: boolean,
@@ -645,51 +786,167 @@ function SignupEditorForm({
               {t("emailFixed")}
             </p>
             {fields.gradeLevel !== "hidden" && (
-              <label className="block space-y-1">
-                <span className="label">
-                  {labels("public.signup.fields.gradeLevel")}
-                  <FieldRequirement state={fields.gradeLevel} />
-                </span>
-                <OfferedGradeSelect
-                  value={draft.gradeLevel ?? ""}
-                  onChange={(gradeLevel) => change({ gradeLevel })}
-                  offeredGrades={profile.offeredGrades}
-                  required={fields.gradeLevel === "required"}
-                  preserveLegacy
-                />
-              </label>
+              <div className="min-w-0 sm:max-w-xs">
+                <label className="block space-y-1">
+                  <span className="label">
+                    {labels("public.signup.fields.gradeLevel")}
+                    <FieldRequirement state={fields.gradeLevel} />
+                  </span>
+                  <OfferedGradeSelect
+                    value={draft.gradeLevel ?? ""}
+                    onChange={(gradeLevel) => change({ gradeLevel })}
+                    offeredGrades={profile.offeredGrades}
+                    required={fields.gradeLevel === "required"}
+                    preserveLegacy
+                  />
+                </label>
+              </div>
             )}
-            {fields.phone !== "hidden" && (
-              <label className="block space-y-1">
-                <span className="label">
-                  {labels("public.signup.fields.phone")}
-                  <FieldRequirement state={fields.phone} />
-                </span>
-                <input
-                  className="input min-h-11 lg:min-h-10"
-                  maxLength={40}
-                  required={fields.phone === "required"}
-                  value={draft.phone ?? ""}
-                  onChange={(event) => change({ phone: event.target.value })}
-                />
-              </label>
-            )}
-            {fields.preferredContact !== "hidden" && (
-              <label className="block space-y-1">
-                <span className="label">
-                  {labels("signupFields.labels.preferredContact")}
-                  <FieldRequirement state={fields.preferredContact} />
-                </span>
-                <input
-                  className="input min-h-11 lg:min-h-10"
-                  maxLength={200}
-                  required={fields.preferredContact === "required"}
-                  value={draft.preferredContact}
-                  onChange={(event) =>
-                    change({ preferredContact: event.target.value })
-                  }
-                />
-              </label>
+            {(fields.preferredContact !== "hidden" ||
+              fields.phone !== "hidden") && (
+              <div className="space-y-4">
+                {fields.preferredContact !== "hidden" && (
+                  <div className="space-y-1.5">
+                    <p id={contactMethodsLabelId} className="label">
+                      {labels("public.signup.contactMethodLabel")}
+                      <FieldRequirement state="optional" />
+                    </p>
+                    <div
+                      role="group"
+                      aria-labelledby={contactMethodsLabelId}
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                    >
+                      {contactMethodOptions.map((option) => (
+                        <ChoiceButton
+                          key={option.id}
+                          size="standard"
+                          selected={selectedContactMethod === option.id}
+                          className="aria-pressed:ring-accent-500/25 aria-pressed:hover:border-accent-500 aria-pressed:hover:bg-accent-50 aria-pressed:hover:text-accent-800 w-full gap-2 px-3 py-2 text-sm transition-colors hover:border-slate-400 hover:bg-slate-50 hover:text-slate-900 aria-pressed:ring-1 motion-reduce:transition-none"
+                          onClick={() => {
+                            setOtherContactSelected(option.isOther);
+                            change({
+                              preferredContact: applyConfiguredContactMethod(
+                                draft.preferredContact,
+                                option,
+                                contactMethodOptions,
+                              ),
+                            });
+                            if (option.isOther) {
+                              preferredContactRef.current?.focus();
+                            }
+                          }}
+                        >
+                          <ContactMethodIcon
+                            method={option.id}
+                            requiresPhone={option.requiresPhone}
+                            className="h-[15px] w-[15px] shrink-0"
+                          />
+                          <span className="min-w-0 leading-snug break-words">
+                            {option.label}
+                          </span>
+                        </ChoiceButton>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {fields.phone !== "hidden" && (
+                  <div className="min-w-0">
+                    <label className="block space-y-1">
+                      <span className="label">
+                        {labels("public.signup.fields.phone")}
+                        <FieldRequirement state={fields.phone} />
+                      </span>
+                      <input
+                        type="tel"
+                        autoComplete="tel"
+                        className="input min-h-11 tabular-nums lg:min-h-10"
+                        placeholder={phoneSamplePlaceholder}
+                        maxLength={40}
+                        required={fields.phone === "required"}
+                        aria-describedby={phoneHelpId}
+                        value={draft.phone ?? ""}
+                        onChange={(event) =>
+                          change({ phone: event.target.value })
+                        }
+                      />
+                    </label>
+                    <p
+                      id={phoneHelpId}
+                      className={
+                        phoneMissing
+                          ? "mt-1.5 flex items-start gap-1.5 border-l-2 border-amber-500 pl-2.5 text-xs font-medium text-amber-900"
+                          : "muted mt-1.5 text-xs"
+                      }
+                    >
+                      {phoneMissing && (
+                        <WarningIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                      )}
+                      <span className="min-w-0">
+                        {labels(
+                          phoneMissing
+                            ? "public.signup.help.phoneNeededForContact"
+                            : "public.signup.help.phone",
+                        )}
+                      </span>
+                    </p>
+                  </div>
+                )}
+                {fields.preferredContact !== "hidden" && (
+                  <div className="min-w-0">
+                    <label className="block space-y-1">
+                      <span className="label">
+                        {labels("signupFields.labels.preferredContact")}
+                        <FieldRequirement state={fields.preferredContact} />
+                      </span>
+                      <input
+                        ref={preferredContactRef}
+                        className="input min-h-11 lg:min-h-10"
+                        placeholder={
+                          selectedContactOption &&
+                          selectedContactOption.sample.length > 0
+                            ? selectedContactOption.sample
+                            : defaultContactSamplePlaceholder
+                        }
+                        maxLength={200}
+                        required={fields.preferredContact === "required"}
+                        aria-describedby={preferredContactHelpId}
+                        value={draft.preferredContact}
+                        onChange={(event) => {
+                          const next = event.target.value;
+                          if (next.trim()) {
+                            const detected = detectConfiguredContactMethod(
+                              next,
+                              contactMethodOptions,
+                              builtinContactLabels,
+                            );
+                            if (detected && detected !== "other") {
+                              setOtherContactSelected(false);
+                            }
+                          }
+                          change({ preferredContact: next });
+                        }}
+                      />
+                    </label>
+                    <p
+                      id={preferredContactHelpId}
+                      className={
+                        inlinePhoneMissing
+                          ? "mt-1.5 flex items-start gap-1.5 border-l-2 border-amber-500 pl-2.5 text-xs font-medium text-amber-900"
+                          : "muted mt-1.5 text-xs"
+                      }
+                    >
+                      {inlinePhoneMissing && (
+                        <WarningIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+                      )}
+                      <span className="min-w-0">
+                        {inlinePhoneMissing
+                          ? labels("formValidation.includePhoneInContact")
+                          : labels("public.signup.help.preferredContact")}
+                      </span>
+                    </p>
+                  </div>
+                )}
+              </div>
             )}
           </FormSection>
           <FormSection title={labels("signupSections.subjectsTitle")}>
@@ -706,46 +963,37 @@ function SignupEditorForm({
             </div>
           </FormSection>
           {fields.availability !== "hidden" && (
-            <FormSection title={labels("signupFields.labels.availability")}>
-              <p className="muted text-sm">
-                {t("availabilityHelp")}
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="section-title">
+                {labels("signupFields.labels.availability")}
                 <FieldRequirement state={fields.availability} />
-              </p>
+              </legend>
+              <p className="muted text-sm">{t("availabilityHelp")}</p>
               {!!options.data &&
                 fields.availability === "required" &&
                 requiredSlotCount > 1 && (
-                <p className="muted text-xs">
-                  {labels("public.signup.help.multiSubjectAvailability", {
-                    count: requiredSlotCount,
-                  })}
-                </p>
-              )}
-              <div className="grid gap-2 sm:grid-cols-2">
-                {slots.map((slot) => (
-                  <label
-                    key={slot.id}
-                    className="flex min-h-11 items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={draft.slotIds.includes(slot.id)}
-                      disabled={
-                        !available.some((active) => active.id === slot.id) &&
-                        !draft.slotIds.includes(slot.id)
-                      }
-                      onChange={(event) =>
-                        change({
-                          slotIds: event.target.checked
-                            ? [...draft.slotIds, slot.id]
-                            : draft.slotIds.filter((id) => id !== slot.id),
-                        })
-                      }
-                    />
-                    {formatWeekday(slot.dayOfWeek, locale)}{" "}
-                    {minToHm(slot.startMin)}–{minToHm(slot.endMin)}
-                  </label>
-                ))}
-              </div>
+                  <p className="muted text-xs">
+                    {labels("public.signup.help.multiSubjectAvailability", {
+                      count: requiredSlotCount,
+                    })}
+                  </p>
+                )}
+              <AvailabilitySlotPicker
+                slots={slots}
+                selectedIds={draft.slotIds}
+                invalid={availabilityTooFew}
+                isSlotDisabled={(slot) =>
+                  !available.some((active) => active.id === slot.id) &&
+                  !draft.slotIds.includes(slot.id)
+                }
+                onToggle={(slotId) =>
+                  change({
+                    slotIds: draft.slotIds.includes(slotId)
+                      ? draft.slotIds.filter((id) => id !== slotId)
+                      : [...draft.slotIds, slotId],
+                  })
+                }
+              />
               {availabilityTooFew && (
                 <p role="alert" className="text-sm text-red-700">
                   {requiredSlotCount > 1
@@ -755,7 +1003,7 @@ function SignupEditorForm({
                     : validationText("selectAtLeastOneSlot")}
                 </p>
               )}
-            </FormSection>
+            </fieldset>
           )}
           <FormSection title={labels("signupSections.agreementTitle")}>
             <p className="muted text-sm">{t("evidenceFixed")}</p>

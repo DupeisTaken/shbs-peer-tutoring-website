@@ -64,7 +64,15 @@ vi.mock("~/trpc/react", () => ({
       },
     },
     studentWorkflow: {
-      scheduleRequestSources: { useQuery: () => ({ data: { sources: [], legacy: true }, isSuccess: true, isFetching: false, error: null, refetch: vi.fn() }) },
+      scheduleRequestSources: {
+        useQuery: () => ({
+          data: { sources: [], legacy: true },
+          isSuccess: true,
+          isFetching: false,
+          error: null,
+          refetch: vi.fn(),
+        }),
+      },
       rejectSchedule: {
         useMutation: () => ({
           mutate: state.reject,
@@ -100,6 +108,10 @@ const props: ComponentProps<typeof PairingTuteeDetails> = {
     verified: false,
     editedAt: new Date("2026-10-01T00:00:00Z"),
     verificationDueAt: new Date("2026-10-09T00:00:00Z"),
+    email: null,
+    phone: null,
+    contact: null,
+    contactMissingPhone: false,
     pending: false,
     slots: [
       {
@@ -280,9 +292,9 @@ it.each([
     expect(
       screen.getByRole("dialog", { name: "Learner One · Maths" }),
     ).toBeTruthy();
-    expect(
-      screen.getByText(`${catalog.workflow.availability}: ${day} 15:00–16:00`),
-    ).toBeTruthy();
+    expect(screen.getByText(catalog.workflow.availability)).toBeTruthy();
+    expect(screen.getByText(day)).toBeTruthy();
+    expect(screen.getByText("15:00–16:00")).toBeTruthy();
     expect(screen.getByText(catalog.workflow.unverified)).toBeTruthy();
     expect(screen.getByText(catalog.workflow.edited)).toBeTruthy();
     expect(state.prepare).not.toHaveBeenCalled();
@@ -471,7 +483,8 @@ it("shows missing availability honestly, keeps managed routing and preserves pen
 it("retains cached evidence beside read recovery but offers no new write during failure", () => {
   render(element({ failed: true }));
   open();
-  expect(screen.getByText(/Sun 15:00/)).toBeTruthy();
+  expect(screen.getByText("Sun")).toBeTruthy();
+  expect(screen.getByText("15:00–16:00")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: en.tutor.tasks.retry }));
   expect(state.retry).toHaveBeenCalledOnce();
   expect(
@@ -546,4 +559,41 @@ it("invalidates admin removal queue, nav counts, and activity summary on request
   expect(state.invalidateAdminRemovals).toHaveBeenCalledTimes(2);
   expect(state.invalidateNavCounts).toHaveBeenCalledTimes(2);
   expect(state.invalidateActivity).toHaveBeenCalledTimes(2);
+});
+
+it("displays tutee phone, preferred contact, email, and missing-phone hint inside Details", () => {
+  const view = render(
+    element({
+      row: {
+        ...props.row!,
+        email: "learner@example.test",
+        phone: "555-234-5678",
+        contact: "text me after 4pm",
+        contactMissingPhone: false,
+      },
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.tablePatterns.details}: Learner One`,
+    }),
+  );
+  expect(screen.getByText(en.admin.requests.contactHeading)).toBeTruthy();
+  expect(screen.getByText(/555-234-5678/)).toBeTruthy();
+  expect(screen.getByText(/text me after 4pm/)).toBeTruthy();
+  expect(screen.getByText("learner@example.test")).toBeTruthy();
+  expect(screen.queryByText(en.admin.requests.missingPhoneHint)).toBeNull();
+
+  view.rerender(
+    element({
+      row: {
+        ...props.row!,
+        email: "learner@example.test",
+        phone: null,
+        contact: "text me",
+        contactMissingPhone: true,
+      },
+    }),
+  );
+  expect(screen.getByText(en.admin.requests.missingPhoneHint)).toBeTruthy();
 });
