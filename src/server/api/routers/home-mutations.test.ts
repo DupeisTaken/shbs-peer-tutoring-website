@@ -382,6 +382,11 @@ describe("home sections, translations, layouts, and page ordering", () => {
       }),
     ).resolves.toEqual({ ok: true });
 
+    const emptyPageLayout = await admin.home.layout({
+      owner: pageOwnerKey(pageA.id),
+    });
+    expect(emptyPageLayout).toEqual({ blocks: [], updatedAt: null });
+
     await expect(
       admin.home.setLayout({
         owner: pageOwnerKey(pageA.id),
@@ -398,14 +403,25 @@ describe("home sections, translations, layouts, and page ordering", () => {
             ],
           },
         ],
+        expectedUpdatedAt: null,
       }),
     ).resolves.toEqual({ ok: true });
 
     const savedPageLayout = await admin.home.layout({
       owner: pageOwnerKey(pageA.id),
     });
-    expect(savedPageLayout).toHaveLength(1);
-    expect(savedPageLayout[0]?.type).toBe("BUTTONS");
+    expect(savedPageLayout.blocks).toHaveLength(1);
+    expect(savedPageLayout.blocks[0]?.type).toBe("BUTTONS");
+    expect(savedPageLayout.updatedAt).toBeInstanceOf(Date);
+
+    // Stale expectedUpdatedAt is rejected with CONFLICT.
+    await expect(
+      admin.home.setLayout({
+        owner: pageOwnerKey(pageA.id),
+        blocks: [],
+        expectedUpdatedAt: null,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
 
     // Unsafe javascript: button hrefs are rejected by layoutSchema.
     await expect(

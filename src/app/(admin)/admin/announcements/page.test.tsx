@@ -14,14 +14,74 @@ import en from "../../../../../messages/en.json";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { createTestQueryClient } from "~/test/query-client";
 
-const state = vi.hoisted(() => ({
-  updatePending: false,
-  updateMutate: vi.fn(),
-  createMutate: vi.fn(),
-  deleteMutateAsync: vi.fn(),
-  invalidateAnnouncements: vi.fn(),
-  invalidateTutorAnnouncements: vi.fn(),
-}));
+const DEFAULT_ANNOUNCEMENT = {
+  id: "ann-1",
+  title: "Existing title",
+  body: "Existing body",
+  pinned: false,
+  active: true,
+  audienceRestricted: false,
+  recipientTutorIds: [] as string[],
+  createdAt: new Date("2026-09-10T00:00:00Z"),
+  createdBy: { name: "Staff" },
+  _count: { acks: 2 },
+};
+
+type UpdateError = {
+  message: string;
+  data?: { code?: string; approvalId?: string };
+};
+
+type UpdateMode = "succeed" | "conflict" | "notFound" | "queued" | "noop";
+
+type MockState = {
+  announcementsData: (typeof DEFAULT_ANNOUNCEMENT)[];
+  announcementsError: Error | null;
+  refetchAnnouncements: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
+  updatePending: boolean;
+  updateError: UpdateError | null;
+  updateMode: UpdateMode;
+  updateMutate: ReturnType<typeof vi.fn<(input: unknown) => void>>;
+  updateReset: ReturnType<typeof vi.fn<() => void>>;
+  createMutate: ReturnType<typeof vi.fn<(input: unknown) => void>>;
+  deleteMutateAsync: ReturnType<
+    typeof vi.fn<(input: unknown) => Promise<unknown>>
+  >;
+  invalidateAnnouncements: ReturnType<typeof vi.fn<() => Promise<unknown>>>;
+  invalidateTutorAnnouncements: ReturnType<
+    typeof vi.fn<() => Promise<unknown>>
+  >;
+};
+
+const state = vi.hoisted(
+  (): MockState => ({
+    announcementsData: [
+      {
+        id: "ann-1",
+        title: "Existing title",
+        body: "Existing body",
+        pinned: false,
+        active: true,
+        audienceRestricted: false,
+        recipientTutorIds: [],
+        createdAt: new Date("2026-09-10T00:00:00Z"),
+        createdBy: { name: "Staff" },
+        _count: { acks: 2 },
+      },
+    ],
+    announcementsError: null,
+    refetchAnnouncements: vi.fn<() => Promise<unknown>>(),
+    updatePending: false,
+    updateError: null,
+    updateMode: "succeed",
+    updateMutate: vi.fn<(input: unknown) => void>(),
+    updateReset: vi.fn<() => void>(),
+    createMutate: vi.fn<(input: unknown) => void>(),
+    deleteMutateAsync: vi.fn<(input: unknown) => Promise<unknown>>(),
+    invalidateAnnouncements: vi.fn<() => Promise<unknown>>(),
+    invalidateTutorAnnouncements: vi.fn<() => Promise<unknown>>(),
+  }),
+);
 
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -36,25 +96,12 @@ vi.mock("~/trpc/react", () => ({
     admin: {
       announcements: {
         useQuery: () => ({
-          data: [
-            {
-              id: "ann-1",
-              title: "Existing title",
-              body: "Existing body",
-              pinned: false,
-              active: true,
-              audienceRestricted: false,
-              recipientTutorIds: [],
-              createdAt: new Date("2026-09-10T00:00:00Z"),
-              createdBy: { name: "Staff" },
-              _count: { acks: 2 },
-            },
-          ],
-          error: null,
+          data: state.announcementsData,
+          error: state.announcementsError,
           isLoading: false,
           isFetching: false,
-          isSuccess: true,
-          refetch: vi.fn(),
+          isSuccess: !state.announcementsError,
+          refetch: state.refetchAnnouncements,
         }),
       },
       announcementCandidates: {
@@ -87,12 +134,53 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       updateAnnouncement: {
-        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => ({
+        useMutation: (opts?: {
+          onSuccess?: (
+            data?: unknown,
+            variables?: Record<string, unknown>,
+          ) => Promise<void> | void;
+          onError?: (err: UpdateError) => void;
+          onSettled?: () => void;
+        }) => ({
           isPending: state.updatePending,
-          error: null,
-          mutate: (input: unknown) => {
+          error: state.updateError,
+          reset: state.updateReset,
+          mutate: (input: Record<string, unknown>) => {
             state.updateMutate(input);
-            void opts?.onSuccess?.();
+            if (state.updateMode === "conflict") {
+              const err: UpdateError = {
+                message: "This announcement changed. Reload before saving.",
+                data: { code: "CONFLICT" },
+              };
+              state.updateError = err;
+              opts?.onError?.(err);
+              opts?.onSettled?.();
+              return;
+            }
+            if (state.updateMode === "notFound") {
+              const err: UpdateError = {
+                message: "Not found",
+                data: { code: "NOT_FOUND" },
+              };
+              state.updateError = err;
+              opts?.onError?.(err);
+              opts?.onSettled?.();
+              return;
+            }
+            if (state.updateMode === "queued") {
+              const err: UpdateError = {
+                message: "Queued for approval",
+                data: { approvalId: "approval-ann-1" },
+              };
+              state.updateError = err;
+              opts?.onError?.(err);
+              opts?.onSettled?.();
+              return;
+            }
+            if (state.updateMode === "noop") return;
+            void Promise.resolve(opts?.onSuccess?.(undefined, input)).finally(
+              () => opts?.onSettled?.(),
+            );
           },
         }),
       },
@@ -108,21 +196,36 @@ vi.mock("~/trpc/react", () => ({
 
 import AnnouncementsPage from "./page";
 
-function mount() {
-  return render(
-    <QueryClientProvider client={createTestQueryClient()}>
+function mount(readOnly = false) {
+  const client = createTestQueryClient();
+  const renderTree = () => (
+    <QueryClientProvider client={client}>
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
-        <ReadOnlyProvider value={false}>
+        <ReadOnlyProvider value={readOnly}>
           <AnnouncementsPage />
         </ReadOnlyProvider>
       </NextIntlClientProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(renderTree());
+  return { ...view, rerenderPage: () => view.rerender(renderTree()) };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  state.announcementsData = [{ ...DEFAULT_ANNOUNCEMENT }];
+  state.announcementsError = null;
+  state.refetchAnnouncements.mockReset().mockImplementation(async () => ({
+    isSuccess: true,
+    isError: false,
+    data: state.announcementsData,
+  }));
   state.updatePending = false;
+  state.updateError = null;
+  state.updateMode = "succeed";
+  state.updateReset.mockReset().mockImplementation(() => {
+    state.updateError = null;
+  });
   state.invalidateAnnouncements.mockResolvedValue(undefined);
   state.invalidateTutorAnnouncements.mockResolvedValue(undefined);
   state.deleteMutateAsync.mockResolvedValue({ ok: true });
@@ -252,4 +355,578 @@ it("keeps Save and Broadcast enabled on blank input and shows inline FieldError 
     within(dialog).getByText(en.formValidation.titleRequired),
   ).toBeTruthy();
   expect(within(dialog).getByText(en.formValidation.enterMessage)).toBeTruthy();
+});
+
+it("sends expectedAnnouncement on Save, Pin/Unpin, and Activate/Deactivate with updated post-save baselines (#1317)", async () => {
+  mount();
+
+  // 1. Edit title + body and Save
+  fireEvent.change(screen.getByDisplayValue("Existing title"), {
+    target: { value: "  Updated title  " },
+  });
+  fireEvent.change(screen.getByDisplayValue("Existing body"), {
+    target: { value: "  Updated body  " },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+  expect(state.updateMutate).toHaveBeenNthCalledWith(1, {
+    id: "ann-1",
+    title: "Updated title",
+    body: "Updated body",
+    expectedAnnouncement: {
+      title: "Existing title",
+      body: "Existing body",
+      pinned: false,
+      active: true,
+    },
+  });
+
+  // Wait for post-save synchronization to settle; Save disables cleanly and baseline updates.
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.admin.announcements.card.save,
+      }).disabled,
+    ).toBe(true),
+  );
+  expect(screen.getByDisplayValue("Updated title")).toBeTruthy();
+
+  // 2. Pin sends the post-save baseline as expectedAnnouncement
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.pin }),
+  );
+  expect(state.updateMutate).toHaveBeenNthCalledWith(2, {
+    id: "ann-1",
+    pinned: true,
+    expectedAnnouncement: {
+      title: "Updated title",
+      body: "Updated body",
+      pinned: false,
+      active: true,
+    },
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.admin.announcements.card.unpin,
+      }).disabled,
+    ).toBe(false),
+  );
+
+  // 3. Deactivate sends the post-pin baseline as expectedAnnouncement
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.admin.announcements.card.deactivate,
+    }),
+  );
+  expect(state.updateMutate).toHaveBeenNthCalledWith(3, {
+    id: "ann-1",
+    active: false,
+    expectedAnnouncement: {
+      title: "Updated title",
+      body: "Updated body",
+      pinned: true,
+      active: true,
+    },
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.admin.announcements.card.reactivate,
+      }).disabled,
+    ).toBe(false),
+  );
+});
+
+it("adopts incoming server updates into draft and baseline when locally clean without marking dirty (#1317)", async () => {
+  const view = mount();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.admin.announcements.card.save,
+    }).disabled,
+  ).toBe(true);
+
+  state.announcementsData = [
+    {
+      ...DEFAULT_ANNOUNCEMENT,
+      title: "External title",
+      body: "External body",
+      pinned: true,
+      active: false,
+    },
+  ];
+  view.rerenderPage();
+
+  expect(screen.getByDisplayValue("External title")).toBeTruthy();
+  expect(screen.getByDisplayValue("External body")).toBeTruthy();
+  // Still clean: Save stays disabled!
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.admin.announcements.card.save,
+    }).disabled,
+  ).toBe(true);
+
+  // Subsequent Unpin uses the adopted baseline.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.unpin }),
+  );
+  expect(state.updateMutate).toHaveBeenCalledWith({
+    id: "ann-1",
+    pinned: false,
+    expectedAnnouncement: {
+      title: "External title",
+      body: "External body",
+      pinned: true,
+      active: false,
+    },
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.admin.announcements.card.pin,
+      }).disabled,
+    ).toBe(false),
+  );
+});
+
+it("retains dirty draft and original baseline on background refetch, and Pin while dirty updates only baseline.pinned (#1317)", async () => {
+  const client = createTestQueryClient();
+  const renderTree = () => (
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+        <ReadOnlyProvider value={false}>
+          <AnnouncementsPage />
+        </ReadOnlyProvider>
+      </NextIntlClientProvider>
+    </QueryClientProvider>
+  );
+  const view = render(renderTree());
+
+  fireEvent.change(screen.getByDisplayValue("Existing title"), {
+    target: { value: "My unsaved draft" },
+  });
+
+  // External refetch arrives while dirty: must NOT overwrite draft or baseline.
+  state.announcementsData = [
+    {
+      ...DEFAULT_ANNOUNCEMENT,
+      title: "Remote title",
+      body: "Remote body",
+      pinned: true,
+      active: false,
+    },
+  ];
+  view.rerender(renderTree());
+
+  expect(screen.getByDisplayValue("My unsaved draft")).toBeTruthy();
+  expect(screen.getByDisplayValue("Existing body")).toBeTruthy();
+
+  // Pin while dirty sends original baseline and preserves the unsaved title draft on success.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.pin }),
+  );
+  expect(state.updateMutate).toHaveBeenNthCalledWith(1, {
+    id: "ann-1",
+    pinned: true,
+    expectedAnnouncement: {
+      title: "Existing title",
+      body: "Existing body",
+      pinned: false,
+      active: true,
+    },
+  });
+
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.admin.announcements.card.save,
+      }).disabled,
+    ).toBe(false),
+  );
+  expect(screen.getByDisplayValue("My unsaved draft")).toBeTruthy();
+
+  // Subsequent Save carries pinned: true from our own Pin while preserving the original title/body baseline.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+  expect(state.updateMutate).toHaveBeenNthCalledWith(2, {
+    id: "ann-1",
+    title: "My unsaved draft",
+    body: "Existing body",
+    expectedAnnouncement: {
+      title: "Existing title",
+      body: "Existing body",
+      pinned: true,
+      active: true,
+    },
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole<HTMLButtonElement>("button", {
+        name: en.admin.announcements.card.save,
+      }).disabled,
+    ).toBe(true),
+  );
+});
+
+it("keeps original baseline across CONFLICT retries on dirty Save and clean Pin, and replaces only after explicit Reload succeeds (#1317)", async () => {
+  const client = createTestQueryClient();
+  const renderTree = () => (
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+        <ReadOnlyProvider value={false}>
+          <AnnouncementsPage />
+        </ReadOnlyProvider>
+      </NextIntlClientProvider>
+    </QueryClientProvider>
+  );
+  const view = render(renderTree());
+
+  // --- Dirty Save CONFLICT ---
+  state.updateMode = "conflict";
+  fireEvent.change(screen.getByDisplayValue("Existing title"), {
+    target: { value: "Conflicting draft" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+
+  const remoteV2 = {
+    ...DEFAULT_ANNOUNCEMENT,
+    title: "Remote v2",
+    body: "Remote body v2",
+    pinned: true,
+    active: true,
+  };
+  state.announcementsData = [remoteV2];
+  view.rerender(renderTree());
+
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.errorRecovery.conflict,
+  );
+  expect(screen.getByDisplayValue("Conflicting draft")).toBeTruthy();
+
+  // Retry Save without Reload still sends original baseline.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+  expect(state.updateMutate).toHaveBeenLastCalledWith({
+    id: "ann-1",
+    title: "Conflicting draft",
+    body: "Existing body",
+    expectedAnnouncement: {
+      title: "Existing title",
+      body: "Existing body",
+      pinned: false,
+      active: true,
+    },
+  });
+
+  // Failed Reload retains draft, conflict notice, and original baseline.
+  state.refetchAnnouncements.mockResolvedValueOnce({
+    isSuccess: false,
+    isError: true,
+    error: new Error("Offline"),
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.reload }),
+  );
+  await screen.findByText(
+    en.managementRecovery.refreshFailed.replace(
+      "{section}",
+      en.admin.announcements.title,
+    ),
+  );
+  expect(screen.getByDisplayValue("Conflicting draft")).toBeTruthy();
+
+  // Successful Reload adopts fresh server state and clears conflict.
+  state.refetchAnnouncements.mockResolvedValueOnce({
+    isSuccess: true,
+    isError: false,
+    data: [remoteV2],
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.reload }),
+  );
+  await waitFor(() =>
+    expect(screen.getByDisplayValue("Remote v2")).toBeTruthy(),
+  );
+  view.rerender(renderTree());
+  expect(screen.getByDisplayValue("Remote body v2")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.admin.announcements.card.save,
+    }).disabled,
+  ).toBe(true);
+
+  // --- Clean Pin CONFLICT must not silently adopt newer props on background refetch ---
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.unpin }),
+  );
+  const remoteV3 = {
+    ...remoteV2,
+    title: "Remote v3",
+    body: "Remote body v3",
+    pinned: false,
+  };
+  state.announcementsData = [remoteV3];
+  view.rerender(renderTree());
+
+  // Still pinned to Remote v2 while conflict is unresolved!
+  expect(screen.getByDisplayValue("Remote v2")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.errorRecovery.conflict,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.unpin }),
+  );
+  expect(state.updateMutate).toHaveBeenLastCalledWith({
+    id: "ann-1",
+    pinned: false,
+    expectedAnnouncement: {
+      title: "Remote v2",
+      body: "Remote body v2",
+      pinned: true,
+      active: true,
+    },
+  });
+
+  // Explicit Reload adopts Remote v3 cleanly.
+  state.refetchAnnouncements.mockResolvedValueOnce({
+    isSuccess: true,
+    isError: false,
+    data: [remoteV3],
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.reload }),
+  );
+  await waitFor(() =>
+    expect(screen.getByDisplayValue("Remote v3")).toBeTruthy(),
+  );
+  view.rerender(renderTree());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("recovers from a failed post-save refresh with read-only Retry refresh without replaying updateAnnouncement (#1317)", async () => {
+  state.invalidateAnnouncements.mockRejectedValueOnce(
+    new Error("Refresh failed"),
+  );
+  mount();
+
+  fireEvent.change(screen.getByDisplayValue("Existing title"), {
+    target: { value: "Committed title" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+
+  await screen.findByText(en.profileCompletion.refreshFailed);
+  expect(state.updateMutate).toHaveBeenCalledTimes(1);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.admin.announcements.card.pin,
+    }).disabled,
+  ).toBe(true);
+
+  // Retry refresh runs reads only and unlocks the card once refresh succeeds.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.retryRefresh }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByText(en.profileCompletion.refreshFailed),
+    ).toBeNull(),
+  );
+  expect(state.updateMutate).toHaveBeenCalledTimes(1);
+  expect(state.invalidateAnnouncements).toHaveBeenCalledTimes(2);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.admin.announcements.card.pin,
+    }).disabled,
+  ).toBe(false);
+});
+
+it("handles NOT_FOUND conflict with Reload, blocks same-tick mutations during Reload, renders QueuedApprovalNotice cleanly, and keeps readOnly view live (#1317)", async () => {
+  // 1. NOT_FOUND + same-tick Reload guard + successful Reload when deleted
+  state.updateMode = "notFound";
+  const view = mount();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.pin }),
+  );
+  view.rerenderPage();
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.errorRecovery.notFound,
+  );
+
+  let resolveRefetch!: (val: {
+    isSuccess: true;
+    isError: false;
+    data: typeof state.announcementsData;
+  }) => void;
+  state.refetchAnnouncements.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveRefetch = resolve;
+      }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.reload }),
+  );
+  // Same-tick Pin click while Reload is in flight must be blocked.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.pin }),
+  );
+  expect(state.updateMutate).toHaveBeenCalledTimes(1);
+
+  state.announcementsData = [];
+  resolveRefetch({ isSuccess: true, isError: false, data: [] });
+  await waitFor(() => expect(state.refetchAnnouncements).toHaveBeenCalledTimes(1));
+  view.rerenderPage();
+  expect(screen.queryByDisplayValue("Existing title")).toBeNull();
+  cleanup();
+
+  // 2. Queued approval on AnnouncementCard retains draft without showing conflict Reload
+  state.announcementsData = [{ ...DEFAULT_ANNOUNCEMENT }];
+  state.updateError = null;
+  state.updateMode = "queued";
+  const queuedView = mount();
+  fireEvent.change(screen.getByDisplayValue("Existing title"), {
+    target: { value: "Pending approval title" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+  queuedView.rerenderPage();
+  expect(screen.getByDisplayValue("Pending approval title")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: en.profileCompletion.reload }),
+  ).toBeNull();
+  expect(screen.getByText(en.approvals.queuedBody)).toBeTruthy();
+  cleanup();
+
+  // 3. Read-only mode renders live props directly and omits edit controls
+  state.announcementsData = [{ ...DEFAULT_ANNOUNCEMENT }];
+  state.updateError = null;
+  const roView = mount(true);
+  expect(screen.getByText("Existing title")).toBeTruthy();
+  expect(
+    screen.queryByRole("button", { name: en.admin.announcements.card.save }),
+  ).toBeNull();
+  state.announcementsData = [
+    { ...DEFAULT_ANNOUNCEMENT, title: "Live RO title", pinned: true },
+  ];
+  roView.rerenderPage();
+  expect(screen.getByText("Live RO title")).toBeTruthy();
+});
+
+it("keeps reloaded baseline even before parent prop updates, clears reloadFailed on page-level Retry, and disables Reload while review-blocked (#1317)", async () => {
+  // 1. Stale pre-reload prop on immediate rerender must not revert freshly reloaded state.
+  state.updateMode = "conflict";
+  const view = mount();
+  fireEvent.change(screen.getByDisplayValue("Existing title"), {
+    target: { value: "Stale draft" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.save }),
+  );
+  view.rerenderPage();
+
+  const freshFromRefetch = {
+    ...DEFAULT_ANNOUNCEMENT,
+    title: "Fresh Reloaded Title",
+    body: "Fresh Reloaded Body",
+    pinned: true,
+    active: true,
+  };
+  // Deliberately leave state.announcementsData at the stale pre-reload value while refetch returns fresh data.
+  state.refetchAnnouncements.mockResolvedValueOnce({
+    isSuccess: true,
+    isError: false,
+    data: [freshFromRefetch],
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.reload }),
+  );
+  await waitFor(() =>
+    expect(screen.getByDisplayValue("Fresh Reloaded Title")).toBeTruthy(),
+  );
+  // Rerender while parent prop `a` is STILL the stale pre-reload object.
+  view.rerenderPage();
+  expect(screen.getByDisplayValue("Fresh Reloaded Title")).toBeTruthy();
+  expect(screen.getByDisplayValue("Fresh Reloaded Body")).toBeTruthy();
+
+  // 2. Failed Reload with announcements.error shows one refresh-failed banner and clears on page-level Retry.
+  state.announcementsData = [freshFromRefetch];
+  view.rerenderPage();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.unpin }),
+  );
+  view.rerenderPage();
+
+  state.refetchAnnouncements.mockImplementationOnce(async () => {
+    state.announcementsError = new Error("Offline");
+    return {
+      isSuccess: false,
+      isError: true,
+      error: state.announcementsError,
+    };
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.profileCompletion.reload }),
+  );
+  await waitFor(() =>
+    expect(state.refetchAnnouncements).toHaveBeenCalledTimes(2),
+  );
+  view.rerenderPage();
+
+  const refreshMsg = en.managementRecovery.refreshFailed.replace(
+    "{section}",
+    en.admin.announcements.title,
+  );
+  expect(screen.getAllByText(refreshMsg)).toHaveLength(1);
+
+  state.refetchAnnouncements.mockImplementationOnce(async () => {
+    state.announcementsError = null;
+    return {
+      isSuccess: true,
+      isError: false,
+      data: state.announcementsData,
+    };
+  });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.managementRecovery.retry.replace(
+        "{section}",
+        en.admin.announcements.title,
+      ),
+    }),
+  );
+  await waitFor(() =>
+    expect(state.refetchAnnouncements).toHaveBeenCalledTimes(3),
+  );
+  view.rerenderPage();
+  expect(screen.queryByText(refreshMsg)).toBeNull();
+
+  // 3. Reload button is disabled when delete review has blocked the card (e.g., delete refresh failed).
+  state.invalidateAnnouncements.mockRejectedValueOnce(
+    new Error("Delete refresh failed"),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.card.delete }),
+  );
+  const delDialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(delDialog).getByRole("button", { name: en.common.delete }),
+  );
+  await within(delDialog).findByText(en.actionReview.refreshFailed);
+  fireEvent.click(
+    within(delDialog).getByRole("button", { name: en.common.close }),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.profileCompletion.reload,
+    }).disabled,
+  ).toBe(true);
 });

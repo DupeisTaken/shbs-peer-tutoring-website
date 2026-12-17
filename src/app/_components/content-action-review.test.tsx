@@ -60,7 +60,7 @@ const translations = [
 ];
 const data: Record<string, unknown> = {
   me: { id: "landing-review-admin", role: "ADMIN", canTranslate: true },
-  layout: [],
+  layout: { blocks: [], updatedAt: null },
   content: [
     {
       key: "tagline",
@@ -264,7 +264,7 @@ beforeEach(() => {
   state.pending = false;
   state.textGate = null;
   state.readFailure = null;
-  data.layout = [];
+  data.layout = { blocks: [], updatedAt: null };
   vi.resetAllMocks();
   state.refresh.mockResolvedValue(undefined);
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
@@ -392,9 +392,12 @@ it("retains independent fixed-content drafts across locales, tabs, errors and pe
 });
 
 it("retains a custom-page layout draft through collapse and top-level tab changes", () => {
-  data.layout = [
-    { id: "text", type: "RICH_TEXT", text: { en: "Saved page body" } },
-  ];
+  data.layout = {
+    blocks: [
+      { id: "text", type: "RICH_TEXT", text: { en: "Saved page body" } },
+    ],
+    updatedAt: new Date("2026-11-01T00:00:00Z"),
+  };
   render(<LandingAdminPage />, { wrapper });
   fireEvent.click(
     screen.getByRole("tab", { name: en.admin.landing.tabs.pages }),

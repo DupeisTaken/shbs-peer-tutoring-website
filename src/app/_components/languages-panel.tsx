@@ -11,7 +11,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSessionAccessDenied } from "./session-view-state";
 import { translationAccess } from "~/lib/translation-access";
-import { localizeAccountError } from "~/lib/account-error-message";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { useSafeLocale } from "./use-safe-locale";
 
 /** This lifetime ends on catalogue denial, settling any open confirmation as cancelled. */
@@ -80,6 +80,7 @@ export function LanguagesPanel({
   const [refreshError, setRefreshError] = useState<Error | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const admission = useRef(false);
+  const readLock = useRef(false);
   const synchronizationAllowed = useRef(false);
   const ownerActive = useRef(false);
   useEffect(() => {
@@ -107,6 +108,9 @@ export function LanguagesPanel({
           await identity.refetch({ throwOnError: true });
         },
       ]);
+      reorder.reset?.();
+      setEnabled.reset?.();
+      del.reset?.();
       setRefreshError(null);
     } catch (error) {
       setRefreshError(
@@ -170,22 +174,85 @@ export function LanguagesPanel({
     !languages.data ||
     canManage.data === undefined ||
     !identity.data;
+  const catalogError = [reorder.error, del.error, setEnabled.error].find(
+    (error) => error && !error.data?.approvalId,
+  );
+  const catalogConflict =
+    catalogError?.data?.code === "CONFLICT" ||
+    catalogError?.data?.code === "NOT_FOUND";
+  const catalogBusy = busy || catalogConflict;
   const canRemove = useRef<(code: string) => boolean>(() => false);
   useLayoutEffect(() => {
     // Deferred confirmations consult only the latest committed authority.
     canRemove.current = (code) =>
       ownerActive.current &&
-      !busy &&
+      !catalogBusy &&
       !denied &&
       eligible &&
       canManage.data === true &&
       !!languages.data?.some(
         (language) => language.code === code && !language.builtIn,
       );
-  }, [busy, denied, eligible, canManage.data, languages.data]);
+  }, [catalogBusy, denied, eligible, canManage.data, languages.data]);
 
   const [code, setCode] = useState("");
   const [label, setLabel] = useState("");
+
+  const reloadOnConflict = async () => {
+    if (
+      !ownerActive.current ||
+      refreshing ||
+      readLock.current ||
+      admission.current
+    )
+      return;
+    readLock.current = true;
+    setRefreshing(true);
+    try {
+      if (!synchronizationAllowed.current)
+        throw new Error(t("localization.languagesReadFailed"));
+      await settleRefreshes([
+        async () => {
+          const result = await languages.refetch({ throwOnError: true });
+          if (result?.error) {
+            throw result.error instanceof Error
+              ? result.error
+              : new Error(result.error.message);
+          }
+        },
+        async () => {
+          const result = await canManage.refetch({ throwOnError: true });
+          if (result?.error) {
+            throw result.error instanceof Error
+              ? result.error
+              : new Error(result.error.message);
+          }
+        },
+        async () => {
+          const result = await identity.refetch({ throwOnError: true });
+          if (result?.error) {
+            throw result.error instanceof Error
+              ? result.error
+              : new Error(result.error.message);
+          }
+        },
+        () => invalidateAndReport(utils.i18n.languages),
+      ]);
+      if (!ownerActive.current) return;
+      reorder.reset?.();
+      setEnabled.reset?.();
+      del.reset?.();
+      setRefreshError(null);
+    } catch (error) {
+      if (!ownerActive.current) return;
+      setRefreshError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    } finally {
+      readLock.current = false;
+      if (ownerActive.current) setRefreshing(false);
+    }
+  };
 
   const move = (index: number, dir: -1 | 1) => {
     const next = [...list];
@@ -193,22 +260,37 @@ export function LanguagesPanel({
     if (
       !ownerActive.current ||
       !eligible ||
-      busy ||
+      catalogBusy ||
+      readLock.current ||
       admission.current ||
       j < 0 ||
       j >= next.length
     )
       return;
+    const expectedCodes = list.map((l) => l.code);
     [next[index], next[j]] = [next[j]!, next[index]!];
+    reorder.reset?.();
+    setEnabled.reset?.();
+    del.reset?.();
     admission.current = true;
-    reorder.mutate({ codes: next.map((l) => l.code) });
+    reorder.mutate({ codes: next.map((l) => l.code), expectedCodes });
   };
   const retryRead = () => {
-    if (!ownerActive.current || refreshing || admission.current) return;
+    if (
+      !ownerActive.current ||
+      refreshing ||
+      readLock.current ||
+      admission.current
+    )
+      return;
     if (refreshError && !denied) {
-      void invalidate();
+      readLock.current = true;
+      void invalidate().finally(() => {
+        readLock.current = false;
+      });
       return;
     }
+    readLock.current = true;
     setRefreshing(true);
     void settleRefreshes([
       async () => {
@@ -222,7 +304,10 @@ export function LanguagesPanel({
       },
     ])
       .catch(() => undefined)
-      .finally(() => setRefreshing(false));
+      .finally(() => {
+        readLock.current = false;
+        setRefreshing(false);
+      });
   };
 
   if (concealed) return null;
@@ -298,12 +383,24 @@ export function LanguagesPanel({
                 <button
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"
-                  disabled={l.code === "en" || busy}
+                  disabled={l.code === "en" || catalogBusy}
                   onClick={() => {
-                    if (!ownerActive.current || busy || admission.current)
+                    if (
+                      !ownerActive.current ||
+                      catalogBusy ||
+                      readLock.current ||
+                      admission.current
+                    )
                       return;
+                    reorder.reset?.();
+                    setEnabled.reset?.();
+                    del.reset?.();
                     admission.current = true;
-                    setEnabled.mutate({ code: l.code, enabled: !l.enabled });
+                    setEnabled.mutate({
+                      code: l.code,
+                      enabled: !l.enabled,
+                      expectedEnabled: l.enabled,
+                    });
                   }}
                 >
                   {l.enabled
@@ -314,7 +411,7 @@ export function LanguagesPanel({
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"
                   aria-label={t("localization.moveUp")}
-                  disabled={i === 0 || busy}
+                  disabled={i === 0 || catalogBusy}
                   onClick={() => move(i, -1)}
                 >
                   ↑
@@ -323,7 +420,7 @@ export function LanguagesPanel({
                   type="button"
                   className="btn-secondary control-compact min-w-11 lg:min-w-9"
                   aria-label={t("localization.moveDown")}
-                  disabled={i === list.length - 1 || busy}
+                  disabled={i === list.length - 1 || catalogBusy}
                   onClick={() => move(i, 1)}
                 >
                   ↓
@@ -331,11 +428,18 @@ export function LanguagesPanel({
                 {!l.builtIn && (
                   <LanguageRemoval
                     label={l.label}
-                    disabled={busy}
+                    disabled={catalogBusy}
                     onRemove={() => {
                       // Confirmation can outlive the render that opened it.
-                      if (!canRemove.current(l.code) || admission.current)
+                      if (
+                        !canRemove.current(l.code) ||
+                        readLock.current ||
+                        admission.current
+                      )
                         return;
+                      reorder.reset?.();
+                      setEnabled.reset?.();
+                      del.reset?.();
                       admission.current = true;
                       del.mutate({ code: l.code });
                     }}
@@ -356,7 +460,13 @@ export function LanguagesPanel({
             className="flex flex-wrap items-start gap-2 border-t border-slate-100 pt-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!ownerActive.current || busy || admission.current) return;
+              if (
+                !ownerActive.current ||
+                busy ||
+                readLock.current ||
+                admission.current
+              )
+                return;
               if (!code.trim() || !label.trim()) {
                 markAttempted();
                 return;
@@ -426,21 +536,58 @@ export function LanguagesPanel({
       )}
       {add.error && !add.error.data?.approvalId && (
         <p role="alert" className="text-sm text-red-600">
-          {localizeAccountError(add.error.message, locale)}
-        </p>
-      )}
-      {[reorder.error, del.error, setEnabled.error].find(
-        (error) => error && !error.data?.approvalId,
-      ) && (
-        <p role="alert" className="text-sm text-red-600">
-          {localizeAccountError(
-            [reorder.error, del.error, setEnabled.error].find(
-              (error) => error && !error.data?.approvalId,
-            )?.message ?? "",
+          {localizeAccountErrorOrFallback(
+            add.error.message,
             locale,
+            t("errorRecovery.generic"),
           )}
         </p>
       )}
+      {(() => {
+        if (!catalogError) return null;
+        const isConflict = catalogError.data?.code === "CONFLICT";
+        const isNotFound = catalogError.data?.code === "NOT_FOUND";
+        const message = localizeAccountErrorOrFallback(
+          catalogError.message,
+          locale,
+          isNotFound
+            ? t("errorRecovery.notFound")
+            : isConflict
+              ? t("errorRecovery.conflict")
+              : t("errorRecovery.generic"),
+        );
+        if (isConflict || isNotFound) {
+          return (
+            <InlineNotice
+              tone="error"
+              announcement={readError || refreshError ? "status" : "alert"}
+              action={
+                <button
+                  type="button"
+                  className="btn-secondary control-compact"
+                  disabled={
+                    refreshing ||
+                    add.isPending ||
+                    reorder.isPending ||
+                    del.isPending ||
+                    setEnabled.isPending
+                  }
+                  onClick={() => void reloadOnConflict()}
+                >
+                  {t("profileCompletion.reload")}
+                </button>
+              }
+            >
+              {message}
+            </InlineNotice>
+          );
+        }
+        return (
+          <p role="alert" className="text-sm text-red-600">
+            {message}
+          </p>
+        );
+      })()}
     </section>
   );
 }

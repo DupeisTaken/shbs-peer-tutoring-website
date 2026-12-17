@@ -159,12 +159,19 @@ const fixture = vi.hoisted(() => {
     invalidateActivitySummary: vi.fn<() => Promise<void>>(),
     readOnly: false,
     targetSuspended: false,
+    targetProfileVersion: 5,
     suspendError: null as null | {
       message: string;
       data?: { code?: string; approvalId?: string };
     },
+    suspendReset: vi.fn(),
     suspendUser: vi.fn(),
     suspendOnSuccess: undefined as undefined | (() => Promise<void> | void),
+    reinstateError: null as null | {
+      message: string;
+      data?: { code?: string; approvalId?: string };
+    },
+    reinstateReset: vi.fn(),
     reinstateUser: vi.fn(),
     promptText: vi.fn(),
     refetch: vi.fn(),
@@ -336,6 +343,7 @@ vi.mock("~/trpc/react", async () => {
                         isSelf: fixture.targetSelf,
                         role: fixture.targetRole,
                         suspended: fixture.targetSuspended,
+                        profileVersion: fixture.targetProfileVersion,
                         tutorId: null,
                         tutorStatus: null,
                         tuteeMember: false,
@@ -450,12 +458,19 @@ vi.mock("~/trpc/react", async () => {
           },
         },
         suspendUser: {
-          useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+          useMutation: (opts?: {
+            onSuccess?: () => Promise<void> | void;
+            onSettled?: () => void;
+          }) => {
             fixture.suspendOnSuccess = opts?.onSuccess;
             return {
-              mutate: fixture.suspendUser,
+              mutate: (input: unknown) => {
+                fixture.suspendUser(input);
+                opts?.onSettled?.();
+              },
               isPending: false,
               error: fixture.suspendError,
+              reset: fixture.suspendReset,
             };
           },
         },
@@ -463,7 +478,8 @@ vi.mock("~/trpc/react", async () => {
           useMutation: () => ({
             mutateAsync: fixture.reinstateUser,
             isPending: false,
-            error: null,
+            error: fixture.reinstateError,
+            reset: fixture.reinstateReset,
           }),
         },
         decideAppeal: {
@@ -670,9 +686,17 @@ beforeEach(() => {
   fixture.targetRole = "ADMIN";
   fixture.readOnly = false;
   fixture.targetSuspended = false;
+  fixture.targetProfileVersion = 5;
   fixture.suspendError = null;
+  fixture.suspendReset.mockReset().mockImplementation(() => {
+    fixture.suspendError = null;
+  });
   fixture.suspendUser.mockClear();
   fixture.suspendOnSuccess = undefined;
+  fixture.reinstateError = null;
+  fixture.reinstateReset.mockReset().mockImplementation(() => {
+    fixture.reinstateError = null;
+  });
   fixture.reinstateUser.mockReset().mockResolvedValue({ ok: true });
   fixture.promptText.mockReset();
   fixture.invalidateNavQueueCounts.mockReset().mockResolvedValue(undefined);
@@ -1936,6 +1960,7 @@ it.each(["HEAD", "ADMIN", "COORDINATOR"])(
         expect.objectContaining({
           canApply: true,
           isHead: role === "HEAD",
+          profileVersion: 5,
         }),
       );
     }
@@ -2396,4 +2421,182 @@ it("recovers from a failed post-suspendUser cache refresh with a read-only Retry
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(fixture.suspendUser).not.toHaveBeenCalled();
   expect(fixture.invalidateNavQueueCounts).toHaveBeenCalledTimes(2);
+});
+
+it("captures baseline profileVersion before suspendUser prompt and offers read-only Refresh list on CONFLICT (#1274)", async () => {
+  fixture.targetRole = "VIEWER";
+  fixture.targetSuspended = false;
+  fixture.targetProfileVersion = 5;
+  let resolvePrompt!: (reason: string | null) => void;
+  fixture.promptText.mockImplementationOnce(
+    () =>
+      new Promise<string | null>((resolve) => {
+        resolvePrompt = resolve;
+      }),
+  );
+  const view = mount();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.users.suspend }),
+  );
+
+  // Background refetch bumps profileVersion 5 -> 9 while the prompt dialog is open.
+  fixture.targetProfileVersion = 9;
+  view.rerender(<UsersPage />);
+
+  await act(async () => {
+    resolvePrompt("Suspicious activity");
+  });
+
+  // Must send the baseline version 5 captured when opening the prompt, not 9.
+  expect(fixture.suspendUser).toHaveBeenCalledExactlyOnceWith({
+    userId: "synthetic-management",
+    reason: "Suspicious activity",
+    expectedProfileVersion: 5,
+  });
+
+  // CONFLICT shows an alert with a read-only Refresh list button.
+  fixture.suspendError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  view.rerender(<UsersPage />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "This changed since you loaded it",
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.actionReview.retry }),
+  );
+  await waitFor(() => expect(fixture.suspendReset).toHaveBeenCalledTimes(1));
+  expect(fixture.invalidateNavQueueCounts).toHaveBeenCalledTimes(1);
+  expect(fixture.suspendUser).toHaveBeenCalledTimes(1);
+});
+
+it("captures baseline profileVersion when opening reinstateUser review and keeps it pinned on CONFLICT (#1274)", async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute("open");
+  };
+  fixture.targetRole = "VIEWER";
+  fixture.targetSuspended = true;
+  fixture.targetProfileVersion = 5;
+  const conflict = Object.assign(
+    new Error("This changed since you loaded it — refresh and try again."),
+    { data: { code: "CONFLICT" } },
+  );
+  fixture.reinstateUser.mockRejectedValue(conflict);
+  const view = mount();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.users.reinstate }),
+  );
+  const dialog = screen.getByRole("dialog");
+
+  // Background refetch bumps profileVersion 5 -> 11 while the review dialog is open.
+  fixture.targetProfileVersion = 11;
+  view.rerender(<UsersPage />);
+
+  fireEvent.change(
+    within(dialog).getByLabelText(
+      new RegExp(`^${messages.actionReview.reasonLabel}`),
+    ),
+    { target: { value: "Appeal verified" } },
+  );
+  advanceDelay();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.admin.users.reinstate }),
+  );
+
+  await waitFor(() =>
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      "This changed since you loaded it",
+    ),
+  );
+  expect(fixture.reinstateUser).toHaveBeenCalledWith({
+    userId: "synthetic-management",
+    reason: "Appeal verified",
+    expectedProfileVersion: 5,
+  });
+
+  // Retrying inside the open modal MUST still send baseline 5, never silently adopting 11.
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.admin.users.reinstate }),
+  );
+  await waitFor(() => expect(fixture.reinstateUser).toHaveBeenCalledTimes(2));
+  expect(fixture.reinstateUser).toHaveBeenLastCalledWith({
+    userId: "synthetic-management",
+    reason: "Appeal verified",
+    expectedProfileVersion: 5,
+  });
+
+  // Closing the modal after CONFLICT surfaces the page-level read-only Refresh list recovery.
+  fixture.reinstateError = {
+    message: conflict.message,
+    data: { code: "CONFLICT" },
+  };
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: messages.actionReview.cancel }),
+  );
+  view.rerender(<UsersPage />);
+
+  // First Refresh list attempt fails -> transitions to single warning alert and locks Reinstate.
+  fixture.invalidateNavQueueCounts.mockRejectedValueOnce(
+    new Error("Transient refresh failure"),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.actionReview.retry }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      messages.managementRecovery.refreshFailed.replace(
+        "{section}",
+        messages.admin.users.title,
+      ),
+    ),
+  );
+  // Even when accounts.error is also set, suppress duplicate QueryFeedback alert.
+  fixture.accountsError = { message: "Accounts fetch failed" };
+  view.rerender(<UsersPage />);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: messages.admin.users.reinstate,
+    }).disabled,
+  ).toBe(true);
+  expect(fixture.reinstateReset).toHaveBeenCalledTimes(1);
+
+  // Retrying Users & Roles refresh succeeds -> clears both refreshFailed and CONFLICT error without replaying.
+  fixture.accountsError = null;
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.managementRecovery.retry.replace(
+        "{section}",
+        messages.admin.users.title,
+      ),
+    }),
+  );
+  await waitFor(() => expect(fixture.reinstateReset).toHaveBeenCalledTimes(2));
+  expect(fixture.invalidateNavQueueCounts).toHaveBeenCalledTimes(2);
+  expect(fixture.reinstateUser).toHaveBeenCalledTimes(2);
+});
+
+it("forwards expectedProfileVersion: 0 on suspendUser when version is 0 (#1274)", async () => {
+  fixture.targetRole = "VIEWER";
+  fixture.targetSuspended = false;
+  fixture.targetProfileVersion = 0;
+  fixture.promptText.mockResolvedValueOnce("Initial review");
+  mount();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.admin.users.suspend }),
+  );
+  await waitFor(() =>
+    expect(fixture.suspendUser).toHaveBeenCalledExactlyOnceWith({
+      userId: "synthetic-management",
+      reason: "Initial review",
+      expectedProfileVersion: 0,
+    }),
+  );
 });

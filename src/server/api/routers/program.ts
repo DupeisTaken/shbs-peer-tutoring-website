@@ -882,6 +882,7 @@ export const programRouter = createTRPCRouter({
           key,
           enabled: row?.enabled ?? DEFAULT_FEATURES[key],
           pending: row?.pendingEnabled ?? null,
+          revision: row?.revision ?? 0,
         };
       }),
     };
