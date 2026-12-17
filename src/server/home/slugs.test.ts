@@ -180,6 +180,9 @@ describe("CMS image reference matching (#1263)", () => {
     expect(homeContentReferencesImage("heroImageId", "img-1", "img-1")).toBe(
       true,
     );
+    expect(homeContentReferencesImage("heroImage", "img-1", "img-1")).toBe(
+      true,
+    );
     expect(homeContentReferencesImage("heroImageId", " img-1 ", "img-1")).toBe(
       true,
     );

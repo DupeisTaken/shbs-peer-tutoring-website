@@ -107,11 +107,6 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Owner of a block layout: the landing page, or a custom page by id. */
 const ownerInput = z.string().regex(/^(landing|page:[a-z0-9]+)$/);
 
-const HOME_IMAGE_FIELD_KEYS = new Set(
-  HOME_FIELDS.filter((field) => field.kind === "image").map(
-    (field) => field.key,
-  ),
-);
 const DRAFT_BASELINE_KEYS = new Set(["_destinationBaseline"]);
 
 function escapeRegExp(value: string): string {
@@ -134,11 +129,11 @@ export function textReferencesImageUrl(text: string, imageId: string): boolean {
 
 /** Checks whether a HomeContent (key, value) entry references `imageId`. */
 export function homeContentReferencesImage(
-  key: string,
+  _key: string,
   value: string,
   imageId: string,
 ): boolean {
-  if (HOME_IMAGE_FIELD_KEYS.has(key) && value.trim() === imageId) {
+  if (imageId && value.trim() === imageId) {
     return true;
   }
   return textReferencesImageUrl(value, imageId);

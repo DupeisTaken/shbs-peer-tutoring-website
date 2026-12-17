@@ -13,6 +13,7 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "./transactions";
+import { databaseScope } from "./db-scope";
 import { lockUsernameNamespace } from "./auth/username";
 import { lockCatalogue } from "./qualifications";
 import { lockAccountProfile, updateAccountProfile } from "./account-profile";
@@ -38,7 +39,10 @@ import {
 } from "./program/profile-policy";
 import { getFeatures } from "./program/features";
 import { getProgramTimeZone } from "./program/time-zone";
-import { settleContinuationOpening } from "./program/continuation-opening";
+import {
+  continuationOpeningDue,
+  settleContinuationOpening,
+} from "./program/continuation-opening";
 import { lockSessionPlanning } from "./session-planning";
 import {
   attemptContinuationAssignment,
@@ -105,7 +109,9 @@ async function currentActor(
   return user;
 }
 
-/** Status is an ownership-scoped read. Clock settlement records a past fact, never grants a new hour. */
+/** Status is an ownership-scoped read. Read-only callers derive an unsettled
+ * opening from `continuationOpeningDue` without taking period/term write locks;
+ * admitted mutations still persist it through `settleContinuationOpening`. */
 async function continuationContext(
   tx: TransactionDb,
   userId: string,
@@ -352,7 +358,9 @@ async function continuationContext(
     request.verificationDueAt <= now
   )
     fieldsRequired.push("requestReview");
-  const openedAt = term?.signupFirstOpenedAt ?? null;
+  const openedAt =
+    term?.signupFirstOpenedAt ??
+    (term ? continuationOpeningDue(term, now) : null);
   const expiresAt = openedAt ? new Date(+openedAt + 3_600_000) : null;
   const recruitment = term
     ? recruitmentStatus(recruitmentWindow(term, "tutee"), +now)
@@ -499,10 +507,18 @@ export async function continuationStatus(
   locale?: string,
 ) {
   await expireStudentRequests(db);
-  return inTransaction(db, async (tx) => {
-    await lockContinuation(tx);
-    return (await continuationContext(tx, userId, locale)).public;
-  });
+  const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
+  return inTransaction(
+    db,
+    async (tx) => {
+      if (ownsTransaction) {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      }
+      return (await continuationContext(tx, userId, locale, false, false))
+        .public;
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 export async function continuationReceipt(
@@ -510,11 +526,22 @@ export async function continuationReceipt(
   userId: string,
   clientKey: string,
 ) {
+  const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
+  // Use ReadCommitted (not RepeatableRead) so the lookup after waiting on the
+  // per-key advisory lock observes a receipt committed by an in-flight
+  // joinContinuation; RepeatableRead would freeze its snapshot before the wait.
+  // SET TRANSACTION READ ONLY guarantees zero table writes (including
+  // UsernameNamespaceGuard) while still permitting pg_advisory_xact_lock.
   return inTransaction(db, async (tx) => {
-    // Wait behind an in-flight submission before reporting that no receipt exists.
-    await lockContinuation(tx);
+    if (ownsTransaction) {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+    }
+    // Reject unauthorized or departed callers before acquiring any lock.
+    await currentActor(tx, userId, false);
+    // Wait behind an in-flight submission for this key before reporting null.
     await lockEntity(tx, `student-continuation:${userId}:${clientKey}`);
-    await currentActor(tx, userId);
+    // Re-verify eligibility after waiting in case account status changed mid-flight.
+    await currentActor(tx, userId, false);
     const row = await tx.studentContinuationReceipt.findUnique({
       where: { userId_clientKey: { userId, clientKey } },
     });

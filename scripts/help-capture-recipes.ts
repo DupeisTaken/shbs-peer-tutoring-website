@@ -1107,7 +1107,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
       {
         kind: "click",
         selector:
-          '[role="tabpanel"] article[id^="request-survey-"] header button[aria-expanded="false"]',
+          '[role="tabpanel"] article[id^="request-survey-"] header button[aria-expanded="false"]:not([aria-haspopup])',
         optional: true,
       },
       { kind: "waitFor", selector: '[role="tabpanel"] [role="group"] select' },
@@ -1118,7 +1118,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
     route: "/admin/requests",
     cropSelector: "main",
     readySelector:
-      '[role="tabpanel"] article[id^="request-survey-"] header > div:last-child > button:first-child',
+      '[role="tabpanel"] article[id^="request-survey-"] header > div:last-child button[aria-haspopup="menu"]',
     preCapture: [
       {
         kind: "click",
@@ -1147,7 +1147,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
       {
         kind: "click",
         selector:
-          '[role="tabpanel"] article[id^="request-survey-"] header button[aria-expanded="false"]',
+          '[role="tabpanel"] article[id^="request-survey-"] header button[aria-expanded="false"]:not([aria-haspopup])',
         optional: true,
       },
       {
@@ -1161,6 +1161,12 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
         selector: '[role="tabpanel"] article[id^="request-survey-"]',
         block: "start",
       },
+      {
+        kind: "click",
+        selector:
+          '[role="tabpanel"] article[id^="request-survey-"] header > div:last-child button[aria-haspopup="menu"]',
+        waitFor: '[role="menu"] button[role="menuitem"]',
+      },
     ],
     callouts: [
       {
@@ -1170,7 +1176,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
       },
       {
         selector:
-          '[role="tabpanel"] article[id^="request-survey-"] header > div:last-child button[aria-haspopup="dialog"]',
+          '[role="menu"] div:has(+ div.border-t) > button[role="menuitem"]',
         label: { en: "Edit signup answers", zh: "编辑报名回答" },
       },
     ],

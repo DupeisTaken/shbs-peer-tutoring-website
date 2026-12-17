@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { HelpArticle, HelpText } from "../src/lib/help/types";
+import type { HelpArticle, HelpLocale, HelpText } from "../src/lib/help/types";
 import type { HelpScreenshot } from "../src/lib/help/screenshots";
 import {
   stepForCaptureView,
@@ -14,6 +14,181 @@ import { validatePublishedCaptureRoute } from "../src/lib/help/capture-route";
 type ReviewedCapture = HelpScreenshot & {
   review?: { acceptedAt: string; method: string };
 };
+
+export const SUPPORTED_HELP_LOCALES: readonly HelpLocale[] = ["en", "zh"];
+
+function isSupportedHelpLocale(value: string): value is HelpLocale {
+  return (SUPPORTED_HELP_LOCALES as readonly string[]).includes(value);
+}
+
+/** Parse and validate a strict comma-separated list of supported help locales
+ * (e.g. "en", "zh", "en,zh", "zh,en"), rejecting empty entries, whitespace,
+ * duplicates, and unsupported locale codes. */
+export function parseHelpCaptureLocales(raw: string): HelpLocale[] {
+  if (!raw) {
+    throw new Error(
+      `Invalid --locales value ${JSON.stringify(raw)}: expected a comma-separated list of supported locales (${SUPPORTED_HELP_LOCALES.join(", ")})`,
+    );
+  }
+  const locales: HelpLocale[] = [];
+  const seen = new Set<HelpLocale>();
+  for (const part of raw.split(",")) {
+    if (part.length === 0 || part !== part.trim()) {
+      throw new Error(
+        `Invalid --locales value ${JSON.stringify(raw)}: empty or whitespace-padded locale entry`,
+      );
+    }
+    if (!isSupportedHelpLocale(part)) {
+      throw new Error(
+        `Unsupported help capture locale ${JSON.stringify(part)} in ${JSON.stringify(raw)} (supported: ${SUPPORTED_HELP_LOCALES.join(", ")})`,
+      );
+    }
+    if (seen.has(part)) {
+      throw new Error(
+        `Duplicate help capture locale ${JSON.stringify(part)} in ${JSON.stringify(raw)}`,
+      );
+    }
+    seen.add(part);
+    locales.push(part);
+  }
+  return locales;
+}
+
+export function normalizeRequiredHelpLocales(
+  locales?: readonly string[],
+): HelpLocale[] {
+  if (locales === undefined) return ["en"];
+  if (!Array.isArray(locales) || locales.length === 0) {
+    throw new Error(
+      `At least one supported help capture locale is required (${SUPPORTED_HELP_LOCALES.join(", ")})`,
+    );
+  }
+  const normalized: HelpLocale[] = [];
+  const seen = new Set<HelpLocale>();
+  for (const locale of locales) {
+    if (typeof locale !== "string" || !isSupportedHelpLocale(locale)) {
+      throw new Error(
+        `Unsupported help capture locale ${JSON.stringify(locale)} (supported: ${SUPPORTED_HELP_LOCALES.join(", ")})`,
+      );
+    }
+    if (seen.has(locale)) {
+      throw new Error(
+        `Duplicate help capture locale ${JSON.stringify(locale)}`,
+      );
+    }
+    seen.add(locale);
+    normalized.push(locale);
+  }
+  return normalized;
+}
+
+export type CheckHelpCapturesOptions = {
+  recordSources: boolean;
+  strictSources: boolean;
+  strictCoverage: boolean;
+  requireCaptures: boolean;
+  allowPending: boolean;
+  reviewNote: string | undefined;
+  locales: HelpLocale[] | undefined;
+};
+
+export function parseCheckHelpCapturesArgs(
+  argv: readonly string[],
+): CheckHelpCapturesOptions {
+  let recordSources = false;
+  let strictSources = false;
+  let strictCoverage = false;
+  let requireCaptures = false;
+  let allowPending = false;
+  let reviewNote: string | undefined;
+  let locales: HelpLocale[] | undefined;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--record-sources") {
+      recordSources = true;
+    } else if (arg === "--strict-sources") {
+      strictSources = true;
+    } else if (arg === "--strict-coverage") {
+      strictCoverage = true;
+    } else if (arg === "--require-captures") {
+      requireCaptures = true;
+    } else if (arg === "--allow-pending-step-captures") {
+      allowPending = true;
+    } else if (arg.startsWith("--review-note=")) {
+      reviewNote = arg.slice("--review-note=".length);
+    } else if (arg === "--locales") {
+      if (locales !== undefined) {
+        throw new Error("Duplicate --locales argument");
+      }
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith("--")) {
+        throw new Error(
+          `Missing value for --locales (expected ${SUPPORTED_HELP_LOCALES.join(", ")}, or en,zh)`,
+        );
+      }
+      locales = parseHelpCaptureLocales(next);
+      i++;
+    } else if (arg.startsWith("--locales=")) {
+      if (locales !== undefined) {
+        throw new Error("Duplicate --locales argument");
+      }
+      locales = parseHelpCaptureLocales(arg.slice("--locales=".length));
+    } else {
+      throw new Error(`Unknown check-help-captures argument: ${arg}`);
+    }
+  }
+
+  if (recordSources && !reviewNote?.trim()) {
+    throw new Error("Record a screenshot review note with --review-note=...");
+  }
+  if (recordSources && allowPending) {
+    throw new Error(
+      "Source fingerprints cannot be recorded in the pending-capture authoring mode",
+    );
+  }
+
+  return {
+    recordSources,
+    strictSources,
+    strictCoverage,
+    requireCaptures,
+    allowPending,
+    reviewNote,
+    locales,
+  };
+}
+
+/** Ensure every authored screenshot step in the catalogue resolves to a baked
+ * frame for every required locale (defaulting to ["en"]). */
+export function findMissingAuthoredScreenshots(
+  articles: readonly HelpArticle[],
+  screenshots: readonly Pick<HelpScreenshot, "id" | "locale">[],
+  { locales }: { locales?: readonly HelpLocale[] } = {},
+): string[] {
+  const requiredLocales = normalizeRequiredHelpLocales(locales);
+  const ids = new Set(
+    screenshots.map((screenshot) => `${screenshot.id}:${screenshot.locale}`),
+  );
+  const missingAuthored: string[] = [];
+  for (const article of articles) {
+    for (const [index, step] of article.steps.entries()) {
+      if (!step.screenshot) continue;
+      const canonicalId = `${article.slug}-step-${index + 1}`;
+      for (const locale of requiredLocales) {
+        if (
+          !ids.has(`${canonicalId}:${locale}`) &&
+          !ids.has(`${step.screenshot}:${locale}`)
+        ) {
+          missingAuthored.push(
+            `${canonicalId}:${locale} (authored: ${step.screenshot})`,
+          );
+        }
+      }
+    }
+  }
+  return missingAuthored;
+}
 
 export function directionsSha256(body: HelpText) {
   return createHash("sha256")
@@ -116,8 +291,22 @@ export function validateCaptureReceipt(
 export function validateStepCaptureCoverage(
   articles: readonly HelpArticle[],
   screenshots: readonly ReviewedCapture[],
-  { allowPending = false }: { allowPending?: boolean } = {},
+  {
+    allowPending = false,
+    locales,
+  }: { allowPending?: boolean; locales?: readonly HelpLocale[] } = {},
 ) {
+  const requiredLocales = normalizeRequiredHelpLocales(locales);
+  const explicitLocales = locales !== undefined;
+  const formatMissing = (
+    frameId: string,
+    stepTitleEn: string,
+    missingLocales: readonly HelpLocale[],
+  ) =>
+    explicitLocales
+      ? `${frameId} [${missingLocales.join(",")}]: ${stepTitleEn}`
+      : `${frameId}: ${stepTitleEn}`;
+
   const missing: string[] = [];
   let illustrated = 0;
   let steps = 0;
@@ -127,14 +316,17 @@ export function validateStepCaptureCoverage(
       steps++;
       const id = `${article.slug}-step-${index + 1}`;
       const frames = screenshots.filter((capture) => capture.id === id);
-      if (!frames.some((capture) => capture.locale === "en")) {
-        missing.push(`${id}: ${step.title.en}`);
+      const missingPrimaryLocales = requiredLocales.filter(
+        (locale) => !frames.some((capture) => capture.locale === locale),
+      );
+      if (frames.length > 0 && step.screenshot !== id)
+        throw new Error(
+          `Guide step is not bound to its exact capture: ${id}`,
+        );
+      if (missingPrimaryLocales.length > 0) {
+        missing.push(formatMissing(id, step.title.en, missingPrimaryLocales));
       } else {
         illustrated++;
-        if (step.screenshot !== id)
-          throw new Error(
-            `Guide step is not bound to its exact capture: ${id}`,
-          );
       }
       const supplements = step.supplementaryScreenshots ?? [];
       for (const [offset, supplementalId] of supplements.entries()) {
@@ -150,8 +342,15 @@ export function validateStepCaptureCoverage(
           offset === 0
             ? frames
             : screenshots.filter((capture) => capture.id === frameId);
-        if (offset > 0 && !captures.some((capture) => capture.locale === "en"))
-          missing.push(`${frameId}: ${step.title.en}`);
+        if (offset > 0) {
+          const missingSupplementLocales = requiredLocales.filter(
+            (locale) => !captures.some((capture) => capture.locale === locale),
+          );
+          if (missingSupplementLocales.length > 0)
+            missing.push(
+              formatMissing(frameId, step.title.en, missingSupplementLocales),
+            );
+        }
         for (const capture of captures) {
           const key = `${frameId}:${capture.locale}`;
           const binding = capture.stepBinding;

@@ -93,7 +93,10 @@ vi.mock("~/server/session-planning", () => ({
 
 import { recoveryHash } from "./capture";
 import { inspectRecoveryAssignmentEligibility } from "./adapters/assignment-eligibility";
-import { consumeRecoveryWorkflowDraft } from "./workflow-draft";
+import {
+  consumeRecoveryWorkflowDraft,
+  readRecoveryWorkflowDraft,
+} from "./workflow-draft";
 
 function makeEligibilityTx(overrides?: {
   tuteeEmail?: string | null;
@@ -608,5 +611,187 @@ describe("consumeRecoveryWorkflowDraft (#1143)", () => {
     ).rejects.toMatchObject({
       code: "CONFLICT",
     });
+  });
+
+  it("allows readRecoveryWorkflowDraft on CONSUMED drafts after confirmed adoption advances User.studentId while failing closed on revoked retained ownership, unhealthy/split Person groups, same-tutee adoption, or pending drafts (#1284)", async () => {
+    const healthyPerson = {
+      id: "person-1",
+      revision: 2,
+      mergedIntoId: null,
+      primaryUserId: "user-1",
+      resolutionState: "CLEAN",
+    };
+    const postAdoptionBinding = {
+      source: { id: "tutee-1", personId: "person-1", historyIdentityRevision: 0 },
+      direct: [],
+      retained: { userId: "user-1" },
+      person: healthyPerson,
+    };
+    const adoptedBinding = {
+      source: { id: "tutee-new", personId: "person-1", historyIdentityRevision: 0 },
+      direct: [{ id: "user-1" }],
+      retained: { userId: "user-1" },
+      person: healthyPerson,
+    };
+    mockParticipantIdentity.mockImplementation(
+      async (_tx: unknown, _kind: unknown, sourceId: string) => ({
+        binding: sourceId === "tutee-1" ? postAdoptionBinding : adoptedBinding,
+        ownerIds: ["user-1"],
+        owners: [],
+        sourceRestrictions: { blockers: [], accounts: [] },
+      }),
+    );
+
+    const consumedTx = makeDraftDb({
+      draftState: "CONSUMED",
+      draftVersion: 2,
+      draftSubmittedSurveyId: "new-survey-1",
+      survey: {
+        id: "new-survey-1",
+        email: "student@example.edu",
+        intakeTermId: "term-1",
+        submittedAt: new Date("2026-09-02T00:00:00Z"),
+        state: "OPEN",
+        confirmedAt: new Date("2026-09-02T01:00:00Z"),
+        tuteeId: "tutee-new",
+      } as never,
+    });
+    await expect(
+      readRecoveryWorkflowDraft(
+        consumedTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).resolves.toMatchObject({
+      draftId: "draft-1",
+      state: "CONSUMED",
+      version: 2,
+      submittedSurveyId: "new-survey-1",
+      answers: null,
+    });
+
+    // Pending draft with changed binding STILL fails closed with CONFLICT.
+    const pendingTx = makeDraftDb({
+      draftState: "PENDING_OWNER_REVIEW",
+      draftVersion: 1,
+    });
+    await expect(
+      readRecoveryWorkflowDraft(
+        pendingTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Consumed draft whose retained ownership was deleted STILL fails closed with CONFLICT.
+    mockParticipantIdentity.mockResolvedValueOnce({
+      binding: { ...postAdoptionBinding, retained: null },
+      ownerIds: ["user-1"],
+      owners: [],
+      sourceRestrictions: { blockers: [], accounts: [] },
+    });
+    await expect(
+      readRecoveryWorkflowDraft(
+        consumedTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Source Person primaryUserId reassigned to another user fails closed with CONFLICT.
+    mockParticipantIdentity.mockResolvedValueOnce({
+      binding: {
+        ...postAdoptionBinding,
+        person: { ...healthyPerson, primaryUserId: "other-user" },
+      },
+      ownerIds: ["user-1"],
+      owners: [],
+      sourceRestrictions: { blockers: [], accounts: [] },
+    });
+    await expect(
+      readRecoveryWorkflowDraft(
+        consumedTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Adopted Tutee with REVIEW_REQUIRED or merged/reassigned Person fails closed with CONFLICT.
+    mockParticipantIdentity
+      .mockResolvedValueOnce({
+        binding: postAdoptionBinding,
+        ownerIds: ["user-1"],
+        owners: [],
+        sourceRestrictions: { blockers: [], accounts: [] },
+      })
+      .mockResolvedValueOnce({
+        binding: {
+          ...adoptedBinding,
+          person: { ...healthyPerson, resolutionState: "REVIEW_REQUIRED" },
+        },
+        ownerIds: ["user-1"],
+        owners: [],
+        sourceRestrictions: { blockers: [], accounts: [] },
+      });
+    await expect(
+      readRecoveryWorkflowDraft(
+        consumedTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Cross-group Person split between sourceTutee and adopted Tutee fails closed with CONFLICT.
+    mockParticipantIdentity
+      .mockResolvedValueOnce({
+        binding: postAdoptionBinding,
+        ownerIds: ["user-1"],
+        owners: [],
+        sourceRestrictions: { blockers: [], accounts: [] },
+      })
+      .mockResolvedValueOnce({
+        binding: {
+          ...adoptedBinding,
+          source: {
+            id: "tutee-new",
+            personId: "person-other",
+            historyIdentityRevision: 0,
+          },
+          person: { ...healthyPerson, id: "person-other" },
+        },
+        ownerIds: ["user-1"],
+        owners: [],
+        sourceRestrictions: { blockers: [], accounts: [] },
+      });
+    await expect(
+      readRecoveryWorkflowDraft(
+        consumedTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Submitted survey pointing back to sourceTuteeId (did not advance to a distinct Tutee) fails closed.
+    const sameTuteeTx = makeDraftDb({
+      draftState: "CONSUMED",
+      draftVersion: 2,
+      draftSubmittedSurveyId: "new-survey-1",
+      survey: {
+        id: "new-survey-1",
+        email: "student@example.edu",
+        intakeTermId: "term-1",
+        submittedAt: new Date("2026-09-02T00:00:00Z"),
+        state: "OPEN",
+        confirmedAt: new Date("2026-09-02T01:00:00Z"),
+        tuteeId: "tutee-1",
+      } as never,
+    });
+    await expect(
+      readRecoveryWorkflowDraft(
+        sameTuteeTx,
+        { draftId: "draft-1" },
+        { id: "user-1" },
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
   });
 });
