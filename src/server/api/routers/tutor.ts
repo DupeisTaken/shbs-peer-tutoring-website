@@ -102,7 +102,11 @@ import {
   tutorProcedure,
 } from "~/server/api/trpc";
 import { cleanServiceHoursSum, computeSessionHours } from "~/lib/service-hours";
-import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
+import {
+  autoAbsenceCardTuteeIds,
+  isNoActualSession,
+  resolvePlannedSessionDurationMin,
+} from "~/lib/attendance-submission";
 import { semesterQuarters } from "~/lib/period";
 import {
   getActivePeriodOrNull,
@@ -538,8 +542,10 @@ export const tutorRouter = createTRPCRouter({
         pairingId: z.string().min(1),
         mergePairingIds: z.array(z.string().min(1)).max(5).optional(),
         date: z.coerce.date(),
+        tutorStatus: z.enum(TUTOR_STATUS).optional(),
+        tuteeStatuses: z.array(z.enum(TUTEE_STATUS)).max(100).optional(),
         startMin: z.number().int().min(0).max(1439).optional(),
-        endMin: z.number().int().min(1).max(1440).optional(),
+        endMin: z.number().int().min(0).max(1440).optional(),
         tuteeIds: z.array(z.string().min(1)).min(1).max(100),
         actualRoomId: roomReference.nullable().optional(),
         online: z.boolean().optional(),
@@ -597,10 +603,17 @@ export const tutorRouter = createTRPCRouter({
         return { warnings: [] as typeof result };
       }
 
-      const startMin =
-        input.startMin ?? plannedContext?.startMin ?? primary.startMin;
-      const endMin = input.endMin ?? plannedContext?.endMin ?? primary.endMin;
-      if (endMin <= startMin || endMin - startMin < 5) {
+      const noActualSession = isNoActualSession({
+        tutorStatus: input.tutorStatus ?? "PRESENT",
+        tuteeStatuses: input.tuteeStatuses ?? [],
+      });
+      const startMin = noActualSession
+        ? 0
+        : (input.startMin ?? plannedContext?.startMin ?? primary.startMin);
+      const endMin = noActualSession
+        ? 0
+        : (input.endMin ?? plannedContext?.endMin ?? primary.endMin);
+      if (!noActualSession && (endMin <= startMin || endMin - startMin < 5)) {
         return { warnings: [] as typeof result };
       }
 
@@ -616,7 +629,7 @@ export const tutorRouter = createTRPCRouter({
         }
       }
 
-      if (endMin - startMin > UNUSUAL_SESSION_DURATION_MAX_MIN) {
+      if (!noActualSession && endMin - startMin > UNUSUAL_SESSION_DURATION_MAX_MIN) {
         addWarning("unusual_duration");
       }
 
@@ -651,10 +664,12 @@ export const tutorRouter = createTRPCRouter({
         addWarning("group_needs_repair");
       }
 
-      const online = input.online ?? false;
+      const online = noActualSession ? false : (input.online ?? false);
       const actualRoomId = online
         ? null
-        : (input.actualRoomId ?? primary.roomId ?? null);
+        : noActualSession
+          ? (input.actualRoomId ?? null)
+          : (input.actualRoomId ?? primary.roomId ?? null);
       if (actualRoomId) {
         const exists = await ctx.db.room.findUnique({
           where: { id: actualRoomId },
@@ -663,27 +678,29 @@ export const tutorRouter = createTRPCRouter({
         if (!exists) addWarning("room_missing");
       }
 
-      const dayStart = new Date(`${dateKey}T00:00:00Z`);
-      const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-      const overlapping = await ctx.db.session.findFirst({
-        where: {
-          tutorId,
-          date: { gte: dayStart, lt: dayEnd },
-          startMin: { lt: endMin },
-          endMin: { gt: startMin },
-        },
-        select: {
-          id: true,
-          startMin: true,
-          endMin: true,
-          pairing: { select: { subject: true } },
-        },
-      });
-      if (overlapping) {
-        addWarning(
-          "overlapping_attendance",
-          `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`,
-        );
+      if (!noActualSession) {
+        const dayStart = new Date(`${dateKey}T00:00:00Z`);
+        const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+        const overlapping = await ctx.db.session.findFirst({
+          where: {
+            tutorId,
+            date: { gte: dayStart, lt: dayEnd },
+            startMin: { lt: endMin },
+            endMin: { gt: startMin },
+          },
+          select: {
+            id: true,
+            startMin: true,
+            endMin: true,
+            pairing: { select: { subject: true } },
+          },
+        });
+        if (overlapping) {
+          addWarning(
+            "overlapping_attendance",
+            `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`,
+          );
+        }
       }
 
       return { warnings: result };
@@ -719,9 +736,10 @@ export const tutorRouter = createTRPCRouter({
             )
             .min(1)
             .max(100),
-          // Optional overrides; default to the pairing's scheduled time.
+          // Optional overrides; default to the pairing's scheduled time (normalized to 00:00–00:00
+          // when no actual session occurred so non-held records never collide with other sessions).
           startMin: z.number().int().min(0).max(1439).optional(),
-          endMin: z.number().int().min(1).max(1440).optional(),
+          endMin: z.number().int().min(0).max(1440).optional(),
           // Where the session actually ran — the room used (defaults to the pairing's room) or
           // online. Used to match crew patrol observations to this session.
           actualRoomId: roomReference.nullable().optional(),
@@ -751,11 +769,15 @@ export const tutorRouter = createTRPCRouter({
             .optional(),
         })
         .superRefine((val, ctx) => {
+          const noActualSession = isNoActualSession({
+            tutorStatus: val.tutorStatus,
+            tuteeStatuses: val.tutees.map((row) => row.status),
+          });
           if (
             val.cohortId &&
             (val.expectedCohortVersion === undefined ||
-              val.startMin === undefined ||
-              val.endMin === undefined ||
+              (!noActualSession &&
+                (val.startMin === undefined || val.endMin === undefined)) ||
               !["PRESENT", "TUTOR_ABSENT"].includes(val.tutorStatus))
           ) {
             ctx.addIssue({
@@ -918,36 +940,44 @@ export const tutorRouter = createTRPCRouter({
           message: "Attendance cannot be submitted for an unscheduled session.",
         });
       }
-      const startMin = input.startMin ?? planned?.startMin ?? primary.startMin;
-      const endMin = input.endMin ?? planned?.endMin ?? primary.endMin;
-      if (endMin <= startMin) {
+      const noActualSession = isNoActualSession({
+        tutorStatus: input.tutorStatus,
+        tuteeStatuses: tuteeRows.map((row) => row.status),
+      });
+      // When no actual session occurred (tutor absent or all tutees absent),
+      // store 00:00–00:00 on the day so non-held records never collide with other sessions.
+      const startMin = noActualSession
+        ? 0
+        : (input.startMin ?? planned?.startMin ?? primary.startMin);
+      const endMin = noActualSession
+        ? 0
+        : (input.endMin ?? planned?.endMin ?? primary.endMin);
+      if (!noActualSession && endMin <= startMin) {
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "End time must be after start time.",
         });
       }
-      if (endMin - startMin > UNUSUAL_SESSION_DURATION_MAX_MIN) {
+      if (
+        !noActualSession &&
+        endMin - startMin > UNUSUAL_SESSION_DURATION_MAX_MIN
+      ) {
         warnings.add("unusual_duration");
       }
 
-      // Service hours for the block are computed once from the shared window.
-      const computed = computeSessionHours({
-        tutorStatus: input.tutorStatus,
-        tuteeStatuses: tuteeRows.map((t) => t.status),
-        startMin,
-        endMin,
-        date: input.date,
-      });
       const merged = ordered.length > 1;
 
       // Where the block ran: online (no room) or a physical room (defaults to the primary
-      // pairing's assigned room). Shared by every session in a merged block.
-      const online = input.online ?? false;
+      // pairing's assigned room when held; omitted when no actual session occurred).
+      // Shared by every session in a merged block.
+      const online = noActualSession ? false : (input.online ?? false);
       const actualRoomId = online
         ? null
-        : (input.actualRoomId ?? primary.roomId ?? null);
+        : noActualSession
+          ? (input.actualRoomId ?? null)
+          : (input.actualRoomId ?? primary.roomId ?? null);
 
-      const ratings = tutorAbsent
+      const ratings = noActualSession
         ? {
             ratingPreparedness: undefined,
             ratingParticipation: undefined,
@@ -1032,8 +1062,11 @@ export const tutorRouter = createTRPCRouter({
                   "This assignment was transferred. Open its current execution assignment before changing it.",
               });
             }
+            const scheduledStartMin = noActualSession
+              ? primary.startMin
+              : startMin;
             const startsAt = parseProgramDateTime(
-              `${dateKey}T${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}`,
+              `${dateKey}T${String(Math.floor(scheduledStartMin / 60)).padStart(2, "0")}:${String(scheduledStartMin % 60).padStart(2, "0")}`,
               await getProgramTimeZone(tx),
             );
             // Paused tutoring dates have no regular session unless explicitly scheduled as a dated cohort.
@@ -1083,15 +1116,31 @@ export const tutorRouter = createTRPCRouter({
           if (
             !plannedContext &&
             (currentPairing?.timeSlotId !== primary.timeSlotId ||
-              (input.startMin === undefined &&
-                (currentPairing?.startMin !== startMin ||
+              ((noActualSession || input.startMin === undefined) &&
+                (currentPairing?.startMin !==
+                  (noActualSession ? primary.startMin : startMin) ||
                   !currentPairing?.scheduleConfirmed)) ||
-              (input.endMin === undefined &&
-                (currentPairing?.endMin !== endMin ||
+              ((noActualSession || input.endMin === undefined) &&
+                (currentPairing?.endMin !==
+                  (noActualSession ? primary.endMin : endMin) ||
                   !currentPairing?.scheduleConfirmed)))
           ) {
             warnings.add("source_changed");
           }
+          // Compute service hours inside the transaction from locked schedule reads so
+          // concurrent pairing/slot changes cannot produce stale unexcused no-show credit.
+          const plannedDurationMin = resolvePlannedSessionDurationMin({
+            planningCohort: plannedContext ?? planned,
+            pairing: currentPairing ?? primary,
+          });
+          const computed = computeSessionHours({
+            tutorStatus: input.tutorStatus,
+            tuteeStatuses: tuteeRows.map((t) => t.status),
+            startMin,
+            endMin,
+            date: input.date,
+            plannedDurationMin,
+          });
           const rosterKey = (rows: readonly { tuteeId: string }[]) =>
             rows
               .map((row) => row.tuteeId)
@@ -1212,30 +1261,34 @@ export const tutorRouter = createTRPCRouter({
               warnings.add("room_missing");
             }
           }
-          const dayStart = new Date(`${dateKey}T00:00:00Z`);
-          const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-          const overlapping = await tx.session.findFirst({
-            where: {
-              tutorId,
-              date: { gte: dayStart, lt: dayEnd },
-              startMin: { lt: endMin },
-              endMin: { gt: startMin },
-            },
-            select: {
-              id: true,
-              startMin: true,
-              endMin: true,
-              pairing: { select: { subject: true } },
-            },
-          });
           let overlapDetail: string | null = null;
-          if (overlapping) {
-            warnings.add("overlapping_attendance");
-            overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
+          if (!noActualSession) {
+            const dayStart = new Date(`${dateKey}T00:00:00Z`);
+            const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+            const overlapping = await tx.session.findFirst({
+              where: {
+                tutorId,
+                date: { gte: dayStart, lt: dayEnd },
+                startMin: { lt: endMin },
+                endMin: { gt: startMin },
+              },
+              select: {
+                id: true,
+                startMin: true,
+                endMin: true,
+                pairing: { select: { subject: true } },
+              },
+            });
+            if (overlapping) {
+              warnings.add("overlapping_attendance");
+              overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
+            }
           }
-          // For sessions >= 5 minutes with submission warnings, auto-null service hours and
-          // pend admin review; sessions < 5 minutes do not warn admins (and already earn 0 hours).
-          const triggerReview = warnings.size > 0 && computed.durationMin >= 5;
+          // For sessions >= 5 minutes (or non-held 00:00–00:00 records with non-time
+          // warnings such as missing room or schedule drift), auto-null service hours and
+          // pend admin review; held sessions < 5 minutes do not warn admins (and already earn 0 hours).
+          const triggerReview =
+            warnings.size > 0 && (noActualSession || computed.durationMin >= 5);
           const sessionIds: string[] = [];
           let primaryId = "";
           for (const [i, p] of ordered.entries()) {

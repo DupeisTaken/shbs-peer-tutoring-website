@@ -8,7 +8,10 @@ import { useRouter } from "next/navigation";
 import { z } from "zod";
 import { api } from "~/trpc/react";
 import { hmToMin, minToHm } from "~/lib/time";
-import { attendanceRatingField } from "~/lib/attendance-submission";
+import {
+  attendanceRatingField,
+  isNoActualSession,
+} from "~/lib/attendance-submission";
 import {
   isOddSessionTime,
   type AttendanceSubmissionWarning,
@@ -29,6 +32,7 @@ import {
   participantNameLabel,
 } from "~/app/_components/participant-name";
 import type { AgendaCohort } from "~/app/_components/session-agenda";
+import ratingStyles from "~/app/_components/attendance-ratings.module.css";
 
 const TUTOR_STATUS_VALUES = ["PRESENT", "TUTOR_ABSENT"] as const;
 const LIKERT_VALUES = [1, 2, 3, 4, 5] as const;
@@ -40,8 +44,8 @@ const TUTEE_STATUS_VALUES = [
 type TuteeStatus = (typeof TUTEE_STATUS_VALUES)[number];
 const RATING_FIELDS = [
   "ratingPreparedness",
-  "ratingParticipation",
   "ratingUnderstanding",
+  "ratingParticipation",
   "ratingBehavior",
   "ratingProgress",
 ] as const;
@@ -50,8 +54,8 @@ const formSchema = z.object({
   date: z.string().min(1),
   tutorStatus: z.enum(TUTOR_STATUS_VALUES),
   tutorAbsentReason: z.string().optional(),
-  startTime: z.string().min(1),
-  endTime: z.string().min(1),
+  startTime: z.string().optional().default(""),
+  endTime: z.string().optional().default(""),
   ratingPreparedness: attendanceRatingField,
   ratingParticipation: attendanceRatingField,
   ratingUnderstanding: attendanceRatingField,
@@ -233,6 +237,7 @@ export function AttendanceForm({
     handleSubmit,
     control,
     setValue,
+    clearErrors,
     formState: { errors },
   } = useForm<FormInputs, unknown, FormValues>({
     resolver: zodResolver(formSchema),
@@ -275,8 +280,11 @@ export function AttendanceForm({
   const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
   useEffect(() => {
-    if (!open) resetValidation();
-  }, [open, resetValidation]);
+    if (!open) {
+      resetValidation();
+      clearErrors();
+    }
+  }, [open, resetValidation, clearErrors]);
   const held = tutorStatus !== "TUTOR_ABSENT";
   const selectedPairing = { id: snapshot.primaryPairingId };
   const unionTutees = snapshot.tutees.map((learner) => ({
@@ -286,12 +294,17 @@ export function AttendanceForm({
       user: null as { username: string | null } | null,
     },
   }));
+  const effectiveTuteeStatuses = held
+    ? unionTutees.map(
+        (learner) => tuteeState[learner.tuteeId]?.status ?? "PRESENT",
+      )
+    : [];
+  const noActualSession = isNoActualSession({
+    tutorStatus,
+    tuteeStatuses: effectiveTuteeStatuses,
+  });
   const anyTuteePresent =
-    held &&
-    unionTutees.some(
-      (learner) =>
-        (tuteeState[learner.tuteeId]?.status ?? "PRESENT") === "PRESENT",
-    );
+    held && effectiveTuteeStatuses.some((status) => status === "PRESENT");
   const ratingsByField: Record<(typeof RATING_FIELDS)[number], unknown> = {
     ratingPreparedness,
     ratingParticipation,
@@ -301,12 +314,12 @@ export function AttendanceForm({
   };
   const tutorAbsentReasonMissing =
     tutorStatus === "TUTOR_ABSENT" && !tutorAbsentReason?.trim();
-  const startTimeMissing = !startTime;
-  const endTimeMissing = !endTime;
+  const startTimeMissing = !noActualSession && !startTime;
+  const endTimeMissing = !noActualSession && !endTime;
   const endTimeInvalidRange = (() => {
-    if (startTimeMissing || endTimeMissing) return false;
-    const sMin = hmToMin(startTime);
-    const eMin = endTime === "00:00" && sMin > 0 ? 1440 : hmToMin(endTime);
+    if (noActualSession || startTimeMissing || endTimeMissing) return false;
+    const sMin = hmToMin(startTime ?? "");
+    const eMin = endTime === "00:00" && sMin > 0 ? 1440 : hmToMin(endTime ?? "");
     return eMin <= sMin;
   })();
   const endTimeInvalid = endTimeMissing || endTimeInvalidRange;
@@ -437,24 +450,37 @@ export function AttendanceForm({
       showFormError(t("tutor.attendance.errors.cardReason"));
       return;
     }
-    const startMin = hmToMin(values.startTime);
-    const endMin =
-      values.endTime === "00:00" && startMin > 0
-        ? 1440
-        : hmToMin(values.endTime);
-    if (endMin <= startMin) {
-      markAttempted();
-      // Canonical server error string localized across all locales by StatusToast.
-      showFormError("End time must be after start time.");
-      return;
+    const noSession = isNoActualSession({
+      tutorStatus: status,
+      tuteeStatuses: tutorAbsent ? [] : tutees.map((row) => row.status),
+    });
+    let startMin = 0;
+    let endMin = 0;
+    if (!noSession) {
+      if (!values.startTime || !values.endTime) {
+        markAttempted();
+        showFormError(validationText("requiredField"));
+        return;
+      }
+      startMin = hmToMin(values.startTime);
+      endMin =
+        values.endTime === "00:00" && startMin > 0
+          ? 1440
+          : hmToMin(values.endTime);
+      if (endMin <= startMin) {
+        markAttempted();
+        // Canonical server error string localized across all locales by StatusToast.
+        showFormError("End time must be after start time.");
+        return;
+      }
     }
+    const startLabel = noSession ? "00:00" : values.startTime;
+    const endLabel = noSession ? "00:00" : values.endTime;
     resetValidation();
     setFormError(null);
-    const effectiveOnline = tutorAbsent ? snapshot.online : online;
-    const effectiveRoomId = tutorAbsent
-      ? snapshot.online
-        ? null
-        : (snapshot.roomId ?? null)
+    const effectiveOnline = noSession ? false : online;
+    const effectiveRoomId = noSession
+      ? null
       : online
         ? null
         : actualRoomId || null;
@@ -470,17 +496,18 @@ export function AttendanceForm({
       tutees,
       startMin,
       endMin,
-      ratingPreparedness: tutorAbsent ? undefined : values.ratingPreparedness,
-      ratingParticipation: tutorAbsent ? undefined : values.ratingParticipation,
-      ratingUnderstanding: tutorAbsent ? undefined : values.ratingUnderstanding,
-      ratingBehavior: tutorAbsent ? undefined : values.ratingBehavior,
-      ratingProgress: tutorAbsent ? undefined : values.ratingProgress,
+      ratingPreparedness: noSession ? undefined : values.ratingPreparedness,
+      ratingParticipation: noSession ? undefined : values.ratingParticipation,
+      ratingUnderstanding: noSession ? undefined : values.ratingUnderstanding,
+      ratingBehavior: noSession ? undefined : values.ratingBehavior,
+      ratingProgress: noSession ? undefined : values.ratingProgress,
       comments: values.comments.trim(),
       actualRoomId: effectiveRoomId,
       online: effectiveOnline,
       cards: cardList.length ? cardList : undefined,
     };
     const oddEditedTime =
+      !noSession &&
       endMin > startMin &&
       isOddSessionTime(startMin, endMin) &&
       (startMin !== snapshot.startMin || endMin !== snapshot.endMin);
@@ -491,8 +518,8 @@ export function AttendanceForm({
           payload,
           warnings: [],
           oddEditedTime: true,
-          startLabel: values.startTime,
-          endLabel: values.endTime,
+          startLabel,
+          endLabel,
         });
         return;
       }
@@ -506,13 +533,15 @@ export function AttendanceForm({
       detail?: string;
     }[] = [];
     try {
-      if (tutees.length > 0 && endMin > startMin) {
+      if (tutees.length > 0 && (noSession || endMin > startMin)) {
         const checked = await checkWarningsUtil.fetch(
           {
             cohortId: payload.cohortId,
             expectedCohortVersion: payload.expectedCohortVersion,
             pairingId: payload.pairingId,
             date: payload.date,
+            tutorStatus: payload.tutorStatus,
+            tuteeStatuses: tutees.map((row) => row.status),
             startMin: payload.startMin,
             endMin: payload.endMin,
             tuteeIds: tutees.map((row) => row.tuteeId),
@@ -534,8 +563,8 @@ export function AttendanceForm({
         payload,
         warnings: serverWarnings,
         oddEditedTime,
-        startLabel: values.startTime,
-        endLabel: values.endTime,
+        startLabel,
+        endLabel,
       });
       return;
     }
@@ -544,7 +573,7 @@ export function AttendanceForm({
   if (!open) return null;
   return (
     <ProfileDialog
-      size="wide"
+      size="default"
       title={planning("attendanceTitle", {
         subjects: snapshot.subjects.join(" + "),
       })}
@@ -554,7 +583,7 @@ export function AttendanceForm({
       }}
     >
       {readBlocked && (
-        <div className="mb-3">
+        <div className="mb-4">
           <InlineNotice
             tone="warning"
             announcement="alert"
@@ -575,18 +604,18 @@ export function AttendanceForm({
         </div>
       )}
       <p className="muted mb-3 text-sm">{planning("attendanceContext")}</p>
-      <p className="mb-3 font-medium">
-        {snapshot.subjects.join(" + ")} · {snapshot.date} ·{" "}
-        {minToHm(snapshot.startMin)}–{minToHm(snapshot.endMin)}
-      </p>
-      <p className="mb-4 flex flex-wrap gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <p className="font-medium text-slate-900 tabular-nums">
+          {snapshot.subjects.join(" + ")} · {snapshot.date} ·{" "}
+          {minToHm(snapshot.startMin)}–{minToHm(snapshot.endMin)}
+        </p>
         <span className="badge-slate">
           {planning(snapshot.kind === "EXTRA" ? "extra" : "regular")}
         </span>
         {snapshot.rescheduled && (
           <span className="badge">{planning("rescheduled")}</span>
         )}
-      </p>
+      </div>
       <p className="muted mb-5 text-sm">{planning("actualHelp")}</p>
       <form
         ref={containerRef}
@@ -616,331 +645,365 @@ export function AttendanceForm({
         <fieldset
           disabled={busy || submit.isSuccess || readBlocked}
           aria-busy={busy}
-          className="min-w-0 space-y-6"
+          className="min-w-0 space-y-5"
         >
-          <label className="block space-y-1">
-            <span className="label">{t("tutor.attendance.tutorStatus")}</span>
-            <select {...register("tutorStatus")} className="select">
-              {TUTOR_STATUS_VALUES.map((status) => (
-                <option key={status} value={status}>
-                  {planning(status === "PRESENT" ? "held" : "absence")}
-                </option>
-              ))}
-            </select>
-          </label>
-          {tutorStatus === "TUTOR_ABSENT" && (
-            <div className="space-y-1">
-              <label
-                htmlFor="attendance-tutor-absent-reason"
-                className="label"
-              >
-                {t("tutor.attendance.tutorAbsentReason")}{" "}
-                <FieldRequirement state="required" />
-              </label>
-              <input
-                id="attendance-tutor-absent-reason"
-                {...register("tutorAbsentReason")}
-                aria-invalid={
-                  attempted && tutorAbsentReasonMissing ? true : undefined
-                }
-                aria-describedby={
-                  attempted && tutorAbsentReasonMissing
-                    ? "attendance-tutor-absent-error"
-                    : undefined
-                }
-                className="input"
-              />
-              <FieldError id="attendance-tutor-absent-error">
-                {attempted && tutorAbsentReasonMissing
-                  ? t("tutor.attendance.errors.absenceReason")
-                  : null}
-              </FieldError>
-            </div>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label htmlFor="attendance-start" className="label">
-                {t("tutor.attendance.start")}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="attendance-start"
-                  type="time"
-                  {...register("startTime")}
-                  aria-invalid={
-                    attempted && startTimeMissing ? true : undefined
-                  }
-                  aria-describedby={
-                    attempted && startTimeMissing
-                      ? "attendance-start-error"
-                      : undefined
-                  }
-                  className="input min-w-0 flex-1"
-                />
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={() => setValue("startTime", nowHm())}
-                >
-                  {t("tutor.attendance.now")}
-                </button>
-              </div>
-              <FieldError id="attendance-start-error">
-                {attempted && startTimeMissing
-                  ? validationText("requiredField")
-                  : null}
-              </FieldError>
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="attendance-end" className="label">
-                {t("tutor.attendance.end")}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  id="attendance-end"
-                  type="time"
-                  {...register("endTime")}
-                  aria-invalid={attempted && endTimeInvalid ? true : undefined}
-                  aria-describedby={
-                    attempted && endTimeInvalid
-                      ? "attendance-end-error"
-                      : undefined
-                  }
-                  className="input min-w-0 flex-1"
-                />
-                <button
-                  type="button"
-                  className="btn-secondary btn-sm"
-                  onClick={() => setValue("endTime", nowHm())}
-                >
-                  {t("tutor.attendance.now")}
-                </button>
-              </div>
-              <FieldError id="attendance-end-error">
-                {attempted && endTimeMissing
-                  ? validationText("requiredField")
-                  : attempted && endTimeInvalidRange
-                    ? validationText("invalidTimeRange")
-                    : null}
-              </FieldError>
-            </div>
-          </div>
-          {/* Where the session ran — the room used (or online). Lets the crew validate attendance.
-              Multiple sessions may share a room at the same time in attendance surveys. */}
-          {selectedPairing && held && (
-            <div className="space-y-1">
-              <label className="label" htmlFor="attendance-room-used">
-                {t("tutor.attendance.roomUsed")}
-              </label>
-              <div className="flex flex-wrap items-center gap-3">
+          {/* Attendance: tutor status + per-tutee rows */}
+          <div className="space-y-4 border-t border-slate-200 pt-5">
+            <div className="space-y-4">
+              <label className="block space-y-1">
+                <span className="label">{t("tutor.attendance.tutorStatus")}</span>
                 <select
-                  id="attendance-room-used"
-                  value={actualRoomId}
-                  onChange={(e) => setActualRoomId(e.target.value)}
-                  disabled={online}
-                  className="select field-auto min-w-44"
+                  {...register("tutorStatus")}
+                  className="select sm:field-auto sm:min-w-48"
                 >
-                  <option value="">{t("tutor.attendance.roomUnset")}</option>
-                  {(roomsQuery.data ?? []).map((rm) => (
-                    <option key={rm.id} value={rm.id}>
-                      {rm.name}
+                  {TUTOR_STATUS_VALUES.map((status) => (
+                    <option key={status} value={status}>
+                      {planning(status === "PRESENT" ? "held" : "absence")}
                     </option>
                   ))}
                 </select>
-                <label className="flex min-h-11 items-center gap-2 text-sm lg:min-h-10">
+              </label>
+              {tutorStatus === "TUTOR_ABSENT" && (
+                <div className="space-y-1">
+                  <label
+                    htmlFor="attendance-tutor-absent-reason"
+                    className="label"
+                  >
+                    {t("tutor.attendance.tutorAbsentReason")}{" "}
+                    <FieldRequirement state="required" />
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={online}
-                    onChange={(e) => setOnline(e.target.checked)}
-                    className="accent-accent-600"
+                    id="attendance-tutor-absent-reason"
+                    {...register("tutorAbsentReason")}
+                    aria-invalid={
+                      attempted && tutorAbsentReasonMissing ? true : undefined
+                    }
+                    aria-describedby={
+                      attempted && tutorAbsentReasonMissing
+                        ? "attendance-tutor-absent-error"
+                        : undefined
+                    }
+                    className="input"
                   />
-                  <span>{t("tutor.attendance.online")}</span>
-                </label>
+                  <FieldError id="attendance-tutor-absent-error">
+                    {attempted && tutorAbsentReasonMissing
+                      ? t("tutor.attendance.errors.absenceReason")
+                      : null}
+                  </FieldError>
+                </div>
+              )}
+            </div>
+
+            {/* Per-tutee attendance: compact legacy rows with native selects; excused reason
+                sits cleanly inline beside the select on desktop without stretching other rows */}
+            {selectedPairing && held && (
+              <fieldset className="min-w-0">
+                <legend className="label">
+                  {t("tutor.attendance.tuteeAttendance")}
+                </legend>
+                <div className="mt-1 space-y-2.5">
+                  {unionTutees.map((t2) => {
+                    const entry = tuteeState[t2.tuteeId];
+                    const status = entry?.status ?? "PRESENT";
+                    const standing = standingByTutee.get(t2.tuteeId);
+                    const tuteeLabel = participantNameLabel(
+                      t2.tutee.englishName,
+                      t2.tutee.user?.username,
+                      t("participantNames.unnamed"),
+                    );
+                    const excusedMissing =
+                      attempted && missingExcusedTuteeIds.has(t2.tuteeId);
+                    return (
+                      <div
+                        key={t2.tuteeId}
+                        className="flex flex-col gap-2 rounded-md border border-slate-100 bg-slate-50/60 p-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:gap-2.5 sm:border-0 sm:bg-transparent sm:p-0"
+                      >
+                        <div className="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
+                          <span className="min-w-0 text-sm font-medium wrap-anywhere text-slate-800 sm:w-28">
+                            <ParticipantName
+                              name={t2.tutee.englishName}
+                              username={t2.tutee.user?.username}
+                            />
+                          </span>
+                          {/* Card standing at a glance — meter only, no reasons. */}
+                          {standing && (
+                            <span
+                              className="flex shrink-0 items-center gap-1"
+                              title={
+                                standing.removalPending
+                                  ? t("tutor.discipline.removalPending")
+                                  : t("tutor.discipline.standingTitle", {
+                                      red: standing.validRed,
+                                      yellow: standing.validYellow,
+                                    })
+                              }
+                            >
+                              <DisciplineSlots
+                                validRed={standing.validRed}
+                                validYellow={standing.validYellow}
+                                size="sm"
+                              />
+                              {standing.removalPending && (
+                                <span className="badge-red">
+                                  {t("tutor.discipline.removalBadge")}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          <select
+                            aria-label={`${tuteeLabel} ${t("tutor.attendance.tuteeAttendance")}`}
+                            className="select sm:field-auto min-w-0 sm:min-w-40"
+                            value={status}
+                            onChange={(e) =>
+                              setTutee(t2.tuteeId, {
+                                status: e.target.value as TuteeStatus,
+                              })
+                            }
+                          >
+                            {TUTEE_STATUS_VALUES.map((s) => (
+                              <option key={s} value={s}>
+                                {t(`tutor.attendance.tuteeStatusOpt.${s}`)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        {status === "EXCUSED_ABSENT" && (
+                          <div className="min-w-0 space-y-1 sm:min-w-52 sm:flex-1">
+                            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                              <label
+                                htmlFor={`attendance-excused-${t2.tuteeId}-reason`}
+                                className="label relative mb-0 shrink-0 text-xs text-slate-600 sm:whitespace-nowrap"
+                              >
+                                <span className="sr-only">{tuteeLabel} </span>
+                                {t("tutor.attendance.reasonRequired")}
+                                <span className="sm:sr-only">
+                                  <FieldRequirement state="required" />
+                                </span>
+                              </label>
+                              <input
+                                id={`attendance-excused-${t2.tuteeId}-reason`}
+                                className="input min-w-0 flex-1"
+                                aria-invalid={excusedMissing ? true : undefined}
+                                aria-describedby={
+                                  excusedMissing
+                                    ? `attendance-excused-${t2.tuteeId}-error`
+                                    : undefined
+                                }
+                                value={entry?.reason ?? ""}
+                                onChange={(e) =>
+                                  setTutee(t2.tuteeId, { reason: e.target.value })
+                                }
+                              />
+                            </div>
+                            <FieldError
+                              id={`attendance-excused-${t2.tuteeId}-error`}
+                            >
+                              {excusedMissing
+                                ? validationText("enterReason")
+                                : null}
+                            </FieldError>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            )}
+          </div>
+
+          {/* Actual time & room (hidden when no actual session occurred) */}
+          {!noActualSession && (
+            <div className="space-y-4 border-t border-slate-200 pt-5">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label htmlFor="attendance-start" className="label">
+                    {t("tutor.attendance.start")}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="attendance-start"
+                      type="time"
+                      {...register("startTime")}
+                      aria-invalid={
+                        attempted && startTimeMissing ? true : undefined
+                      }
+                      aria-describedby={
+                        attempted && startTimeMissing
+                          ? "attendance-start-error"
+                          : undefined
+                      }
+                      className="input min-w-0 flex-1"
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm shrink-0"
+                      onClick={() => setValue("startTime", nowHm())}
+                    >
+                      {t("tutor.attendance.now")}
+                    </button>
+                  </div>
+                  <FieldError id="attendance-start-error">
+                    {attempted && startTimeMissing
+                      ? validationText("requiredField")
+                      : null}
+                  </FieldError>
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="attendance-end" className="label">
+                    {t("tutor.attendance.end")}
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="attendance-end"
+                      type="time"
+                      {...register("endTime")}
+                      aria-invalid={
+                        attempted && endTimeInvalid ? true : undefined
+                      }
+                      aria-describedby={
+                        attempted && endTimeInvalid
+                          ? "attendance-end-error"
+                          : undefined
+                      }
+                      className="input min-w-0 flex-1"
+                    />
+                    <button
+                      type="button"
+                      className="btn-secondary btn-sm shrink-0"
+                      onClick={() => setValue("endTime", nowHm())}
+                    >
+                      {t("tutor.attendance.now")}
+                    </button>
+                  </div>
+                  <FieldError id="attendance-end-error">
+                    {attempted && endTimeMissing
+                      ? validationText("requiredField")
+                      : attempted && endTimeInvalidRange
+                        ? validationText("invalidTimeRange")
+                        : null}
+                  </FieldError>
+                </div>
               </div>
-              <p className="muted text-xs">{t("tutor.attendance.roomHelp")}</p>
+
+              {/* Where the session ran — shown only when an actual session occurred. */}
+              {selectedPairing && (
+                <div className="space-y-1">
+                  <label className="label" htmlFor="attendance-room-used">
+                    {t("tutor.attendance.roomUsed")}
+                  </label>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <select
+                      id="attendance-room-used"
+                      value={actualRoomId}
+                      onChange={(e) => setActualRoomId(e.target.value)}
+                      disabled={online}
+                      className="select field-auto min-w-44"
+                    >
+                      <option value="">{t("tutor.attendance.roomUnset")}</option>
+                      {(roomsQuery.data ?? []).map((rm) => (
+                        <option key={rm.id} value={rm.id}>
+                          {rm.name}
+                        </option>
+                      ))}
+                    </select>
+                    <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700 lg:min-h-10">
+                      <input
+                        type="checkbox"
+                        checked={online}
+                        onChange={(e) => setOnline(e.target.checked)}
+                        className="accent-accent-600"
+                      />
+                      <span>{t("tutor.attendance.online")}</span>
+                    </label>
+                  </div>
+                  <p className="muted text-xs">
+                    {t("tutor.attendance.roomHelp")}
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
-          {/* Per-tutee attendance (only when the tutor held the session) */}
-          {selectedPairing && held && (
-            <fieldset>
-              <legend className="label">
-                {t("tutor.attendance.tuteeAttendance")}
-              </legend>
-              <div className="mt-1 space-y-2">
-                {unionTutees.map((t2) => {
-                  const entry = tuteeState[t2.tuteeId];
-                  const status = entry?.status ?? "PRESENT";
-                  const standing = standingByTutee.get(t2.tuteeId);
-                  return (
-                    <div
-                      key={t2.tuteeId}
-                      className="grid gap-2 rounded-md border border-slate-100 bg-slate-50/60 p-2 sm:flex sm:flex-wrap sm:items-center sm:border-0 sm:bg-transparent sm:p-0"
-                    >
-                      <span className="min-w-0 truncate text-sm text-slate-700 sm:w-40">
-                        <ParticipantName
-                          name={t2.tutee.englishName}
-                          username={t2.tutee.user?.username}
-                        />
-                      </span>
-                      {/* Card standing at a glance — meter only, no reasons. */}
-                      {standing && (
-                        <span
-                          className="flex items-center gap-1"
-                          title={
-                            standing.removalPending
-                              ? t("tutor.discipline.removalPending")
-                              : t("tutor.discipline.standingTitle", {
-                                  red: standing.validRed,
-                                  yellow: standing.validYellow,
-                                })
-                          }
-                        >
-                          <DisciplineSlots
-                            validRed={standing.validRed}
-                            validYellow={standing.validYellow}
-                            size="sm"
-                          />
-                          {standing.removalPending && (
-                            <span className="badge-red">
-                              {t("tutor.discipline.removalBadge")}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      <select
-                        aria-label={`${participantNameLabel(t2.tutee.englishName, t2.tutee.user?.username, t("participantNames.unnamed"))} ${t("tutor.attendance.tuteeAttendance")}`}
-                        className="select sm:field-auto min-w-0 sm:min-w-40"
-                        value={status}
-                        onChange={(e) =>
-                          setTutee(t2.tuteeId, {
-                            status: e.target.value as TuteeStatus,
-                          })
-                        }
-                      >
-                        {TUTEE_STATUS_VALUES.map((s) => (
-                          <option key={s} value={s}>
-                            {t(`tutor.attendance.tuteeStatusOpt.${s}`)}
-                          </option>
-                        ))}
-                      </select>
-                      {status === "EXCUSED_ABSENT" && (
-                        <div className="min-w-0 basis-full space-y-1">
-                          <label
-                            htmlFor={`attendance-excused-${t2.tuteeId}-reason`}
-                            className="label"
-                          >
-                            <span className="sr-only">
-                              {participantNameLabel(
-                                t2.tutee.englishName,
-                                t2.tutee.user?.username,
-                                t("participantNames.unnamed"),
-                              )}{" "}
-                            </span>
-                            {t("tutor.attendance.reasonRequired")}{" "}
-                            <FieldRequirement state="required" />
-                          </label>
-                          <input
-                            id={`attendance-excused-${t2.tuteeId}-reason`}
-                            className="input w-full min-w-0"
-                            aria-invalid={
-                              attempted &&
-                              missingExcusedTuteeIds.has(t2.tuteeId)
-                                ? true
-                                : undefined
-                            }
-                            aria-describedby={
-                              attempted &&
-                              missingExcusedTuteeIds.has(t2.tuteeId)
-                                ? `attendance-excused-${t2.tuteeId}-error`
-                                : undefined
-                            }
-                            value={entry?.reason ?? ""}
-                            onChange={(e) =>
-                              setTutee(t2.tuteeId, { reason: e.target.value })
-                            }
-                          />
-                          <FieldError
-                            id={`attendance-excused-${t2.tuteeId}-error`}
-                          >
-                            {attempted &&
-                            missingExcusedTuteeIds.has(t2.tuteeId)
-                              ? validationText("enterReason")
-                              : null}
-                          </FieldError>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </fieldset>
-          )}
-
-          {/* Ratings (required only when the session was held and at least one tutee is present) */}
-          {held && (
-            <fieldset className="space-y-3">
-              <legend className="label">
-                {t("tutor.attendance.ratings")}{" "}
-                <FieldRequirement
-                  state={anyTuteePresent ? "required" : "optional"}
-                />
-              </legend>
-              {RATING_FIELDS.map((name) => {
-                const ratingMissing =
-                  attempted && missingRatingFields.has(name);
-                return (
-                  <div
-                    key={name}
-                    data-invalid={ratingMissing ? "true" : undefined}
-                    className={
-                      ratingMissing ? "field-group-invalid" : undefined
-                    }
-                  >
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <p className="text-xs font-medium text-slate-600">
-                        {t(`tutor.attendance.rating.${name}`)}
-                      </p>
-                      {/* All five meanings stay visible beside the criterion, while
-                      the numeric choices keep one compact row and touch targets. */}
-                      <p className="muted flex flex-wrap gap-x-2 text-xs">
-                        {LIKERT_VALUES.map((value) => (
-                          <span key={value} className="whitespace-nowrap">
-                            {value} · {t(`tutor.attendance.likert.${value}`)}
-                          </span>
-                        ))}
-                      </p>
-                    </div>
-                    <div className="mt-1 grid grid-cols-5 gap-1">
-                      {/* The label provides the touch target; native radio artwork stays compact. */}
+          {/* Ratings: Willingness-to-Tutor quiet rows + recessed choice trays (without circles) */}
+          {!noActualSession && (
+            <div className="border-t border-slate-200 pt-5">
+              <fieldset className="min-w-0">
+                <legend className={ratingStyles.header}>
+                  <span className={ratingStyles.headerRow}>
+                    <span className={ratingStyles.headerTitle}>
+                      <span>{t("tutor.attendance.ratings")}</span>{" "}
+                      <FieldRequirement
+                        state={anyTuteePresent ? "required" : "optional"}
+                      />
+                    </span>
+                    <span className={ratingStyles.scaleLegend}>
                       {LIKERT_VALUES.map((value) => (
-                        <label
-                          key={value}
-                          title={t(`tutor.attendance.likert.${value}`)}
-                          className="has-[:checked]:border-accent-500 has-[:checked]:bg-accent-50 has-[:checked]:text-accent-700 flex min-h-11 cursor-pointer flex-wrap items-center justify-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-sm text-slate-600 lg:min-h-8"
-                        >
-                          <input
-                            type="radio"
-                            value={value}
-                            {...register(name)}
-                            aria-label={`${t(`tutor.attendance.rating.${name}`)}: ${value} · ${t(`tutor.attendance.likert.${value}`)}`}
-                            className="accent-accent-600"
-                          />
-                          {value}
-                        </label>
+                        <span key={value} className={ratingStyles.scaleItem}>
+                          {value} · {t(`tutor.attendance.likert.${value}`)}
+                        </span>
                       ))}
-                    </div>
-                    <FieldError>
-                      {ratingMissing ? validationText("selectRating") : null}
-                    </FieldError>
-                  </div>
-                );
-              })}
-            </fieldset>
+                    </span>
+                  </span>
+                </legend>
+                <div className={ratingStyles.list}>
+                  {RATING_FIELDS.map((name) => {
+                    const ratingMissing =
+                      attempted && missingRatingFields.has(name);
+                    const labelId = `attendance-rating-${name}-label`;
+                    const errorId = `attendance-rating-${name}-error`;
+                    return (
+                      <div
+                        key={name}
+                        role="radiogroup"
+                        aria-labelledby={labelId}
+                        aria-invalid={ratingMissing ? true : undefined}
+                        aria-describedby={ratingMissing ? errorId : undefined}
+                        data-invalid={ratingMissing ? "true" : undefined}
+                        className={ratingStyles.row}
+                      >
+                        <p id={labelId} className={ratingStyles.rowLabel}>
+                          {t(`tutor.attendance.rating.${name}`)}
+                        </p>
+                        <div className={ratingStyles.choices}>
+                          {LIKERT_VALUES.map((value) => (
+                            <label
+                              key={value}
+                              title={t(`tutor.attendance.likert.${value}`)}
+                              className={ratingStyles.choice}
+                            >
+                              <input
+                                type="radio"
+                                value={value}
+                                {...register(name)}
+                                aria-label={`${t(`tutor.attendance.rating.${name}`)}: ${value} · ${t(`tutor.attendance.likert.${value}`)}`}
+                                aria-describedby={
+                                  ratingMissing ? errorId : undefined
+                                }
+                                className="sr-only"
+                              />
+                              {value}
+                            </label>
+                          ))}
+                        </div>
+                        <FieldError
+                          id={errorId}
+                          className={ratingStyles.errorSlot}
+                        >
+                          {ratingMissing
+                            ? validationText("selectRating")
+                            : null}
+                        </FieldError>
+                      </div>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            </div>
           )}
 
           {/* Comments (required) */}
-          <div className="space-y-1">
+          <div className="space-y-1 border-t border-slate-200 pt-5">
             <label className="label" htmlFor="attendance-comments">
               {t("tutor.attendance.comments")}{" "}
               <FieldRequirement state="required" />
@@ -962,105 +1025,113 @@ export function AttendanceForm({
               className="textarea"
             />
             <FieldError id="attendance-comments-error">
-              {errors.comments?.message ??
-                (attempted && commentsMissing
-                  ? validationText("enterComment")
-                  : null)}
+              {attempted && (commentsMissing || Boolean(errors.comments))
+                ? validationText("enterComment")
+                : null}
             </FieldError>
           </div>
 
-          {/* Disciplinary cards (optional; hidden when the discipline module is off) */}
+          {/* Disciplinary cards: aligned unboxed section with native selects + inline reason */}
           {selectedPairing && held && features?.DISCIPLINE && (
-            <fieldset className="rounded-lg border border-slate-200 p-3">
-              <legend className="label px-1">
-                {t("tutor.attendance.cardsTitle")}
-              </legend>
-              <p className="muted mb-2 text-xs">
-                {t("tutor.attendance.cardsHelp")}
-              </p>
-              <div className="space-y-2">
-                {unionTutees.map((t2) => {
-                  const color = cards[t2.tuteeId]?.color ?? "";
-                  const cardReasonMissing =
-                    attempted && missingCardReasonTuteeIds.has(t2.tuteeId);
-                  return (
-                    <div
-                      key={t2.tuteeId}
-                      className="grid gap-2 rounded-md border border-slate-100 bg-slate-50/60 p-2 sm:flex sm:flex-wrap sm:items-center sm:border-0 sm:bg-transparent sm:p-0"
-                    >
-                      <span className="min-w-0 truncate text-sm text-slate-700 sm:w-40">
-                        <ParticipantName
-                          name={t2.tutee.englishName}
-                          username={t2.tutee.user?.username}
-                        />
-                      </span>
-                      <select
-                        aria-label={`${participantNameLabel(t2.tutee.englishName, t2.tutee.user?.username, t("participantNames.unnamed"))} ${t("tutor.attendance.cardsTitle")}`}
-                        className="select sm:field-auto min-w-0 sm:min-w-32"
-                        value={color}
-                        onChange={(e) =>
-                          setCard(t2.tuteeId, {
-                            color: e.target.value as CardColor,
-                          })
-                        }
+            <div className="border-t border-slate-200 pt-5">
+              <fieldset className="min-w-0">
+                <legend className="label">
+                  {t("tutor.attendance.cardsTitle")}
+                </legend>
+                <p className="muted mb-3 text-xs">
+                  {t("tutor.attendance.cardsHelp")}
+                </p>
+                <div className="space-y-2.5">
+                  {unionTutees.map((t2) => {
+                    const color = cards[t2.tuteeId]?.color ?? "";
+                    const cardReasonMissing =
+                      attempted && missingCardReasonTuteeIds.has(t2.tuteeId);
+                    const tuteeLabel = participantNameLabel(
+                      t2.tutee.englishName,
+                      t2.tutee.user?.username,
+                      t("participantNames.unnamed"),
+                    );
+                    return (
+                      <div
+                        key={t2.tuteeId}
+                        className="flex flex-col gap-2 rounded-md border border-slate-100 bg-slate-50/60 p-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:gap-2.5 sm:border-0 sm:bg-transparent sm:p-0"
                       >
-                        <option value="">{t("tutor.attendance.noCard")}</option>
-                        <option value="YELLOW">
-                          {t("tutor.attendance.yellow")}
-                        </option>
-                        <option value="RED">
-                          {t("tutor.attendance.red")}
-                        </option>
-                      </select>
-                      {(color === "YELLOW" || color === "RED") && (
-                        <div className="min-w-0 basis-full space-y-1">
-                          <label
-                            htmlFor={`attendance-card-${t2.tuteeId}-reason`}
-                            className="label"
-                          >
-                            <span className="sr-only">
-                              {participantNameLabel(
-                                t2.tutee.englishName,
-                                t2.tutee.user?.username,
-                                t("participantNames.unnamed"),
-                              )}{" "}
-                            </span>
-                            {t("tutor.attendance.reasonRequired")}{" "}
-                            <FieldRequirement state="required" />
-                          </label>
-                          <input
-                            id={`attendance-card-${t2.tuteeId}-reason`}
-                            className="input w-full min-w-0"
-                            aria-invalid={
-                              cardReasonMissing ? true : undefined
-                            }
-                            aria-describedby={
-                              cardReasonMissing
-                                ? `attendance-card-${t2.tuteeId}-error`
-                                : undefined
-                            }
-                            value={cards[t2.tuteeId]?.reason ?? ""}
+                        <div className="flex max-w-full flex-wrap items-center gap-2 sm:shrink-0">
+                          <span className="min-w-0 text-sm font-medium wrap-anywhere text-slate-800 sm:w-28">
+                            <ParticipantName
+                              name={t2.tutee.englishName}
+                              username={t2.tutee.user?.username}
+                            />
+                          </span>
+                          <select
+                            aria-label={`${tuteeLabel} ${t("tutor.attendance.cardsTitle")}`}
+                            className="select sm:field-auto min-w-0 sm:min-w-32"
+                            value={color}
                             onChange={(e) =>
-                              setCard(t2.tuteeId, { reason: e.target.value })
+                              setCard(t2.tuteeId, {
+                                color: e.target.value as CardColor,
+                              })
                             }
-                          />
-                          <FieldError
-                            id={`attendance-card-${t2.tuteeId}-error`}
                           >
-                            {cardReasonMissing
-                              ? validationText("enterReason")
-                              : null}
-                          </FieldError>
+                            <option value="">
+                              {t("tutor.attendance.noCard")}
+                            </option>
+                            <option value="YELLOW">
+                              {t("tutor.attendance.yellow")}
+                            </option>
+                            <option value="RED">
+                              {t("tutor.attendance.red")}
+                            </option>
+                          </select>
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </fieldset>
+                        {(color === "YELLOW" || color === "RED") && (
+                          <div className="min-w-0 space-y-1 sm:min-w-52 sm:flex-1">
+                            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                              <label
+                                htmlFor={`attendance-card-${t2.tuteeId}-reason`}
+                                className="label relative mb-0 shrink-0 text-xs text-slate-600 sm:whitespace-nowrap"
+                              >
+                                <span className="sr-only">{tuteeLabel} </span>
+                                {t("tutor.attendance.reasonRequired")}
+                                <span className="sm:sr-only">
+                                  <FieldRequirement state="required" />
+                                </span>
+                              </label>
+                              <input
+                                id={`attendance-card-${t2.tuteeId}-reason`}
+                                className="input min-w-0 flex-1"
+                                aria-invalid={
+                                  cardReasonMissing ? true : undefined
+                                }
+                                aria-describedby={
+                                  cardReasonMissing
+                                    ? `attendance-card-${t2.tuteeId}-error`
+                                    : undefined
+                                }
+                                value={cards[t2.tuteeId]?.reason ?? ""}
+                                onChange={(e) =>
+                                  setCard(t2.tuteeId, { reason: e.target.value })
+                                }
+                              />
+                            </div>
+                            <FieldError
+                              id={`attendance-card-${t2.tuteeId}-error`}
+                            >
+                              {cardReasonMissing
+                                ? validationText("enterReason")
+                                : null}
+                            </FieldError>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
+          <div className="flex flex-wrap items-center justify-center gap-3 border-t border-slate-200 pt-5">
             <button
               type="submit"
               disabled={busy || readBlocked}

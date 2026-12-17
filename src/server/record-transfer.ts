@@ -1102,8 +1102,14 @@ function validateDomainRow(table: Table, row: Row) {
     fail("schoolYear must use YY-YY.");
   if ("month" in row && !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(row.month)))
     fail("month must use YYYY-MM.");
+  const isZeroNoSessionWindow =
+    table === "Session" &&
+    Number(row.startMin) === 0 &&
+    Number(row.endMin) === 0 &&
+    (row.tutorStatus === "TUTOR_ABSENT" || Number(row.shFactor) <= 1);
   if (
     "startMin" in row &&
+    !isZeroNoSessionWindow &&
     (!(Number(row.startMin) >= 0) ||
       !(Number(row.endMin) > Number(row.startMin)) ||
       Number(row.endMin) > 1440)

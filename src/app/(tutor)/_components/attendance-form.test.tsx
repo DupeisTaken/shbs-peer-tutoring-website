@@ -318,8 +318,8 @@ it("keeps the five rating meanings and labelled actual attendance fields", () =>
   expect(screen.getAllByRole("radio")).toHaveLength(25);
   for (const value of [1, 2, 3, 4, 5])
     expect(
-      screen.getAllByText(`${value} · tutor.attendance.likert.${value}`),
-    ).toHaveLength(5);
+      screen.getByText(`${value} · tutor.attendance.likert.${value}`),
+    ).toBeTruthy();
   for (const key of ["tutorStatus", "start", "end", "comments", "roomUsed"])
     expect(
       screen.getByLabelText(new RegExp(`^tutor\\.attendance\\.${key}`)),
@@ -398,22 +398,28 @@ it("shows no time warning before planned end and opens an Edit/Submit confirmati
   expect(mocks.mutate).toHaveBeenCalledTimes(1);
 });
 
-it("marks Ratings as optional when no tutee is marked PRESENT and required when at least one is PRESENT", () => {
+it("hides ratings and room fields when all tutees are absent and shows them when at least one is PRESENT", () => {
   render(tree());
   const ratingsLegend = screen
     .getByText("tutor.attendance.ratings")
     .closest("legend")!;
   expect(ratingsLegend.textContent).toContain("required");
+  expect(screen.getByLabelText("tutor.attendance.roomUsed")).toBeTruthy();
 
   const tuteeSelect = screen.getByLabelText<HTMLSelectElement>(
     "Remaining Learner tutor.attendance.tuteeAttendance",
   );
   fireEvent.change(tuteeSelect, { target: { value: "UNEXCUSED_ABSENT" } });
-  expect(ratingsLegend.textContent).toContain("optional");
-  expect(ratingsLegend.textContent).not.toContain("required");
+  expect(screen.queryByText("tutor.attendance.ratings")).toBeNull();
+  expect(screen.queryAllByRole("radio")).toHaveLength(0);
+  expect(screen.queryByLabelText("tutor.attendance.roomUsed")).toBeNull();
 
   fireEvent.change(tuteeSelect, { target: { value: "PRESENT" } });
-  expect(ratingsLegend.textContent).toContain("required");
+  expect(
+    screen.getByText("tutor.attendance.ratings").closest("legend")?.textContent,
+  ).toContain("required");
+  expect(screen.getAllByRole("radio")).toHaveLength(25);
+  expect(screen.getByLabelText("tutor.attendance.roomUsed")).toBeTruthy();
 });
 
 it("renders a visible label with FieldRequirement for excused absence reason (#1056)", () => {
@@ -583,4 +589,155 @@ it("rejects whitespace-only comments, highlights and focuses #attendance-end whe
     "tutor.attendance.end",
   );
   expect(reopenedEnd.getAttribute("aria-invalid")).toBeNull();
+});
+
+it("auto-hides time, room, and rating fields for TUTOR_ABSENT or all-tutees-absent, preserves edited time draft when returning to held, and skips odd-time prompts", async () => {
+  render(
+    tree(true, {
+      ...attendanceOccurrence,
+      tutees: [
+        { id: "tutee-1", name: "First Learner" },
+        { id: "tutee-2", name: "Second Learner" },
+      ],
+    }),
+  );
+
+  // Edit time to an odd hour first so we can verify draft preservation and odd-hour suppression.
+  fireEvent.change(screen.getByLabelText("tutor.attendance.start"), {
+    target: { value: "01:00" },
+  });
+  fireEvent.change(screen.getByLabelText("tutor.attendance.end"), {
+    target: { value: "01:45" },
+  });
+
+  // Switching tutor to TUTOR_ABSENT hides time, room, and rating fields cleanly.
+  fireEvent.change(screen.getByLabelText("tutor.attendance.tutorStatus"), {
+    target: { value: "TUTOR_ABSENT" },
+  });
+  expect(screen.queryByLabelText("tutor.attendance.start")).toBeNull();
+  expect(screen.queryByLabelText("tutor.attendance.end")).toBeNull();
+  expect(screen.queryByLabelText("tutor.attendance.roomUsed")).toBeNull();
+  expect(screen.queryAllByRole("radio")).toHaveLength(0);
+
+  // Switching tutor back to PRESENT restores time, room, ratings, and draft values.
+  fireEvent.change(screen.getByLabelText("tutor.attendance.tutorStatus"), {
+    target: { value: "PRESENT" },
+  });
+  expect(
+    screen.getByLabelText<HTMLInputElement>("tutor.attendance.start").value,
+  ).toBe("01:00");
+  expect(
+    screen.getByLabelText<HTMLInputElement>("tutor.attendance.end").value,
+  ).toBe("01:45");
+  expect(screen.getAllByRole("radio")).toHaveLength(25);
+
+  // Marking only one of two tutees absent keeps time, room, and ratings visible.
+  fireEvent.change(
+    screen.getByLabelText("First Learner tutor.attendance.tuteeAttendance"),
+    { target: { value: "EXCUSED_ABSENT" } },
+  );
+  expect(screen.getByLabelText("tutor.attendance.start")).toBeTruthy();
+  expect(screen.getAllByRole("radio")).toHaveLength(25);
+
+  // Marking the second tutee absent hides time, room, and ratings cleanly.
+  fireEvent.change(
+    screen.getByLabelText("Second Learner tutor.attendance.tuteeAttendance"),
+    { target: { value: "UNEXCUSED_ABSENT" } },
+  );
+  expect(screen.queryByLabelText("tutor.attendance.start")).toBeNull();
+  expect(screen.queryByLabelText("tutor.attendance.end")).toBeNull();
+  expect(screen.queryByLabelText("tutor.attendance.roomUsed")).toBeNull();
+  expect(screen.queryAllByRole("radio")).toHaveLength(0);
+
+  // Submitting all-absent does not open odd-hour confirmation popup and sends 00:00–00:00 with stripped ratings/room.
+  fireEvent.change(
+    screen.getByLabelText(/First Learner tutor\.attendance\.reasonRequired/),
+    { target: { value: "Sick" } },
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "No students attended" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText("warningPopupTitle")).toBeNull();
+  expect(mocks.checkWarnings).toHaveBeenCalledWith(
+    expect.objectContaining({
+      tutorStatus: "PRESENT",
+      tuteeStatuses: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"],
+      startMin: 0,
+      endMin: 0,
+      actualRoomId: null,
+      online: false,
+    }),
+    expect.anything(),
+  );
+  expect(mocks.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({
+      startMin: 0,
+      endMin: 0,
+      actualRoomId: null,
+      online: false,
+      ratingPreparedness: undefined,
+      ratingParticipation: undefined,
+      ratingUnderstanding: undefined,
+      ratingBehavior: undefined,
+      ratingProgress: undefined,
+    }),
+  );
+});
+
+it("links missing rating radiogroups to FieldError via aria-describedby and focuses the first missing rating radio", async () => {
+  render(tree());
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Good session" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() => {
+    const groups = screen.getAllByRole("radiogroup");
+    expect(groups).toHaveLength(5);
+    expect(groups[0]?.getAttribute("data-invalid")).toBe("true");
+    const errId = groups[0]?.getAttribute("aria-describedby");
+    expect(errId).toBeTruthy();
+    expect(document.getElementById(errId!)?.textContent).toBe("selectRating");
+    expect(document.activeElement).toBe(
+      screen.getByRole("radio", {
+        name: /ratingPreparedness: 1/,
+      }),
+    );
+  });
+  expect(mocks.mutate).not.toHaveBeenCalled();
+});
+
+it("wires TUTOR_ABSENT FieldError via aria-describedby and disables selects while pending", async () => {
+  const view = render(tree());
+  const statusSelect = screen.getByLabelText<HTMLSelectElement>(
+    "tutor.attendance.tutorStatus",
+  );
+  fireEvent.change(statusSelect, { target: { value: "TUTOR_ABSENT" } });
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Sick day" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  const absentReason = screen.getByLabelText<HTMLInputElement>(
+    /tutor\.attendance\.tutorAbsentReason/,
+  );
+  await waitFor(() =>
+    expect(absentReason.getAttribute("aria-invalid")).toBe("true"),
+  );
+  const errId = absentReason.getAttribute("aria-describedby");
+  expect(errId).toBe("attendance-tutor-absent-error");
+  expect(document.getElementById(errId!)?.closest("label")).toBeNull();
+  expect(document.getElementById(errId!)?.textContent).toBe(
+    "tutor.attendance.errors.absenceReason",
+  );
+
+  mocks.pending = true;
+  view.rerender(tree());
+  expect(statusSelect.matches(":disabled")).toBe(true);
 });

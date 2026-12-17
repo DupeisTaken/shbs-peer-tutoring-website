@@ -646,7 +646,7 @@ Open: `/admin/attendance`
 
 1. **Find the submitted session** Open Attendance Submissions and use the available person/date/period filters. Read the actual time, room, tutor/student attendance, comments and any cards rather than relying on the recurring plan.
 
-2. **Open the correction** Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together.
+2. **Open the correction** Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together. When corrected to tutor absent or all tutees absent, time, room and rating fields hide automatically and save as 00:00–00:00 so non-held records do not overlap other sessions.
 
 3. **Review all consequences** Read any recalculated credits, flags, deductions or participation effects. Submit the complete correction through direct Admin/Head application or the eligible Coordinator review path.
 

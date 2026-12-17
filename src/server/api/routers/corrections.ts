@@ -50,7 +50,11 @@ export const correctionsRouter = createTRPCRouter({
             where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
             include: {
               tutees: { include: { tutee: { select: { englishName: true } } } },
-              pairing: { select: { subject: true } },
+              pairing: {
+                select: { subject: true, startMin: true, endMin: true },
+              },
+              timeSlot: { select: { startMin: true, endMin: true } },
+              planningCohort: { select: { startMin: true, endMin: true } },
             },
             orderBy: { id: "asc" },
           });
