@@ -22,8 +22,12 @@ import {
 } from "~/lib/school-hours-format";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import {
+  mergeSchoolHoursOpeningPeople,
+  resolveSchoolHoursConsumedOpeningIds,
+  resolveSchoolHoursPersonBeneficiary,
   sumSchoolHoursPreviousMonthAmount,
   validateSchoolHoursBaselineSources,
+  type SchoolHoursBaselinePerson,
   type SchoolHoursBaselineSource,
 } from "~/server/school-hours";
 import {
@@ -3552,6 +3556,331 @@ describe("Cluster 11: Period report row bounding, truncation metadata & crewStat
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// 12. Canonical opening.people replacement & legacy consumedOpeningIds (#1304)
+// ============================================================================
+describe("Cluster 12: Canonical opening.people replacement & legacy consumedOpeningIds (#1304)", () => {
+  const canonicalUserIds = ["user:u1", "user:u2", "user:u3", "user:u4"] as const;
+  const rawBeneficiaryIds = [
+    "user:u1",
+    "user:u2",
+    "user:u3",
+    "user:u4",
+    "user:u-old-1",
+    "user:u-old-2",
+    "tutor:t1",
+    "tutor:t2",
+    "tutor:t3",
+    "tutor:t-del",
+  ] as const;
+  const userIds = ["u1", "u2", "u3", "u4", "u-old-1", "u-old-2"] as const;
+  const tutorIds = ["t1", "t2", "t3", "t-del"] as const;
+
+  const componentsArb = fc.record({
+    earned: quarterHourArb,
+    extras: quarterHourArb,
+    deductions: quarterHourArb,
+    crew: quarterHourArb,
+  });
+
+  const personArb: fc.Arbitrary<SchoolHoursBaselinePerson> = fc.record({
+    beneficiaryId: fc.constantFrom(...rawBeneficiaryIds),
+    schoolAccountKey: fc.constantFrom(
+      "K1",
+      "K2",
+      "K3",
+      "K4",
+      "K5",
+      "K6",
+      "K7",
+      "K8",
+    ),
+    components: componentsArb,
+    carryHours: fc.constant("0"),
+    provenanceUserIds: fc.subarray([...userIds], { maxLength: 3 }),
+    provenanceTutorIds: fc.subarray([...tutorIds], { maxLength: 2 }),
+  });
+
+  // Resolution table where canonical user IDs resolve to themselves and
+  // non-canonical raw IDs map either to a canonical user ID, themselves, or null.
+  const resolveTableArb: fc.Arbitrary<Record<string, string | null>> = fc
+    .record({
+      "user:u-old-1": fc.constantFrom<string | null>(
+        "user:u1",
+        "user:u2",
+        "user:u-old-1",
+        null,
+      ),
+      "user:u-old-2": fc.constantFrom<string | null>(
+        "user:u1",
+        "user:u3",
+        "user:u-old-2",
+        null,
+      ),
+      "tutor:t1": fc.constantFrom<string | null>(
+        "user:u1",
+        "user:u2",
+        "tutor:t1",
+        null,
+      ),
+      "tutor:t2": fc.constantFrom<string | null>(
+        "user:u2",
+        "user:u3",
+        "tutor:t2",
+        null,
+      ),
+      "tutor:t3": fc.constantFrom<string | null>(
+        "user:u1",
+        "user:u4",
+        "tutor:t3",
+        null,
+      ),
+      "tutor:t-del": fc.constant<string | null>(null),
+    })
+    .map((rest) => ({
+      "user:u1": "user:u1",
+      "user:u2": "user:u2",
+      "user:u3": "user:u3",
+      "user:u4": "user:u4",
+      ...rest,
+    }));
+
+  it("resolveSchoolHoursPersonBeneficiary prioritizes direct resolution, falls back to unique live user provenance, and is provenance permutation-invariant", () => {
+    fc.assert(
+      fc.property(
+        personArb,
+        resolveTableArb,
+        fc.array(fc.integer({ min: -1000, max: 1000 }), {
+          minLength: 3,
+          maxLength: 3,
+        }),
+        (person, table, permKeys) => {
+          const resolve = (id: string) =>
+            Object.hasOwn(table, id) ? (table[id] ?? null) : null;
+
+          const actual = resolveSchoolHoursPersonBeneficiary(person, resolve);
+          const permuted = resolveSchoolHoursPersonBeneficiary(
+            {
+              beneficiaryId: person.beneficiaryId,
+              provenanceUserIds: permuteWithKeys(
+                person.provenanceUserIds,
+                permKeys,
+              ),
+            },
+            resolve,
+          );
+          expect(permuted).toBe(actual);
+
+          const direct = resolve(person.beneficiaryId);
+          if (direct !== null) {
+            expect(actual).toBe(direct);
+          } else {
+            const liveRoots = [
+              ...new Set(
+                person.provenanceUserIds
+                  .map((uid) => resolve(`user:${uid}`))
+                  .filter((id): id is string => id !== null),
+              ),
+            ];
+            expect(actual).toBe(liveRoots.length === 1 ? liveRoots[0]! : null);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("mergeSchoolHoursOpeningPeople replaces all superseded raw entries resolving to a reviewed canonical ID without duplicates or doubled balances, is permutation-invariant, and is idempotent", () => {
+    const reviewedPersonArb: fc.Arbitrary<SchoolHoursBaselinePerson> = fc.record(
+      {
+        beneficiaryId: fc.constantFrom(...canonicalUserIds),
+        schoolAccountKey: fc.constantFrom("R1", "R2", "R3", "R4", "K1", "K2"),
+        components: componentsArb,
+        carryHours: fc.constant("0"),
+        provenanceUserIds: fc.subarray([...userIds], { maxLength: 3 }),
+        provenanceTutorIds: fc.subarray([...tutorIds], { maxLength: 2 }),
+      },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(personArb, {
+          minLength: 0,
+          maxLength: 8,
+          selector: (p) => p.beneficiaryId,
+        }),
+        fc.uniqueArray(reviewedPersonArb, {
+          minLength: 1,
+          maxLength: 4,
+          selector: (p) => p.beneficiaryId,
+        }),
+        resolveTableArb,
+        fc.array(fc.integer({ min: -1000, max: 1000 }), {
+          minLength: 8,
+          maxLength: 8,
+        }),
+        fc.array(fc.integer({ min: -1000, max: 1000 }), {
+          minLength: 4,
+          maxLength: 4,
+        }),
+        (existingPeople, reviewedPeople, table, existPerm, revPerm) => {
+          const resolve = (id: string) =>
+            Object.hasOwn(table, id) ? (table[id] ?? null) : null;
+
+          const result = mergeSchoolHoursOpeningPeople({
+            existingPeople,
+            reviewedPeople,
+            resolveBeneficiary: resolve,
+          });
+
+          // Permutation invariance on both inputs
+          const permutedResult = mergeSchoolHoursOpeningPeople({
+            existingPeople: permuteWithKeys(existingPeople, existPerm),
+            reviewedPeople: permuteWithKeys(reviewedPeople, revPerm),
+            resolveBeneficiary: resolve,
+          });
+          expect(permutedResult.people).toEqual(result.people);
+          expect([...permutedResult.supersededOpeningIds].sort()).toEqual(
+            [...result.supersededOpeningIds].sort(),
+          );
+
+          // Sorted deterministically by beneficiaryId
+          for (let i = 1; i < result.people.length; i++) {
+            expect(
+              result.people[i - 1]!.beneficiaryId.localeCompare(
+                result.people[i]!.beneficiaryId,
+              ),
+            ).toBeLessThanOrEqual(0);
+          }
+
+          // Every reviewed canonical ID appears EXACTLY ONCE among all resolved entries
+          const reviewedIds = new Set(
+            reviewedPeople.map((p) => p.beneficiaryId),
+          );
+          for (const reviewed of reviewedPeople) {
+            const matching = result.people.filter(
+              (entry) =>
+                (resolveSchoolHoursPersonBeneficiary(entry, resolve) ??
+                  entry.beneficiaryId) === reviewed.beneficiaryId,
+            );
+            expect(matching).toEqual([reviewed]);
+          }
+
+          // Every unreviewed existing entry is preserved verbatim; every superseded one is tracked
+          for (const old of existingPeople) {
+            const canonical =
+              resolveSchoolHoursPersonBeneficiary(old, resolve) ??
+              old.beneficiaryId;
+            if (reviewedIds.has(canonical)) {
+              expect(result.supersededOpeningIds.has(old.beneficiaryId)).toBe(
+                true,
+              );
+            } else {
+              expect(result.supersededOpeningIds.has(old.beneficiaryId)).toBe(
+                false,
+              );
+              expect(result.people).toContainEqual(old);
+            }
+          }
+
+          // Idempotence: re-applying the same reviewedPeople yields identical people
+          const secondPass = mergeSchoolHoursOpeningPeople({
+            existingPeople: result.people,
+            reviewedPeople,
+            resolveBeneficiary: resolve,
+          });
+          expect(secondPass.people).toEqual(result.people);
+          expect([...secondPass.supersededOpeningIds].sort()).toEqual(
+            [...reviewedIds].sort(),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveSchoolHoursConsumedOpeningIds honors explicit consumedOpeningIds verbatim and preserves post-commit distinct-key merges on legacy snapshots", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(personArb, {
+          minLength: 0,
+          maxLength: 4,
+          selector: (p) => p.beneficiaryId,
+        }),
+        fc.uniqueArray(personArb, {
+          minLength: 0,
+          maxLength: 6,
+          selector: (p) => p.beneficiaryId,
+        }),
+        fc.option(fc.subarray([...rawBeneficiaryIds], { maxLength: 5 }), {
+          nil: undefined,
+        }),
+        resolveTableArb,
+        (committedPeople, openingPeople, explicitConsumed, table) => {
+          const resolve = (id: string) =>
+            Object.hasOwn(table, id) ? (table[id] ?? null) : null;
+
+          const consumed = resolveSchoolHoursConsumedOpeningIds({
+            committed: {
+              people: committedPeople,
+              consumedOpeningIds: explicitConsumed,
+            },
+            openingPeople,
+            resolveBeneficiary: resolve,
+          });
+
+          if (explicitConsumed !== undefined) {
+            // Modern snapshots: exact raw list, never expanded by merges
+            expect([...consumed].sort()).toEqual(
+              [...new Set(explicitConsumed)].sort(),
+            );
+            return;
+          }
+
+          if (committedPeople.length === 0) {
+            expect(consumed.size).toBe(0);
+            return;
+          }
+
+          // Legacy snapshots: every committed beneficiaryId & provenance ID is consumed
+          for (const cp of committedPeople) {
+            expect(consumed.has(cp.beneficiaryId)).toBe(true);
+            for (const uid of cp.provenanceUserIds) {
+              expect(consumed.has(`user:${uid}`)).toBe(true);
+            }
+            for (const tid of cp.provenanceTutorIds) {
+              expect(consumed.has(`tutor:${tid}`)).toBe(true);
+            }
+          }
+
+          // Post-commit independent opening participant (disjoint ID, disjoint provenance,
+          // distinct schoolAccountKey) is NEVER falsely marked consumed even when merged
+          // into a committed survivor.
+          const postCommitOpening: SchoolHoursBaselinePerson = {
+            beneficiaryId: "user:u-independent-post-commit",
+            schoolAccountKey: "S-UNIQUE-POST-COMMIT-KEY",
+            components: { earned: 0, extras: 0, deductions: 0, crew: 10 },
+            carryHours: "0",
+            provenanceUserIds: ["u-independent-post-commit"],
+            provenanceTutorIds: [],
+          };
+          const mergedResolve = (id: string) =>
+            id === "user:u-independent-post-commit" ? "user:u1" : resolve(id);
+          const withPostCommit = resolveSchoolHoursConsumedOpeningIds({
+            committed: { people: committedPeople },
+            openingPeople: [...openingPeople, postCommitOpening],
+            resolveBeneficiary: mergedResolve,
+          });
+          expect(withPostCommit.has(postCommitOpening.beneficiaryId)).toBe(
+            false,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });
