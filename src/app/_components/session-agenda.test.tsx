@@ -224,7 +224,6 @@ const sample = (): Agenda => ({
   windowStart: "2026-10-26",
   windowEnd: "2026-11-08",
   canTutorWrite: true,
-  tuteeExcuseCutoffHours: 24,
   rooms: [{ id: "room", name: "A101" }],
   schoolCalendarDays: [],
   tutoringPauses: [],
@@ -2319,6 +2318,7 @@ it("surfaces a localized self-policy error when previewLocation fails for unacce
 
 it("shows past excused absence count, punishment record, red-card warning, and reschedule option when tutee excuses absence", async () => {
   const enText = en.sessionPlanning;
+  state.data!.cohorts[0]!.date = "2099-01-01";
   state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
   state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
   state.excuseSummaryError = null;
@@ -2442,6 +2442,7 @@ it("keeps Continue to Excuse disabled when excuse summary fails to load and omit
 
 it("shows forward-looking remaining-excuses guidance when not yet at the red-card threshold", () => {
   const enText = en.sessionPlanning;
+  state.data!.cohorts[0]!.date = "2099-01-01";
   state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
   state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
   state.excuseSummaryError = null;
@@ -2594,4 +2595,131 @@ it("keeps Negotiate Reschedule primary and marks Continue to Excuse danger on re
     blockedDialog.getByRole("button", { name: enText.continueToExcuse })
       .className,
   ).toContain("btn-secondary");
+});
+
+it("displays accurate tutee self-excuse modal cutoff notices across calendar-day and cutoff-time settings", () => {
+  const futureDate = "2099-05-15";
+  const futureStart = new Date("2099-05-15T15:30:00+08:00");
+  const pastDate = "2020-05-15";
+  const pastStart = new Date("2020-05-15T15:30:00+08:00");
+  state.error = null;
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 0,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 3,
+    standing: {
+      validYellow: 0,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
+
+  // 1) Default (1 day before at 22:00): on-time notice for future session
+  state.data!.cohorts[0]!.date = futureDate;
+  state.data!.cohorts[0]!.startsAt = futureStart;
+  state.data!.cohorts[0]!.endsAt = new Date(futureStart.getTime() + 3_600_000);
+  const first = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      messages.excuseOnTimeDayBeforeAtTimeHelp.replace("{time}", "22:00"),
+    ),
+  ).toBeTruthy();
+  first.unmount();
+
+  // 2) Default (1 day before at 22:00): late notice once cutoff passed
+  state.data!.cohorts[0]!.date = pastDate;
+  state.data!.cohorts[0]!.startsAt = pastStart;
+  state.data!.cohorts[0]!.endsAt = new Date(pastStart.getTime() + 3_600_000);
+  const second = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      messages.excuseLateDayBeforeAtTimeHelp.replace("{time}", "22:00"),
+    ),
+  ).toBeTruthy();
+  second.unmount();
+
+  // 3) Cutoff time toggle OFF (1 day before, until 23:59): before-day notice
+  state.data!.tuteeExcuseCutoff = {
+    cutoffDays: 1,
+    cutoffTimeEnabled: false,
+    cutoffMinutes: 22 * 60,
+  };
+  state.data!.cohorts[0]!.date = futureDate;
+  state.data!.cohorts[0]!.startsAt = futureStart;
+  const third = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      messages.excuseOnTimeBeforeDayHelp,
+    ),
+  ).toBeTruthy();
+  third.unmount();
+
+  // 4) Multi-day with custom cutoff time (2 days before at 21:00)
+  state.data!.tuteeExcuseCutoff = {
+    cutoffDays: 2,
+    cutoffTimeEnabled: true,
+    cutoffMinutes: 21 * 60,
+  };
+  const fourth = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      messages.excuseOnTimeDaysBeforeAtTimeHelp
+        .replace("{days}", "2")
+        .replace("{time}", "21:00"),
+    ),
+  ).toBeTruthy();
+  fourth.unmount();
+
+  // 5) 0 days cutoff: before-start notice
+  state.data!.tuteeExcuseCutoff = {
+    cutoffDays: 0,
+    cutoffTimeEnabled: true,
+    cutoffMinutes: 22 * 60,
+  };
+  show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
+  expect(
+    within(screen.getByRole("dialog")).getByText(
+      messages.excuseOnTimeBeforeStartHelp,
+    ),
+  ).toBeTruthy();
 });

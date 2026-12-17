@@ -222,6 +222,11 @@ import {
   resetRateLimitsForTest,
   resolveRateLimitNamespace,
 } from "~/server/rate-limit";
+import { readStudentSignupRestriction } from "~/server/student-intake-restriction";
+import {
+  resolveSignedInAccountPrefills,
+  type SignedInSignupUser,
+} from "~/server/auth/signed-in-signup";
 import { readBoundedRequestBody } from "~/server/bounded-request-body";
 import { isHealthProbeRequest } from "~/server/health-probe";
 import {
@@ -4589,6 +4594,160 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
           expect(peekRateLimit(keyA, opts).ok).toBe(true);
           expect(peekRateLimit(keyB, opts).ok).toBe(false);
           expect(rateLimit(keyA, opts).ok).toBe(true);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1264 readStudentSignupRestriction with publicCaller fails closed to null on any ineligible or stale-revision account without querying quarter blocks", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.oneof(
+          fc.record({
+            missing: fc.constant(false),
+            verified: fc.constant(true),
+            mustChangePassword: fc.constant(false),
+            suspended: fc.constant(false),
+            merged: fc.constant(false),
+            recoveryVoided: fc.constant(false),
+            dbRevision: fc.integer({ min: 0, max: 5 }),
+            revisionDelta: fc.constant(0),
+            role: fc.constantFrom("VIEWER", "STUDENT", "TUTOR", "ADMIN"),
+            blocked: fc.boolean(),
+          }),
+          fc.record({
+            missing: fc.boolean(),
+            verified: fc.boolean(),
+            mustChangePassword: fc.boolean(),
+            suspended: fc.boolean(),
+            merged: fc.boolean(),
+            recoveryVoided: fc.boolean(),
+            dbRevision: fc.integer({ min: 0, max: 5 }),
+            revisionDelta: fc.integer({ min: -2, max: 2 }),
+            role: fc.constantFrom("VIEWER", "STUDENT", "TUTOR", "ADMIN"),
+            blocked: fc.boolean(),
+          }),
+        ),
+        async (state) => {
+          const sessionRevision = Math.max(
+            0,
+            state.dbRevision + state.revisionDelta,
+          );
+          const quarterBlockFindFirst = vi.fn(async () =>
+            state.blocked ? { id: "block-1" } : null,
+          );
+          const account = state.missing
+            ? null
+            : {
+                id: "u-prop",
+                email: "prop@example.test",
+                role: state.role,
+                emailVerifiedAt: state.verified
+                  ? new Date("2026-09-01T00:00:00Z")
+                  : null,
+                mustChangePassword: state.mustChangePassword,
+                historyAccessRevision: state.dbRevision,
+                suspendedAt: state.suspended
+                  ? new Date("2026-09-02T00:00:00Z")
+                  : null,
+                mergedIntoId: state.merged ? "other-user" : null,
+                recoveryVoidedAt: state.recoveryVoided
+                  ? new Date("2026-09-03T00:00:00Z")
+                  : null,
+              };
+          const tx = {
+            user: { findUnique: vi.fn(async () => account) },
+            retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
+            historyRowOwnership: { findMany: vi.fn(async () => []) },
+            studentQuarterBlock: { findFirst: quarterBlockFindFirst },
+          } as unknown as Parameters<typeof readStudentSignupRestriction>[0];
+
+          const result = await readStudentSignupRestriction(
+            tx,
+            "term-active",
+            "u-prop",
+            {
+              publicCaller: true,
+              expectedHistoryRevision: sessionRevision,
+            },
+          );
+
+          const eligible =
+            !state.missing &&
+            state.verified &&
+            !state.mustChangePassword &&
+            !state.suspended &&
+            !state.merged &&
+            !state.recoveryVoided &&
+            state.dbRevision === sessionRevision;
+
+          if (!eligible) {
+            expect(result).toBeNull();
+            expect(quarterBlockFindFirst).not.toHaveBeenCalled();
+          } else {
+            expect(result).toEqual({
+              blocked: state.blocked,
+              canOpenWorkspace: state.role !== "VIEWER",
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1265 resolveSignedInAccountPrefills never queries TutorApplication without a linked tutorId and always scopes linked queries to user.tutorId with invalidatedAt: null", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.option(safeIdArb(3, 16), { nil: null }),
+        fc.array(safeIdArb(3, 12).map((s) => `${s}@example.test`), {
+          minLength: 1,
+          maxLength: 3,
+        }),
+        async (tutorId, verifiedEmails) => {
+          const tutorAppFindFirst = vi.fn(async () => ({
+            preferredContact: "Linked Contact",
+          }));
+          const db = {
+            tutee: { findMany: vi.fn(async () => []) },
+            tutorApplication: { findFirst: tutorAppFindFirst },
+            crewApplication: { findFirst: vi.fn(async () => null) },
+            tutorAvailability: { findMany: vi.fn(async () => []) },
+          } as unknown as Parameters<typeof resolveSignedInAccountPrefills>[0];
+          const user = {
+            id: "u-prop-prefill",
+            email: verifiedEmails[0]!,
+            tutorId,
+            tutorAccessRevoked: false,
+            studentId: null,
+          } as unknown as SignedInSignupUser;
+
+          const prefills = await resolveSignedInAccountPrefills(
+            db,
+            user,
+            verifiedEmails,
+            [],
+          );
+
+          if (tutorId === null) {
+            expect(tutorAppFindFirst).not.toHaveBeenCalled();
+            expect(prefills.preferredContact).toBeNull();
+          } else {
+            expect(tutorAppFindFirst).toHaveBeenCalledWith({
+              where: {
+                OR: [
+                  { requestedTutorId: tutorId },
+                  { promotedTutorId: tutorId, status: "ACCEPTED" },
+                ],
+                invalidatedAt: null,
+                preferredContact: { not: null },
+              },
+              orderBy: { createdAt: "desc" },
+              select: { preferredContact: true },
+            });
+            expect(prefills.preferredContact).toBe("Linked Contact");
+          }
         },
       ),
       { numRuns: PROP_RUNS.fast },

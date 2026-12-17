@@ -87,6 +87,7 @@ export const ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES = [
   "profileCorrection",
   "programEmail",
   "programTimeZone",
+  "programTiming",
   "recordInspector",
   "recordTransfer",
   "roomOrder",

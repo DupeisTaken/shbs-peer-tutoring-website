@@ -47,9 +47,14 @@ import {
   lockAttendanceApproval,
   lockAttendanceApprovalTarget,
 } from "~/server/attendance-approval";
-import { executionParticipantId } from "~/server/participant-execution";
+import {
+  executionParticipantId,
+  executionParticipantIdsBatch,
+} from "~/server/participant-execution";
+import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
 import { undoSchema } from "~/server/audit/record";
 import { resolveAdmissionRecoveryProfileLockIds } from "~/server/recovery/admission";
+import { resolveCheckpointProfileLockIds } from "~/server/recovery/checkpoint";
 import { resolveQuarterWithdrawalProfileLockIds } from "~/server/student-quarter-withdrawal";
 
 async function reviewRequesterOptions(database: DomainDb) {
@@ -309,6 +314,7 @@ const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "admin.decideTutorRequest",
   "admin.decideCrewRequest",
   "admin.reviewCard",
+  "admin.decideSessionFlag",
   "admin.undoAudit",
   "student.decideAppeal",
   "studentWorkflow.assign",
@@ -323,12 +329,28 @@ const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   ...CALENDAR_APPROVAL_OPERATIONS,
 ]);
 
+const APPROVAL_SETTING_LOCK_BY_OPERATION: Readonly<Record<string, string>> = {
+  "program.setEmailNotifications": "email-notifications-setting",
+  "program.setNotificationLocks": "email-notifications-setting",
+  "program.setSecondaryEmailBinding": "secondary-email-binding-setting",
+  "program.setTimingSettings": "program:timing-settings",
+  "program.setCaptcha": "program:captcha",
+  "program.setSignupField": "signup-fields",
+  "program.setSignupContactOptions": "signup-fields",
+};
+
 export function isIdentityApprovalOperation(operation: string): boolean {
   return IDENTITY_APPROVAL_OPERATIONS.has(operation);
 }
 
 export function isPeriodIdentityApprovalOperation(operation: string): boolean {
   return PERIOD_IDENTITY_APPROVAL_OPERATIONS.has(operation);
+}
+
+export function approvalSettingLockKey(operation: string): string | null {
+  return Object.hasOwn(APPROVAL_SETTING_LOCK_BY_OPERATION, operation)
+    ? (APPROVAL_SETTING_LOCK_BY_OPERATION[operation] ?? null)
+    : null;
 }
 
 const participantSnapshotPairingsSchema = z.object({
@@ -782,6 +804,23 @@ export async function resolveApprovalProfileLockIds(
             checkpoint.action.before,
           )),
         );
+      } else if (
+        checkpoint &&
+        (checkpoint.adapter === "CARD" || checkpoint.adapter === "ATTENDANCE")
+      ) {
+        // applyRecoveryCheckpoint -> lockCheckpointActorAndProfiles acquires
+        // account-profile:* and User FOR UPDATE for all raw + consolidated tutee
+        // owners; resolve the exact same owner set upfront before User FOR SHARE
+        // and approval:${id}.
+        resolvedProfileIds.push(
+          ...(await resolveCheckpointProfileLockIds(
+            tx,
+            checkpoint.adapter,
+            checkpoint.sourceId,
+            checkpoint.action.before,
+            actorId ?? null,
+          )),
+        );
       }
     }
   } else if (operation === "student.decideAppeal") {
@@ -999,6 +1038,83 @@ export async function resolveApprovalProfileLockIds(
       resolvedProfileIds.push(
         ...(await resolveApplicationPromotionProfileLockIds(tx, applicationId)),
       );
+    }
+  } else if (operation === "admin.decideSessionFlag") {
+    // Dismissing a submission-warning flag can issue withheld AUTO RED absence
+    // cards and trigger syncPunishmentRemoval; mirror admin.decideSessionFlag's
+    // candidate absent-tutee + consolidated owner discovery upfront so replay
+    // acquires account-profile:* and User FOR UPDATE before approval:${id}.
+    const flagId = extractPayloadString(payload, "flagId");
+    const action = extractPayloadString(payload, "action");
+    if (
+      flagId &&
+      action === "DISMISS" &&
+      typeof tx.sessionFlag?.findUnique === "function" &&
+      typeof tx.sessionTutee?.findMany === "function"
+    ) {
+      const reference = await tx.sessionFlag.findUnique({
+        where: { id: flagId },
+        select: {
+          expected: true,
+          observed: true,
+          session: {
+            select: {
+              id: true,
+              mergeGroupId: true,
+            },
+          },
+        },
+      });
+      if (reference && (reference.expected < 0 || reference.observed < 0)) {
+        const refPrimaryId =
+          reference.session.mergeGroupId ?? reference.session.id;
+        const refBlockWhere = {
+          OR: [{ id: refPrimaryId }, { mergeGroupId: refPrimaryId }],
+        };
+        const refBlockTutees = await tx.sessionTutee.findMany({
+          where: { session: refBlockWhere },
+          select: { tuteeId: true, status: true },
+        });
+        const candidateAbsentIds = autoAbsenceCardTuteeIds({
+          tutorStatus: "PRESENT",
+          tutees: refBlockTutees,
+          overlappingReviewHold: false,
+        }).sort();
+        if (candidateAbsentIds.length > 0) {
+          const executionByRaw =
+            typeof tx.participantConsolidation?.findMany === "function"
+              ? await executionParticipantIdsBatch(
+                  tx,
+                  "TUTEE",
+                  candidateAbsentIds,
+                )
+              : null;
+          const resolvedExecutionIds: string[] = [];
+          if (executionByRaw) {
+            for (const tuteeId of candidateAbsentIds) {
+              resolvedExecutionIds.push(
+                executionByRaw.get(tuteeId) ?? tuteeId,
+              );
+            }
+          } else if (
+            typeof tx.participantConsolidation?.findUnique === "function"
+          ) {
+            for (const tuteeId of candidateAbsentIds) {
+              resolvedExecutionIds.push(
+                await executionParticipantId(tx, "TUTEE", tuteeId),
+              );
+            }
+          }
+          const lockTuteeIds = [
+            ...new Set([...candidateAbsentIds, ...resolvedExecutionIds]),
+          ].sort();
+          for (const tuteeId of lockTuteeIds) {
+            resolvedProfileIds.push(
+              ...(await resolveParticipantProfileLockIds(tx, "TUTEE", tuteeId)),
+            );
+          }
+        }
+      }
     }
   } else if (operation === "admin.reviewCard") {
     const cardId = extractPayloadString(payload, "id");
@@ -1506,20 +1622,13 @@ export const approvalRouter = createTRPCRouter({
                       await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee" IN EXCLUSIVE MODE`;
                     } else if (identityApproval) {
                       await lockUsernameNamespace(tx);
-                      // Match direct email-notification and secondary-email-binding lock order:
-                      // setting barrier precedes User row locks so replay never deadlocks against
-                      // account-emails.ts or account notification preference writers.
-                      if (
-                        initial.operation === "program.setEmailNotifications" ||
-                        initial.operation === "program.setNotificationLocks"
-                      )
-                        await lockEntity(tx, "email-notifications-setting");
-                      if (
-                        initial.operation === "program.setSecondaryEmailBinding"
-                      )
-                        await lockEntity(tx, "secondary-email-binding-setting");
-                      if (initial.operation === "program.setTimingSettings")
-                        await lockEntity(tx, "program:timing-settings");
+                      // Match direct setting lock order (email-notifications, secondary-email-binding,
+                      // timing settings, CAPTCHA, signup fields): setting barrier precedes User row locks so replay
+                      // never inverts setting -> User FOR SHARE against direct program or account writers.
+                      const settingLockKey = approvalSettingLockKey(
+                        initial.operation,
+                      );
+                      if (settingLockKey) await lockEntity(tx, settingLockKey);
                       // Translation review race tests hold translation:destinations before updating
                       // reviewer/requester User rows; match N -> D -> account-profile -> User lock order.
                       if (initial.operation === "translationReview.decide")

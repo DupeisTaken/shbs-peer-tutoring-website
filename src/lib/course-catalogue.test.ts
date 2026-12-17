@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   courseName,
   inheritedSubjectIds,
+  isActiveCourseSubject,
   sortCourseChoices,
 } from "./course-catalogue";
 
@@ -113,4 +114,20 @@ it("never treats two legacy ungrouped subjects as the same course", () => {
       { ...variant("other", 0), groupId: null },
     ]),
   ).toEqual(["legacy"]);
+});
+
+it("treats a subject as active only when both the subject and any configured level are active", () => {
+  expect(isActiveCourseSubject({ active: true, level: null })).toBe(true);
+  expect(isActiveCourseSubject({ active: true, level: { active: true } })).toBe(
+    true,
+  );
+  expect(
+    isActiveCourseSubject({ active: true, level: { active: false } }),
+  ).toBe(false);
+  expect(
+    isActiveCourseSubject({ active: false, level: { active: true } }),
+  ).toBe(false);
+  expect(isActiveCourseSubject({ active: false, level: null })).toBe(false);
+  expect(isActiveCourseSubject(null)).toBe(false);
+  expect(isActiveCourseSubject(undefined)).toBe(false);
 });

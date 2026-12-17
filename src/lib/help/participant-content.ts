@@ -1350,8 +1350,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Disabling a badge preserves notices and read state. Optional mail requires the program mail switch, verified delivery addresses and category eligibility. Reminders cover eligible interviews, meetings and confirmed tutoring; they are checked again before sending.",
-        "关闭角标会保留通知及已读状态。可选邮件依赖项目邮件开关、已验证地址及类别资格。提醒涵盖符合条件的面试、会议及已确认辅导，并在发送前再次检查。",
+        "Disabling a badge preserves notices and read state. Optional mail requires the program mail switch, verified delivery addresses and category eligibility. Reminders cover eligible interviews, meetings and confirmed tutoring (24 hours and 1 hour before start) plus a Sunday 16:00 digest of next week's schedule with early-reschedule guidance; they are checked again before sending.",
+        "关闭角标会保留通知及已读状态。可选邮件依赖项目邮件开关、已验证地址及类别资格。提醒涵盖符合条件的面试、会议及已确认辅导（开始前 24 小时与 1 小时），以及每周日 16:00 发送的下周日程概览与提前改期提示，并在发送前再次检查。",
       ),
       t(
         "Unsubscribe affects the account's chosen category across primary and included secondary mailboxes. It cannot disable administrator-required choices. Links expire after 90 days and should remain private.",
@@ -2370,8 +2370,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Excuse an absence before the cutoff", "在截止时间前自助请假"),
         body: t(
-          "On a scheduled dated session card, use Excuse Absence to review your total past excused absences and punishment record, then choose either Negotiate Reschedule (when before the session start) or Continue to Excuse and enter your reason. Submitting at least the configured advance cutoff before start (default 24 hours) excuses your absence immediately and notifies your tutor; you can edit or cancel it before the session starts. Late excuses submitted inside the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. With discipline enabled, reaching every configured multiple of excused absences (default 3) automatically awards 1 valid red card (which can be appealed). When all tutees in a session are excused, no tutor attendance record is required.",
-          "在已排定的具体日期课次卡片中点击“请假缺席”，弹窗会显示你的历史请假总次数与纪律处分记录；开课前可选择“协商改期”，或点击“继续请假”填写原因。在项目配置的提前截止时间（默认 24 小时）前提交会立即记为请假并通知辅导伙伴，课次开始前可修改或取消。截止时间后提交的请假会发送给辅导伙伴审核，若被拒绝则可能在考勤中记为无故缺席。启用纪律模块时，请假总计每达到配置次数（默认 3 次）将自动记 1 张有效红牌（可提出申诉）。当课次内全部学习伙伴均已请假时，辅导伙伴无需填写考勤记录。",
+          "On a scheduled dated session card, use Excuse Absence to review your total past excused absences and punishment record, then choose either Negotiate Reschedule (when before the session start) or Continue to Excuse and enter your reason. Submitting on or before the configured advance cutoff (default: by 22:00 the day before the session in the program time zone) excuses your absence immediately and notifies your tutor; you can edit or cancel it before the session starts. Late excuses submitted after the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. With discipline enabled, reaching every configured multiple of excused absences (default 3) automatically awards 1 valid red card (which can be appealed). When all tutees in a session are excused, no tutor attendance record is required.",
+          "在已排定的具体日期课次卡片中点击“自助请假”，弹窗会显示你的历史请假总次数与纪律处分记录；开课前可选择“协商改期”，或点击“继续请假”填写原因。在项目配置的提前截止时间（默认：项目时区下辅导前一天 22:00 前）前提交会立即记为请假并通知辅导伙伴，课次开始前可修改或取消。截止时间后提交的请假会发送给辅导伙伴审核，若被拒绝则可能在考勤中记为无故缺席。启用纪律模块时，请假总计每达到配置次数（默认 3 次）将自动记 1 张有效红牌（可提出申诉）。当课次内全部学习伙伴均已请假时，辅导伙伴无需填写考勤记录。",
         ),
       },
       {

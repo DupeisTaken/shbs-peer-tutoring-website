@@ -849,3 +849,924 @@ it("blocks VIEWER departure requests, enforces one pending request per user, and
     }),
   ).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
 });
+
+it.each(["GRADUATED", "TRANSFERRED"] as const)(
+  "departure (%s) closes PENDING and INTERVIEW qualification applications while retaining interview history and terminal/initial applications (#1276)",
+  async (action) => {
+    const [mathSubj, physSubj, chemSubj] = await Promise.all([
+      db.subject.create({ data: { name: "Math Qual", baseName: "Math Qual" } }),
+      db.subject.create({ data: { name: "Physics Qual", baseName: "Physics Qual" } }),
+      db.subject.create({ data: { name: "Chem Qual", baseName: "Chem Qual" } }),
+    ]);
+    const panelTutor = await db.tutor.create({
+      data: { englishName: "Panel Chair", status: "ACTIVE" },
+    });
+    const pendingQual = await db.tutorApplication.create({
+      data: {
+        type: "ADDITIONAL_SUBJECT",
+        requestedTutorId: tutorId,
+        requestedSubjectId: mathSubj.id,
+        qualificationReason: "Want to teach math",
+        name: "Departure Tutor",
+        email: "participant194@example.test",
+        status: "PENDING",
+      },
+    });
+    const interviewQual = await db.tutorApplication.create({
+      data: {
+        type: "HIGHER_LEVEL",
+        requestedTutorId: tutorId,
+        requestedSubjectId: physSubj.id,
+        qualificationReason: "Want to teach honors physics",
+        name: "Departure Tutor",
+        email: "participant194@example.test",
+        status: "INTERVIEW",
+        interviewers: {
+          create: [{ tutorId: panelTutor.id, isHead: true }],
+        },
+        votes: {
+          create: [{ tutorId: panelTutor.id, accept: true, comment: "Good" }],
+        },
+      },
+    });
+    const acceptedQual = await db.tutorApplication.create({
+      data: {
+        type: "ADDITIONAL_SUBJECT",
+        requestedTutorId: tutorId,
+        requestedSubjectId: chemSubj.id,
+        qualificationReason: "Already approved",
+        name: "Departure Tutor",
+        email: "participant194@example.test",
+        status: "ACCEPTED",
+        decidedAt: new Date("2026-09-01T00:00:00Z"),
+        decisionComment: "Approved previously",
+        qualificationDecidedById: head,
+        qualificationSnapshot: [{ id: chemSubj.id, name: chemSubj.name }],
+      },
+    });
+    const initialApp = await db.tutorApplication.create({
+      data: {
+        type: "INITIAL",
+        name: "Departure Tutor",
+        email: "participant194@example.test",
+        status: "PENDING",
+      },
+    });
+
+    await changeSchoolDeparture(db, change(action), head);
+
+    for (const id of [pendingQual.id, interviewQual.id]) {
+      const updated = await db.tutorApplication.findUniqueOrThrow({
+        where: { id },
+      });
+      expect(updated.status).toBe("REJECTED");
+      expect(updated.decidedAt).toBeInstanceOf(Date);
+      expect(updated.decisionComment).toBe("Closed due to school departure.");
+      expect(updated.qualificationDecidedById).toBe(head);
+      expect(updated.qualificationSnapshot).toEqual([]);
+    }
+    expect(
+      await db.interviewAssignment.count({
+        where: { applicationId: interviewQual.id },
+      }),
+    ).toBe(1);
+    expect(
+      await db.interviewVote.count({
+        where: { applicationId: interviewQual.id },
+      }),
+    ).toBe(1);
+    expect(
+      (await db.tutorApplication.findUniqueOrThrow({ where: { id: acceptedQual.id } }))
+        .status,
+    ).toBe("ACCEPTED");
+    expect(
+      (await db.tutorApplication.findUniqueOrThrow({ where: { id: initialApp.id } }))
+        .status,
+    ).toBe("PENDING");
+  },
+);
+
+it.each(["GRADUATED", "TRANSFERRED"] as const)(
+  "departing tutor (%s) releases execution tombstones, continuation assignments, and upcoming session plans while preserving past recorded cohorts (#1279)",
+  async (action) => {
+    const activeTerm = await db.term.findFirstOrThrow({
+      where: { active: true },
+    });
+    const priorTerm = await db.term.create({
+      data: { schoolYear: "25-26", quarter: "Q4", name: "Prior Q4", active: false },
+    });
+    const room = await db.room.create({ data: { name: `Dep Room ${action}` } });
+    const [regularLearner, contLearner] = await Promise.all([
+      db.tutee.create({
+        data: { englishName: "Regular Learner", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Continuation Learner", status: "ACTIVE" },
+      }),
+    ]);
+    const [regularSurvey, contSurvey] = await Promise.all([
+      db.studentSurvey.create({
+        data: {
+          email: `regular-${action}@example.test`,
+          tokenHash: `tok-regular-${action}`,
+          expiresAt: new Date("2099-01-01T00:00:00Z"),
+          confirmedAt: new Date("2026-09-01T00:00:00Z"),
+          state: "OPEN",
+          intakeTermId: activeTerm.id,
+          tuteeId: regularLearner.id,
+          policyRevision: "rev-1",
+          policySnapshot: {},
+          payload: {},
+        },
+      }),
+      db.studentSurvey.create({
+        data: {
+          email: `cont-${action}@example.test`,
+          tokenHash: `tok-cont-${action}`,
+          expiresAt: new Date("2099-01-01T00:00:00Z"),
+          confirmedAt: new Date("2026-09-01T00:00:00Z"),
+          state: "OPEN",
+          intakeTermId: activeTerm.id,
+          tuteeId: contLearner.id,
+          policyRevision: "rev-1",
+          policySnapshot: {},
+          payload: {},
+        },
+      }),
+    ]);
+    const priorPairing = await db.pairing.create({
+      data: {
+        tutorId,
+        termId: priorTerm.id,
+        subject: "Physics",
+        dayOfWeek: 2,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        tutees: { create: [{ tuteeId: contLearner.id }] },
+      },
+    });
+    const regularPairing = await db.pairing.create({
+      data: {
+        tutorId,
+        termId: activeTerm.id,
+        subject: "Calculus",
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        roomId: room.id,
+        tutees: { create: [{ tuteeId: regularLearner.id }] },
+      },
+    });
+    const contPairing = await db.pairing.create({
+      data: {
+        tutorId,
+        termId: activeTerm.id,
+        subject: "Physics",
+        dayOfWeek: 2,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        tutees: { create: [{ tuteeId: contLearner.id }] },
+      },
+    });
+    await db.studentRequestExecutionAssignment.createMany({
+      data: [
+        {
+          surveyId: regularSurvey.id,
+          pairingId: regularPairing.id,
+          tuteeId: regularLearner.id,
+          sourceTuteeId: regularLearner.id,
+          revision: 1,
+        },
+        {
+          surveyId: contSurvey.id,
+          pairingId: contPairing.id,
+          tuteeId: contLearner.id,
+          sourceTuteeId: contLearner.id,
+          revision: 1,
+        },
+      ],
+    });
+    const contAssignment = await db.studentContinuationAssignment.create({
+      data: {
+        surveyId: contSurvey.id,
+        sourcePairingId: priorPairing.id,
+        sourceTuteeId: contLearner.id,
+        targetTermId: activeTerm.id,
+        targetPairingId: contPairing.id,
+        tuteeId: contLearner.id,
+        tutorId,
+        status: "ASSIGNED",
+        assignedAt: new Date("2026-09-02T00:00:00Z"),
+        snapshot: {
+          tutorId,
+          subject: "Physics",
+          sourceGroupId: null,
+          dayOfWeek: 2,
+          startMin: 900,
+          endMin: 945,
+          timeSlotId: null,
+        },
+      },
+    });
+
+    const pastDate = new Date(Date.now() - 48 * 3600_000);
+    const pastEnd = new Date(pastDate.getTime() + 45 * 60_000);
+    const futureDate = new Date(Date.now() + 7 * 24 * 3600_000);
+    const futureEnd = new Date(futureDate.getTime() + 45 * 60_000);
+
+    const pastPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: `tutor-past-${action}`,
+        tutorId,
+        termId: activeTerm.id,
+        originalDate: "2026-09-01",
+        timeZone: "Asia/Shanghai",
+        sourceFingerprint: "fp-past",
+        assignments: {
+          create: [
+            {
+              pairingId: regularPairing.id,
+              subject: "Calculus",
+              tuteeIds: [regularLearner.id],
+              primary: true,
+            },
+          ],
+        },
+      },
+    });
+    const pastCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: pastPlan.id,
+        date: "2026-09-01",
+        startMin: 900,
+        endMin: 945,
+        startsAt: pastDate,
+        endsAt: pastEnd,
+        status: "RECORDED",
+      },
+    });
+    const pastParticipant = await db.sessionPlanParticipant.create({
+      data: {
+        planId: pastPlan.id,
+        tuteeId: regularLearner.id,
+        cohortId: pastCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+
+    const futureRegularPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: `tutor-future-reg-${action}`,
+        tutorId,
+        termId: activeTerm.id,
+        originalDate: "2099-05-01",
+        timeZone: "Asia/Shanghai",
+        sourceFingerprint: "fp-future-reg",
+        assignments: {
+          create: [
+            {
+              pairingId: regularPairing.id,
+              subject: "Calculus",
+              tuteeIds: [regularLearner.id],
+              primary: true,
+            },
+          ],
+        },
+      },
+    });
+    const futureRegularCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: futureRegularPlan.id,
+        date: "2099-05-01",
+        startMin: 900,
+        endMin: 945,
+        startsAt: futureDate,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+      },
+    });
+    const futureRegularParticipant = await db.sessionPlanParticipant.create({
+      data: {
+        planId: futureRegularPlan.id,
+        tuteeId: regularLearner.id,
+        cohortId: futureRegularCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+    const pendingPlanRequest = await db.sessionPlanningRequest.create({
+      data: {
+        planId: futureRegularPlan.id,
+        cohortId: futureRegularCohort.id,
+        kind: "RESCHEDULE",
+        scope: "ALL",
+        participantIds: [regularLearner.id],
+        status: "PENDING",
+      },
+    });
+
+    const futureContPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: `tutor-future-cont-${action}`,
+        tutorId,
+        termId: activeTerm.id,
+        originalDate: "2099-05-02",
+        timeZone: "Asia/Shanghai",
+        sourceFingerprint: "fp-future-cont",
+        assignments: {
+          create: [
+            {
+              pairingId: contPairing.id,
+              subject: "Physics",
+              tuteeIds: [contLearner.id],
+              primary: true,
+            },
+          ],
+        },
+      },
+    });
+    const futureContCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: futureContPlan.id,
+        date: "2099-05-02",
+        startMin: 900,
+        endMin: 945,
+        startsAt: futureDate,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+      },
+    });
+    const futureContParticipant = await db.sessionPlanParticipant.create({
+      data: {
+        planId: futureContPlan.id,
+        tuteeId: contLearner.id,
+        cohortId: futureContCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+
+    await changeSchoolDeparture(db, change(action), head);
+
+    // Zero remaining active-term pairings for the departing tutor.
+    expect(
+      await db.pairingTutee.count({
+        where: { pairing: { tutorId, termId: activeTerm.id } },
+      }),
+    ).toBe(0);
+    // Zero unreleased execution assignments; both tombstoned with incremented revision.
+    const regularExec =
+      await db.studentRequestExecutionAssignment.findUniqueOrThrow({
+        where: {
+          surveyId_pairingId: {
+            surveyId: regularSurvey.id,
+            pairingId: regularPairing.id,
+          },
+        },
+      });
+    const contExec =
+      await db.studentRequestExecutionAssignment.findUniqueOrThrow({
+        where: {
+          surveyId_pairingId: {
+            surveyId: contSurvey.id,
+            pairingId: contPairing.id,
+          },
+        },
+      });
+    expect(regularExec.releasedAt).toBeInstanceOf(Date);
+    expect(regularExec.revision).toBe(2);
+    expect(contExec.releasedAt).toBeInstanceOf(Date);
+    expect(contExec.revision).toBe(2);
+    // Continuation assignment released.
+    const afterCont =
+      await db.studentContinuationAssignment.findUniqueOrThrow({
+        where: { id: contAssignment.id },
+      });
+    expect(afterCont).toMatchObject({
+      status: "RELEASED",
+      reason: "TUTOR_UNAVAILABLE",
+    });
+    expect(afterCont.releasedAt).toBeInstanceOf(Date);
+    // All future cohorts & participants cancelled; pending planning request closed STALE.
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: futureRegularCohort.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: futureRegularParticipant.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    expect(
+      await db.sessionPlanningRequest.findUniqueOrThrow({
+        where: { id: pendingPlanRequest.id },
+      }),
+    ).toMatchObject({ status: "STALE" });
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: futureContCohort.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: futureContParticipant.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    // Past recorded cohort & participant untouched.
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: pastCohort.id },
+      }),
+    ).toMatchObject({ status: "RECORDED", version: 1 });
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: pastParticipant.id },
+      }),
+    ).toMatchObject({ status: "SCHEDULED", version: 1 });
+    // Stranded learners re-queued to PENDING; disbanded pairing reservations cleared.
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: regularLearner.id } }))
+        .status,
+    ).toBe("PENDING");
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: contLearner.id } }))
+        .status,
+    ).toBe("PENDING");
+    expect(
+      await db.pairing.findUniqueOrThrow({ where: { id: regularPairing.id } }),
+    ).toMatchObject({ scheduleConfirmed: false, roomId: null });
+  },
+);
+
+it.each(["GRADUATED", "TRANSFERRED"] as const)(
+  "departing student (%s) releases execution tombstones, continuation assignments, and own future session participants while preserving peers and past cohorts (#1279)",
+  async (action) => {
+    // Make `person` a student-only participant served by an active staying tutor.
+    await db.user.update({
+      where: { id: person },
+      data: { tutorId: null, role: "STUDENT" },
+    });
+    const activeTerm = await db.term.findFirstOrThrow({
+      where: { active: true },
+    });
+    const priorTerm = await db.term.create({
+      data: { schoolYear: "25-26", quarter: "Q4", name: "Prior Q4", active: false },
+    });
+    const stayingTutor = await db.tutor.create({
+      data: { englishName: "Staying Tutor", status: "ACTIVE" },
+    });
+    await db.user.create({
+      data: {
+        role: "TUTOR",
+        tutorId: stayingTutor.id,
+        email: `staying-tutor-${action}@example.test`,
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const peerStudent = await db.tutee.create({
+      data: { englishName: "Staying Peer", status: "ACTIVE" },
+    });
+    const survey = await db.studentSurvey.create({
+      data: {
+        email: "participant194@example.test",
+        tokenHash: `tok-student-${action}`,
+        expiresAt: new Date("2099-01-01T00:00:00Z"),
+        confirmedAt: new Date("2026-09-01T00:00:00Z"),
+        state: "OPEN",
+        intakeTermId: activeTerm.id,
+        tuteeId: studentId,
+        policyRevision: "rev-1",
+        policySnapshot: {},
+        payload: {},
+      },
+    });
+    const priorPairing = await db.pairing.create({
+      data: {
+        tutorId: stayingTutor.id,
+        termId: priorTerm.id,
+        subject: "Biology",
+        dayOfWeek: 3,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        tutees: { create: [{ tuteeId: studentId }] },
+      },
+    });
+    // Shared pairing with peer student (backed by survey + execution + continuation).
+    const sharedPairing = await db.pairing.create({
+      data: {
+        tutorId: stayingTutor.id,
+        termId: activeTerm.id,
+        subject: "Biology",
+        dayOfWeek: 3,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        tutees: {
+          create: [{ tuteeId: studentId }, { tuteeId: peerStudent.id }],
+        },
+      },
+    });
+    // Solo manual pairing (no execution assignment).
+    const soloManualPairing = await db.pairing.create({
+      data: {
+        tutorId: stayingTutor.id,
+        termId: activeTerm.id,
+        subject: "Chemistry",
+        dayOfWeek: 4,
+        startMin: 900,
+        endMin: 945,
+        scheduleConfirmed: true,
+        tutees: { create: [{ tuteeId: studentId }] },
+      },
+    });
+    await db.studentRequestExecutionAssignment.create({
+      data: {
+        surveyId: survey.id,
+        pairingId: sharedPairing.id,
+        tuteeId: studentId,
+        sourceTuteeId: studentId,
+        revision: 1,
+      },
+    });
+    const contAssignment = await db.studentContinuationAssignment.create({
+      data: {
+        surveyId: survey.id,
+        sourcePairingId: priorPairing.id,
+        sourceTuteeId: studentId,
+        targetTermId: activeTerm.id,
+        targetPairingId: sharedPairing.id,
+        tuteeId: studentId,
+        tutorId: stayingTutor.id,
+        status: "ASSIGNED",
+        assignedAt: new Date("2026-09-02T00:00:00Z"),
+        snapshot: {
+          tutorId: stayingTutor.id,
+          subject: "Biology",
+          sourceGroupId: null,
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 945,
+          timeSlotId: null,
+        },
+      },
+    });
+
+    const pastDate = new Date(Date.now() - 48 * 3600_000);
+    const pastEnd = new Date(pastDate.getTime() + 45 * 60_000);
+    const futureDate = new Date(Date.now() + 7 * 24 * 3600_000);
+    const futureEnd = new Date(futureDate.getTime() + 45 * 60_000);
+
+    const pastSharedPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: `student-past-shared-${action}`,
+        tutorId: stayingTutor.id,
+        termId: activeTerm.id,
+        originalDate: "2026-09-01",
+        timeZone: "Asia/Shanghai",
+        sourceFingerprint: "fp-student-past",
+        assignments: {
+          create: [
+            {
+              pairingId: sharedPairing.id,
+              subject: "Biology",
+              tuteeIds: [studentId, peerStudent.id],
+              primary: true,
+            },
+          ],
+        },
+      },
+    });
+    const pastCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: pastSharedPlan.id,
+        date: "2026-09-01",
+        startMin: 900,
+        endMin: 945,
+        startsAt: pastDate,
+        endsAt: pastEnd,
+        status: "RECORDED",
+      },
+    });
+    const pastDepartingPart = await db.sessionPlanParticipant.create({
+      data: {
+        planId: pastSharedPlan.id,
+        tuteeId: studentId,
+        cohortId: pastCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+
+    const futureSharedPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: `student-future-shared-${action}`,
+        tutorId: stayingTutor.id,
+        termId: activeTerm.id,
+        originalDate: "2099-05-03",
+        timeZone: "Asia/Shanghai",
+        sourceFingerprint: "fp-student-shared",
+        assignments: {
+          create: [
+            {
+              pairingId: sharedPairing.id,
+              subject: "Biology",
+              tuteeIds: [studentId, peerStudent.id],
+              primary: true,
+            },
+          ],
+        },
+      },
+    });
+    const futureSharedCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: futureSharedPlan.id,
+        date: "2099-05-03",
+        startMin: 900,
+        endMin: 945,
+        startsAt: futureDate,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+      },
+    });
+    const futureDepartingSharedPart = await db.sessionPlanParticipant.create({
+      data: {
+        planId: futureSharedPlan.id,
+        tuteeId: studentId,
+        cohortId: futureSharedCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+    const futurePeerPart = await db.sessionPlanParticipant.create({
+      data: {
+        planId: futureSharedPlan.id,
+        tuteeId: peerStudent.id,
+        cohortId: futureSharedCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+
+    const futureSoloPlan = await db.sessionPlan.create({
+      data: {
+        generationKey: `student-future-solo-${action}`,
+        tutorId: stayingTutor.id,
+        termId: activeTerm.id,
+        originalDate: "2099-05-04",
+        timeZone: "Asia/Shanghai",
+        sourceFingerprint: "fp-student-solo",
+        assignments: {
+          create: [
+            {
+              pairingId: soloManualPairing.id,
+              subject: "Chemistry",
+              tuteeIds: [studentId],
+              primary: true,
+            },
+          ],
+        },
+      },
+    });
+    const futureSoloCohort = await db.sessionPlanCohort.create({
+      data: {
+        planId: futureSoloPlan.id,
+        date: "2099-05-04",
+        startMin: 900,
+        endMin: 945,
+        startsAt: futureDate,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+      },
+    });
+    const futureSoloPart = await db.sessionPlanParticipant.create({
+      data: {
+        planId: futureSoloPlan.id,
+        tuteeId: studentId,
+        cohortId: futureSoloCohort.id,
+        status: "SCHEDULED",
+      },
+    });
+
+    await changeSchoolDeparture(db, change(action), head);
+
+    // Departing student detached from both active-term pairings; peer remains on shared pairing.
+    expect(
+      await db.pairingTutee.count({
+        where: { tuteeId: studentId, pairing: { termId: activeTerm.id } },
+      }),
+    ).toBe(0);
+    expect(
+      await db.pairingTutee.count({
+        where: { pairingId: sharedPairing.id, tuteeId: peerStudent.id },
+      }),
+    ).toBe(1);
+    // Execution tombstone set and revision incremented.
+    const exec = await db.studentRequestExecutionAssignment.findUniqueOrThrow({
+      where: {
+        surveyId_pairingId: {
+          surveyId: survey.id,
+          pairingId: sharedPairing.id,
+        },
+      },
+    });
+    expect(exec.releasedAt).toBeInstanceOf(Date);
+    expect(exec.revision).toBe(2);
+    // Continuation assignment released.
+    const afterCont =
+      await db.studentContinuationAssignment.findUniqueOrThrow({
+        where: { id: contAssignment.id },
+      });
+    expect(afterCont).toMatchObject({
+      status: "RELEASED",
+      reason: "PARTICIPATION_UNAVAILABLE",
+    });
+    expect(afterCont.releasedAt).toBeInstanceOf(Date);
+    // Shared future cohort: departing student cancelled, peer and cohort remain SCHEDULED.
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: futureDepartingSharedPart.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: futurePeerPart.id },
+      }),
+    ).toMatchObject({ status: "SCHEDULED", version: 1 });
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: futureSharedCohort.id },
+      }),
+    ).toMatchObject({ status: "SCHEDULED" });
+    // Solo manual future cohort: both participant and cohort cancelled.
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: futureSoloPart.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: futureSoloCohort.id },
+      }),
+    ).toMatchObject({ status: "CANCELLED" });
+    // Past recorded cohort & participant untouched.
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: pastCohort.id },
+      }),
+    ).toMatchObject({ status: "RECORDED", version: 1 });
+    expect(
+      await db.sessionPlanParticipant.findUniqueOrThrow({
+        where: { id: pastDepartingPart.id },
+      }),
+    ).toMatchObject({ status: "SCHEDULED", version: 1 });
+    // Departing student tutee marked INACTIVE and survey ABORTED; solo pairing reservation cleared.
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: studentId } })).status,
+    ).toBe("INACTIVE");
+    expect(
+      (await db.studentSurvey.findUniqueOrThrow({ where: { id: survey.id } }))
+        .state,
+    ).toBe("ABORTED");
+    expect(
+      await db.pairing.findUniqueOrThrow({ where: { id: soloManualPairing.id } }),
+    ).toMatchObject({ scheduleConfirmed: false });
+    expect(
+      await db.pairing.findUniqueOrThrow({ where: { id: sharedPairing.id } }),
+    ).toMatchObject({ scheduleConfirmed: true });
+  },
+);
+
+it("preserves prior inactive-term StudentRequestExecutionAssignment provenance while releasing active-term assignments on student departure (#1279)", async () => {
+  await db.user.update({
+    where: { id: person },
+    data: { tutorId: null, role: "STUDENT" },
+  });
+  const activeTerm = await db.term.findFirstOrThrow({
+    where: { active: true },
+  });
+  const pastTerm = await db.term.create({
+    data: { schoolYear: "25-26", quarter: "Q4", name: "Past Q4", active: false },
+  });
+  const pastTutee = await db.tutee.create({
+    data: { englishName: "Past Term Profile", status: "INACTIVE" },
+  });
+  await db.studentProfileOwnership.create({
+    data: { userId: person, tuteeId: pastTutee.id },
+  });
+  const stayingTutor = await db.tutor.create({
+    data: { englishName: "History Keeping Tutor", status: "ACTIVE" },
+  });
+  const pastSurvey = await db.studentSurvey.create({
+    data: {
+      email: "participant194@example.test",
+      tokenHash: "tok-past-open-survey",
+      expiresAt: new Date("2099-01-01T00:00:00Z"),
+      confirmedAt: new Date("2026-04-01T00:00:00Z"),
+      state: "OPEN",
+      intakeTermId: pastTerm.id,
+      tuteeId: pastTutee.id,
+      policyRevision: "rev-1",
+      policySnapshot: {},
+      payload: {},
+    },
+  });
+  const activeSurvey = await db.studentSurvey.create({
+    data: {
+      email: "participant194@example.test",
+      tokenHash: "tok-active-open-survey",
+      expiresAt: new Date("2099-01-01T00:00:00Z"),
+      confirmedAt: new Date("2026-09-01T00:00:00Z"),
+      state: "OPEN",
+      intakeTermId: activeTerm.id,
+      tuteeId: studentId,
+      policyRevision: "rev-1",
+      policySnapshot: {},
+      payload: {},
+    },
+  });
+  const pastPairing = await db.pairing.create({
+    data: {
+      tutorId: stayingTutor.id,
+      termId: pastTerm.id,
+      subject: "World History",
+      dayOfWeek: 2,
+      startMin: 900,
+      endMin: 945,
+      scheduleConfirmed: true,
+      tutees: { create: [{ tuteeId: pastTutee.id }] },
+    },
+  });
+  const activePairing = await db.pairing.create({
+    data: {
+      tutorId: stayingTutor.id,
+      termId: activeTerm.id,
+      subject: "Calculus",
+      dayOfWeek: 3,
+      startMin: 900,
+      endMin: 945,
+      scheduleConfirmed: true,
+      tutees: { create: [{ tuteeId: studentId }] },
+    },
+  });
+  await db.studentRequestExecutionAssignment.createMany({
+    data: [
+      {
+        surveyId: pastSurvey.id,
+        pairingId: pastPairing.id,
+        tuteeId: pastTutee.id,
+        sourceTuteeId: pastTutee.id,
+        revision: 1,
+      },
+      {
+        surveyId: activeSurvey.id,
+        pairingId: activePairing.id,
+        tuteeId: studentId,
+        sourceTuteeId: studentId,
+        revision: 1,
+      },
+    ],
+  });
+
+  await changeSchoolDeparture(db, change("GRADUATED"), head);
+
+  // Active-term execution assignment is released and active PairingTutee removed.
+  const activeExec =
+    await db.studentRequestExecutionAssignment.findUniqueOrThrow({
+      where: {
+        surveyId_pairingId: {
+          surveyId: activeSurvey.id,
+          pairingId: activePairing.id,
+        },
+      },
+    });
+  expect(activeExec.releasedAt).toBeInstanceOf(Date);
+  expect(activeExec.revision).toBe(2);
+  expect(
+    await db.pairingTutee.count({ where: { pairingId: activePairing.id } }),
+  ).toBe(0);
+
+  // Historical inactive-term execution assignment and PairingTutee remain intact.
+  const pastExec =
+    await db.studentRequestExecutionAssignment.findUniqueOrThrow({
+      where: {
+        surveyId_pairingId: {
+          surveyId: pastSurvey.id,
+          pairingId: pastPairing.id,
+        },
+      },
+    });
+  expect(pastExec.releasedAt).toBeNull();
+  expect(pastExec.revision).toBe(1);
+  expect(
+    await db.pairingTutee.count({ where: { pairingId: pastPairing.id } }),
+  ).toBe(1);
+  // Both OPEN surveys still abort consistently with prior departure behavior.
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: pastSurvey.id } }))
+      .state,
+  ).toBe("ABORTED");
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: activeSurvey.id } }))
+      .state,
+  ).toBe("ABORTED");
+});

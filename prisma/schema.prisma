@@ -2724,7 +2724,14 @@ model ProgramSettings {
   id String @id @default("program")
   timeZone String @default("Asia/Shanghai")
   /// Configurable operational deadlines, cutoffs, and cooldown intervals.
+  /// Legacy unused column retained for non-destructive migration compatibility.
   tuteeSessionExcuseCutoffHours        Int      @default(24)
+  /// Calendar days before the session date for advance tutee self-excuses (0 = anytime before start).
+  tuteeSessionExcuseCutoffDays         Int      @default(1)
+  /// When enabled (and cutoffDays > 0), advance excuses must be submitted by cutoffMinutes on the cutoff day.
+  tuteeSessionExcuseCutoffTimeEnabled  Boolean  @default(true)
+  /// Wall-clock minute of day (0..1439, default 1320 = 22:00) in the session/program time zone.
+  tuteeSessionExcuseCutoffMinutes      Int      @default(1320)
   meetingExcuseCutoffMinutes           Int      @default(45)
   sessionResponseWindowHours           Int      @default(24)
   cardAppealWindowSchoolDays           Int      @default(5)

@@ -212,8 +212,16 @@
     "submitExcuse": "Entschuldigung absenden",
     "excuseReasonLabel": "Grund der Abwesenheit",
     "excuseReasonRequired": "Bitte geben Sie einen Grund für Ihre Abwesenheit an.",
-    "excuseOnTimeHelp": "Entschuldigungen mindestens {hours} Stunden vor Beginn werden sofort genehmigt und benachrichtigen Ihren Tutor.",
-    "excuseLateHelp": "Da diese Sitzung in weniger als {hours} Stunden beginnt, prüft Ihr Tutor diese verspätete Entschuldigung oder lehnt sie als unentschuldigte Fehlzeit ab.",
+    "excuseOnTimeBeforeStartHelp": "Bei Einreichung vor Sitzungsbeginn wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
+    "excuseLateAfterStartHelp": "Diese Sitzung hat bereits begonnen. Ihre verspätete Entschuldigung wird zur Prüfung an Ihren Tutor gesendet.",
+    "excuseOnTimeDayBeforeAtTimeHelp": "Bei Einreichung bis {time} Uhr am Tag vor der Sitzung wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
+    "excuseLateDayBeforeAtTimeHelp": "Die Frist ({time} Uhr am Vortag) ist abgelaufen. Ihre verspätete Entschuldigung wird zur Prüfung an Ihren Tutor gesendet.",
+    "excuseOnTimeBeforeDayHelp": "Bei Einreichung vor dem Sitzungstag wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
+    "excuseLateBeforeDayHelp": "Entschuldigungen am selben Tag erfordern die Zustimmung des Tutors. Ihre verspätete Entschuldigung wird zur Prüfung gesendet.",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "Bei Einreichung bis {time} Uhr mindestens {days} Tage vor der Sitzung wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
+    "excuseLateDaysBeforeAtTimeHelp": "Die Frist ({time} Uhr, {days} Tage vor der Sitzung) ist abgelaufen. Ihre verspätete Entschuldigung wird zur Prüfung an Ihren Tutor gesendet.",
+    "excuseOnTimeDaysBeforeHelp": "Bei Einreichung mindestens {days} Tage vor der Sitzung wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
+    "excuseLateDaysBeforeHelp": "Die Frist ({days} Tage vor der Sitzung) ist abgelaufen. Ihre verspätete Entschuldigung wird zur Prüfung an Ihren Tutor gesendet.",
     "tuteeExcuseActiveTitle": "Entschuldigt abwesend",
     "tuteeExcusePendingTitle": "Verspätete Entschuldigung wartet auf Prüfung",
     "tuteeExcuseDeclinedTitle": "Verspätete Entschuldigung abgelehnt",
@@ -3278,7 +3286,8 @@
       "openTutorDashboard": "Tutor-Bereich öffnen",
       "openWorkspace": "Zum Arbeitsbereich",
       "crewAlreadyActive": "Sie sind bereits ein aktives Crew-Mitglied.",
-      "crewOptedOut": "Sie sind zuvor aus der Crew ausgetreten. Beantragen Sie den Wiedereintritt in Ihren Kontoeinstellungen.",
+      "crewOptedOut": "Sie sind zuvor aus der Crew ausgetreten. Beantragen Sie den Wiedereintritt im Kontrollbereich, statt sich erneut zu bewerben.",
+      "crewDeparted": "Für Ihr Konto ist ein Schulabgang bestätigt. Bitten Sie einen Administrator oder die Programmleitung um Prüfung Ihrer Rückkehr, bevor Sie der Crew beitreten oder wieder beitreten.",
       "crewSuspended": "Ihre Crew-Teilnahme ist derzeit inaktiv. Bitten Sie die Programmleitung um Prüfung.",
       "activateCrewAccess": "Crew-Zugang aktivieren",
       "tutorAlreadyActive": "Sie sind bereits aktiver Tutor. Beantragen Sie zusätzliche Fächer in Ihrem Tutor-Bereich.",
@@ -5178,6 +5187,9 @@
         "reopenEligibleAt": "Zeitpunkt für mögliche Wiederöffnung",
         "reopenedAt": "Zeitpunkt der Wiederöffnung",
         "tuteeSessionExcuseCutoffHours": "Entschuldigungsfrist Lernende (Stunden)",
+        "tuteeSessionExcuseCutoffDays": "Entschuldigungsfrist Lernende (Tage)",
+        "tuteeSessionExcuseCutoffTimeEnabled": "Uhrzeit für Entschuldigungsfrist aktiviert",
+        "tuteeSessionExcuseCutoffMinutes": "Uhrzeit für Entschuldigungsfrist (Tagesminuten)",
         "meetingExcuseCutoffMinutes": "Entschuldigungsfrist Treffen (Minuten)",
         "sessionResponseWindowHours": "Antwortfenster Terminvorschlag (Stunden)",
         "cardAppealWindowSchoolDays": "Karten-Einspruchsfrist (Schultage)",
@@ -9574,6 +9586,7 @@
     "saved": "Zeitintervalle gespeichert.",
     "readOnly": "Nur Mitarbeitende können Zeitintervalle ändern.",
     "rangeError": "Geben Sie eine ganze Zahl zwischen {min} und {max} {unit} ein.",
+    "timeError": "Geben Sie eine gültige 24-Stunden-Zeit ein (HH:MM).",
     "units": {
       "hours": "Stunden",
       "minutes": "Minuten",
@@ -9582,9 +9595,16 @@
       "sessions": "entschuldigte Fehlzeiten"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
-        "label": "Frist für Selbstentschuldigung (Sitzung)",
-        "help": "Stunden vor einer Sitzung, bis zu denen sich Lernende ohne Zustimmung der Tutoren entschuldigen können (0 = jederzeit vor Beginn)."
+      "tuteeSessionExcuseCutoffDays": {
+        "label": "Entschuldigungsfrist Lernende",
+        "help": "Kalendertage vor einer Sitzung, bis zu denen sich Lernende ohne Genehmigung entschuldigen können (1 = Vortag; 0 = jederzeit vor Beginn)."
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "Uhrzeit der Entschuldigungsfrist",
+        "toggleLabel": "Bestimmte Uhrzeit am Stichtag festlegen",
+        "helpEnabled": "Vorab-Entschuldigungen müssen bis zu dieser Uhrzeit am Stichtag (Programmzeitzone) eingereicht werden.",
+        "helpDisabled": "Keine feste Uhrzeit — Vorab-Entschuldigungen sind bis 23:59 Uhr am Stichtag möglich.",
+        "helpZeroDays": "Gilt nur, wenn die Entschuldigungsfrist mindestens 1 Tag vor der Sitzung liegt."
       },
       "meetingExcuseCutoffMinutes": {
         "label": "Frist für Treffen-Entschuldigung",

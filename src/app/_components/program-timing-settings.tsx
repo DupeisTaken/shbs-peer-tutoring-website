@@ -7,24 +7,28 @@ import { api } from "~/trpc/react";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import {
   PROGRAM_TIMING_BOUNDS,
+  parseCutoffTimeInput,
   type ProgramTimingSettings as TimingValues,
 } from "~/lib/program-timing";
+import { minToHm } from "~/lib/time";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
-import { Button } from "./ui/button";
+import { Button, Switch } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSessionAccessDenied } from "./session-view-state";
 
-type TimingFieldKey = keyof TimingValues;
+type NumericTimingFieldKey = Exclude<
+  keyof TimingValues,
+  "tuteeSessionExcuseCutoffTimeEnabled" | "tuteeSessionExcuseCutoffMinutes"
+>;
 
-const TIMING_FIELDS: readonly {
-  key: TimingFieldKey;
+const OTHER_TIMING_FIELDS: readonly {
+  key: Exclude<NumericTimingFieldKey, "tuteeSessionExcuseCutoffDays">;
   unitKey: "hours" | "minutes" | "schoolDays" | "days" | "sessions";
 }[] = [
-  { key: "tuteeSessionExcuseCutoffHours", unitKey: "hours" },
   { key: "meetingExcuseCutoffMinutes", unitKey: "minutes" },
   { key: "sessionResponseWindowHours", unitKey: "hours" },
   { key: "cardAppealWindowSchoolDays", unitKey: "schoolDays" },
@@ -32,6 +36,14 @@ const TIMING_FIELDS: readonly {
   { key: "optOutCooldownDays", unitKey: "days" },
   { key: "signupVerificationWindowDays", unitKey: "days" },
   { key: "tuteeExcusedAbsencesPerRedCard", unitKey: "sessions" },
+];
+
+const ALL_NUMERIC_FIELDS: readonly {
+  key: NumericTimingFieldKey;
+  unitKey: "hours" | "minutes" | "schoolDays" | "days" | "sessions";
+}[] = [
+  { key: "tuteeSessionExcuseCutoffDays", unitKey: "days" },
+  ...OTHER_TIMING_FIELDS,
 ];
 
 export function ProgramTimingSettings() {
@@ -119,18 +131,28 @@ export function ProgramTimingSettings() {
   );
 }
 
-function toDraft(values: TimingValues): Record<TimingFieldKey, string> {
+type TimingDraft = {
+  numbers: Record<NumericTimingFieldKey, string>;
+  cutoffTimeEnabled: boolean;
+  cutoffTime: string;
+};
+
+function toDraft(values: TimingValues): TimingDraft {
   return {
-    tuteeSessionExcuseCutoffHours: String(values.tuteeSessionExcuseCutoffHours),
-    meetingExcuseCutoffMinutes: String(values.meetingExcuseCutoffMinutes),
-    sessionResponseWindowHours: String(values.sessionResponseWindowHours),
-    cardAppealWindowSchoolDays: String(values.cardAppealWindowSchoolDays),
-    subjectDropCooldownDays: String(values.subjectDropCooldownDays),
-    optOutCooldownDays: String(values.optOutCooldownDays),
-    signupVerificationWindowDays: String(values.signupVerificationWindowDays),
-    tuteeExcusedAbsencesPerRedCard: String(
-      values.tuteeExcusedAbsencesPerRedCard,
-    ),
+    numbers: {
+      tuteeSessionExcuseCutoffDays: String(values.tuteeSessionExcuseCutoffDays),
+      meetingExcuseCutoffMinutes: String(values.meetingExcuseCutoffMinutes),
+      sessionResponseWindowHours: String(values.sessionResponseWindowHours),
+      cardAppealWindowSchoolDays: String(values.cardAppealWindowSchoolDays),
+      subjectDropCooldownDays: String(values.subjectDropCooldownDays),
+      optOutCooldownDays: String(values.optOutCooldownDays),
+      signupVerificationWindowDays: String(values.signupVerificationWindowDays),
+      tuteeExcusedAbsencesPerRedCard: String(
+        values.tuteeExcusedAbsencesPerRedCard,
+      ),
+    },
+    cutoffTimeEnabled: values.tuteeSessionExcuseCutoffTimeEnabled,
+    cutoffTime: minToHm(values.tuteeSessionExcuseCutoffMinutes),
   };
 }
 
@@ -159,12 +181,10 @@ function TimingSettingsEditor({
   const { formRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
 
-  const [savedValues, setSavedValues] = useState<TimingValues & { version: number }>(
-    initial,
-  );
-  const [draft, setDraft] = useState<Record<TimingFieldKey, string>>(() =>
-    toDraft(initial),
-  );
+  const [savedValues, setSavedValues] = useState<
+    TimingValues & { version: number }
+  >(initial);
+  const [draft, setDraft] = useState<TimingDraft>(() => toDraft(initial));
   const [reloading, setReloading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -200,10 +220,10 @@ function TimingSettingsEditor({
     },
   });
 
-  const fieldErrors: Partial<Record<TimingFieldKey, string>> = {};
-  const parsed: Partial<TimingValues> = {};
-  for (const { key, unitKey } of TIMING_FIELDS) {
-    const raw = draft[key].trim();
+  const fieldErrors: Partial<Record<NumericTimingFieldKey, string>> = {};
+  const parsedNumbers: Partial<Record<NumericTimingFieldKey, number>> = {};
+  for (const { key, unitKey } of ALL_NUMERIC_FIELDS) {
+    const raw = draft.numbers[key].trim();
     const bounds = PROGRAM_TIMING_BOUNDS[key];
     const num = Number(raw);
     if (!raw || !Number.isInteger(num) || num < bounds.min || num > bounds.max) {
@@ -213,13 +233,41 @@ function TimingSettingsEditor({
         unit: t(`units.${unitKey}`),
       });
     } else {
-      parsed[key] = num;
+      parsedNumbers[key] = num;
     }
   }
-  const hasErrors = Object.keys(fieldErrors).length > 0;
-  const dirty = TIMING_FIELDS.some(
-    ({ key }) => draft[key].trim() !== String(savedValues[key]),
-  );
+
+  const cutoffDaysValue = parsedNumbers.tuteeSessionExcuseCutoffDays;
+  const cutoffTimeApplies = cutoffDaysValue === undefined || cutoffDaysValue > 0;
+  const parsedCutoffMinutes = parseCutoffTimeInput(draft.cutoffTime);
+  const cutoffTimeError =
+    cutoffTimeApplies && draft.cutoffTimeEnabled && parsedCutoffMinutes === null
+      ? t("timeError")
+      : undefined;
+
+  const hasErrors = Object.keys(fieldErrors).length > 0 || !!cutoffTimeError;
+  const dirty =
+    ALL_NUMERIC_FIELDS.some(
+      ({ key }) => draft.numbers[key].trim() !== String(savedValues[key]),
+    ) ||
+    (cutoffTimeApplies &&
+      draft.cutoffTimeEnabled !==
+        savedValues.tuteeSessionExcuseCutoffTimeEnabled) ||
+    (cutoffTimeApplies &&
+      draft.cutoffTimeEnabled &&
+      draft.cutoffTime.trim() !==
+        minToHm(savedValues.tuteeSessionExcuseCutoffMinutes));
+
+  const controlsDisabled = !admission.allowed || save.isPending || reloading;
+  const daysInputId = `${baseId}-tuteeSessionExcuseCutoffDays`;
+  const daysHelpId = `${baseId}-tuteeSessionExcuseCutoffDays-help`;
+  const daysErrorId = `${baseId}-tuteeSessionExcuseCutoffDays-error`;
+  const daysInvalid = attempted && !!fieldErrors.tuteeSessionExcuseCutoffDays;
+
+  const timeInputId = `${baseId}-tuteeSessionExcuseCutoffMinutes`;
+  const timeHelpId = `${baseId}-tuteeSessionExcuseCutoffMinutes-help`;
+  const timeErrorId = `${baseId}-tuteeSessionExcuseCutoffMinutes-error`;
+  const timeInvalid = attempted && !!cutoffTimeError;
 
   return (
     <section className="card space-y-4 p-5">
@@ -250,21 +298,136 @@ function TimingSettingsEditor({
           }
           resetValidation();
           save.mutate({
-            tuteeSessionExcuseCutoffHours: parsed.tuteeSessionExcuseCutoffHours!,
-            meetingExcuseCutoffMinutes: parsed.meetingExcuseCutoffMinutes!,
-            sessionResponseWindowHours: parsed.sessionResponseWindowHours!,
-            cardAppealWindowSchoolDays: parsed.cardAppealWindowSchoolDays!,
-            subjectDropCooldownDays: parsed.subjectDropCooldownDays!,
-            optOutCooldownDays: parsed.optOutCooldownDays!,
-            signupVerificationWindowDays: parsed.signupVerificationWindowDays!,
+            tuteeSessionExcuseCutoffDays:
+              parsedNumbers.tuteeSessionExcuseCutoffDays!,
+            tuteeSessionExcuseCutoffTimeEnabled: cutoffTimeApplies
+              ? draft.cutoffTimeEnabled
+              : savedValues.tuteeSessionExcuseCutoffTimeEnabled,
+            tuteeSessionExcuseCutoffMinutes:
+              cutoffTimeApplies && draft.cutoffTimeEnabled
+                ? parsedCutoffMinutes!
+                : savedValues.tuteeSessionExcuseCutoffMinutes,
+            meetingExcuseCutoffMinutes:
+              parsedNumbers.meetingExcuseCutoffMinutes!,
+            sessionResponseWindowHours:
+              parsedNumbers.sessionResponseWindowHours!,
+            cardAppealWindowSchoolDays:
+              parsedNumbers.cardAppealWindowSchoolDays!,
+            subjectDropCooldownDays: parsedNumbers.subjectDropCooldownDays!,
+            optOutCooldownDays: parsedNumbers.optOutCooldownDays!,
+            signupVerificationWindowDays:
+              parsedNumbers.signupVerificationWindowDays!,
             tuteeExcusedAbsencesPerRedCard:
-              parsed.tuteeExcusedAbsencesPerRedCard!,
+              parsedNumbers.tuteeExcusedAbsencesPerRedCard!,
             expectedVersion: savedValues.version,
           });
         }}
       >
         <div className="grid gap-4 sm:grid-cols-2">
-          {TIMING_FIELDS.map(({ key, unitKey }) => {
+          <div className="space-y-1">
+            <label htmlFor={daysInputId} className="label block">
+              {t("fields.tuteeSessionExcuseCutoffDays.label")}
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id={daysInputId}
+                type="number"
+                inputMode="numeric"
+                min={PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffDays.min}
+                max={PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffDays.max}
+                step={1}
+                className="input w-28 tabular-nums"
+                disabled={controlsDisabled}
+                value={draft.numbers.tuteeSessionExcuseCutoffDays}
+                aria-invalid={daysInvalid || undefined}
+                aria-describedby={
+                  daysInvalid ? `${daysHelpId} ${daysErrorId}` : daysHelpId
+                }
+                onChange={(event) => {
+                  setDraft((prev) => ({
+                    ...prev,
+                    numbers: {
+                      ...prev.numbers,
+                      tuteeSessionExcuseCutoffDays: event.target.value,
+                    },
+                  }));
+                  if (save.error) save.reset();
+                }}
+              />
+              <span className="muted text-sm">{t("units.days")}</span>
+            </div>
+            <p id={daysHelpId} className="muted text-xs">
+              {t("fields.tuteeSessionExcuseCutoffDays.help")}
+            </p>
+            <FieldError id={daysErrorId}>
+              {daysInvalid ? fieldErrors.tuteeSessionExcuseCutoffDays : null}
+            </FieldError>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-3">
+              {draft.cutoffTimeEnabled && cutoffTimeApplies ? (
+                <label htmlFor={timeInputId} className="label">
+                  {t("fields.tuteeSessionExcuseCutoffTime.label")}
+                </label>
+              ) : (
+                <span className="label">
+                  {t("fields.tuteeSessionExcuseCutoffTime.label")}
+                </span>
+              )}
+              <Switch
+                checked={
+                  cutoffTimeApplies
+                    ? draft.cutoffTimeEnabled
+                    : savedValues.tuteeSessionExcuseCutoffTimeEnabled
+                }
+                label={t("fields.tuteeSessionExcuseCutoffTime.toggleLabel")}
+                describedBy={timeHelpId}
+                disabled={controlsDisabled || !cutoffTimeApplies}
+                onChange={(checked) => {
+                  setDraft((prev) => ({
+                    ...prev,
+                    cutoffTimeEnabled: checked,
+                  }));
+                  if (save.error) save.reset();
+                }}
+              />
+            </div>
+            {draft.cutoffTimeEnabled && cutoffTimeApplies ? (
+              <div className="flex items-center gap-2">
+                <input
+                  id={timeInputId}
+                  type="time"
+                  className="input w-32 tabular-nums"
+                  disabled={controlsDisabled}
+                  value={draft.cutoffTime}
+                  aria-invalid={timeInvalid || undefined}
+                  aria-describedby={
+                    timeInvalid ? `${timeHelpId} ${timeErrorId}` : timeHelpId
+                  }
+                  onChange={(event) => {
+                    setDraft((prev) => ({
+                      ...prev,
+                      cutoffTime: event.target.value,
+                    }));
+                    if (save.error) save.reset();
+                  }}
+                />
+              </div>
+            ) : null}
+            <p id={timeHelpId} className="muted text-xs">
+              {!cutoffTimeApplies
+                ? t("fields.tuteeSessionExcuseCutoffTime.helpZeroDays")
+                : draft.cutoffTimeEnabled
+                  ? t("fields.tuteeSessionExcuseCutoffTime.helpEnabled")
+                  : t("fields.tuteeSessionExcuseCutoffTime.helpDisabled")}
+            </p>
+            <FieldError id={timeErrorId}>
+              {timeInvalid ? cutoffTimeError : null}
+            </FieldError>
+          </div>
+
+          {OTHER_TIMING_FIELDS.map(({ key, unitKey }) => {
             const bounds = PROGRAM_TIMING_BOUNDS[key];
             const inputId = `${baseId}-${key}`;
             const helpId = `${baseId}-${key}-help`;
@@ -284,14 +447,17 @@ function TimingSettingsEditor({
                     max={bounds.max}
                     step={1}
                     className="input w-28 tabular-nums"
-                    disabled={!admission.allowed || save.isPending || reloading}
-                    value={draft[key]}
+                    disabled={controlsDisabled}
+                    value={draft.numbers[key]}
                     aria-invalid={invalid || undefined}
                     aria-describedby={invalid ? `${helpId} ${errorId}` : helpId}
                     onChange={(event) => {
                       setDraft((prev) => ({
                         ...prev,
-                        [key]: event.target.value,
+                        numbers: {
+                          ...prev.numbers,
+                          [key]: event.target.value,
+                        },
                       }));
                       if (save.error) save.reset();
                     }}

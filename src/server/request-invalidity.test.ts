@@ -913,3 +913,82 @@ it("blocks flagging a legacy signup with a LegacySignupDecline while permitting 
     }),
   ).toMatchObject({ invalidatedAt: null, invalidityVersion: 2 });
 });
+
+it("does not let an invalidated ACCEPTED initial tutor application block archiving a tutor on reversal (#1286)", async () => {
+  const email = "dual-admit@example.test";
+  const [tutor, tutee, slot] = await Promise.all([
+    db.tutor.create({
+      data: {
+        englishName: "Dual Admit Tutor",
+        email,
+        status: "ACTIVE",
+      },
+    }),
+    db.tutee.create({
+      data: {
+        englishName: "Assigned Tutee",
+        email: "assigned-tutee@example.test",
+        status: "ACTIVE",
+        intakeTermId: "invalid-term",
+      },
+    }),
+    db.timeSlot.create({
+      data: {
+        label: "Mon 4:00-5:00",
+        dayOfWeek: 1,
+        startMin: 960,
+        endMin: 1020,
+        active: true,
+      },
+    }),
+  ]);
+  const pairing = await db.pairing.create({
+    data: {
+      termId: "invalid-term",
+      tutorId: tutor.id,
+      subject: "Invalidity Math",
+      dayOfWeek: 1,
+      startMin: 960,
+      endMin: 1020,
+      timeSlotId: slot.id,
+      scheduleConfirmed: true,
+      tutees: { create: { tuteeId: tutee.id } },
+    },
+  });
+  const [invalidAccepted, reversedApp] = await Promise.all([
+    db.tutorApplication.create({
+      data: {
+        name: "Bogus Accepted",
+        email,
+        type: "INITIAL",
+        status: "ACCEPTED",
+        invalidatedAt: new Date(),
+        invalidReason: "Duplicate bogus record",
+        invalidatedById: "invalid-admin",
+        invalidatedByName: "ADMIN",
+      },
+    }),
+    db.tutorApplication.create({
+      data: {
+        name: "Real Application",
+        email,
+        type: "INITIAL",
+        status: "REJECTED",
+        promotedTutorId: tutor.id,
+      },
+    }),
+  ]);
+  expect(invalidAccepted.invalidatedAt).toBeInstanceOf(Date);
+
+  await reconcileApplication(db, reversedApp.id);
+
+  expect(
+    await db.tutor.findUniqueOrThrow({ where: { id: tutor.id } }),
+  ).toMatchObject({ status: "ARCHIVED" });
+  expect(
+    await db.pairingTutee.count({ where: { pairingId: pairing.id } }),
+  ).toBe(0);
+  expect(
+    await db.tutee.findUniqueOrThrow({ where: { id: tutee.id } }),
+  ).toMatchObject({ status: "PENDING" });
+});

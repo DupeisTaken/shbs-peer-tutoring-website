@@ -13,9 +13,7 @@ ALTER TABLE "DisciplinaryCard"
 ALTER TABLE "DisciplinaryCard"
   ADD CONSTRAINT "DisciplinaryCard_excuseId_fkey"
   FOREIGN KEY ("excuseId") REFERENCES "SessionTuteeExcuse"("id")
-  ON DELETE SET NULL ON UPDATE CASCADE;
-
-CREATE INDEX "DisciplinaryCard_excuseId_idx" ON "DisciplinaryCard"("excuseId");
+  ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 
 -- Align SQL notification topic routing and email context: replace admin consecutive-excuse
 -- warning with the tutee auto red-card notice.

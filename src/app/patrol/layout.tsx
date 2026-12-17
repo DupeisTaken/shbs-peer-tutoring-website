@@ -6,6 +6,7 @@ import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { pageMetadata } from "~/server/branding-metadata";
 import { getFeatures } from "~/server/program/features";
+import { portalAccess } from "~/lib/portal-access";
 import { sessionIdentity } from "~/lib/session-identity";
 import {
   resolveWorkspaceNavigation,
@@ -38,29 +39,28 @@ export default async function PatrolLayout({
   if (!session?.user) redirect("/signin");
   // Keep appeal access available even when crew access or the entire module is disabled.
   const me = await getRequestUser(session.user.id);
-  if (me?.suspendedAt) redirect("/suspended");
+  if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
+  if (me.suspendedAt) redirect("/suspended");
+  // First-login gate: confirm contact email and replace any required temporary password
+  // before entering the crew patrol workspace (matching AdminLayout, TutorLayout, and TuteeLayout).
+  if (me.mustChangePassword === true || me.emailVerifiedAt === null)
+    redirect("/onboarding/email");
 
   // Crew module switched off program-wide -> no portal.
   if (!features.CREW) redirect("/");
 
-  const role = me?.role ?? session.role;
+  const role = me.role;
   const elevated =
     role === "HEAD" || role === "ADMIN" || role === "COORDINATOR";
-  // Crew (any status) and crew-only logins reach the portal; the page itself gates patrolling on
-  // ACTIVE and shows a read-only notice otherwise. Elevated roles oversee the crew.
-  const isCrew = me?.crewStatus != null || role === "CREW";
+  const access = portalAccess(me);
+  // Departed, viewer, merged, or recovery-voided accounts cannot patrol or submit Crew requests.
+  if (!access.canParticipate) redirect("/");
+  // Crew members (ACTIVE, OPTED_OUT for reentry, or INACTIVE read-only notice) reach the portal;
+  // the page itself gates patrolling on ACTIVE. Elevated roles oversee the crew.
+  const isCrew = me.crewStatus != null;
   if (!isCrew && !elevated) redirect("/");
   const nav = resolveWorkspaceNavigation({
-    account: {
-      role,
-      suspendedAt: me?.suspendedAt ?? null,
-      mergedIntoId: me?.mergedIntoId ?? null,
-      crewStatus: me?.crewStatus ?? null,
-      tutorAccessRevoked: me?.tutorAccessRevoked ?? false,
-      canTranslate: me?.canTranslate ?? false,
-      schoolDeparture: me?.schoolDeparture ?? null,
-      tutor: me?.tutor ?? null,
-    },
+    account: me,
     crewEnabled: features.CREW,
     currentArea: "crew",
     labels: workspaceNavLabels(t),
@@ -80,8 +80,8 @@ export default async function PatrolLayout({
       group: "account" as const,
     },
   ];
-  const displayName = me?.name ?? session.user.name ?? me?.email ?? role;
-  const username = me?.username ?? me?.tutor?.username;
+  const displayName = me.name ?? session.user.name ?? me.email ?? role;
+  const username = me.username ?? me.tutor?.username;
 
   return (
     <TRPCReactProvider identity={sessionIdentity(session)}>
@@ -96,7 +96,7 @@ export default async function PatrolLayout({
             <UserAvatar
               name={displayName}
               username={username}
-              email={me?.email ?? session.user.email}
+              email={me.email ?? session.user.email}
               role={role}
               roleLabel={t("crew.role")}
               items={accountItems}

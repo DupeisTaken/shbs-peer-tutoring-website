@@ -32,6 +32,8 @@ import {
   reservePatrolEvidence,
 } from "~/server/crew/patrol-credit";
 import { safeAuditSnapshot } from "~/server/audit/evidence";
+import { roomReference } from "~/lib/room-reference";
+import { requireExistingRooms } from "~/server/room-references";
 
 const reason = z.string().trim().min(1, "Explain the correction.").max(1000);
 
@@ -131,7 +133,7 @@ export const correctionsRouter = createTRPCRouter({
               id: z.string(),
               headcount: z.enum(["ZERO", "ONE", "TWO", "THREE", "FOUR_PLUS"]),
               observedAt: z.coerce.date(),
-              roomId: z.string(),
+              roomId: roomReference,
             }),
           )
           .min(1)
@@ -229,6 +231,18 @@ export const correctionsRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "Include each observation exactly once.",
           });
+        if (
+          new Set(input.observations.map((o) => o.roomId)).size !==
+          input.observations.length
+        )
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Record each room once per patrol.",
+          });
+        await requireExistingRooms(
+          tx,
+          input.observations.map((o) => o.roomId),
+        );
         await tx.patrol.update({
           where: { id: input.id },
           data: { note: input.note, updatedAt: new Date() },

@@ -23,6 +23,7 @@ import { ensureSessionPlanningWindow } from "~/server/session-planning";
 import { readNextRecruitment } from "~/server/program/next-recruitment";
 import { scheduleProgramRefresh } from "~/server/program/scheduled-refresh";
 import { resetTestDatabase } from "~/test/db-reset";
+import { RECOVERY_EVIDENCE } from "~/lib/recovery-evidence";
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -2004,4 +2005,35 @@ it("rejects a stale Serializable snapshot after a separately committed descendan
     intent(await inspectAdmissionRecovery(db, source)),
     { id: "admin" },
   );
+});
+
+it("ignores invalidated ACCEPTED initial tutor applications when checking for independent admissions during recovery (#1286)", async () => {
+  await db.tutorApplication.create({
+    data: {
+      name: "Invalidated Accepted Sibling",
+      email: "candidate@example.test",
+      type: "INITIAL",
+      status: "ACCEPTED",
+      invalidatedAt: new Date(),
+      invalidReason: "Flagged bogus application",
+      invalidatedById: "admin",
+      invalidatedByName: "ADMIN",
+    },
+  });
+  const source = await admission();
+  const link = await assignment(source.tutorId, "invalidated-sibling");
+
+  const plan = await inspectAdmissionRecovery(db, source);
+  expect(plan.coverage).toBe("COMPLETE");
+  expect(plan.warnings).not.toContain(RECOVERY_EVIDENCE.preserveAdmission);
+  expect(plan.effects.pairingIds).toContain(link.pairingId);
+
+  await applyAdmissionRecovery(db, intent(plan), { id: "admin" });
+
+  expect(
+    await db.tutor.findUniqueOrThrow({ where: { id: source.tutorId } }),
+  ).toMatchObject({ status: "ARCHIVED" });
+  expect(
+    await db.pairingTutee.count({ where: { pairingId: link.pairingId } }),
+  ).toBe(0);
 });

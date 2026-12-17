@@ -191,4 +191,62 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     expect(pairingUpdateMany).not.toHaveBeenCalled();
     expect(tuteeUpdateMany).not.toHaveBeenCalled();
   });
+
+  it("excludes invalidated ACCEPTED initial applications when deciding whether to archive the tutor (#1286)", async () => {
+    const countMock = vi.fn(async () => 0);
+    const tutorUpdate = vi.fn(async () => ({ id: "tutor-3", status: "ARCHIVED" }));
+    const tx = {
+      tutorApplication: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "app-3",
+          type: "INITIAL",
+          status: "REJECTED",
+          email: "  tutor@example.test  ",
+          promotedTutorId: "tutor-3",
+          invalidatedAt: null,
+        })),
+        count: countMock,
+      },
+      registrationCode: {
+        findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      importedRecordProvenance: {
+        findMany: vi.fn(async () => [{ recordId: "imported-app" }]),
+      },
+      tutor: { update: tutorUpdate },
+      pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+      pairingTutee: {
+        findMany: vi.fn(async () => []),
+        deleteMany: vi.fn(async () => ({ count: 0 })),
+      },
+      pairing: { updateMany: vi.fn() },
+      tutee: { updateMany: vi.fn() },
+    } as unknown as DomainDb;
+
+    await reconcileApplicationPrelocked(tx, "app-3", []);
+
+    expect(countMock).toHaveBeenCalledWith({
+      where: {
+        email: { equals: "tutor@example.test", mode: "insensitive" },
+        type: "INITIAL",
+        status: "ACCEPTED",
+        invalidatedAt: null,
+        id: {
+          not: "app-3",
+          notIn: ["imported-app"],
+        },
+      },
+    });
+    expect(tutorUpdate).toHaveBeenCalledWith({
+      where: { id: "tutor-3" },
+      data: { status: "ARCHIVED" },
+    });
+
+    // When a valid (non-invalidated) independent ACCEPTED application exists, do not archive.
+    tutorUpdate.mockClear();
+    countMock.mockResolvedValueOnce(1);
+    await reconcileApplicationPrelocked(tx, "app-3", []);
+    expect(tutorUpdate).not.toHaveBeenCalled();
+  });
 });

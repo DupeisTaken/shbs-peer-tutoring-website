@@ -61,14 +61,27 @@ import {
 } from "~/lib/account-requirements-reminder";
 import { accountRequirementsReminderKey } from "~/server/email/account-requirements-reminders";
 import {
+  WEEKLY_SCHEDULE_CATEGORY,
+  WEEKLY_SCHEDULE_EVENT,
+  WEEKLY_SCHEDULE_WINDOW_MS,
+  computeNextWeeklyScheduleWakeMs,
+  currentWeeklyScheduleWindow,
+  weeklyScheduleIsoWeekday,
+} from "~/lib/weekly-schedule-reminder";
+import { weeklyScheduleReminderKey } from "~/server/email/weekly-schedule-reminders";
+import { weeklyScheduleEmailCopy } from "~/server/email/weekly-schedule-copy";
+import {
   compareStuckDeliveryOrder,
   isStuckDeliveryEligibleForRequeue,
 } from "~/server/email/resend-stuck";
 import { schoolCalendarReminderDue } from "~/server/school-calendar-notifications";
+import { portalAccess } from "~/lib/portal-access";
 import {
   PATROL_CREDIT_INTERVAL_MS,
+  evaluateLiveCrewPatrolEligibility,
   isRecentPatrol,
   patrolEvidenceWindows,
+  type LiveCrewPatrolAccount,
 } from "~/server/crew/patrol-credit";
 import {
   codeEmailCopy,
@@ -90,6 +103,7 @@ import {
 } from "~/server/email/notification-copy";
 import {
   accountChangeDetail,
+  canReceiveTutorInterviewNotice,
   detailedEmailEvents,
   isTutorInterviewEvent,
   notificationEmailDetail,
@@ -2976,11 +2990,12 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
     );
   });
 
-  it("#1016 isTutorInterviewEvent matches exclusively tutor-only interview email events", () => {
+  it("#1016/#1312 isTutorInterviewEvent matches exclusively tutor-only interview email events", () => {
     const allowed = new Set<string>(tutorInterviewEmailEvents);
     expect([...allowed].sort()).toEqual([
       "interview_panel_assigned",
       "interview_scheduled",
+      "interview_votes_ready",
     ]);
     for (const event of notificationEvents) {
       expect(isTutorInterviewEvent(event)).toBe(allowed.has(event));
@@ -2995,6 +3010,85 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1312 canReceiveTutorInterviewNotice admits only live participating accounts with an ACTIVE tutor record", () => {
+    expect(canReceiveTutorInterviewNotice(null)).toBe(false);
+    expect(canReceiveTutorInterviewNotice(undefined)).toBe(false);
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "HEAD",
+          "ADMIN",
+          "COORDINATOR",
+          "TUTOR",
+          "CREW",
+          "STUDENT",
+          "VIEWER",
+        ),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.boolean(),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.record({
+            reason: fc.oneof(
+              fc.constant(null),
+              fc.constant("GRADUATED"),
+              fc.constant("TRANSFERRED"),
+              fc.constant(""),
+              fc.string({ minLength: 1, maxLength: 20 }),
+            ),
+          }),
+        ),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.record({
+            status: fc.constantFrom(
+              "ACTIVE",
+              "OPTED_OUT",
+              "GRADUATED",
+              "TRANSFERRED",
+              "ARCHIVED",
+              "PENDING",
+            ),
+          }),
+        ),
+        (
+          role,
+          suspendedAt,
+          mergedIntoId,
+          recoveryVoidedAt,
+          tutorAccessRevoked,
+          schoolDeparture,
+          tutor,
+        ) => {
+          const expected =
+            suspendedAt === null &&
+            !mergedIntoId &&
+            recoveryVoidedAt === null &&
+            role !== "VIEWER" &&
+            schoolDeparture?.reason == null &&
+            !tutorAccessRevoked &&
+            tutor?.status === "ACTIVE";
+          expect(
+            canReceiveTutorInterviewNotice({
+              role,
+              suspendedAt,
+              mergedIntoId,
+              recoveryVoidedAt,
+              tutorAccessRevoked,
+              schoolDeparture,
+              tutor,
+            }),
+          ).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 
@@ -3476,6 +3570,111 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
     );
   });
 
+  it("enforces bounded Sunday 16:00–17:00 weekly schedule windows, wake monotonicity, stuck requeue bounds, and deterministic keys", () => {
+    const tzArb = fc.constantFrom(
+      "Asia/Shanghai",
+      "UTC",
+      "America/New_York",
+      "Europe/London",
+      "Australia/Sydney",
+    );
+    const instantArb = fc.date({
+      min: new Date("2025-01-01T00:00:00.000Z"),
+      max: new Date("2030-12-31T23:59:59.000Z"),
+      noInvalidDate: true,
+    });
+
+    fc.assert(
+      fc.property(instantArb, tzArb, (now, timeZone) => {
+        const win = currentWeeklyScheduleWindow(now, timeZone);
+        const wakeMs = computeNextWeeklyScheduleWakeMs(now.getTime(), timeZone);
+        expect(wakeMs).not.toBeNull();
+        expect(wakeMs!).toBeGreaterThanOrEqual(now.getTime());
+        expect(wakeMs! - now.getTime()).toBeLessThanOrEqual(
+          7 * 24 * 60 * 60_000 + 2 * 60 * 60_000,
+        );
+
+        const localDate = programDateKey(now, timeZone);
+        const weekday = weeklyScheduleIsoWeekday(localDate);
+        const minute = programMinuteOfDay(now, timeZone);
+
+        if (win) {
+          expect(weekday).toBe(7);
+          expect(minute).toBeGreaterThanOrEqual(16 * 60);
+          expect(minute).toBeLessThan(17 * 60);
+          expect(win.sendDate).toBe(localDate);
+          expect(weeklyScheduleIsoWeekday(win.weekStartDate)).toBe(1);
+          expect(weeklyScheduleIsoWeekday(win.weekEndDate)).toBe(7);
+          expect(win.windowEnd.getTime() - win.scheduledAt.getTime()).toBe(
+            WEEKLY_SCHEDULE_WINDOW_MS,
+          );
+          expect(wakeMs).toBe(now.getTime());
+        } else {
+          expect(weekday === 7 && minute >= 16 * 60 && minute < 17 * 60).toBe(
+            false,
+          );
+          expect(wakeMs!).toBeGreaterThan(now.getTime());
+          const atWake = currentWeeklyScheduleWindow(
+            new Date(wakeMs!),
+            timeZone,
+          );
+          expect(atWake).not.toBeNull();
+          expect(atWake!.scheduledAt.getTime()).toBe(wakeMs);
+        }
+
+        const scheduledAt = new Date(wakeMs!);
+        const eligibleNow = isStuckDeliveryEligibleForRequeue(
+          {
+            status: "FAILED",
+            attempts: 1,
+            category: WEEKLY_SCHEDULE_CATEGORY,
+            event: WEEKLY_SCHEDULE_EVENT,
+            userId: "user-1",
+            attemptStartedAt: null,
+            leaseUntil: null,
+            context: { scheduledAt: scheduledAt.toISOString() },
+          },
+          {
+            now,
+            timeZone,
+            securityAvailable: true,
+            serviceAvailable: true,
+            programAvailable: true,
+          },
+        );
+        expect(eligibleNow).toBe(win !== null);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("2026-12-21", "2026-12-28"),
+        safeIdArb(2, 16),
+        safeIdArb(2, 16),
+        fc.constantFrom("a@example.test", "b@example.test"),
+        (weekStart, userId, otherUserId, recipient) => {
+          expect(weeklyScheduleReminderKey(weekStart, userId, recipient)).toBe(
+            weeklyScheduleReminderKey(weekStart, userId, recipient),
+          );
+          const nextWeek =
+            weekStart === "2026-12-21" ? "2026-12-28" : "2026-12-21";
+          expect(
+            weeklyScheduleReminderKey(weekStart, userId, recipient),
+          ).not.toBe(weeklyScheduleReminderKey(nextWeek, userId, recipient));
+          if (userId !== otherUserId) {
+            expect(
+              weeklyScheduleReminderKey(weekStart, userId, recipient),
+            ).not.toBe(
+              weeklyScheduleReminderKey(weekStart, otherUserId, recipient),
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
   it("keeps email subjects concise, single-line, and free of trailing course suffixes across builders and locales", () => {
     const deadline = {
       at: new Date("2026-12-20T08:00:00.000Z"),
@@ -3647,6 +3846,34 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
           maxLen,
         );
       }
+      assertConcise(
+        weeklyScheduleEmailCopy({
+          weekStartDate: "2026-12-21",
+          weekEndDate: "2026-12-27",
+          roleScope: "tutor",
+          items: [
+            {
+              id: "cohort:1:tutor",
+              kind: "tutoring",
+              role: "tutor",
+              date: "2026-12-21",
+              startsAt: "2026-12-21T07:30:00.000Z",
+              endsAt: "2026-12-21T08:15:00.000Z",
+              title: "Mathematics",
+              partnerLabel: "Alex Chen",
+              location: { online: false, roomName: "204" },
+              tag: null,
+            },
+          ],
+          calendarNotices: [],
+          pendingRescheduleCount: 0,
+          link: url,
+          createdAt: deadline.at,
+          timeZone: deadline.timeZone,
+          locale,
+        }).subject,
+        maxLen,
+      );
       for (const label of Object.values(verificationSubjectLabels)) {
         assertConcise(label[locale], maxLen);
       }
@@ -3709,6 +3936,200 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
           });
           const schoolMaxLen = locale === "en" ? 41 : 25;
           assertConcise(schoolEmail.subject, schoolMaxLen);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 25: Post-lock crew.submitPatrol live eligibility & feature guard invariants (#1285)", () => {
+  const roleArb = fc.constantFrom(
+    "HEAD",
+    "ADMIN",
+    "COORDINATOR",
+    "TUTOR",
+    "CREW",
+    "STUDENT",
+    "VIEWER",
+  );
+  const crewStatusArb = fc.constantFrom(
+    "ACTIVE",
+    "INACTIVE",
+    "OPTED_OUT",
+    null,
+  );
+  const departureArb = fc.oneof(
+    fc.constant(null),
+    fc.record({
+      reason: fc.constantFrom("GRADUATED", "TRANSFERRED", null),
+      observerRevoked: fc.boolean(),
+      tutorDerived: fc.boolean(),
+    }),
+  );
+  const accountArb: fc.Arbitrary<LiveCrewPatrolAccount> = fc.record({
+    role: roleArb,
+    crewStatus: crewStatusArb,
+    suspendedAt: fc.option(boundedDateArb, { nil: null }),
+    mergedIntoId: fc.option(safeIdArb(2, 12), { nil: null }),
+    recoveryVoidedAt: fc.option(boundedDateArb, { nil: null }),
+    emailVerifiedAt: fc.oneof(
+      fc.constant(null),
+      fc.constant(undefined),
+      boundedDateArb,
+    ),
+    mustChangePassword: fc.oneof(
+      fc.constant(true),
+      fc.constant(false),
+      fc.constant(undefined),
+    ),
+    schoolDeparture: departureArb,
+  });
+
+  it("matches protectedProcedure + crewProcedure + portalAccess.canParticipate across all role/status/feature states", () => {
+    fc.assert(
+      fc.property(
+        fc.option(accountArb, { nil: null }),
+        fc.boolean(),
+        (account, crewFeatureEnabled) => {
+          const decision = evaluateLiveCrewPatrolEligibility(
+            account,
+            crewFeatureEnabled,
+          );
+
+          if (account === null) {
+            expect(decision.allowed).toBe(false);
+            if (!decision.allowed) {
+              expect(decision.code).toBe("FORBIDDEN");
+              expect(decision.reason).toBe("ACCOUNT_MISSING");
+            }
+            return;
+          }
+
+          const access = portalAccess({
+            role: account.role,
+            suspendedAt: account.suspendedAt,
+            mergedIntoId: account.mergedIntoId,
+            recoveryVoidedAt: account.recoveryVoidedAt,
+            schoolDeparture: account.schoolDeparture
+              ? {
+                  reason: account.schoolDeparture.reason,
+                  observerRevoked:
+                    account.schoolDeparture.observerRevoked ?? false,
+                  tutorDerived: account.schoolDeparture.tutorDerived ?? false,
+                }
+              : null,
+          });
+          const elevated = ["HEAD", "ADMIN", "COORDINATOR"].includes(
+            account.role,
+          );
+          const expectedAllowed =
+            crewFeatureEnabled &&
+            !account.mergedIntoId &&
+            !account.recoveryVoidedAt &&
+            !account.suspendedAt &&
+            account.mustChangePassword !== true &&
+            account.emailVerifiedAt !== null &&
+            access.canParticipate &&
+            (elevated || account.crewStatus === "ACTIVE");
+
+          expect(decision.allowed).toBe(expectedAllowed);
+          if (!decision.allowed) {
+            expect(decision.code).toBe("FORBIDDEN");
+            expect(decision.message.length).toBeGreaterThan(0);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("fails closed monotonically whenever any single concurrent revocation, departure, merge, void, suspension, demotion, or CREW disablement occurs", () => {
+    const eligibleRoleAndStatusArb = fc.oneof(
+      fc.record({
+        role: fc.constantFrom("HEAD", "ADMIN", "COORDINATOR"),
+        crewStatus: crewStatusArb,
+      }),
+      fc.record({
+        role: fc.constantFrom("CREW", "TUTOR", "STUDENT"),
+        crewStatus: fc.constant("ACTIVE" as const),
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        eligibleRoleAndStatusArb,
+        boundedDateArb,
+        safeIdArb(2, 12),
+        fc.constantFrom("GRADUATED", "TRANSFERRED"),
+        fc.constantFrom("INACTIVE", "OPTED_OUT", null),
+        (identity, timestamp, survivorId, departureReason, revokedStatus) => {
+          const base: LiveCrewPatrolAccount = {
+            role: identity.role,
+            crewStatus: identity.crewStatus,
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            emailVerifiedAt: timestamp,
+            mustChangePassword: false,
+            schoolDeparture: null,
+          };
+
+          expect(evaluateLiveCrewPatrolEligibility(base, true)).toEqual({
+            allowed: true,
+          });
+
+          const mutations: Array<{
+            account: LiveCrewPatrolAccount | null;
+            crewEnabled: boolean;
+          }> = [
+            { account: base, crewEnabled: false },
+            { account: null, crewEnabled: true },
+            { account: { ...base, suspendedAt: timestamp }, crewEnabled: true },
+            {
+              account: { ...base, mergedIntoId: survivorId },
+              crewEnabled: true,
+            },
+            {
+              account: { ...base, recoveryVoidedAt: timestamp },
+              crewEnabled: true,
+            },
+            {
+              account: {
+                ...base,
+                schoolDeparture: {
+                  reason: departureReason,
+                  observerRevoked: false,
+                  tutorDerived: false,
+                },
+              },
+              crewEnabled: true,
+            },
+            { account: { ...base, role: "VIEWER" }, crewEnabled: true },
+            {
+              account: { ...base, mustChangePassword: true },
+              crewEnabled: true,
+            },
+            { account: { ...base, emailVerifiedAt: null }, crewEnabled: true },
+          ];
+          if (!["HEAD", "ADMIN", "COORDINATOR"].includes(base.role)) {
+            mutations.push({
+              account: { ...base, crewStatus: revokedStatus },
+              crewEnabled: true,
+            });
+          }
+
+          for (const mutated of mutations) {
+            const decision = evaluateLiveCrewPatrolEligibility(
+              mutated.account,
+              mutated.crewEnabled,
+            );
+            expect(decision.allowed).toBe(false);
+            if (!decision.allowed) {
+              expect(decision.code).toBe("FORBIDDEN");
+              expect(decision.message.length).toBeGreaterThan(0);
+            }
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

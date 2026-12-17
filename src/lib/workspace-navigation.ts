@@ -93,7 +93,8 @@ export function resolveWorkspaceNavigation({
     account.role !== "VIEWER" && (access.canParticipate || access.departed);
   const canCrew =
     crewEnabled &&
-    (account.crewStatus === "ACTIVE" || account.role === "CREW");
+    access.canParticipate &&
+    (account.crewStatus === "ACTIVE" || account.crewStatus === "OPTED_OUT");
   const canTranslate = translationAccess(account).enter;
 
   const all: WorkspaceSwitcherItem[] = [

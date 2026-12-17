@@ -173,6 +173,12 @@ describe("email unsubscribe guards (#1034)", () => {
       expectedFlag: { emailEventReminders: false },
       legacyCategory: "reminder",
     },
+    {
+      deliveryCategory: "weekly_schedule",
+      preferenceTopic: "reminders" as const,
+      expectedFlag: { emailEventReminders: false },
+      legacyCategory: "reminder",
+    },
   ])(
     "category unsubscribe on topic-tagged $preferenceTopic also disables legacy flag and skips legacy null-topic rows (#1015)",
     async ({ deliveryCategory, preferenceTopic, expectedFlag, legacyCategory }) => {

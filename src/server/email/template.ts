@@ -4,6 +4,33 @@ import {
   type EmailLocale,
 } from "~/lib/email-locale";
 
+export type EmailScheduleRow = {
+  time: string;
+  /** Plain typographic state cue shown only for non-routine items (e.g. Rescheduled, Extra, Meeting). */
+  stateCue?: string;
+  title: string;
+  meta?: string;
+};
+
+export type EmailBlock =
+  | {
+      type: "paragraph";
+      text: string;
+      tone?: "default" | "muted";
+    }
+  | {
+      type: "callout";
+      tone: "info" | "notice";
+      title?: string;
+      lines: readonly string[];
+    }
+  | {
+      type: "schedule";
+      heading?: string;
+      rows: readonly EmailScheduleRow[];
+      footnote?: string;
+    };
+
 export interface EmailPresentation {
   locale?: EmailLocale;
   /** Explicit inbox preview. Never infer it from body text, secrets or free-form details. */
@@ -11,6 +38,8 @@ export interface EmailPresentation {
   action?: { label: string; url: string };
   /** Escaped HTML-view prose. Keep complete codes and URLs in the required text fallback. */
   body?: string;
+  /** Optional structured, escaped HTML blocks for scannable digests (replaces plain paragraph split when present). */
+  blocks?: readonly EmailBlock[];
   eyebrow?: string;
   code?: string;
   /** Purpose is presentation metadata, never inferred authorization from code length.
@@ -30,6 +59,56 @@ const escape = (value: string) =>
         c
       ]!,
   );
+
+function renderEmailBlocks(blocks: readonly EmailBlock[]): string {
+  return blocks
+    .map((block) => {
+      if (block.type === "paragraph") {
+        const content = block.text.trim();
+        if (!content) return "";
+        const muted = block.tone === "muted";
+        return `<p${muted ? ' class="muted"' : ""} style="margin:0 0 20px;font-size:${muted ? "14px" : "16px"};line-height:1.65;color:${muted ? "#C5CDDA" : "#E0E5ED"};overflow-wrap:anywhere;word-break:break-word">${escape(content).replace(/\n/g, "<br>")}</p>`;
+      }
+      if (block.type === "callout") {
+        const lines = block.lines.map((line) => line.trim()).filter(Boolean);
+        if (!block.title?.trim() && lines.length === 0) return "";
+        const isNotice = block.tone === "notice";
+        const accentColor = isNotice ? "#E0A84B" : "#0D59E6";
+        const titleColor = isNotice ? "#F5D08A" : "#F4F7FC";
+        const titleHtml = block.title?.trim()
+          ? `<p${isNotice ? "" : ' class="ink"'} style="margin:0 0 ${lines.length ? "8px" : "0"};font-size:14px;font-weight:700;line-height:20px;color:${titleColor};overflow-wrap:anywhere;word-break:break-word">${escape(block.title.trim())}</p>`
+          : "";
+        const linesHtml = lines
+          .map(
+            (line, index) =>
+              `<p style="margin:0${index < lines.length - 1 ? " 0 6px" : ""};font-size:14px;line-height:21px;color:#E0E5ED;overflow-wrap:anywhere;word-break:break-word">${escape(line)}</p>`,
+          )
+          .join("");
+        return `<table class="panel" role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#22272E" style="width:100%;margin:0 0 22px;background:#22272E;border:1px solid #414A58;border-left:4px solid ${accentColor}"><tr><td style="padding:14px 18px;background:#22272E;color:#E0E5ED">${titleHtml}${linesHtml}</td></tr></table>`;
+      }
+      if (block.rows.length === 0) return "";
+      const headingHtml = block.heading?.trim()
+        ? `<p class="accent" style="margin:0 0 8px;font-size:14px;font-weight:700;line-height:20px;color:#ADC9FF;overflow-wrap:anywhere;word-break:break-word">${escape(block.heading.trim())}</p>`
+        : "";
+      const rowsHtml = block.rows
+        .map((row, index) => {
+          const borderTop = index === 0 ? "border-top:1px solid #414A58;" : "";
+          const cueHtml = row.stateCue?.trim()
+            ? ` <span class="accent" style="font-size:13px;font-weight:700;color:#ADC9FF">· ${escape(row.stateCue.trim())}</span>`
+            : "";
+          const metaHtml = row.meta?.trim()
+            ? `<p class="muted" style="margin:3px 0 0;font-size:14px;line-height:20px;color:#C5CDDA;overflow-wrap:anywhere;word-break:break-word">${escape(row.meta.trim())}</p>`
+            : "";
+          return `<tr><td class="rule" style="padding:14px 0;${borderTop}border-bottom:1px solid #414A58"><p class="ink" style="margin:0;font-size:14px;font-weight:700;line-height:20px;color:#F4F7FC;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;word-break:break-word">${escape(row.time.trim())}${cueHtml}</p><p class="ink" style="margin:4px 0 0;font-size:16px;font-weight:700;line-height:22px;color:#F4F7FC;overflow-wrap:anywhere;word-break:break-word">${escape(row.title.trim())}</p>${metaHtml}</td></tr>`;
+        })
+        .join("");
+      const footnoteHtml = block.footnote?.trim()
+        ? `<p class="muted" style="margin:10px 0 0;font-size:14px;line-height:20px;color:#C5CDDA;overflow-wrap:anywhere;word-break:break-word">${escape(block.footnote.trim())}</p>`
+        : "";
+      return `<div style="margin:0 0 22px">${headingHtml}<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse">${rowsHtml}</table>${footnoteHtml}</div>`;
+    })
+    .join("");
+}
 
 /** A table layout and inline styles keep essential content usable without images or fonts.
  * All caller text is escaped. The same explicit URL powers the CTA and copyable fallback.
@@ -115,18 +194,21 @@ export function renderEmail(input: {
         "Email icons require an absolute HTTP(S) URL without credentials.",
       );
   }
-  const paragraphs = (presentation.body ?? text)
-    .split(/\n\n+/)
-    .map((part) => {
-      // Only a dedicated URL paragraph is redundant with the CTA/fallback.
-      // Embedded links remain intact: removing a substring would damage caller prose.
-      const content = part.trim();
-      if (content === action?.url) return "";
-      return content
-        ? `<p style="margin:0 0 20px;line-height:1.7;overflow-wrap:anywhere;word-break:break-word">${escape(content).replace(/\n/g, "<br>")}</p>`
-        : "";
-    })
-    .join("");
+  const bodyContent =
+    presentation.blocks !== undefined
+      ? renderEmailBlocks(presentation.blocks)
+      : (presentation.body ?? text)
+          .split(/\n\n+/)
+          .map((part) => {
+            // Only a dedicated URL paragraph is redundant with the CTA/fallback.
+            // Embedded links remain intact: removing a substring would damage caller prose.
+            const content = part.trim();
+            if (content === action?.url) return "";
+            return content
+              ? `<p style="margin:0 0 20px;line-height:1.7;overflow-wrap:anywhere;word-break:break-word">${escape(content).replace(/\n/g, "<br>")}</p>`
+              : "";
+          })
+          .join("");
   return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><meta name="supported-color-schemes" content="dark"><title>${escape(subject)}</title>
 <style>:root{color-scheme:dark}a:focus-visible{outline:3px solid #ADC9FF;outline-offset:5px}@media(max-width:600px){.outer{padding:24px 12px!important}.inside{padding-left:24px!important;padding-right:24px!important}.heading{padding-top:32px!important;padding-bottom:28px!important}.title{font-size:32px!important;line-height:1.15!important}.footer{padding-left:12px!important;padding-right:12px!important}}@media(prefers-color-scheme:dark){.canvas{background:#181B20!important}.card{background:#272D35!important;color:#E0E5ED!important}.panel{background:#22272E!important}.muted{color:#C5CDDA!important}.ink{color:#F4F7FC!important}.accent{color:#ADC9FF!important}.code{background:${codeBackground}!important;color:#ADC9FF!important}.rule{border-color:#414A58!important}}</style></head>
 <body class="canvas" style="margin:0;padding:0;background:#181B20;color:#E0E5ED;font-family:'Trebuchet MS',Verdana,sans-serif">
@@ -142,7 +224,7 @@ export function renderEmail(input: {
 <tr><td class="inside" style="padding:0 40px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td height="1" bgcolor="#495362" style="height:1px;background:#495362;font-size:1px;line-height:1px">&nbsp;</td></tr></table></td></tr>
 <tr><td class="inside body" style="padding:28px 40px 36px;font-size:16px;color:#E0E5ED">
 ${presentation.code ? `<div class="code" style="background:${codeBackground};color:#ADC9FF;border:1px solid #495362;padding:22px;margin:0 0 26px;text-align:center;font-family:Consolas,monospace;font-size:30px;letter-spacing:5px;word-break:break-all">${escape(presentation.code)}</div>` : ""}
-${paragraphs}
+${bodyContent}
 ${action ? `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0D59E6" style="background:#0D59E6;border-radius:4px"><a href="${escape(action.url)}" style="display:inline-block;border:1px solid #0D59E6;border-radius:4px;background:#0D59E6;padding:15px 23px;font-size:15px;font-weight:700;line-height:20px;color:#FFFFFF;text-decoration:none;mso-padding-alt:15px 23px;overflow-wrap:anywhere;word-break:break-word">${escape(action.label)}</a></td></tr></table>` : ""}
 </td></tr>
 ${action ? `<tr><td class="inside panel" bgcolor="#22272E" style="padding:22px 40px 26px;background:#22272E;border-top:1px solid #414A58"><p class="muted" style="margin:0 0 8px;font-size:12px;line-height:20px;color:#C5CDDA">${escape(chrome.fallback)}</p><a class="ink accent" href="${escape(action.url)}" style="font-size:12px;line-height:20px;color:#ADC9FF;text-decoration:underline;word-break:break-all;overflow-wrap:anywhere">${escape(action.url)}</a></td></tr>` : ""}

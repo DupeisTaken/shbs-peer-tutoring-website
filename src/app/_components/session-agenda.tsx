@@ -50,6 +50,7 @@ import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
 import {
+  DEFAULT_TUTEE_EXCUSE_CUTOFF_CONFIG,
   canSelfExcuseBeforeCutoff,
   isActiveTuteeExcuse,
   isEffectiveTuteeExcuse,
@@ -60,7 +61,6 @@ import {
   DisciplineSlots,
 } from "./discipline-slots";
 import { FieldRequirement } from "./field-requirement";
-import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { focusVisibleContext } from "./focus-visible-context";
 import { AgendaBadge, AgendaEventCard } from "./agenda-event-card";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -908,9 +908,8 @@ export function SessionAgenda({
       </time>
     );
   };
-  const excuseCutoffHours =
-    data.tuteeExcuseCutoffHours ??
-    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours;
+  const excuseCutoff =
+    data.tuteeExcuseCutoff ?? DEFAULT_TUTEE_EXCUSE_CUTOFF_CONFIG;
   const excuseEditingExisting = Boolean(
     excuseEditor && isActiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status),
   );
@@ -918,12 +917,44 @@ export function SessionAgenda({
     excuseEditor &&
       (excuseEditingExisting
         ? isEffectiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status)
-        : canSelfExcuseBeforeCutoff(
-            excuseEditor.cohort.startsAt,
-            now,
-            excuseCutoffHours,
-          )),
+        : canSelfExcuseBeforeCutoff(excuseEditor.cohort.startsAt, now, {
+            ...excuseCutoff,
+            timeZone: excuseEditor.cohort.timeZone ?? data.timeZone,
+            sessionDate: excuseEditor.cohort.date,
+          })),
   );
+  const excuseCutoffTime = minToHm(excuseCutoff.cutoffMinutes);
+  const excuseCutoffHelpText = (() => {
+    if (excuseCutoff.cutoffDays <= 0) {
+      return excuseOnTime
+        ? t("excuseOnTimeBeforeStartHelp")
+        : t("excuseLateAfterStartHelp");
+    }
+    if (excuseCutoff.cutoffDays === 1) {
+      if (excuseCutoff.cutoffTimeEnabled) {
+        return excuseOnTime
+          ? t("excuseOnTimeDayBeforeAtTimeHelp", { time: excuseCutoffTime })
+          : t("excuseLateDayBeforeAtTimeHelp", { time: excuseCutoffTime });
+      }
+      return excuseOnTime
+        ? t("excuseOnTimeBeforeDayHelp")
+        : t("excuseLateBeforeDayHelp");
+    }
+    if (excuseCutoff.cutoffTimeEnabled) {
+      return excuseOnTime
+        ? t("excuseOnTimeDaysBeforeAtTimeHelp", {
+            days: excuseCutoff.cutoffDays,
+            time: excuseCutoffTime,
+          })
+        : t("excuseLateDaysBeforeAtTimeHelp", {
+            days: excuseCutoff.cutoffDays,
+            time: excuseCutoffTime,
+          });
+    }
+    return excuseOnTime
+      ? t("excuseOnTimeDaysBeforeHelp", { days: excuseCutoff.cutoffDays })
+      : t("excuseLateDaysBeforeHelp", { days: excuseCutoff.cutoffDays });
+  })();
   const excuseSummaryData = excuseSummary.data;
   const excuseWillAwardRedCard = Boolean(
     !excuseEditingExisting && excuseSummaryData?.willAwardRedCard,
@@ -2616,9 +2647,7 @@ export function SessionAgenda({
                     </InlineNotice>
                   )}
                   <InlineNotice tone={excuseOnTime ? "info" : "warning"}>
-                    {excuseOnTime
-                      ? t("excuseOnTimeHelp", { hours: excuseCutoffHours })
-                      : t("excuseLateHelp", { hours: excuseCutoffHours })}
+                    {excuseCutoffHelpText}
                   </InlineNotice>
                   <div>
                     <label

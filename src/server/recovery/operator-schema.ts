@@ -557,6 +557,11 @@ const TUTEE_SELF_EXCUSE_ENUMS = [
   "SessionTuteeExcuseStatus|PENDING_TUTOR",
   "SessionTuteeExcuseStatus|REJECTED",
 ] as const;
+const TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS = [
+  "ProgramSettings|tuteeSessionExcuseCutoffDays|int4",
+  "ProgramSettings|tuteeSessionExcuseCutoffMinutes|int4",
+  "ProgramSettings|tuteeSessionExcuseCutoffTimeEnabled|bool",
+] as const;
 const TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS = [
   "DisciplinaryCard|excuseId|text",
   "ProgramSettings|tuteeExcusedAbsencesPerRedCard|int4",
@@ -651,6 +656,12 @@ export function assertReviewedRecoverySchema(
     TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS.every((col) => counts.get(col) === 1)
   ) {
     for (const col of TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS) counts.delete(col);
+  }
+  // Calendar-day + time-of-day tutee excuse cutoff settings are reviewed together as an additive bundle.
+  if (
+    TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS.every((col) => counts.get(col) === 1)
+  ) {
+    for (const col of TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS) counts.delete(col);
   }
   // Auto red-card per excused absences threshold and card-excuse link are reviewed together as an additive bundle.
   if (

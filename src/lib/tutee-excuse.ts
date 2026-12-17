@@ -1,7 +1,6 @@
-import {
-  DEFAULT_PROGRAM_TIMING_SETTINGS,
-  tuteeSessionExcuseCutoffMs,
-} from "./program-timing";
+import { DEFAULT_TIME_ZONE } from "~/i18n/config";
+import { programDateKey, programWallClock } from "./program-time";
+import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "./program-timing";
 
 export type TuteeExcuseStatus =
   | "EXCUSED"
@@ -14,6 +13,30 @@ export type TuteeAttendanceChoice =
   | "PRESENT"
   | "EXCUSED_ABSENT"
   | "UNEXCUSED_ABSENT";
+
+export type TuteeExcuseCutoffConfig = {
+  /** Calendar days before the session date for advance self-excuses (0 = anytime strictly before start). */
+  cutoffDays: number;
+  /** When true (and cutoffDays > 0), cutoff applies at `cutoffMinutes` on the cutoff day instead of 23:59:59.999. */
+  cutoffTimeEnabled: boolean;
+  /** Wall-clock minute of day (0..1439, e.g. 1320 = 22:00) in the session/program time zone. */
+  cutoffMinutes: number;
+};
+
+export type TuteeExcuseCutoffPolicy = Partial<TuteeExcuseCutoffConfig> & {
+  /** IANA time zone for interpreting calendar dates and wall-clock cutoff times. */
+  timeZone?: string;
+  /** Explicit YYYY-MM-DD calendar date of the session (derived from `startsAt` in `timeZone` when omitted). */
+  sessionDate?: string;
+};
+
+export const DEFAULT_TUTEE_EXCUSE_CUTOFF_CONFIG: TuteeExcuseCutoffConfig = {
+  cutoffDays: DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays,
+  cutoffTimeEnabled:
+    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled,
+  cutoffMinutes:
+    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes,
+};
 
 /** True when a tutee's self-excuse is currently accepted (either advance or tutor-approved). */
 export function isEffectiveTuteeExcuse(
@@ -33,43 +56,74 @@ export function isActiveTuteeExcuse(
   );
 }
 
+/** Shift a YYYY-MM-DD calendar date key by `deltaDays` without timezone drift. */
+export function shiftCalendarDateKey(dateKey: string, deltaDays: number): string {
+  const base = new Date(`${dateKey}T00:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + deltaDays);
+  return base.toISOString().slice(0, 10);
+}
+
 /**
- * Compute the exact instant after which a tutee self-excuse becomes a late excuse
- * requiring tutor approval. When `cutoffHours === 0`, any submission before
- * `startsAt` counts as on time.
+ * Compute the YYYY-MM-DD calendar cutoff date for a session on `sessionDate`
+ * given `cutoffDays` calendar days before the session.
  */
-export function tuteeExcuseCutoffAt(
-  startsAt: Date,
-  cutoffHours: number = DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
-): Date {
-  return new Date(startsAt.getTime() - tuteeSessionExcuseCutoffMs(cutoffHours));
+export function tuteeExcuseCutoffDateKey(
+  sessionDate: string,
+  cutoffDays: number = DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays,
+): string {
+  return shiftCalendarDateKey(sessionDate, -cutoffDays);
 }
 
 /**
  * True when `now` is within the advance self-excuse window (auto-excused without
- * requiring tutor approval). Inclusive at the exact boundary when cutoffHours > 0;
- * strictly before `startsAt` when cutoffHours === 0.
+ * requiring tutor approval):
+ * - When `cutoffDays <= 0`: strictly before `startsAt`.
+ * - When `cutoffDays > 0` and `!cutoffTimeEnabled`: on or before the cutoff calendar day
+ *   (`sessionDate - cutoffDays`, up to 23:59:59.999 in `timeZone`).
+ * - When `cutoffDays > 0` and `cutoffTimeEnabled`: on or before `cutoffMinutes` (inclusive
+ *   at exact HH:MM:00.000) on the cutoff calendar day in `timeZone`.
  */
 export function canSelfExcuseBeforeCutoff(
   startsAt: Date,
   now: Date,
-  cutoffHours: number = DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
+  policy: TuteeExcuseCutoffPolicy = {},
 ): boolean {
-  if (cutoffHours <= 0) return now.getTime() < startsAt.getTime();
-  return now.getTime() <= tuteeExcuseCutoffAt(startsAt, cutoffHours).getTime();
+  const cutoffDays =
+    policy.cutoffDays ??
+    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays;
+  if (cutoffDays <= 0) {
+    return now.getTime() < startsAt.getTime();
+  }
+  const timeZone = policy.timeZone ?? DEFAULT_TIME_ZONE;
+  const sessionDate =
+    policy.sessionDate ?? programDateKey(startsAt, timeZone);
+  const cutoffDate = tuteeExcuseCutoffDateKey(sessionDate, cutoffDays);
+  const current = programWallClock(now, timeZone);
+  if (current.dateKey < cutoffDate) return true;
+  if (current.dateKey > cutoffDate) return false;
+  const cutoffTimeEnabled =
+    policy.cutoffTimeEnabled ??
+    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled;
+  if (!cutoffTimeEnabled) return true;
+  const cutoffMinutes =
+    policy.cutoffMinutes ??
+    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes;
+  if (current.minuteOfDay < cutoffMinutes) return true;
+  if (current.minuteOfDay > cutoffMinutes) return false;
+  return current.second === 0 && current.millisecond === 0;
 }
 
 /**
  * Classify a tutee self-excuse submitted at `now` for a session starting at `startsAt`:
- * - `"ADVANCE"`: submitted on or before the advance cutoff -> immediately `EXCUSED`
- * - `"LATE"`: submitted after the advance cutoff -> `PENDING_TUTOR` (requires tutor approval)
+ * - On or before the advance cutoff -> immediately `EXCUSED` (`isLate: false`)
+ * - After the advance cutoff -> `PENDING_TUTOR` (`isLate: true`, requires tutor approval)
  */
 export function classifyTuteeExcuseSubmission(
   startsAt: Date,
   now: Date,
-  cutoffHours: number = DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
+  policy: TuteeExcuseCutoffPolicy = {},
 ): { status: "EXCUSED" | "PENDING_TUTOR"; isLate: boolean } {
-  if (canSelfExcuseBeforeCutoff(startsAt, now, cutoffHours)) {
+  if (canSelfExcuseBeforeCutoff(startsAt, now, policy)) {
     return { status: "EXCUSED", isLate: false };
   }
   return { status: "PENDING_TUTOR", isLate: true };

@@ -212,8 +212,16 @@
     "submitExcuse": "Envoyer l'excuse",
     "excuseReasonLabel": "Motif de l'absence",
     "excuseReasonRequired": "Indiquez un motif pour votre absence.",
-    "excuseOnTimeHelp": "Les absences signalées au moins {hours} heures avant la séance sont approuvées immédiatement et notifient votre tuteur.",
-    "excuseLateHelp": "Cette séance commençant dans moins de {hours} heures, votre tuteur examinera cette justification tardive ou pourra la refuser comme absence injustifiée.",
+    "excuseOnTimeBeforeStartHelp": "En soumettant avant le début de la séance, votre absence est excusée immédiatement et votre tuteur est informé.",
+    "excuseLateAfterStartHelp": "Cette séance a déjà commencé. Votre excuse tardive sera envoyée à votre tuteur pour validation.",
+    "excuseOnTimeDayBeforeAtTimeHelp": "En soumettant avant {time} la veille de la séance, votre absence est excusée immédiatement et votre tuteur est informé.",
+    "excuseLateDayBeforeAtTimeHelp": "La limite de {time} la veille est dépassée. Votre excuse tardive sera envoyée à votre tuteur pour validation.",
+    "excuseOnTimeBeforeDayHelp": "En soumettant avant le jour de la séance, votre absence est excusée immédiatement et votre tuteur est informé.",
+    "excuseLateBeforeDayHelp": "Les excuses soumises le jour même nécessitent la validation du tuteur. Votre demande lui sera envoyée.",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "En soumettant avant {time} au moins {days} jours avant la séance, votre absence est excusée immédiatement et votre tuteur est informé.",
+    "excuseLateDaysBeforeAtTimeHelp": "La limite ({time}, {days} jours avant la séance) est dépassée. Votre excuse tardive sera envoyée à votre tuteur pour validation.",
+    "excuseOnTimeDaysBeforeHelp": "En soumettant au moins {days} jours avant la séance, votre absence est excusée immédiatement et votre tuteur est informé.",
+    "excuseLateDaysBeforeHelp": "La limite ({days} jours avant la séance) est dépassée. Votre excuse tardive sera envoyée à votre tuteur pour validation.",
     "tuteeExcuseActiveTitle": "Absence excusée",
     "tuteeExcusePendingTitle": "Excuse tardive en attente d'approbation",
     "tuteeExcuseDeclinedTitle": "Excuse tardive refusée",
@@ -3278,7 +3286,8 @@
       "openTutorDashboard": "Ouvrir le tableau de bord tuteur",
       "openWorkspace": "Retourner à l’espace de travail",
       "crewAlreadyActive": "Vous êtes déjà membre actif de l’équipe Crew.",
-      "crewOptedOut": "Vous avez précédemment quitté l’équipe Crew. Demandez votre réintégration dans les paramètres de votre compte.",
+      "crewOptedOut": "Vous avez précédemment quitté l’équipe Crew. Demandez votre réintégration depuis l’espace patrouille au lieu de postuler à nouveau.",
+      "crewDeparted": "Un départ scolaire est confirmé sur votre compte. Demandez à un Administrateur ou au Responsable d’examiner votre retour avant de rejoindre ou réintégrer l’équipe Crew.",
       "crewSuspended": "Votre participation Crew est actuellement inactive. Demandez au responsable du programme d’examiner votre compte.",
       "activateCrewAccess": "Activer l’accès Crew",
       "tutorAlreadyActive": "Vous êtes déjà tuteur actif. Demandez des matières supplémentaires depuis votre tableau de bord.",
@@ -5178,6 +5187,9 @@
         "reopenEligibleAt": "Date et heure d’éligibilité à la réouverture",
         "reopenedAt": "Date et heure de réouverture",
         "tuteeSessionExcuseCutoffHours": "Délai d'excuse de séance (heures)",
+        "tuteeSessionExcuseCutoffDays": "Délai d'excuse de séance (jours)",
+        "tuteeSessionExcuseCutoffTimeEnabled": "Heure limite d'excuse de séance activée",
+        "tuteeSessionExcuseCutoffMinutes": "Heure limite d'excuse de séance (minute du jour)",
         "meetingExcuseCutoffMinutes": "Délai d'excuse de réunion (minutes)",
         "sessionResponseWindowHours": "Délai de réponse aux propositions (heures)",
         "cardAppealWindowSchoolDays": "Délai de recours de carte (jours de classe)",
@@ -9574,6 +9586,7 @@
     "saved": "Intervalles de temps enregistrés.",
     "readOnly": "Seul le personnel peut modifier les intervalles de temps.",
     "rangeError": "Saisissez un nombre entier entre {min} et {max} {unit}.",
+    "timeError": "Saisissez une heure valide au format 24 h (HH:MM).",
     "units": {
       "hours": "heures",
       "minutes": "minutes",
@@ -9582,9 +9595,16 @@
       "sessions": "absences excusées"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
-        "label": "Délai d'Excuse pour une Séance",
-        "help": "Heures avant une séance pendant lesquelles l'élève peut s'excuser sans validation du tuteur (0 = à tout moment avant le début)."
+      "tuteeSessionExcuseCutoffDays": {
+        "label": "Délai d'excuse de séance",
+        "help": "Jours calendaires avant une séance pour s'excuser sans accord du tuteur (1 = la veille ; 0 = à tout moment avant le début)."
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "Heure limite d'excuse de séance",
+        "toggleLabel": "Définir une heure limite précise le jour d'échéance",
+        "helpEnabled": "Les excuses anticipées doivent être envoyées avant cette heure dans le fuseau horaire du programme.",
+        "helpDisabled": "Aucune heure précise — les excuses anticipées sont acceptées jusqu'à 23:59 le jour d'échéance.",
+        "helpZeroDays": "S'applique lorsque le délai d'excuse est d'au moins 1 jour avant la séance."
       },
       "meetingExcuseCutoffMinutes": {
         "label": "Délai d'Excuse pour une Réunion",

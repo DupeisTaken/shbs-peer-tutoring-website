@@ -436,7 +436,11 @@ async function loadCohort(tx: TransactionDb, id: string) {
 export async function readCurrentSessionReminderCohort(
   db: DomainDb,
   id: string,
-  options?: { readOnly?: boolean; prelockedUsers?: boolean },
+  options?: {
+    readOnly?: boolean;
+    prelockedUsers?: boolean;
+    skipIsolationUpgrade?: boolean;
+  },
 ) {
   const readOnly = options?.readOnly === true;
   return inTransaction(
@@ -483,7 +487,9 @@ export async function readCurrentSessionReminderCohort(
         continuationMembers: cohort.plan.continuationMembers.map((row) => ({ ...row, tuteeId: studentIds.get(row.tuteeId) ?? row.tuteeId })),
       } };
     },
-    readOnly ? { isolationLevel: "RepeatableRead" } : undefined,
+    readOnly && !options?.skipIsolationUpgrade
+      ? { isolationLevel: "RepeatableRead" }
+      : undefined,
   );
 }
 
@@ -4930,6 +4936,7 @@ function projectAgendaCohort(
       planId: row.planId,
       version: row.version,
       date: row.date,
+      ...(row.plan.timeZone ? { timeZone: row.plan.timeZone } : {}),
       startMin: row.startMin,
       endMin: row.endMin,
       startsAt: row.startsAt,
@@ -5589,11 +5596,19 @@ export async function readSessionAgenda(
     return {
       ...backlogPage,
       timeZone: publication.timeZone,
-      ...(agendaSettings.tuteeSessionExcuseCutoffHours !==
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours
+      ...(agendaSettings.tuteeSessionExcuseCutoffDays !==
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays ||
+      agendaSettings.tuteeSessionExcuseCutoffTimeEnabled !==
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled ||
+      agendaSettings.tuteeSessionExcuseCutoffMinutes !==
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes
         ? {
-            tuteeExcuseCutoffHours:
-              agendaSettings.tuteeSessionExcuseCutoffHours,
+            tuteeExcuseCutoff: {
+              cutoffDays: agendaSettings.tuteeSessionExcuseCutoffDays,
+              cutoffTimeEnabled:
+                agendaSettings.tuteeSessionExcuseCutoffTimeEnabled,
+              cutoffMinutes: agendaSettings.tuteeSessionExcuseCutoffMinutes,
+            },
           }
         : {}),
       windowStart: publication.start,

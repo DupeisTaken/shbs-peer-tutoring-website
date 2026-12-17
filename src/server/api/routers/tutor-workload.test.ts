@@ -569,3 +569,102 @@ it("keeps queued assignment evidence and sibling profile versions unchanged by a
   ).toBe("APPROVED");
   expect(await workload()).toMatchObject({ count: 1, preferredMaximum: 0 });
 });
+
+it.each([
+  ["SUSPENDED", "historyOverride"],
+  ["VOIDED", "historyOverride"],
+  ["SCHOOL_DEPARTURE", "historyOverride"],
+  ["SUSPENDED", "combineReceipt"],
+  ["VOIDED", "combineReceipt"],
+  ["SCHOOL_DEPARTURE", "combineReceipt"],
+] as const)(
+  "blocks tutor.setWorkloadPreference when source account carries %s restriction via %s (#1278)",
+  async (restriction, provenance) => {
+    const sourceUserId = `source-${restriction.toLowerCase()}-${provenance}`;
+    await db.user.create({
+      data: {
+        id: sourceUserId,
+        email: `${sourceUserId}@example.test`,
+        emailVerifiedAt: new Date(),
+        role: "TUTOR",
+        ...(restriction === "SUSPENDED"
+          ? { suspendedAt: new Date("2026-02-01T00:00:00Z") }
+          : restriction === "VOIDED"
+            ? { recoveryVoidedAt: new Date("2026-02-01T00:00:00Z") }
+            : {}),
+      },
+    });
+    if (restriction === "SCHOOL_DEPARTURE") {
+      await db.schoolDeparture.create({
+        data: {
+          userId: sourceUserId,
+          reason: "GRADUATED",
+          source: "synthetic-test",
+        },
+      });
+    }
+
+    if (provenance === "historyOverride") {
+      await db.historyRowOwnership.create({
+        data: {
+          entity: "Tutor",
+          recordId: tutorId,
+          readerUserId: "owner",
+          sourceUserIds: [sourceUserId],
+          receiptId: `receipt-${sourceUserId}`,
+        },
+      });
+    } else {
+      const person = await db.person.create({ data: {} });
+      await db.personCombineReceipt.create({
+        data: {
+          id: `receipt-${sourceUserId}`,
+          actorId: "staff",
+          inputHash: "a".repeat(64),
+          personId: person.id,
+          outcome: "GROUPED",
+          retiredUserIds: [sourceUserId],
+          ownershipTransfers: [
+            {
+              entity: "Tutor",
+              recordId: tutorId,
+              sourceUserId,
+              readerUserId: "owner",
+            },
+          ],
+        },
+      });
+    }
+
+    const freshOwner = await db.user.findUniqueOrThrow({
+      where: { id: "owner" },
+      select: { historyAccessRevision: true },
+    });
+    const freshCaller = createCaller({
+      db,
+      headers: new Headers(),
+      session: {
+        user: { id: "owner", email: "owner@example.test" },
+        role: "TUTOR",
+        tutorId,
+        historyAccessRevision: freshOwner.historyAccessRevision,
+        expires: "2099-01-01T00:00:00Z",
+      },
+    });
+    await expect(
+      freshCaller.tutor.setWorkloadPreference({
+        preferredMaximum: 3,
+        expectedVersion: 0,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message:
+        "Resolve this participation source's original account suspension or school departure through its owning workflow before activating or assigning it.",
+    });
+    const unchanged = await db.tutor.findUniqueOrThrow({
+      where: { id: tutorId },
+    });
+    expect(unchanged.preferredAssignedBlocks).toBe(1);
+    expect(unchanged.workloadPreferenceVersion).toBe(0);
+  },
+);

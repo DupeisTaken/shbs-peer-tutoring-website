@@ -212,8 +212,16 @@
     "submitExcuse": "사유 결석 제출",
     "excuseReasonLabel": "결석 사유",
     "excuseReasonRequired": "결석 사유를 입력하세요.",
-    "excuseOnTimeHelp": "수업 시작 {hours}시간 전까지 제출한 사유 결석은 즉시 승인되며 튜터에게 알림이 전송됩니다.",
-    "excuseLateHelp": "수업 시작까지 {hours}시간 미만이어서 튜터가 이 마감 후 결석 신청을 승인하거나 무단 결석으로 거절할 수 있습니다.",
+    "excuseOnTimeBeforeStartHelp": "세션 시작 전에 제출하면 즉시 사유 결석으로 처리되며 튜터에게 알림이 전송됩니다.",
+    "excuseLateAfterStartHelp": "이 세션은 이미 시작되었습니다. 마감 후 결석 신청은 튜터 승인이 필요하며 거절 시 무단 결석으로 기록될 수 있습니다.",
+    "excuseOnTimeDayBeforeAtTimeHelp": "세션 전날 {time}까지 제출하면 즉시 사유 결석으로 처리되며 튜터에게 알림이 전송됩니다.",
+    "excuseLateDayBeforeAtTimeHelp": "전날 {time} 마감이 지났습니다. 마감 후 결석 신청은 튜터 승인이 필요하며 거절 시 무단 결석으로 기록될 수 있습니다.",
+    "excuseOnTimeBeforeDayHelp": "세션 당일 전에 제출하면 즉시 사유 결석으로 처리되며 튜터에게 알림이 전송됩니다.",
+    "excuseLateBeforeDayHelp": "당일 결석 신청은 튜터 승인이 필요합니다. 거절 시 무단 결석으로 기록될 수 있습니다.",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "세션 최소 {days}일 전 {time}까지 제출하면 즉시 사유 결석으로 처리되며 튜터에게 알림이 전송됩니다.",
+    "excuseLateDaysBeforeAtTimeHelp": "사전 마감(세션 {days}일 전 {time})이 지났습니다. 마감 후 결석 신청은 튜터 승인이 필요하며 거절 시 무단 결석으로 기록될 수 있습니다.",
+    "excuseOnTimeDaysBeforeHelp": "세션 최소 {days}일 전에 제출하면 즉시 사유 결석으로 처리되며 튜터에게 알림이 전송됩니다.",
+    "excuseLateDaysBeforeHelp": "사전 마감(세션 {days}일 전)이 지났습니다. 마감 후 결석 신청은 튜터 승인이 필요하며 거절 시 무단 결석으로 기록될 수 있습니다.",
     "tuteeExcuseActiveTitle": "사유 결석 처리됨",
     "tuteeExcusePendingTitle": "마감 후 결석 신청 (튜터 승인 대기)",
     "tuteeExcuseDeclinedTitle": "마감 후 결석 신청 거절됨",
@@ -3278,7 +3286,8 @@
       "openTutorDashboard": "튜터 대시보드 열기",
       "openWorkspace": "워크스페이스로 돌아가기",
       "crewAlreadyActive": "이미 활동 중인 크루 멤버입니다.",
-      "crewOptedOut": "이전에 크루에서 탈퇴하셨습니다. 새로 지원하지 말고 계정 설정에서 재가입을 요청하세요.",
+      "crewOptedOut": "이전에 크루에서 탈퇴하셨습니다. 새로 지원하지 말고 순찰 워크스페이스에서 재가입을 요청하세요.",
+      "crewDeparted": "계정에 학교 이탈이 확인되어 있습니다. 크루에 가입하거나 재가입하기 전에 관리자 또는 프로그램 책임자에게 복귀 검토를 요청하세요.",
       "crewSuspended": "현재 크루 참여가 비활성화되어 있습니다. 프로그램 책임자에게 검토를 요청하세요.",
       "activateCrewAccess": "크루 권한 활성화",
       "tutorAlreadyActive": "이미 활동 중인 튜터입니다. 추가 과목은 튜터 대시보드에서 신청하세요.",
@@ -5178,6 +5187,9 @@
         "reopenEligibleAt": "다시 열기 가능 시각",
         "reopenedAt": "다시 열린 시각",
         "tuteeSessionExcuseCutoffHours": "튜티 세션 사유 결석 마감 (시간)",
+        "tuteeSessionExcuseCutoffDays": "튜티 세션 사유 결석 마감 (일)",
+        "tuteeSessionExcuseCutoffTimeEnabled": "튜티 세션 사유 결석 마감 시각 사용",
+        "tuteeSessionExcuseCutoffMinutes": "튜티 세션 사유 결석 마감 시각 (일일 분)",
         "meetingExcuseCutoffMinutes": "회의 사유 결석 마감 (분)",
         "sessionResponseWindowHours": "일정 제안 응답 기한 (시간)",
         "cardAppealWindowSchoolDays": "카드 이의 제기 기한 (등교일)",
@@ -9574,6 +9586,7 @@
     "saved": "시간 간격 설정이 저장되었습니다.",
     "readOnly": "관리자만 시간 간격 설정을 변경할 수 있습니다.",
     "rangeError": "{min}에서 {max} {unit} 사이의 정수를 입력하세요.",
+    "timeError": "올바른 24시간 형식의 시간(HH:MM)을 입력하세요.",
     "units": {
       "hours": "시간",
       "minutes": "분",
@@ -9582,9 +9595,16 @@
       "sessions": "사유 결석"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
+      "tuteeSessionExcuseCutoffDays": {
         "label": "튜티 세션 사유 결석 마감",
-        "help": "튜티가 튜터 승인 없이 스스로 사유 결석을 제출할 수 있는 시작 전 시간(0은 시작 전 언제나 허용)."
+        "help": "튜터 승인 없이 사유 결석을 신청할 수 있는 세션 전 일수입니다 (1은 전날, 0은 시작 전 언제나 허용)."
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "튜티 세션 사유 결석 마감 시각",
+        "toggleLabel": "마감일에 구체적인 마감 시각 사용",
+        "helpEnabled": "사전 사유 결석은 프로그램 시간대 기준 마감일의 이 시각까지 제출해야 합니다.",
+        "helpDisabled": "별도 마감 시각 없음 — 마감일 23:59까지 사전 사유 결석이 허용됩니다.",
+        "helpZeroDays": "사유 결석 마감이 세션 1일 이상 전으로 설정된 경우에 적용됩니다."
       },
       "meetingExcuseCutoffMinutes": {
         "label": "튜터 회의 사유 결석 마감",

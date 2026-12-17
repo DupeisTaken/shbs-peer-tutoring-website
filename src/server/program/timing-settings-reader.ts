@@ -6,7 +6,9 @@ import {
 import type { DomainDb } from "~/server/transactions";
 
 const TIMING_SELECT = {
-  tuteeSessionExcuseCutoffHours: true,
+  tuteeSessionExcuseCutoffDays: true,
+  tuteeSessionExcuseCutoffTimeEnabled: true,
+  tuteeSessionExcuseCutoffMinutes: true,
   meetingExcuseCutoffMinutes: true,
   sessionResponseWindowHours: true,
   cardAppealWindowSchoolDays: true,
@@ -23,27 +25,41 @@ const TIMING_SELECT = {
  */
 export async function getProgramAgendaSettings(db: DomainDb): Promise<{
   timeZone: string;
-  tuteeSessionExcuseCutoffHours: number;
+  tuteeSessionExcuseCutoffDays: number;
+  tuteeSessionExcuseCutoffTimeEnabled: boolean;
+  tuteeSessionExcuseCutoffMinutes: number;
 }> {
   if (typeof db.programSettings?.findUnique !== "function") {
     return {
       timeZone: DEFAULT_TIME_ZONE,
-      tuteeSessionExcuseCutoffHours:
-        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
+      tuteeSessionExcuseCutoffDays:
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays,
+      tuteeSessionExcuseCutoffTimeEnabled:
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled,
+      tuteeSessionExcuseCutoffMinutes:
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes,
     };
   }
   const row = await db.programSettings.findUnique({
     where: { id: "program" },
     select: {
       timeZone: true,
-      tuteeSessionExcuseCutoffHours: true,
+      tuteeSessionExcuseCutoffDays: true,
+      tuteeSessionExcuseCutoffTimeEnabled: true,
+      tuteeSessionExcuseCutoffMinutes: true,
     },
   });
   return {
     timeZone: row?.timeZone ?? DEFAULT_TIME_ZONE,
-    tuteeSessionExcuseCutoffHours:
-      row?.tuteeSessionExcuseCutoffHours ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
+    tuteeSessionExcuseCutoffDays:
+      row?.tuteeSessionExcuseCutoffDays ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays,
+    tuteeSessionExcuseCutoffTimeEnabled:
+      row?.tuteeSessionExcuseCutoffTimeEnabled ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled,
+    tuteeSessionExcuseCutoffMinutes:
+      row?.tuteeSessionExcuseCutoffMinutes ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes,
   };
 }
 
@@ -65,9 +81,15 @@ export async function getProgramTimingSettings(
     select: TIMING_SELECT,
   });
   return {
-    tuteeSessionExcuseCutoffHours:
-      row?.tuteeSessionExcuseCutoffHours ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
+    tuteeSessionExcuseCutoffDays:
+      row?.tuteeSessionExcuseCutoffDays ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays,
+    tuteeSessionExcuseCutoffTimeEnabled:
+      row?.tuteeSessionExcuseCutoffTimeEnabled ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled,
+    tuteeSessionExcuseCutoffMinutes:
+      row?.tuteeSessionExcuseCutoffMinutes ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes,
     meetingExcuseCutoffMinutes:
       row?.meetingExcuseCutoffMinutes ??
       DEFAULT_PROGRAM_TIMING_SETTINGS.meetingExcuseCutoffMinutes,

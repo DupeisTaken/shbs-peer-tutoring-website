@@ -1,6 +1,17 @@
 import type { Prisma } from "../../generated/prisma";
 import type { TransactionDb } from "~/server/transactions";
-import { sortCourseChoices } from "~/lib/course-catalogue";
+import {
+  isActiveCourseSubject,
+  sortCourseChoices,
+} from "~/lib/course-catalogue";
+
+/** Prisma filter for catalogue offerings whose subject and any configured level are both active. */
+export const ACTIVE_COURSE_SUBJECT_WHERE = {
+  active: true,
+  OR: [{ levelId: null }, { level: { active: true } }],
+} satisfies Prisma.SubjectWhereInput;
+
+export { isActiveCourseSubject };
 
 /** Read the complete level scale even for a restricted picker so unlevelled
  * offerings keep the same tier when no regular offering is eligible. */
