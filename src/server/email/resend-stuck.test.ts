@@ -411,6 +411,20 @@ it("excludes expired reminders, past-date/closed-window calendar notices, and re
           scheduledAt: new Date(now.getTime() - 90 * 60_000).toISOString(),
         },
       }),
+      row("valid-weekly-schedule", {
+        category: "weekly_schedule",
+        event: "weekly_schedule_reminder",
+        context: {
+          scheduledAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+        },
+      }),
+      row("expired-weekly-schedule", {
+        category: "weekly_schedule",
+        event: "weekly_schedule_reminder",
+        context: {
+          scheduledAt: new Date(now.getTime() - 90 * 60_000).toISOString(),
+        },
+      }),
       row(cancelledId, {
         category: "info",
         event: "program_update",
@@ -429,7 +443,7 @@ it("excludes expired reminders, past-date/closed-window calendar notices, and re
     received.push(payload);
   });
   try {
-    expect(await resendStuckEmails(db, actor)).toEqual({ queued: 3 });
+    expect(await resendStuckEmails(db, actor)).toEqual({ queued: 4 });
     expect(received).toEqual(["notifications"]);
     expect(
       (
@@ -443,6 +457,7 @@ it("excludes expired reminders, past-date/closed-window calendar notices, and re
       "future-calendar",
       "valid-account-requirements",
       "valid-reminder",
+      "valid-weekly-schedule",
     ]);
     expect(
       await db.emailDelivery.findUnique({ where: { id: cancelledId } }),

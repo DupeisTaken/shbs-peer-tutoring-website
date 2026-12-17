@@ -59,6 +59,17 @@ import {
 } from "./account-requirements-reminders";
 import { accountRequirementsEmailCopy } from "./account-requirements-copy";
 import {
+  WEEKLY_SCHEDULE_CATEGORY,
+  computeNextWeeklyScheduleWakeMs,
+} from "~/lib/weekly-schedule-reminder";
+import {
+  admitWeeklyScheduleDelivery,
+  finishWeeklyScheduleDelivery,
+  queueWeeklyScheduleReminders,
+  type WeeklyScheduleAdmissionOutcome,
+} from "./weekly-schedule-reminders";
+import { weeklyScheduleEmailCopy } from "./weekly-schedule-copy";
+import {
   remindUpcomingSchoolCalendar,
   schoolCalendarEmailEligible,
 } from "../school-calendar-notifications";
@@ -499,6 +510,74 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
         processed++;
         return;
       }
+      if (row.category === WEEKLY_SCHEDULE_CATEGORY) {
+        // Validate AUTH_URL origin and unsubscribe token signing before admission so
+        // misconfiguration releases the lease without spending the single weekly attempt.
+        emailOrigin();
+        const unsubscribeUrl = notificationUnsubscribeUrl(id);
+        const weeklyOutcome: WeeklyScheduleAdmissionOutcome = {};
+        const admitted = await admitWeeklyScheduleDelivery(
+          db,
+          id,
+          leaseUntil,
+          attemptId,
+          weeklyOutcome,
+        );
+        if (!admitted) {
+          if (weeklyOutcome.terminal && !weeklyOutcome.deferred) {
+            processed++;
+          }
+          return;
+        }
+        let accepted = false;
+        try {
+          const link = emailUrl(admitted.evaluation.destination);
+          await emailSender.send({
+            category: "PROGRAM",
+            to: admitted.recipient,
+            messageId: `<weekly-schedule-${id}@shbs-notifications>`,
+            ...weeklyScheduleEmailCopy({
+              weekStartDate: admitted.weekStartDate,
+              weekEndDate: admitted.weekEndDate,
+              roleScope: admitted.evaluation.roleScope,
+              items: admitted.evaluation.items,
+              truncatedCount: admitted.evaluation.truncatedCount,
+              calendarNotices: admitted.evaluation.calendarNotices,
+              pendingRescheduleCount: admitted.evaluation.pendingRescheduleCount,
+              link,
+              createdAt: admitted.createdAt,
+              timeZone: admitted.timeZone,
+              locale: admitted.evaluation.locale,
+              unsubscribeUrl,
+              requiredByProgram: admitted.requiredByProgram,
+            }),
+          });
+          accepted = true;
+        } catch (error) {
+          console.error(
+            "[email-notifications] weekly-schedule SMTP send failed",
+            safeErrorMeta(error),
+          );
+        }
+        try {
+          await finishWeeklyScheduleDelivery(
+            db,
+            id,
+            admitted.attemptId,
+            accepted,
+          );
+        } catch (error) {
+          console.error(
+            "[email-notifications] completion failed after SMTP admission",
+            safeErrorMeta(error),
+          );
+          throw new Error(
+            "Email completion failed; retained admitted delivery evidence.",
+          );
+        }
+        processed++;
+        return;
+      }
       let transportAttempt: string | null = null;
       try {
         // Security notices are essential, including legacy emailSecurity=false. An
@@ -899,6 +978,7 @@ const state = globalThis as typeof globalThis & {
 const SCHOOL_CALENDAR_REMINDER_INTERVAL_MS = 5 * 60_000;
 const EVENT_REMINDER_QUEUE_INTERVAL_MS = 2 * 60_000;
 const ACCOUNT_REQUIREMENTS_QUEUE_INTERVAL_MS = 5 * 60_000;
+const WEEKLY_SCHEDULE_QUEUE_INTERVAL_MS = 5 * 60_000;
 const IDLE_DRAIN_STEPS_MS = [30_000, 60_000, 120_000] as const;
 const NOTIFY_SAFETY_CAP_MS = 60 * 60_000;
 
@@ -1099,6 +1179,7 @@ export function startNotificationWorker() {
   let nextCalendarReminderAt = 0;
   let nextEventReminderAt = 0;
   let nextAccountRequirementsAt = 0;
+  let nextWeeklyScheduleAt = 0;
   let idleDrainStep = 0;
   const isCurrentWorker = () =>
     state.notificationWorker === worker && !state.notificationWorkerShutdown;
@@ -1207,14 +1288,40 @@ export function startNotificationWorker() {
                     }
                   }
 
+                  let weeklyScheduleDue = false;
+                  let nextWeeklyScheduleWakeMs: number | null = null;
+                  if (probe.emailEnabled) {
+                    const weeklyWakeMs = computeNextWeeklyScheduleWakeMs(
+                      nowMs,
+                      probe.timeZone,
+                    );
+                    if (weeklyWakeMs !== null) {
+                      if (weeklyWakeMs <= nowMs) {
+                        weeklyScheduleDue = nowMs >= nextWeeklyScheduleAt;
+                        nextWeeklyScheduleWakeMs = weeklyScheduleDue
+                          ? nowMs + WEEKLY_SCHEDULE_QUEUE_INTERVAL_MS
+                          : nextWeeklyScheduleAt;
+                      } else {
+                        nextWeeklyScheduleWakeMs = weeklyWakeMs;
+                      }
+                    }
+                  }
+
                   const drainDue = probe.drainDue;
-                  if (!calDue && !eventDue && !accountReqDue && !drainDue) {
+                  if (
+                    !calDue &&
+                    !eventDue &&
+                    !accountReqDue &&
+                    !weeklyScheduleDue &&
+                    !drainDue
+                  ) {
                     const candidates = [
                       nowMs + NOTIFY_SAFETY_CAP_MS,
                       probe.nextDrainAt ? probe.nextDrainAt.getTime() : null,
                       nextCalWakeMs,
                       nextEventWakeMs,
                       nextAccountReqWakeMs,
+                      nextWeeklyScheduleWakeMs,
                     ].filter((ms): ms is number => typeof ms === "number" && ms > nowMs);
                     const earliest = Math.min(...candidates);
                     const computedNextProbeAt = Math.max(nowMs + 30_000, earliest);
@@ -1280,7 +1387,27 @@ export function startNotificationWorker() {
                     }
                   }
                   if (state.notificationWorkerShutdown) return;
-                  if (drainDue || eventDue || calDue || accountReqDue) {
+                  if (weeklyScheduleDue) {
+                    try {
+                      await queueWeeklyScheduleReminders();
+                      nextWeeklyScheduleAt =
+                        Date.now() + WEEKLY_SCHEDULE_QUEUE_INTERVAL_MS;
+                    } catch (error) {
+                      markFailed(error);
+                      console.error(
+                        "[email-notifications] Weekly schedule reminder sweep failed; existing mail delivery will continue.",
+                        safeErrorMeta(error),
+                      );
+                    }
+                  }
+                  if (state.notificationWorkerShutdown) return;
+                  if (
+                    drainDue ||
+                    eventDue ||
+                    calDue ||
+                    accountReqDue ||
+                    weeklyScheduleDue
+                  ) {
                     await drainNotificationQueue();
                   }
                   if (isCurrentWorker()) {
@@ -1343,6 +1470,24 @@ export function startNotificationWorker() {
                 markFailed(error);
                 console.error(
                   "[email-notifications] Account requirements reminder sweep failed; existing mail delivery will continue.",
+                  safeErrorMeta(error),
+                );
+              }
+            }
+            if (state.notificationWorkerShutdown) return;
+            if (Date.now() >= nextWeeklyScheduleAt) {
+              try {
+                const queued = await queueWeeklyScheduleReminders();
+                if (queued > 0) {
+                  idleDrainStep = 0;
+                  state.notificationNextDrainAt = 0;
+                }
+                nextWeeklyScheduleAt =
+                  Date.now() + WEEKLY_SCHEDULE_QUEUE_INTERVAL_MS;
+              } catch (error) {
+                markFailed(error);
+                console.error(
+                  "[email-notifications] Weekly schedule reminder sweep failed; existing mail delivery will continue.",
                   safeErrorMeta(error),
                 );
               }

@@ -24,6 +24,9 @@ const mocks = vi.hoisted(() => ({
   queueAccountRequirementsReminders: vi.fn(),
   admitAccountRequirementsDelivery: vi.fn(),
   finishAccountRequirementsDelivery: vi.fn(),
+  queueWeeklyScheduleReminders: vi.fn(),
+  admitWeeklyScheduleDelivery: vi.fn(),
+  finishWeeklyScheduleDelivery: vi.fn(),
   validateEventReminder: vi.fn(async () => true),
   admitIdentityNotice: vi.fn(),
   admitReminderNotice: vi.fn(),
@@ -59,6 +62,11 @@ vi.mock("./account-requirements-reminders", () => ({
   admitAccountRequirementsDelivery: mocks.admitAccountRequirementsDelivery,
   finishAccountRequirementsDelivery: mocks.finishAccountRequirementsDelivery,
 }));
+vi.mock("./weekly-schedule-reminders", () => ({
+  queueWeeklyScheduleReminders: mocks.queueWeeklyScheduleReminders,
+  admitWeeklyScheduleDelivery: mocks.admitWeeklyScheduleDelivery,
+  finishWeeklyScheduleDelivery: mocks.finishWeeklyScheduleDelivery,
+}));
 vi.mock("../school-calendar-notifications", () => ({
   remindUpcomingSchoolCalendar: mocks.remindSchoolCalendar,
   schoolCalendarEmailEligible: vi.fn(async () => true),
@@ -81,6 +89,9 @@ beforeEach(() => {
   mocks.queueAccountRequirementsReminders.mockResolvedValue(0);
   mocks.admitAccountRequirementsDelivery.mockResolvedValue(null);
   mocks.finishAccountRequirementsDelivery.mockResolvedValue(undefined);
+  mocks.queueWeeklyScheduleReminders.mockResolvedValue(0);
+  mocks.admitWeeklyScheduleDelivery.mockResolvedValue(null);
+  mocks.finishWeeklyScheduleDelivery.mockResolvedValue(undefined);
   mocks.validateEventReminder.mockResolvedValue(true);
   mocks.update.mockResolvedValue({ count: 0 });
   mocks.lease.mockResolvedValue([]);
@@ -1162,6 +1173,139 @@ describe("batching, channel isolation, and wake math (#1005, #1012)", () => {
         "Email completion failed; retained admitted delivery evidence.",
       );
       expect(mocks.send).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("delivers admitted weekly_schedule reminders with unsubscribe link and distinguishes terminal skips vs deferrals", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "synthetic-weekly-schedule-secret");
+    const leaseUntil = new Date("2026-12-20T08:15:00Z");
+    const readyRow = sampleRow("weekly-ready", {
+      category: "weekly_schedule",
+      event: "weekly_schedule_reminder",
+      userId: "u-ready",
+      recipient: "ready@example.test",
+    });
+    const skippedRow = sampleRow("weekly-skip", {
+      category: "weekly_schedule",
+      event: "weekly_schedule_reminder",
+      userId: "u-skip",
+      recipient: "skip@example.test",
+    });
+    const busyRow = sampleRow("weekly-busy", {
+      category: "weekly_schedule",
+      event: "weekly_schedule_reminder",
+      userId: "u-busy",
+      recipient: "busy@example.test",
+    });
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [readyRow, skippedRow, busyRow],
+    );
+    mocks.lease.mockResolvedValueOnce([
+      { id: "weekly-ready", leaseUntil, attemptId: null },
+      { id: "weekly-skip", leaseUntil, attemptId: null },
+      { id: "weekly-busy", leaseUntil, attemptId: null },
+    ]);
+    mocks.admitWeeklyScheduleDelivery.mockImplementation(
+      async (
+        _db: unknown,
+        id: string,
+        _lease: unknown,
+        _attempt: unknown,
+        outcome?: { terminal?: boolean; deferred?: boolean },
+      ) => {
+        if (id === "weekly-ready") {
+          return {
+            attemptId: "attempt-weekly-ready",
+            recipient: "ready@example.test",
+            createdAt: new Date("2026-12-20T08:00:00Z"),
+            timeZone: "Asia/Shanghai",
+            weekStartDate: "2026-12-21",
+            weekEndDate: "2026-12-27",
+            requiredByProgram: false,
+            evaluation: {
+              userId: "u-ready",
+              recipients: ["ready@example.test"],
+              locale: "en",
+              roleScope: "tutor",
+              destination: "/schedule#sessions",
+              items: [
+                {
+                  id: "cohort:1:tutor",
+                  kind: "tutoring",
+                  role: "tutor",
+                  date: "2026-12-21",
+                  startsAt: "2026-12-21T07:30:00.000Z",
+                  endsAt: "2026-12-21T08:15:00.000Z",
+                  title: "Mathematics",
+                  partnerLabel: "Alex Chen",
+                  location: { online: false, roomName: "204" },
+                  tag: null,
+                },
+              ],
+              truncatedCount: 0,
+              calendarNotices: [],
+              pendingRescheduleCount: 0,
+              fingerprint: "c".repeat(64),
+            },
+          };
+        }
+        if (id === "weekly-skip") {
+          if (outcome) outcome.terminal = true;
+          return null;
+        }
+        if (outcome) outcome.deferred = true;
+        return null;
+      },
+    );
+
+    try {
+      const processed = await deliverNotifications(10);
+      expect(processed).toBe(2);
+      expect(mocks.send).toHaveBeenCalledTimes(1);
+      expect(mocks.send.mock.calls[0]?.[0]).toMatchObject({
+        category: "PROGRAM",
+        to: "ready@example.test",
+        subject: "Next Week's Schedule",
+      });
+      expect(mocks.finishWeeklyScheduleDelivery).toHaveBeenCalledWith(
+        db,
+        "weekly-ready",
+        "attempt-weekly-ready",
+        true,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("validates unsubscribe signing before admitting weekly_schedule so misconfiguration does not spend an attempt", async () => {
+    vi.stubEnv("AUTH_URL", "https://school.example.test");
+    vi.stubEnv("AUTH_SECRET", "");
+    const leaseUntil = new Date("2026-12-20T08:15:00Z");
+    const row = sampleRow("weekly-no-secret", {
+      category: "weekly_schedule",
+      event: "weekly_schedule_reminder",
+      userId: "u-no-secret",
+      recipient: "no-secret@example.test",
+    });
+    (db.emailDelivery as unknown as Record<string, unknown>).findMany = vi.fn(
+      async () => [row],
+    );
+    mocks.lease.mockResolvedValueOnce([
+      { id: "weekly-no-secret", leaseUntil, attemptId: null },
+    ]);
+
+    const errorSpy = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    try {
+      await deliverNotifications(10);
+      expect(mocks.admitWeeklyScheduleDelivery).not.toHaveBeenCalled();
+      expect(mocks.send).not.toHaveBeenCalled();
     } finally {
       errorSpy.mockRestore();
       vi.unstubAllEnvs();

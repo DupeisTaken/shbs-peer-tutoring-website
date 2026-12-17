@@ -711,3 +711,60 @@ it("keeps instructions, verification and both actions usable when the icon is bl
     "Confirm account / 确认账户",
   );
 });
+
+it("renders structured schedule and callout blocks with escaped content and WCAG AA contrast without CSS", () => {
+  const url = "https://school.example/signin?callbackUrl=%2Fschedule%23sessions";
+  const html = renderEmail({
+    brand: "SHBS Peer Tutoring",
+    subject: "Next Week's Schedule (Dec 21–27)",
+    text: "Plain text fallback",
+    presentation: {
+      locale: "en",
+      eyebrow: "WEEKLY SCHEDULE",
+      preview: "Review your upcoming schedule for next week.",
+      blocks: [
+        { type: "paragraph", text: "Here is your schedule for Dec 21–27." },
+        {
+          type: "callout",
+          tone: "notice",
+          title: "Heads up for next week",
+          lines: ["Wed, Dec 23: Follows Monday timetable"],
+        },
+        {
+          type: "schedule",
+          heading: "As Tutor",
+          rows: [
+            {
+              time: "Mon, Dec 21 · 15:30–16:15",
+              stateCue: "Rescheduled",
+              title: "Mathematics <script>x()</script>",
+              meta: "with Alex Chen · Room 204",
+            },
+          ],
+          footnote: "+1 more scheduled item.",
+        },
+        {
+          type: "callout",
+          tone: "info",
+          title: "Can't make a session?",
+          lines: ["Propose a new time on your schedule as early as possible."],
+        },
+        {
+          type: "paragraph",
+          text: "Sent: December 20, 2026 at 4:00 PM (Asia/Shanghai)",
+          tone: "muted",
+        },
+      ],
+      action: { label: "Review & Reschedule", url },
+      unsubscribeUrl: "https://school.example/unsubscribe?token=synthetic",
+    },
+  });
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("style").forEach((style) => style.remove());
+
+  expect(doc.querySelector("script,[onerror],[onclick]")).toBeNull();
+  expect(doc.body.textContent).toContain("Mathematics <script>x()</script>");
+  for (const el of doc.querySelectorAll(".body p, .body span")) {
+    expect(contrastRatio(el)).toBeGreaterThanOrEqual(4.5);
+  }
+});
