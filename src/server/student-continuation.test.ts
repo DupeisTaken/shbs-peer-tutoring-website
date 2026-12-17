@@ -15,7 +15,8 @@ import {
 } from "./student-continuation";
 import { currentPolicy } from "./policy-acceptance";
 import { reconcileTutorContinuations } from "./student-continuation-assignment";
-import { inTransaction } from "./transactions";
+import { inTransaction, lockEntity } from "./transactions";
+import { lockUsernameNamespace } from "./auth/username-namespace";
 import { lockStudentRequestReview } from "./request-invalidity";
 import {
   surveyInput,
@@ -1214,4 +1215,466 @@ it("requires the configured second subject before filing a new continuation requ
   ]);
   expect(await db.studentSurvey.count()).toBe(1);
   expect(await db.studentContinuationAssignment.count()).toBe(2);
+});
+
+async function readUsernameNamespaceGuardState() {
+  const rows = await db.$queryRaw<Array<{ revision: string; xmin: string }>>`
+    SELECT revision::text AS revision, xmin::text AS xmin
+    FROM "UsernameNamespaceGuard"
+    WHERE id = 1
+  `;
+  return rows[0] ?? null;
+}
+
+function withObservedReadTx(client: typeof db) {
+  const isolations: Array<string | undefined> = [];
+  const readOnlyFlags: boolean[] = [];
+  const wrapped = new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop === "$transaction") {
+        return async (
+          fn: (
+            tx: Parameters<Parameters<typeof db.$transaction>[0]>[0],
+          ) => Promise<unknown>,
+          options?: {
+            isolationLevel?: string;
+            timeout?: number;
+            maxWait?: number;
+          },
+        ) => {
+          isolations.push(options?.isolationLevel);
+          return target.$transaction(async (tx) => {
+            await tx.$executeRaw`SET LOCAL lock_timeout = '150ms'`;
+            let sawReadOnly = false;
+            const txProxy = new Proxy(tx, {
+              get(txTarget, txProp, txReceiver) {
+                const value = Reflect.get(
+                  txTarget,
+                  txProp,
+                  txReceiver,
+                ) as unknown;
+                if (txProp === "$executeRaw" && typeof value === "function") {
+                  return (...args: unknown[]) => {
+                    const first = args[0];
+                    if (
+                      Array.isArray(first) &&
+                      first.join("?").includes("SET TRANSACTION READ ONLY")
+                    ) {
+                      sawReadOnly = true;
+                    }
+                    return (value as (...a: unknown[]) => unknown).apply(
+                      txTarget,
+                      args,
+                    );
+                  };
+                }
+                return typeof value === "function"
+                  ? (value as (...a: unknown[]) => unknown).bind(txTarget)
+                  : value;
+              },
+            });
+            try {
+              return await fn(txProxy);
+            } finally {
+              readOnlyFlags.push(sawReadOnly);
+            }
+          }, options as never);
+        };
+      }
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === "function"
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+  return { db: wrapped, isolations, readOnlyFlags };
+}
+
+async function waitForAdvisoryLockWaiter(key: string) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const [row] = await db.$queryRaw<Array<{ waiters: number }>>`
+      SELECT count(*)::int AS waiters
+      FROM pg_locks
+      WHERE locktype = 'advisory'
+        AND objsubid = 1
+        AND NOT granted
+        AND classid::bigint = ((hashtextextended(${key}, 0) >> 32) & x'ffffffff'::bigint)
+        AND objid::bigint = (hashtextextended(${key}, 0) & x'ffffffff'::bigint)
+    `;
+    if ((row?.waiters ?? 0) > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`Timed out waiting for advisory lock waiter on ${key}`);
+}
+
+it("runs continuationStatus and continuationReceipt without global write locks or UsernameNamespaceGuard writes (#1326)", async () => {
+  const posted = await input();
+  const joined = await joinContinuation(db, "owner", posted);
+  const guardBefore = await readUsernameNamespaceGuardState();
+  expect(guardBefore).not.toBeNull();
+
+  let markLocksHeld!: () => void;
+  const locksHeld = new Promise<void>((resolve) => {
+    markLocksHeld = resolve;
+  });
+  let releaseLocks!: () => void;
+  const allowRelease = new Promise<void>((resolve) => {
+    releaseLocks = resolve;
+  });
+
+  const holder = db.$transaction(async (tx) => {
+    await lockEntity(tx, "program:period");
+    await lockEntity(tx, "identity:username-namespace");
+    await lockEntity(tx, "course-catalogue");
+    await lockEntity(tx, "planned-room-schedule");
+    await lockEntity(tx, "session-planning");
+    await tx.$queryRaw`SELECT id FROM "Term" WHERE id = ${"new"} FOR UPDATE`;
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${"owner"} FOR UPDATE`;
+    markLocksHeld();
+    await allowRelease;
+  });
+
+  await locksHeld;
+  try {
+    const observed = withObservedReadTx(db);
+    const caller = createCaller({
+      db: observed.db,
+      headers: new Headers(),
+      session: {
+        user: { id: "owner", email: "learner@example.test", name: "Test Learner" },
+        role: "STUDENT",
+        tutorId: null,
+        expires: "2099-01-01T00:00:00Z",
+      },
+    });
+
+    const directStatus = await continuationStatus(observed.db, "owner");
+    const trpcStatus = await caller.studentWorkflow.continuationStatus();
+    const directReceipt = await continuationReceipt(
+      observed.db,
+      "owner",
+      posted.clientKey,
+    );
+    const trpcReceipt = await caller.studentWorkflow.continuationReceipt({
+      clientKey: posted.clientKey,
+    });
+    const missingReceipt = await continuationReceipt(
+      observed.db,
+      "owner",
+      randomUUID(),
+    );
+
+    expect(directStatus.status).toBe("eligible");
+    expect(trpcStatus.revision).toBe(directStatus.revision);
+    expect(directReceipt).toEqual(joined);
+    expect(trpcReceipt).toEqual(joined);
+    expect(missingReceipt).toBeNull();
+
+    // continuationStatus runs in RepeatableRead READ ONLY; continuationReceipt
+    // runs in ReadCommitted READ ONLY so it observes commits after waiting.
+    expect(observed.isolations).toEqual([
+      "RepeatableRead",
+      "RepeatableRead",
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(observed.readOnlyFlags).toEqual([true, true, true, true, true]);
+  } finally {
+    releaseLocks();
+    await holder;
+  }
+
+  expect(await readUsernameNamespaceGuardState()).toEqual(guardBefore);
+});
+
+it("derives an unsettled continuation opening read-only without Term locks or writes and matches joinContinuation revision (#1326)", async () => {
+  await db.term.delete({ where: { id: "new" } });
+  await db.term.create({
+    data: {
+      id: "new",
+      schoolYear: "26-27",
+      quarter: "Q2",
+      name: "New",
+      active: true,
+      signupOpeningStateSince: new Date("2026-10-30T08:00:00Z"),
+      signupFirstOpenedAt: null,
+      continuationSourceTermId: "old",
+      continuationQuarterTransition: true,
+    },
+  });
+  await inTransaction(db, (tx) => lockUsernameNamespace(tx));
+  const guardBefore = await readUsernameNamespaceGuardState();
+  const auditCountBefore = await db.auditLog.count();
+
+  let markLocksHeld!: () => void;
+  const locksHeld = new Promise<void>((resolve) => {
+    markLocksHeld = resolve;
+  });
+  let releaseLocks!: () => void;
+  const allowRelease = new Promise<void>((resolve) => {
+    releaseLocks = resolve;
+  });
+
+  const holder = db.$transaction(async (tx) => {
+    await lockEntity(tx, "program:period");
+    await tx.$queryRaw`SELECT id FROM "Term" WHERE id = ${"new"} FOR UPDATE`;
+    markLocksHeld();
+    await allowRelease;
+  });
+
+  let status!: Awaited<ReturnType<typeof continuationStatus>>;
+  await locksHeld;
+  try {
+    const observed = withObservedReadTx(db);
+    status = await continuationStatus(observed.db, "owner");
+    expect(observed.isolations).toEqual(["RepeatableRead"]);
+    expect(observed.readOnlyFlags).toEqual([true]);
+  } finally {
+    releaseLocks();
+    await holder;
+  }
+
+  expect(status.status).toBe("eligible");
+  expect(status.openedAt).toEqual(new Date("2026-10-30T08:00:00Z"));
+  expect(status.expiresAt).toEqual(new Date("2026-10-30T09:00:00Z"));
+  expect(
+    (await db.term.findUniqueOrThrow({ where: { id: "new" } }))
+      .signupFirstOpenedAt,
+  ).toBeNull();
+  expect(await db.auditLog.count()).toBe(auditCountBefore);
+  expect(await readUsernameNamespaceGuardState()).toEqual(guardBefore);
+
+  // Subsequent joinContinuation settles the exact same opening and accepts the revision.
+  const joined = await joinContinuation(db, "owner", {
+    clientKey: randomUUID(),
+    revision: status.revision,
+    sourcePairingIds: ["old-math"],
+    policyRevision: (await currentPolicy(db, "tutee-policy")).revision,
+    agreed: true,
+    signatureName: "Test Learner",
+  });
+  expect(joined.results[0]?.state).toBe("assigned");
+  expect(
+    (await db.term.findUniqueOrThrow({ where: { id: "new" } }))
+      .signupFirstOpenedAt,
+  ).toEqual(new Date("2026-10-30T08:00:00Z"));
+});
+
+it("rejects departed and ineligible callers before acquiring even the per-key lock or touching UsernameNamespaceGuard (#1326)", async () => {
+  const clientKey = randomUUID();
+  await inTransaction(db, (tx) => lockUsernameNamespace(tx));
+  await db.schoolDeparture.create({
+    data: {
+      userId: "owner",
+      reason: "GRADUATED",
+      revision: 1,
+      confirmedAt: now,
+      effectiveAt: now,
+      source: "HEAD",
+    },
+  });
+  await db.user.create({
+    data: {
+      id: "viewer-caller",
+      email: "viewer@example.test",
+      name: "Viewer",
+      role: "VIEWER",
+      emailVerifiedAt: now,
+    },
+  });
+  const guardBefore = await readUsernameNamespaceGuardState();
+
+  let markLocksHeld!: () => void;
+  const locksHeld = new Promise<void>((resolve) => {
+    markLocksHeld = resolve;
+  });
+  let releaseLocks!: () => void;
+  const allowRelease = new Promise<void>((resolve) => {
+    releaseLocks = resolve;
+  });
+
+  const holder = db.$transaction(async (tx) => {
+    await lockEntity(tx, "program:period");
+    await lockEntity(tx, "identity:username-namespace");
+    await lockEntity(tx, "course-catalogue");
+    await lockEntity(tx, "planned-room-schedule");
+    await lockEntity(tx, "session-planning");
+    await lockEntity(tx, `student-continuation:owner:${clientKey}`);
+    await lockEntity(tx, `student-continuation:viewer-caller:${clientKey}`);
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${"owner"} FOR UPDATE`;
+    markLocksHeld();
+    await allowRelease;
+  });
+
+  await locksHeld;
+  try {
+    const observed = withObservedReadTx(db);
+    const departedCaller = createCaller({
+      db: observed.db,
+      headers: new Headers(),
+      session: {
+        user: { id: "owner", email: "learner@example.test", name: "Test Learner" },
+        role: "STUDENT",
+        tutorId: null,
+        expires: "2099-01-01T00:00:00Z",
+      },
+    });
+
+    await expect(
+      departedCaller.studentWorkflow.continuationReceipt({ clientKey }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      departedCaller.studentWorkflow.continuationStatus(),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      continuationReceipt(observed.db, "owner", clientKey),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      continuationReceipt(observed.db, "viewer-caller", clientKey),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    expect(observed.readOnlyFlags).toEqual([true, true, true, true]);
+  } finally {
+    releaseLocks();
+    await holder;
+  }
+
+  expect(await readUsernameNamespaceGuardState()).toEqual(guardBefore);
+});
+
+it("waits on the per-key lock behind an in-flight joinContinuation and observes the newly committed receipt (#1326)", async () => {
+  const posted = await input();
+  const perKeyLock = `student-continuation:owner:${posted.clientKey}`;
+
+  let markReceiptStaged!: () => void;
+  const receiptStaged = new Promise<void>((resolve) => {
+    markReceiptStaged = resolve;
+  });
+  let allowJoinCommit!: () => void;
+  const joinCommitGate = new Promise<void>((resolve) => {
+    allowJoinCommit = resolve;
+  });
+
+  const stagedDb = new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "$transaction") {
+        return (
+          fn: (
+            tx: Parameters<Parameters<typeof db.$transaction>[0]>[0],
+          ) => Promise<unknown>,
+          options?: unknown,
+        ) =>
+          target.$transaction(async (tx) => {
+            const txProxy = new Proxy(tx, {
+              get(txTarget, txProp, txReceiver) {
+                if (txProp === "studentContinuationReceipt") {
+                  return new Proxy(txTarget.studentContinuationReceipt, {
+                    get(modelTarget, modelProp, modelReceiver) {
+                      if (modelProp === "create") {
+                        return async (...args: unknown[]) => {
+                          const created = await (
+                            modelTarget.create as (...a: unknown[]) => Promise<unknown>
+                          ).apply(modelTarget, args);
+                          markReceiptStaged();
+                          await joinCommitGate;
+                          return created;
+                        };
+                      }
+                      const value = Reflect.get(
+                        modelTarget,
+                        modelProp,
+                        modelReceiver,
+                      ) as unknown;
+                      return typeof value === "function"
+                        ? (value as (...a: unknown[]) => unknown).bind(
+                            modelTarget,
+                          )
+                        : value;
+                    },
+                  });
+                }
+                const value = Reflect.get(
+                  txTarget,
+                  txProp,
+                  txReceiver,
+                ) as unknown;
+                return typeof value === "function"
+                  ? (value as (...a: unknown[]) => unknown).bind(txTarget)
+                  : value;
+              },
+            });
+            return fn(txProxy);
+          }, options as never);
+      }
+      const value = Reflect.get(target, prop, receiver) as unknown;
+      return typeof value === "function"
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+
+  const joinPromise = joinContinuation(stagedDb, "owner", posted);
+  let receiptPromise!: ReturnType<typeof continuationReceipt>;
+  let receiptSettled = false;
+
+  try {
+    await receiptStaged;
+    receiptPromise = continuationReceipt(db, "owner", posted.clientKey).finally(
+      () => {
+        receiptSettled = true;
+      },
+    );
+    await waitForAdvisoryLockWaiter(perKeyLock);
+    expect(receiptSettled).toBe(false);
+  } finally {
+    allowJoinCommit();
+  }
+
+  const [joined, recovered] = await Promise.all([joinPromise, receiptPromise]);
+  expect(recovered).toEqual(joined);
+});
+
+it("re-checks actor eligibility after waiting on the per-key lock in continuationReceipt (#1326)", async () => {
+  const posted = await input();
+  await joinContinuation(db, "owner", posted);
+  const perKeyLock = `student-continuation:owner:${posted.clientKey}`;
+
+  let markLockHeld!: () => void;
+  const lockHeld = new Promise<void>((resolve) => {
+    markLockHeld = resolve;
+  });
+  let releaseLock!: () => void;
+  const allowRelease = new Promise<void>((resolve) => {
+    releaseLock = resolve;
+  });
+
+  const holder = db.$transaction(async (tx) => {
+    await lockEntity(tx, perKeyLock);
+    markLockHeld();
+    await allowRelease;
+  });
+
+  await lockHeld;
+  let receiptPromise!: ReturnType<typeof continuationReceipt>;
+  try {
+    receiptPromise = continuationReceipt(db, "owner", posted.clientKey);
+    await waitForAdvisoryLockWaiter(perKeyLock);
+    // Record confirmed departure while continuationReceipt is blocked on the per-key lock.
+    await db.schoolDeparture.create({
+      data: {
+        userId: "owner",
+        reason: "GRADUATED",
+        revision: 1,
+        confirmedAt: now,
+        effectiveAt: now,
+        source: "HEAD",
+      },
+    });
+  } finally {
+    releaseLock();
+    await holder;
+  }
+
+  await expect(receiptPromise).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
