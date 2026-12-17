@@ -25,6 +25,7 @@ export const CONTENTION_SCENARIOS = Object.freeze({
 });
 const harnessPaths = ["scripts/profile-scheduling-requests.ts", "scripts/scheduling-profile/fixtures.ts", "scripts/scheduling-profile/scenarios.ts", "scripts/scheduling-profile/clock-admission.mjs", "scripts/scheduling-profile/metrics.ts", "scripts/scheduling-profile/parity.ts", "scripts/scheduling-profile/http.ts", "scripts/scheduling-profile/register-server-runtime.mjs", "scripts/scheduling-profile/server-runtime-hooks.mjs", "scripts/scheduling-profile/controlled-contention.ts", "scripts/scheduling-profile/contention-references.mjs", "scripts/scheduling-profile/contention-fence-witness.ts"];
 const auditOperations = ["admin.autoAssignUnassignedRooms", "sessionPlanning.accepted", "sessionPlanning.responded", "sessionPlanning.respond"];
+const MAX_PERIOD_ACQUISITIONS_PER_OPERATION = 3;
 const auditActions = ["Auto Assign Unassigned Rooms", "Session planning: accepted", "Session planning: responded", "Respond"];
 const population = Object.freeze({
   "http:concurrent-2-agenda": 2, "http:concurrent-4-agenda": 4,
@@ -269,18 +270,36 @@ function validateFence(value) {
     assert.ok((operation.role === "bulk" || operation.role === "acceptance") && !roles.has(operation.role), "Missing/duplicate contention role"); roles.add(operation.role);
     same(operation.terminal, "succeeded", "successful contention operation");
     same(operation.failedAcquisitions, 0, "successful real fence acquisition");
-    assert.ok(Array.isArray(operation.acquisitions) && operation.acquisitions.length === 1, "Missing/duplicate actual fence acquisition");
-    const acquisition = record(operation.acquisitions[0], "Actual period acquisition");
-    finite(acquisition.elapsedMs, "Real fence duration");
-    assert.ok(instant(operation.startedAt, "Operation start") <= instant(acquisition.startedAt, "Acquisition start") &&
-      instant(acquisition.startedAt, "Acquisition start") <= instant(acquisition.acquiredAt, "Acquisition completion") &&
-      instant(acquisition.acquiredAt, "Acquisition completion") <= instant(operation.terminalAt, "Operation terminal"), "Invalid real acquisition chronology");
+    assert.ok(Array.isArray(operation.acquisitions) && operation.acquisitions.length >= 1 && operation.acquisitions.length <= MAX_PERIOD_ACQUISITIONS_PER_OPERATION, "Missing/excessive actual fence acquisition");
+    const operationStart = instant(operation.startedAt, "Operation start");
+    const operationTerminal = instant(operation.terminalAt, "Operation terminal");
+    /** @type {{ sequence: number, acquiredAt: number } | undefined} */ let priorAcquisition;
+    for (const rawAcquisition of operation.acquisitions) {
+      const acquisition = record(rawAcquisition, "Actual period acquisition");
+      assert.ok(Number.isInteger(acquisition.sequence) && acquisition.sequence >= 1, "Invalid actual period acquisition ordinal");
+      finite(acquisition.elapsedMs, "Real fence duration");
+      const acquisitionStart = instant(acquisition.startedAt, "Acquisition start");
+      const acquisitionDone = instant(acquisition.acquiredAt, "Acquisition completion");
+      assert.ok(operationStart <= acquisitionStart && acquisitionStart <= acquisitionDone && acquisitionDone <= operationTerminal, "Invalid real acquisition chronology");
+      if (priorAcquisition) {
+        assert.equal(acquisition.sequence, priorAcquisition.sequence + 1, "Interleaved or out-of-order re-entrant actual fence acquisition");
+        assert.ok(priorAcquisition.acquiredAt <= acquisitionStart, "Overlapping re-entrant actual fence acquisitions");
+      }
+      priorAcquisition = { sequence: acquisition.sequence, acquiredAt: acquisitionDone };
+    }
   }
   const bulk = evidence.operations.find((operation) => operation.role === "bulk"), acceptance = evidence.operations.find((operation) => operation.role === "acceptance");
   assert.ok(bulk && acceptance, "Missing actual contention roles");
-  const bulkSequence = bulk.acquisitions[0].sequence, acceptanceSequence = acceptance.acquisitions[0].sequence;
-  assert.ok((bulkSequence === 1 && acceptanceSequence === 2) || (bulkSequence === 2 && acceptanceSequence === 1), "Missing/duplicate actual acquisition ordinals");
-  /** @type {ContentionOrder} */ const actualOrder = bulkSequence === 1 ? "bulk-before-acceptance" : "acceptance-before-bulk";
+  const allSequences = evidence.operations.flatMap((operation) => operation.acquisitions.map((/** @type {Evidence} */ entry) => entry.sequence)).sort((/** @type {number} */ left, /** @type {number} */ right) => left - right);
+  same(allSequences, Array.from({ length: allSequences.length }, (_, index) => index + 1), "actual acquisition ordinals");
+  const bulkFirst = bulk.acquisitions[0], bulkLast = bulk.acquisitions[bulk.acquisitions.length - 1];
+  const acceptanceFirst = acceptance.acquisitions[0], acceptanceLast = acceptance.acquisitions[acceptance.acquisitions.length - 1];
+  assert.ok(bulkLast.sequence < acceptanceFirst.sequence || acceptanceLast.sequence < bulkFirst.sequence, "Interleaved actual fence acquisitions across operations");
+  const bulkBeforeAcceptance = bulkLast.sequence < acceptanceFirst.sequence;
+  const firstLast = bulkBeforeAcceptance ? bulkLast : acceptanceLast;
+  const secondFirst = bulkBeforeAcceptance ? acceptanceFirst : bulkFirst;
+  assert.ok(instant(firstLast.acquiredAt, "First operation final acquisition completion") <= instant(secondFirst.acquiredAt, "Second operation first acquisition completion"), "Cross-operation actual fence acquisition chronology contradicts ordinals");
+  /** @type {ContentionOrder} */ const actualOrder = bulkBeforeAcceptance ? "bulk-before-acceptance" : "acceptance-before-bulk";
   same(evidence.order, actualOrder, "declared actual fence order");
   assert.ok(Array.isArray(evidence.audits) && evidence.audits.length === 4, "Missing four raw final audit identities");
   const identities = new Set();

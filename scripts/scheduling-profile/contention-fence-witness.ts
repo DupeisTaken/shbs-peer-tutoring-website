@@ -15,6 +15,7 @@ export type FenceSnapshot = { schemaVersion: 1; operations: FenceOperation[] };
 export type AuditWitnessRow = { id: string; operation: string | null; createdAt: Date | string };
 const prefix = "SELECT pg_advisory_xact_lock(hashtextextended(";
 const suffix = ", 0))";
+const MAX_PERIOD_ACQUISITIONS_PER_OPERATION = 3;
 
 /** Match only lockEntity's exact bound template, never raw unsafe SQL, another
  * key, whitespace-rewritten SQL, additional statements or interpolated text. */
@@ -60,7 +61,7 @@ export function createContentionFenceWitness() {
       try {
         const result = await query();
         assert.equal(operation.terminal, "running", "Period acquisition outlived its request witness");
-        assert.ok(operation.acquisitions.length < 4, "Unexpected repeated period-acquisition volume");
+        assert.ok(operation.acquisitions.length < MAX_PERIOD_ACQUISITIONS_PER_OPERATION, "Unexpected repeated period-acquisition volume");
         // Record synchronously before returning the real query result to its
         // handler. That handler cannot commit before this completion ordinal;
         // the other transaction cannot acquire the mutex before that commit.
@@ -82,14 +83,32 @@ export function contentionFenceOrder(snapshot: FenceSnapshot): ControlledOrder {
   for (const operation of snapshot.operations) {
     assert.equal(operation.terminal, "succeeded", "Contention operation did not succeed");
     assert.equal(operation.failedAcquisitions, 0, "A contention period acquisition failed");
-    assert.equal(operation.acquisitions.length, 1, "Missing or duplicate real period acquisition");
-    const acquisition = operation.acquisitions[0]!;
-    assert.ok(Number.isFinite(acquisition.elapsedMs) && acquisition.elapsedMs >= 0);
+    assert.ok(operation.acquisitions.length >= 1 && operation.acquisitions.length <= MAX_PERIOD_ACQUISITIONS_PER_OPERATION, "Missing or excessive real period acquisitions");
     assert.ok(Number.isFinite(Date.parse(operation.startedAt)) && operation.terminalAt && Number.isFinite(Date.parse(operation.terminalAt)));
-    assert.ok(Date.parse(operation.startedAt) <= Date.parse(acquisition.startedAt) && Date.parse(acquisition.startedAt) <= Date.parse(acquisition.acquiredAt) && Date.parse(acquisition.acquiredAt) <= Date.parse(operation.terminalAt));
+    const operationStartedAt = Date.parse(operation.startedAt), operationTerminalAt = Date.parse(operation.terminalAt);
+    let prior: FenceOperation["acquisitions"][number] | undefined;
+    for (const acquisition of operation.acquisitions) {
+      assert.ok(Number.isInteger(acquisition.sequence) && acquisition.sequence >= 1, "Invalid real period acquisition ordinal");
+      assert.ok(Number.isFinite(acquisition.elapsedMs) && acquisition.elapsedMs >= 0);
+      const acquisitionStartedAt = Date.parse(acquisition.startedAt), acquisitionDoneAt = Date.parse(acquisition.acquiredAt);
+      assert.ok(operationStartedAt <= acquisitionStartedAt && acquisitionStartedAt <= acquisitionDoneAt && acquisitionDoneAt <= operationTerminalAt);
+      if (prior) {
+        assert.equal(acquisition.sequence, prior.sequence + 1, "Interleaved or out-of-order re-entrant period acquisition");
+        assert.ok(Date.parse(prior.acquiredAt) <= acquisitionStartedAt, "Overlapping re-entrant period acquisitions");
+      }
+      prior = acquisition;
+    }
   }
-  assert.deepEqual(snapshot.operations.map((row) => row.acquisitions[0]!.sequence).sort((left, right) => left - right), [1, 2], "Period acquisition ordinals are incomplete/duplicated");
-  return bulk.acquisitions[0]!.sequence < acceptance.acquisitions[0]!.sequence ? "bulk-before-acceptance" : "acceptance-before-bulk";
+  const allSequences = snapshot.operations.flatMap((row) => row.acquisitions.map((entry) => entry.sequence)).sort((left, right) => left - right);
+  assert.deepEqual(allSequences, Array.from({ length: allSequences.length }, (_, index) => index + 1), "Period acquisition ordinals are incomplete/duplicated");
+  const bulkFirst = bulk.acquisitions[0]!, bulkLast = bulk.acquisitions[bulk.acquisitions.length - 1]!;
+  const acceptanceFirst = acceptance.acquisitions[0]!, acceptanceLast = acceptance.acquisitions[acceptance.acquisitions.length - 1]!;
+  assert.ok(bulkLast.sequence < acceptanceFirst.sequence || acceptanceLast.sequence < bulkFirst.sequence, "Interleaved period acquisitions across contention operations");
+  const bulkBeforeAcceptance = bulkLast.sequence < acceptanceFirst.sequence;
+  const firstLast = bulkBeforeAcceptance ? bulkLast : acceptanceLast;
+  const secondFirst = bulkBeforeAcceptance ? acceptanceFirst : bulkFirst;
+  assert.ok(Date.parse(firstLast.acquiredAt) <= Date.parse(secondFirst.acquiredAt), "Cross-operation period acquisition chronology contradicts ordinals");
+  return bulkBeforeAcceptance ? "bulk-before-acceptance" : "acceptance-before-bulk";
 }
 
 const auditOperations = ["admin.autoAssignUnassignedRooms", "sessionPlanning.accepted", "sessionPlanning.responded", "sessionPlanning.respond"];
