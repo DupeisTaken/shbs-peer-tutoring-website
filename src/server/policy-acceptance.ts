@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { isLocale } from "~/i18n/config";
 import {
   CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR,
   type PolicySlug,
@@ -40,14 +41,29 @@ export async function lockPolicy(
   await lockEntity(tx, policyLockKey(slug));
 }
 
-/** A revision hashes every published locale, so a changed translation also requires consent.
+/** A revision hashes every published locale belonging to a built-in or existing custom language,
+ * so a changed translation also requires consent while orphaned custom-locale rows never linger.
  * Acceptance stores the exact snapshot rather than relying on mutable editor rows. */
 export async function publishedPolicy(tx: TransactionDb, slug: string) {
-  const documents = await tx.policyDocument.findMany({
+  const rawDocuments = await tx.policyDocument.findMany({
     where: { slug },
     orderBy: { locale: "asc" },
     select: { locale: true, title: true, body: true, version: true },
   });
+  const customLocales = rawDocuments
+    .map((d) => d.locale)
+    .filter((locale) => !isLocale(locale));
+  let documents = rawDocuments;
+  if (customLocales.length > 0) {
+    const existingLanguages = await tx.language.findMany({
+      where: { code: { in: customLocales } },
+      select: { code: true },
+    });
+    const activeCustomCodes = new Set(existingLanguages.map((l) => l.code));
+    documents = rawDocuments.filter(
+      (d) => isLocale(d.locale) || activeCustomCodes.has(d.locale),
+    );
+  }
   if (!documents.some((d) => d.locale === "en" && d.body.trim())) return null;
   const revision = createHash("sha256")
     .update(JSON.stringify(documents))
