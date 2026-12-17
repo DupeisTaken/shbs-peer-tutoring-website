@@ -13,9 +13,18 @@ import { accountHistoryReaderId } from "./account-history";
 import {
   executionPairingId,
   executionParticipantId,
+  executionSourceIds,
+  pairingEvidenceIds,
   releaseDisbandedPairingReservations,
   requeueStrandedActiveTermTutees,
 } from "./participant-execution";
+import { recordDomainAudit } from "./audit/evidence";
+import {
+  managementNotificationRecipients,
+  notificationData,
+  notifyUsers,
+} from "./notifications/core";
+import { requestStaffDestination } from "~/lib/request-notification-destination";
 
 /** Shared by intake, restoration and assignment paths, including approval replay. */
 export async function requireSchoolParticipation(db: DomainDb, userId: string) {
@@ -187,13 +196,11 @@ export async function changeSchoolDeparture(
           lockSessionPlanning,
           syncContinuationPlanMembership,
         },
-        { reconcileTutorContinuations },
         { lockStudentRequestExecution, releaseStudentRequestExecution },
       ] = await Promise.all([
         import("./qualifications"),
         import("./request-review"),
         import("./session-planning"),
-        import("./student-continuation-assignment"),
         import("./student-request-execution"),
       ]);
       await lockCatalogue(tx);
@@ -204,6 +211,7 @@ export async function changeSchoolDeparture(
         orderBy: { id: "asc" },
       });
       const activeTermIds = activeTerms.map((term) => term.id);
+      const activeTermIdSet = new Set(activeTermIds);
       if (user.tutorId) {
         await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${user.tutorId} FOR UPDATE`;
         await tx.tutor.update({
@@ -218,6 +226,10 @@ export async function changeSchoolDeparture(
             })
           : [];
         const activeTutorPairingIds = activeTutorPairings.map((p) => p.id);
+        const activeTutorPairingIdSet = new Set(activeTutorPairingIds);
+        const activeTutorEvidencePairingIds = activeTutorPairingIds.length
+          ? await pairingEvidenceIds(tx, activeTutorPairingIds)
+          : [];
         const initialTutorLinks = activeTutorPairingIds.length
           ? await tx.pairingTutee.findMany({
               where: { pairingId: { in: activeTutorPairingIds } },
@@ -225,7 +237,278 @@ export async function changeSchoolDeparture(
               orderBy: [{ pairingId: "asc" }, { tuteeId: "asc" }],
             })
           : [];
-        await reconcileTutorContinuations(tx, user.tutorId, now);
+        // Release active-term StudentContinuationAssignment rows directly using
+        // database-only helpers so school-departure stays inside the recovery CLI's
+        // database-only import graph (no src/env.js or src/server/db.ts).
+        const canonicalTutorId = await executionParticipantId(
+          tx,
+          "TUTOR",
+          user.tutorId,
+        );
+        // Only expand consolidated source IDs when this departing tutor IS the live
+        // canonical execution tutor; if user.tutorId was already consolidated into
+        // another active tutor, never tear down that other tutor's continuations.
+        const tutorContinuationIds =
+          canonicalTutorId === user.tutorId
+            ? await executionSourceIds(tx, "TUTOR", canonicalTutorId)
+            : [user.tutorId];
+        const tutorContinuations = activeTermIds.length
+          ? await tx.studentContinuationAssignment.findMany({
+              where: {
+                status: "ASSIGNED",
+                targetTermId: { in: activeTermIds },
+                OR: [
+                  { tutorId: { in: tutorContinuationIds } },
+                  ...(activeTutorEvidencePairingIds.length
+                    ? [
+                        {
+                          targetPairingId: {
+                            in: activeTutorEvidencePairingIds,
+                          },
+                        },
+                      ]
+                    : []),
+                ],
+              },
+              orderBy: { id: "asc" },
+            })
+          : [];
+        const continuationSurveyIds = [
+          ...new Set(tutorContinuations.map((row) => row.surveyId)),
+        ];
+        if (continuationSurveyIds.length > 0) {
+          const continuationSurveys = await tx.studentSurvey.findMany({
+            where: { id: { in: continuationSurveyIds } },
+            select: { id: true, email: true },
+            orderBy: [{ email: "asc" }, { id: "asc" }],
+          });
+          for (const survey of continuationSurveys) {
+            await lockStudentRequestReview(tx, survey);
+          }
+        }
+        const continuationTuteeIds: string[] = [];
+        const extraDisbandedPairingIds: string[] = [];
+        const managers =
+          tutorContinuations.length > 0
+            ? await managementNotificationRecipients(tx)
+            : [];
+        for (const original of tutorContinuations) {
+          const effectiveTuteeId = await executionParticipantId(
+            tx,
+            "TUTEE",
+            original.tuteeId,
+          );
+          const targetPairingId = original.targetPairingId
+            ? await executionPairingId(tx, original.targetPairingId)
+            : null;
+          const survey = await tx.studentSurvey.findUnique({
+            where: { id: original.surveyId },
+          });
+          const rawSnapshot = original.snapshot as unknown as {
+            tutorId?: string;
+            subject?: string;
+            dayOfWeek?: number;
+            startMin?: number;
+            endMin?: number;
+          };
+          const snapshotTutorId = rawSnapshot.tutorId
+            ? await executionParticipantId(tx, "TUTOR", rawSnapshot.tutorId)
+            : null;
+          const pairing = targetPairingId
+            ? await tx.pairing.findUnique({
+                where: { id: targetPairingId },
+                include: { tutees: true },
+              })
+            : null;
+          // If this tutor was consolidated into another active tutor and the pairing
+          // belongs to that active tutor, leave the surviving tutor's continuation alone.
+          if (
+            canonicalTutorId !== user.tutorId &&
+            pairing?.tutorId === canonicalTutorId &&
+            !activeTutorPairingIdSet.has(pairing.id)
+          ) {
+            continue;
+          }
+          const belongsToDepartingTutor =
+            !!pairing &&
+            activeTermIdSet.has(pairing.termId) &&
+            (pairing.tutorId === user.tutorId ||
+              activeTutorPairingIdSet.has(pairing.id));
+          const sameTuple =
+            belongsToDepartingTutor &&
+            pairing.scheduleConfirmed &&
+            pairing.tutorId === snapshotTutorId &&
+            pairing.subject === rawSnapshot.subject &&
+            pairing.dayOfWeek === rawSnapshot.dayOfWeek &&
+            pairing.startMin === rawSnapshot.startMin &&
+            pairing.endMin === rawSnapshot.endMin;
+          const attached =
+            belongsToDepartingTutor &&
+            pairing.tutees.some(
+              (person) => person.tuteeId === effectiveTuteeId,
+            );
+          const unchanged = sameTuple && attached;
+          const reason = unchanged ? "TUTOR_UNAVAILABLE" : "SOURCE_CHANGED";
+          if (belongsToDepartingTutor) {
+            if (attached) {
+              continuationTuteeIds.push(effectiveTuteeId);
+              await preserveHistoricalAcademics(tx, "TUTEE", effectiveTuteeId);
+              if (survey) {
+                await releaseStudentRequestExecution(tx, survey, {
+                  pairingId: pairing.id,
+                  now,
+                  unassignedStatus: "PENDING",
+                });
+                const relatedPairingIds = await pairingEvidenceIds(tx, [
+                  pairing.id,
+                ]);
+                await tx.studentRequestReview.updateMany({
+                  where: {
+                    surveyId: survey.id,
+                    pairingId: { in: relatedPairingIds },
+                    kind: "SUBJECT_DROP",
+                    state: "PENDING",
+                  },
+                  data: {
+                    state: "DENIED",
+                    resolvedAt: now,
+                  },
+                });
+              } else {
+                await tx.pairingTutee.deleteMany({
+                  where: { pairingId: pairing.id, tuteeId: effectiveTuteeId },
+                });
+              }
+              if (!activeTutorPairingIdSet.has(pairing.id)) {
+                extraDisbandedPairingIds.push(pairing.id);
+              }
+            }
+            if (sameTuple || attached) {
+              await syncContinuationPlanMembership(
+                tx,
+                {
+                  assignmentId: original.id,
+                  pairingId: pairing.id,
+                  tuteeId: effectiveTuteeId,
+                  joinedAt: original.assignedAt ?? original.createdAt,
+                  releasedAt: now,
+                },
+                now,
+              );
+            }
+          }
+          const updated = await tx.studentContinuationAssignment.updateMany({
+            where: { id: original.id, status: "ASSIGNED" },
+            data: {
+              status: "RELEASED",
+              reason,
+              releasedAt: now,
+            },
+          });
+          if (updated.count === 0) continue;
+          const owner = await tx.studentProfileOwnership.findUnique({
+            where: { tuteeId: effectiveTuteeId },
+          });
+          const participants = await tx.user.findMany({
+            where: {
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              OR: [
+                { tutorId: user.tutorId },
+                { studentId: effectiveTuteeId },
+                ...(owner ? [{ id: owner.userId }] : []),
+              ],
+            },
+            select: { id: true, tutorId: true },
+          });
+          const subjectLabel = rawSnapshot.subject ?? "Tutoring";
+          const detail =
+            reason === "SOURCE_CHANGED"
+              ? {
+                  en: `${subjectLabel}: your continued assignment was updated separately.`,
+                  zh: `${subjectLabel}：你的延续辅导安排已另行调整。`,
+                }
+              : {
+                  en: `${subjectLabel}: the tutor is no longer available.`,
+                  zh: `${subjectLabel}：辅导伙伴目前无法继续。`,
+                };
+          const student = await tx.tutee.findUnique({
+            where: { id: effectiveTuteeId },
+            select: { status: true },
+          });
+          const reopenNote =
+            survey?.state === "OPEN" && student?.status !== "INACTIVE"
+              ? {
+                  en: " Your signup request stays open for reassignment.",
+                  zh: " 你的报名申请仍保留，等待重新安排。",
+                }
+              : {
+                  en: " Existing participation decisions remain in effect.",
+                  zh: " 原有参与状态保持不变。",
+                };
+          const inAppDetail = {
+            en: `${detail.en}${reopenNote.en}`,
+            zh: `${detail.zh}${reopenNote.zh}`,
+          };
+          const event = notificationData(
+            "student_continuation_released",
+            undefined,
+            inAppDetail,
+          );
+          await notifyUsers(
+            managers.map((person) => person.id),
+            {
+              ...event,
+              body: inAppDetail.en,
+              link: requestStaffDestination({
+                kind: "survey",
+                id: original.surveyId,
+              }),
+            },
+            tx,
+          );
+          for (const participant of participants.filter(
+            (person) => !managers.some((manager) => manager.id === person.id),
+          )) {
+            await notifyUsers(
+              [participant.id],
+              {
+                ...event,
+                body: inAppDetail.en,
+                link:
+                  participant.tutorId === user.tutorId
+                    ? "/dashboard"
+                    : "/student",
+              },
+              tx,
+            );
+          }
+          await recordDomainAudit(tx, {
+            operation: "studentContinuation.release",
+            entity: "StudentContinuationAssignment",
+            entityId: original.id,
+            action: unchanged
+              ? "Released a continuing assignment after tutor availability changed"
+              : "Retired continuation tracking after assignment replacement",
+            before: { status: original.status },
+            after: { status: "RELEASED", reason },
+            effects: {
+              surveyId: original.surveyId,
+              targetPairingId: targetPairingId,
+              tuteeId: effectiveTuteeId,
+              signupRequestPreserved: true,
+              attendancePreserved: true,
+              assignmentDetached: Boolean(attached),
+            },
+          });
+        }
+        if (extraDisbandedPairingIds.length > 0) {
+          await releaseDisbandedPairingReservations(
+            tx,
+            extraDisbandedPairingIds,
+          );
+        }
         if (activeTutorPairingIds.length > 0) {
           const unreleasedTutorExecs =
             await tx.studentRequestExecutionAssignment.findMany({
@@ -267,7 +550,10 @@ export async function changeSchoolDeparture(
           );
         }
         const affectedTuteeIds = [
-          ...new Set(initialTutorLinks.map((l) => l.tuteeId)),
+          ...new Set([
+            ...initialTutorLinks.map((l) => l.tuteeId),
+            ...continuationTuteeIds,
+          ]),
         ];
         // Releasing one departing tutor does not mean a multi-tutor student
         // lost all active-term coverage. Only requeue ACTIVE tutees with no
@@ -341,7 +627,6 @@ export async function changeSchoolDeparture(
         orderBy: [{ email: "asc" }, { id: "asc" }],
       });
       const surveyIds = surveys.map((s) => s.id);
-      const activeTermIdSet = new Set(activeTermIds);
       const syncedBySurvey = new Map<string, Set<string>>();
       for (const survey of surveys) {
         await lockStudentRequestReview(tx, survey);
