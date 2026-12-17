@@ -349,6 +349,18 @@ export async function changeSchoolDeparture(
             );
           const unchanged = sameTuple && attached;
           const reason = unchanged ? "TUTOR_UNAVAILABLE" : "SOURCE_CHANGED";
+          // Claim the continuation release with its specific domain reason BEFORE
+          // calling releaseStudentRequestExecution so its generic fallback ("RELEASED")
+          // does not clobber "TUTOR_UNAVAILABLE" / "SOURCE_CHANGED".
+          const updated = await tx.studentContinuationAssignment.updateMany({
+            where: { id: original.id, status: "ASSIGNED" },
+            data: {
+              status: "RELEASED",
+              reason,
+              releasedAt: now,
+            },
+          });
+          if (updated.count === 0) continue;
           if (belongsToDepartingTutor) {
             if (attached) {
               continuationTuteeIds.push(effectiveTuteeId);
@@ -397,15 +409,6 @@ export async function changeSchoolDeparture(
               );
             }
           }
-          const updated = await tx.studentContinuationAssignment.updateMany({
-            where: { id: original.id, status: "ASSIGNED" },
-            data: {
-              status: "RELEASED",
-              reason,
-              releasedAt: now,
-            },
-          });
-          if (updated.count === 0) continue;
           const owner = await tx.studentProfileOwnership.findUnique({
             where: { tuteeId: effectiveTuteeId },
           });
@@ -627,9 +630,45 @@ export async function changeSchoolDeparture(
         orderBy: [{ email: "asc" }, { id: "asc" }],
       });
       const surveyIds = surveys.map((s) => s.id);
-      const syncedBySurvey = new Map<string, Set<string>>();
       for (const survey of surveys) {
         await lockStudentRequestReview(tx, survey);
+      }
+      // Claim departing student continuations with "PARTICIPATION_UNAVAILABLE"
+      // before calling releaseStudentRequestExecution so its generic fallback
+      // ("RELEASED") does not overwrite the departure reason.
+      const continuationWhereOr: Prisma.StudentContinuationAssignmentWhereInput[] =
+        [
+          ...(ids.length
+            ? [{ tuteeId: { in: ids } }, { sourceTuteeId: { in: ids } }]
+            : []),
+          ...(surveyIds.length ? [{ surveyId: { in: surveyIds } }] : []),
+        ];
+      const studentContinuations =
+        activeTermIds.length && continuationWhereOr.length
+          ? await tx.studentContinuationAssignment.findMany({
+              where: {
+                status: "ASSIGNED",
+                targetTermId: { in: activeTermIds },
+                OR: continuationWhereOr,
+              },
+              orderBy: { id: "asc" },
+            })
+          : [];
+      if (studentContinuations.length > 0) {
+        await tx.studentContinuationAssignment.updateMany({
+          where: {
+            id: { in: studentContinuations.map((row) => row.id) },
+            status: "ASSIGNED",
+          },
+          data: {
+            status: "RELEASED",
+            reason: "PARTICIPATION_UNAVAILABLE",
+            releasedAt: now,
+          },
+        });
+      }
+      const syncedBySurvey = new Map<string, Set<string>>();
+      for (const survey of surveys) {
         await tx.studentSurvey.update({
           where: { id: survey.id },
           data: { state: "ABORTED", resolvedAt: now },
@@ -659,34 +698,6 @@ export async function changeSchoolDeparture(
             state: "REJECTED",
             resolvedAt: now,
             resolvedByUserId: actorId,
-          },
-        });
-      }
-      const continuationWhereOr: Prisma.StudentContinuationAssignmentWhereInput[] =
-        [
-          ...(ids.length
-            ? [{ tuteeId: { in: ids } }, { sourceTuteeId: { in: ids } }]
-            : []),
-          ...(surveyIds.length ? [{ surveyId: { in: surveyIds } }] : []),
-        ];
-      const studentContinuations =
-        activeTermIds.length && continuationWhereOr.length
-          ? await tx.studentContinuationAssignment.findMany({
-              where: {
-                status: "ASSIGNED",
-                targetTermId: { in: activeTermIds },
-                OR: continuationWhereOr,
-              },
-              orderBy: { id: "asc" },
-            })
-          : [];
-      if (studentContinuations.length > 0) {
-        await tx.studentContinuationAssignment.updateMany({
-          where: { id: { in: studentContinuations.map((row) => row.id) } },
-          data: {
-            status: "RELEASED",
-            reason: "PARTICIPATION_UNAVAILABLE",
-            releasedAt: now,
           },
         });
       }
