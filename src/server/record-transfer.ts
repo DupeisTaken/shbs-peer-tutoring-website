@@ -28,10 +28,15 @@ import { legacySignupDeclineSnapshotSchema } from "~/lib/legacy-signup-decline";
 import { initializePersonSource } from "~/server/person-source-initialization";
 import type { PersonSource } from "~/server/person-identity";
 import {
+  crewStatusRequestTargetError,
+  historicalAcademicRecordTargetError,
+  isActiveParticipantUser,
   isCanonicalImportedUsername,
+  legacySignupDeclineTargetError,
   normalizeImportedEmail,
   oldestLivePatrolBucketMs,
   recordTransferImportError,
+  tutorStatusRequestTargetError,
 } from "~/server/record-transfer-boundary";
 import { importedRecordKey } from "~/server/imported-records";
 import { lockApplicationReview } from "~/server/request-review";
@@ -644,6 +649,29 @@ export async function applyRecords(
       if (flag) sessionIds.add(flag.sessionId);
     }
   }
+  const batchTuteeOwnerIds = new Map<string, Set<string>>();
+  const ownershipFile = byTable.get("StudentProfileOwnership");
+  if (ownershipFile) {
+    const tuteeIdIndex = ownershipFile.columns.findIndex(
+      (column) => column.name === "tuteeId",
+    );
+    const userIdIndex = ownershipFile.columns.findIndex(
+      (column) => column.name === "userId",
+    );
+    if (tuteeIdIndex >= 0 && userIdIndex >= 0) {
+      for (const cells of ownershipFile.rows) {
+        const tuteeId = decodeRecordCell(cells[tuteeIdIndex] ?? "");
+        const userId = decodeRecordCell(cells[userIdIndex] ?? "");
+        if (!tuteeId || !userId) continue;
+        let owners = batchTuteeOwnerIds.get(tuteeId);
+        if (!owners) {
+          owners = new Set<string>();
+          batchTuteeOwnerIds.set(tuteeId, owners);
+        }
+        owners.add(userId);
+      }
+    }
+  }
   await lockImportedSessionSources(tx, sessionIds, incomingPrimaryIds);
   for (const table of RECORD_TABLES) {
     const file = byTable.get(table);
@@ -766,31 +794,8 @@ export async function applyRecords(
           row,
           insertedPatrolIds,
           insertedSessionIds,
+          batchTuteeOwnerIds,
         );
-        if (table === "LegacySignupDecline") {
-          const [source, term, surveyCount, activeLinks] = await Promise.all([
-            tx.tutee.findUnique({ where: { id: String(row.tuteeId) } }),
-            tx.term.findUnique({ where: { id: String(row.termId) } }),
-            tx.studentSurvey.count({ where: { tuteeId: String(row.tuteeId) } }),
-            tx.pairingTutee.count({
-              where: {
-                tuteeId: String(row.tuteeId),
-                pairing: { term: { active: true } },
-              },
-            }),
-          ]);
-          // CSV restores retained history; it cannot decline live enrollment.
-          if (
-            source?.status !== "INACTIVE" ||
-            !term ||
-            term.active ||
-            surveyCount ||
-            activeLinks
-          )
-            fail(
-              "Legacy decline history requires an inactive legacy profile, an inactive decision term and no active assignments.",
-            );
-        }
         if (
           table === "HistoricalAcademicRecord" &&
           String(row.id).startsWith("legacy-")
@@ -1226,16 +1231,18 @@ async function assertHistoricalAcademicUserTarget(
     fail(
       "Historical academic confirmations require an inactive or reconfirmation-pending academic profile outside the active school year.",
     );
-  const activeParticipant =
-    user &&
-    !user.mergedIntoId &&
-    !user.recoveryVoidedAt &&
-    !user.schoolDeparture?.reason &&
-    (Boolean(user.tutor && ["ACTIVE", "PENDING"].includes(user.tutor.status)) ||
-      Boolean(
-        user.student && ["ACTIVE", "PENDING"].includes(user.student.status),
-      ) ||
-      user.crewStatus === "ACTIVE");
+  const activeParticipant = isActiveParticipantUser(
+    user
+      ? {
+          mergedIntoId: user.mergedIntoId,
+          recoveryVoidedAt: user.recoveryVoidedAt,
+          crewStatus: user.crewStatus,
+          schoolDepartureReason: user.schoolDeparture?.reason ?? null,
+          tutorStatus: user.tutor?.status ?? null,
+          studentStatus: user.student?.status ?? null,
+        }
+      : null,
+  );
   if (activeParticipant)
     fail(
       "Historical academic records require an inactive, departed, or retired account. Use the academic workflow for current participants.",
@@ -1250,6 +1257,7 @@ async function validateHistoricalTargets(
   row: Row,
   insertedPatrolIds: ReadonlySet<string>,
   insertedSessionIds: ReadonlySet<string>,
+  batchTuteeOwnerIds: ReadonlyMap<string, ReadonlySet<string>>,
 ) {
   const now = new Date();
   if (table === "Tutee" && typeof row.intakeTermId === "string") {
@@ -1452,6 +1460,178 @@ async function validateHistoricalTargets(
           "Historical disciplinary cards cannot reference a session in an active term.",
         );
     }
+  }
+  if (table === "HistoricalAcademicRecord") {
+    const tutorId = typeof row.tutorId === "string" ? row.tutorId : null;
+    const tuteeId = typeof row.tuteeId === "string" ? row.tuteeId : null;
+    const [
+      activeTerm,
+      tutor,
+      tutee,
+      linkedUsers,
+      retainedTutors,
+      retainedStudents,
+    ] = await Promise.all([
+      tx.term.findFirst({
+        where: { active: true },
+        select: { schoolYear: true },
+      }),
+      tutorId
+        ? tx.tutor.findUnique({
+            where: { id: tutorId },
+            select: { status: true },
+          })
+        : Promise.resolve(null),
+      tuteeId
+        ? tx.tutee.findUnique({
+            where: { id: tuteeId },
+            select: { status: true, intakeTermId: true },
+          })
+        : Promise.resolve(null),
+      tutorId || tuteeId
+        ? tx.user.findMany({
+            where: {
+              OR: [
+                ...(tutorId ? [{ tutorId: { in: [tutorId] } }] : []),
+                ...(tuteeId ? [{ studentId: { in: [tuteeId] } }] : []),
+              ],
+            },
+            select: { id: true },
+          })
+        : Promise.resolve([]),
+      tutorId
+        ? tx.tutorProfileOwnership.findMany({
+            where: { tutorId: { in: [tutorId] } },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+      tuteeId
+        ? tx.studentProfileOwnership.findMany({
+            where: { tuteeId: { in: [tuteeId] } },
+            select: { userId: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const tuteeIntakeTerm = tutee?.intakeTermId
+      ? await tx.term.findUnique({
+          where: { id: tutee.intakeTermId },
+          select: { active: true },
+        })
+      : null;
+    const ownerIds = [
+      ...new Set([
+        ...linkedUsers.map((u) => u.id),
+        ...retainedTutors.map((r) => r.userId),
+        ...retainedStudents.map((r) => r.userId),
+        ...(tuteeId ? [...(batchTuteeOwnerIds.get(tuteeId) ?? [])] : []),
+      ]),
+    ];
+    const ownerUsers = ownerIds.length
+      ? await tx.user.findMany({
+          where: { id: { in: ownerIds } },
+          select: {
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            crewStatus: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+            student: { select: { status: true } },
+          },
+        })
+      : [];
+    const academicTargetError = historicalAcademicRecordTargetError({
+      schoolYear: row.schoolYear,
+      activeTermSchoolYear: activeTerm?.schoolYear ?? null,
+      tutorStatus: tutor?.status ?? null,
+      tuteeStatus: tutee?.status ?? null,
+      tuteeIntakeTermActive: Boolean(tuteeIntakeTerm?.active),
+      linkedUsers: ownerUsers.map((owner) => ({
+        mergedIntoId: owner.mergedIntoId,
+        recoveryVoidedAt: owner.recoveryVoidedAt,
+        crewStatus: owner.crewStatus,
+        schoolDepartureReason: owner.schoolDeparture?.reason ?? null,
+        tutorStatus: owner.tutor?.status ?? null,
+        studentStatus: owner.student?.status ?? null,
+      })),
+    });
+    if (academicTargetError) fail(academicTargetError);
+  }
+  if (table === "TutorStatusRequest" && typeof row.tutorId === "string") {
+    const target = await tx.tutor.findUnique({
+      where: { id: row.tutorId },
+      select: { status: true },
+    });
+    const statusError = tutorStatusRequestTargetError({
+      tutorStatus: target?.status ?? null,
+    });
+    if (statusError) fail(statusError);
+  }
+  if (table === "CrewStatusRequest" && typeof row.userId === "string") {
+    const target = await tx.user.findUnique({
+      where: { id: row.userId },
+      select: {
+        crewStatus: true,
+        mergedIntoId: true,
+        recoveryVoidedAt: true,
+        schoolDeparture: { select: { reason: true } },
+      },
+    });
+    const crewError = crewStatusRequestTargetError(
+      target
+        ? {
+            crewStatus: target.crewStatus,
+            mergedIntoId: target.mergedIntoId,
+            recoveryVoidedAt: target.recoveryVoidedAt,
+            schoolDepartureReason: target.schoolDeparture?.reason ?? null,
+          }
+        : null,
+    );
+    if (crewError) fail(crewError);
+  }
+  if (table === "LegacySignupDecline") {
+    const tuteeId = typeof row.tuteeId === "string" ? row.tuteeId : "";
+    const termId = typeof row.termId === "string" ? row.termId : "";
+    const [source, term, surveyCount, activeLinks] = await Promise.all([
+      tuteeId
+        ? tx.tutee.findUnique({
+            where: { id: tuteeId },
+            select: { status: true, intakeTermId: true },
+          })
+        : Promise.resolve(null),
+      termId
+        ? tx.term.findUnique({
+            where: { id: termId },
+            select: { active: true },
+          })
+        : Promise.resolve(null),
+      tuteeId
+        ? tx.studentSurvey.count({ where: { tuteeId } })
+        : Promise.resolve(0),
+      tuteeId
+        ? tx.pairingTutee.count({
+            where: {
+              tuteeId,
+              pairing: { term: { active: true } },
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+    const intakeTerm = source?.intakeTermId
+      ? await tx.term.findUnique({
+          where: { id: source.intakeTermId },
+          select: { active: true },
+        })
+      : null;
+    // CSV restores retained history; it cannot decline live enrollment.
+    const declineError = legacySignupDeclineTargetError({
+      tuteeStatus: source?.status ?? null,
+      termExists: term != null,
+      termActive: Boolean(term?.active),
+      intakeTermActive: Boolean(intakeTerm?.active),
+      surveyCount,
+      activePairingCount: activeLinks,
+    });
+    if (declineError) fail(declineError);
   }
   if (table === "TuteeRemovalRequest") {
     const [tutee, activeTerm] = await Promise.all([

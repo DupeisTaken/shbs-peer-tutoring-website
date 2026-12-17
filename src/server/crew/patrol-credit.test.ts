@@ -1,6 +1,12 @@
 import { expect, it, vi } from "vitest";
 import type { TransactionDb } from "~/server/transactions";
-import { eligiblePatrolCredit, isRecentPatrol, patrolEvidenceWindows } from "./patrol-credit";
+import {
+  eligiblePatrolCredit,
+  evaluateLiveCrewPatrolEligibility,
+  isRecentPatrol,
+  lockPatrolCreditOwner,
+  patrolEvidenceWindows,
+} from "./patrol-credit";
 
 const observation = (instant: string) => ({ observedAt: new Date(instant) });
 it("normalizes equivalent instants, ignores ordering, and reserves every observed interval", () => {
@@ -32,4 +38,97 @@ it("does not let a fixed interval boundary bypass the rolling server-time cooldo
   });
   claim.mockResolvedValue({ patrolId: "old" });
   expect(await eligiblePatrolCredit(tx, ["live", "retired"], [{ observedAt: later }], later)).toBe(false);
+});
+
+it("rejects hard-deleted authors cleanly in lockPatrolCreditOwner instead of throwing P2025", async () => {
+  const tx = {
+    $executeRaw: vi.fn().mockResolvedValue(0),
+    user: {
+      findUnique: vi.fn().mockResolvedValue(null),
+      findUniqueOrThrow: vi.fn().mockRejectedValue(new Error("P2025")),
+    },
+  } as unknown as TransactionDb;
+  await expect(lockPatrolCreditOwner(tx, "missing-user", false)).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "Active crew access required.",
+  });
+  await expect(lockPatrolCreditOwner(tx, "missing-user", true)).rejects.toMatchObject({
+    code: "NOT_FOUND",
+    message: "Patrol author account not found.",
+  });
+});
+
+it("locks retirement chains in sorted ascending order and rejects chain mutations with CONFLICT", async () => {
+  const lockedKeys: string[] = [];
+  let mutated = false;
+  const users = new Map<string, { id: string; mergedIntoId: string | null }>([
+    ["u-z", { id: "u-z", mergedIntoId: "u-a" }],
+    ["u-a", { id: "u-a", mergedIntoId: null }],
+    ["u-b", { id: "u-b", mergedIntoId: null }],
+  ]);
+  const tx = {
+    $executeRaw: vi.fn(async (_strings: TemplateStringsArray, key: string) => {
+      lockedKeys.push(key);
+      if (key === "account-profile:u-z" && !mutated) {
+        mutated = true;
+        users.get("u-a")!.mergedIntoId = "u-b";
+      }
+      return 0;
+    }),
+    user: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => users.get(where.id) ?? null),
+      findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const row = users.get(where.id);
+        if (!row) throw new Error("missing");
+        return row;
+      }),
+    },
+  } as unknown as TransactionDb;
+
+  await expect(lockPatrolCreditOwner(tx, "u-z", false)).rejects.toMatchObject({
+    code: "CONFLICT",
+    message: "Account changed. Reload before submitting.",
+  });
+  expect(lockedKeys).toEqual(["account-profile:u-a", "account-profile:u-z"]);
+});
+
+it("evaluates post-lock live crew patrol eligibility with exact FORBIDDEN reasons", () => {
+  const base = {
+    role: "CREW",
+    crewStatus: "ACTIVE",
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    emailVerifiedAt: new Date("2026-09-01T00:00:00Z"),
+    mustChangePassword: false,
+    schoolDeparture: null,
+  };
+  expect(evaluateLiveCrewPatrolEligibility(base, true)).toEqual({ allowed: true });
+  expect(evaluateLiveCrewPatrolEligibility(null, true)).toMatchObject({
+    allowed: false,
+    code: "FORBIDDEN",
+    reason: "ACCOUNT_MISSING",
+  });
+  expect(evaluateLiveCrewPatrolEligibility(base, false)).toMatchObject({
+    allowed: false,
+    code: "FORBIDDEN",
+    reason: "CREW_FEATURE_DISABLED",
+  });
+  expect(
+    evaluateLiveCrewPatrolEligibility({ ...base, crewStatus: "INACTIVE" }, true),
+  ).toMatchObject({
+    allowed: false,
+    code: "FORBIDDEN",
+    reason: "CREW_STATUS_NOT_ACTIVE",
+  });
+  expect(
+    evaluateLiveCrewPatrolEligibility(
+      { ...base, role: "HEAD", crewStatus: null, schoolDeparture: { reason: "GRADUATED" } },
+      true,
+    ),
+  ).toMatchObject({
+    allowed: false,
+    code: "FORBIDDEN",
+    reason: "SCHOOL_DEPARTURE",
+  });
 });

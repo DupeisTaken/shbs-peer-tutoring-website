@@ -87,6 +87,156 @@ function isValidIsoDate(value: unknown): value is string {
   );
 }
 
+export const HISTORICAL_TUTOR_STATUSES = new Set([
+  "GRADUATED",
+  "OPTED_OUT",
+  "ARCHIVED",
+  "TRANSFERRED",
+]);
+
+export function isHistoricalTutorStatus(status: string): boolean {
+  return HISTORICAL_TUTOR_STATUSES.has(status);
+}
+
+export type HistoricalUserTargetState = {
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | string | null;
+  crewStatus: string | null;
+  schoolDepartureReason: string | null;
+  tutorStatus: string | null;
+  studentStatus: string | null;
+};
+
+/** Whether a User account is a live active participant (not merged, voided, or departed)
+ * in any role (ACTIVE/PENDING tutor or student, or ACTIVE crew). */
+export function isActiveParticipantUser(
+  user: HistoricalUserTargetState | null | undefined,
+): boolean {
+  if (
+    !user ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
+    user.schoolDepartureReason
+  ) {
+    return false;
+  }
+  return (
+    (user.tutorStatus != null && !isHistoricalTutorStatus(user.tutorStatus)) ||
+    (user.studentStatus != null && user.studentStatus !== "INACTIVE") ||
+    user.crewStatus === "ACTIVE"
+  );
+}
+
+/** Whether a User account is a live active crew member (not merged, voided, or departed). */
+export function isActiveCrewUser(
+  user:
+    | Pick<
+        HistoricalUserTargetState,
+        | "mergedIntoId"
+        | "recoveryVoidedAt"
+        | "crewStatus"
+        | "schoolDepartureReason"
+      >
+    | null
+    | undefined,
+): boolean {
+  return Boolean(
+    user &&
+      !user.mergedIntoId &&
+      !user.recoveryVoidedAt &&
+      !user.schoolDepartureReason &&
+      user.crewStatus === "ACTIVE",
+  );
+}
+
+/** Target-boundary guard for LegacySignupDecline archive imports. */
+export function legacySignupDeclineTargetError(target: {
+  tuteeStatus: string | null;
+  termExists: boolean;
+  termActive: boolean;
+  intakeTermActive: boolean;
+  surveyCount: number;
+  activePairingCount: number;
+}): string | null {
+  if (
+    target.tuteeStatus !== "INACTIVE" ||
+    !target.termExists ||
+    target.termActive ||
+    target.intakeTermActive ||
+    target.surveyCount > 0 ||
+    target.activePairingCount > 0
+  ) {
+    return "Legacy decline history requires an inactive legacy profile, an inactive decision term and no active assignments.";
+  }
+  return null;
+}
+
+/** Target-boundary guard for TutorStatusRequest archive imports. */
+export function tutorStatusRequestTargetError(target: {
+  tutorStatus: string | null;
+}): string | null {
+  if (
+    target.tutorStatus !== null &&
+    !isHistoricalTutorStatus(target.tutorStatus)
+  ) {
+    return "Historical tutor status requests require an inactive tutor. Use the tutor status workflow for current tutors.";
+  }
+  return null;
+}
+
+/** Target-boundary guard for CrewStatusRequest archive imports. */
+export function crewStatusRequestTargetError(
+  user:
+    | Pick<
+        HistoricalUserTargetState,
+        | "mergedIntoId"
+        | "recoveryVoidedAt"
+        | "crewStatus"
+        | "schoolDepartureReason"
+      >
+    | null
+    | undefined,
+): string | null {
+  if (isActiveCrewUser(user)) {
+    return "Historical crew status requests require an inactive, departed, or retired crew member. Use the crew status workflow for active crew members.";
+  }
+  return null;
+}
+
+/** Target-boundary guard for HistoricalAcademicRecord archive imports. */
+export function historicalAcademicRecordTargetError(target: {
+  schoolYear: unknown;
+  activeTermSchoolYear: string | null;
+  tutorStatus?: string | null;
+  tuteeStatus?: string | null;
+  tuteeIntakeTermActive?: boolean;
+  linkedUsers?: readonly (HistoricalUserTargetState | null | undefined)[];
+}): string | null {
+  if (
+    target.activeTermSchoolYear !== null &&
+    typeof target.schoolYear === "string" &&
+    target.schoolYear === target.activeTermSchoolYear
+  ) {
+    return "Historical academic records cannot target the active school year. Use the academic workflow for current standing.";
+  }
+  if (
+    target.tutorStatus != null &&
+    !isHistoricalTutorStatus(target.tutorStatus)
+  ) {
+    return "Historical academic records require an inactive tutor. Use the academic workflow for current participants.";
+  }
+  if (target.tuteeStatus != null && target.tuteeStatus !== "INACTIVE") {
+    return "Historical academic records require an inactive tutee. Use the academic workflow for current participants.";
+  }
+  if (target.tuteeIntakeTermActive) {
+    return "Historical academic records require a tutee from an inactive intake term. Use the academic workflow for current participants.";
+  }
+  if (target.linkedUsers?.some((user) => isActiveParticipantUser(user))) {
+    return "Historical academic records require an inactive, departed, or retired account. Use the academic workflow for current participants.";
+  }
+  return null;
+}
+
 /** Archive admission is separate from normal creation defaults. Run only for
  * new IDs: an identical export/reimport must not reclassify current native work. */
 export function historicalImportError(
@@ -94,12 +244,7 @@ export function historicalImportError(
   row: Record<string, unknown>,
   now = new Date(),
 ): string | null {
-  if (
-    table === "Tutor" &&
-    !["GRADUATED", "OPTED_OUT", "ARCHIVED", "TRANSFERRED"].includes(
-      String(row.status),
-    )
-  )
+  if (table === "Tutor" && !isHistoricalTutorStatus(String(row.status)))
     return "Historical tutors require an explicit inactive status (GRADUATED, OPTED_OUT, ARCHIVED or TRANSFERRED). Use the tutor workflow for current participation.";
   if (table === "Tutee" && row.status !== "INACTIVE")
     return "Historical tutees require status=INACTIVE. Use the signup or roster workflow for current participation.";
