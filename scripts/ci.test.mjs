@@ -44,7 +44,7 @@ test("typed lint has a bounded step-only heap without weakening the full check",
   const [staticStep] = staticSteps;
   assert.equal(staticStep.run, "npm run check");
   assert.deepEqual(staticStep.env, {
-    NODE_OPTIONS: "--max-old-space-size=6144",
+    NODE_OPTIONS: "--max-old-space-size=8192",
   });
   assert.equal(staticStep.if, undefined);
   assert.equal(staticStep["continue-on-error"], undefined);
