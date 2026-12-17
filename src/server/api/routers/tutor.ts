@@ -94,6 +94,13 @@ import {
 } from "~/server/meeting-excuse";
 import { TRPCError } from "@trpc/server";
 import { getProgramTimeZone } from "~/server/program/time-zone";
+import { getProgramTimingSettings } from "~/server/program/timing-settings";
+import {
+  isEffectiveTuteeExcuse,
+} from "~/lib/tutee-excuse";
+import { optOutCooldownMs } from "~/lib/program-timing";
+import { checkAndAlertConsecutiveTuteeExcuses } from "~/server/session-planning/tutee-excuse";
+import { notificationTuteeRecipients } from "~/server/session-planning/notification-recipients";
 import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
 import { z } from "zod";
@@ -141,7 +148,6 @@ import {
 } from "~/server/auth/password-change";
 import { getFeatures, assertFeatureEnabled } from "~/server/program/features";
 import {
-  TUTEE_OPT_OUT_COOLDOWN_DAYS,
   finalizeDueOptOuts,
   syncPunishmentRemoval,
 } from "~/server/discipline/removal";
@@ -159,10 +165,7 @@ import {
 } from "~/server/room-allocation";
 import { pairingGroupEligibility } from "~/lib/pairing-group-eligibility";
 import { pairingEntries } from "~/lib/pairing-groups";
-import {
-  MEETING_EXCUSE_CUTOFF_MINUTES,
-  canExcusePersonalMeeting,
-} from "~/lib/personal-schedule";
+import { canExcusePersonalMeeting } from "~/lib/personal-schedule";
 
 const TUTOR_STATUS = [
   "PRESENT",
@@ -922,13 +925,15 @@ export const tutorRouter = createTRPCRouter({
           }
           for (const [i, tuteeRow] of val.tutees.entries()) {
             if (
-              tuteeRow.status === "EXCUSED_ABSENT" &&
-              !tuteeRow.absenceReason?.trim()
+              !val.cohortId &&
+              val.tutorStatus !== "TUTOR_ABSENT" &&
+              tuteeRow.status === "EXCUSED_ABSENT"
             ) {
               ctx.addIssue({
                 code: z.ZodIssueCode.custom,
-                path: ["tutees", i, "absenceReason"],
-                message: "Give a reason for the excused absence.",
+                path: ["tutees", i, "status"],
+                message:
+                  "Excused absences must be submitted by the tutee on a scheduled session.",
               });
             }
           }
@@ -1482,6 +1487,237 @@ export const tutorRouter = createTRPCRouter({
             warnings.add("overlapping_attendance");
             overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
           }
+          // Enforce tutee self-excuse rules: tutors cannot manually mark EXCUSED_ABSENT
+          // without a tutee-submitted excuse, cannot overwrite an already-excused absence
+          // to UNEXCUSED_ABSENT, and inline-resolve any PENDING_TUTOR late excuses.
+          let effectiveTuteeRows = tuteeRows;
+          if (!plannedContext && input.tutorStatus !== "TUTOR_ABSENT") {
+            if (tuteeRows.some((row) => row.status === "EXCUSED_ABSENT")) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message:
+                  "Excused absences must be submitted by the tutee before attendance is recorded.",
+              });
+            }
+          }
+          if (plannedContext && input.tutorStatus === "TUTOR_ABSENT") {
+            await tx.sessionTuteeExcuse.updateMany({
+              where: {
+                cohortId: plannedContext.cohortId,
+                status: "PENDING_TUTOR",
+              },
+              data: {
+                status: "CANCELLED",
+                cancelledAt: new Date(),
+                version: { increment: 1 },
+              },
+            });
+          }
+          if (plannedContext && input.tutorStatus !== "TUTOR_ABSENT") {
+            const [cohortExcuses, cohortParticipants] = await Promise.all([
+              tx.sessionTuteeExcuse.findMany({
+                where: { cohortId: plannedContext.cohortId },
+                include: {
+                  tutee: { select: { englishName: true } },
+                  cohort: {
+                    select: {
+                      planId: true,
+                      startsAt: true,
+                      plan: {
+                        select: {
+                          termId: true,
+                          assignments: {
+                            select: { pairingId: true, primary: true, subject: true },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              }),
+              tx.sessionPlanParticipant.findMany({
+                where: { cohortId: plannedContext.cohortId },
+                select: { id: true, tuteeId: true },
+              }),
+            ]);
+            const pinnedExecutions = cohortParticipants.length
+              ? await tx.sessionParticipantExecution.findMany({
+                  where: {
+                    participantId: { in: cohortParticipants.map((p) => p.id) },
+                  },
+                  select: { participantId: true, tuteeId: true },
+                })
+              : [];
+            const pinnedByParticipant = new Map(
+              pinnedExecutions.map((p) => [p.participantId, p.tuteeId]),
+            );
+            const execTuteeBySource = new Map<string, string>();
+            for (const participant of cohortParticipants) {
+              const execId =
+                pinnedByParticipant.get(participant.id) ??
+                (await executionParticipantId(tx, "TUTEE", participant.tuteeId));
+              execTuteeBySource.set(participant.tuteeId, execId);
+            }
+            const excuseByTuteeId = new Map<
+              string,
+              (typeof cohortExcuses)[number]
+            >();
+            for (const e of cohortExcuses) {
+              excuseByTuteeId.set(e.tuteeId, e);
+              const execId =
+                execTuteeBySource.get(e.tuteeId) ??
+                (await executionParticipantId(tx, "TUTEE", e.tuteeId));
+              excuseByTuteeId.set(execId, e);
+            }
+            const resolvedRows = [];
+            const inlineDecisions: {
+              excuse: (typeof cohortExcuses)[number];
+              decision: "APPROVED" | "REJECTED";
+            }[] = [];
+            const presentPendingExcuses: (typeof cohortExcuses)[number][] = [];
+            for (const row of tuteeRows) {
+              const excuse = excuseByTuteeId.get(row.tuteeId);
+              const excuseStatus = excuse?.status;
+              if (row.status === "EXCUSED_ABSENT") {
+                if (
+                  !excuse ||
+                  (!isEffectiveTuteeExcuse(excuseStatus) &&
+                    excuseStatus !== "PENDING_TUTOR")
+                ) {
+                  throw new TRPCError({
+                    code: "BAD_REQUEST",
+                    message:
+                      "Excused absences must be submitted by the tutee before attendance is recorded.",
+                  });
+                }
+                if (excuseStatus === "PENDING_TUTOR") {
+                  inlineDecisions.push({ excuse, decision: "APPROVED" });
+                }
+                resolvedRows.push({
+                  ...row,
+                  absenceReason: excuse.reason,
+                });
+              } else if (row.status === "UNEXCUSED_ABSENT") {
+                if (isEffectiveTuteeExcuse(excuseStatus)) {
+                  throw new TRPCError({
+                    code: "BAD_REQUEST",
+                    message:
+                      "This tutee's absence is already excused. Keep it as Excused Absent or mark Present if they attended.",
+                  });
+                }
+                if (excuse && excuseStatus === "PENDING_TUTOR") {
+                  inlineDecisions.push({ excuse, decision: "REJECTED" });
+                }
+                resolvedRows.push(row);
+              } else {
+                if (excuse && excuseStatus === "PENDING_TUTOR") {
+                  presentPendingExcuses.push(excuse);
+                }
+                resolvedRows.push(row);
+              }
+            }
+            effectiveTuteeRows = resolvedRows;
+            if (presentPendingExcuses.length > 0) {
+              const settledAt = new Date();
+              for (const excuse of presentPendingExcuses) {
+                await tx.sessionTuteeExcuse.update({
+                  where: { id: excuse.id },
+                  data: {
+                    status: "CANCELLED",
+                    cancelledAt: settledAt,
+                    version: { increment: 1 },
+                  },
+                });
+              }
+            }
+            if (inlineDecisions.length > 0) {
+              const decidedAt = new Date();
+              const tz = await getProgramTimeZone(tx);
+              for (const { excuse, decision } of inlineDecisions) {
+                await tx.sessionTuteeExcuse.update({
+                  where: { id: excuse.id },
+                  data: {
+                    status: decision,
+                    reviewedAt: decidedAt,
+                    reviewedById: ctx.session.user.id,
+                    version: { increment: 1 },
+                  },
+                });
+                const subjects =
+                  [
+                    ...new Set(
+                      excuse.cohort.plan.assignments.map((a) => a.subject),
+                    ),
+                  ].join(" + ") || "Tutoring";
+                const whenEn = notificationInstant(
+                  excuse.cohort.startsAt,
+                  tz,
+                  "en",
+                );
+                const whenZh = notificationInstant(
+                  excuse.cohort.startsAt,
+                  tz,
+                  "zh",
+                );
+                const execTuteeId =
+                  execTuteeBySource.get(excuse.tuteeId) ??
+                  (await executionParticipantId(tx, "TUTEE", excuse.tuteeId));
+                const recipients = await notificationTuteeRecipients(tx, [
+                  ...new Set([excuse.tuteeId, execTuteeId]),
+                ]);
+                const recipientUserIds = [
+                  ...new Set(recipients.map((recipient) => recipient.user.id)),
+                ];
+                if (recipientUserIds.length > 0) {
+                  const event =
+                    decision === "APPROVED"
+                      ? "tutee_excuse_approved"
+                      : "tutee_excuse_rejected";
+                  await notifyUsers(
+                    recipientUserIds,
+                    {
+                      ...notificationInAppEvent(event, undefined, {
+                        en:
+                          decision === "APPROVED"
+                            ? `Your late absence excuse for ${subjects} on ${whenEn} was approved.`
+                            : `Your late absence excuse for ${subjects} on ${whenEn} was declined by your tutor.`,
+                        zh:
+                          decision === "APPROVED"
+                            ? `你提交的 ${whenZh} ${subjects} 辅导逾期请假已获辅导伙伴批准。`
+                            : `你提交的 ${whenZh} ${subjects} 辅导逾期请假未被辅导伙伴批准。`,
+                      }),
+                      title:
+                        decision === "APPROVED"
+                          ? "Absence excuse approved"
+                          : "Absence excuse declined",
+                      body:
+                        decision === "APPROVED"
+                          ? `Your late excuse for ${subjects} was approved.`
+                          : `Your late excuse for ${subjects} was declined.`,
+                      link: `/student?view=schedule#session-${plannedContext.cohortId}`,
+                    },
+                    tx,
+                  );
+                }
+                if (decision === "APPROVED") {
+                  await checkAndAlertConsecutiveTuteeExcuses(tx, {
+                    excuseId: excuse.id,
+                    tuteeId: execTuteeId,
+                    tuteeName: excuse.tutee.englishName,
+                    termId: excuse.cohort.plan.termId,
+                    subjectLabel: subjects,
+                    targetPairingKeys: [
+                      ...new Set([
+                        ...excuse.cohort.plan.assignments.map((a) => a.pairingId),
+                        ...ordered.map((p) => p.id),
+                      ]),
+                    ],
+                    now: decidedAt,
+                  });
+                }
+              }
+            }
+          }
           // For sessions >= 5 minutes (or non-held 00:00–00:00 records with non-time
           // warnings such as missing room or schedule drift), auto-null service hours and
           // pend admin review; held sessions < 5 minutes do not warn admins (and already earn 0 hours).
@@ -1492,7 +1728,7 @@ export const tutorRouter = createTRPCRouter({
           for (const [i, p] of ordered.entries()) {
             const isPrimary = i === 0;
             const roster = rosterByPairing.get(p.id) ?? new Set<string>();
-            const rows = tuteeRows.filter(
+            const rows = effectiveTuteeRows.filter(
               (t) => roster.has(t.tuteeId) || (isPrimary && !unionRoster.has(t.tuteeId)),
             );
             // The block's clock time counts once — on the primary session. Siblings carry 0 hours.
@@ -3289,7 +3525,7 @@ export const tutorRouter = createTRPCRouter({
             message: "An opt-out for this tutee is already pending.",
           });
         }
-        const [tutee, tutor] = await Promise.all([
+        const [tutee, tutor, timing] = await Promise.all([
           tx.tutee.findUnique({
             where: { id: input.tuteeId },
             select: { englishName: true },
@@ -3298,9 +3534,11 @@ export const tutorRouter = createTRPCRouter({
             where: { id: ctx.session.tutorId },
             select: { englishName: true },
           }),
+          getProgramTimingSettings(tx),
         ]);
+        const cooldownDays = timing.optOutCooldownDays;
         const eligibleAt = new Date(
-          Date.now() + TUTEE_OPT_OUT_COOLDOWN_DAYS * 24 * 60 * 60 * 1000,
+          Date.now() + optOutCooldownMs(cooldownDays),
         );
         const req = await tx.tuteeRemovalRequest.create({
           data: {
@@ -3316,11 +3554,11 @@ export const tutorRouter = createTRPCRouter({
         await notifyAdmins(
           {
             ...notificationInAppEvent("tutee_optout_requested", undefined, {
-              en: `${tutor?.englishName ?? "A tutor"} submitted an opt-out for ${tutee?.englishName ?? "a tutee"}. It will auto-approve after ${TUTEE_OPT_OUT_COOLDOWN_DAYS} days.`,
-              zh: `${tutor?.englishName ?? "辅导伙伴"}为${tutee?.englishName ?? "一位学习伙伴"}提交了退出申请，${TUTEE_OPT_OUT_COOLDOWN_DAYS} 天后将自动生效。`,
+              en: `${tutor?.englishName ?? "A tutor"} submitted an opt-out for ${tutee?.englishName ?? "a tutee"}. It will auto-approve after ${cooldownDays} days.`,
+              zh: `${tutor?.englishName ?? "辅导伙伴"}为${tutee?.englishName ?? "一位学习伙伴"}提交了退出申请，${cooldownDays} 天后将自动生效。`,
             }),
             title: "Tutee opt-out",
-            body: `${tutor?.englishName ?? "A tutor"} relayed an opt-out for ${tutee?.englishName ?? "a tutee"} (auto-approves in ${TUTEE_OPT_OUT_COOLDOWN_DAYS} days).`,
+            body: `${tutor?.englishName ?? "A tutor"} relayed an opt-out for ${tutee?.englishName ?? "a tutee"} (auto-approves in ${cooldownDays} days).`,
             link: "/admin/tutee-requests",
           },
           undefined,
@@ -3506,10 +3744,13 @@ export const tutorRouter = createTRPCRouter({
           },
         },
       });
-      const selfExcuses = await selfMeetingExcuseIds(
-        ctx.db,
-        meetings.flatMap((meeting) => meeting.attendances),
-      );
+      const [selfExcuses, timing] = await Promise.all([
+        selfMeetingExcuseIds(
+          ctx.db,
+          meetings.flatMap((meeting) => meeting.attendances),
+        ),
+        getProgramTimingSettings(ctx.db),
+      ]);
       return meetings.map((meeting) => {
         const own = meeting.attendances[0];
         const excused = !!own && selfExcuses.has(own.id);
@@ -3521,10 +3762,15 @@ export const tutorRouter = createTRPCRouter({
           reason: own?.reason ?? null,
           upcoming: meeting.date >= now,
           excused,
+          excuseCutoffMinutes: timing.meetingExcuseCutoffMinutes,
           canExcuse:
             !historical &&
             (!own || excused) &&
-            canExcusePersonalMeeting(meeting.date, now),
+            canExcusePersonalMeeting(
+              meeting.date,
+              now,
+              timing.meetingExcuseCutoffMinutes,
+            ),
           serverNow: now,
         };
       });
@@ -3547,10 +3793,13 @@ export const tutorRouter = createTRPCRouter({
         },
       },
     });
-    const selfExcuses = await selfMeetingExcuseIds(
-      ctx.db,
-      meetings.flatMap((meeting) => meeting.attendances),
-    );
+    const [selfExcuses, timing] = await Promise.all([
+      selfMeetingExcuseIds(
+        ctx.db,
+        meetings.flatMap((meeting) => meeting.attendances),
+      ),
+      getProgramTimingSettings(ctx.db),
+    ]);
     return meetings.map((m) => {
       const mine = m.attendances[0] ?? null;
       const excused = !!mine && selfExcuses.has(mine.id);
@@ -3561,8 +3810,15 @@ export const tutorRouter = createTRPCRouter({
         status: mine?.status ?? null,
         reason: mine?.reason ?? null,
         excused,
-        // Staff attendance requires staff correction, even before the 45-min cutoff.
-        canExcuse: (!mine || excused) && canExcusePersonalMeeting(m.date, now),
+        excuseCutoffMinutes: timing.meetingExcuseCutoffMinutes,
+        // Staff attendance requires staff correction, even before the cutoff.
+        canExcuse:
+          (!mine || excused) &&
+          canExcusePersonalMeeting(
+            m.date,
+            now,
+            timing.meetingExcuseCutoffMinutes,
+          ),
       };
     });
   }),
@@ -3588,10 +3844,17 @@ export const tutorRouter = createTRPCRouter({
           tutorId: ctx.session.tutorId,
           meetingId: input.meetingId,
         });
-        if (!canExcusePersonalMeeting(currentMeeting.date, new Date())) {
+        const timing = await getProgramTimingSettings(tx);
+        if (
+          !canExcusePersonalMeeting(
+            currentMeeting.date,
+            new Date(),
+            timing.meetingExcuseCutoffMinutes,
+          )
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: `Too late to excuse — this meeting is within ${MEETING_EXCUSE_CUTOFF_MINUTES} minutes.`,
+            message: `Too late to excuse — this meeting is within ${timing.meetingExcuseCutoffMinutes} minutes.`,
           });
         }
         const current = await tx.meetingAttendance.findUnique({
@@ -3656,10 +3919,17 @@ export const tutorRouter = createTRPCRouter({
           tutorId: ctx.session.tutorId,
           meetingId: input.meetingId,
         });
-        if (!canExcusePersonalMeeting(meeting.date, new Date())) {
+        const timing = await getProgramTimingSettings(tx);
+        if (
+          !canExcusePersonalMeeting(
+            meeting.date,
+            new Date(),
+            timing.meetingExcuseCutoffMinutes,
+          )
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
-            message: `Too late to change — this meeting is within ${MEETING_EXCUSE_CUTOFF_MINUTES} minutes.`,
+            message: `Too late to change — this meeting is within ${timing.meetingExcuseCutoffMinutes} minutes.`,
           });
         }
         const current = await tx.meetingAttendance.findUnique({

@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "Current session",
     "useNewSlotNext": "New slot",
     "useNewSlotHelp": "This moves this session to your new recurring slot and notifies the tutee(s).",
-    "useNewSlotConfirm": "Move to New Slot"
+    "useNewSlotConfirm": "Move to New Slot",
+    "excuseAbsence": "Excuse Absence",
+    "editExcuse": "Edit Excuse",
+    "cancelExcuse": "Cancel Excuse",
+    "submitExcuse": "Submit Excuse",
+    "excuseReasonLabel": "Reason for Absence",
+    "excuseReasonRequired": "Enter a reason for your absence.",
+    "excuseOnTimeHelp": "Submitting at least {hours} hours before the session excuses your absence immediately and notifies your tutor.",
+    "excuseLateHelp": "This session starts within {hours} hours. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
+    "tuteeExcuseActiveTitle": "Excused Absence",
+    "tuteeExcusePendingTitle": "Late Excuse Awaiting Tutor Approval",
+    "tuteeExcuseDeclinedTitle": "Late Excuse Declined",
+    "tuteeExcuseTutorNote": "Tutor note: {note}",
+    "approveExcuse": "Approve Excuse",
+    "rejectExcuse": "Decline Excuse",
+    "approveExcuseTitle": "Approve Late Excuse",
+    "rejectExcuseTitle": "Decline Late Excuse",
+    "approveExcuseHelp": "Approving records this tutee's absence as excused in attendance and notifies them.",
+    "rejectExcuseHelp": "Declining rejects this late excuse so you can record Unexcused Absent in attendance if they do not attend.",
+    "excuseReviewNoteLabel": "Note"
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -2798,7 +2817,12 @@
       "roomUsed": "Room Used",
       "roomUnset": "Assigned Room",
       "online": "Held Online",
-      "roomHelp": "Pick the room you actually used so crew checks line up. Choose “Held Online” if the session wasn't in a room."
+      "roomHelp": "Pick the room you actually used so crew checks line up. Choose “Held Online” if the session wasn't in a room.",
+      "approveLateExcuseOption": "Excused Absent (Approve Late Excuse)",
+      "rejectLateExcuseOption": "Unexcused Absent (Decline Late Excuse)",
+      "lateExcusePendingSummary": "Late excuse submitted by tutee (awaiting your decision)",
+      "selfExcusedSummary": "Excused absence submitted by tutee",
+      "selfExcuseHelp": "Tutees submit excused absences from their own schedule. Only Present or Unexcused Absent can be entered here unless the tutee submitted an excuse."
     },
     "pairings": {
       "loading": "Loading…",
@@ -3682,7 +3706,16 @@
     "pagination": "Pagination",
     "page": "Page {page}",
     "calendarDestination": "School calendar in Program Settings",
-    "interviewFilters": "Filter interviews"
+    "interviewFilters": "Filter interviews",
+    "excuseReasonValue": "Reason: {reason}",
+    "selfExcusedSessions": "Self-Excused Sessions",
+    "selfExcuseReviewNote": "Tutor note: {note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "Excused",
+      "APPROVED": "Approved",
+      "PENDING_TUTOR": "Pending Tutor Review",
+      "REJECTED": "Declined"
+    }
   },
   "survey": {
     "intro": "Submit your tutoring request, verify your email, then finish account review. Earlier submissions receive priority.",
@@ -4435,7 +4468,8 @@
         "admin_batchCreateRoomUnavailabilities": "Block availability for multiple rooms",
         "admin_batchDeleteRoomUnavailabilities": "Remove blocked periods from multiple rooms",
         "admin_batchUpdateRoomUnavailabilities": "Update blocked periods for multiple rooms",
-        "program_setSignupContactOptions": "Change tutee signup contact methods and samples"
+        "program_setSignupContactOptions": "Change tutee signup contact methods and samples",
+        "program_setTimingSettings": "Change program deadlines and time intervals"
       },
       "decisionRequestHelp": "Approve runs the proposed action above. Decline cancels this proposal without changing anything. A short note is required.",
       "confirmPassword": "Confirm your account password",
@@ -4711,7 +4745,8 @@
         "SchoolHoursSchedule": "School report schedule",
         "SchoolHoursReport": "Individual school-hours report",
         "ProgramCalendarPolicyRevision": "Tutoring date policy revision",
-        "RoomAllowedSlot": "Room available time slot"
+        "RoomAllowedSlot": "Room available time slot",
+        "SessionTuteeExcuse": "Tutee session excuse"
       },
       "fields": {
         "importedAt": "Import time",
@@ -5114,7 +5149,23 @@
         "allowedSlotIds": "Available time slots",
         "priorityAt": "Matching priority time",
         "reopenEligibleAt": "Reopen eligibility time",
-        "reopenedAt": "Reopened time"
+        "reopenedAt": "Reopened time",
+        "tuteeSessionExcuseCutoffHours": "Tutee session excuse cutoff (hours)",
+        "meetingExcuseCutoffMinutes": "Tutor meeting excuse cutoff (minutes)",
+        "sessionResponseWindowHours": "Schedule proposal response window (hours)",
+        "cardAppealWindowSchoolDays": "Card appeal window (school days)",
+        "subjectDropCooldownDays": "Single-subject drop cooldown (days)",
+        "optOutCooldownDays": "Membership opt-out cooldown (days)",
+        "signupVerificationWindowDays": "Assigned tutee verification window (days)",
+        "tuteeConsecutiveExcuseAlertThreshold": "Consecutive excused absences alert threshold",
+        "timingIntervalsVersion": "Time intervals version",
+        "tuteeExcuses": "Tutee excuses",
+        "sessionExcuses": "Session excuses",
+        "submittedById": "Submitted by",
+        "isLate": "Submitted after cutoff",
+        "submittedAt": "Submitted time",
+        "cancelledAt": "Cancelled time",
+        "adminAlertedAt": "Admin alert time"
       },
       "enums": {
         "Role": {
@@ -5349,6 +5400,13 @@
           "CANCELLED": "Cancelled",
           "BLOCKED": "Needs renewed review",
           "FAILED": "Execution failed"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "Excused",
+          "PENDING_TUTOR": "Pending tutor review",
+          "APPROVED": "Approved",
+          "REJECTED": "Declined",
+          "CANCELLED": "Cancelled"
         }
       },
       "outcomes": {
@@ -7470,6 +7528,36 @@
       "title": "Dropped Subject Reopened",
       "body": "A tutee reopened a previously dropped subject after the cooldown. Queue priority was reset.",
       "action": "Review matching request"
+    },
+    "tutee_session_excused": {
+      "title": "Tutee Excused Absence",
+      "body": "A tutee excused their absence from an upcoming session. Open Schedule to view details.",
+      "action": "View session"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "Late Excuse Needs Review",
+      "body": "A tutee submitted a late absence excuse for a session. Review it on your Schedule or when recording attendance.",
+      "action": "Review excuse"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "Tutee Excuse Cancelled",
+      "body": "A tutee cancelled their earlier absence excuse for an upcoming session.",
+      "action": "View session"
+    },
+    "tutee_excuse_approved": {
+      "title": "Absence Excuse Approved",
+      "body": "Your tutor approved your late absence excuse.",
+      "action": "View schedule"
+    },
+    "tutee_excuse_rejected": {
+      "title": "Absence Excuse Declined",
+      "body": "Your tutor declined your late absence excuse.",
+      "action": "View schedule"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "Consecutive Excused Absences",
+      "body": "A tutee reached the consecutive excused-absence threshold without a recorded session.",
+      "action": "Review tutee roster"
     }
   },
   "requestAppeal": {
@@ -8471,7 +8559,7 @@
     "upcoming": "Upcoming",
     "inProgress": "In progress",
     "completed": "Completed",
-    "excused": "Excused for Absence",
+    "excused": "Excused",
     "voteRecorded": "Vote recorded",
     "awaitingDecision": "Awaiting decision",
     "awaitingAttendance": "Awaiting attendance record",
@@ -8479,7 +8567,11 @@
     "rescheduled": "Rescheduled",
     "unavailable": "Needs schedule review",
     "attendanceNeeded": "Record attendance to complete this session.",
-    "voteNeeded": "Your interview vote is still needed."
+    "voteNeeded": "Your interview vote is still needed.",
+    "allExcused": "All Tutees Excused",
+    "excusePending": "Late Excuse Pending",
+    "excuseDeclined": "Excuse Declined",
+    "excuseReviewNeeded": "Excuse Review Needed"
   },
   "unifiedSchedule": {
     "agenda": "My Agenda",
@@ -9441,5 +9533,56 @@
     },
     "cleanStanding": "No valid disciplinary cards or withdrawal records on file.",
     "adminLinksLabel": "Open in Management"
+  },
+  "programTiming": {
+    "title": "Deadlines & Time Intervals",
+    "help": "Configure advance notice cutoffs, response windows, cooldowns, and attendance alert thresholds.",
+    "loading": "Loading time intervals…",
+    "save": "Save Changes",
+    "saving": "Saving…",
+    "saved": "Time interval settings saved.",
+    "readOnly": "Only staff can change time interval settings.",
+    "rangeError": "Enter a whole number between {min} and {max} {unit}.",
+    "units": {
+      "hours": "hours",
+      "minutes": "minutes",
+      "schoolDays": "school days",
+      "days": "days",
+      "sessions": "consecutive sessions"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "Tutee Session Excuse Cutoff",
+        "help": "Hours before a dated session when a tutee can self-excuse without tutor approval (0 allows any time before start)."
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "Tutor Meeting Excuse Cutoff",
+        "help": "Minutes before a tutor meeting when tutors can submit or cancel a self-excuse."
+      },
+      "sessionResponseWindowHours": {
+        "label": "Schedule Proposal Response Window",
+        "help": "Hours to respond to a reschedule, extra-session, or cancellation proposal after notice delivery."
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "Card Appeal Window",
+        "help": "School days after a disciplinary card is issued during which a tutee may file an appeal."
+      },
+      "subjectDropCooldownDays": {
+        "label": "Single-Subject Drop Cooldown",
+        "help": "Days after an approved single-subject drop before the tutee can reopen that subject."
+      },
+      "optOutCooldownDays": {
+        "label": "Membership Opt-Out Cooldown",
+        "help": "Days before a tutor or crew opt-out request becomes eligible for admin approval."
+      },
+      "signupVerificationWindowDays": {
+        "label": "Assigned Tutee Verification Window",
+        "help": "Days after first tutor assignment for a tutee to finish email verification."
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "Consecutive Excused Absences Alert",
+        "help": "Alert admins when a tutee reaches this many consecutive excused absences without a session record."
+      }
+    }
   }
 }

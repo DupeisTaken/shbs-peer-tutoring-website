@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "Séance actuelle",
     "useNewSlotNext": "Nouveau créneau",
     "useNewSlotHelp": "Cette action déplace cette séance vers votre nouveau créneau hebdomadaire et en informe les élèves.",
-    "useNewSlotConfirm": "Déplacer vers le nouveau créneau"
+    "useNewSlotConfirm": "Déplacer vers le nouveau créneau",
+    "excuseAbsence": "Excuser une absence",
+    "editExcuse": "Modifier l'excuse",
+    "cancelExcuse": "Annuler l'excuse",
+    "submitExcuse": "Envoyer l'excuse",
+    "excuseReasonLabel": "Motif de l'absence",
+    "excuseReasonRequired": "Indiquez un motif pour votre absence.",
+    "excuseOnTimeHelp": "En soumettant au moins {hours} heures avant la séance, votre absence est excusée immédiatement et votre tuteur est informé.",
+    "excuseLateHelp": "Cette séance commence dans moins de {hours} heures. Votre excuse tardive sera envoyée à votre tuteur pour validation.",
+    "tuteeExcuseActiveTitle": "Absence excusée",
+    "tuteeExcusePendingTitle": "Excuse tardive en attente d'approbation",
+    "tuteeExcuseDeclinedTitle": "Excuse tardive refusée",
+    "tuteeExcuseTutorNote": "Note du tuteur : {note}",
+    "approveExcuse": "Approuver l'excuse",
+    "rejectExcuse": "Refuser l'excuse",
+    "approveExcuseTitle": "Approuver l'excuse tardive",
+    "rejectExcuseTitle": "Refuser l'excuse tardive",
+    "approveExcuseHelp": "L'approbation enregistre cette absence comme excusée et informe l'élève.",
+    "rejectExcuseHelp": "Le refus vous permet d'enregistrer une absence non excusée lors de la saisie de présence.",
+    "excuseReviewNoteLabel": "Remarque"
   },
   "nextRecruitment": {
     "savedForTarget": "Ouverture enregistrée pour {name}.",
@@ -2798,7 +2817,12 @@
       "roomUsed": "Salle utilisée",
       "roomUnset": "Salle attribuée",
       "online": "En ligne",
-      "roomHelp": "Choisissez la salle réellement utilisée pour que les rondes correspondent. Choisissez « En ligne » si la séance n'a pas eu lieu dans une salle."
+      "roomHelp": "Choisissez la salle réellement utilisée pour que les rondes correspondent. Choisissez « En ligne » si la séance n'a pas eu lieu dans une salle.",
+      "approveLateExcuseOption": "Absent excusé (Approuver l'excuse tardive)",
+      "rejectLateExcuseOption": "Absent non excusé (Refuser l'excuse tardive)",
+      "lateExcusePendingSummary": "Excuse tardive soumise par l'élève (en attente de décision)",
+      "selfExcusedSummary": "Absence excusée soumise par l'élève",
+      "selfExcuseHelp": "Les élèves soumettent leurs absences excusées depuis leur emploi du temps. Sans excuse soumise, seuls Présent ou Absent non excusé sont disponibles."
     },
     "pairings": {
       "loading": "Chargement…",
@@ -3682,7 +3706,16 @@
     "pagination": "Pagination",
     "page": "Page {page}",
     "calendarDestination": "Calendrier scolaire dans Paramètres du programme",
-    "interviewFilters": "Filtrer les entretiens"
+    "interviewFilters": "Filtrer les entretiens",
+    "excuseReasonValue": "Motif : {reason}",
+    "selfExcusedSessions": "Séances excusées",
+    "selfExcuseReviewNote": "Note du tuteur : {note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "Excusé",
+      "APPROVED": "Approuvé",
+      "PENDING_TUTOR": "En attente du tuteur",
+      "REJECTED": "Refusé"
+    }
   },
   "survey": {
     "intro": "Envoyez votre demande de tutorat, vérifiez votre e-mail, puis terminez la vérification du compte. Les premières demandes sont prioritaires.",
@@ -4435,7 +4468,8 @@
         "admin_batchCreateRoomUnavailabilities": "Bloquer la disponibilité de plusieurs salles",
         "admin_batchDeleteRoomUnavailabilities": "Supprimer les périodes bloquées de plusieurs salles",
         "admin_batchUpdateRoomUnavailabilities": "Modifier les périodes bloquées pour plusieurs salles",
-        "program_setSignupContactOptions": "Modifier les moyens de contact et exemples d'inscription"
+        "program_setSignupContactOptions": "Modifier les moyens de contact et exemples d'inscription",
+        "program_setTimingSettings": "Modifier les délais et intervalles du programme"
       },
       "decisionRequestHelp": "Approuver et appliquer exécute l’action demandée, y compris un rejet demandé. Rejeter avec un commentaire refuse cette proposition sans rien modifier. Ajoutez une note pour expliquer votre décision.",
       "confirmPassword": "Confirmez le mot de passe de votre compte",
@@ -4711,7 +4745,8 @@
         "SchoolHoursSchedule": "Calendrier des rapports scolaires",
         "SchoolHoursReport": "Rapport individuel des heures pour l’école",
         "ProgramCalendarPolicyRevision": "Révision de la règle des dates de tutorat",
-        "RoomAllowedSlot": "Créneau disponible de la salle"
+        "RoomAllowedSlot": "Créneau disponible de la salle",
+        "SessionTuteeExcuse": "Excuse de séance de l'élève"
       },
       "fields": {
         "importedAt": "Date d’importation",
@@ -5114,7 +5149,23 @@
         "allowedSlotIds": "Créneaux disponibles",
         "priorityAt": "Date et heure de priorité d’attribution",
         "reopenEligibleAt": "Date et heure d’éligibilité à la réouverture",
-        "reopenedAt": "Date et heure de réouverture"
+        "reopenedAt": "Date et heure de réouverture",
+        "tuteeSessionExcuseCutoffHours": "Délai d'excuse de séance (heures)",
+        "meetingExcuseCutoffMinutes": "Délai d'excuse de réunion (minutes)",
+        "sessionResponseWindowHours": "Délai de réponse aux propositions (heures)",
+        "cardAppealWindowSchoolDays": "Délai de recours de carte (jours de classe)",
+        "subjectDropCooldownDays": "Délai après abandon de matière (jours)",
+        "optOutCooldownDays": "Délai de retrait (jours)",
+        "signupVerificationWindowDays": "Délai de vérification de l'élève (jours)",
+        "tuteeConsecutiveExcuseAlertThreshold": "Seuil d'absences excusées consécutives",
+        "timingIntervalsVersion": "Version des intervalles de temps",
+        "tuteeExcuses": "Excuses des élèves",
+        "sessionExcuses": "Excuses de séance",
+        "submittedById": "Soumis par",
+        "isLate": "Soumis hors délai",
+        "submittedAt": "Heure de soumission",
+        "cancelledAt": "Heure d'annulation",
+        "adminAlertedAt": "Heure d'alerte administrateur"
       },
       "enums": {
         "Role": {
@@ -5349,6 +5400,13 @@
           "CANCELLED": "Annulé",
           "BLOCKED": "Nouvel examen requis",
           "FAILED": "Échec d'exécution"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "Excusé",
+          "PENDING_TUTOR": "En attente du tuteur",
+          "APPROVED": "Approuvé",
+          "REJECTED": "Refusé",
+          "CANCELLED": "Annulé"
         }
       },
       "outcomes": {
@@ -7470,6 +7528,36 @@
       "title": "Matière retirée rouverte",
       "body": "Un élève a rouvert une matière précédemment retirée après le délai d’attente. La priorité dans la file a été réinitialisée.",
       "action": "Examiner la demande d’attribution"
+    },
+    "tutee_session_excused": {
+      "title": "Absence excusée d'un élève",
+      "body": "Un élève a excusé son absence à une prochaine séance. Ouvrez l'emploi du temps pour voir les détails.",
+      "action": "Voir la séance"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "Excuse tardive à examiner",
+      "body": "Un élève a soumis une excuse tardive. Examinez-la dans votre emploi du temps ou lors de la saisie de présence.",
+      "action": "Examiner l'excuse"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "Excuse annulée par l'élève",
+      "body": "Un élève a annulé son excuse précédente pour une prochaine séance.",
+      "action": "Voir la séance"
+    },
+    "tutee_excuse_approved": {
+      "title": "Excuse d'absence approuvée",
+      "body": "Votre tuteur a approuvé votre excuse d'absence tardive.",
+      "action": "Voir l'emploi du temps"
+    },
+    "tutee_excuse_rejected": {
+      "title": "Excuse d'absence refusée",
+      "body": "Votre tuteur a refusé votre excuse d'absence tardive.",
+      "action": "Voir l'emploi du temps"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "Alerte d'absences excusées consécutives",
+      "body": "Un élève a atteint le seuil d'absences excusées consécutives sans séance enregistrée.",
+      "action": "Voir la liste des élèves"
     }
   },
   "requestAppeal": {
@@ -8471,7 +8559,7 @@
     "upcoming": "À venir",
     "inProgress": "En cours",
     "completed": "Terminée",
-    "excused": "Absence justifiée",
+    "excused": "Excusé",
     "voteRecorded": "Vote enregistré",
     "awaitingDecision": "En attente de décision",
     "awaitingAttendance": "Présences à enregistrer",
@@ -8479,7 +8567,11 @@
     "rescheduled": "Reprogrammée",
     "unavailable": "Horaire à vérifier",
     "attendanceNeeded": "Enregistrez les présences pour terminer cette séance.",
-    "voteNeeded": "Votre vote pour cet entretien est encore attendu."
+    "voteNeeded": "Votre vote pour cet entretien est encore attendu.",
+    "allExcused": "Tous les élèves excusés",
+    "excusePending": "Excuse en attente",
+    "excuseDeclined": "Excuse refusée",
+    "excuseReviewNeeded": "Excuse à examiner"
   },
   "unifiedSchedule": {
     "agenda": "Mon agenda",
@@ -9441,5 +9533,56 @@
     },
     "cleanStanding": "Aucun carton disciplinaire valide ni dossier de retrait.",
     "adminLinksLabel": "Ouvrir dans la gestion"
+  },
+  "programTiming": {
+    "title": "Délais et Intervalles de Temps",
+    "help": "Configurez les délais de préavis, fenêtres de réponse, périodes de carence et seuils d'alerte de présence.",
+    "loading": "Chargement des intervalles de temps…",
+    "save": "Enregistrer les modifications",
+    "saving": "Enregistrement…",
+    "saved": "Intervalles de temps enregistrés.",
+    "readOnly": "Seul le personnel peut modifier les intervalles de temps.",
+    "rangeError": "Saisissez un nombre entier entre {min} et {max} {unit}.",
+    "units": {
+      "hours": "heures",
+      "minutes": "minutes",
+      "schoolDays": "jours de classe",
+      "days": "jours",
+      "sessions": "séances consécutives"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "Délai d'Excuse pour une Séance",
+        "help": "Heures avant une séance pendant lesquelles l'élève peut s'excuser sans validation du tuteur (0 = à tout moment avant le début)."
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "Délai d'Excuse pour une Réunion",
+        "help": "Minutes avant une réunion des tuteurs pour soumettre ou annuler une excuse."
+      },
+      "sessionResponseWindowHours": {
+        "label": "Délai de Réponse aux Propositions",
+        "help": "Heures pour répondre à une proposition de report, de séance supplémentaire ou d'annulation après notification."
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "Délai de Recours de Carte",
+        "help": "Jours de classe après l'émission d'une carte disciplinaire pour déposer un recours."
+      },
+      "subjectDropCooldownDays": {
+        "label": "Délai après Abandon d'une Matière",
+        "help": "Jours après l'approbation d'un abandon de matière avant de pouvoir la rouvrir."
+      },
+      "optOutCooldownDays": {
+        "label": "Délai de Demande de Retrait",
+        "help": "Jours avant qu'une demande de retrait de tuteur ou d'équipe puisse être approuvée."
+      },
+      "signupVerificationWindowDays": {
+        "label": "Délai de Vérification de l'Élève",
+        "help": "Jours après la première attribution de tuteur pour terminer la vérification d'e-mail."
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "Alerte d'Absences Excusées Consécutives",
+        "help": "Alerte les administrateurs lorsqu'un élève atteint ce nombre d'absences excusées consécutives sans séance enregistrée."
+      }
+    }
   }
 }

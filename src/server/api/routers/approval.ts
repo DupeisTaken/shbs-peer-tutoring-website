@@ -178,6 +178,7 @@ const IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "program.setNotificationLocks",
   "program.setSecondaryEmailBinding",
   "program.setTimeZone",
+  "program.setTimingSettings",
   "program.setSignupWindow",
   "program.setFeaturePending",
   // School delivery owns namespace/account before schedule admission.
@@ -332,6 +333,7 @@ const APPROVAL_SETTING_LOCK_BY_OPERATION: Readonly<Record<string, string>> = {
   "program.setEmailNotifications": "email-notifications-setting",
   "program.setNotificationLocks": "email-notifications-setting",
   "program.setSecondaryEmailBinding": "secondary-email-binding-setting",
+  "program.setTimingSettings": "program:timing-settings",
   "program.setCaptcha": "program:captcha",
   "program.setSignupField": "signup-fields",
   "program.setSignupContactOptions": "signup-fields",
@@ -1621,7 +1623,7 @@ export const approvalRouter = createTRPCRouter({
                     } else if (identityApproval) {
                       await lockUsernameNamespace(tx);
                       // Match direct setting lock order (email-notifications, secondary-email-binding,
-                      // CAPTCHA, signup fields): setting barrier precedes User row locks so replay
+                      // timing settings, CAPTCHA, signup fields): setting barrier precedes User row locks so replay
                       // never inverts setting -> User FOR SHARE against direct program or account writers.
                       const settingLockKey = approvalSettingLockKey(
                         initial.operation,

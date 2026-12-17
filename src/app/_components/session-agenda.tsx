@@ -49,6 +49,13 @@ import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
+import {
+  canSelfExcuseBeforeCutoff,
+  isActiveTuteeExcuse,
+  isEffectiveTuteeExcuse,
+} from "~/lib/tutee-excuse";
+import { FieldRequirement } from "./field-requirement";
+import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { focusVisibleContext } from "./focus-visible-context";
 import { AgendaBadge, AgendaEventCard } from "./agenda-event-card";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -243,6 +250,22 @@ export function SessionAgenda({
     move: NonNullable<AgendaCohort["newScheduleMove"]>;
     clientKey: string;
   } | null>(null);
+  const [excuseEditor, setExcuseEditor] = useState<{
+    cohort: AgendaCohort;
+    reason: string;
+    attempted: boolean;
+  } | null>(null);
+  const [excuseReview, setExcuseReview] = useState<{
+    cohort: AgendaCohort;
+    tuteeName: string;
+    excuseId: string;
+    reason: string;
+    decision: "APPROVE" | "REJECT";
+    note: string;
+  } | null>(null);
+  const excuseReasonId = useId();
+  const excuseReasonErrorId = useId();
+  const excuseNoteId = useId();
   const [savedRefreshTarget, setSavedRefreshTarget] = useState<
     "agenda" | "applied"
   >("agenda");
@@ -259,6 +282,12 @@ export function SessionAgenda({
   const formalizeSplit = api.sessionPlanning.formalizeSplit.useMutation();
   const retryNotice = api.sessionPlanning.retryNotice.useMutation();
   const refreshSchedule = api.sessionPlanning.refreshSchedule.useMutation();
+  const excuseTuteeSession =
+    api.sessionPlanning.excuseTuteeSession.useMutation();
+  const cancelTuteeSessionExcuse =
+    api.sessionPlanning.cancelTuteeSessionExcuse.useMutation();
+  const reviewTuteeSessionExcuse =
+    api.sessionPlanning.reviewTuteeSessionExcuse.useMutation();
   useVisibilityAwareInterval(() => setNow(new Date()), 30_000, true);
   useEffect(() => {
     if (denied) return;
@@ -382,7 +411,19 @@ export function SessionAgenda({
         ? result.data.requests.find((item) => item.id === editor.request!.id)
         : undefined;
       if (cohort) {
-        setEditor({ ...editor, cohort: editor.pausedOnly ? { ...cohort, tutees: cohort.pausedTutees ?? [] } : cohort, request });
+        setEditor({
+          ...editor,
+          cohort: editor.pausedOnly
+            ? {
+                ...cohort,
+                tutees: (cohort.pausedTutees ?? []).map((p) => ({
+                  ...p,
+                  excuse: null,
+                })),
+              }
+            : cohort,
+          request,
+        });
         setEditorGeneration((value) => value + 1);
         setError(null);
       }
@@ -407,9 +448,18 @@ export function SessionAgenda({
             utils?.tutor?.myPairings
               ? invalidateAndReport(utils.tutor.myPairings)
               : Promise.resolve(),
+          () =>
+            role === "tutee" && utils?.student?.me
+              ? invalidateAndReport(utils.student.me)
+              : Promise.resolve(),
         ]);
       } else {
-        await agenda.refetch({ throwOnError: true });
+        await settleRefreshes([
+          () => agenda.refetch({ throwOnError: true }).then(() => undefined),
+          ...(role === "tutee" && utils?.student?.me
+            ? [() => invalidateAndReport(utils.student.me)]
+            : []),
+        ]);
       }
       setReceipt("saved");
     } catch {
@@ -488,6 +538,8 @@ export function SessionAgenda({
       setEditor(null);
       setDecisionReview(null);
       setNewScheduleReview(null);
+      setExcuseEditor(null);
+      setExcuseReview(null);
       setCancellationReceipt(cancellationRequest);
       setSavedRefreshTarget(refreshTarget);
       setReceipt("saved");
@@ -555,7 +607,10 @@ export function SessionAgenda({
   const extraSources = [
     ...normalExtraSources.map((cohort) => ({ ...cohort, pausedOnly: false })),
     ...safeCohorts.filter((cohort) => cohort.canArrangeException).map((cohort) => ({
-      ...cohort, tutees: cohort.pausedTutees ?? [], tutoringPaused: true, pausedOnly: true,
+      ...cohort,
+      tutees: (cohort.pausedTutees ?? []).map((p) => ({ ...p, excuse: null })),
+      tutoringPaused: true,
+      pausedOnly: true,
     })),
   ];
   const canAddExtra =
@@ -1048,6 +1103,41 @@ export function SessionAgenda({
                           </AgendaBadge>
                         )
                       )}
+                      {(role === "tutor"
+                        ? cohort.allTuteesExcused
+                        : isEffectiveTuteeExcuse(cohort.myExcuse?.status)) &&
+                        cohort.status === "SCHEDULED" &&
+                        !cohort.unavailable && (
+                          <AgendaBadge tone="neutral">
+                            {eventText(
+                              role === "tutor" ? "allExcused" : "excused",
+                            )}
+                          </AgendaBadge>
+                        )}
+                      {role === "tutee" &&
+                        cohort.status === "SCHEDULED" &&
+                        !cohort.unavailable &&
+                        cohort.myExcuse?.status === "PENDING_TUTOR" && (
+                          <AgendaBadge tone="warning">
+                            {eventText("excusePending")}
+                          </AgendaBadge>
+                        )}
+                      {role === "tutee" &&
+                        cohort.status === "SCHEDULED" &&
+                        !cohort.unavailable &&
+                        cohort.myExcuse?.status === "REJECTED" && (
+                          <AgendaBadge tone="warning">
+                            {eventText("excuseDeclined")}
+                          </AgendaBadge>
+                        )}
+                      {role === "tutor" &&
+                        cohort.status === "SCHEDULED" &&
+                        !cohort.unavailable &&
+                        (cohort.pendingExcuseCount ?? 0) > 0 && (
+                          <AgendaBadge tone="warning">
+                            {eventText("excuseReviewNeeded")}
+                          </AgendaBadge>
+                        )}
                       {cohort.rescheduled && (
                         <AgendaBadge>{eventText("rescheduled")}</AgendaBadge>
                       )}
@@ -1079,6 +1169,98 @@ export function SessionAgenda({
                         {eventText("attendanceNeeded")}
                       </p>
                     )}
+                    {role === "tutee" && cohort.myExcuse && (
+                      <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                        <p className="font-medium text-slate-900">
+                          {cohort.myExcuse.status === "PENDING_TUTOR"
+                            ? t("tuteeExcusePendingTitle")
+                            : cohort.myExcuse.status === "REJECTED"
+                              ? t("tuteeExcuseDeclinedTitle")
+                              : t("tuteeExcuseActiveTitle")}
+                        </p>
+                        <p className="mt-0.5 break-words text-xs">
+                          {cohort.myExcuse.reason}
+                        </p>
+                        {cohort.myExcuse.reviewNote && (
+                          <p className="muted mt-1 break-words text-xs">
+                            {t("tuteeExcuseTutorNote", {
+                              note: cohort.myExcuse.reviewNote,
+                            })}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {role === "tutor" &&
+                      cohort.tutees.some((learner) => learner.excuse) && (
+                        <div className="space-y-2">
+                          {cohort.tutees.map((learner) => {
+                            if (!learner.excuse) return null;
+                            const ex = learner.excuse;
+                            return (
+                              <div
+                                key={ex.id}
+                                className="flex flex-wrap items-start justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm"
+                              >
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <p className="font-medium text-slate-900">
+                                    {learner.name} ·{" "}
+                                    {ex.status === "PENDING_TUTOR"
+                                      ? t("tuteeExcusePendingTitle")
+                                      : ex.status === "REJECTED"
+                                        ? t("tuteeExcuseDeclinedTitle")
+                                        : t("tuteeExcuseActiveTitle")}
+                                  </p>
+                                  <p className="break-words text-xs text-slate-700">
+                                    {ex.reason}
+                                  </p>
+                                </div>
+                                {!preview &&
+                                  data.canTutorWrite &&
+                                  cohort.status === "SCHEDULED" &&
+                                  ex.status === "PENDING_TUTOR" && (
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <Button
+                                        size="compact"
+                                        disabled={blocked}
+                                        onClick={() => {
+                                          setError(null);
+                                          setExcuseReview({
+                                            cohort,
+                                            tuteeName: learner.name,
+                                            excuseId: ex.id,
+                                            reason: ex.reason,
+                                            decision: "APPROVE",
+                                            note: "",
+                                          });
+                                        }}
+                                      >
+                                        {t("approveExcuse")}
+                                      </Button>
+                                      <Button
+                                        size="compact"
+                                        variant="danger"
+                                        disabled={blocked}
+                                        onClick={() => {
+                                          setError(null);
+                                          setExcuseReview({
+                                            cohort,
+                                            tuteeName: learner.name,
+                                            excuseId: ex.id,
+                                            reason: ex.reason,
+                                            decision: "REJECT",
+                                            note: "",
+                                          });
+                                        }}
+                                      >
+                                        {t("rejectExcuse")}
+                                      </Button>
+                                    </div>
+                                  )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     {(cohort.status === "SCHEDULED" || cohort.canArrangeException) &&
                       !preview &&
                       data.cohorts.some((source) => source.id === cohort.id) && (
@@ -1096,7 +1278,14 @@ export function SessionAgenda({
                                 onClick={() =>
                                   openEditor({
                                     mode: "propose",
-                                    cohort: cohort.tutoringPaused ? { ...cohort, tutees: cohort.pausedTutees ?? [] } : cohort,
+                                    cohort: cohort.tutoringPaused
+                                      ? {
+                                          ...cohort,
+                                          tutees: (cohort.pausedTutees ?? []).map(
+                                            (p) => ({ ...p, excuse: null }),
+                                          ),
+                                        }
+                                      : cohort,
                                     pausedOnly: cohort.tutoringPaused,
                                     kind: "RESCHEDULE",
                                   })
@@ -1132,7 +1321,19 @@ export function SessionAgenda({
                               )}
                               {cohort.canArrangeException && !cohort.tutoringPaused && (
                                 <Button size="compact" disabled={blocked || cohort.startsAt <= now || cohort.unavailable}
-                                  onClick={() => openEditor({ mode: "propose", cohort: { ...cohort, tutees: cohort.pausedTutees ?? [] }, kind: "RESCHEDULE", pausedOnly: true })}>
+                                  onClick={() =>
+                                    openEditor({
+                                      mode: "propose",
+                                      cohort: {
+                                        ...cohort,
+                                        tutees: (cohort.pausedTutees ?? []).map(
+                                          (p) => ({ ...p, excuse: null }),
+                                        ),
+                                      },
+                                      kind: "RESCHEDULE",
+                                      pausedOnly: true,
+                                    })
+                                  }>
                                   {t("arrangeException")}
                                 </Button>
                               )}
@@ -1176,19 +1377,72 @@ export function SessionAgenda({
                             </>
                           )}
                           {role === "tutee" && (
-                            <Button
-                              size="compact"
-                              disabled={
-                                blocked ||
-                                cohort.startsAt <= now ||
-                                cohort.unavailable
-                              }
-                              onClick={() =>
-                                openEditor({ mode: "suggest", cohort: cohort.tutoringPaused ? { ...cohort, tutees: cohort.pausedTutees ?? [] } : cohort, pausedOnly: cohort.tutoringPaused })
-                              }
-                            >
-                              {t("suggest")}
-                            </Button>
+                            <>
+                              <Button
+                                size="compact"
+                                disabled={
+                                  blocked ||
+                                  cohort.startsAt <= now ||
+                                  cohort.unavailable
+                                }
+                                onClick={() =>
+                                  openEditor({
+                                    mode: "suggest",
+                                    cohort: cohort.tutoringPaused
+                                      ? {
+                                          ...cohort,
+                                          tutees: (cohort.pausedTutees ?? []).map(
+                                            (p) => ({ ...p, excuse: null }),
+                                          ),
+                                        }
+                                      : cohort,
+                                    pausedOnly: cohort.tutoringPaused,
+                                  })
+                                }
+                              >
+                                {t("suggest")}
+                              </Button>
+                              {!cohort.tutoringPaused &&
+                                !cohort.unavailable &&
+                                cohort.status === "SCHEDULED" &&
+                                cohort.myExcuse?.status !== "REJECTED" && (
+                                  <Button
+                                    size="compact"
+                                    disabled={blocked}
+                                    onClick={() => {
+                                      setError(null);
+                                      setExcuseEditor({
+                                        cohort,
+                                        reason: cohort.myExcuse?.reason ?? "",
+                                        attempted: false,
+                                      });
+                                    }}
+                                  >
+                                    {isActiveTuteeExcuse(cohort.myExcuse?.status)
+                                      ? t("editExcuse")
+                                      : t("excuseAbsence")}
+                                  </Button>
+                                )}
+                              {!cohort.tutoringPaused &&
+                                !cohort.unavailable &&
+                                cohort.status === "SCHEDULED" &&
+                                cohort.startsAt > now &&
+                                isActiveTuteeExcuse(cohort.myExcuse?.status) && (
+                                  <Button
+                                    size="compact"
+                                    disabled={blocked}
+                                    onClick={() =>
+                                      void commit(() =>
+                                        cancelTuteeSessionExcuse.mutateAsync({
+                                          cohortId: cohort.id,
+                                        }),
+                                      )
+                                    }
+                                  >
+                                    {t("cancelExcuse")}
+                                  </Button>
+                                )}
+                            </>
                           )}
                           {role === "tutor" && cohort.canRecordAttendance && (
                             <Button
@@ -1891,6 +2145,226 @@ export function SessionAgenda({
                 {error}
               </StatusToast>
             )}
+          </Modal>
+        )}
+        {excuseEditor && (
+          <Modal
+            title={
+              isActiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status)
+                ? t("editExcuse")
+                : t("excuseAbsence")
+            }
+            busy={working}
+            onClose={() => {
+              if (!working) {
+                setExcuseEditor(null);
+                setError(null);
+              }
+            }}
+            footer={
+              <>
+                <Button
+                  disabled={working}
+                  onClick={() => {
+                    setExcuseEditor(null);
+                    setError(null);
+                  }}
+                >
+                  {t("cancel")}
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={blocked}
+                  onClick={() => {
+                    const trimmed = excuseEditor.reason.trim();
+                    if (!trimmed) {
+                      setExcuseEditor((prev) =>
+                        prev ? { ...prev, attempted: true } : null,
+                      );
+                      return;
+                    }
+                    void commit(() =>
+                      excuseTuteeSession.mutateAsync({
+                        cohortId: excuseEditor.cohort.id,
+                        reason: trimmed,
+                      }),
+                    );
+                  }}
+                >
+                  {t("submitExcuse")}
+                </Button>
+              </>
+            }
+          >
+            <div className="space-y-3">
+              <p className="font-medium text-slate-900">
+                {cohortLabel(excuseEditor.cohort, t("scheduleUnavailable"))} ·{" "}
+                {excuseEditor.cohort.tutorName}
+              </p>
+              <p className="muted text-sm">
+                {timeText(
+                  excuseEditor.cohort.startsAt,
+                  excuseEditor.cohort.endsAt,
+                )}
+              </p>
+              {(() => {
+                const cutoffHours =
+                  data.tuteeExcuseCutoffHours ??
+                  DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours;
+                const onTime =
+                  isEffectiveTuteeExcuse(
+                    excuseEditor.cohort.myExcuse?.status,
+                  ) ||
+                  canSelfExcuseBeforeCutoff(
+                    excuseEditor.cohort.startsAt,
+                    now,
+                    cutoffHours,
+                  );
+                return (
+                  <InlineNotice tone={onTime ? "info" : "warning"}>
+                    {onTime
+                      ? t("excuseOnTimeHelp", { hours: cutoffHours })
+                      : t("excuseLateHelp", { hours: cutoffHours })}
+                  </InlineNotice>
+                );
+              })()}
+              <div>
+                <label className="block space-y-1" htmlFor={excuseReasonId}>
+                  <span className="label">{t("excuseReasonLabel")}</span>
+                  <textarea
+                    id={excuseReasonId}
+                    data-dialog-autofocus
+                    disabled={working}
+                    className="textarea"
+                    rows={3}
+                    maxLength={500}
+                    aria-invalid={
+                      excuseEditor.attempted && !excuseEditor.reason.trim()
+                        ? true
+                        : undefined
+                    }
+                    aria-describedby={
+                      excuseEditor.attempted && !excuseEditor.reason.trim()
+                        ? excuseReasonErrorId
+                        : undefined
+                    }
+                    value={excuseEditor.reason}
+                    onChange={(event) =>
+                      setExcuseEditor((prev) =>
+                        prev ? { ...prev, reason: event.target.value } : null,
+                      )
+                    }
+                  />
+                </label>
+                <FieldError id={excuseReasonErrorId}>
+                  {excuseEditor.attempted && !excuseEditor.reason.trim()
+                    ? t("excuseReasonRequired")
+                    : null}
+                </FieldError>
+              </div>
+              {error && (
+                <StatusToast
+                  key={`excuse-error-${errorSeq}`}
+                  tone="error"
+                  announcement="alert"
+                  onDismiss={() => setError(null)}
+                >
+                  {error}
+                </StatusToast>
+              )}
+            </div>
+          </Modal>
+        )}
+        {excuseReview && (
+          <Modal
+            title={
+              excuseReview.decision === "APPROVE"
+                ? t("approveExcuseTitle")
+                : t("rejectExcuseTitle")
+            }
+            busy={working}
+            onClose={() => {
+              if (!working) {
+                setExcuseReview(null);
+                setError(null);
+              }
+            }}
+            footer={
+              <>
+                <Button
+                  disabled={working}
+                  onClick={() => {
+                    setExcuseReview(null);
+                    setError(null);
+                  }}
+                >
+                  {t("cancel")}
+                </Button>
+                <Button
+                  variant={
+                    excuseReview.decision === "REJECT" ? "danger" : "primary"
+                  }
+                  disabled={blocked}
+                  onClick={() =>
+                    void commit(() =>
+                      reviewTuteeSessionExcuse.mutateAsync({
+                        excuseId: excuseReview.excuseId,
+                        decision: excuseReview.decision,
+                        note: excuseReview.note.trim() || undefined,
+                      }),
+                    )
+                  }
+                >
+                  {excuseReview.decision === "APPROVE"
+                    ? t("approveExcuse")
+                    : t("rejectExcuse")}
+                </Button>
+              </>
+            }
+          >
+            <div className="space-y-3">
+              <p className="font-medium text-slate-900">
+                {excuseReview.tuteeName} ·{" "}
+                {cohortLabel(excuseReview.cohort, t("scheduleUnavailable"))}
+              </p>
+              <p className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700 break-words">
+                {excuseReview.reason}
+              </p>
+              <p className="muted text-sm">
+                {excuseReview.decision === "APPROVE"
+                  ? t("approveExcuseHelp")
+                  : t("rejectExcuseHelp")}
+              </p>
+              <label className="block space-y-1" htmlFor={excuseNoteId}>
+                <span className="label">
+                  {t("excuseReviewNoteLabel")}{" "}
+                  <FieldRequirement state="optional" />
+                </span>
+                <textarea
+                  id={excuseNoteId}
+                  disabled={working}
+                  className="textarea"
+                  rows={2}
+                  maxLength={500}
+                  value={excuseReview.note}
+                  onChange={(event) =>
+                    setExcuseReview((prev) =>
+                      prev ? { ...prev, note: event.target.value } : null,
+                    )
+                  }
+                />
+              </label>
+              {error && (
+                <StatusToast
+                  key={`excuse-review-error-${errorSeq}`}
+                  tone="error"
+                  announcement="alert"
+                  onDismiss={() => setError(null)}
+                >
+                  {error}
+                </StatusToast>
+              )}
+            </div>
           </Modal>
         )}
         {attendance && (

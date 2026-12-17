@@ -1200,6 +1200,72 @@ with the effective weekday localized by the shared formatter.
 | English | Room Assignment Needed | A confirmed tutoring arrangement still needs a room. | Review room assignment |
 | 中文 | 需要分配教室 | 已确认的辅导安排仍需分配教室。 | 查看教室分配 |
 
+### tutee_session_excused
+
+- Recipient: Assigned active tutor for the scheduled session cohort.
+- Trigger: A tutee submits an advance self-excused absence on or before the configured session excuse cutoff (default 24 hours). [Emitter](../../src/server/session-planning/tutee-excuse.ts).
+- Category: Attendance. Authorized destination: `/schedule#session-<cohortId>`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Tutee Excused Absence | A tutee submitted an excused absence for an upcoming tutoring session. | View schedule |
+| 中文 | 学习伙伴已请假 | 有学习伙伴为即将开始的辅导课程提交了请假。 | 查看日程 |
+
+### tutee_late_excuse_requested
+
+- Recipient: Assigned active tutor for the scheduled session cohort.
+- Trigger: A tutee submits an absence excuse after the configured advance cutoff; awaits tutor approval or rejection (with `UNEXCUSED_ABSENT` in attendance). [Emitter](../../src/server/session-planning/tutee-excuse.ts).
+- Category: Attendance. Authorized destination: `/schedule#session-<cohortId>`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Late Excuse Needs Review | A tutee submitted a late absence excuse that requires your approval. | Review excuse |
+| 中文 | 逾期请假待审核 | 有学习伙伴在截止时间后提交了请假，需要你审核批准或拒绝。 | 审核请假 |
+
+### tutee_excuse_cancelled
+
+- Recipient: Assigned active tutor for the scheduled session cohort.
+- Trigger: A tutee cancels an active self-excuse before the session starts and before attendance is recorded. [Emitter](../../src/server/session-planning/tutee-excuse.ts).
+- Category: Attendance. Authorized destination: `/schedule#session-<cohortId>`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Tutee Excuse Cancelled | A tutee cancelled their previously submitted absence excuse. | View schedule |
+| 中文 | 学习伙伴取消请假 | 学习伙伴已取消此前提交的缺席请假。 | 查看日程 |
+
+### tutee_excuse_approved
+
+- Recipient: Tutee owner(s) for the reviewed late excuse.
+- Trigger: Assigned tutor approves a `PENDING_TUTOR` late absence excuse directly or inline when submitting attendance. [Emitter](../../src/server/session-planning/tutee-excuse.ts) and [attendance submitter](../../src/server/api/routers/tutor.ts).
+- Category: Attendance. Authorized destination: `/student?view=schedule#session-<cohortId>`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Absence Excuse Approved | Your tutor approved your late absence excuse. | View schedule |
+| 中文 | 请假申请已批准 | 你的辅导伙伴已批准你的逾期请假申请。 | 查看日程 |
+
+### tutee_excuse_rejected
+
+- Recipient: Tutee owner(s) for the reviewed late excuse.
+- Trigger: Assigned tutor declines a `PENDING_TUTOR` late absence excuse directly or marks `UNEXCUSED_ABSENT` inline when submitting attendance. [Emitter](../../src/server/session-planning/tutee-excuse.ts) and [attendance submitter](../../src/server/api/routers/tutor.ts).
+- Category: Attendance. Authorized destination: `/student?view=schedule#session-<cohortId>`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Absence Excuse Declined | Your tutor declined your late absence excuse. | View schedule |
+| 中文 | 请假申请未批准 | 你的辅导伙伴未批准你的逾期请假申请。 | 查看日程 |
+
+### tutee_consecutive_excused_absences
+
+- Recipient: Eligible management administrators.
+- Trigger: A tutee reaches the configured consecutive excused-absence alert threshold (default 4) without a recorded session, across their active-term timeline or within a pairing. [Emitter](../../src/server/session-planning/tutee-excuse.ts).
+- Category: Attendance. Authorized destination: `/admin/tutees`.
+
+| Language | Title | Description | Action |
+| --- | --- | --- | --- |
+| English | Consecutive Excused Absences | A tutee reached the consecutive excused-absence alert threshold without a session record. | View tutees |
+| 中文 | 连续请假提醒 | 有学习伙伴已连续多次请假且没有考勤记录，请关注。 | 查看学习伙伴 |
+
 ## Essential request-service notices
 
 The separate `request_service` outbox uses `request_invalid` and `request_cleared`; these

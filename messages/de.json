@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "Aktuelle Sitzung",
     "useNewSlotNext": "Neuer Termin",
     "useNewSlotHelp": "Dadurch wird diese Sitzung auf deinen neuen wöchentlichen Termin verschoben und die Lernenden werden benachrichtigt.",
-    "useNewSlotConfirm": "Auf neuen Termin verschieben"
+    "useNewSlotConfirm": "Auf neuen Termin verschieben",
+    "excuseAbsence": "Abwesenheit entschuldigen",
+    "editExcuse": "Entschuldigung bearbeiten",
+    "cancelExcuse": "Entschuldigung zurückziehen",
+    "submitExcuse": "Entschuldigung absenden",
+    "excuseReasonLabel": "Grund der Abwesenheit",
+    "excuseReasonRequired": "Bitte geben Sie einen Grund für Ihre Abwesenheit an.",
+    "excuseOnTimeHelp": "Bei Einreichung mindestens {hours} Stunden vor Beginn wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
+    "excuseLateHelp": "Diese Sitzung beginnt in weniger als {hours} Stunden. Ihre verspätete Entschuldigung wird zur Prüfung an Ihren Tutor gesendet.",
+    "tuteeExcuseActiveTitle": "Entschuldigt abwesend",
+    "tuteeExcusePendingTitle": "Verspätete Entschuldigung wartet auf Prüfung",
+    "tuteeExcuseDeclinedTitle": "Verspätete Entschuldigung abgelehnt",
+    "tuteeExcuseTutorNote": "Hinweis des Tutors: {note}",
+    "approveExcuse": "Entschuldigung genehmigen",
+    "rejectExcuse": "Entschuldigung ablehnen",
+    "approveExcuseTitle": "Verspätete Entschuldigung genehmigen",
+    "rejectExcuseTitle": "Verspätete Entschuldigung ablehnen",
+    "approveExcuseHelp": "Bei Genehmigung wird diese Abwesenheit als entschuldigt vermerkt und der Lernende benachrichtigt.",
+    "rejectExcuseHelp": "Bei Ablehnung können Sie die Abwesenheit in der Anwesenheit als unentschuldigt erfassen.",
+    "excuseReviewNoteLabel": "Notiz"
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -2798,7 +2817,12 @@
       "roomUsed": "Genutzter Raum",
       "roomUnset": "Zugewiesener Raum",
       "online": "Online abgehalten",
-      "roomHelp": "Wählen Sie den tatsächlich genutzten Raum, damit die Rundgang-Kontrollen passen. Wählen Sie „Online abgehalten“, wenn die Sitzung nicht in einem Raum stattfand."
+      "roomHelp": "Wählen Sie den tatsächlich genutzten Raum, damit die Rundgang-Kontrollen passen. Wählen Sie „Online abgehalten“, wenn die Sitzung nicht in einem Raum stattfand.",
+      "approveLateExcuseOption": "Entschuldigt abwesend (verspätete Entschuldigung genehmigen)",
+      "rejectLateExcuseOption": "Unentschuldigt abwesend (verspätete Entschuldigung ablehnen)",
+      "lateExcusePendingSummary": "Verspätete Entschuldigung eingereicht (wartet auf Entscheidung)",
+      "selfExcusedSummary": "Entschuldigung vom Lernenden eingereicht",
+      "selfExcuseHelp": "Lernende reichen Entschuldigungen über ihren Zeitplan ein. Ohne Entschuldigung sind hier nur Anwesend oder Unentschuldigt abwesend verfügbar."
     },
     "pairings": {
       "loading": "Wird geladen…",
@@ -3682,7 +3706,16 @@
     "pagination": "Seitennavigation",
     "page": "Seite {page}",
     "calendarDestination": "Schulkalender in den Programmeinstellungen",
-    "interviewFilters": "Gespräche filtern"
+    "interviewFilters": "Gespräche filtern",
+    "excuseReasonValue": "Grund: {reason}",
+    "selfExcusedSessions": "Selbst entschuldigte Sitzungen",
+    "selfExcuseReviewNote": "Hinweis des Tutors: {note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "Entschuldigt",
+      "APPROVED": "Genehmigt",
+      "PENDING_TUTOR": "Wartet auf Tutor",
+      "REJECTED": "Abgelehnt"
+    }
   },
   "survey": {
     "intro": "Senden Sie Ihre Nachhilfeanfrage, bestätigen Sie Ihre E-Mail und schließen Sie die Kontoprüfung ab. Frühere Einreichungen haben Vorrang.",
@@ -4435,7 +4468,8 @@
         "admin_batchCreateRoomUnavailabilities": "Raumverfügbarkeit für mehrere Räume sperren",
         "admin_batchDeleteRoomUnavailabilities": "Sperrzeiten aus mehreren Räumen entfernen",
         "admin_batchUpdateRoomUnavailabilities": "Sperrzeiten für mehrere Räume bearbeiten",
-        "program_setSignupContactOptions": "Kontaktwege und Beispiele für die Anmeldung ändern"
+        "program_setSignupContactOptions": "Kontaktwege und Beispiele für die Anmeldung ändern",
+        "program_setTimingSettings": "Programmfristen und Zeitintervalle ändern"
       },
       "decisionRequestHelp": "„Genehmigen und anwenden“ führt die beantragte Aktion aus, auch eine beantragte Ablehnung. „Mit Rückmeldung ablehnen“ lehnt diesen Antrag ohne Änderungen ab. Begründen Sie beide Entscheidungen mit einer Notiz.",
       "confirmPassword": "Passwort Ihres Kontos bestätigen",
@@ -4711,7 +4745,8 @@
         "SchoolHoursSchedule": "Zeitplan für Schulberichte",
         "SchoolHoursReport": "Individueller Schulstundenbericht",
         "ProgramCalendarPolicyRevision": "Revision der Nachhilfedatumsregel",
-        "RoomAllowedSlot": "Verfügbares Raum-Zeitfenster"
+        "RoomAllowedSlot": "Verfügbares Raum-Zeitfenster",
+        "SessionTuteeExcuse": "Sitzungsentschuldigung"
       },
       "fields": {
         "importedAt": "Importzeitpunkt",
@@ -5114,7 +5149,23 @@
         "allowedSlotIds": "Verfügbare Zeitfenster",
         "priorityAt": "Zeitpunkt der Zuteilungspriorität",
         "reopenEligibleAt": "Zeitpunkt für mögliche Wiederöffnung",
-        "reopenedAt": "Zeitpunkt der Wiederöffnung"
+        "reopenedAt": "Zeitpunkt der Wiederöffnung",
+        "tuteeSessionExcuseCutoffHours": "Entschuldigungsfrist Lernende (Stunden)",
+        "meetingExcuseCutoffMinutes": "Entschuldigungsfrist Treffen (Minuten)",
+        "sessionResponseWindowHours": "Antwortfenster Terminvorschlag (Stunden)",
+        "cardAppealWindowSchoolDays": "Karten-Einspruchsfrist (Schultage)",
+        "subjectDropCooldownDays": "Sperrfrist Fachabmeldung (Tage)",
+        "optOutCooldownDays": "Wartefrist Austritt (Tage)",
+        "signupVerificationWindowDays": "Bestätigungsfrist Lernende (Tage)",
+        "tuteeConsecutiveExcuseAlertThreshold": "Schwellenwert aufeinanderfolgende Entschuldigungen",
+        "timingIntervalsVersion": "Version der Zeitintervalle",
+        "tuteeExcuses": "Entschuldigungen der Lernenden",
+        "sessionExcuses": "Sitzungsentschuldigungen",
+        "submittedById": "Eingereicht von",
+        "isLate": "Nach Frist eingereicht",
+        "submittedAt": "Eingereicht am",
+        "cancelledAt": "Storniert am",
+        "adminAlertedAt": "Admin-Warnzeitpunkt"
       },
       "enums": {
         "Role": {
@@ -5349,6 +5400,13 @@
           "CANCELLED": "Abgebrochen",
           "BLOCKED": "Erneute Prüfung erforderlich",
           "FAILED": "Ausführung fehlgeschlagen"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "Entschuldigt",
+          "PENDING_TUTOR": "Wartet auf Tutor",
+          "APPROVED": "Genehmigt",
+          "REJECTED": "Abgelehnt",
+          "CANCELLED": "Storniert"
         }
       },
       "outcomes": {
@@ -7470,6 +7528,36 @@
       "title": "Abgemeldetes Fach wieder offen",
       "body": "Eine lernende Person hat ein zuvor abgemeldetes Fach nach der Wartezeit wieder geöffnet. Die Warteschlangenpriorität wurde zurückgesetzt.",
       "action": "Zuteilungsanfrage prüfen"
+    },
+    "tutee_session_excused": {
+      "title": "Lernender entschuldigt abwesend",
+      "body": "Ein Lernender hat sich für eine bevorstehende Sitzung entschuldigt. Öffnen Sie den Zeitplan für Details.",
+      "action": "Sitzung ansehen"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "Verspätete Entschuldigung zur Prüfung",
+      "body": "Ein Lernender hat eine verspätete Entschuldigung eingereicht. Prüfen Sie sie im Zeitplan oder bei der Anwesenheit.",
+      "action": "Entschuldigung prüfen"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "Entschuldigung zurückgezogen",
+      "body": "Ein Lernender hat seine Entschuldigung für eine bevorstehende Sitzung zurückgezogen.",
+      "action": "Sitzung ansehen"
+    },
+    "tutee_excuse_approved": {
+      "title": "Entschuldigung genehmigt",
+      "body": "Ihr Tutor hat Ihre verspätete Entschuldigung genehmigt.",
+      "action": "Zeitplan ansehen"
+    },
+    "tutee_excuse_rejected": {
+      "title": "Entschuldigung abgelehnt",
+      "body": "Ihr Tutor hat Ihre verspätete Entschuldigung abgelehnt.",
+      "action": "Zeitplan ansehen"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "Warnung: Aufeinanderfolgende Entschuldigungen",
+      "body": "Ein Lernender hat den Schwellenwert aufeinanderfolgender Entschuldigungen ohne Sitzungsprotokoll erreicht.",
+      "action": "Lernendenliste prüfen"
     }
   },
   "requestAppeal": {
@@ -8471,7 +8559,7 @@
     "upcoming": "Anstehend",
     "inProgress": "Läuft",
     "completed": "Abgeschlossen",
-    "excused": "Entschuldigte Abwesenheit",
+    "excused": "Entschuldigt",
     "voteRecorded": "Stimme erfasst",
     "awaitingDecision": "Entscheidung ausstehend",
     "awaitingAttendance": "Anwesenheit noch nicht erfasst",
@@ -8479,7 +8567,11 @@
     "rescheduled": "Verschoben",
     "unavailable": "Terminprüfung nötig",
     "attendanceNeeded": "Erfassen Sie die Anwesenheit, um diese Sitzung abzuschließen.",
-    "voteNeeded": "Ihre Stimme zum Interview steht noch aus."
+    "voteNeeded": "Ihre Stimme zum Interview steht noch aus.",
+    "allExcused": "Alle Lernenden entschuldigt",
+    "excusePending": "Entschuldigung ausstehend",
+    "excuseDeclined": "Entschuldigung abgelehnt",
+    "excuseReviewNeeded": "Entschuldigung prüfen"
   },
   "unifiedSchedule": {
     "agenda": "Meine Agenda",
@@ -9441,5 +9533,56 @@
     },
     "cleanStanding": "Keine gültigen Disziplinarkarten oder Austritte vorhanden.",
     "adminLinksLabel": "In der Verwaltung öffnen"
+  },
+  "programTiming": {
+    "title": "Fristen & Zeitintervalle",
+    "help": "Vorlauffristen, Antwortfenster, Sperrfristen und Schwellenwerte für Abwesenheitswarnungen konfigurieren.",
+    "loading": "Zeitintervalle werden geladen…",
+    "save": "Änderungen speichern",
+    "saving": "Wird gespeichert…",
+    "saved": "Zeitintervalle gespeichert.",
+    "readOnly": "Nur Mitarbeitende können Zeitintervalle ändern.",
+    "rangeError": "Geben Sie eine ganze Zahl zwischen {min} und {max} {unit} ein.",
+    "units": {
+      "hours": "Stunden",
+      "minutes": "Minuten",
+      "schoolDays": "Schultage",
+      "days": "Tage",
+      "sessions": "aufeinanderfolgende Sitzungen"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "Frist für Selbstentschuldigung (Sitzung)",
+        "help": "Stunden vor einer Sitzung, bis zu denen sich Lernende ohne Zustimmung der Tutoren entschuldigen können (0 = jederzeit vor Beginn)."
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "Frist für Treffen-Entschuldigung",
+        "help": "Minuten vor einem Tutorentreffen, bis zu denen eine Selbstentschuldigung eingereicht oder zurückgezogen werden kann."
+      },
+      "sessionResponseWindowHours": {
+        "label": "Antwortfenster für Terminvorschläge",
+        "help": "Stunden für die Antwort auf einen Verlegungs-, Zusatz- oder Absagevorschlag nach Zustellung."
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "Einspruchsfrist für Karten",
+        "help": "Schultage nach Ausstellung einer Disziplinarkarte, in denen Lernende Einspruch einlegen können."
+      },
+      "subjectDropCooldownDays": {
+        "label": "Sperrfrist nach Fachabmeldung",
+        "help": "Tage nach einer genehmigten Fachabmeldung, bevor das Fach erneut geöffnet werden kann."
+      },
+      "optOutCooldownDays": {
+        "label": "Wartefrist für Austrittsanfragen",
+        "help": "Tage, bevor ein Austritt von Tutoren oder Crew genehmigt werden kann."
+      },
+      "signupVerificationWindowDays": {
+        "label": "Bestätigungsfrist für zugewiesene Lernende",
+        "help": "Tage nach der ersten Zuweisung zum Abschließen der E-Mail-Bestätigung."
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "Warnung bei aufeinanderfolgenden Entschuldigungen",
+        "help": "Benachrichtigt Admins, wenn Lernende diese Anzahl entschuldigter Fehlzeiten ohne Sitzungsprotokoll erreichen."
+      }
+    }
   }
 }

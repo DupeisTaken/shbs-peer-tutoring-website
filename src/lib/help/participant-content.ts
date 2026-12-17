@@ -2368,6 +2368,13 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
+        title: t("Excuse an absence before the cutoff", "在截止时间前自助请假"),
+        body: t(
+          "On a scheduled dated session card, use Excuse Absence and enter your reason. Submitting at least the configured advance cutoff before start (default 24 hours) excuses your absence immediately and notifies your tutor; you can edit or cancel it before the session starts. Late excuses submitted inside the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. When all tutees in a session are excused, no tutor attendance record is required; reaching the configured consecutive excused absences without a session record (default 4) alerts management.",
+          "在已排定的具体日期课次卡片中点击“自助请假”并填写原因。在项目配置的提前截止时间（默认 24 小时）前提交会立即记为请假并通知辅导伙伴，课次开始前可修改或取消。截止时间后提交的请假会发送给辅导伙伴审核，若被拒绝则可能在考勤中记为无故缺席。当课次内全部学习伙伴均已请假时，辅导伙伴无需填写考勤记录；连续请假且无考勤记录达到配置次数（默认 4 次）时会提醒管理员。",
+        ),
+      },
+      {
         title: t("Check the authoritative outcome", "查看最终有效结果"),
         body: t(
           "After responding, check the session's agreed state and essential notice. A cancellation submission receipt does not cancel the lesson. Refresh failed views using the read-only retry.",
@@ -2871,8 +2878,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Complete every attendance row", "填写每人的出勤"),
         body: t(
-          "Record your attendance and every student's actual attendance. Supply required absence/excuse reasons, comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.",
-          "填写本人及每位学生实际出勤。提供所需缺席或请假原因、评论、课次评分及纪律卡申请原因。组合课次中不同学生各计一次，并保留捕获科目。",
+          "Record your attendance and every student's actual attendance. Tutees submit excused absences from their own schedule: students without an active self-excuse can only be marked Present or Unexcused Absent here. Pre-excused students default to Excused Absent (switchable to Present if they attended), and pending late excuses can be approved (Excused Absent) or declined (Unexcused Absent) right in the form or on your Schedule. Supply comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.",
+          "填写本人及每位学生实际出勤。请假由学习伙伴在自己的日程中自助提交：未提交有效请假的学习伙伴此处仅可选择“出勤”或“无故缺席”。已自助请假的学生默认显示为“请假”（如实际出席可改为“出勤”），待审核的截止后请假可直接在日程或本表单中批准（请假）或拒绝（无故缺席）。填写评论、课次评分及纪律卡申请原因。组合课次中不同学生各计一次，并保留捕获科目。",
         ),
       },
       {
@@ -3321,8 +3328,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Submit or cancel your excuse", "提交或取消请假"),
         body: t(
-          "Use the excuse action, supply the requested reason and confirm at least 45 minutes before the meeting starts. You may cancel your own eligible excuse before that same deadline; excuse controls hide automatically once the 45-minute cutoff passes. Staff-recorded statuses require staff correction.",
-          "使用请假操作，填写所需原因，并至少在会议开始前四十五分钟确认。同一期限前可取消本人符合条件的请假；超过四十五分钟截止时间后请假控件自动隐藏。工作人员记录的状态需由工作人员更正。",
+          "Use the excuse action, supply the requested reason and confirm before the configured meeting excuse cutoff (default 45 minutes before the meeting starts). You may cancel your own eligible excuse before that same deadline; excuse controls hide automatically once the cutoff passes. Staff-recorded statuses require staff correction.",
+          "使用请假操作，填写所需原因，并在项目配置的会议请假提前截止时间（默认会议开始前 45 分钟）前确认。同一期限前可取消本人符合条件的请假；超过截止时间后请假控件自动隐藏。工作人员记录的状态需由工作人员更正。",
         ),
       },
       {

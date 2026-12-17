@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "現在の予定",
     "useNewSlotNext": "新しい時間帯",
     "useNewSlotHelp": "このセッションを新しい定期時間帯に移動し、学習パートナーに通知します。",
-    "useNewSlotConfirm": "新しい時間帯に移動"
+    "useNewSlotConfirm": "新しい時間帯に移動",
+    "excuseAbsence": "欠席を連絡",
+    "editExcuse": "欠席連絡を編集",
+    "cancelExcuse": "欠席連絡を取り消す",
+    "submitExcuse": "欠席連絡を送信",
+    "excuseReasonLabel": "欠席理由",
+    "excuseReasonRequired": "欠席理由を入力してください。",
+    "excuseOnTimeHelp": "開始の {hours} 時間前までに提出すると即座に公欠となり、チューターへ通知されます。",
+    "excuseLateHelp": "開始まで {hours} 時間未満です。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
+    "tuteeExcuseActiveTitle": "公欠届提出済み",
+    "tuteeExcusePendingTitle": "締切後の欠席連絡（チューター確認待ち）",
+    "tuteeExcuseDeclinedTitle": "締切後の欠席連絡が却下されました",
+    "tuteeExcuseTutorNote": "チューターメモ：{note}",
+    "approveExcuse": "公欠を承認",
+    "rejectExcuse": "公欠を却下",
+    "approveExcuseTitle": "締切後の欠席連絡を承認",
+    "rejectExcuseTitle": "締切後の欠席連絡を却下",
+    "approveExcuseHelp": "承認すると出席記録で公欠として扱われ、受講者へ通知されます。",
+    "rejectExcuseHelp": "却下すると、欠席した場合に出席フォームで無断欠席として記録できます。",
+    "excuseReviewNoteLabel": "メモ"
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -2798,7 +2817,12 @@
       "roomUsed": "使用した教室",
       "roomUnset": "割り当て教室",
       "online": "オンライン実施",
-      "roomHelp": "巡回記録と照合できるよう、実際に使った教室を選んでください。教室以外で行った場合は「オンライン実施」を選びます。"
+      "roomHelp": "巡回記録と照合できるよう、実際に使った教室を選んでください。教室以外で行った場合は「オンライン実施」を選びます。",
+      "approveLateExcuseOption": "公欠（締切後の連絡を承認）",
+      "rejectLateExcuseOption": "無断欠席（締切後の連絡を却下）",
+      "lateExcusePendingSummary": "受講者から締切後の欠席連絡あり（判断待ち）",
+      "selfExcusedSummary": "受講者から事前欠席連絡済み",
+      "selfExcuseHelp": "公欠は受講者自身がスケジュールから提出します。提出がない場合は出席または無断欠席のみ選択できます。"
     },
     "pairings": {
       "loading": "読み込み中…",
@@ -3682,7 +3706,16 @@
     "pagination": "ページ切り替え",
     "page": "{page}ページ",
     "calendarDestination": "プログラム設定の学校カレンダー",
-    "interviewFilters": "面接を絞り込む"
+    "interviewFilters": "面接を絞り込む",
+    "excuseReasonValue": "理由：{reason}",
+    "selfExcusedSessions": "提出済みの欠席連絡",
+    "selfExcuseReviewNote": "チューターメモ：{note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "公欠",
+      "APPROVED": "承認済み",
+      "PENDING_TUTOR": "チューター確認待ち",
+      "REJECTED": "却下"
+    }
   },
   "survey": {
     "intro": "個別指導の申請を送信し、メール確認とアカウント確認を完了してください。早い申請が優先されます。",
@@ -4435,7 +4468,8 @@
         "admin_batchCreateRoomUnavailabilities": "複数教室に利用不可時間帯を一括設定",
         "admin_batchDeleteRoomUnavailabilities": "複数教室の利用不可時間帯を一括削除",
         "admin_batchUpdateRoomUnavailabilities": "複数教室の利用不可時間帯を一括編集",
-        "program_setSignupContactOptions": "申込みの連絡方法と入力例を変更"
+        "program_setSignupContactOptions": "申込みの連絡方法と入力例を変更",
+        "program_setTimingSettings": "プログラムの締切・時間間隔を変更"
       },
       "decisionRequestHelp": "「承認して適用」は、元の申請を却下する操作も含め、提案された操作を実行します。「フィードバックを付けて却下」は、この提案を却下し、変更を行いません。どちらの場合も判断の理由を備考に記入してください。",
       "confirmPassword": "アカウントのパスワードを確認",
@@ -4711,7 +4745,8 @@
         "SchoolHoursSchedule": "学校向け報告スケジュール",
         "SchoolHoursReport": "学校向け個人奉仕時間報告",
         "ProgramCalendarPolicyRevision": "指導日ルールの改訂履歴",
-        "RoomAllowedSlot": "教室の利用可能な時間枠"
+        "RoomAllowedSlot": "教室の利用可能な時間枠",
+        "SessionTuteeExcuse": "受講者の欠席連絡"
       },
       "fields": {
         "importedAt": "インポート日時",
@@ -5114,7 +5149,23 @@
         "allowedSlotIds": "利用可能な時間枠",
         "priorityAt": "マッチング優先日時",
         "reopenEligibleAt": "再開可能になる日時",
-        "reopenedAt": "再開日時"
+        "reopenedAt": "再開日時",
+        "tuteeSessionExcuseCutoffHours": "受講者欠席連絡締切（時間）",
+        "meetingExcuseCutoffMinutes": "会議欠席連絡締切（分）",
+        "sessionResponseWindowHours": "予定提案回答期限（時間）",
+        "cardAppealWindowSchoolDays": "カード異議申立期限（登校日）",
+        "subjectDropCooldownDays": "単科取り下げ待機期間（日）",
+        "optOutCooldownDays": "退会待機期間（日）",
+        "signupVerificationWindowDays": "受講者確認期限（日）",
+        "tuteeConsecutiveExcuseAlertThreshold": "連続公欠アラートしきい値",
+        "timingIntervalsVersion": "時間間隔バージョン",
+        "tuteeExcuses": "受講者の欠席連絡",
+        "sessionExcuses": "セッション欠席連絡",
+        "submittedById": "提出者",
+        "isLate": "締切後提出",
+        "submittedAt": "提出日時",
+        "cancelledAt": "取消日時",
+        "adminAlertedAt": "管理者通知日時"
       },
       "enums": {
         "Role": {
@@ -5349,6 +5400,13 @@
           "CANCELLED": "キャンセル済み",
           "BLOCKED": "再確認が必要",
           "FAILED": "実行失敗"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "公欠",
+          "PENDING_TUTOR": "チューター確認待ち",
+          "APPROVED": "承認済み",
+          "REJECTED": "却下",
+          "CANCELLED": "取消済み"
         }
       },
       "outcomes": {
@@ -7470,6 +7528,36 @@
       "title": "辞退科目を再開",
       "body": "生徒が待機期間後に以前辞退した科目を再開しました。待機順位はリセットされました。",
       "action": "マッチング申請を確認"
+    },
+    "tutee_session_excused": {
+      "title": "受講者の欠席連絡",
+      "body": "受講者が今後のセッションの欠席を連絡しました。スケジュールで詳細を確認してください。",
+      "action": "セッションを見る"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "締切後の欠席連絡（要確認）",
+      "body": "受講者から締切後の欠席連絡がありました。スケジュールまたは出席記録で確認してください。",
+      "action": "欠席連絡を確認"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "受講者の欠席連絡取消",
+      "body": "受講者が以前の欠席連絡を取り消しました。",
+      "action": "セッションを見る"
+    },
+    "tutee_excuse_approved": {
+      "title": "欠席連絡が承認されました",
+      "body": "チューターが締切後の欠席連絡を承認しました。",
+      "action": "スケジュールを見る"
+    },
+    "tutee_excuse_rejected": {
+      "title": "欠席連絡が却下されました",
+      "body": "チューターが締切後の欠席連絡を却下しました。",
+      "action": "スケジュールを見る"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "連続公欠アラート",
+      "body": "受講者がセッション記録なしで連続公欠のしきい値に達しました。",
+      "action": "受講者一覧を確認"
     }
   },
   "requestAppeal": {
@@ -8471,7 +8559,7 @@
     "upcoming": "今後の予定",
     "inProgress": "進行中",
     "completed": "完了",
-    "excused": "欠席承認済み",
+    "excused": "公欠",
     "voteRecorded": "投票済み",
     "awaitingDecision": "決定待ち",
     "awaitingAttendance": "出欠記録待ち",
@@ -8479,7 +8567,11 @@
     "rescheduled": "日程変更済み",
     "unavailable": "予定の確認が必要",
     "attendanceNeeded": "出欠を記録して、このセッションを完了してください。",
-    "voteNeeded": "面接への投票がまだ必要です。"
+    "voteNeeded": "面接への投票がまだ必要です。",
+    "allExcused": "全員公欠",
+    "excusePending": "公欠確認待ち",
+    "excuseDeclined": "公欠却下",
+    "excuseReviewNeeded": "公欠の確認が必要"
   },
   "unifiedSchedule": {
     "agenda": "マイ予定",
@@ -9441,5 +9533,56 @@
     },
     "cleanStanding": "有効な規律カードや退会記録はありません。",
     "adminLinksLabel": "管理画面で開く"
+  },
+  "programTiming": {
+    "title": "締切と時間間隔",
+    "help": "事前連絡の締切、回答期限、待機期間、および出席アラートのしきい値を設定します。",
+    "loading": "時間間隔を読み込み中…",
+    "save": "変更を保存",
+    "saving": "保存中…",
+    "saved": "時間間隔の設定を保存しました。",
+    "readOnly": "時間間隔の設定は管理者のみ変更できます。",
+    "rangeError": "{min} から {max} {unit} までの整数を入力してください。",
+    "units": {
+      "hours": "時間",
+      "minutes": "分",
+      "schoolDays": "登校日",
+      "days": "日",
+      "sessions": "回連続"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "受講者の欠席連絡締切",
+        "help": "受講者がチューターの承認なしで欠席連絡できる開始前の時間数（0は開始前いつでも可）。"
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "チューター会議の欠席連絡締切",
+        "help": "チューターが会議の欠席連絡を提出・取消できる開始前の分数。"
+      },
+      "sessionResponseWindowHours": {
+        "label": "予定変更提案の回答期限",
+        "help": "振替・追加・キャンセル提案の通知配信後の回答時間数。"
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "指導カードの異議申立期限",
+        "help": "指導カード発行後に受講者が異議申立できる登校日数。"
+      },
+      "subjectDropCooldownDays": {
+        "label": "科目取り下げ後の待機期間",
+        "help": "単科取り下げ承認後に再申請できるまでの日数。"
+      },
+      "optOutCooldownDays": {
+        "label": "退会申請の待機期間",
+        "help": "チューター・巡回メンバーの退会申請が承認可能になるまでの日数。"
+      },
+      "signupVerificationWindowDays": {
+        "label": "割当済み受講者の確認期限",
+        "help": "初回チューター割当後にメール確認を完了するまでの日数。"
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "連続公欠アラートしきい値",
+        "help": "セッション記録なしで連続公欠がこの回数に達した場合に管理者へ通知します。"
+      }
+    }
   }
 }

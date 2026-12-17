@@ -43,6 +43,7 @@ export const RECORD_PRIMARY_KEYS: Readonly<Record<string, readonly string[]>> =
     SessionPlanAssignment: ["planId", "pairingId"],
     SessionPlanCohort: ["id"],
     SessionPlanParticipant: ["id"],
+    SessionTuteeExcuse: ["id"],
     SessionPlanningSuggestion: ["id"],
     SessionPlanningRequest: ["id"],
     SessionPlanningOffer: ["id"],

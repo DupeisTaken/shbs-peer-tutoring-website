@@ -747,7 +747,7 @@ describe("#1305 tutor.submitAttendance canonical lock DAG & DISCIPLINE feature f
       tutorStatus: "PRESENT",
       tutees: [
         { tuteeId: "tutee-a", status: "PRESENT" },
-        { tuteeId: "tutee-z", status: "EXCUSED_ABSENT", absenceReason: "Sick" },
+        { tuteeId: "tutee-z", status: "PRESENT" },
       ],
       online: false,
       comments: "Normal held session",

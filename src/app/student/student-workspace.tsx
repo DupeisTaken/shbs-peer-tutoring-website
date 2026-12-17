@@ -1053,7 +1053,9 @@ function useCurrentRequests({
             subjectAction.kind === "DROP"
               ? t("subjectDropConsequences", {
                   subject: subjectAction.pairing.subject,
-                  days: SUBJECT_DROP_COOLDOWN_DAYS,
+                  days:
+                    subjectAction.row.subjectDropCooldownDays ??
+                    SUBJECT_DROP_COOLDOWN_DAYS,
                 })
               : t("reopenSubjectConsequences", {
                   subject: subjectAction.drop.subjectName,

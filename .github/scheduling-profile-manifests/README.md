@@ -141,6 +141,20 @@ group members aligned on `scheduleEffectiveFrom`, and exposes the column in
 preservation, and `applyNewSchedule` have separate candidate regression
 evidence. Hashes come from immutable Git blob bytes.
 
+PR #1339 pins its integrated main base `bed9095db33c337f543296b3b4684526c2b4ce99`
+for all existing scheduling scenarios. Its scoped manifest binds both complete
+schema hashes, the unchanged dependency lock, all 177 historical migrations and
+the sole `20261217010000_tutee_self_excuse_and_timing_settings` addition. That
+migration adds configurable operational deadline/interval columns with defaults
+to `ProgramSettings`, introduces `SessionTuteeExcuseStatus` and
+`SessionTuteeExcuse`, and extends `notification_topic` and
+`notification_email_context` for the six tutee self-excuse notification events.
+Existing ordinary scheduling fixtures have no `SessionTuteeExcuse` rows and use
+default timing settings; tutee self-excuses, late tutor review, manual
+`EXCUSED_ABSENT` removal, consecutive-excuse alerts, and configurable intervals
+have separate candidate regression evidence. Hashes come from immutable Git blob
+bytes.
+
 Update these inputs only after reviewing every additional migration and schema
 change. Missing, changed or unlisted inputs fail comparison. Manual workflow inputs
 take precedence; a baseline override requires an explicit selected manifest.

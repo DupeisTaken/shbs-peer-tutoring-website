@@ -57,7 +57,11 @@ export function personalScheduleWindow(now: Date, timeZone: string) {
 export const MEETING_EXCUSE_CUTOFF_MINUTES = 45;
 export const MEETING_EXCUSE_CUTOFF_MS = MEETING_EXCUSE_CUTOFF_MINUTES * 60_000;
 
-/** Match the source meeting workflow's inclusive 45-minute excuse cutoff. */
-export function canExcusePersonalMeeting(date: Date, now: Date) {
-  return now.getTime() <= date.getTime() - MEETING_EXCUSE_CUTOFF_MS;
+/** Match the source meeting workflow's inclusive excuse cutoff (configurable, default 45 minutes). */
+export function canExcusePersonalMeeting(
+  date: Date,
+  now: Date,
+  cutoffMinutes: number = MEETING_EXCUSE_CUTOFF_MINUTES,
+) {
+  return now.getTime() <= date.getTime() - cutoffMinutes * 60_000;
 }

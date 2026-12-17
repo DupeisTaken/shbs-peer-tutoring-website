@@ -70,6 +70,9 @@ vi.mock("~/app/_components/program-profile-settings", () => ({
 vi.mock("~/app/_components/program-time-zone-settings", () => ({
   ProgramTimeZoneSettings: () => null,
 }));
+vi.mock("~/app/_components/program-timing-settings", () => ({
+  ProgramTimingSettings: () => null,
+}));
 vi.mock("~/app/_components/recruitment-settings", () => ({
   RecruitmentSettings: () => null,
 }));
