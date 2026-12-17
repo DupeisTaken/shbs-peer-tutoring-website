@@ -23,6 +23,9 @@ import {
 import { recordAudit } from "./audit/log";
 import { withRecoveryDeliverySource } from "./recovery/delivery-effects";
 
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
+import { optOutCooldownMs } from "~/lib/program-timing";
+
 type Member = { kind: "tutor" | "crew"; id: string };
 type RequestKind = "OPT_OUT" | "REENTRY";
 type Actor = { id: string; name?: string | null };
@@ -152,8 +155,17 @@ export async function requestMembership(
         code: "BAD_REQUEST",
         message: "You already have an open request.",
       });
+    const timing =
+      kind === "OPT_OUT" ? await getProgramTimingSettings(tx) : null;
     const eligibleAt =
-      kind === "OPT_OUT" ? new Date(Date.now() + COOLDOWN_MS) : null;
+      kind === "OPT_OUT"
+        ? new Date(
+            Date.now() +
+              (timing
+                ? optOutCooldownMs(timing.optOutCooldownDays)
+                : COOLDOWN_MS),
+          )
+        : null;
     const trimmedReason = reason?.trim() ?? "";
     const data = {
       kind,

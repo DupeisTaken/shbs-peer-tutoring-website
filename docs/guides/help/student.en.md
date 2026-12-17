@@ -224,7 +224,9 @@ Open: `/student?view=schedule`
 
 3. **Handle a group or cancellation** For an all-tutee proposal everyone must accept the same time. Each may reject once with an alternative; later conflicts use Separate reschedule. For an agreed extra's cancellation choose Accept cancellation or Decline cancellation; no alternative time is required.
 
-4. **Check the authoritative outcome** After responding, check the session's agreed state and essential notice. A cancellation submission receipt does not cancel the lesson. Refresh failed views using the read-only retry.
+4. **Excuse an absence before the cutoff** On a scheduled dated session card, use Excuse Absence and enter your reason. Submitting at least the configured advance cutoff before start (default 24 hours) excuses your absence immediately and notifies your tutor; you can edit or cancel it before the session starts. Late excuses submitted inside the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. When all tutees in a session are excused, no tutor attendance record is required; reaching the configured consecutive excused absences without a session record (default 4) alerts management.
+
+5. **Check the authoritative outcome** After responding, check the session's agreed state and essential notice. A cancellation submission receipt does not cancel the lesson. Refresh failed views using the read-only retry.
 
 ### What happens next
 

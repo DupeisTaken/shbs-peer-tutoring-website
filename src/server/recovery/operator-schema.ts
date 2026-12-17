@@ -524,6 +524,39 @@ const SUBJECT_DROP_COLUMNS = [
   "StudentSurvey|priorityAt|timestamp",
 ] as const;
 const SUBJECT_DROP_ENUM = "StudentReviewKind|SUBJECT_DROP";
+const TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS = [
+  "ProgramSettings|cardAppealWindowSchoolDays|int4",
+  "ProgramSettings|meetingExcuseCutoffMinutes|int4",
+  "ProgramSettings|optOutCooldownDays|int4",
+  "ProgramSettings|sessionResponseWindowHours|int4",
+  "ProgramSettings|signupVerificationWindowDays|int4",
+  "ProgramSettings|subjectDropCooldownDays|int4",
+  "ProgramSettings|timingIntervalsVersion|int4",
+  "ProgramSettings|tuteeConsecutiveExcuseAlertThreshold|int4",
+  "ProgramSettings|tuteeSessionExcuseCutoffHours|int4",
+  "SessionTuteeExcuse|adminAlertedAt|timestamp",
+  "SessionTuteeExcuse|cancelledAt|timestamp",
+  "SessionTuteeExcuse|cohortId|text",
+  "SessionTuteeExcuse|id|text",
+  "SessionTuteeExcuse|isLate|bool",
+  "SessionTuteeExcuse|reason|text",
+  "SessionTuteeExcuse|reviewedAt|timestamp",
+  "SessionTuteeExcuse|reviewedById|text",
+  "SessionTuteeExcuse|reviewNote|text",
+  "SessionTuteeExcuse|status|SessionTuteeExcuseStatus",
+  "SessionTuteeExcuse|submittedAt|timestamp",
+  "SessionTuteeExcuse|submittedById|text",
+  "SessionTuteeExcuse|tuteeId|text",
+  "SessionTuteeExcuse|updatedAt|timestamp",
+  "SessionTuteeExcuse|version|int4",
+] as const;
+const TUTEE_SELF_EXCUSE_ENUMS = [
+  "SessionTuteeExcuseStatus|APPROVED",
+  "SessionTuteeExcuseStatus|CANCELLED",
+  "SessionTuteeExcuseStatus|EXCUSED",
+  "SessionTuteeExcuseStatus|PENDING_TUTOR",
+  "SessionTuteeExcuseStatus|REJECTED",
+] as const;
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -609,6 +642,12 @@ export function assertReviewedRecoverySchema(
   if (SUBJECT_DROP_COLUMNS.every((col) => counts.get(col) === 1)) {
     for (const col of SUBJECT_DROP_COLUMNS) counts.delete(col);
   }
+  // Tutee self-excused absence and configurable timing intervals are reviewed together as an additive bundle.
+  if (
+    TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS.every((col) => counts.get(col) === 1)
+  ) {
+    for (const col of TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS) counts.delete(col);
+  }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.
   if (!hasHistory) {
@@ -663,6 +702,9 @@ export function assertReviewedRecoverySchema(
   // Single-subject drop review kind is an optional additive enum label on older backups.
   if (enumCounts.get(SUBJECT_DROP_ENUM) === 1) {
     enumCounts.delete(SUBJECT_DROP_ENUM);
+  }
+  if (TUTEE_SELF_EXCUSE_ENUMS.every((entry) => enumCounts.get(entry) === 1)) {
+    for (const entry of TUTEE_SELF_EXCUSE_ENUMS) enumCounts.delete(entry);
   }
   operatorAssert(
     exactSingletonSet(enumCounts, REVIEWED_ENUMS_SET),

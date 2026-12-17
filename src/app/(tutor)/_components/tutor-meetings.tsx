@@ -14,7 +14,7 @@ import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { useServerBoundaryClock } from "~/app/_components/use-server-clock";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import {
-  MEETING_EXCUSE_CUTOFF_MS,
+  MEETING_EXCUSE_CUTOFF_MINUTES,
   canExcusePersonalMeeting,
 } from "~/lib/personal-schedule";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -163,7 +163,9 @@ export function meetingClockBoundaries(list: readonly MeetingRecord[]) {
   const boundaries: number[] = [];
   for (const m of list) {
     const startMs = new Date(m.date).getTime();
-    if (m.canExcuse) boundaries.push(startMs - MEETING_EXCUSE_CUTOFF_MS + 1);
+    const cutoffMs =
+      (m.excuseCutoffMinutes ?? MEETING_EXCUSE_CUTOFF_MINUTES) * 60_000;
+    if (m.canExcuse) boundaries.push(startMs - cutoffMs + 1);
     if (m.upcoming) boundaries.push(startMs + 1);
   }
   return boundaries;
@@ -266,7 +268,12 @@ export function useTutorMeetingController() {
               m.upcoming && (!now || meetingDate.getTime() >= now.getTime());
             const canExcuse =
               m.canExcuse &&
-              (!now || canExcusePersonalMeeting(meetingDate, now));
+              (!now ||
+                canExcusePersonalMeeting(
+                  meetingDate,
+                  now,
+                  m.excuseCutoffMinutes,
+                ));
             const staffRecorded = !!m.status && !m.excused;
             const editing =
               !history &&

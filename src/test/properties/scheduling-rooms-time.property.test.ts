@@ -33,6 +33,23 @@ import {
   pairingScheduleText,
 } from "~/lib/pairing-schedule";
 import {
+  DEFAULT_PROGRAM_TIMING_SETTINGS,
+  PROGRAM_TIMING_BOUNDS,
+  programTimingSettingsSchema,
+} from "~/lib/program-timing";
+import {
+  allowedTutorAttendanceStatuses,
+  areAllCohortTuteesExcused,
+  canSelfExcuseBeforeCutoff,
+  classifyTuteeExcuseSubmission,
+  countConsecutiveExcusesWithoutSession,
+  defaultTutorAttendanceStatus,
+  isEffectiveTuteeExcuse,
+  tuteeExcuseCutoffAt,
+  type TuteeAttendanceTimelineEvent,
+  type TuteeExcuseStatus,
+} from "~/lib/tutee-excuse";
+import {
   blockOverlapsSlot,
   slotBlockingReasons,
   summarizeRoomCatalogSlots,
@@ -4921,6 +4938,164 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
       ),
       { numRuns: PROP_RUNS.standard },
     );
+  });
+
+  it("tutee self-excuse cutoff classification, attendance-choice guards, and consecutive streak counting preserve invariants", () => {
+    const statusArb = fc.constantFrom<TuteeExcuseStatus | null>(
+      null,
+      "EXCUSED",
+      "PENDING_TUTOR",
+      "APPROVED",
+      "REJECTED",
+      "CANCELLED",
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1_700_000_000_000, max: 1_900_000_000_000 }),
+        fc.integer({
+          min: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffHours.min,
+          max: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffHours.max,
+        }),
+        fc.integer({ min: -7 * 86_400_000, max: 7 * 86_400_000 }),
+        statusArb,
+        (startsAtMs, cutoffHours, deltaMs, excuseStatus) => {
+          const startsAt = new Date(startsAtMs);
+          const cutoffAt = tuteeExcuseCutoffAt(startsAt, cutoffHours);
+          const now = new Date(cutoffAt.getTime() + deltaMs);
+
+          const onTime = canSelfExcuseBeforeCutoff(startsAt, now, cutoffHours);
+          const classified = classifyTuteeExcuseSubmission(
+            startsAt,
+            now,
+            cutoffHours,
+          );
+          if (cutoffHours === 0) {
+            expect(onTime).toBe(now.getTime() < startsAt.getTime());
+          } else {
+            expect(onTime).toBe(deltaMs <= 0);
+          }
+          expect(classified).toEqual(
+            onTime
+              ? { status: "EXCUSED", isLate: false }
+              : { status: "PENDING_TUTOR", isLate: true },
+          );
+
+          // Attendance-choice guard: tutors cannot manually enter EXCUSED_ABSENT
+          // unless the tutee submitted an effective or pending self-excuse.
+          const allowed = allowedTutorAttendanceStatuses(excuseStatus);
+          const defaultChoice = defaultTutorAttendanceStatus(excuseStatus);
+          expect(allowed).toContain("PRESENT");
+          expect(allowed).toContain(defaultChoice);
+          if (isEffectiveTuteeExcuse(excuseStatus)) {
+            expect(allowed).toEqual(["EXCUSED_ABSENT", "PRESENT"]);
+            expect(defaultChoice).toBe("EXCUSED_ABSENT");
+          } else if (excuseStatus === "PENDING_TUTOR") {
+            expect(allowed).toEqual(["EXCUSED_ABSENT", "UNEXCUSED_ABSENT", "PRESENT"]);
+          } else {
+            expect(allowed).toEqual(["PRESENT", "UNEXCUSED_ABSENT"]);
+            expect(allowed).not.toContain("EXCUSED_ABSENT");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // All-tutees-excused requires non-empty roster and universal effective excuse.
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(safeIdArb(2, 8), { minLength: 0, maxLength: 6 }),
+        fc.array(statusArb, { minLength: 6, maxLength: 6 }),
+        (tuteeIds, statuses) => {
+          const map = new Map<string, TuteeExcuseStatus>();
+          tuteeIds.forEach((id, idx) => {
+            const st = statuses[idx];
+            if (st) map.set(id, st);
+          });
+          const allExcused = areAllCohortTuteesExcused(tuteeIds, map);
+          const expected =
+            tuteeIds.length > 0 &&
+            tuteeIds.every((id) => isEffectiveTuteeExcuse(map.get(id)));
+          expect(allExcused).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Consecutive self-excuse streak resets on any SESSION_RECORD and deduplicates per cohort key
+    // with SESSION_RECORD taking precedence over EXCUSED_NO_RECORD.
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            offset: fc.integer({ min: 1, max: 30 }),
+            kind: fc.constantFrom<"EXCUSED_NO_RECORD" | "SESSION_RECORD">(
+              "EXCUSED_NO_RECORD",
+              "SESSION_RECORD",
+            ),
+            pairingKey: fc.constantFrom("pair-a", "pair-b"),
+          }),
+          { minLength: 0, maxLength: 12 },
+        ),
+        (items) => {
+          const base = Date.UTC(2026, 9, 1, 15, 0, 0);
+          const events: TuteeAttendanceTimelineEvent[] = items.map(
+            (item, idx) => ({
+              key: `cohort-${idx}`,
+              at: new Date(base + item.offset * 86_400_000 + idx),
+              pairingKey: item.pairingKey,
+              kind: item.kind,
+            }),
+          );
+          const streak = countConsecutiveExcusesWithoutSession(
+            events,
+            "pair-a",
+          );
+          expect(streak).toBeGreaterThanOrEqual(0);
+          expect(streak).toBeLessThanOrEqual(events.length);
+
+          // Adding a newer SESSION_RECORD for every pairing resets the streak to 0.
+          const afterSession = countConsecutiveExcusesWithoutSession(
+            [
+              ...events,
+              {
+                key: "latest-session-a",
+                at: new Date(base + 40 * 86_400_000),
+                pairingKey: "pair-a",
+                kind: "SESSION_RECORD",
+              },
+              {
+                key: "latest-session-b",
+                at: new Date(base + 41 * 86_400_000),
+                pairingKey: "pair-b",
+                kind: "SESSION_RECORD",
+              },
+            ],
+            "pair-a",
+          );
+          expect(afterSession).toBe(0);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Timing settings schema accepts defaults and rejects out-of-bounds values.
+    expect(
+      programTimingSettingsSchema.safeParse(DEFAULT_PROGRAM_TIMING_SETTINGS)
+        .success,
+    ).toBe(true);
+    expect(
+      programTimingSettingsSchema.safeParse({
+        ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+        tuteeConsecutiveExcuseAlertThreshold: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      programTimingSettingsSchema.safeParse({
+        ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+        tuteeSessionExcuseCutoffHours: -1,
+      }).success,
+    ).toBe(false);
   });
 
   describe("expectedAssignmentRoster continuation release invariants (#1294)", () => {

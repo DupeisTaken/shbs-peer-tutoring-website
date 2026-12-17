@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "Sesión actual",
     "useNewSlotNext": "Nuevo horario",
     "useNewSlotHelp": "Esto mueve esta sesión a tu nuevo horario semanal y notifica a los estudiantes.",
-    "useNewSlotConfirm": "Mover al nuevo horario"
+    "useNewSlotConfirm": "Mover al nuevo horario",
+    "excuseAbsence": "Justificar ausencia",
+    "editExcuse": "Editar justificación",
+    "cancelExcuse": "Cancelar justificación",
+    "submitExcuse": "Enviar justificación",
+    "excuseReasonLabel": "Motivo de la ausencia",
+    "excuseReasonRequired": "Ingresa un motivo para tu ausencia.",
+    "excuseOnTimeHelp": "Enviar al menos {hours} horas antes de la sesión justifica tu ausencia al instante y notifica a tu tutor.",
+    "excuseLateHelp": "Esta sesión comienza en menos de {hours} horas. Tu justificación tardía se enviará a tu tutor para su aprobación.",
+    "tuteeExcuseActiveTitle": "Ausencia justificada",
+    "tuteeExcusePendingTitle": "Justificación tardía pendiente de aprobación",
+    "tuteeExcuseDeclinedTitle": "Justificación tardía rechazada",
+    "tuteeExcuseTutorNote": "Nota del tutor: {note}",
+    "approveExcuse": "Aprobar justificación",
+    "rejectExcuse": "Rechazar justificación",
+    "approveExcuseTitle": "Aprobar justificación tardía",
+    "rejectExcuseTitle": "Rechazar justificación tardía",
+    "approveExcuseHelp": "Al aprobar, la ausencia quedará registrada como justificada y se notificará al estudiante.",
+    "rejectExcuseHelp": "Al rechazar, podrás registrar Ausencia injustificada en la asistencia si el estudiante no asiste.",
+    "excuseReviewNoteLabel": "Nota"
   },
   "nextRecruitment": {
     "savedForTarget": "Apertura guardada para {name}.",
@@ -2798,7 +2817,12 @@
       "roomUsed": "Aula usada",
       "roomUnset": "Aula asignada",
       "online": "En línea",
-      "roomHelp": "Elige el aula que realmente usaste para que las rondas coincidan. Elige «En línea» si la sesión no fue en un aula."
+      "roomHelp": "Elige el aula que realmente usaste para que las rondas coincidan. Elige «En línea» si la sesión no fue en un aula.",
+      "approveLateExcuseOption": "Ausente justificado (Aprobar tardía)",
+      "rejectLateExcuseOption": "Ausente injustificado (Rechazar tardía)",
+      "lateExcusePendingSummary": "Justificación tardía enviada por el estudiante (pendiente de decisión)",
+      "selfExcusedSummary": "Ausencia justificada enviada por el estudiante",
+      "selfExcuseHelp": "Los estudiantes envían sus ausencias justificadas desde su horario. Aquí solo puede seleccionarse Presente o Ausente injustificado salvo que exista una justificación."
     },
     "pairings": {
       "loading": "Cargando…",
@@ -3682,7 +3706,16 @@
     "pagination": "Paginación",
     "page": "Página {page}",
     "calendarDestination": "Calendario escolar en Configuración del programa",
-    "interviewFilters": "Filtrar entrevistas"
+    "interviewFilters": "Filtrar entrevistas",
+    "excuseReasonValue": "Motivo: {reason}",
+    "selfExcusedSessions": "Sesiones justificadas",
+    "selfExcuseReviewNote": "Nota del tutor: {note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "Justificado",
+      "APPROVED": "Aprobado",
+      "PENDING_TUTOR": "Pendiente del tutor",
+      "REJECTED": "Rechazado"
+    }
   },
   "survey": {
     "intro": "Envía tu solicitud de tutoría, verifica tu correo y completa la revisión de cuenta. Las solicitudes anteriores tienen prioridad.",
@@ -4435,7 +4468,8 @@
         "admin_batchCreateRoomUnavailabilities": "Bloquear disponibilidad en varias aulas",
         "admin_batchDeleteRoomUnavailabilities": "Quitar periodos bloqueados en varias aulas",
         "admin_batchUpdateRoomUnavailabilities": "Actualizar periodos bloqueados en varias aulas",
-        "program_setSignupContactOptions": "Cambiar métodos de contacto y ejemplos de inscripción"
+        "program_setSignupContactOptions": "Cambiar métodos de contacto y ejemplos de inscripción",
+        "program_setTimingSettings": "Cambiar plazos e intervalos del programa"
       },
       "decisionRequestHelp": "Aprobar y aplicar ejecuta la acción solicitada, incluso cuando esta consiste en rechazar una solicitud. Rechazar con comentarios descarta esta propuesta sin aplicar cambios. Añade una nota para explicar tu decisión.",
       "confirmPassword": "Confirma la contraseña de tu cuenta",
@@ -4711,7 +4745,8 @@
         "SchoolHoursSchedule": "Calendario de informes escolares",
         "SchoolHoursReport": "Informe individual de horas para la escuela",
         "ProgramCalendarPolicyRevision": "Revisión de la política de fechas de tutoría",
-        "RoomAllowedSlot": "Franja disponible del aula"
+        "RoomAllowedSlot": "Franja disponible del aula",
+        "SessionTuteeExcuse": "Justificación de sesión del estudiante"
       },
       "fields": {
         "importedAt": "Hora de importación",
@@ -5114,7 +5149,23 @@
         "allowedSlotIds": "Franjas horarias disponibles",
         "priorityAt": "Fecha y hora de prioridad de emparejamiento",
         "reopenEligibleAt": "Fecha y hora de elegibilidad para reapertura",
-        "reopenedAt": "Fecha y hora de reapertura"
+        "reopenedAt": "Fecha y hora de reapertura",
+        "tuteeSessionExcuseCutoffHours": "Límite de justificación de sesión (horas)",
+        "meetingExcuseCutoffMinutes": "Límite de justificación de reunión (minutos)",
+        "sessionResponseWindowHours": "Plazo de respuesta de propuesta (horas)",
+        "cardAppealWindowSchoolDays": "Plazo de apelación de tarjeta (días lectivos)",
+        "subjectDropCooldownDays": "Espera tras baja de materia (días)",
+        "optOutCooldownDays": "Espera de solicitud de baja (días)",
+        "signupVerificationWindowDays": "Plazo de verificación de estudiante (días)",
+        "tuteeConsecutiveExcuseAlertThreshold": "Umbral de ausencias justificadas consecutivas",
+        "timingIntervalsVersion": "Versión de intervalos de tiempo",
+        "tuteeExcuses": "Justificaciones de estudiantes",
+        "sessionExcuses": "Justificaciones de sesión",
+        "submittedById": "Enviado por",
+        "isLate": "Enviado fuera de plazo",
+        "submittedAt": "Hora de envío",
+        "cancelledAt": "Hora de cancelación",
+        "adminAlertedAt": "Hora de alerta al administrador"
       },
       "enums": {
         "Role": {
@@ -5349,6 +5400,13 @@
           "CANCELLED": "Cancelada",
           "BLOCKED": "Requiere nueva revisión",
           "FAILED": "Error de ejecución"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "Justificado",
+          "PENDING_TUTOR": "Pendiente del tutor",
+          "APPROVED": "Aprobado",
+          "REJECTED": "Rechazado",
+          "CANCELLED": "Cancelado"
         }
       },
       "outcomes": {
@@ -7470,6 +7528,36 @@
       "title": "Materia dada de baja reabierta",
       "body": "Un estudiante reabrió una materia dada de baja anteriormente tras el período de espera. Se restableció la prioridad en la cola.",
       "action": "Revisar solicitud de emparejamiento"
+    },
+    "tutee_session_excused": {
+      "title": "Ausencia justificada de estudiante",
+      "body": "Un estudiante justificó su ausencia a una próxima sesión. Abre el Horario para ver detalles.",
+      "action": "Ver sesión"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "Justificación tardía pendiente",
+      "body": "Un estudiante envió una justificación tardía. Revísala en tu Horario o al registrar asistencia.",
+      "action": "Revisar justificación"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "Justificación cancelada",
+      "body": "Un estudiante canceló su justificación previa para una próxima sesión.",
+      "action": "Ver sesión"
+    },
+    "tutee_excuse_approved": {
+      "title": "Justificación aprobada",
+      "body": "Tu tutor aprobó tu justificación tardía de ausencia.",
+      "action": "Ver horario"
+    },
+    "tutee_excuse_rejected": {
+      "title": "Justificación rechazada",
+      "body": "Tu tutor rechazó tu justificación tardía de ausencia.",
+      "action": "Ver horario"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "Alerta de ausencias justificadas consecutivas",
+      "body": "Un estudiante alcanzó el umbral de ausencias justificadas consecutivas sin registro de sesión.",
+      "action": "Revisar lista de estudiantes"
     }
   },
   "requestAppeal": {
@@ -8471,7 +8559,7 @@
     "upcoming": "Próximos",
     "inProgress": "En curso",
     "completed": "Completada",
-    "excused": "Ausencia justificada",
+    "excused": "Justificado",
     "voteRecorded": "Voto registrado",
     "awaitingDecision": "Pendiente de decisión",
     "awaitingAttendance": "Asistencia pendiente de registro",
@@ -8479,7 +8567,11 @@
     "rescheduled": "Reprogramada",
     "unavailable": "Horario por revisar",
     "attendanceNeeded": "Registra la asistencia para completar esta sesión.",
-    "voteNeeded": "Todavía falta tu voto para la entrevista."
+    "voteNeeded": "Todavía falta tu voto para la entrevista.",
+    "allExcused": "Todos los estudiantes justificados",
+    "excusePending": "Justificación pendiente",
+    "excuseDeclined": "Justificación rechazada",
+    "excuseReviewNeeded": "Revisar justificación"
   },
   "unifiedSchedule": {
     "agenda": "Mi agenda",
@@ -9441,5 +9533,56 @@
     },
     "cleanStanding": "No hay tarjetas disciplinarias válidas ni registros de retiro.",
     "adminLinksLabel": "Abrir en Gestión"
+  },
+  "programTiming": {
+    "title": "Plazos e Intervalos de Tiempo",
+    "help": "Configura los límites de aviso previo, plazos de respuesta, periodos de espera y umbrales de alerta de asistencia.",
+    "loading": "Cargando intervalos de tiempo…",
+    "save": "Guardar cambios",
+    "saving": "Guardando…",
+    "saved": "Configuración de intervalos guardada.",
+    "readOnly": "Solo el personal puede cambiar los intervalos de tiempo.",
+    "rangeError": "Ingresa un número entero entre {min} y {max} {unit}.",
+    "units": {
+      "hours": "horas",
+      "minutes": "minutos",
+      "schoolDays": "días lectivos",
+      "days": "días",
+      "sessions": "sesiones consecutivas"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "Límite de Justificación de Sesión",
+        "help": "Horas antes de una sesión en las que el estudiante puede justificar su ausencia sin aprobación del tutor (0 permite en cualquier momento antes del inicio)."
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "Límite de Justificación de Reunión",
+        "help": "Minutos antes de una reunión de tutores para enviar o cancelar una justificación."
+      },
+      "sessionResponseWindowHours": {
+        "label": "Plazo de Respuesta a Propuestas",
+        "help": "Horas para responder a una propuesta de reprogramación, sesión extra o cancelación tras la notificación."
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "Plazo de Apelación de Tarjetas",
+        "help": "Días lectivos tras emitir una tarjeta disciplinaria para presentar una apelación."
+      },
+      "subjectDropCooldownDays": {
+        "label": "Espera tras Baja de Materia",
+        "help": "Días después de aprobar una baja de materia antes de poder reabrirla."
+      },
+      "optOutCooldownDays": {
+        "label": "Espera para Solicitud de Baja",
+        "help": "Días antes de que una solicitud de baja de tutor o equipo pueda aprobarse."
+      },
+      "signupVerificationWindowDays": {
+        "label": "Plazo de Verificación del Estudiante",
+        "help": "Días tras la primera asignación de tutor para completar la verificación de correo."
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "Alerta de Ausencias Justificadas Consecutivas",
+        "help": "Avisa a los administradores cuando un estudiante alcanza este número de ausencias justificadas seguidas sin registro de sesión."
+      }
+    }
   }
 }

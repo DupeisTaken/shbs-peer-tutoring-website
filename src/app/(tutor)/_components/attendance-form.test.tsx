@@ -250,7 +250,7 @@ it("does not replace its roster/version snapshot on a background occurrence upda
     tree(true, {
       ...attendanceOccurrence,
       version: 8,
-      tutees: [{ id: "other", name: "Different Learner" }],
+      tutees: [{ id: "other", name: "Different Learner", excuse: null }],
     }),
   );
   expect(screen.getByText("Remaining Learner")).toBeTruthy();
@@ -422,20 +422,77 @@ it("hides ratings and room fields when all tutees are absent and shows them when
   expect(screen.getByLabelText("tutor.attendance.roomUsed")).toBeTruthy();
 });
 
-it("renders a visible label with FieldRequirement for excused absence reason (#1056)", () => {
-  render(tree());
-  const tuteeSelect = screen.getByLabelText<HTMLSelectElement>(
+it("removes manual EXCUSED_ABSENT for non-excused tutees and enforces self-excuse rules for excused and pending tutees", () => {
+  const view = render(tree());
+  const nonExcusedSelect = screen.getByLabelText<HTMLSelectElement>(
     "Remaining Learner tutor.attendance.tuteeAttendance",
   );
-  fireEvent.change(tuteeSelect, { target: { value: "EXCUSED_ABSENT" } });
-  const reasonInput = screen.getByLabelText<HTMLInputElement>(
-    /Remaining Learner tutor\.attendance\.reasonRequired/,
+  expect([...nonExcusedSelect.options].map((o) => o.value)).toEqual([
+    "PRESENT",
+    "UNEXCUSED_ABSENT",
+  ]);
+  view.unmount();
+
+  const excusedView = render(
+    tree(true, {
+      ...attendanceOccurrence,
+      tutees: [
+        {
+          id: "remaining",
+          name: "Remaining Learner",
+          excuse: {
+            id: "ex-1",
+            status: "EXCUSED",
+            isLate: false,
+            reason: "Doctor appointment",
+            submittedAt: new Date("2026-10-24T07:00:00Z"),
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        },
+      ],
+    }),
   );
-  expect(reasonInput.id).toBeTruthy();
-  const label = document.querySelector(`label[for="${reasonInput.id}"]`);
-  expect(label).toBeTruthy();
-  expect(label?.textContent).toContain("required");
-  expect(reasonInput.getAttribute("placeholder")).toBeNull();
+  const excusedSelect = screen.getByLabelText<HTMLSelectElement>(
+    "Remaining Learner tutor.attendance.tuteeAttendance",
+  );
+  expect(excusedSelect.value).toBe("EXCUSED_ABSENT");
+  expect([...excusedSelect.options].map((o) => o.value)).toEqual([
+    "EXCUSED_ABSENT",
+    "PRESENT",
+  ]);
+  expect(screen.getByText(/Doctor appointment/)).toBeTruthy();
+  excusedView.unmount();
+
+  render(
+    tree(true, {
+      ...attendanceOccurrence,
+      tutees: [
+        {
+          id: "remaining",
+          name: "Remaining Learner",
+          excuse: {
+            id: "ex-2",
+            status: "PENDING_TUTOR",
+            isLate: true,
+            reason: "Sudden fever",
+            submittedAt: new Date("2026-10-26T06:00:00Z"),
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        },
+      ],
+    }),
+  );
+  const pendingSelect = screen.getByLabelText<HTMLSelectElement>(
+    "Remaining Learner tutor.attendance.tuteeAttendance",
+  );
+  expect([...pendingSelect.options].map((o) => o.value)).toEqual([
+    "EXCUSED_ABSENT",
+    "UNEXCUSED_ABSENT",
+    "PRESENT",
+  ]);
+  expect(screen.getByText(/Sudden fever/)).toBeTruthy();
 });
 
 it("prompts via Edit/Submit popup when the tutor edits the time to an odd hour", async () => {
@@ -488,14 +545,9 @@ it("invalidates tutor history, schedule history, and discipline caches after sav
   expect(mocks.invalidateDiscipline).toHaveBeenCalledOnce();
 });
 
-it("gives excused-absence and disciplinary-card reasons persistent visible labels with FieldRequirement outside FieldError (#1025, #1041)", async () => {
+it("gives disciplinary-card reasons persistent visible labels with FieldRequirement outside FieldError (#1025, #1041)", async () => {
   mocks.disciplineFeature = true;
   render(tree());
-
-  const tuteeSelect = screen.getByLabelText<HTMLSelectElement>(
-    "Remaining Learner tutor.attendance.tuteeAttendance",
-  );
-  fireEvent.change(tuteeSelect, { target: { value: "EXCUSED_ABSENT" } });
 
   const cardSelect = screen.getByLabelText<HTMLSelectElement>(
     "Remaining Learner tutor.attendance.cardsTitle",
@@ -505,7 +557,7 @@ it("gives excused-absence and disciplinary-card reasons persistent visible label
   const reasonInputs = screen.getAllByLabelText<HTMLInputElement>(
     /Remaining Learner tutor\.attendance\.reasonRequired/,
   );
-  expect(reasonInputs).toHaveLength(2);
+  expect(reasonInputs).toHaveLength(1);
   for (const input of reasonInputs) {
     expect(input.getAttribute("placeholder")).toBeNull();
     const label = document.querySelector<HTMLLabelElement>(
@@ -596,8 +648,20 @@ it("auto-hides time, room, and rating fields for TUTOR_ABSENT or all-tutees-abse
     tree(true, {
       ...attendanceOccurrence,
       tutees: [
-        { id: "tutee-1", name: "First Learner" },
-        { id: "tutee-2", name: "Second Learner" },
+        {
+          id: "tutee-1",
+          name: "First Learner",
+          excuse: {
+            id: "ex-first",
+            status: "PENDING_TUTOR",
+            isLate: true,
+            reason: "Sick",
+            submittedAt: new Date("2026-10-26T06:00:00Z"),
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        },
+        { id: "tutee-2", name: "Second Learner", excuse: null },
       ],
     }),
   );
@@ -631,7 +695,7 @@ it("auto-hides time, room, and rating fields for TUTOR_ABSENT or all-tutees-abse
   ).toBe("01:45");
   expect(screen.getAllByRole("radio")).toHaveLength(25);
 
-  // Marking only one of two tutees absent keeps time, room, and ratings visible.
+  // Approving First Learner's late excuse keeps time, room, and ratings visible while Second Learner is PRESENT.
   fireEvent.change(
     screen.getByLabelText("First Learner tutor.attendance.tuteeAttendance"),
     { target: { value: "EXCUSED_ABSENT" } },
@@ -650,10 +714,6 @@ it("auto-hides time, room, and rating fields for TUTOR_ABSENT or all-tutees-abse
   expect(screen.queryAllByRole("radio")).toHaveLength(0);
 
   // Submitting all-absent does not open odd-hour confirmation popup and sends 00:00–00:00 with stripped ratings/room.
-  fireEvent.change(
-    screen.getByLabelText(/First Learner tutor\.attendance\.reasonRequired/),
-    { target: { value: "Sick" } },
-  );
   fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
     target: { value: "No students attended" },
   });

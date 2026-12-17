@@ -33,6 +33,9 @@ import {
   type TransactionDb,
 } from "./transactions";
 
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
+import { signupVerificationWindowMs } from "~/lib/program-timing";
+
 export const VERIFICATION_WEEK_MS = 7 * 24 * 60 * 60_000;
 const EXPIRE_STUDENT_REQUESTS_BATCH_LIMIT = 100;
 
@@ -526,11 +529,15 @@ export async function stampStudentAssignment(
   tuteeId: string,
 ) {
   const now = new Date();
+  const timing = await getProgramTimingSettings(tx);
+  const windowMs = signupVerificationWindowMs(
+    timing.signupVerificationWindowDays,
+  );
   await tx.studentSurvey.updateMany({
     where: { tuteeId, state: "OPEN", firstAssignedAt: null },
     data: {
       firstAssignedAt: now,
-      verificationDueAt: new Date(+now + VERIFICATION_WEEK_MS),
+      verificationDueAt: new Date(+now + windowMs),
     },
   });
 }

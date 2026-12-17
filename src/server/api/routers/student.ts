@@ -33,12 +33,15 @@ import {
 } from "~/lib/policy-evidence";
 import { consumeStudentAction } from "~/server/student-workflow";
 import { ownedStudentIds } from "~/server/student-ownership";
-import { supersededPairingIds } from "~/server/participant-execution";
+import {
+  executionParticipantId,
+  executionSourceIdsBatch,
+  supersededPairingIds,
+} from "~/server/participant-execution";
 import { notifyAdmins, notifyUsers } from "~/server/notifications/create";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
-import { executionParticipantId } from "~/server/participant-execution";
 import {
   lockLegacySignupReview,
   lockStudentRequestReview,
@@ -48,6 +51,7 @@ import { requireSchoolParticipation } from "~/server/school-departure";
 import { safeAuditSnapshot } from "~/server/audit/evidence";
 
 import { getProgramTimeZone } from "~/server/program/time-zone";
+import { getProgramTimingSettings } from "~/server/program/timing-settings";
 import { programDateKey, programDayEnd } from "~/lib/program-time";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import {
@@ -233,9 +237,10 @@ export function appealDeadline(
   date: Date,
   overrides: readonly SchoolCalendarOverride[] = [],
   timeZone = DEFAULT_TIME_ZONE,
+  windowSchoolDays = 5,
 ) {
   const day = new Date(`${programDateKey(date, timeZone)}T00:00:00Z`);
-  for (let remaining = 5; remaining > 0;) {
+  for (let remaining = Math.max(1, windowSchoolDays); remaining > 0;) {
     day.setUTCDate(day.getUTCDate() + 1);
     // Timetable substitutions never change counting; reset overrides use ordinary weekdays.
     if (
@@ -573,6 +578,7 @@ export const studentRouter = createTRPCRouter({
                     select: {
                       tuteeId: true,
                       status: true,
+                      absenceReason: true,
                       session: {
                         select: {
                           id: true,
@@ -632,7 +638,14 @@ export const studentRouter = createTRPCRouter({
             ...(student?.pairings.map((row) => row.pairingId) ?? []),
           ]),
         ];
-        const [calendar, appealedCardIds, consolidatedSessions, supersededList] =
+        const [
+          calendar,
+          appealedCardIds,
+          consolidatedSessions,
+          supersededList,
+          timing,
+          selfExcuses,
+        ] =
           await Promise.all([
             cards.length
               ? tx.schoolCalendarDay.findMany({
@@ -671,6 +684,7 @@ export const studentRouter = createTRPCRouter({
                       select: {
                         tuteeId: true,
                         status: true,
+                        absenceReason: true,
                         session: {
                           select: {
                             id: true,
@@ -696,6 +710,59 @@ export const studentRouter = createTRPCRouter({
             // A transfer retains the original assignment for attendance. Both current
             // schedule views omit those originals, including independently owned profiles.
             supersededPairingIds(tx, candidates),
+            getProgramTimingSettings(tx),
+            owned.length && typeof tx.sessionTuteeExcuse?.findMany === "function"
+              ? executionSourceIdsBatch(tx, "TUTEE", owned).then((sourceMap) => {
+                  const excuseTuteeIds = [
+                    ...new Set([...owned, ...[...sourceMap.values()].flat()]),
+                  ];
+                  return tx.sessionTuteeExcuse.findMany({
+                    where: {
+                      tuteeId: { in: excuseTuteeIds },
+                      status: {
+                        in: ["EXCUSED", "APPROVED", "PENDING_TUTOR", "REJECTED"],
+                      },
+                      cohort: {
+                        status: "SCHEDULED",
+                        sessions: { none: {} },
+                        refreshSuppressed: false,
+                        sourceInvalidated: false,
+                        participants: {
+                          some: {
+                            tuteeId: { in: excuseTuteeIds },
+                            status: "SCHEDULED",
+                          },
+                        },
+                      },
+                    },
+                    orderBy: [{ cohort: { startsAt: "desc" } }, { id: "desc" }],
+                    take: 20,
+                    select: {
+                      id: true,
+                      cohortId: true,
+                      status: true,
+                      isLate: true,
+                      reason: true,
+                      submittedAt: true,
+                      reviewedAt: true,
+                      reviewNote: true,
+                      cohort: {
+                        select: {
+                          date: true,
+                          startsAt: true,
+                          endsAt: true,
+                          plan: {
+                            select: {
+                              assignments: { select: { subject: true } },
+                              tutor: { select: { englishName: true } },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  });
+                })
+              : Promise.resolve([]),
           ]);
         const allBlockSessionIds = [
           ...new Set(consolidatedSessions.flatMap((block) => block.sessionIds)),
@@ -735,6 +802,7 @@ export const studentRouter = createTRPCRouter({
           schedule: schedule.filter((row) => !superseded.has(row.id)),
           sessions: consolidatedSessions.map((block) => ({
             status: block.status,
+            absenceReason: block.absenceReason ?? null,
             session: block.session,
             feedback: selectBlockFeedback(
               block.session.id,
@@ -743,9 +811,31 @@ export const studentRouter = createTRPCRouter({
             ),
           })),
           sessionsMore,
+          selfExcuses: selfExcuses.map((excuse) => ({
+            id: excuse.id,
+            cohortId: excuse.cohortId,
+            status: excuse.status,
+            isLate: excuse.isLate,
+            reason: excuse.reason,
+            submittedAt: excuse.submittedAt,
+            reviewedAt: excuse.reviewedAt,
+            reviewNote: excuse.reviewNote,
+            date: excuse.cohort.date,
+            startsAt: excuse.cohort.startsAt,
+            endsAt: excuse.cohort.endsAt,
+            subjects: [
+              ...new Set(excuse.cohort.plan.assignments.map((a) => a.subject)),
+            ],
+            tutorName: excuse.cohort.plan.tutor.englishName,
+          })),
           cards: cards.map((c) => ({
             ...c,
-            deadline: appealDeadline(c.createdAt, calendar, timeZone),
+            deadline: appealDeadline(
+              c.createdAt,
+              calendar,
+              timeZone,
+              timing.cardAppealWindowSchoolDays,
+            ),
             hasExistingAppeal: appealedCards.has(c.id),
             existingAppealState: appealedCardStates.get(c.id) ?? null,
           })),
@@ -1100,6 +1190,7 @@ export const studentRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "This card has already been invalidated.",
           });
+        const timing = await getProgramTimingSettings(tx);
         const timeZone = await getProgramTimeZone(tx);
         const cardDateKey = programDateKey(card.createdAt, timeZone);
         const calendar = await tx.schoolCalendarDay.findMany({
@@ -1107,11 +1198,20 @@ export const studentRouter = createTRPCRouter({
             date: { gte: cardDateKey, lte: shiftDateKey(cardDateKey, 366) },
           },
         });
-        if (appealDeadline(card.createdAt, calendar, timeZone) < new Date())
+        if (
+          appealDeadline(
+            card.createdAt,
+            calendar,
+            timeZone,
+            timing.cardAppealWindowSchoolDays,
+          ) < new Date()
+        )
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
-              "The five-school-day appeal window has ended. Contact the team.",
+              timing.cardAppealWindowSchoolDays === 5
+                ? "The five-school-day appeal window has ended. Contact the team."
+                : `The ${timing.cardAppealWindowSchoolDays}-school-day appeal window has ended. Contact the team.`,
           });
         const existing = await tx.studentAppeal.findFirst({
           where: { cardId: card.id },

@@ -1555,6 +1555,10 @@ export async function proposalTargets(
   if (operation === "program.setTimeZone" && !options?.prelockedScope) {
     await lockNextRecruitment(client);
   }
+  if (operation === "program.setTimingSettings" && !options?.prelockedScope) {
+    await lockUsernameNamespace(client);
+    await lockEntity(client, "program:timing-settings");
+  }
   if (operation === "program.setFeaturePending" && !options?.prelockedScope) {
     const featureKey = z.nativeEnum(ProgramFeatureKey).parse(fields.key);
     if (featureKey === "QUARTER_SYSTEM") await lockNextRecruitment(client);
@@ -3019,6 +3023,16 @@ export async function proposalTargets(
           "The program time zone changed. Reload and review the latest setting.",
       });
     }
+    if (
+      operation === "program.setTimingSettings" &&
+      typeof fields.expectedVersion === "number" &&
+      (settings?.timingIntervalsVersion ?? 0) !== fields.expectedVersion
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Time interval settings changed. Reload and try again.",
+      });
+    }
     targets.programSettings = settings;
   }
   if (primary === "ProgramFeature") {
@@ -3756,6 +3770,9 @@ export async function queueProposal(
         }
         if (operation === "program.setSecondaryEmailBinding") {
           await lockEntity(tx, "secondary-email-binding-setting");
+        }
+        if (operation === "program.setTimingSettings") {
+          await lockEntity(tx, "program:timing-settings");
         }
         if (QUEUE_LEADERSHIP_OPERATIONS.has(operation)) {
           await lockEntity(tx, "program:leadership");
