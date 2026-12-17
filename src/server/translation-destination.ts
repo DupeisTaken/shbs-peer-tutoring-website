@@ -110,8 +110,18 @@ export function withTranslationWrite<T>(
   });
 }
 
-/** Snapshot only the text that can be overwritten. Parent existence detects deletion;
- * the full page-title map matters because that mutation writes the whole JSON value. */
+async function destinationLanguage(db: TransactionDb, locale: string) {
+  return isLocale(locale)
+    ? "builtin"
+    : await db.language.findUnique({
+        where: { code: locale },
+        select: { code: true, createdAt: true },
+      });
+}
+
+/** Snapshot only the text that can be overwritten. Parent and custom-language existence detect
+ * deletion (or recreate with a fresh timestamp); the full page-title map matters because that
+ * mutation writes the whole JSON value. */
 async function destination(
   db: TransactionDb,
   operation: string,
@@ -119,16 +129,12 @@ async function destination(
 ) {
   const fields = z.record(z.string(), z.unknown()).parse(payload);
   const locale = z.string().parse(fields.locale);
+  const language = await destinationLanguage(db, locale);
   switch (operation) {
     case "localization.setString": {
       const key = z.string().parse(fields.key);
       return {
-        language: isLocale(locale)
-          ? "builtin"
-          : await db.language.findUnique({
-              where: { code: locale },
-              select: { code: true, createdAt: true },
-            }),
+        language,
         value: await db.messageOverride.findUnique({
           where: { locale_key: { locale, key } },
         }),
@@ -141,13 +147,17 @@ async function destination(
           code: "BAD_REQUEST",
           message: "Unknown content key.",
         });
-      return db.homeContent.findUnique({
-        where: { key_locale: { key, locale: storageLocale(key, locale) } },
-      });
+      return {
+        language,
+        value: await db.homeContent.findUnique({
+          where: { key_locale: { key, locale: storageLocale(key, locale) } },
+        }),
+      };
     }
     case "home.setNewsTranslation": {
       const postId = z.string().parse(fields.postId);
       return {
+        language,
         parent: await db.newsPost.findUnique({
           where: { id: postId },
           select: { id: true },
@@ -160,6 +170,7 @@ async function destination(
     case "home.setSectionTranslation": {
       const sectionId = z.string().parse(fields.sectionId);
       return {
+        language,
         parent: await db.landingSection.findUnique({
           where: { id: sectionId },
           select: { id: true },
@@ -170,10 +181,13 @@ async function destination(
       };
     }
     case "home.setPageTitle":
-      return db.customPage.findUnique({
-        where: { id: z.string().parse(fields.id) },
-        select: { id: true, title: true },
-      });
+      return {
+        language,
+        page: await db.customPage.findUnique({
+          where: { id: z.string().parse(fields.id) },
+          select: { id: true, title: true },
+        }),
+      };
     default:
       throw new TRPCError({
         code: "BAD_REQUEST",
@@ -187,15 +201,53 @@ export async function translationBaseline(
   operation: string,
   payload: unknown,
 ) {
-  if (operation === "localization.setString")
-    await requireTranslationLocale(
-      db,
-      z.object({ locale: z.string() }).parse(payload).locale,
-    );
+  await requireTranslationLocale(
+    db,
+    z.object({ locale: z.string() }).parse(payload).locale,
+  );
   return {
     version: 1 as const,
     fingerprint: fingerprint(await destination(db, operation, payload)),
   };
+}
+
+/** Validate the stored locale (and ICU/key rules for UI strings) before approving any draft. */
+export async function assertTranslationDraftLocaleAndContent(
+  db: TransactionDb,
+  operation: string,
+  payload: unknown,
+) {
+  if (operation === "localization.setString") {
+    const parsed = z
+      .object({ locale: z.string(), key: z.string(), value: z.string() })
+      .safeParse(payload);
+    if (!parsed.success)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "This stored translation is invalid. Reject it and submit a corrected draft.",
+        cause: parsed.error,
+      });
+    const locale = await requireTranslationLocale(db, parsed.data.locale);
+    validateInterfaceMessage(locale, parsed.data.key, parsed.data.value);
+    return;
+  }
+  if (
+    operation === "home.setContent" ||
+    operation === "home.setNewsTranslation" ||
+    operation === "home.setSectionTranslation" ||
+    operation === "home.setPageTitle"
+  ) {
+    const parsed = z.object({ locale: z.string() }).safeParse(payload);
+    if (!parsed.success)
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message:
+          "This stored translation is invalid. Reject it and submit a corrected draft.",
+        cause: parsed.error,
+      });
+    await requireTranslationLocale(db, parsed.data.locale);
+  }
 }
 
 /** A deleted page has no current text to reload. Keep its draft rejectable. */
@@ -204,10 +256,13 @@ async function assertPageTitleTranslationTarget(
   operation: string,
   payload: unknown,
 ) {
-  if (
-    operation === "home.setPageTitle" &&
-    (await destination(db, operation, payload)) === null
-  )
+  if (operation !== "home.setPageTitle") return;
+  const fields = z.record(z.string(), z.unknown()).parse(payload);
+  const page = await db.customPage.findUnique({
+    where: { id: z.string().parse(fields.id) },
+    select: { id: true },
+  });
+  if (!page)
     throw new TRPCError({
       code: "CONFLICT",
       message: TRANSLATION_PAGE_MISSING,
@@ -236,20 +291,11 @@ export async function assertTranslationReviewTarget(
     const draft = await tx.translationDraft.findUnique({ where: { id } });
     if (draft?.state === "PENDING") {
       await assertPageTitleTranslationTarget(tx, draft.operation, draft.payload);
-      if (draft.operation === "localization.setString") {
-        const payload = z
-          .object({ locale: z.string(), key: z.string(), value: z.string() })
-          .safeParse(draft.payload);
-        if (!payload.success)
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "This stored translation is invalid. Reject it and submit a corrected draft.",
-            cause: payload.error,
-          });
-        const locale = await requireTranslationLocale(tx, payload.data.locale);
-        validateInterfaceMessage(locale, payload.data.key, payload.data.value);
-      }
+      await assertTranslationDraftLocaleAndContent(
+        tx,
+        draft.operation,
+        draft.payload,
+      );
     }
   });
 }

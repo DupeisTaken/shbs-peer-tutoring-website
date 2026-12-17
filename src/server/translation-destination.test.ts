@@ -4,7 +4,10 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "./db";
 import { createCaller } from "./api/root";
 import { databaseScope } from "./db-scope";
-import { TRANSLATION_BASELINE } from "./translation-destination";
+import {
+  TRANSLATION_BASELINE,
+  assertTranslationReviewTarget,
+} from "./translation-destination";
 import { proposeTranslation } from "./translation-drafts";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -835,4 +838,196 @@ it("reports exact hasMore pagination boundary for 30 vs 31 translation drafts (#
   const page1 = await admin().translationReview.list({ page: 1 });
   expect(page1.items).toHaveLength(1);
   expect(page1.hasMore).toBe(false);
+});
+
+const writeForLocale = (
+  target: Target,
+  locale: string,
+  value: string,
+  staff = false,
+) => {
+  const caller = staff ? admin() : translator();
+  switch (target) {
+    case "message":
+      return caller.localization.setString({
+        locale,
+        key: "common.save",
+        value,
+      });
+    case "content":
+      return caller.home.setContent({ locale, key: "tagline", value });
+    case "news":
+      return caller.home.setNewsTranslation({
+        postId: "translation-news",
+        locale,
+        title: value,
+        body: "Body",
+      });
+    case "section":
+      return caller.home.setSectionTranslation({
+        sectionId: "translation-section",
+        locale,
+        title: value,
+        body: "Body",
+      });
+    case "page":
+      return caller.home.setPageTitle({
+        id: "translation-page",
+        locale,
+        value,
+      });
+  }
+};
+
+for (const target of targets) {
+  it(
+    target +
+      ": rejects unknown or deleted custom locales on keyless direct and draft writes (#1261)",
+    async () => {
+      await expect(
+        writeForLocale(target, "xx-missing", "Must not persist", true),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        writeForLocale(target, "xx-missing", "Must not propose", false),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await db.translationDraft.count()).toBe(0);
+      expect(
+        await db.homeContent.count({ where: { locale: "xx-missing" } }),
+      ).toBe(0);
+      expect(
+        await db.newsTranslation.count({ where: { locale: "xx-missing" } }),
+      ).toBe(0);
+      expect(
+        await db.landingSectionTranslation.count({
+          where: { locale: "xx-missing" },
+        }),
+      ).toBe(0);
+      expect(
+        (
+          await db.customPage.findUniqueOrThrow({
+            where: { id: "translation-page" },
+          })
+        ).title,
+      ).toEqual({ en: "Original" });
+    },
+  );
+
+  it(
+    target +
+      ": deleting (or deleting and recreating) a custom language blocks pending draft approval while keeping rejection available (#1261)",
+    async () => {
+      await db.language.create({
+        data: { code: "zz", label: "Custom Language" },
+      });
+      await writeForLocale(target, "zz", "Custom proposal");
+      const draft = await latest();
+
+      await admin().i18n.deleteLanguage({ code: "zz" });
+      await expect(approve(draft)).rejects.toThrow("destination text changed");
+      expect((await latest()).state).toBe("PENDING");
+
+      // Coordinator queue admission runs lockTranslationReviewDecision -> assertTranslationCurrent first
+      // and rejects with CONFLICT without creating an ApprovalRequest; assertTranslationReviewTarget also
+      // independently enforces BAD_REQUEST for deleted custom locales on replay/preflight.
+      await db.user.update({
+        where: { id: "translation-author" },
+        data: { role: "COORDINATOR", canTranslate: false },
+      });
+      await expect(
+        user("translation-author", "COORDINATOR").translationReview.decide({
+          id: draft.id,
+          approve: true,
+          expectedUpdatedAt: draft.updatedAt,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await db.approvalRequest.count()).toBe(0);
+      await expect(
+        assertTranslationReviewTarget(db, "translationReview.decide", {
+          id: draft.id,
+          approve: true,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      // Even re-creating the same language code with a fresh createdAt cannot revive the pre-deletion draft.
+      await db.language.create({
+        data: {
+          code: "zz",
+          label: "Recreated Language",
+          createdAt: new Date(Date.now() + 60_000),
+        },
+      });
+      await expect(approve(draft)).rejects.toThrow("destination text changed");
+
+      // No orphaned custom-locale rows were published.
+      expect(
+        await db.messageOverride.count({ where: { locale: "zz" } }),
+      ).toBe(0);
+      expect(await db.homeContent.count({ where: { locale: "zz" } })).toBe(0);
+      expect(
+        await db.newsTranslation.count({ where: { locale: "zz" } }),
+      ).toBe(0);
+      expect(
+        await db.landingSectionTranslation.count({ where: { locale: "zz" } }),
+      ).toBe(0);
+      expect(
+        (
+          await db.customPage.findUniqueOrThrow({
+            where: { id: "translation-page" },
+          })
+        ).title,
+      ).toEqual({ en: "Original" });
+
+      // Draft remains rejectable so the queue cannot stall.
+      await admin().translationReview.decide({
+        id: draft.id,
+        approve: false,
+        expectedUpdatedAt: draft.updatedAt,
+      });
+      expect((await latest()).state).toBe("REJECTED");
+    },
+  );
+}
+
+it("rejects direct proposeTranslation calls with unknown locales across all home.* operations (#1261)", async () => {
+  const cases: Array<[string, Record<string, string>]> = [
+    [
+      "home.setContent",
+      { locale: "xx-missing", key: "tagline", value: "Draft" },
+    ],
+    [
+      "home.setNewsTranslation",
+      {
+        postId: "translation-news",
+        locale: "xx-missing",
+        title: "Title",
+        body: "Body",
+      },
+    ],
+    [
+      "home.setSectionTranslation",
+      {
+        sectionId: "translation-section",
+        locale: "xx-missing",
+        title: "Title",
+        body: "Body",
+      },
+    ],
+    [
+      "home.setPageTitle",
+      { id: "translation-page", locale: "xx-missing", value: "Title" },
+    ],
+  ];
+  for (const [operation, payload] of cases) {
+    await expect(
+      db.$transaction((tx) =>
+        proposeTranslation(
+          tx,
+          { role: "STUDENT", user: { id: "translation-author" } },
+          operation,
+          payload,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  }
+  expect(await db.translationDraft.count()).toBe(0);
 });

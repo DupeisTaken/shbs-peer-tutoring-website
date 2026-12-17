@@ -1153,6 +1153,17 @@ export async function proposalTargets(
         });
       }
     }
+    if (typeof fields.slug === "string" && fields.slug.trim()) {
+      const { isReservedPageSlug, reservedPageSlugMessage } = await import(
+        "./home/slugs"
+      );
+      if (isReservedPageSlug(fields.slug)) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: reservedPageSlugMessage(fields.slug),
+        });
+      }
+    }
   }
   if (operation === "home.updatePage") {
     const id = z.string().parse(fields.id);
@@ -1160,7 +1171,7 @@ export async function proposalTargets(
     await lockEntity(client, "home:page-slugs");
     const existing = await client.customPage.findUnique({
       where: { id },
-      select: { updatedAt: true },
+      select: { slug: true, updatedAt: true },
     });
     if (!existing) {
       throw new TRPCError({ code: "NOT_FOUND" });
@@ -1174,6 +1185,22 @@ export async function proposalTargets(
         throw new TRPCError({
           code: "CONFLICT",
           message: "This custom page changed. Reload before saving.",
+        });
+      }
+    }
+    if (typeof fields.slug === "string" && fields.slug.trim()) {
+      const { ABOUT_PAGE_SLUG } = await import("~/lib/about-content");
+      const { isReservedPageSlug, reservedPageSlugMessage } = await import(
+        "./home/slugs"
+      );
+      if (
+        isReservedPageSlug(fields.slug, {
+          allowAboutSlug: existing.slug === ABOUT_PAGE_SLUG,
+        })
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: reservedPageSlugMessage(fields.slug),
         });
       }
     }
@@ -3226,6 +3253,12 @@ export async function proposalTargets(
       operation === "admin.deletePolicyLocale"
     ) {
       await lockEntity(client, `policy:${slug}`);
+    }
+    if (operation === "admin.upsertPolicy") {
+      const { requireTranslationLocale } = await import(
+        "./translation-destination"
+      );
+      await requireTranslationLocale(client, locale);
     }
     const policyRows = await client.policyDocument.findMany({
       where: { slug, locale },
