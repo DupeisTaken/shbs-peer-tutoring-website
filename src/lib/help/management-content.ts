@@ -130,10 +130,10 @@ export const managementArticles: HelpArticle[] = [
     screenshot: "admin-requests",
     steps: [
       [
-        t("Choose the request tab", "选择申请标签页"),
+        t("Choose the request tab and inspect details", "选择申请标签页并查看详情"),
         t(
-          "Open Signup Requests → Needs matching. Find the student in the list and expand the request. Check its source and verification labels, subject choices, available times and current answer revisions.",
-          "打开报名申请→待匹配。在列表中找到学习伙伴并展开申请。核对来源和验证标记、科目志愿、可用时间及当前答案修订。",
+          "Open Signup Requests → Needs matching (use Request filter to switch between Open, Unverified, Invalid, and All). Expand a student's card to review subject choices and any missing-phone warning, or choose Details to open Signup Details with Submission info, Contact details (phone, preferred reach, email with Copy email, and any missing-phone warning—hidden for read-only observers), the weekday-grouped Availability grid, and staff shortcuts. Use the card's Actions menu for View account, Resend setup link (on unconfirmed open requests), Edit signup answers, and Flag invalid.",
+          "打开“报名请求”→“待匹配”（可用“申请筛选”在“有效”“未验证”“无效”“全部”之间切换）。展开学习伙伴卡片查看科目志愿及缺失电话提示，或点击“详情”打开“报名详情”对话框，查看“提交信息”、“联系方式”（电话、首选联系方式、带“复制邮箱”按钮的邮箱及缺失电话提示，只读观察员不可见）、按星期分组的“可用时间”网格以及快捷入口。使用卡片上的“操作”菜单可进行“查看账号”、“重发设置链接”（未确认的未结申请）、“编辑报名回答”及“标记为无效”。",
         ),
       ],
       [
@@ -168,8 +168,8 @@ export const managementArticles: HelpArticle[] = [
         "自助报名、工作人员录入及早期报名描述来源。早期报名表示来源不明，不代表更早的优先级。已验证问卷保留原始提交优先级。",
       ),
       t(
-        "For routine changes after signup, rely on ordinary participant and review workflows first: student self-edits on /student for details, availability or unassigned choices, tutor schedule-conflict reviews, or reviewed withdrawal requests. Treat management Edit signup answers strictly as a last-resort Admin/Head override (Coordinators can only propose via Management Actions) because changing an assigned subject releases its current assignment after a 5-second consequence review.",
-        "报名后的日常变更应优先通过常规流程处理：学习伙伴在 /student 自行编辑信息、可用时间或未分配志愿，辅导伙伴提交排课冲突审核，或按流程提交退出申请。管理端的编辑报名回答仅作为最后手段由管理员或负责人使用（协调员只能在管理操作中提出申请），因为修改已分配科目会在 5 秒后果复核后解除对应当前安排。",
+        "For routine changes after signup, rely on ordinary participant and review workflows first: student self-edits on /student for details, availability or unassigned choices, tutor schedule-conflict reviews, or reviewed withdrawal requests. Treat management Actions → Edit signup answers (also reachable from the Details dialog) strictly as a last-resort Admin/Head override (Coordinators can only propose via Management Actions) because changing an assigned subject releases its current assignment after a 5-second consequence review.",
+        "报名后的日常变更应优先通过常规流程处理：学习伙伴在 /student 自行编辑信息、可用时间或未分配志愿，辅导伙伴提交排课冲突审核，或按流程提交退出申请。管理端的“操作”→“编辑报名回答”（也可从“详情”对话框进入）仅作为最后手段由管理员或负责人使用（协调员只能在管理操作中提出申请），因为修改已分配科目会在 5 秒后果复核后解除对应当前安排。",
       ),
     ],
     troubleshooting: [
@@ -185,7 +185,11 @@ export const managementArticles: HelpArticle[] = [
       },
     ],
     sources: [
+      "src/app/(admin)/admin/requests/page.tsx",
       "src/app/(admin)/admin/requests/student-request-board.tsx",
+      "src/app/(admin)/admin/requests/request-queue-filter.tsx",
+      "src/app/_components/request-contact-dialog.tsx",
+      "src/app/_components/request-account-dialog.tsx",
       "src/server/api/routers/student-workflow.ts",
       "src/server/tutor-workload.ts",
     ],
@@ -194,6 +198,13 @@ export const managementArticles: HelpArticle[] = [
       "Assigned",
       "Needs review",
       "Closed",
+      "Request filter",
+      "Signup Details dialog",
+      "missing-phone warning",
+      "availability timetable",
+      "Actions menu",
+      "View account",
+      "Resend setup link",
       "request provenance",
       "Select tutor",
       "qualification warning",
@@ -217,15 +228,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Inspect the exact request", "检查具体申请"),
         t(
-          "Open Signup Requests or Tutor Applications. Use Request validity to find flagged or unflagged entries, then open the request before making a change.",
-          "打开报名申请或辅导伙伴申请。使用申请有效性筛选已标记或未标记条目，变更前先打开具体申请。",
+          "Open Signup Requests or Tutor Applications. Use Request filter (Open, Unverified, Invalid, All) on Signup Requests—or Request validity on Tutor Applications—to locate flagged or unflagged entries. On Signup Requests, open Details if you need to check submission info, contact details or availability before making a change.",
+          "打开“报名请求”或“辅导伙伴申请”。在“报名请求”中使用“申请筛选”（有效、未验证、无效、全部），或在“辅导伙伴申请”中使用“申请有效性”定位已标记或未标记条目。在“报名请求”中，变更前可先打开“详情”核对提交信息、联系方式或可用时间。",
         ),
       ],
       [
         t("Explain the flag or correction", "说明标记或修正原因"),
         t(
-          "Choose Flag invalid or Review invalid flag → Clear invalid flag. Enter a reason suitable for the submitter to read, review the named entry, then save or submit for review.",
-          "选择标记无效，或查看无效标记→清除无效标记。填写适合申请人阅读的原因，核对具体条目后保存或提交审核。",
+          "On Signup Requests, open the card's Actions menu and choose Flag invalid or Review invalid flag → Clear invalid flag (on Tutor Applications these controls appear directly on the card). Enter a reason suitable for the submitter to read, review the named entry, then save or submit for review.",
+          "在“报名请求”中打开卡片上的“操作”菜单，选择“标记为无效”或“查看无效标记”→“清除无效标记”（在“辅导伙伴申请”中这些按钮直接显示在卡片上）。填写适合申请人阅读的原因，核对具体条目后保存或提交审核。",
         ),
       ],
       [
@@ -268,6 +279,8 @@ export const managementArticles: HelpArticle[] = [
     sources: [
       "src/app/_components/request-invalidity-controls.tsx",
       "src/app/_components/request-invalidity.tsx",
+      "src/app/(admin)/admin/requests/student-request-board.tsx",
+      "src/app/(admin)/admin/requests/request-queue-filter.tsx",
       "src/app/(admin)/admin/requests/request-email-status.ts",
     ],
     covers: [
@@ -303,22 +316,22 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Confirm ordinary paths cannot resolve it", "确认常规流程无法解决"),
         t(
-          "Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment is enough. Only if an extraordinary override is needed, open the student's request and choose Edit signup answers, then compare current answers with the retained original signature and policy revision.",
-          "先确认学习伙伴能否在 /student 自行修改信息、可用时间或未分配志愿，是否适用辅导伙伴排课冲突审核或退出审核，或仅使用解除安排即可。仅在确需例外覆盖时，打开学习伙伴申请并选择编辑报名回答，将当前回答与保留的原签名及政策版本对照。",
+          "Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment beside the assigned subject is enough. Open Details to inspect submission info, contact details (including any missing-phone warning) and the availability grid. Only if an extraordinary override is needed, open Actions → Edit signup answers (also available from the Details dialog footer), then compare current answers with the retained original signature and policy revision.",
+          "先确认学习伙伴能否在 /student 自行修改信息、可用时间或未分配志愿，是否适用辅导伙伴排课冲突审核或退出审核，或仅使用已分配科目旁的“解除安排”即可。可打开“详情”核对提交信息、联系方式（含缺失电话提示）与可用时间网格。仅在确需例外覆盖时，打开“操作”→“编辑报名回答”（也可从“详情”对话框底部进入），将当前回答与保留的原签名及政策版本对照。",
         ),
       ],
       [
         t("Edit only the necessary answers", "仅修改必要回答"),
         t(
           "Update only the required fields in Edit signup answers and check which subjects are already assigned. Changing or removing an assigned subject is high-consequence: saving will automatically release that subject's current assignment.",
-          "在编辑报名回答中仅更新必要字段，并核对哪些科目已分配。更改或移除已分配科目影响重大：保存会自动解除该科目的当前安排。",
+          "在“编辑报名回答”中仅更新必要字段，并核对哪些科目已分配。更改或移除已分配科目影响重大：保存会自动解除该科目的当前安排。",
         ),
       ],
       [
         t("Complete the timed consequence review", "完成定时后果复核"),
         t(
           "Choose Review signup changes and wait through the 5-second consequence review. Verify the identified student, changed answers and every assignment that will be released before confirming. Cancel returns to the draft without writing.",
-          "选择复核报名修改并等待 5 秒后果复核。确认前请核对学习伙伴身份、修改后的回答以及将被解除的每一项安排。取消会返回草稿而不写入。",
+          "选择“复核报名修改”并等待 5 秒后果复核。确认前请核对学习伙伴身份、修改后的回答以及将被解除的每一项安排。取消会返回草稿而不写入。",
         ),
       ],
       [
@@ -335,8 +348,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Management Edit signup answers is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.",
-        "管理端的编辑报名回答是最后手段，不是日常操作工具——遵循除项目设置与手动分配外所有管理员或负责人直接修改均属最后手段的总体原则。应用修改需要管理员或负责人权限（协调员只能提交申请等待管理员或负责人审核）并经过 5 秒定时后果复核。修改不会重写共享账号身份、原排队优先级、原政策签名、已完成课程或考勤记录，解除已分配科目必须作为高影响后果明确复核。",
+        "Management Actions → Edit signup answers (also linked from the Details dialog) is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.",
+        "管理端的“操作”→“编辑报名回答”（也可从“详情”对话框进入）是最后手段，不是日常操作工具——遵循除项目设置与手动分配外所有管理员或负责人直接修改均属最后手段的总体原则。应用修改需要管理员或负责人权限（协调员只能提交申请等待管理员或负责人审核）并经过 5 秒定时后果复核。修改不会重写共享账号身份、原排队优先级、原政策签名、已完成课程或考勤记录，解除已分配科目必须作为高影响后果明确复核。",
       ),
     ],
     troubleshooting: [
@@ -349,6 +362,8 @@ export const managementArticles: HelpArticle[] = [
       },
     ],
     sources: [
+      "src/app/(admin)/admin/requests/student-request-board.tsx",
+      "src/app/_components/request-contact-dialog.tsx",
       "src/app/_components/student-signup-editor.tsx",
       "src/server/api/routers/student-workflow.ts",
     ],
@@ -356,6 +371,8 @@ export const managementArticles: HelpArticle[] = [
       "staff signup answer revision",
       "assigned choice release",
       "headUnassign",
+      "Actions menu",
+      "Details dialog shortcut",
       "original versus revised answers",
     ],
   }),
@@ -3987,12 +4004,12 @@ export const managementArticles: HelpArticle[] = [
     slug: "configure-signup-fields",
     category: "administration",
     title: t(
-      "Configure signup fields, names and academics",
-      "配置报名字段、姓名及学业要求",
+      "Configure signup fields, contact options, names and academics",
+      "配置报名字段、联系方式、姓名及学业要求",
     ),
     summary: t(
-      "Set Required/Optional/Hidden fields, name presentation and academic confirmation without rewriting accepted evidence.",
-      "设置必填、可选、隐藏字段、姓名展示及学业确认，同时保留已接受证据。",
+      "Set Required/Optional/Hidden fields, tutee contact methods and samples, name presentation and academic confirmation without rewriting accepted evidence.",
+      "设置必填、可选、隐藏字段、学习伙伴联系方式与示例、姓名展示及学业确认，同时保留已接受证据。",
     ),
     route: "/admin/signup-forms",
     screenshot: "admin-signup-forms",
@@ -4000,62 +4017,71 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose the form and field", "选择表单及字段"),
         t(
-          "Open Signup Forms and choose the intended form, such as Tutor signup. Read the current field requirements and choose Configure on the named row. Select Required, Optional or Hidden for that field.",
-          "打开“报名表”并选择所需表单，例如“辅导伙伴报名”。查看当前字段要求，在对应字段行选择“配置”，再选“必填”“可选”或“隐藏”。",
+          "Open Signup Forms and choose Tutee signup or Tutor signup. Read the current field requirements and choose Configure on a row to set Required, Optional or Hidden. Admin/Head choose Save field to apply directly; Coordinators choose Request Admin Approval.",
+          "打开“报名表设置”并选择“学习伙伴报名”或“辅导伙伴报名”。查看当前字段要求，在对应字段行选择“配置”，设置为“必填”“选填”或“隐藏”。管理员和负责人选择“保存字段”直接生效，协调员选择“申请管理员审批”。",
+        ),
+      ],
+      [
+        t(
+          "Configure tutee contact methods and samples",
+          "配置学习伙伴联系方式与示例",
+        ),
+        t(
+          "On the Tutee signup tab, scroll to Contact Methods and Samples. Customize Phone Sample and Default Contact Sample—leave either blank to keep each language's built-in example. Under Selectable Contact Methods, edit built-in choices (Email, Text / SMS, Phone Call, Other) or choose Add Method (up to 12 methods; at least 1 must remain) to add custom options with a Method Name and optional Sample Placeholder. Toggle Requires phone number on any method that needs a student's phone number, reorder with Move up / Move down, remove extras with Remove, or choose Restore Defaults. Admin/Head choose Save Contact Options to apply immediately to new submissions; Coordinators choose Submit for Approval.",
+          "在“学习伙伴报名”标签页下滚动至“联系方式选项与示例”。可自定义“电话示例”和“默认联系说明示例”，留空时自动使用各语言内置的默认示例。在“可选联系方式”下，可编辑内置选项（邮箱、短信、电话、其他），或点击“添加方式”（最多 12 项，至少保留 1 项）新增自定义方式并填写“方式名称”和可选的“该方式的示例提示”。需要学生填写电话号码的方式请勾选“需要填写电话号码”，也可用“上移”“下移”调整顺序、“移除”删除多余方式或点击“恢复默认”。管理员和负责人点击“保存联系方式设置”立即对新报名生效，协调员点击“提交审批”。",
         ),
       ],
       [
         t("Review name and grade policy", "审核姓名及年级政策"),
         t(
-          "Open Program Settings → Account Settings → Names and Grades. Check the name options in Display preview and review Offered grades for future confirmations. Expand Name Field Requirements to check Latin-letter and other name rules for each account type.",
-          "打开“项目设置”→“账号设置”→“姓名与年级”。在“姓名显示预览”中核对显示选项，并查看未来确认可使用的年级。展开“姓名字段要求”，核对各账号类型的拉丁字母等姓名规则。",
-        ),
-      ],
-      [
-        t("Save the intended scope", "保存预期范围"),
-        t(
-          "Review the intended requirement in the field's Configure dialog. Admin/Head use Save to apply the setting. Coordinators use Submit for approval. Check the field row after a successful save.",
-          "在字段的“配置”对话框中核对所选要求。管理员或负责人选择“保存”应用设置，协调员选择“提交审批”。保存成功后核对对应字段行。",
+          "Review Name Field Requirements below the signup tabs (or open Program Settings → Account Settings → Names and Grades). Check the name options in Display preview, review Offered grades for future confirmations, and verify Latin-letter and other name rules for each account type.",
+          "在报名标签页下方核对“姓名字段要求”（或打开“项目设置”→“账号设置”→“姓名与年级”）。在“姓名显示预览”中核对显示选项，查看未来确认可使用的年级，并核对各账号类型的拉丁字母等姓名规则。",
         ),
       ],
       [
         t("Preview actual signup", "预览实际报名"),
         t(
-          "Open the affected public form after the setting applies. Check the field label, required marker and validation. For a shared account policy change, check the relevant account-profile editor too.",
-          "设置生效后打开对应的公开表单，核对字段标签、必填标记及校验。更改共享账号政策时，也请核对相应的账号资料编辑器。",
+          "Open the affected public form after settings apply. Check field labels, required markers, selectable contact methods, sample placeholders and phone-number validation. For a shared account policy change, check the relevant account-profile editor too.",
+          "设置生效后打开对应的公开表单，核对字段标签、必填标记、可选联系方式、示例提示及电话号码校验。更改共享账号政策时，也请核对相应的账号资料编辑器。",
         ),
       ],
     ],
     expected: t(
-      "Only the reviewed form/profile requirements apply and participant-facing guidance matches them.",
-      "仅经审核表单、资料要求生效，参与者指引与其一致。",
+      "Only the reviewed form, contact-option and profile requirements apply to new submissions, and participant-facing guidance matches them.",
+      "仅经审核的表单、联系方式选项与资料要求对新提交生效，且参与者指引与其一致。",
     ),
     explanation: [
       t(
-        "Name display preferences do not alter original names, usernames or historical signatures. If every name field is hidden, the self-profile explains that state rather than presenting an empty Save form. Failed requirement reads must not substitute guessed defaults.",
-        "姓名展示偏好不改变原姓名、用户名或历史签名。若所有姓名字段隐藏，个人资料会说明状态，而非展示空白保存表单。要求读取失败不能用猜测默认值替代。",
+        "Field, contact-option and name display changes apply to new submissions without rewriting existing submissions, original names, usernames or historical signatures. On tutee signup, selecting a contact method marked Requires phone number requires a phone number (and flags missing phone numbers on Signup Requests). If every name field is hidden, the self-profile explains that state rather than presenting an empty Save form. Failed requirement reads must not substitute guessed defaults.",
+        "字段、联系方式选项和姓名展示变更仅适用于新提交，不会改写已提交记录、原姓名、用户名或历史签名。在学习伙伴报名时，选择勾选了“需要填写电话号码”的联系方式会要求填写电话号码（并在“报名请求”中对缺失电话的记录显示提示）。若所有姓名字段隐藏，个人资料会说明状态，而非展示空白保存表单。要求读取失败不能用猜测默认值替代。",
       ),
     ],
     troubleshooting: [
       {
         problem: t(
-          "A field still appears or saving is blocked",
-          "字段仍出现或保存受阻",
+          "A field or contact option still appears or saving is blocked",
+          "字段或联系方式选项未更新或保存受阻",
         ),
         solution: t(
-          "Confirm form kind, applied versus pending state and current policy read. Retry failed settings reads while keeping your draft; use explicit Reload for version conflicts before making another save.",
-          "确认表单类型、已应用或待审状态及当前政策读取。设置读取失败时保留草稿并重试；版本冲突应明确重载后再保存。",
+          "Confirm form kind, applied versus pending approval state, that every custom contact method has a name, and that the current policy loaded cleanly. Retry failed settings reads while keeping your draft; use explicit Reload for version conflicts before making another save.",
+          "确认表单类型、已生效或待审批状态、每个自定义联系方式都已填写名称，以及当前政策已成功加载。设置读取失败时保留草稿并重试；版本冲突应明确重新加载后再保存。",
         ),
       },
     ],
     sources: [
       "src/app/(admin)/admin/signup-forms/page.tsx",
+      "src/app/_components/signup-contact-settings.tsx",
+      "src/lib/signup-contact-config.ts",
       "src/app/_components/program-name-settings.tsx",
       "src/app/_components/program-profile-settings.tsx",
     ],
     covers: [
       "signup field Required/Optional/Hidden",
       "form-specific requirements",
+      "tutee contact methods",
+      "custom contact channels",
+      "per-method phone requirement",
+      "phone and contact samples",
       "name fields and Latin policy",
       "name display",
       "grade/reference-year confirmation",

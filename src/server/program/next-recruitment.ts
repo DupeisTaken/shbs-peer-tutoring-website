@@ -12,8 +12,29 @@ import { nextPeriod, periodLabel } from "~/lib/period";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { databaseScope } from "~/server/db-scope";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "~/server/transactions";
 import { DEFAULT_FEATURES, type FeatureKey } from "./features";
+
+/** Run a consistent lock-free read-only snapshot in RepeatableRead.
+ * When composing inside a caller-owned transaction or databaseScope, inherits
+ * that boundary without issuing SET TRANSACTION READ ONLY. */
+export async function inReadOnlySnapshot<T>(
+  db: DomainDb,
+  work: (tx: TransactionDb) => Promise<T>,
+): Promise<T> {
+  const ownsTransaction = "$transaction" in db && !databaseScope.getStore();
+  return inTransaction(
+    db,
+    async (tx) => {
+      if (ownsTransaction) {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      }
+      return work(tx);
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+}
 
 /** All period-dependent writers take the period barrier before the source and timezone. */
 export async function lockNextRecruitment(tx: TransactionDb) {
@@ -160,12 +181,10 @@ function readLockedNextRecruitment(tx: TransactionDb) {
   return readNextRecruitmentSnapshot(tx);
 }
 
-/** Admin-only reads use the same lock order as save, mode staging and refresh. */
+/** Read a consistent next-recruitment snapshot in RepeatableRead without taking
+ * exclusive write locks. All write paths still acquire `lockNextRecruitment` authoritatively. */
 export async function readNextRecruitment(db: DomainDb) {
-  return inTransaction(db, async (tx) => {
-    await lockNextRecruitment(tx);
-    return readLockedNextRecruitment(tx);
-  });
+  return inReadOnlySnapshot(db, (tx) => readNextRecruitmentSnapshot(tx));
 }
 
 function assertOpeningFits(opensAt: Date | null, closesAt: Date | null) {
