@@ -42,6 +42,7 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { useReadOnly } from "~/app/_components/read-only";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -230,7 +231,9 @@ export default function UsersPage() {
   };
   const [suspendRefreshing, setSuspendRefreshing] = useState(false);
   const [suspendRefreshFailed, setSuspendRefreshFailed] = useState(false);
+  const suspendRefreshFailedRef = useRef(false);
   const suspendRefreshInFlight = useRef(false);
+  const suspendSubmitting = useRef(false);
   const refreshUsers = () =>
     settleRefreshes([
       () => invalidateAndReport(utils.admin.accounts),
@@ -243,21 +246,39 @@ export default function UsersPage() {
         : []),
     ]);
   const refreshSuspended = async () => {
-    if (suspendRefreshInFlight.current) return;
+    if (suspendRefreshInFlight.current) return false;
     suspendRefreshInFlight.current = true;
     setSuspendRefreshing(true);
     try {
       await refreshUsers();
+      suspendRefreshFailedRef.current = false;
       setSuspendRefreshFailed(false);
+      return true;
     } catch {
+      suspendRefreshFailedRef.current = true;
       setSuspendRefreshFailed(true);
+      return false;
     } finally {
       suspendRefreshInFlight.current = false;
       setSuspendRefreshing(false);
     }
   };
+  const recoverUsersRefresh = async () => {
+    const ok = await refreshSuspended();
+    if (ok) {
+      if (suspendUser.error?.data?.code === "CONFLICT") {
+        suspendUser.reset?.();
+      }
+      if (reinstateUser.error?.data?.code === "CONFLICT") {
+        reinstateUser.reset?.();
+      }
+    }
+  };
   const suspendUser = api.admin.suspendUser.useMutation({
     onSuccess: refreshSuspended,
+    onSettled: () => {
+      suspendSubmitting.current = false;
+    },
   });
   const reinstateUser = api.admin.reinstateUser.useMutation();
   const decideAppeal = api.admin.decideAppeal.useMutation({
@@ -1261,11 +1282,48 @@ export default function UsersPage() {
       {suspensionApprovalId && (
         <QueuedApprovalNotice approvalId={suspensionApprovalId} />
       )}
-      {suspendUser.error && !queuedApprovalId(suspendUser.error) && (
-        <InlineNotice tone="error" announcement="alert">
-          {suspendUser.error.message}
-        </InlineNotice>
-      )}
+      {!suspendRefreshFailed &&
+        suspendUser.error &&
+        !queuedApprovalId(suspendUser.error) && (
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              suspendUser.error.data?.code === "CONFLICT" ? (
+                <Button
+                  size="compact"
+                  disabled={suspendRefreshing || accounts.isFetching}
+                  onClick={() => void recoverUsersRefresh()}
+                >
+                  {t("actionReview.retry")}
+                </Button>
+              ) : undefined
+            }
+          >
+            {localizeAccountError(suspendUser.error.message, locale)}
+          </InlineNotice>
+        )}
+      {!suspendRefreshFailed &&
+        !actionReview.alertActive &&
+        reinstateUser.error &&
+        !queuedApprovalId(reinstateUser.error) &&
+        reinstateUser.error.data?.code === "CONFLICT" && (
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              <Button
+                size="compact"
+                disabled={suspendRefreshing || accounts.isFetching}
+                onClick={() => void recoverUsersRefresh()}
+              >
+                {t("actionReview.retry")}
+              </Button>
+            }
+          >
+            {localizeAccountError(reinstateUser.error.message, locale)}
+          </InlineNotice>
+        )}
       {suspendRefreshFailed && (
         <InlineNotice
           tone="warning"
@@ -1274,7 +1332,7 @@ export default function UsersPage() {
             <Button
               size="compact"
               disabled={suspendRefreshing}
-              onClick={() => void refreshSuspended()}
+              onClick={() => void recoverUsersRefresh()}
             >
               {t("managementRecovery.retry", {
                 section: t("admin.users.title"),
@@ -1300,12 +1358,22 @@ export default function UsersPage() {
       <QueryFeedback
         hasData={accounts.data !== undefined}
         loading={accounts.data === undefined && !accounts.error}
-        error={!!accounts.error}
-        retrying={accounts.isFetching}
+        error={!!accounts.error && !suspendRefreshFailed}
+        retrying={accounts.isFetching || suspendRefreshing}
         loadingTitle={t("common.loading")}
         errorTitle={t("uiPatterns.loadFailed")}
         retryLabel={t("uiPatterns.retry")}
-        onRetry={() => void accounts.refetch()}
+        onRetry={() => {
+          if (
+            suspendRefreshFailed ||
+            suspendUser.error?.data?.code === "CONFLICT" ||
+            reinstateUser.error?.data?.code === "CONFLICT"
+          ) {
+            void recoverUsersRefresh();
+          } else {
+            void accounts.refetch();
+          }
+        }}
       />
       {accounts.data && accounts.isFetching && !accounts.error && (
         <p role="status" className="muted text-sm">
@@ -1527,11 +1595,20 @@ export default function UsersPage() {
                         <TableAction
                           disabled={
                             reinstateUser.isPending ||
+                            suspendRefreshing ||
+                            suspendRefreshFailed ||
                             actionReview.blocked(`reinstate:${u.userId}`)
                           }
                           onClick={() => {
+                            if (
+                              suspendRefreshInFlight.current ||
+                              suspendRefreshFailedRef.current
+                            )
+                              return;
                             const userId = u.userId;
+                            const expectedProfileVersion = u.profileVersion;
                             if (!userId) return;
+                            reinstateUser.reset?.();
                             actionReview.open({
                               key: `reinstate:${userId}`,
                               title: t(
@@ -1556,7 +1633,13 @@ export default function UsersPage() {
                               approvalId: queuedApprovalId,
                               repeatAfterRefresh: true,
                               commit: (reason) =>
-                                reinstateUser.mutateAsync({ userId, reason }),
+                                reinstateUser.mutateAsync({
+                                  userId,
+                                  reason,
+                                  ...(typeof expectedProfileVersion === "number"
+                                    ? { expectedProfileVersion }
+                                    : {}),
+                                }),
                               refresh: refreshUsers,
                             });
                           }}
@@ -1575,11 +1658,17 @@ export default function UsersPage() {
                           }
                           onClick={async () => {
                             if (
+                              suspendSubmitting.current ||
                               suspendUser.isPending ||
-                              suspendRefreshing ||
-                              suspendRefreshFailed
+                              suspendRefreshInFlight.current ||
+                              suspendRefreshFailedRef.current
                             )
                               return;
+                            // Capture target identity and version before opening the dialog so a
+                            // background refetch cannot silently bump expectedProfileVersion.
+                            const userId = u.userId;
+                            const expectedProfileVersion = u.profileVersion;
+                            if (!userId) return;
                             const reason = await promptText({
                               title: t("admin.users.suspendTitle"),
                               reasonLabel: t("admin.users.suspendPrompt"),
@@ -1591,17 +1680,20 @@ export default function UsersPage() {
                             });
                             if (
                               reason === null ||
-                              !u.userId ||
-                              suspendUser.isPending ||
-                              suspendRefreshing ||
-                              suspendRefreshFailed
+                              suspendSubmitting.current ||
+                              suspendRefreshInFlight.current ||
+                              suspendRefreshFailedRef.current
                             )
                               return;
                             const trimmed = reason.trim();
                             if (!trimmed) return;
+                            suspendSubmitting.current = true;
                             suspendUser.mutate({
-                              userId: u.userId,
+                              userId,
                               reason: trimmed,
+                              ...(typeof expectedProfileVersion === "number"
+                                ? { expectedProfileVersion }
+                                : {}),
                             });
                           }}
                         >

@@ -22,15 +22,210 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { Button } from "~/app/_components/ui/button";
 
 type Group = RouterOutputs["admin"]["courseGroups"][number];
 type Level = RouterOutputs["admin"]["subjectLevels"][number];
 type Variant = RouterOutputs["admin"]["subjects"][number];
 type Catalogue = { groups: Group[]; levels: Level[]; variants: Variant[] };
+type ExpectedLevel = {
+  name: string;
+  prefix: string;
+  rank: number;
+  apScored: boolean;
+  active: boolean;
+};
+type UpdateLevelInput = {
+  id: string;
+  name?: string;
+  prefix?: string;
+  apScored?: boolean;
+  expectedLevel: ExpectedLevel;
+};
+const toExpectedLevel = (level: Level): ExpectedLevel => ({
+  name: level.name,
+  prefix: level.prefix,
+  rank: level.rank,
+  apScored: level.apScored,
+  active: level.active,
+});
+const sameExpectedLevel = (a: ExpectedLevel, b: ExpectedLevel) =>
+  a.name === b.name &&
+  a.prefix === b.prefix &&
+  a.rank === b.rank &&
+  a.apScored === b.apScored &&
+  a.active === b.active;
+function isConflictError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const data = (error as { data?: { code?: unknown } | null }).data;
+  return data?.code === "CONFLICT";
+}
 const catalogueIntent = (procedure: string, input: unknown) =>
   JSON.stringify([procedure, input]);
+
+/** Each level row pins its pre-edit baseline while dirty or conflict-locked so
+ * background refetches never silently overwrite the CAS token on blur or retry. */
+function SubjectLevelRow({
+  level,
+  index,
+  totalLevels,
+  readOnly,
+  writesBlocked,
+  reorderPending,
+  updatePending,
+  savingLevelField,
+  levelFieldReadOnly,
+  reviewBlocked,
+  conflictLocked,
+  syncNonce,
+  onUpdateLevel,
+  onMove,
+  onRemove,
+}: {
+  level: Level;
+  index: number;
+  totalLevels: number;
+  readOnly: boolean;
+  writesBlocked: boolean;
+  reorderPending: boolean;
+  updatePending: boolean;
+  savingLevelField: string | null;
+  levelFieldReadOnly: (fieldKey: string) => boolean;
+  reviewBlocked: boolean;
+  conflictLocked: boolean;
+  syncNonce: number;
+  onUpdateLevel: (
+    field: "name" | "prefix" | "apScored",
+    input: UpdateLevelInput,
+  ) => void;
+  onMove: (direction: number) => void;
+  onRemove: () => void;
+}) {
+  const t = useTranslations("courseGroups");
+  const liveBaseline = toExpectedLevel(level);
+  const [baseline, setBaseline] = useState<ExpectedLevel>(liveBaseline);
+  const [nameDraft, setNameDraft] = useState(level.name);
+  const [prefixDraft, setPrefixDraft] = useState(level.prefix);
+  const [lastSyncNonce, setLastSyncNonce] = useState(syncNonce);
+  const savingThisLevel =
+    savingLevelField === `${level.id}:name` ||
+    savingLevelField === `${level.id}:prefix` ||
+    savingLevelField === `${level.id}:apScored`;
+  const isDirty = nameDraft !== baseline.name || prefixDraft !== baseline.prefix;
+  if (syncNonce !== lastSyncNonce) {
+    setLastSyncNonce(syncNonce);
+    setBaseline(liveBaseline);
+    setNameDraft(level.name);
+    setPrefixDraft(level.prefix);
+  } else if (
+    !isDirty &&
+    !conflictLocked &&
+    !savingThisLevel &&
+    !sameExpectedLevel(liveBaseline, baseline)
+  ) {
+    setBaseline(liveBaseline);
+    setNameDraft(level.name);
+    setPrefixDraft(level.prefix);
+  }
+  const nameReadOnly = levelFieldReadOnly(`${level.id}:name`);
+  const prefixReadOnly = levelFieldReadOnly(`${level.id}:prefix`);
+  return (
+    <li className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 p-3">
+      <span className="flex min-h-11 items-center font-semibold text-slate-500 lg:min-h-9">
+        {index + 1}
+      </span>
+      <label className="min-w-28 flex-1">
+        <span className="label">{t("levelName")}</span>
+        <input
+          aria-label={t("levelLabel", { name: baseline.name })}
+          className="input min-h-11 w-full lg:min-h-9"
+          aria-describedby="subject-level-save-help"
+          value={nameDraft}
+          readOnly={nameReadOnly}
+          onChange={(e) => setNameDraft(e.target.value)}
+          onBlur={(e) => {
+            if (nameReadOnly) return;
+            const trimmed = e.target.value.trim();
+            if (trimmed && trimmed !== baseline.name) {
+              onUpdateLevel("name", {
+                id: level.id,
+                name: trimmed,
+                expectedLevel: baseline,
+              });
+            }
+          }}
+        />
+      </label>
+      <label className="min-w-28 flex-1">
+        <span className="label">{t("prefix")}</span>
+        <input
+          aria-label={t("prefixLabel", { name: baseline.name })}
+          className="input min-h-11 w-full lg:min-h-9"
+          aria-describedby="subject-level-save-help"
+          value={prefixDraft}
+          readOnly={prefixReadOnly}
+          onChange={(e) => setPrefixDraft(e.target.value)}
+          onBlur={(e) => {
+            if (prefixReadOnly) return;
+            const trimmed = e.target.value.trim();
+            if (trimmed !== baseline.prefix) {
+              onUpdateLevel("prefix", {
+                id: level.id,
+                prefix: trimmed,
+                expectedLevel: baseline,
+              });
+            }
+          }}
+        />
+      </label>
+      <label className="flex min-h-11 items-center gap-2 text-sm lg:min-h-9">
+        <input
+          type="checkbox"
+          checked={baseline.apScored}
+          disabled={writesBlocked || updatePending}
+          onChange={(e) => {
+            onUpdateLevel("apScored", {
+              id: level.id,
+              apScored: e.target.checked,
+              expectedLevel: baseline,
+            });
+          }}
+        />
+        {t("apScore")}
+      </label>
+      {!readOnly && (
+        <div className="flex flex-wrap gap-2">
+          <button
+            className="btn-secondary min-h-11 lg:min-h-9"
+            aria-label={t("moveUp", { name: level.name })}
+            disabled={writesBlocked || index === 0 || reorderPending}
+            onClick={() => onMove(-1)}
+          >
+            ↑
+          </button>
+          <button
+            className="btn-secondary min-h-11 lg:min-h-9"
+            aria-label={t("moveDown", { name: level.name })}
+            disabled={
+              writesBlocked || index === totalLevels - 1 || reorderPending
+            }
+            onClick={() => onMove(1)}
+          >
+            ↓
+          </button>
+          <button
+            className="btn-danger min-h-11 lg:min-h-9"
+            disabled={writesBlocked || reviewBlocked}
+            onClick={onRemove}
+          >
+            {t("remove")}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
 
 /** Local drafts keep toggles, per-level names and previews together until a deliberate save. */
 function GroupEditor({
@@ -264,6 +459,9 @@ function GroupEditor({
 export default function SubjectsPage() {
   const t = useTranslations("courseGroups");
   const saveText = useTranslations("saveBoundary");
+  const errorRecovery = useTranslations("errorRecovery");
+  const academics = useTranslations("academics");
+  const roomOrder = useTranslations("roomOrder");
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const queryClient = useContext(QueryClientContext);
@@ -348,8 +546,19 @@ export default function SubjectsPage() {
   const [acceptedSave, setAcceptedSave] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailure, setRefreshFailure] = useState<Error | null>(null);
-  const refreshLease = useRef<Promise<void> | null>(null);
+  const [reloadFailedVersion, setReloadFailedVersion] = useState<number | null>(
+    null,
+  );
+  const refreshLease = useRef<Promise<boolean> | null>(null);
   const completions = useRef<(() => void)[]>([]);
+  const pendingLevelIdRef = useRef<string | null>(null);
+  const [conflictLevelIds, setConflictLevelIds] = useState<
+    Record<string, true>
+  >({});
+  const [levelSyncNonces, setLevelSyncNonces] = useState<
+    Record<string, number>
+  >({});
+  const [reloadVersion, setReloadVersion] = useState(0);
   const review = useActionReview();
   useEffect(() => {
     if (denied) review.revoke?.();
@@ -374,8 +583,11 @@ export default function SubjectsPage() {
   );
   const anyFetching =
     groups.isFetching || levels.isFetching || variants.isFetching;
-  if (
-    refreshFailure &&
+  const catalogueDataVersion =
+    (groups.dataUpdatedAt ?? 0) +
+    (levels.dataUpdatedAt ?? 0) +
+    (variants.dataUpdatedAt ?? 0);
+  const allCatalogueReadsHealthy =
     !refreshing &&
     !acceptedSave &&
     !anyFetching &&
@@ -385,10 +597,20 @@ export default function SubjectsPage() {
     !groups.error &&
     !levels.error &&
     !variants.error &&
-    !missingRead
-  ) {
+    !missingRead;
+  if (refreshFailure && allCatalogueReadsHealthy) {
     setRefreshFailure(null);
   }
+  if (
+    reloadFailedVersion !== null &&
+    catalogueDataVersion !== reloadFailedVersion &&
+    allCatalogueReadsHealthy
+  ) {
+    setReloadFailedVersion(null);
+  }
+  const reloadFailed =
+    reloadFailedVersion !== null &&
+    !(catalogueDataVersion !== reloadFailedVersion && allCatalogueReadsHealthy);
   const catalogueAvailable =
     !readOnly &&
     viewReady &&
@@ -409,6 +631,7 @@ export default function SubjectsPage() {
     if (
       !availability.current ||
       admission.current ||
+      refreshLease.current ||
       isQueued(procedure, input)
     )
       return false;
@@ -421,10 +644,10 @@ export default function SubjectsPage() {
     admission.current = false;
     setWritePending(false);
   };
-  const refreshCatalogue = () => {
+  const refreshCatalogue = (): Promise<boolean> => {
     if (refreshLease.current) return refreshLease.current;
     setRefreshing(true);
-    const refresh = async () => {
+    const refresh = async (): Promise<boolean> => {
       try {
         // Inspect actual refetch results: default invalidation suppresses GET errors.
         // allSettled keeps ownership until every prerequisite read has finished.
@@ -453,14 +676,17 @@ export default function SubjectsPage() {
           if (result.value.data == null) throw new Error(t("loadFailed"));
         }
         setRefreshFailure(null);
+        setReloadFailedVersion(null);
         setAcceptedSave(false);
         const ready = completions.current;
         completions.current = [];
         ready.forEach((complete) => complete());
+        return true;
       } catch (error) {
-        setRefreshFailure(
-          error instanceof Error ? error : new Error(t("loadFailed")),
-        );
+        const failure =
+          error instanceof Error ? error : new Error(t("loadFailed"));
+        setRefreshFailure(failure);
+        return false;
       } finally {
         refreshLease.current = null;
         setRefreshing(false);
@@ -486,21 +712,55 @@ export default function SubjectsPage() {
   });
   const [savingLevelField, setSavingLevelField] = useState<string | null>(null);
   const levelFieldReadOnly = (fieldKey: string) =>
-    readOnly ||
-    !viewReady ||
-    denied ||
-    !!readFailure ||
-    missingRead ||
-    review.blocked("catalogue") ||
-    savingLevelField === fieldKey;
+    writesBlocked || savingLevelField === fieldKey;
   const updateLevel = api.admin.updateSubjectLevel.useMutation({
-    onSuccess: () => invalidate(),
-    onError: acceptQueued,
+    onSuccess: (_data, variables) => {
+      const id = variables?.id ?? pendingLevelIdRef.current;
+      if (id) {
+        setConflictLevelIds((current) => {
+          if (!current[id]) return current;
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
+      }
+      return invalidate(() => {
+        if (id) {
+          setLevelSyncNonces((current) => ({
+            ...current,
+            [id]: (current[id] ?? 0) + 1,
+          }));
+        }
+      });
+    },
+    onError: (error, variables) => {
+      acceptQueued(error);
+      const id = variables?.id ?? pendingLevelIdRef.current;
+      if (id && !queuedApprovalId(error) && isConflictError(error)) {
+        setConflictLevelIds((current) => ({ ...current, [id]: true }));
+      }
+    },
     onSettled: () => {
+      pendingLevelIdRef.current = null;
       setSavingLevelField(null);
       release();
     },
   });
+  const reloadCatalogue = async () => {
+    if (refreshLease.current || admission.current) return;
+    const versionAtStart = catalogueDataVersion;
+    setReloadFailedVersion(null);
+    const refreshed = await refreshCatalogue();
+    if (!refreshed) {
+      setReloadFailedVersion(versionAtStart);
+      return;
+    }
+    batchUpdate.reset?.();
+    reorder.reset?.();
+    updateLevel.reset?.();
+    setConflictLevelIds({});
+    setReloadVersion((version) => version + 1);
+  };
   const createLevel = api.admin.createSubjectLevel.useMutation({
     onSuccess: () => invalidate(() => setNewLevel("")),
     onError: acceptQueued,
@@ -529,23 +789,39 @@ export default function SubjectsPage() {
     index: number,
     direction: number,
   ) => {
-    const ids = (
+    const expectedIds = (
       kind === "groups" ? (groups.data ?? []) : (levels.data ?? [])
     ).map((row) => row.id);
-    [ids[index], ids[index + direction]] = [
-      ids[index + direction]!,
-      ids[index]!,
-    ];
-    const input = { kind, ids };
+    const targetIndex = index + direction;
+    if (
+      index < 0 ||
+      index >= expectedIds.length ||
+      targetIndex < 0 ||
+      targetIndex >= expectedIds.length
+    )
+      return;
+    const ids = [...expectedIds];
+    [ids[index], ids[targetIndex]] = [ids[targetIndex]!, ids[index]!];
+    const input = { kind, ids, expectedIds };
     if (!admit("reorderCatalogue", input)) return;
     reorder.mutate(input);
   };
+  const casErrors = [batchUpdate.error, reorder.error, updateLevel.error].filter(
+    (error) => error && !queuedApprovalId(error),
+  );
+  const hasLevelConflict =
+    Object.keys(conflictLevelIds).length > 0 ||
+    (!!updateLevel.error &&
+      !queuedApprovalId(updateLevel.error) &&
+      isConflictError(updateLevel.error));
+  const hasCatalogueConflict =
+    hasLevelConflict || casErrors.some((error) => isConflictError(error));
   const errors = [
-    batchUpdate.error,
-    reorder.error,
-    updateLevel.error,
-    createLevel.error,
-  ].filter((error) => error && !queuedApprovalId(error));
+    ...casErrors.filter((error) => !isConflictError(error)),
+    ...(createLevel.error && !queuedApprovalId(createLevel.error)
+      ? [createLevel.error]
+      : []),
+  ];
   const importFailure =
     importError ??
     (!queuedApprovalId(importSubjects.error)
@@ -611,6 +887,29 @@ export default function SubjectsPage() {
               </Link>
             </p>
           ))}
+          {hasCatalogueConflict && (
+            <InlineNotice
+              tone="warning"
+              announcement={readFailure || missingRead ? "status" : "alert"}
+              action={
+                <Button
+                  size="compact"
+                  disabled={refreshing || anyFetching || writePending}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => void reloadCatalogue()}
+                >
+                  {hasLevelConflict
+                    ? academics("reload")
+                    : roomOrder("refresh")}
+                </Button>
+              }
+            >
+              <p>{errorRecovery("conflict")}</p>
+              {reloadFailed && !readFailure && !missingRead && (
+                <p className="mt-1 text-sm">{t("refreshFailed")}</p>
+              )}
+            </InlineNotice>
+          )}
           {errors.map((error, index) => (
             <p key={index} role="alert" className="card p-4 text-red-600">
               {error!.message}
@@ -634,144 +933,57 @@ export default function SubjectsPage() {
             </div>
             <ol className="space-y-3">
               {catalogue.levels.map((level, index) => (
-                <li
+                <SubjectLevelRow
                   key={level.id}
-                  className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 p-3"
-                >
-                  <span className="flex min-h-11 items-center font-semibold text-slate-500 lg:min-h-9">
-                    {index + 1}
-                  </span>
-                  <label className="min-w-28 flex-1">
-                    <span className="label">{t("levelName")}</span>
-                    <input
-                      aria-label={t("levelLabel", { name: level.name })}
-                      className="input min-h-11 w-full lg:min-h-9"
-                      aria-describedby="subject-level-save-help"
-                      defaultValue={level.name}
-                      readOnly={levelFieldReadOnly(`${level.id}:name`)}
-                      onBlur={(e) => {
-                        if (
-                          e.target.value.trim() &&
-                          e.target.value.trim() !== level.name
-                        ) {
-                          const input = {
+                  level={level}
+                  index={index}
+                  totalLevels={catalogue.levels.length}
+                  readOnly={readOnly}
+                  writesBlocked={writesBlocked}
+                  reorderPending={reorder.isPending}
+                  updatePending={updateLevel.isPending}
+                  savingLevelField={savingLevelField}
+                  levelFieldReadOnly={levelFieldReadOnly}
+                  reviewBlocked={review.blocked(level.id)}
+                  conflictLocked={!!conflictLevelIds[level.id]}
+                  syncNonce={reloadVersion + (levelSyncNonces[level.id] ?? 0)}
+                  onUpdateLevel={(field, input) => {
+                    if (!admit("updateSubjectLevel", input)) return;
+                    pendingLevelIdRef.current = level.id;
+                    setSavingLevelField(`${level.id}:${field}`);
+                    updateLevel.mutate(input);
+                  }}
+                  onMove={(direction) => move("levels", index, direction)}
+                  onRemove={() => {
+                    if (writesBlocked || admission.current) return;
+                    review.open({
+                      key: level.id,
+                      title: reviewText("levelTitle", {
+                        name: level.name,
+                      }),
+                      description: reviewText("levelHelp"),
+                      confirmLabel: t("remove"),
+                      commit: async () => {
+                        if (!admit("deleteSubjectLevel", { id: level.id }))
+                          throw new Error(t("refreshFailed"));
+                        try {
+                          return await removeLevel.mutateAsync({
                             id: level.id,
-                            name: e.target.value.trim(),
-                          };
-                          if (admit("updateSubjectLevel", input)) {
-                            setSavingLevelField(`${level.id}:name`);
-                            updateLevel.mutate(input);
-                          }
-                        }
-                      }}
-                    />
-                  </label>
-                  <label className="min-w-28 flex-1">
-                    <span className="label">{t("prefix")}</span>
-                    <input
-                      aria-label={t("prefixLabel", { name: level.name })}
-                      className="input min-h-11 w-full lg:min-h-9"
-                      aria-describedby="subject-level-save-help"
-                      defaultValue={level.prefix}
-                      readOnly={levelFieldReadOnly(`${level.id}:prefix`)}
-                      onBlur={(e) => {
-                        if (e.target.value.trim() !== level.prefix) {
-                          const input = {
-                            id: level.id,
-                            prefix: e.target.value.trim(),
-                          };
-                          if (admit("updateSubjectLevel", input)) {
-                            setSavingLevelField(`${level.id}:prefix`);
-                            updateLevel.mutate(input);
-                          }
-                        }
-                      }}
-                    />
-                  </label>
-                  <label className="flex min-h-11 items-center gap-2 text-sm lg:min-h-9">
-                    <input
-                      type="checkbox"
-                      checked={level.apScored}
-                      disabled={writesBlocked || updateLevel.isPending}
-                      onChange={(e) => {
-                        const input = {
-                          id: level.id,
-                          apScored: e.target.checked,
-                        };
-                        if (admit("updateSubjectLevel", input))
-                          updateLevel.mutate(input);
-                      }}
-                    />
-                    {t("apScore")}
-                  </label>
-                  {!readOnly && (
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        className="btn-secondary min-h-11 lg:min-h-9"
-                        aria-label={t("moveUp", { name: level.name })}
-                        disabled={
-                          writesBlocked || index === 0 || reorder.isPending
-                        }
-                        onClick={() => move("levels", index, -1)}
-                      >
-                        ↑
-                      </button>
-                      <button
-                        className="btn-secondary min-h-11 lg:min-h-9"
-                        aria-label={t("moveDown", { name: level.name })}
-                        disabled={
-                          writesBlocked ||
-                          index === catalogue.levels.length - 1 ||
-                          reorder.isPending
-                        }
-                        onClick={() => move("levels", index, 1)}
-                      >
-                        ↓
-                      </button>
-                      <button
-                        className="btn-danger min-h-11 lg:min-h-9"
-                        disabled={writesBlocked || review.blocked(level.id)}
-                        onClick={() => {
-                          if (writesBlocked || admission.current) return;
-                          review.open({
-                            key: level.id,
-                            title: reviewText("levelTitle", {
-                              name: level.name,
-                            }),
-                            description: reviewText("levelHelp"),
-                            confirmLabel: t("remove"),
-                            commit: async () => {
-                              if (
-                                !admit("deleteSubjectLevel", { id: level.id })
-                              )
-                                throw new Error(t("refreshFailed"));
-                              try {
-                                return await removeLevel.mutateAsync({
-                                  id: level.id,
-                                });
-                              } finally {
-                                release();
-                              }
-                            },
-                            refresh: () =>
-                              settleRefreshes([
-                                () =>
-                                  invalidateAndReport(utils.admin.courseGroups),
-                                () =>
-                                  invalidateAndReport(
-                                    utils.admin.subjectLevels,
-                                  ),
-                                () => invalidateAndReport(utils.admin.subjects),
-                              ]),
-                            approvalId: queuedApprovalId,
                           });
-                        }}
-                      >
-                        {t("remove")}
-                      </button>
-                    </div>
-                  )}
-                </li>
+                        } finally {
+                          release();
+                        }
+                      },
+                      refresh: () =>
+                        settleRefreshes([
+                          () => invalidateAndReport(utils.admin.courseGroups),
+                          () => invalidateAndReport(utils.admin.subjectLevels),
+                          () => invalidateAndReport(utils.admin.subjects),
+                        ]),
+                      approvalId: queuedApprovalId,
+                    });
+                  }}
+                />
               ))}
             </ol>
             {!readOnly && (
@@ -817,6 +1029,7 @@ export default function SubjectsPage() {
             viewReady={viewReady && !readFailure && !missingRead}
             viewEnabled={!denied}
             ownsPageScroll
+            reloadVersion={reloadVersion}
             subjects={catalogue.variants}
             levels={catalogue.levels}
             readOnly={readOnly}

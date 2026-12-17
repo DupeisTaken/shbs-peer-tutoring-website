@@ -9,22 +9,39 @@ import {
   ReviewDelayLabel,
   useReviewDelay,
 } from "./use-review-delay";
+import { useSafeLocale } from "./use-safe-locale";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { localizeAccountError } from "~/lib/account-error-message";
+import { settleRefreshes } from "~/lib/settle-refreshes";
+import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import {
+  accountMembership,
   membershipSchema,
   type AccountMembership,
 } from "~/lib/account-membership";
+
+function membershipsEqual(a: AccountMembership, b: AccountMembership) {
+  return (
+    a.rank === b.rank &&
+    a.viewer === b.viewer &&
+    a.tutor === b.tutor &&
+    a.tutee === b.tutee &&
+    a.translator === b.translator &&
+    a.crew === b.crew
+  );
+}
 
 /** The same complete badge draft serves staff editing and self-service requests.
  * Neither optimistic state nor a queued request is treated as a permission grant. */
 export function MembershipEditor({
   userId,
   initial,
+  profileVersion,
   isHead = false,
   canApply = isHead,
   selfService = false,
@@ -32,6 +49,7 @@ export function MembershipEditor({
 }: {
   userId: string;
   initial: AccountMembership;
+  profileVersion?: number;
   isHead?: boolean;
   canApply?: boolean;
   selfService?: boolean;
@@ -40,31 +58,139 @@ export function MembershipEditor({
   const t = useTranslations("membership");
   const labels = useTranslations("admin.users.roles");
   const actionReview = useTranslations("actionReview");
-  const [value, setValue] = useState(initial);
+  const accountProfile = useTranslations("accountProfile");
+  const academics = useTranslations("academics");
+  const common = useTranslations("uiPatterns");
+  const locale = useSafeLocale();
+  const [baseline, setBaseline] = useState<{
+    version: number | undefined;
+    value: AccountMembership;
+  }>(() => ({ version: profileVersion, value: initial }));
+  const [draft, setDraft] = useState<AccountMembership | null>(null);
   const [password, setPassword] = useState("");
   const [reason, setReason] = useState("");
   const [outcome, setOutcome] = useState<string | null>(null);
   const [transfer, setTransfer] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const [stalePreSaveInitial, setStalePreSaveInitial] =
+    useState<AccountMembership | null>(null);
   // A click claims this editor before mutation.isPending reaches the next render.
   const submitting = useRef(false);
+  const reloadPending = useRef(false);
+  const committed = useRef(false);
+  const lastCommittedValue = useRef<AccountMembership>(initial);
+  const lastPreSaveInitial = useRef<AccountMembership>(initial);
   const settled = () => {
     submitting.current = false;
   };
   const utils = api.useUtils();
   const router = useRouter();
-  const refresh = async () => {
-    await Promise.all([
-      utils.admin.accounts.invalidate(),
-      utils.account.me.invalidate(),
-    ]);
-    setPassword("");
-    setReason("");
-    setOutcome(t("saved"));
-    router.refresh();
+  const refreshMembership = async (
+    afterSave: boolean,
+    committedValue?: AccountMembership,
+  ) => {
+    if (reloadPending.current) return false;
+    reloadPending.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      if (afterSave) {
+        const invalidations: Array<() => Promise<void>> = [];
+        if (typeof utils.admin?.accounts?.invalidate === "function") {
+          invalidations.push(() => invalidateAndReport(utils.admin.accounts));
+        }
+        if (typeof utils.account?.me?.invalidate === "function") {
+          invalidations.push(() => invalidateAndReport(utils.account.me));
+        }
+        if (invalidations.length > 0) {
+          await settleRefreshes(invalidations);
+        }
+      }
+      let adopted = false;
+      if (typeof utils.admin?.accounts?.fetch === "function") {
+        const accounts = await utils.admin.accounts.fetch(undefined, {
+          staleTime: 0,
+        });
+        if (accounts && Array.isArray(accounts.rows)) {
+          const latest = accounts.rows.find((row) => row.userId === userId);
+          if (latest?.profileVersion == null) {
+            throw new Error(common("loadFailed"));
+          }
+          const latestValue =
+            latest.role !== undefined
+              ? accountMembership(latest)
+              : (committedValue ?? baseline.value);
+          setBaseline({ version: latest.profileVersion, value: latestValue });
+          setDraft(null);
+          setStalePreSaveInitial(
+            !membershipsEqual(lastPreSaveInitial.current, latestValue)
+              ? lastPreSaveInitial.current
+              : null,
+          );
+          adopted = true;
+        }
+      }
+      if (!adopted) {
+        if (!afterSave) {
+          throw new Error(common("loadFailed"));
+        }
+        if (committedValue) {
+          setBaseline((current) => ({
+            version: current.version,
+            value: committedValue,
+          }));
+          setDraft(null);
+          setStalePreSaveInitial(
+            !membershipsEqual(lastPreSaveInitial.current, committedValue)
+              ? lastPreSaveInitial.current
+              : null,
+          );
+        }
+      }
+      setTransfer(false);
+      setRefreshFailed(false);
+      setNeedsRefresh(false);
+      committed.current = false;
+      if (afterSave) {
+        setPassword("");
+        setReason("");
+        setOutcome(t("saved"));
+        router.refresh();
+      }
+      return true;
+    } catch (err) {
+      const code = (err as { data?: { code?: string } } | null)?.data?.code;
+      // Self-demotion revokes admin.accounts read access after commit; refresh route shell without trapping in retry.
+      if (afterSave && (code === "FORBIDDEN" || code === "UNAUTHORIZED")) {
+        setRefreshFailed(false);
+        router.refresh();
+        return false;
+      }
+      if (afterSave) setRefreshFailed(true);
+      setReloadError(
+        err instanceof Error ? err.message : common("loadFailed"),
+      );
+      return false;
+    } finally {
+      reloadPending.current = false;
+      setReloading(false);
+    }
   };
   const save = api.admin.setMemberships.useMutation({
     onSettled: settled,
-    onSuccess: refresh,
+    onSuccess: async (_data, variables) => {
+      committed.current = true;
+      lastCommittedValue.current = variables.membership;
+      setNeedsRefresh(true);
+      setPassword("");
+      setReason("");
+      setTransfer(false);
+      setOutcome(t("saved"));
+      await refreshMembership(true, variables.membership);
+    },
     onError: (error) => {
       if (error.data?.approvalId) setOutcome(t("requested"));
     },
@@ -74,18 +200,75 @@ export function MembershipEditor({
     onSettled: settled,
   });
   const makeHead = api.admin.transferHead.useMutation({
-    onSuccess: refresh,
+    onSuccess: async () => {
+      committed.current = true;
+      const next = { ...baseline.value, rank: "HEAD" as const };
+      lastCommittedValue.current = next;
+      setNeedsRefresh(true);
+      setPassword("");
+      setReason("");
+      setTransfer(false);
+      setOutcome(t("saved"));
+      await refreshMembership(true, next);
+    },
     onSettled: settled,
   });
+  const value = draft ?? baseline.value;
+  const isClean =
+    (draft === null || membershipsEqual(draft, baseline.value)) &&
+    reason === "" &&
+    password === "" &&
+    !transfer;
+  const canAdopt =
+    !save.error &&
+    !request.error &&
+    !makeHead.error &&
+    !needsRefresh &&
+    !save.isPending &&
+    !request.isPending &&
+    !makeHead.isPending &&
+    !reloading;
+  const incomingVersionNewer =
+    profileVersion !== undefined &&
+    (baseline.version === undefined || profileVersion > baseline.version);
+  const isStalePreSaveProp =
+    stalePreSaveInitial !== null &&
+    membershipsEqual(initial, stalePreSaveInitial);
+  if (stalePreSaveInitial !== null && !isStalePreSaveProp) {
+    setStalePreSaveInitial(null);
+  }
+  const incomingSameVersionChanged =
+    !isStalePreSaveProp &&
+    ((profileVersion === undefined && baseline.version === undefined) ||
+      profileVersion === baseline.version) &&
+    !membershipsEqual(initial, baseline.value);
+  if (
+    canAdopt &&
+    isClean &&
+    (incomingVersionNewer || incomingSameVersionChanged)
+  ) {
+    setBaseline({ version: profileVersion, value: initial });
+    if (draft !== null) setDraft(null);
+    if (stalePreSaveInitial !== null) setStalePreSaveInitial(null);
+  }
+  const setValue = (next: AccountMembership) => {
+    setDraft(next);
+  };
   const parsed = membershipSchema.safeParse(value);
   // Confirmation is still cancellable; only actual owned writes register upward.
   const pending = useDialogPending(
     save.isPending || request.isPending || makeHead.isPending,
   );
+  const controlsBusy = pending || reloading;
+  const locked = controlsBusy || needsRefresh;
   const error =
     (save.error?.data?.approvalId ? null : save.error) ??
     request.error ??
     makeHead.error;
+  const isConflict =
+    !selfService &&
+    !save.error?.data?.approvalId &&
+    save.error?.data?.code === "CONFLICT";
   return (
     <section
       id={id}
@@ -111,7 +294,9 @@ export function MembershipEditor({
         <select
           className="select min-h-11 w-full sm:max-w-xs lg:min-h-10"
           value={value.rank}
-          disabled={selfService || !canApply || initial.rank === "HEAD" || pending}
+          disabled={
+            selfService || !canApply || baseline.value.rank === "HEAD" || locked
+          }
           onChange={(event) =>
             setValue({
               ...value,
@@ -124,7 +309,7 @@ export function MembershipEditor({
             [
               "COORDINATOR",
               "ADMIN",
-              ...(initial.rank === "HEAD" ? ["HEAD"] : []),
+              ...(baseline.value.rank === "HEAD" ? ["HEAD"] : []),
             ] as const
           ).map((rank) => (
             <option key={rank} value={rank}>
@@ -144,7 +329,7 @@ export function MembershipEditor({
                 type="checkbox"
                 className="accent-accent-600 h-4 w-4 shrink-0"
                 checked={value[key]}
-                disabled={pending}
+                disabled={locked}
                 onChange={(event) =>
                   setValue({ ...value, [key]: event.target.checked })
                 }
@@ -171,7 +356,7 @@ export function MembershipEditor({
             rows={2}
             maxLength={1000}
             placeholder={actionReview("reasonPlaceholder")}
-            disabled={pending}
+            disabled={locked}
             value={reason}
             onChange={(event) => setReason(event.target.value)}
           />
@@ -184,7 +369,7 @@ export function MembershipEditor({
             className="input min-h-11 w-full lg:min-h-10"
             type="password"
             autoComplete="current-password"
-            disabled={pending}
+            disabled={locked}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
@@ -195,17 +380,20 @@ export function MembershipEditor({
           type="button"
           className="btn-primary min-h-11 lg:min-h-10"
           disabled={
-            pending || !parsed.success || (canApply && !selfService && !password)
+            locked || !parsed.success || (canApply && !selfService && !password)
           }
           onClick={() => {
             if (
-              pending ||
+              locked ||
               submitting.current ||
+              reloadPending.current ||
+              committed.current ||
               !parsed.success ||
               (canApply && !selfService && !password)
             )
               return;
             submitting.current = true;
+            lastPreSaveInitial.current = initial;
             setOutcome(null);
             if (selfService) request.mutate(value);
             else {
@@ -215,6 +403,9 @@ export function MembershipEditor({
                 membership: value,
                 ...(canApply ? { confirmPassword: password } : {}),
                 ...(trimmedReason ? { reason: trimmedReason } : {}),
+                ...(baseline.version !== undefined
+                  ? { expectedProfileVersion: baseline.version }
+                  : {}),
               });
             }
           }}
@@ -223,27 +414,54 @@ export function MembershipEditor({
         </button>
         {isHead &&
           !selfService &&
-          (initial.rank === "ADMIN" || initial.rank === "COORDINATOR") && (
+          (baseline.value.rank === "ADMIN" ||
+            baseline.value.rank === "COORDINATOR") && (
             <button
               type="button"
               className="btn-secondary min-h-11 lg:min-h-10"
-              disabled={pending}
+              disabled={locked}
               onClick={() => {
-                if (!pending && !submitting.current) setTransfer(!transfer);
+                if (!locked && !submitting.current) setTransfer(!transfer);
               }}
             >
               {t("makeHead")}
             </button>
           )}
+        {isConflict && (
+          <button
+            type="button"
+            className="btn-secondary min-h-11 lg:min-h-10"
+            disabled={controlsBusy}
+            onClick={async () => {
+              if (
+                controlsBusy ||
+                submitting.current ||
+                reloadPending.current ||
+                committed.current
+              )
+                return;
+              lastPreSaveInitial.current = initial;
+              const succeeded = await refreshMembership(false, value);
+              if (succeeded) {
+                save.reset?.();
+                makeHead.reset?.();
+              }
+            }}
+          >
+            {academics("reload")}
+          </button>
+        )}
       </div>
       {transfer && (
         <TransferHeadConfirmation
-          pending={pending}
+          pending={locked}
           hasPassword={Boolean(password)}
           onConfirm={() => {
             if (
-              pending ||
+              locked ||
               submitting.current ||
+              reloadPending.current ||
+              committed.current ||
               !password ||
               !isHead ||
               selfService ||
@@ -251,10 +469,41 @@ export function MembershipEditor({
             )
               return;
             submitting.current = true;
+            lastPreSaveInitial.current = initial;
             setOutcome(null);
             makeHead.mutate({ userId, confirmPassword: password });
           }}
         />
+      )}
+      {refreshFailed && (
+        <div className="space-y-3">
+          <InlineNotice
+            tone="warning"
+            announcement="alert"
+            action={
+              <Button
+                type="button"
+                disabled={controlsBusy}
+                onClick={() => {
+                  if (controlsBusy || submitting.current || reloadPending.current)
+                    return;
+                  void refreshMembership(true, lastCommittedValue.current).then(
+                    (succeeded) => {
+                      if (succeeded) {
+                        save.reset?.();
+                        makeHead.reset?.();
+                      }
+                    },
+                  );
+                }}
+              >
+                {accountProfile("retryRefresh")}
+              </Button>
+            }
+          >
+            {accountProfile("sectionRefreshFailed")}
+          </InlineNotice>
+        </div>
       )}
       {outcome && (
         <StatusToast
@@ -269,13 +518,27 @@ export function MembershipEditor({
         <StatusToast
           tone="error"
           announcement="alert"
-          onDismiss={() => {
-            save.reset?.();
-            request.reset?.();
-            makeHead.reset?.();
-          }}
+          autoDismiss={!isConflict}
+          onDismiss={
+            isConflict
+              ? undefined
+              : () => {
+                  save.reset?.();
+                  request.reset?.();
+                  makeHead.reset?.();
+                }
+          }
         >
-          {error.message}
+          {localizeAccountError(error.message, locale)}
+        </StatusToast>
+      )}
+      {reloadError && !refreshFailed && (
+        <StatusToast
+          tone="error"
+          announcement="alert"
+          onDismiss={() => setReloadError(null)}
+        >
+          {localizeAccountError(reloadError, locale)}
         </StatusToast>
       )}
     </section>

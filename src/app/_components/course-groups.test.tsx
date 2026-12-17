@@ -21,8 +21,22 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
 }));
 const levels = [
-  { id: "standard", name: "Standard", prefix: "", rank: 0, active: true },
-  { id: "ap", name: "AP", prefix: "AP", rank: 2, active: true },
+  {
+    id: "standard",
+    name: "Standard",
+    prefix: "",
+    rank: 0,
+    apScored: false,
+    active: true,
+  },
+  {
+    id: "ap",
+    name: "AP",
+    prefix: "AP",
+    rank: 2,
+    apScored: true,
+    active: true,
+  },
 ];
 vi.mock("~/app/_components/read-only", () => ({
   useReadOnly: () => mocks.readOnly,
@@ -150,6 +164,7 @@ it("labels the direction and exposes accessible reorder controls", () => {
   expect(mocks.reorder).toHaveBeenCalledWith({
     kind: "levels",
     ids: ["ap", "standard"],
+    expectedIds: ["standard", "ap"],
   });
 });
 

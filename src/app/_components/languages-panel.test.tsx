@@ -14,10 +14,15 @@ const state = vi.hoisted(() => ({
   manage: true,
   loading: false,
   error: null as Error | null,
+  toggleError: null as null | { message: string; data?: { code?: string; approvalId?: string } },
+  reorderError: null as null | { message: string; data?: { code?: string; approvalId?: string } },
   pending: false,
   toggle: vi.fn(),
   reorder: vi.fn(),
   add: vi.fn(),
+  resetToggle: vi.fn(),
+  resetReorder: vi.fn(),
+  resetDelete: vi.fn(),
   managedInvalidation: vi.fn(),
   publicInvalidation: vi.fn(),
   onSuccess: undefined as undefined | (() => Promise<unknown>),
@@ -104,6 +109,8 @@ vi.mock("~/trpc/react", () => ({
               state.toggle(input);
               options.onSettled();
             },
+            reset: state.resetToggle,
+            error: state.toggleError,
             isPending: state.pending,
           };
         },
@@ -114,6 +121,8 @@ vi.mock("~/trpc/react", () => ({
             state.reorder(input);
             options.onSettled();
           },
+          reset: state.resetReorder,
+          error: state.reorderError,
         }),
       },
       addLanguage: {
@@ -124,7 +133,9 @@ vi.mock("~/trpc/react", () => ({
           },
         }),
       },
-      deleteLanguage: { useMutation: () => ({ mutate: state.remove }) },
+      deleteLanguage: {
+        useMutation: () => ({ mutate: state.remove, reset: state.resetDelete }),
+      },
     },
   },
 }));
@@ -136,6 +147,8 @@ beforeEach(() => {
   state.manage = true;
   state.loading = false;
   state.error = null;
+  state.toggleError = null;
+  state.reorderError = null;
   state.pending = false;
   state.custom = false;
   state.nullCapability = false;
@@ -157,13 +170,21 @@ it("toggles hidden and enabled languages while protecting English", () => {
   fireEvent.click(
     row("中文").getByRole("button", { name: "localization.disableLanguage" }),
   );
-  expect(state.toggle).toHaveBeenCalledWith({ code: "zh", enabled: false });
+  expect(state.toggle).toHaveBeenCalledWith({
+    code: "zh",
+    enabled: false,
+    expectedEnabled: true,
+  });
   fireEvent.click(
     row("Français").getByRole("button", {
       name: "localization.enableLanguage",
     }),
   );
-  expect(state.toggle).toHaveBeenCalledWith({ code: "fr", enabled: true });
+  expect(state.toggle).toHaveBeenCalledWith({
+    code: "fr",
+    enabled: true,
+    expectedEnabled: false,
+  });
   expect(screen.queryByRole("textbox")).toBeNull();
 });
 it("reorders the complete catalog including hidden languages with bounded arrows", () => {
@@ -171,11 +192,17 @@ it("reorders the complete catalog including hidden languages with bounded arrows
   fireEvent.click(
     row("中文").getByRole("button", { name: "localization.moveUp" }),
   );
-  expect(state.reorder).toHaveBeenCalledWith({ codes: ["zh", "en", "fr"] });
+  expect(state.reorder).toHaveBeenCalledWith({
+    codes: ["zh", "en", "fr"],
+    expectedCodes: ["en", "zh", "fr"],
+  });
   fireEvent.click(
     row("中文").getByRole("button", { name: "localization.moveDown" }),
   );
-  expect(state.reorder).toHaveBeenCalledWith({ codes: ["en", "fr", "zh"] });
+  expect(state.reorder).toHaveBeenCalledWith({
+    codes: ["en", "fr", "zh"],
+    expectedCodes: ["en", "zh", "fr"],
+  });
   expect(
     row("English")
       .getByRole("button", {
@@ -386,7 +413,11 @@ it("lets Coordinators propose catalog changes while protecting English", () => {
   fireEvent.click(
     row("中文").getByRole("button", { name: "localization.disableLanguage" }),
   );
-  expect(state.toggle).toHaveBeenCalledWith({ code: "zh", enabled: false });
+  expect(state.toggle).toHaveBeenCalledWith({
+    code: "zh",
+    enabled: false,
+    expectedEnabled: true,
+  });
   // The immutable read stays unchanged while the server owns approval routing.
   expect(row("中文").getByText("localization.enabled")).toBeTruthy();
   expect(
@@ -457,4 +488,155 @@ it("does not release denied cached catalogue evidence on a successful null capab
   rerender(<LanguagesPanel canAdd={false} />);
   expect(screen.getByText("English")).toBeTruthy();
   expect(state.toggle).not.toHaveBeenCalled();
+});
+
+it("recovers from reorderLanguages CONFLICT via read-only Reload while preserving unfinished add-language fields (#1275)", async () => {
+  const { rerender } = render(<LanguagesPanel canAdd />);
+  const code = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "localization.addLanguageCode",
+  });
+  const label = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "localization.addLanguageName",
+  });
+  fireEvent.change(code, { target: { value: "it" } });
+  fireEvent.change(label, { target: { value: "Italiano" } });
+
+  state.reorderError = {
+    message: "Languages changed. Reload before reordering.",
+    data: { code: "CONFLICT" },
+  };
+  rerender(<LanguagesPanel canAdd />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Languages changed. Reload before reordering.",
+  );
+  const reloadBtn = screen.getByRole("button", {
+    name: "profileCompletion.reload",
+  });
+  fireEvent.click(reloadBtn);
+  await waitFor(() => expect(state.retry).toHaveBeenCalledTimes(3));
+  expect(state.publicInvalidation).toHaveBeenCalledOnce();
+  expect(state.resetReorder).toHaveBeenCalledOnce();
+  expect(state.reorder).not.toHaveBeenCalled();
+  expect(code.value).toBe("it");
+  expect(label.value).toBe("Italiano");
+});
+
+it("keeps setLanguageEnabled CONFLICT mounted if Reload fails and recovers once Reload succeeds (#1275)", async () => {
+  state.toggleError = {
+    message: "Language visibility changed. Reload and try again.",
+    data: { code: "CONFLICT" },
+  };
+  state.retry.mockRejectedValueOnce(new Error("Reload failed"));
+  render(<LanguagesPanel canAdd={false} />);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Language visibility changed. Reload and try again.",
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "profileCompletion.reload" }),
+  );
+  await waitFor(() => expect(state.retry).toHaveBeenCalledTimes(3));
+  expect(state.resetToggle).not.toHaveBeenCalled();
+  expect(state.toggle).not.toHaveBeenCalled();
+
+  // Failed Reload keeps only a single role="alert" (QueryFeedback owns alert, conflict notice demotes to status).
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(
+    row("中文").getByRole<HTMLButtonElement>("button", {
+      name: "localization.disableLanguage",
+    }).disabled,
+  ).toBe(true);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "profileCompletion.reload" }),
+  );
+  await waitFor(() => expect(state.retry).toHaveBeenCalledTimes(6));
+  expect(state.resetToggle).toHaveBeenCalledOnce();
+  expect(state.toggle).not.toHaveBeenCalled();
+});
+
+it("locks catalog toggle/reorder controls during CONFLICT across background refetches while keeping Add Language enabled (#1275)", () => {
+  state.reorderError = {
+    message: "Languages changed. Reload before reordering.",
+    data: { code: "CONFLICT" },
+  };
+  const { rerender } = render(<LanguagesPanel canAdd />);
+  const disableZh = row("中文").getByRole<HTMLButtonElement>("button", {
+    name: "localization.disableLanguage",
+  });
+  const moveUpZh = row("中文").getByRole<HTMLButtonElement>("button", {
+    name: "localization.moveUp",
+  });
+  const addCode = screen.getByRole<HTMLInputElement>("textbox", {
+    name: "localization.addLanguageCode",
+  });
+  expect(disableZh.disabled).toBe(true);
+  expect(moveUpZh.disabled).toBe(true);
+  expect(addCode.disabled).toBe(false);
+
+  // Even after a background refetch updates the list, controls stay locked until Reload clears CONFLICT.
+  state.custom = true;
+  rerender(<LanguagesPanel canAdd />);
+  expect(disableZh.disabled).toBe(true);
+  expect(moveUpZh.disabled).toBe(true);
+  fireEvent.click(disableZh);
+  fireEvent.click(moveUpZh);
+  expect(state.toggle).not.toHaveBeenCalled();
+  expect(state.reorder).not.toHaveBeenCalled();
+});
+
+it("blocks same-tick mutation while Reload is in flight, clears prior errors on delete, and offers Reload on NOT_FOUND (#1275)", async () => {
+  state.custom = true;
+  state.reorderError = {
+    message: "Languages changed. Reload before reordering.",
+    data: { code: "CONFLICT" },
+  };
+  let finishRefetch!: () => void;
+  state.retry.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finishRefetch = resolve;
+      }),
+  );
+  const { rerender } = render(<LanguagesPanel canAdd={false} />);
+  const reloadBtn = screen.getByRole("button", {
+    name: "profileCompletion.reload",
+  });
+  const toggleBtn = row("中文").getByRole("button", {
+    name: "localization.disableLanguage",
+  });
+  // Same-tick Reload followed by toggle must block the toggle until Reload finishes.
+  fireEvent.click(reloadBtn);
+  fireEvent.click(toggleBtn);
+  expect(state.toggle).not.toHaveBeenCalled();
+  await act(async () => {
+    finishRefetch();
+  });
+  await waitFor(() => expect(state.resetReorder).toHaveBeenCalledOnce());
+
+  // Removing a custom language resets prior reorder/setEnabled errors.
+  state.reorderError = null;
+  state.resetReorder.mockClear();
+  state.resetToggle.mockClear();
+  state.confirm.mockResolvedValueOnce(true);
+  rerender(<LanguagesPanel canAdd={false} />);
+  await act(async () => {
+    fireEvent.click(
+      row("Synthetic Portuguese").getByRole("button", {
+        name: "localization.removeLanguage",
+      }),
+    );
+  });
+  expect(state.resetReorder).toHaveBeenCalledOnce();
+  expect(state.resetToggle).toHaveBeenCalledOnce();
+  expect(state.remove).toHaveBeenCalledWith({ code: "pt-br" });
+
+  // NOT_FOUND also renders Reload recovery.
+  state.toggleError = {
+    message: "Language not found.",
+    data: { code: "NOT_FOUND" },
+  };
+  rerender(<LanguagesPanel canAdd={false} />);
+  expect(
+    screen.getByRole("button", { name: "profileCompletion.reload" }),
+  ).toBeTruthy();
 });
