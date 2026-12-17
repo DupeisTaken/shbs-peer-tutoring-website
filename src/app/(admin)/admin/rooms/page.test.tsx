@@ -17,12 +17,17 @@ const mocks = vi.hoisted(() => ({
   pending: false,
   loading: false,
   removed: false,
+  roomName: "Science room",
+  roomsUpdatedAt: 1,
   moreRooms: false,
   crewEnabled: false,
   overlappingBlocks: false,
   sharedBlocks: false,
   queryError: null as { message: string } | null,
-  writeError: null as { message: string; data?: { approvalId: string } } | null,
+  writeError: null as {
+    message: string;
+    data?: { approvalId?: string; code?: string };
+  } | null,
   calls: [] as { operation: string; input: unknown }[],
   invalidate: vi.fn(async () => undefined),
   invalidatePatrolOrder: vi.fn(async () => undefined),
@@ -94,7 +99,7 @@ vi.mock("~/trpc/react", () => {
                 : [
                     {
                       id: "room",
-                      name: "Science room",
+                      name: mocks.roomName,
                       restrictToAllowedSlots: false,
                       allowedSlots: [],
                       unavailabilities: [
@@ -180,6 +185,7 @@ vi.mock("~/trpc/react", () => {
                       : []),
                   ],
             isLoading: mocks.loading,
+            dataUpdatedAt: mocks.roomsUpdatedAt,
             error: mocks.queryError,
             refetch: mocks.refetch,
           }),
@@ -230,6 +236,8 @@ beforeEach(() => {
   mocks.pending = false;
   mocks.loading = false;
   mocks.removed = false;
+  mocks.roomName = "Science room";
+  mocks.roomsUpdatedAt = 1;
   mocks.moreRooms = false;
   mocks.crewEnabled = false;
   mocks.overlappingBlocks = false;
@@ -861,4 +869,194 @@ it("invalidates admin.patrolOrder alongside admin.rooms when deleting a room (#1
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete Room" }));
   await waitFor(() => expect(mocks.invalidate).toHaveBeenCalledTimes(1));
   expect(mocks.invalidatePatrolOrder).toHaveBeenCalledTimes(1);
+});
+
+it("forwards expectedName on rename, preserves dirty baseline across background refetches, and recovers cleanly from CONFLICT (#1282)", async () => {
+  const view = show();
+  expand();
+  screen.getByText("Room Settings").closest("details")!.open = true;
+
+  // Clean card adopts an external background refetch into both input and baseline.
+  mocks.roomName = "Physics Lab";
+  view.rerender(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <RoomsPage />
+    </NextIntlClientProvider>,
+  );
+  const nameInput = screen.getByLabelText<HTMLInputElement>(
+    en.admin.rooms.colName,
+  );
+  expect(nameInput.value).toBe("Physics Lab");
+
+  // Make the rename draft dirty, then receive another external background refetch.
+  fireEvent.change(nameInput, { target: { value: "  Chemistry Lab  " } });
+  mocks.roomName = "Biology Lab";
+  view.rerender(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <RoomsPage />
+    </NextIntlClientProvider>,
+  );
+  // Dirty draft stays intact and is NOT overwritten by the refetch.
+  expect(nameInput.value).toBe("  Chemistry Lab  ");
+
+  // Submit against a stale CONFLICT error: sends original baseline "Physics Lab", NOT "Biology Lab".
+  mocks.writeError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.renameRoom }),
+  );
+  expect(mocks.calls).toEqual([
+    {
+      operation: "updateRoom",
+      input: {
+        id: "room",
+        name: "Chemistry Lab",
+        expectedName: "Physics Lab",
+      },
+    },
+  ]);
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.errorRecovery.conflict,
+  );
+
+  // Retry without explicit reload STILL sends the original baseline ("Physics Lab"), never silently adopting "Biology Lab".
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.renameRoom }),
+  );
+  expect(mocks.calls[1]).toEqual({
+    operation: "updateRoom",
+    input: {
+      id: "room",
+      name: "Chemistry Lab",
+      expectedName: "Physics Lab",
+    },
+  });
+
+  // Failed explicit reload retains draft, conflict notice, and original baseline.
+  mocks.refetch.mockResolvedValueOnce({
+    isSuccess: false,
+    error: { message: "Rooms offline" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.academics.reload }),
+  );
+  const refreshFailedText = en.managementRecovery.refreshFailed.replace(
+    "{section}",
+    en.admin.rooms.title,
+  );
+  await waitFor(() =>
+    expect(screen.getByText(refreshFailedText)).toBeTruthy(),
+  );
+  expect(nameInput.value).toBe("  Chemistry Lab  ");
+
+  // Page-level rooms refetch advancing dataUpdatedAt clears stale renameReloadFailed while keeping conflict/draft intact.
+  mocks.roomsUpdatedAt = 2;
+  view.rerender(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <RoomsPage />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByText(refreshFailedText)).toBeNull();
+  expect(nameInput.value).toBe("  Chemistry Lab  ");
+
+  // Non-conflict error on Retry while conflicted shows error toast (single alert) without clearing Reload recovery.
+  mocks.writeError = { message: "Temporary network error" };
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.renameRoom }),
+  );
+  expect(
+    screen.getByRole("button", { name: en.academics.reload }),
+  ).toBeTruthy();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("alert").textContent).toContain(
+    "Temporary network error",
+  );
+
+  // Successful explicit reload adopts fresh server name ("Biology Lab") and clears conflict.
+  mocks.refetch.mockResolvedValueOnce({
+    isSuccess: true,
+    data: [
+      {
+        id: "room",
+        name: "Biology Lab",
+        restrictToAllowedSlots: false,
+        allowedSlots: [],
+        unavailabilities: [],
+      },
+    ],
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.academics.reload }),
+  );
+  await waitFor(() => expect(nameInput.value).toBe("Biology Lab"));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Subsequent successful rename uses "Biology Lab" as expectedName and advances baseline to "Robotics Lab".
+  mocks.writeError = null;
+  fireEvent.change(nameInput, { target: { value: "Robotics Lab" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.renameRoom }),
+  );
+  await waitFor(() =>
+    expect(mocks.calls[3]).toEqual({
+      operation: "updateRoom",
+      input: {
+        id: "room",
+        name: "Robotics Lab",
+        expectedName: "Biology Lab",
+      },
+    }),
+  );
+
+  // Second consecutive rename (even before refetch updates room.name prop) uses the newly committed baseline "Robotics Lab".
+  fireEvent.change(nameInput, { target: { value: "Maker Space" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.renameRoom }),
+  );
+  await waitFor(() =>
+    expect(mocks.calls[4]).toEqual({
+      operation: "updateRoom",
+      input: {
+        id: "room",
+        name: "Maker Space",
+        expectedName: "Robotics Lab",
+      },
+    }),
+  );
+});
+
+it("forwards expectedName on coordinator rename requests and shows queued status without conflict (#1282)", () => {
+  mocks.role = "COORDINATOR";
+  mocks.writeError = {
+    message: "Queued",
+    data: { approvalId: "rename-req-1" },
+  };
+  show();
+  expand();
+  screen.getByText("Room Settings").closest("details")!.open = true;
+  const nameInput = screen.getByLabelText<HTMLInputElement>(
+    en.admin.rooms.colName,
+  );
+  fireEvent.change(nameInput, { target: { value: "Studio A" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.rooms.requestRename }),
+  );
+  expect(mocks.calls).toEqual([
+    {
+      operation: "updateRoom",
+      input: {
+        id: "room",
+        name: "Studio A",
+        expectedName: "Science room",
+      },
+    },
+  ]);
+  expect(screen.getByRole("status").textContent).toContain(
+    en.admin.rooms.queued,
+  );
+  expect(
+    screen.queryByRole("button", { name: en.academics.reload }),
+  ).toBeNull();
 });

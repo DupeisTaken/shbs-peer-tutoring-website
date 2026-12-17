@@ -380,7 +380,7 @@ const cases = [
   [
     en.admin.crew.softRemove,
     "setCrewStatus",
-    { userId: "member-1", status: "INACTIVE" },
+    { userId: "member-1", status: "INACTIVE", expectedStatus: "ACTIVE" },
     "Synthetic crew member",
   ],
   [
@@ -582,6 +582,7 @@ it("holds every refresh after accepted crew activation and retries only reads", 
   expect(state.commit).toHaveBeenCalledExactlyOnceWith("setCrewStatus", {
     userId: "member-1",
     status: "ACTIVE",
+    expectedStatus: "INACTIVE",
   });
 });
 it("withholds consequential actions from a viewer", () => {

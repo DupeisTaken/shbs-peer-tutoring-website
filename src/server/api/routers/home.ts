@@ -71,8 +71,7 @@ import {
 } from "~/lib/about-content";
 import { landingDefault } from "~/server/home/defaults";
 import {
-  getLandingLayout,
-  getLayout,
+  DEFAULT_LAYOUT,
   layoutSchema,
 } from "~/server/home/blocks";
 import { pageOwnerKey } from "~/server/home/pages";
@@ -907,14 +906,24 @@ export const homeRouter = createTRPCRouter({
 
   // ---- Block layout (landing page or a custom page) -------------------------
 
-  /** A container's block layout. "landing" falls back to the default page; a page to an empty list. */
+  /** A container's block layout and revision timestamp. "landing" falls back to the default page; a page to an empty list. */
   layout: translatorProcedure
     .input(z.object({ owner: ownerInput.default("landing") }))
-    .query(({ ctx, input }) =>
-      input.owner === "landing"
-        ? getLandingLayout(ctx.db)
-        : getLayout(ctx.db, input.owner),
-    ),
+    .query(async ({ ctx, input }) => {
+      const row = await ctx.db.pageLayout.findUnique({
+        where: { ownerKey: input.owner },
+        select: { blocks: true, updatedAt: true },
+      });
+      const fallback = input.owner === "landing" ? [...DEFAULT_LAYOUT] : [];
+      if (!row) {
+        return { blocks: fallback, updatedAt: null as Date | null };
+      }
+      const parsed = layoutSchema.safeParse(row.blocks);
+      return {
+        blocks: parsed.success ? parsed.data : fallback,
+        updatedAt: row.updatedAt,
+      };
+    }),
 
   /** Persist the whole block array for a container (one document). First save creates the row. */
   setLayout: adminProcedure
