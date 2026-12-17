@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { auth } from "~/server/auth";
+import { getRequestUser } from "~/server/auth/request-user";
 import { PersonalTuteeHistory } from "./personal-history";
 import { PersonalTutorHistory } from "./personal-tutor-history";
 import { WorkspaceLinks } from "~/app/_components/workspace-links";
@@ -17,10 +18,17 @@ export async function generateMetadata() {
 export default async function HistoryPage() {
   const session = await auth();
   if (!session?.user) redirect("/signin?callbackUrl=%2Fhistory");
-  const [t, tc] = await Promise.all([
+  const [me, t, tc] = await Promise.all([
+    getRequestUser(session.user.id),
     getTranslations("tuteeHistory"),
     getTranslations("common"),
   ]);
+  if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
+  if (me.suspendedAt) redirect("/suspended");
+  // First-login gate: confirm contact email and replace any required temporary password
+  // before viewing personal history (matching AdminLayout, TutorLayout, and TuteeLayout).
+  if (me.mustChangePassword === true || me.emailVerifiedAt === null)
+    redirect("/onboarding/email");
   const signedInHeader = await getSignedInWorkspaceHeader({
     href: "/history",
     title: t("myHistory"),

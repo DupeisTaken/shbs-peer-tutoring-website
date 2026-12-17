@@ -41,6 +41,7 @@ import {
   notificationLockFor,
 } from "~/lib/notification-categories";
 import {
+  canReceiveTutorInterviewNotice,
   eligibleReviewRecipient,
   isTutorInterviewEvent,
   notificationEmailDetail,
@@ -148,7 +149,14 @@ export function minEligibleSchoolCalendarDate(
 }
 
 const deliveryRowInclude = {
-  user: { include: { emails: true, notificationPreferences: true } },
+  user: {
+    include: {
+      emails: true,
+      notificationPreferences: true,
+      schoolDeparture: { select: { reason: true } },
+      tutor: { select: { status: true } },
+    },
+  },
 } satisfies Prisma.EmailDeliveryInclude;
 type ClaimedRow = { id: string; leaseUntil: Date; attemptId: string | null };
 type LoadedDeliveryRow = Prisma.EmailDeliveryGetPayload<{
@@ -536,7 +544,8 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
           (!essential && !current?.emailNotificationsEnabled) ||
           !preference ||
           (review && !eligibleReviewRecipient(user, row.event)) ||
-          (user.tutorAccessRevoked && isTutorInterviewEvent(row.event)) ||
+          (isTutorInterviewEvent(row.event) &&
+            !canReceiveTutorInterviewNotice(user)) ||
           // Generic historical mail retains its safe home-link fallback. Newly
           // detailed staff facts must not follow an account after staff access ends.
           (!essential &&

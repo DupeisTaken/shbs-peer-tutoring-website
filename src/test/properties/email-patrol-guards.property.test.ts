@@ -93,6 +93,7 @@ import {
 } from "~/server/email/notification-copy";
 import {
   accountChangeDetail,
+  canReceiveTutorInterviewNotice,
   detailedEmailEvents,
   isTutorInterviewEvent,
   notificationEmailDetail,
@@ -2979,11 +2980,12 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
     );
   });
 
-  it("#1016 isTutorInterviewEvent matches exclusively tutor-only interview email events", () => {
+  it("#1016/#1312 isTutorInterviewEvent matches exclusively tutor-only interview email events", () => {
     const allowed = new Set<string>(tutorInterviewEmailEvents);
     expect([...allowed].sort()).toEqual([
       "interview_panel_assigned",
       "interview_scheduled",
+      "interview_votes_ready",
     ]);
     for (const event of notificationEvents) {
       expect(isTutorInterviewEvent(event)).toBe(allowed.has(event));
@@ -2998,6 +3000,85 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1312 canReceiveTutorInterviewNotice admits only live participating accounts with an ACTIVE tutor record", () => {
+    expect(canReceiveTutorInterviewNotice(null)).toBe(false);
+    expect(canReceiveTutorInterviewNotice(undefined)).toBe(false);
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "HEAD",
+          "ADMIN",
+          "COORDINATOR",
+          "TUTOR",
+          "CREW",
+          "STUDENT",
+          "VIEWER",
+        ),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.boolean(),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.record({
+            reason: fc.oneof(
+              fc.constant(null),
+              fc.constant("GRADUATED"),
+              fc.constant("TRANSFERRED"),
+              fc.constant(""),
+              fc.string({ minLength: 1, maxLength: 20 }),
+            ),
+          }),
+        ),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.record({
+            status: fc.constantFrom(
+              "ACTIVE",
+              "OPTED_OUT",
+              "GRADUATED",
+              "TRANSFERRED",
+              "ARCHIVED",
+              "PENDING",
+            ),
+          }),
+        ),
+        (
+          role,
+          suspendedAt,
+          mergedIntoId,
+          recoveryVoidedAt,
+          tutorAccessRevoked,
+          schoolDeparture,
+          tutor,
+        ) => {
+          const expected =
+            suspendedAt === null &&
+            !mergedIntoId &&
+            recoveryVoidedAt === null &&
+            role !== "VIEWER" &&
+            schoolDeparture?.reason == null &&
+            !tutorAccessRevoked &&
+            tutor?.status === "ACTIVE";
+          expect(
+            canReceiveTutorInterviewNotice({
+              role,
+              suspendedAt,
+              mergedIntoId,
+              recoveryVoidedAt,
+              tutorAccessRevoked,
+              schoolDeparture,
+              tutor,
+            }),
+          ).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 

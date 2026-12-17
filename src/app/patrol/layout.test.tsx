@@ -1,151 +1,319 @@
-// @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Session } from "next-auth";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
 
 const mocks = vi.hoisted(() => ({
-  session: null as Session | null,
-  account: null as Record<string, unknown> | null,
-  features: { CREW: true },
+  redirect: vi.fn((path: string): never => {
+    throw new Error(`REDIRECT:${path}`);
+  }),
+  auth: vi.fn(),
+  userFindUnique: vi.fn(),
+  getFeatures: vi.fn(),
+  avatarProps: null as Record<string, unknown> | null,
+  switcherItems: [] as { id: string; href: string }[],
+  childRender: vi.fn(),
 }));
 
-vi.mock("~/server/auth", () => ({ auth: async () => mocks.session }));
-vi.mock("~/server/auth/request-user", () => ({
-  getRequestUser: async () => mocks.account,
-}));
-vi.mock("~/server/db", () => ({ db: {} }));
-vi.mock("~/server/program/features", () => ({
-  getFeatures: async () => mocks.features,
+vi.mock("next/navigation", () => ({
+  redirect: mocks.redirect,
 }));
 vi.mock("next-intl/server", () => ({
   getTranslations: async () => (key: string) => key,
 }));
-vi.mock("next/navigation", () => ({
-  redirect: (path: string) => {
-    throw new Error(`redirect:${path}`);
-  },
+vi.mock("~/server/auth", () => ({
+  auth: mocks.auth,
+}));
+vi.mock("~/server/db", () => ({
+  db: { user: { findUnique: mocks.userFindUnique } },
+}));
+vi.mock("~/server/program/features", () => ({
+  getFeatures: mocks.getFeatures,
 }));
 vi.mock("~/trpc/react", () => ({
-  TRPCReactProvider: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
-  ),
+  TRPCReactProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/app/_components/workspace-header", () => ({
   WorkspaceHeader: ({
-    title,
+    account,
     switcherItems = [],
   }: {
-    title: string;
+    account?: ReactNode;
     switcherItems?: { id: string; href: string }[];
-  }) => (
-    <header data-testid="patrol-header" data-title={title}>
-      {switcherItems.map((item) => (
-        <a key={item.id} href={item.href}>
-          {item.id}
-        </a>
-      ))}
-    </header>
-  ),
+  }) => {
+    mocks.switcherItems = switcherItems;
+    return <header data-testid="workspace-header">{account}</header>;
+  },
 }));
 vi.mock("~/app/_components/user-avatar", () => ({
-  UserAvatar: () => null,
+  UserAvatar: (props: Record<string, unknown>) => {
+    mocks.avatarProps = props;
+    return <span data-testid="user-avatar" />;
+  },
 }));
 
 import PatrolLayout from "./layout";
 
-beforeEach(() => {
-  mocks.features = { CREW: true };
-  mocks.session = {
-    user: { id: "u1", name: "Alex", email: "alex@example.test" },
-    role: "STUDENT",
-    tutorId: null,
-    expires: "2099-01-01",
-  };
-  mocks.account = {
-    id: "u1",
-    name: "Alex",
-    email: "alex@example.test",
-    username: "alex",
-    role: "STUDENT",
-    suspendedAt: null,
-    mergedIntoId: null,
-    recoveryVoidedAt: null,
-    crewStatus: "OPTED_OUT",
-    tutorAccessRevoked: false,
-    canTranslate: false,
-    schoolDeparture: null,
-    tutor: null,
-  };
+const activeCrewAccount = () => ({
+  id: "user-1",
+  name: "Live Crew Member",
+  email: "live-crew@example.test",
+  username: "crew1",
+  role: "CREW" as const,
+  emailVerifiedAt: new Date("2026-09-01T00:00:00Z"),
+  mustChangePassword: false,
+  tuteeMember: false,
+  studentId: null,
+  tutorId: null,
+  tutorAccessRevoked: false,
+  crewStatus: "ACTIVE" as const,
+  canTranslate: false,
+  suspendedAt: null,
+  mergedIntoId: null,
+  recoveryVoidedAt: null,
+  schoolDeparture: null,
+  tutor: null,
 });
 
-afterEach(cleanup);
+function PatrolChild() {
+  mocks.childRender();
+  return <p>Patrol workspace body</p>;
+}
 
-it("allows non-departed opted-out dual-role and standalone Crew members into /patrol for reentry (#1301)", async () => {
-  for (const role of ["STUDENT", "TUTOR", "CREW"] as const) {
-    mocks.session!.role = role;
-    mocks.account!.role = role;
-    mocks.account!.crewStatus = "OPTED_OUT";
-    const { unmount } = render(
-      await PatrolLayout({ children: <p>Patrol workspace</p> }),
-    );
-    expect(screen.getByText("Patrol workspace")).toBeTruthy();
-    expect(screen.queryByRole("link", { name: "crew" })).toBeNull();
-    unmount();
-  }
-});
+describe("PatrolLayout SSR access gates", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.avatarProps = null;
+    mocks.switcherItems = [];
+    mocks.auth.mockResolvedValue({
+      user: { id: "user-1", name: "Stale Name", email: "stale@example.test" },
+      role: "CREW",
+    });
+    mocks.userFindUnique.mockResolvedValue(activeCrewAccount());
+    mocks.getFeatures.mockResolvedValue({ CREW: true });
+  });
 
-it("redirects departed Crew, departed dual-role, VIEWER, and crewStatus=null CREW accounts away from /patrol (#1301)", async () => {
-  // Departed standalone CREW (both INACTIVE and OPTED_OUT)
-  for (const crewStatus of ["INACTIVE", "OPTED_OUT", "ACTIVE"]) {
-    mocks.session!.role = "CREW";
-    mocks.account!.role = "CREW";
-    mocks.account!.crewStatus = crewStatus;
-    mocks.account!.schoolDeparture = {
-      reason: "GRADUATED",
-      observerRevoked: false,
-      tutorDerived: false,
-    };
-    await expect(PatrolLayout({ children: null })).rejects.toThrow("redirect:/");
-  }
+  it("redirects unauthenticated visitors to /signin without querying the user record", async () => {
+    mocks.auth.mockResolvedValue(null);
 
-  // Departed dual-role opted-out Crew
-  mocks.session!.role = "TUTOR";
-  mocks.account!.role = "TUTOR";
-  mocks.account!.crewStatus = "OPTED_OUT";
-  mocks.account!.schoolDeparture = {
-    reason: "TRANSFERRED",
-    observerRevoked: false,
-    tutorDerived: true,
-  };
-  await expect(PatrolLayout({ children: null })).rejects.toThrow("redirect:/");
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/signin");
+    expect(mocks.userFindUnique).not.toHaveBeenCalled();
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
 
-  // VIEWER even with synthetic crewStatus
-  mocks.session!.role = "VIEWER";
-  mocks.account!.role = "VIEWER";
-  mocks.account!.crewStatus = "ACTIVE";
-  mocks.account!.schoolDeparture = null;
-  await expect(PatrolLayout({ children: null })).rejects.toThrow("redirect:/");
+  it("redirects to /signin when the live user row is missing even if the JWT carries CREW", async () => {
+    mocks.userFindUnique.mockResolvedValue(null);
 
-  // Non-elevated role=CREW with null crewStatus cannot enter /patrol
-  mocks.session!.role = "CREW";
-  mocks.account!.role = "CREW";
-  mocks.account!.crewStatus = null;
-  mocks.account!.schoolDeparture = null;
-  await expect(PatrolLayout({ children: null })).rejects.toThrow("redirect:/");
-});
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/signin");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
 
-it("keeps suspended redirect ahead of CREW feature gating and allows non-departed elevated oversight", async () => {
-  mocks.features = { CREW: false };
-  mocks.account!.suspendedAt = new Date();
-  await expect(PatrolLayout({ children: null })).rejects.toThrow(
-    "redirect:/suspended",
+  it("redirects merged accounts to /signin before suspension or onboarding checks", async () => {
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      mergedIntoId: "survivor-1",
+      suspendedAt: new Date("2026-09-02T00:00:00Z"),
+      emailVerifiedAt: null,
+      mustChangePassword: true,
+    });
+
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/signin");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it("redirects recovery-voided accounts to /signin before suspension or onboarding checks", async () => {
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      recoveryVoidedAt: new Date("2026-09-03T00:00:00Z"),
+      suspendedAt: new Date("2026-09-02T00:00:00Z"),
+      emailVerifiedAt: null,
+    });
+
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/signin");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it("redirects suspended accounts to /suspended before onboarding or crew module checks", async () => {
+    mocks.getFeatures.mockResolvedValue({ CREW: false });
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      suspendedAt: new Date("2026-09-02T00:00:00Z"),
+      emailVerifiedAt: null,
+      mustChangePassword: true,
+    });
+
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/suspended");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it("redirects unverified accounts to /onboarding/email before crew checks", async () => {
+    mocks.getFeatures.mockResolvedValue({ CREW: false });
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      emailVerifiedAt: null,
+    });
+
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/onboarding/email");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it("redirects mustChangePassword accounts to /onboarding/email", async () => {
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      mustChangePassword: true,
+    });
+
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/onboarding/email");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it("redirects active verified crew to / when the crew module is disabled", async () => {
+    mocks.getFeatures.mockResolvedValue({ CREW: false });
+
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it.each(["STUDENT", "TUTOR", "VIEWER"] as const)(
+    "redirects unauthorized live %s accounts to / even when JWT role is stale CREW or ADMIN",
+    async (liveRole) => {
+      mocks.auth.mockResolvedValue({
+        user: { id: "user-1", name: "Demoted User" },
+        role: "ADMIN",
+      });
+      mocks.userFindUnique.mockResolvedValue({
+        ...activeCrewAccount(),
+        role: liveRole,
+        crewStatus: null,
+      });
+
+      await expect(
+        PatrolLayout({ children: <PatrolChild /> }),
+      ).rejects.toThrow("REDIRECT:/");
+      expect(mocks.childRender).not.toHaveBeenCalled();
+    },
   );
 
-  mocks.features = { CREW: true };
-  mocks.account!.suspendedAt = null;
-  mocks.session!.role = "ADMIN";
-  mocks.account!.role = "ADMIN";
-  mocks.account!.crewStatus = null;
-  render(await PatrolLayout({ children: <p>Admin oversight</p> }));
-  expect(screen.getByText("Admin oversight")).toBeTruthy();
+  it("redirects departed Crew, departed dual-role, VIEWER with synthetic crewStatus, and crewStatus=null CREW accounts away from /patrol (#1301)", async () => {
+    for (const crewStatus of ["INACTIVE", "OPTED_OUT", "ACTIVE"] as const) {
+      mocks.userFindUnique.mockResolvedValue({
+        ...activeCrewAccount(),
+        role: "CREW",
+        crewStatus,
+        schoolDeparture: {
+          reason: "GRADUATED",
+          observerRevoked: false,
+          tutorDerived: false,
+        },
+      });
+      await expect(
+        PatrolLayout({ children: <PatrolChild /> }),
+      ).rejects.toThrow("REDIRECT:/");
+    }
+
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      role: "TUTOR",
+      crewStatus: "OPTED_OUT",
+      schoolDeparture: {
+        reason: "TRANSFERRED",
+        observerRevoked: false,
+        tutorDerived: true,
+      },
+    });
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      role: "VIEWER",
+      crewStatus: "ACTIVE",
+      schoolDeparture: null,
+    });
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      role: "CREW",
+      crewStatus: null,
+      schoolDeparture: null,
+    });
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
+  it("renders children for an active verified crew account using live DB identity", async () => {
+    const html = renderToStaticMarkup(
+      await PatrolLayout({ children: <PatrolChild /> }),
+    );
+
+    expect(html).toContain("Patrol workspace body");
+    expect(mocks.avatarProps).toMatchObject({
+      name: "Live Crew Member",
+      email: "live-crew@example.test",
+      username: "crew1",
+      role: "CREW",
+    });
+  });
+
+  it.each(["STUDENT", "TUTOR", "CREW"] as const)(
+    "renders children for non-departed opted-out %s crew members for reentry without duplicating the current crew switcher link (#1301)",
+    async (role) => {
+      mocks.userFindUnique.mockResolvedValue({
+        ...activeCrewAccount(),
+        role,
+        crewStatus: "OPTED_OUT",
+      });
+
+      const html = renderToStaticMarkup(
+        await PatrolLayout({ children: <PatrolChild /> }),
+      );
+      expect(html).toContain("Patrol workspace body");
+      expect(mocks.avatarProps).toMatchObject({ role });
+      expect(mocks.switcherItems.some((item) => item.id === "crew")).toBe(
+        false,
+      );
+    },
+  );
+
+  it.each(["HEAD", "ADMIN", "COORDINATOR"] as const)(
+    "renders children for live %s overseeing the crew without crewStatus",
+    async (role) => {
+      mocks.userFindUnique.mockResolvedValue({
+        ...activeCrewAccount(),
+        role,
+        crewStatus: null,
+      });
+
+      const html = renderToStaticMarkup(
+        await PatrolLayout({ children: <PatrolChild /> }),
+      );
+      expect(html).toContain("Patrol workspace body");
+      expect(mocks.avatarProps).toMatchObject({ role });
+      const items = mocks.avatarProps?.items as
+        | { href: string; label: string }[]
+        | undefined;
+      expect(items?.some((item) => item.href === "/admin/messages")).toBe(true);
+    },
+  );
 });
