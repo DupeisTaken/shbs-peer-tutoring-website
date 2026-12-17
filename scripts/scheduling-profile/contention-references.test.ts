@@ -343,7 +343,41 @@ void test("rejects missing, duplicated, fabricated or contradictory raw free fen
   const mutations = [
     (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.operations[1]!.acquisitions[0]!.sequence = 1; },
     (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.operations[0]!.failedAcquisitions = 1; },
+    (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.operations[0]!.acquisitions = []; },
     (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.operations[0]!.acquisitions.push(row.receipt.contentionFenceEvidence.operations[0]!.acquisitions[0]!); },
+    (row: ReturnType<typeof freeObservation>) => {
+      const bulkOp = row.receipt.contentionFenceEvidence.operations[0]!;
+      const accOp = row.receipt.contentionFenceEvidence.operations[1]!;
+      accOp.acquisitions[0]!.sequence = 2;
+      bulkOp.acquisitions.push({ ...bulkOp.acquisitions[0]!, sequence: 3, startedAt: bulkOp.acquisitions[0]!.acquiredAt, acquiredAt: bulkOp.acquisitions[0]!.acquiredAt });
+    },
+    (row: ReturnType<typeof freeObservation>) => {
+      const bulkOp = row.receipt.contentionFenceEvidence.operations[0]!;
+      const accOp = row.receipt.contentionFenceEvidence.operations[1]!;
+      bulkOp.acquisitions = [1, 2, 3, 4].map((sequence) => ({ ...bulkOp.acquisitions[0]!, sequence, startedAt: bulkOp.acquisitions[0]!.acquiredAt, acquiredAt: bulkOp.acquisitions[0]!.acquiredAt }));
+      accOp.acquisitions[0]!.sequence = 5;
+    },
+    (row: ReturnType<typeof freeObservation>) => {
+      const bulkOp = row.receipt.contentionFenceEvidence.operations[0]!;
+      const accOp = row.receipt.contentionFenceEvidence.operations[1]!;
+      bulkOp.acquisitions = [
+        { sequence: 1, startedAt: "2026-11-03T00:00:00.005Z", acquiredAt: "2026-11-03T00:00:00.015Z", elapsedMs: 10 },
+        { sequence: 2, startedAt: "2026-11-03T00:00:00.010Z", acquiredAt: "2026-11-03T00:00:00.020Z", elapsedMs: 10 },
+      ];
+      accOp.acquisitions[0]!.sequence = 3;
+    },
+    (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.operations[1]!.acquisitions[0]!.sequence = 3; },
+    (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.operations[0]!.acquisitions[0]!.sequence = 0; },
+    (row: ReturnType<typeof freeObservation>) => {
+      const bulkOp = row.receipt.contentionFenceEvidence.operations[0]!;
+      const accOp = row.receipt.contentionFenceEvidence.operations[1]!;
+      bulkOp.startedAt = "2026-11-03T00:00:00.020Z";
+      bulkOp.terminalAt = "2026-11-03T00:00:00.030Z";
+      bulkOp.acquisitions = [{ sequence: 1, startedAt: "2026-11-03T00:00:00.022Z", acquiredAt: "2026-11-03T00:00:00.025Z", elapsedMs: 3 }];
+      accOp.startedAt = "2026-11-03T00:00:00.000Z";
+      accOp.terminalAt = "2026-11-03T00:00:00.015Z";
+      accOp.acquisitions = [{ sequence: 2, startedAt: "2026-11-03T00:00:00.005Z", acquiredAt: "2026-11-03T00:00:00.010Z", elapsedMs: 5 }];
+    },
     (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.audits[1]!.auditId = row.receipt.contentionFenceEvidence.audits[0]!.auditId; },
     (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.audits.reverse(); },
     (row: ReturnType<typeof freeObservation>) => { row.receipt.contentionFenceEvidence.auditTimestampContradictsFence = true; },
@@ -355,6 +389,43 @@ void test("rejects missing, duplicated, fabricated or contradictory raw free fen
   for (const mutate of mutations) {
     const observation = freeObservation(input, "bulk-before-acceptance"); mutate(observation);
     assert.throws(() => validateFreeContentionReceipt(observation.report, observation.receipt, refs));
+  }
+});
+
+void test("accepts contiguous re-entrant period acquisitions in controlled references and free contention receipts", () => {
+  const addReentrantBulk = (evidence: ReturnType<typeof freeObservation>["receipt"]["contentionFenceEvidence"], order: Order) => {
+    const bulkOp = evidence.operations.find((op) => op.role === "bulk")!;
+    const accOp = evidence.operations.find((op) => op.role === "acceptance")!;
+    const firstBulk = bulkOp.acquisitions[0]!;
+    if (order === "bulk-before-acceptance") {
+      bulkOp.acquisitions.push({ ...firstBulk, sequence: 2, startedAt: firstBulk.acquiredAt, acquiredAt: firstBulk.acquiredAt });
+      accOp.acquisitions[0]!.sequence = 3;
+    } else {
+      accOp.acquisitions[0]!.sequence = 1;
+      firstBulk.sequence = 2;
+      bulkOp.acquisitions.push({ ...firstBulk, sequence: 3, startedAt: firstBulk.acquiredAt, acquiredAt: firstBulk.acquiredAt });
+    }
+  };
+  const controlled = auditSwapPairs();
+  for (const order of CONTENTION_ORDERS) {
+    for (const arm of [controlled[order].baseline, controlled[order].candidate]) {
+      for (const receipt of arm.receipts) {
+        addReentrantBulk(receipt.contentionFenceEvidence, order);
+        const saved = arm.preparationEvidence.find((entry) => entry.stage === "contention-fence" && entry.round === receipt.round);
+        assert.ok(saved?.stage === "contention-fence");
+        saved.evidence = structuredClone(receipt.contentionFenceEvidence);
+      }
+    }
+  }
+  const refs = buildContentionReferences(controlled, options);
+  assert.equal(refs.controlledEvidence.length, 2);
+  for (const order of CONTENTION_ORDERS) {
+    const observation = freeObservation(controlled, order);
+    addReentrantBulk(observation.receipt.contentionFenceEvidence, order);
+    observation.report.preparationEvidence[0]!.evidence = structuredClone(observation.receipt.contentionFenceEvidence);
+    const validated = validateFreeContentionReceipt(observation.report, observation.receipt, refs);
+    assert.equal(validated.actualOrder, order);
+    assert.equal(validated.historyOrder, order);
   }
 });
 

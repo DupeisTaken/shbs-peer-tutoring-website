@@ -1,6 +1,6 @@
 # SHBS Peer Tutoring Tutor Policy
 
-**Revision:** 2026.12.03 | **Status:** Draft for school review
+**Revision:** 2026.12.17 | **Status:** Draft for school review
 
 This policy establishes expectations, responsibilities and procedures for tutors in the SHBS Peer Tutoring Program. It retains the structure of the October 2025 policy and incorporates the program website.
 
@@ -18,7 +18,7 @@ Send reminders at least 24 hours before sessions through an available contact ro
 
 ### 3. Attendance documentation
 
-Submit attendance through the **Tutor Dashboard** within 24 hours of each session. This is a program expectation, not an automatic website deadline or penalty. Falsification is prohibited. Record the actual date, start/end times, room or online status, your attendance and each tutee's attendance. Include required comments, absence reasons and ratings. Attendance opens once the planned session's school date begins (00:00 in the program timezone) with no time-of-day warning; submissions before that date, or for unscheduled, cancelled, paused (without explicit agreement) or refresh-suppressed sessions, are blocked. Manually editing attendance to hours outside 06:00–22:00, or submitting with anomalies flagged for review (Section IV.3), opens a confirmation popup allowing you to edit or submit.
+Submit attendance through the **Tutor Dashboard** within 24 hours of each session. This is a program expectation, not an automatic website deadline or penalty. Falsification is prohibited. Record the actual date, start/end times, room or online status, your attendance and each tutee's attendance. Include required comments and ratings. Tutees with an already-approved excuse (advance or tutor-approved late) default to excused absent (overridable only to present if they attend, not unexcused absent); pending late tutee excuses may be approved as excused absent, declined and marked unexcused absent, or marked present (automatically cancelling the pending excuse) inline. Tutors cannot enter a manual excused absence without a tutee self-service excuse. Attendance opens once the planned session's school date begins (00:00 in the program timezone) with no time-of-day warning; submissions before that date, or for unscheduled, cancelled, paused (without explicit agreement) or refresh-suppressed sessions, are blocked. Manually editing attendance to hours outside 06:00–22:00, or submitting with anomalies flagged for review (Section IV.3), opens a confirmation popup allowing you to edit or submit.
 
 For one block covering several assigned subjects, use combined attendance: shared time and distinct present tutees count once. Do not create another entry to change a saved block. Ask management for a correction with the session and error details. Corrections retain reasons and audit evidence and may recalculate hours, cards and assignments.
 
@@ -26,7 +26,7 @@ For one block covering several assigned subjects, use combined attendance: share
 
 ### 1. Notification and rescheduling
 
-Tutors and tutees should notify each other at least 24 hours before an absence. In an emergency, communicate as soon as possible and explain the circumstances. Prioritize agreed rescheduling over cancellation and record what actually happened. If website messaging is unavailable, use the school's program contact route.
+Tutors should notify tutees at least 24 hours before an absence where possible. Tutees submit self-service absence excuses with a written reason directly on the dated session card (available until attendance is recorded; cancellations and reschedule negotiation are available only before session start): excuses submitted on or before the configured advance cutoff (default: **by 22:00 the day before the session** in the program timezone, configurable by calendar days and optional cutoff time) are approved automatically as excused, while late excuses inside the cutoff or after start notify the tutor and await approval or decline on the schedule or inline during attendance. Before submitting an excuse, tutees see their total past excused absences and disciplinary card record and are offered the option to negotiate a reschedule before session start. In an emergency, communicate as soon as possible and explain the circumstances. Prioritize agreed rescheduling over cancellation and record what actually happened. If website messaging is unavailable, use the school's program contact route.
 
 ### 2. Tardiness and absence classification
 
@@ -40,9 +40,9 @@ If a tutee's availability cannot work, submit a reasoned schedule-review request
 
 ### 4. Leaving or returning
 
-Request tutor opt-out through your account. You remain active until staff approval, which cannot occur until the seven-day waiting period has elapsed. You may recall a pending request. Reentry after opt-out needs approval but no new waiting period. Only one membership request may be pending. Management must explicitly requeue affected tutees.
+Request tutor opt-out through your account. You remain active until staff approval, which cannot occur until the configured waiting period (default: seven days) has elapsed. You may recall a pending request. Reentry after opt-out needs approval but no new waiting period. Only one membership request may be pending. Management must explicitly requeue affected tutees.
 
-Tutees with the website withdrawal option request withdrawal themselves. For an enrollment offering tutor-relayed opt-out, relay only the tutee's actual request: it is recallable for seven days, then processed automatically unless recalled or cancelled. If the period refreshes or its originating assignment is removed first, the outdated relay is cancelled. These routes do not replace schedule review.
+Tutees with the website withdrawal option request withdrawal themselves. For an enrollment offering tutor-relayed opt-out, relay only the tutee's actual request: it is recallable during the configured waiting period (default: seven days), then processed automatically unless recalled or cancelled. If the period refreshes or its originating assignment is removed first, the outdated relay is cancelled. These routes do not replace schedule review.
 
 ## III. Service Hours Accrual
 
@@ -73,13 +73,13 @@ For example, 35 minutes with two present tutees earns 1 × (1 + 2) = 3 hours. A 
 
 Completed interviews credit actual recorded minutes divided by 60 to recorded attendees. Scheduling alone earns nothing. When approving an interview, the assigned ADMIN or HEAD chair records actual completion, duration and attendees; acceptance and these credits apply together. Separate completion remains available for rejected interviews and older records. Corrections replace earlier automatic credits. Authorized extra hours and deductions appear separately in period totals.
 
-Tutor status does not grant crew membership. An active crew member's eligible patrol with at least one room observation earns 0.5 crew hours separately from tutoring, at most once every 20 minutes measured by the server across combined accounts. All observations must be from the preceding 20 minutes, with a one-minute future allowance for device clock differences. Older observations, repeated evidence and patrols submitted during the cooldown are saved with zero additional hours. Each 20-minute observation interval can support credit only once across all rooms, even if room order, counts or notes change. Record actual observation times and headcounts; identical retries return the original result. Corrections preserve hours and reservations for both original and corrected evidence. Crew opt-out requires a seven-day wait and approval; reentry requires approval without that wait.
+Tutor status does not grant crew membership. An active crew member's eligible patrol with at least one room observation earns 0.5 crew hours separately from tutoring, at most once every 20 minutes measured by the server across combined accounts. All observations must be from the preceding 20 minutes, with a one-minute future allowance for device clock differences. Older observations, repeated evidence and patrols submitted during the cooldown are saved with zero additional hours. Each 20-minute observation interval can support credit only once across all rooms, even if room order, counts or notes change. Record actual observation times and headcounts; identical retries return the original result. Corrections preserve hours and reservations for both original and corrected evidence. Crew opt-out requires the configured waiting period (default: seven days) and approval; reentry requires approval without that wait.
 
 ## IV. Policy Enforcement and Penalties
 
 ### 1. Attendance expectations and tutor meetings
 
-Attend assigned sessions and meetings and raise recurring problems promptly. Follow published meeting dates; a fixed Monday lunch meeting is not assumed. Submit or cancel your own meeting excuse on the website no later than 45 minutes before the meeting. Staff record attendance and correct staff-entered statuses.
+Attend assigned sessions and meetings and raise recurring problems promptly. Follow published meeting dates; a fixed Monday lunch meeting is not assumed. Submit or cancel your own meeting excuse on the website no later than the configured advance cutoff before the meeting (default: 45 minutes). Staff record attendance and correct staff-entered statuses.
 
 ### 2. Meeting deductions
 
@@ -103,13 +103,13 @@ Only valid cards count. Every 3 valid yellow cards count as 1 effective red card
 
 ### 2. Reporting and appeals
 
-Every card needs a written reason. Tutees may appeal a card once through **Support**, by the end of the fifth school day after its recorded issue date. School days follow the program timezone and staff-maintained holidays and make-up days. A pending appeal does not suspend the card or its effects.
+Every card needs a written reason. Tutees may appeal a card once through **Support**, by the end of the configured appeal window after its recorded issue date (default: fifth school day). School days follow the program timezone and staff-maintained holidays and make-up days. A pending appeal does not suspend the card or its effects.
 
 An upheld appeal invalidates the card and recalculates standing. Corrections can restore eligible assignments removed by that disciplinary action if no later independent status change prevents restoration; restoration of every former assignment is not guaranteed. Refer disputed records and expired appeal windows to management. Access only disciplinary information authorized for your roster.
 
 ## VI. Automatic Cards Issuance
 
-With discipline enabled, a recorded **unexcused tutee absence automatically creates 1 valid red card**. Record excused absences and reasons accurately. The website does not automatically issue a card for every three excused absences or issue a separate lateness card from a timer.
+With discipline enabled, a recorded **unexcused tutee absence automatically creates 1 valid red card**. In addition, when the excused-absence red-card threshold is enabled in program settings (default: **every 3 excused absences**; setting the threshold to 0 disables automatic excuse cards), reaching each configured multiple of excused absences—immediately on an on-time self-excuse, or upon tutor approval of a late excuse—**automatically creates 1 valid red card** for the tutee and sends a notification. Cancelling an excuse before the session starts, recording the tutee as present, or recording the session as tutor-absent automatically revokes any excess auto-issued excuse red card. The website does not issue a separate lateness card from a timer.
 
 Management reviews requested cards and corrections. Attendance corrections may change cards and disciplinary consequences; report errors instead of adding compensating attendance entries or duplicate cards.
 
@@ -159,4 +159,4 @@ Keep passwords, codes and account links private. Change login email through veri
 
 By explicitly accepting the school's published version, tutors agree to these responsibilities and procedures. Contact management with questions before accepting.
 
-**The Peer Tutoring Team** | **Revision:** 2026.12.03 | **Draft for school review**
+**The Peer Tutoring Team** | **Revision:** 2026.12.17 | **Draft for school review**

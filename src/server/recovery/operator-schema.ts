@@ -562,6 +562,10 @@ const TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS = [
   "ProgramSettings|tuteeSessionExcuseCutoffMinutes|int4",
   "ProgramSettings|tuteeSessionExcuseCutoffTimeEnabled|bool",
 ] as const;
+const TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS = [
+  "DisciplinaryCard|excuseId|text",
+  "ProgramSettings|tuteeExcusedAbsencesPerRedCard|int4",
+] as const;
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -658,6 +662,12 @@ export function assertReviewedRecoverySchema(
     TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS.every((col) => counts.get(col) === 1)
   ) {
     for (const col of TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS) counts.delete(col);
+  }
+  // Auto red-card per excused absences threshold and card-excuse link are reviewed together as an additive bundle.
+  if (
+    TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS.every((col) => counts.get(col) === 1)
+  ) {
+    for (const col of TUTEE_EXCUSE_AUTO_RED_CARD_COLUMNS) counts.delete(col);
   }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.

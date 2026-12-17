@@ -168,6 +168,21 @@ Existing ordinary scheduling fixtures use default timing settings and have no
 cutoff counts, and Program Settings UI behavior have separate candidate regression
 evidence. Hashes come from immutable Git blob bytes.
 
+PR #1346 pins its integrated main base `d312fd6f72250533bf4625df435d51c34646d4bd`
+for all existing scheduling scenarios. Its scoped manifest binds both complete
+schema hashes, the unchanged dependency lock, all 179 historical migrations and
+the three additive migrations (`20261217120000_tutee_excuse_auto_red_card`,
+`20261217120100_tutee_excuse_auto_red_card_validate`, and
+`20261217120200_idx_disciplinary_card_excuse`). Those migrations add
+`ProgramSettings.tuteeExcusedAbsencesPerRedCard` (default `3`), nullable
+`DisciplinaryCard.excuseId` with a separately validated `ON DELETE SET NULL`
+foreign key and concurrent index, and update `notification_topic` /
+`notification_email_context` for `tutee_excuse_red_card` while retaining legacy
+columns for non-destructive migration compatibility. Existing ordinary scheduling
+fixtures have no `SessionTuteeExcuse` rows; pre-excuse standing summaries, auto
+red-card issuance and revocation, and Program Settings UI behavior have separate
+candidate regression evidence. Hashes come from immutable Git blob bytes.
+
 Update these inputs only after reviewing every additional migration and schema
 change. Missing, changed or unlisted inputs fail comparison. Manual workflow inputs
 take precedence; a baseline override requires an explicit selected manifest.

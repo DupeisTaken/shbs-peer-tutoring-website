@@ -10,15 +10,17 @@ import {
   areAllCohortTuteesExcused,
   canSelfExcuseBeforeCutoff,
   classifyTuteeExcuseSubmission,
-  countConsecutiveExcusesWithoutSession,
+  countEffectiveExcusedAbsenceKeys,
   defaultTutorAttendanceStatus,
+  planExcuseAutoRedCard,
+  selectAutoExcuseCardsToInvalidateOnRevocation,
   tuteeExcuseCutoffDateKey,
 } from "~/lib/tutee-excuse";
 import { canExcusePersonalMeeting } from "~/lib/personal-schedule";
 import { computeSubjectDropReopenEligibleAt } from "~/lib/subject-drop";
 import { responseDeadline } from "~/lib/session-planning";
 
-describe("tutee self-excuse and configurable timing rules", () => {
+describe("tutee self-excuse, auto red card, and configurable timing rules", () => {
   it("classifies advance excuses using calendar days and optional cutoff time in the session time zone", () => {
     // Session on 2026-10-15 15:30 Asia/Shanghai (07:30Z)
     const startsAt = new Date("2026-10-15T15:30:00+08:00");
@@ -279,64 +281,174 @@ describe("tutee self-excuse and configurable timing rules", () => {
     ).toBe(false);
   });
 
-  it("counts 4 consecutive excused absences without a session record across overall and per-pairing timelines", () => {
-    const day = (n: number) => new Date(Date.UTC(2026, 9, n, 15, 0, 0));
+  it("deduplicates merged blocks and lets recorded non-excused or tutor-absent sessions override self-excuses", () => {
+    const keys = countEffectiveExcusedAbsenceKeys([
+      // Merged block with two subjects counts once
+      { key: "cohort:c1", kind: "EXCUSED" },
+      { key: "cohort:c1", kind: "EXCUSED" },
+      // Self-excuse later attended (PRESENT) or tutor absent -> overridden
+      { key: "cohort:c2", kind: "EXCUSED" },
+      { key: "cohort:c2", kind: "OVERRIDDEN" },
+      // Override arriving before excuse record still wins (order-independent)
+      { key: "cohort:c3", kind: "OVERRIDDEN" },
+      { key: "cohort:c3", kind: "EXCUSED" },
+      // Legacy non-cohort session block
+      { key: "block:m1", kind: "EXCUSED" },
+    ]);
+    expect([...keys].sort()).toEqual(["block:m1", "cohort:c1"]);
+  });
 
-    // 1 present session followed by 4 consecutive self-excuses -> streak = 4
+  it("auto-awards 1 red card on every 3rd excused absence without double-awarding on edits or legacy counts", () => {
+    // 0 -> 1: no card (3 remaining starting from 0)
     expect(
-      countConsecutiveExcusesWithoutSession(
-        [
-          { key: "c0", at: day(1), pairingKey: "math", kind: "SESSION_RECORD" },
-          { key: "c1", at: day(8), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "c2", at: day(15), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "c3", at: day(22), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "c4", at: day(29), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-        ],
-        "math",
-      ),
-    ).toBe(4);
+      planExcuseAutoRedCard({
+        previousExcusedCount: 0,
+        threshold: 3,
+        disciplineEnabled: true,
+      }),
+    ).toEqual({
+      nextExcusedCount: 1,
+      shouldAwardRedCard: false,
+      excusesUntilNextRedCard: 3,
+    });
 
-    // Attending another subject (physics) still catches 4 consecutive missed math sessions
+    // 1 -> 2: no card (2 remaining)
     expect(
-      countConsecutiveExcusesWithoutSession(
-        [
-          { key: "m1", at: day(1), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "p1", at: day(3), pairingKey: "physics", kind: "SESSION_RECORD" },
-          { key: "m2", at: day(8), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "p2", at: day(10), pairingKey: "physics", kind: "SESSION_RECORD" },
-          { key: "m3", at: day(15), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "m4", at: day(22), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-        ],
-        "math",
-      ),
-    ).toBe(4);
+      planExcuseAutoRedCard({
+        previousExcusedCount: 1,
+        threshold: 3,
+        disciplineEnabled: true,
+      }),
+    ).toEqual({
+      nextExcusedCount: 2,
+      shouldAwardRedCard: false,
+      excusesUntilNextRedCard: 2,
+    });
 
-    // Same cohort having both an excuse and a recorded session counts as SESSION_RECORD
+    // 2 -> 3: awards 1 red card!
     expect(
-      countConsecutiveExcusesWithoutSession(
-        [
-          { key: "c1", at: day(1), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "c2", at: day(8), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-          { key: "c2", at: day(8), pairingKey: "math", kind: "SESSION_RECORD" },
-          { key: "c3", at: day(15), pairingKey: "math", kind: "EXCUSED_NO_RECORD" },
-        ],
-        "math",
-      ),
-    ).toBe(1);
+      planExcuseAutoRedCard({
+        previousExcusedCount: 2,
+        threshold: 3,
+        disciplineEnabled: true,
+      }),
+    ).toEqual({
+      nextExcusedCount: 3,
+      shouldAwardRedCard: true,
+      excusesUntilNextRedCard: 1,
+    });
 
-    // Merged / multi-pairing recorded session preserves ALL pairing keys so it breaks streaks in every merged subject
+    // Editing an already-effective excuse never re-awards
     expect(
-      countConsecutiveExcusesWithoutSession(
-        [
-          { key: "c1", at: day(1), pairingKeys: ["math", "physics"], kind: "EXCUSED_NO_RECORD" },
-          { key: "c2", at: day(8), pairingKeys: ["math", "physics"], kind: "EXCUSED_NO_RECORD" },
-          { key: "c3", at: day(15), pairingKeys: ["math"], kind: "SESSION_RECORD" },
-          { key: "c3", at: day(15), pairingKeys: ["physics"], kind: "SESSION_RECORD" },
-          { key: "c4", at: day(22), pairingKeys: ["math", "physics"], kind: "EXCUSED_NO_RECORD" },
-        ],
-        ["math", "physics"],
-      ),
-    ).toBe(1);
+      planExcuseAutoRedCard({
+        previousExcusedCount: 2,
+        threshold: 3,
+        disciplineEnabled: true,
+        alreadyEffective: true,
+      }).shouldAwardRedCard,
+    ).toBe(false);
+
+    // Already awarded for this excuseId -> idempotent
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 2,
+        threshold: 3,
+        disciplineEnabled: true,
+        alreadyAwardedForExcuse: true,
+      }).shouldAwardRedCard,
+    ).toBe(false);
+
+    // 4 -> 5 (legacy or post-appeal): does not trigger; 5 -> 6 awards 2nd milestone card
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 4,
+        threshold: 3,
+        disciplineEnabled: true,
+      }).shouldAwardRedCard,
+    ).toBe(false);
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 5,
+        threshold: 3,
+        disciplineEnabled: true,
+      }).shouldAwardRedCard,
+    ).toBe(true);
+
+    // Disabled when threshold = 0 or discipline module is off
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 2,
+        threshold: 0,
+        disciplineEnabled: true,
+      }),
+    ).toEqual({
+      nextExcusedCount: 3,
+      shouldAwardRedCard: false,
+      excusesUntilNextRedCard: null,
+    });
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 2,
+        threshold: 3,
+        disciplineEnabled: false,
+      }).shouldAwardRedCard,
+    ).toBe(false);
+  });
+
+  it("revokes auto-issued excuse red cards cleanly when a triggering or earlier excuse is cancelled", () => {
+    const t1 = new Date("2026-10-01T10:00:00Z");
+    const t2 = new Date("2026-10-15T10:00:00Z");
+
+    // Cancelling the 6th excuse (with 5 legacy absences remaining) still invalidates the card linked to excuse6
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 5,
+        threshold: 3,
+        validAutoExcuseCards: [{ id: "card-6", excuseId: "ex-6", createdAt: t2 }],
+        revokedExcuseId: "ex-6",
+      }),
+    ).toEqual(["card-6"]);
+
+    // Cancelling excuse #1 when excuse #3 holds card-3 drops remaining to 2 (< 3) -> invalidates card-3
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 2,
+        threshold: 3,
+        validAutoExcuseCards: [{ id: "card-3", excuseId: "ex-3", createdAt: t1 }],
+        revokedExcuseId: "ex-1",
+      }),
+    ).toEqual(["card-3"]);
+
+    // Cancelling excuse #4 when 3 remain and card-3 is the only auto card -> keeps card-3 valid
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 3,
+        threshold: 3,
+        validAutoExcuseCards: [{ id: "card-3", excuseId: "ex-3", createdAt: t1 }],
+        revokedExcuseId: "ex-4",
+      }),
+    ).toEqual([]);
+
+    // Anti-bypass: excuse #1, #2, #3(card-3), #4 then cancelling #3 leaves 3 effective excuses ->
+    // milestone 1 is still met, so card-3 MUST stay valid (prevents 3+4-cancel-3 bypass exploit)
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 3,
+        threshold: 3,
+        validAutoExcuseCards: [{ id: "card-3", excuseId: "ex-3", createdAt: t1 }],
+        revokedExcuseId: "ex-3",
+      }),
+    ).toEqual([]);
+
+    // Disabling auto-cards later (threshold = 0) still revokes a card directly linked to a cancelled excuse
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 2,
+        threshold: 0,
+        validAutoExcuseCards: [{ id: "card-3", excuseId: "ex-3", createdAt: t1 }],
+        revokedExcuseId: "ex-3",
+      }),
+    ).toEqual(["card-3"]);
   });
 
   it("applies custom configurable cutoffs and windows cleanly", () => {

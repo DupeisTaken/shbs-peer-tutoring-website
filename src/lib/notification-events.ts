@@ -81,7 +81,7 @@ export const notificationEvents = [
   "tutee_excuse_cancelled",
   "tutee_excuse_approved",
   "tutee_excuse_rejected",
-  "tutee_consecutive_excused_absences",
+  "tutee_excuse_red_card",
   "school_departure_updated",
   "request_invalidity_appeal_pending",
   "school_calendar_changed",

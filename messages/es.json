@@ -232,7 +232,35 @@
     "rejectExcuseTitle": "Rechazar justificación tardía",
     "approveExcuseHelp": "Al aprobar, la ausencia quedará registrada como justificada y se notificará al estudiante.",
     "rejectExcuseHelp": "Al rechazar, podrás registrar Ausencia injustificada en la asistencia si el estudiante no asiste.",
-    "excuseReviewNoteLabel": "Nota"
+    "excuseReviewNoteLabel": "Nota",
+    "negotiateReschedule": "Negociar reprogramación",
+    "continueToExcuse": "Continuar para justificar",
+    "excuseSummaryLoading": "Cargando tu historial de ausencias y disciplina…",
+    "excuseSummaryLoadFailed": "No se pudo cargar tu historial de ausencias y disciplina. Inténtalo de nuevo.",
+    "excusePastCountLabel": "Ausencias justificadas previas",
+    "excusePastCountHelp": "Total de ausencias justificadas en tu historial.",
+    "punishmentRecordLabel": "Historial disciplinario",
+    "punishmentRecordCounts": "{red} rojas, {yellow} amarillas",
+    "punishmentEffectiveReds": "{effective} de {limit} tarjetas rojas efectivas antes de la baja",
+    "punishmentPendingCounts": "Pendientes de revisión: {red} rojas, {yellow} amarillas",
+    "punishmentHistoryHeading": "Tarjetas disciplinarias",
+    "punishmentRecordEmpty": "No hay tarjetas disciplinarias en tu historial.",
+    "excuseCardStatusValid": "Válida",
+    "excuseCardStatusPending": "Pendiente de revisión",
+    "excuseWillAwardRedNow": "Esta justificación emitirá una tarjeta roja (1 cada {threshold} ausencias justificadas). Reprograma la sesión si puedes.",
+    "excuseWillAwardRedIfApproved": "Si tu tutor aprueba esta justificación tardía, recibirás una tarjeta roja (1 cada {threshold} ausencias justificadas).",
+    "excuseWillRemoveNow": "Esta justificación emitirá una tarjeta roja (1 cada {threshold} ausencias justificadas) y alcanzarás 2 tarjetas rojas efectivas, dándote de baja de la tutoría activa.",
+    "excuseWillRemoveIfApproved": "Si tu tutor aprueba esta justificación tardía, recibirás una tarjeta roja (1 cada {threshold} ausencias justificadas) y alcanzarás 2 tarjetas rojas efectivas, dándote de baja de la tutoría activa.",
+    "excuseRescheduleSuggestion": "¿Puedes reunirte en otro horario? Reprograma con tu tutor si puedes.",
+    "excuseRescheduleUnavailable": "La reprogramación solo está disponible antes del inicio de la sesión.",
+    "excuseSavedWithRedCard": "Ausencia justificada. Se emitió automáticamente 1 tarjeta roja al alcanzar el límite de ausencias justificadas.",
+    "excuseSavedWithRemoval": "Ausencia justificada. Se emitió automáticamente 1 tarjeta roja y tu inscripción activa fue dada de baja al llegar a 2 tarjetas rojas efectivas.",
+    "excuseBack": "Volver",
+    "excuseUntilNextRed": "{count, plural, one {Falta # ausencia} other {Faltan # ausencias}} para tu próxima tarjeta roja.",
+    "excuseWillAwardRedIfApprovedReschedule": "Si tu tutor aprueba esta justificación tardía, recibirás una tarjeta roja (1 cada {threshold} ausencias justificadas). Reprograma la sesión si puedes.",
+    "excuseAfterMoreWillAwardRed": "Después de esta justificación, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja. Reprograma si puedes.",
+    "excuseAfterMoreWillAwardRedIfApproved": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja. Reprograma si puedes.",
+    "excuseAfterMoreWillAwardRedAfterStart": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja."
   },
   "nextRecruitment": {
     "savedForTarget": "Apertura guardada para {name}.",
@@ -5176,7 +5204,11 @@
         "isLate": "Enviado fuera de plazo",
         "submittedAt": "Hora de envío",
         "cancelledAt": "Hora de cancelación",
-        "adminAlertedAt": "Hora de alerta al administrador"
+        "adminAlertedAt": "Hora de alerta al administrador",
+        "tuteeExcusedAbsencesPerRedCard": "Ausencias justificadas por tarjeta roja automática",
+        "excuseId": "Justificación de ausencia vinculada",
+        "excuse": "Justificación de ausencia",
+        "disciplinaryCards": "Tarjetas disciplinarias"
       },
       "enums": {
         "Role": {
@@ -7565,10 +7597,10 @@
       "body": "Tu tutor rechazó tu justificación tardía de ausencia.",
       "action": "Ver horario"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "Alerta de ausencias justificadas consecutivas",
-      "body": "Un estudiante alcanzó el umbral de ausencias justificadas consecutivas sin registro de sesión.",
-      "action": "Revisar lista de estudiantes"
+    "tutee_excuse_red_card": {
+      "title": "Tarjeta roja automática emitida",
+      "body": "Se emitió automáticamente una tarjeta roja al alcanzar el límite de ausencias justificadas.",
+      "action": "Ver registro disciplinario"
     }
   },
   "requestAppeal": {
@@ -9547,7 +9579,7 @@
   },
   "programTiming": {
     "title": "Plazos e Intervalos de Tiempo",
-    "help": "Configura los límites de aviso previo, plazos de respuesta, periodos de espera y umbrales de alerta de asistencia.",
+    "help": "Configure los plazos de aviso previo, ventanas de respuesta, períodos de espera y umbrales disciplinarios automáticos.",
     "loading": "Cargando intervalos de tiempo…",
     "save": "Guardar cambios",
     "saving": "Guardando…",
@@ -9560,7 +9592,7 @@
       "minutes": "minutos",
       "schoolDays": "días lectivos",
       "days": "días",
-      "sessions": "sesiones consecutivas"
+      "sessions": "ausencias justificadas"
     },
     "fields": {
       "tuteeSessionExcuseCutoffDays": {
@@ -9598,9 +9630,9 @@
         "label": "Plazo de Verificación del Estudiante",
         "help": "Días tras la primera asignación de tutor para completar la verificación de correo."
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "Alerta de Ausencias Justificadas Consecutivas",
-        "help": "Avisa a los administradores cuando un estudiante alcanza este número de ausencias justificadas seguidas sin registro de sesión."
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "Ausencias justificadas por tarjeta roja",
+        "help": "Emite automáticamente 1 tarjeta roja válida cada N ausencias justificadas (0 para desactivar)."
       }
     }
   }

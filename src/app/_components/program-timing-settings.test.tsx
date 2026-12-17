@@ -22,7 +22,7 @@ const state = vi.hoisted(() => ({
     subjectDropCooldownDays: 14,
     optOutCooldownDays: 7,
     signupVerificationWindowDays: 7,
-    tuteeConsecutiveExcuseAlertThreshold: 4,
+    tuteeExcusedAbsencesPerRedCard: 3,
     version: 3,
     canEdit: true,
     canApply: true,

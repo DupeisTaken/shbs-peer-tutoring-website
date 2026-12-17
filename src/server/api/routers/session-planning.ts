@@ -36,6 +36,7 @@ import {
   excuseTuteeSession,
   cancelTuteeSessionExcuse,
   reviewTuteeSessionExcuse,
+  readTuteeExcuseSummary,
 } from "~/server/session-planning/tutee-excuse";
 
 const MAX_SPLIT_CHILD_OFFERS = 100;
@@ -257,6 +258,11 @@ export const sessionPlanningRouter = createTRPCRouter({
         { id: ctx.session.user.id, tutorId: ctx.session.tutorId },
         input,
       ),
+    ),
+  tuteeExcuseSummary: protectedProcedure
+    .input(z.object({ cohortId: z.string().min(1).max(128).optional() }).optional())
+    .query(({ ctx, input }) =>
+      readTuteeExcuseSummary(ctx.db, { id: ctx.session.user.id }, input),
     ),
   excuseTuteeSession: protectedProcedure
     .input(

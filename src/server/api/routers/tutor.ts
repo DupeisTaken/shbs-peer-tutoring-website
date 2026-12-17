@@ -99,7 +99,10 @@ import {
   isEffectiveTuteeExcuse,
 } from "~/lib/tutee-excuse";
 import { optOutCooldownMs } from "~/lib/program-timing";
-import { checkAndAlertConsecutiveTuteeExcuses } from "~/server/session-planning/tutee-excuse";
+import {
+  maybeAwardExcuseRedCard,
+  reconcileExcuseAutoRedCardOnRevocation,
+} from "~/server/session-planning/tutee-excuse";
 import { notificationTuteeRecipients } from "~/server/session-planning/notification-recipients";
 import { parseProgramDateTime, programDateKey } from "~/lib/program-time";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
@@ -1132,12 +1135,19 @@ export const tutorRouter = createTRPCRouter({
           // bypass the 30s root-client cache and fence against concurrent program refresh.
           const features = await getFeatures(tx);
           await lockUsernameNamespace(tx);
+          const excusedAutoRedTuteeIds =
+            input.cohortId && input.tutorStatus !== "TUTOR_ABSENT"
+              ? tuteeRows
+                  .filter((row) => row.status === "EXCUSED_ABSENT")
+                  .map((row) => row.tuteeId)
+              : [];
           const initialDisciplinePlan =
             planAttendanceSubmissionDisciplineLocks({
               actorUserId: ctx.session.user.id,
               disciplineEnabled: features.DISCIPLINE,
               tutorStatus: input.tutorStatus,
               tutees: tuteeRows,
+              excusedAutoRedTuteeIds,
             });
           const executionByRawTuteeId = new Map<string, string>();
           let prelockedTuteeIds: string[] = [];
@@ -1229,6 +1239,7 @@ export const tutorRouter = createTRPCRouter({
               tutees: tuteeRows,
               executionIdByRawTuteeId: executionByRawTuteeId,
               activePairingCoTuteeIds: coTuteeIds,
+              excusedAutoRedTuteeIds,
             });
             for (const tuteeId of scopePlan.scopeTuteeIds) {
               if (typeof tx.studentSurvey?.findUnique === "function") {
@@ -1500,7 +1511,52 @@ export const tutorRouter = createTRPCRouter({
               });
             }
           }
+          const excuseAutoRedSyncTuteeIds: string[] = [];
           if (plannedContext && input.tutorStatus === "TUTOR_ABSENT") {
+            const tutorAbsentAt = new Date();
+            const [effectiveTutorAbsentExcuses, tutorAbsentParticipants] =
+              await Promise.all([
+                typeof tx.sessionTuteeExcuse?.findMany === "function"
+                  ? tx.sessionTuteeExcuse.findMany({
+                      where: {
+                        cohortId: plannedContext.cohortId,
+                        status: { in: ["EXCUSED", "APPROVED"] },
+                      },
+                      select: { id: true, tuteeId: true },
+                    })
+                  : Promise.resolve([]),
+                typeof tx.sessionPlanParticipant?.findMany === "function"
+                  ? tx.sessionPlanParticipant.findMany({
+                      where: { cohortId: plannedContext.cohortId },
+                      select: { id: true, tuteeId: true },
+                    })
+                  : Promise.resolve([]),
+              ]);
+            const tutorAbsentPinned =
+              tutorAbsentParticipants.length &&
+              typeof tx.sessionParticipantExecution?.findMany === "function"
+                ? await tx.sessionParticipantExecution.findMany({
+                    where: {
+                      participantId: {
+                        in: tutorAbsentParticipants.map((p) => p.id),
+                      },
+                    },
+                    select: { participantId: true, tuteeId: true },
+                  })
+                : [];
+            const tutorAbsentPinnedByParticipant = new Map(
+              tutorAbsentPinned.map((p) => [p.participantId, p.tuteeId]),
+            );
+            const tutorAbsentExecBySource = new Map<string, string>();
+            for (const participant of tutorAbsentParticipants) {
+              const pinnedOrRaw =
+                tutorAbsentPinnedByParticipant.get(participant.id) ??
+                participant.tuteeId;
+              tutorAbsentExecBySource.set(
+                participant.tuteeId,
+                await executionParticipantId(tx, "TUTEE", pinnedOrRaw),
+              );
+            }
             await tx.sessionTuteeExcuse.updateMany({
               where: {
                 cohortId: plannedContext.cohortId,
@@ -1508,10 +1564,22 @@ export const tutorRouter = createTRPCRouter({
               },
               data: {
                 status: "CANCELLED",
-                cancelledAt: new Date(),
+                cancelledAt: tutorAbsentAt,
                 version: { increment: 1 },
               },
             });
+            for (const excuse of effectiveTutorAbsentExcuses) {
+              const execId =
+                tutorAbsentExecBySource.get(excuse.tuteeId) ??
+                (await executionParticipantId(tx, "TUTEE", excuse.tuteeId));
+              await reconcileExcuseAutoRedCardOnRevocation(tx, {
+                tuteeId: execId,
+                revokedExcuseId: excuse.id,
+                reason: "Tutor absent; session did not take place.",
+                now: tutorAbsentAt,
+                excludeCohortId: plannedContext.cohortId,
+              });
+            }
           }
           if (plannedContext && input.tutorStatus !== "TUTOR_ABSENT") {
             const [cohortExcuses, cohortParticipants] = await Promise.all([
@@ -1551,11 +1619,19 @@ export const tutorRouter = createTRPCRouter({
             const pinnedByParticipant = new Map(
               pinnedExecutions.map((p) => [p.participantId, p.tuteeId]),
             );
+            const pinnedTuteeBySource = new Map<string, string>();
             const execTuteeBySource = new Map<string, string>();
             for (const participant of cohortParticipants) {
-              const execId =
-                pinnedByParticipant.get(participant.id) ??
-                (await executionParticipantId(tx, "TUTEE", participant.tuteeId));
+              const pinnedId = pinnedByParticipant.get(participant.id);
+              if (pinnedId) {
+                pinnedTuteeBySource.set(participant.tuteeId, pinnedId);
+              }
+              const pinnedOrRaw = pinnedId ?? participant.tuteeId;
+              const execId = await executionParticipantId(
+                tx,
+                "TUTEE",
+                pinnedOrRaw,
+              );
               execTuteeBySource.set(participant.tuteeId, execId);
             }
             const excuseByTuteeId = new Map<
@@ -1564,6 +1640,10 @@ export const tutorRouter = createTRPCRouter({
             >();
             for (const e of cohortExcuses) {
               excuseByTuteeId.set(e.tuteeId, e);
+              const pinnedId = pinnedTuteeBySource.get(e.tuteeId);
+              if (pinnedId) {
+                excuseByTuteeId.set(pinnedId, e);
+              }
               const execId =
                 execTuteeBySource.get(e.tuteeId) ??
                 (await executionParticipantId(tx, "TUTEE", e.tuteeId));
@@ -1575,8 +1655,13 @@ export const tutorRouter = createTRPCRouter({
               decision: "APPROVED" | "REJECTED";
             }[] = [];
             const presentPendingExcuses: (typeof cohortExcuses)[number][] = [];
+            const presentEffectiveExcuses: (typeof cohortExcuses)[number][] = [];
             for (const row of tuteeRows) {
-              const excuse = excuseByTuteeId.get(row.tuteeId);
+              const excuse =
+                excuseByTuteeId.get(row.tuteeId) ??
+                excuseByTuteeId.get(
+                  await executionParticipantId(tx, "TUTEE", row.tuteeId),
+                );
               const excuseStatus = excuse?.status;
               if (row.status === "EXCUSED_ABSENT") {
                 if (
@@ -1612,6 +1697,8 @@ export const tutorRouter = createTRPCRouter({
               } else {
                 if (excuse && excuseStatus === "PENDING_TUTOR") {
                   presentPendingExcuses.push(excuse);
+                } else if (excuse && isEffectiveTuteeExcuse(excuseStatus)) {
+                  presentEffectiveExcuses.push(excuse);
                 }
                 resolvedRows.push(row);
               }
@@ -1627,6 +1714,21 @@ export const tutorRouter = createTRPCRouter({
                     cancelledAt: settledAt,
                     version: { increment: 1 },
                   },
+                });
+              }
+            }
+            if (presentEffectiveExcuses.length > 0) {
+              const attendedAt = new Date();
+              for (const excuse of presentEffectiveExcuses) {
+                const execTuteeId =
+                  execTuteeBySource.get(excuse.tuteeId) ??
+                  (await executionParticipantId(tx, "TUTEE", excuse.tuteeId));
+                await reconcileExcuseAutoRedCardOnRevocation(tx, {
+                  tuteeId: execTuteeId,
+                  revokedExcuseId: excuse.id,
+                  reason: "Tutee attended session.",
+                  now: attendedAt,
+                  excludeCohortId: plannedContext.cohortId,
                 });
               }
             }
@@ -1700,20 +1802,17 @@ export const tutorRouter = createTRPCRouter({
                   );
                 }
                 if (decision === "APPROVED") {
-                  await checkAndAlertConsecutiveTuteeExcuses(tx, {
+                  const cardOutcome = await maybeAwardExcuseRedCard(tx, {
                     excuseId: excuse.id,
+                    cohortId: plannedContext.cohortId,
                     tuteeId: execTuteeId,
-                    tuteeName: excuse.tutee.englishName,
-                    termId: excuse.cohort.plan.termId,
                     subjectLabel: subjects,
-                    targetPairingKeys: [
-                      ...new Set([
-                        ...excuse.cohort.plan.assignments.map((a) => a.pairingId),
-                        ...ordered.map((p) => p.id),
-                      ]),
-                    ],
                     now: decidedAt,
+                    deferRemovalSync: true,
                   });
+                  if (cardOutcome.redCardAwarded) {
+                    excuseAutoRedSyncTuteeIds.push(cardOutcome.canonicalTuteeId);
+                  }
                 }
               }
             }
@@ -1879,11 +1978,15 @@ export const tutorRouter = createTRPCRouter({
           // threshold — reconcile their punishment-removal request. (Tutor-requested cards stay
           // PENDING, so they don't count until reviewed.)
           // syncPunishmentRemoval removes immediately and notifies the tutor + admins itself.
-          if (features.DISCIPLINE && autoRed.length > 0) {
+          if (
+            features.DISCIPLINE &&
+            (autoRed.length > 0 || excuseAutoRedSyncTuteeIds.length > 0)
+          ) {
             const syncTuteeIds = [
-              ...new Set(
-                autoRed.map((id) => executionByRawTuteeId.get(id) ?? id),
-              ),
+              ...new Set([
+                ...autoRed.map((id) => executionByRawTuteeId.get(id) ?? id),
+                ...excuseAutoRedSyncTuteeIds,
+              ]),
             ].sort();
             for (const tuteeId of syncTuteeIds) {
               await syncPunishmentRemoval(tx, tuteeId, {

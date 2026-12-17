@@ -1729,11 +1729,15 @@ model DisciplinaryCard {
   issuedByTutor   Tutor?        @relation("CardIssuer", fields: [issuedByTutorId], references: [id])
   sessionId       String?
   session         Session?      @relation(fields: [sessionId], references: [id])
+  /// Linked tutee self-excuse when this card was auto-issued for repeated excused absences.
+  excuseId        String?
+  excuse          SessionTuteeExcuse? @relation(fields: [excuseId], references: [id], onDelete: SetNull)
   createdAt    DateTime         @default(now())
   /// Optimistic-concurrency token (see src/server/concurrency.ts).
   updatedAt    DateTime         @updatedAt
 
   @@index([sessionId])
+  @@index([excuseId])
   @@index([tuteeId, createdAt, id])
   @@index([tuteeId, reviewStatus, color])
   @@index([reviewStatus, createdAt])
@@ -2735,6 +2739,7 @@ model ProgramSettings {
   optOutCooldownDays                   Int      @default(7)
   signupVerificationWindowDays         Int      @default(7)
   tuteeConsecutiveExcuseAlertThreshold Int      @default(4)
+  tuteeExcusedAbsencesPerRedCard       Int      @default(3)
   timingIntervalsVersion               Int      @default(0)
   updatedAt DateTime @default(now()) @updatedAt
 }
@@ -3320,6 +3325,8 @@ model SessionTuteeExcuse {
   adminAlertedAt DateTime?
   version        Int                      @default(1)
   updatedAt      DateTime                 @updatedAt
+
+  disciplinaryCards DisciplinaryCard[]
 
   @@unique([cohortId, tuteeId])
   @@index([tuteeId, submittedAt])

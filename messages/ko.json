@@ -232,7 +232,35 @@
     "rejectExcuseTitle": "마감 후 결석 거절",
     "approveExcuseHelp": "승인하면 출석 기록에 사유 결석으로 반영되며 튜티에게 알림이 전송됩니다.",
     "rejectExcuseHelp": "거절하면 튜티가 불참할 경우 출석 양식에 무단 결석으로 기록할 수 있습니다.",
-    "excuseReviewNoteLabel": "메모"
+    "excuseReviewNoteLabel": "메모",
+    "negotiateReschedule": "일정 변경 협의",
+    "continueToExcuse": "결석 사유 제출 계속",
+    "excuseSummaryLoading": "결석 및 징계 기록을 불러오는 중입니다…",
+    "excuseSummaryLoadFailed": "결석 및 징계 기록을 불러오지 못했습니다. 다시 시도해 주세요.",
+    "excusePastCountLabel": "과거 사유 결석 횟수",
+    "excusePastCountHelp": "기록에 남아 있는 총 사유 결석 횟수입니다.",
+    "punishmentRecordLabel": "징계 기록",
+    "punishmentRecordCounts": "레드카드 {red}장, 옐로카드 {yellow}장",
+    "punishmentEffectiveReds": "참여 제외까지 유효 레드카드 {effective} / {limit}장",
+    "punishmentPendingCounts": "검토 대기: 레드카드 {red}장, 옐로카드 {yellow}장",
+    "punishmentHistoryHeading": "징계 카드 내역",
+    "punishmentRecordEmpty": "기록된 징계 카드가 없습니다.",
+    "excuseCardStatusValid": "유효",
+    "excuseCardStatusPending": "검토 대기",
+    "excuseWillAwardRedNow": "이번 사유 결석으로 레드카드 1장이 발급됩니다(사유 결석 {threshold}회당 1장). 가능하면 일정을 변경해 보세요.",
+    "excuseWillAwardRedIfApproved": "튜터가 이 마감 후 결석 신청을 승인하면 레드카드 1장이 발급됩니다(사유 결석 {threshold}회당 1장).",
+    "excuseWillRemoveNow": "이번 사유 결석으로 레드카드 1장이 발급되어(사유 결석 {threshold}회당 1장) 유효 레드카드 2장에 도달하며 활성 튜터링에서 제외됩니다.",
+    "excuseWillRemoveIfApproved": "튜터가 이 마감 후 결석 신청을 승인하면 레드카드 1장이 발급되고(사유 결석 {threshold}회당 1장) 유효 레드카드 2장에 도달하며 활성 튜터링에서 제외됩니다.",
+    "excuseRescheduleSuggestion": "다른 시간에 만날 수 있나요? 가능하면 튜터와 일정 변경을 협의해 보세요.",
+    "excuseRescheduleUnavailable": "일정 변경은 수업 시작 전에만 요청할 수 있습니다.",
+    "excuseSavedWithRedCard": "사유 결석이 등록되었습니다. 사유 결석 기준에 도달하여 레드카드 1장이 자동으로 발급되었습니다.",
+    "excuseSavedWithRemoval": "사유 결석이 등록되었습니다. 레드카드 1장이 자동으로 발급되어 유효 레드카드 2장에 도달함에 따라 활성 튜터링 참여가 해제되었습니다.",
+    "excuseBack": "뒤로",
+    "excuseUntilNextRed": "다음 레드카드까지 사유 결석 {count}회 남았습니다.",
+    "excuseWillAwardRedIfApprovedReschedule": "튜터가 이 마감 후 결석 신청을 승인하면 레드카드 1장이 발급됩니다(사유 결석 {threshold}회당 1장). 가능하면 일정을 변경해 보세요.",
+    "excuseAfterMoreWillAwardRed": "이번 사유 결석 후 {count}회 더 사유 결석하면 레드카드가 발급됩니다. 가능하면 일정을 변경해 보세요.",
+    "excuseAfterMoreWillAwardRedIfApproved": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다. 가능하면 일정을 변경해 보세요.",
+    "excuseAfterMoreWillAwardRedAfterStart": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다."
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -5176,7 +5204,11 @@
         "isLate": "마감 후 제출",
         "submittedAt": "제출 시각",
         "cancelledAt": "취소 시각",
-        "adminAlertedAt": "관리자 알림 시각"
+        "adminAlertedAt": "관리자 알림 시각",
+        "tuteeExcusedAbsencesPerRedCard": "자동 레드카드 발급 사전 결석 기준",
+        "excuseId": "연결된 결석 사유",
+        "excuse": "결석 사유",
+        "disciplinaryCards": "징계 카드"
       },
       "enums": {
         "Role": {
@@ -7565,10 +7597,10 @@
       "body": "튜터가 마감 후 결석 신청을 거절했습니다.",
       "action": "일정 보기"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "연속 사유 결석 알림",
-      "body": "튜티가 세션 기록 없이 연속 사유 결석 알림 기준에 도달했습니다.",
-      "action": "튜티 명단 확인"
+    "tutee_excuse_red_card": {
+      "title": "자동 레드카드 발급 안내",
+      "body": "누적 사전 결석 기준에 도달하여 레드카드 1장이 자동 발급되었습니다.",
+      "action": "징계 기록 보기"
     }
   },
   "requestAppeal": {
@@ -9547,7 +9579,7 @@
   },
   "programTiming": {
     "title": "마감 기한 및 시간 간격",
-    "help": "사전 통보 마감 시간, 응답 기한, 대기 기간 및 출석 알림 기준을 설정합니다.",
+    "help": "사전 통지 마감, 응답 기한, 대기 기간 및 자동 징계 기준을 구성합니다.",
     "loading": "시간 간격을 불러오는 중…",
     "save": "변경 사항 저장",
     "saving": "저장 중…",
@@ -9560,7 +9592,7 @@
       "minutes": "분",
       "schoolDays": "등교일",
       "days": "일",
-      "sessions": "회 연속"
+      "sessions": "사유 결석"
     },
     "fields": {
       "tuteeSessionExcuseCutoffDays": {
@@ -9598,9 +9630,9 @@
         "label": "배정된 튜티 인증 기한",
         "help": "첫 튜터 배정 후 튜티가 이메일 인증을 완료해야 하는 일수."
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "연속 사유 결석 알림 기준",
-        "help": "세션 기록 없이 연속 사유 결석이 이 횟수에 도달하면 관리자에게 알립니다."
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "레드카드 자동 발급 사전 결석 횟수",
+        "help": "사전 결석이 N회에 도달할 때마다 유효한 레드카드 1장을 자동 발급합니다 (0 입력 시 비활성화)."
       }
     }
   }

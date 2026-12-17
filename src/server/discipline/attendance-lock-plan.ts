@@ -59,14 +59,24 @@ export function planAttendanceSubmissionDisciplineLocks(params: {
     | Readonly<Record<string, string>>;
   activePairingCoTuteeIds?: readonly string[];
   ownerUserIds?: readonly string[];
+  /** Optional EXCUSED_ABSENT cohort tutee IDs that could trigger inline late-excuse auto red cards. */
+  excusedAutoRedTuteeIds?: readonly string[];
 }): AttendanceSubmissionDisciplineLockPlan {
-  const candidateAutoRedTuteeIds = params.disciplineEnabled
+  const unexcusedAutoRed = params.disciplineEnabled
     ? autoAbsenceCardTuteeIds({
         tutorStatus: params.tutorStatus,
         tutees: params.tutees,
         overlappingReviewHold: false,
-      }).sort()
+      })
     : [];
+  const candidateAutoRedTuteeIds = [
+    ...new Set([
+      ...unexcusedAutoRed,
+      ...(params.disciplineEnabled && params.tutorStatus !== "TUTOR_ABSENT"
+        ? (params.excusedAutoRedTuteeIds ?? [])
+        : []),
+    ]),
+  ].sort();
 
   if (candidateAutoRedTuteeIds.length === 0) {
     return {

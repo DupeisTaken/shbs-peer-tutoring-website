@@ -24,6 +24,7 @@ import { CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR } from "~/lib/policy-evidence"
 import { localizeAccountError } from "~/lib/account-error-message";
 
 type Agenda = RouterOutputs["sessionPlanning"]["agenda"];
+type ExcuseSummary = RouterOutputs["sessionPlanning"]["tuteeExcuseSummary"];
 const state = vi.hoisted(() => ({
   data: undefined as Agenda | undefined,
   error: null as null | { data?: { code: string } },
@@ -31,6 +32,10 @@ const state = vi.hoisted(() => ({
   historyRetry: vi.fn(),
   agendaQuery: vi.fn(),
   refetch: vi.fn(),
+  excuseSummaryData: undefined as ExcuseSummary | undefined,
+  excuseSummaryError: null as null | { message?: string },
+  excuseSummaryRefetch: vi.fn(),
+  invalidateExcuseSummary: vi.fn(),
   propose: vi.fn(),
   proposeCancellation: vi.fn(),
   applyNewSchedule: vi.fn(),
@@ -51,7 +56,10 @@ const state = vi.hoisted(() => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({
-      sessionPlanning: { previewLocation: { fetch: state.previewLocation } },
+      sessionPlanning: {
+        previewLocation: { fetch: state.previewLocation },
+        tuteeExcuseSummary: { invalidate: state.invalidateExcuseSummary },
+      },
       tutor: {
         myPairings: { invalidate: state.invalidatePairings },
         schedule: { invalidate: state.invalidateSchedule },
@@ -94,6 +102,15 @@ vi.mock("~/trpc/react", () => ({
       refreshSchedule: { useMutation: () => ({ mutateAsync: state.refreshSchedule }) },
       excuseTuteeSession: {
         useMutation: () => ({ mutateAsync: state.excuseTuteeSession }),
+      },
+      tuteeExcuseSummary: {
+        useQuery: () => ({
+          data: state.excuseSummaryData,
+          error: state.excuseSummaryError,
+          isLoading: !state.excuseSummaryData && !state.excuseSummaryError,
+          isFetching: false,
+          refetch: state.excuseSummaryRefetch,
+        }),
       },
       cancelTuteeSessionExcuse: {
         useMutation: () => ({ mutateAsync: state.cancelTuteeSessionExcuse }),
@@ -2299,11 +2316,313 @@ it("surfaces a localized self-policy error when previewLocation fails for unacce
   expect(dialog.queryByText(zhText.allocationFailed)).toBeNull();
 });
 
+it("shows past excused absence count, punishment record, red-card warning, and reschedule option when tutee excuses absence", async () => {
+  const enText = en.sessionPlanning;
+  state.data!.cohorts[0]!.date = "2099-01-01";
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 2,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: true,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 1,
+    standing: {
+      validYellow: 1,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 1,
+      removalPending: false,
+    },
+    recentCards: [
+      {
+        id: "card-1",
+        color: "YELLOW",
+        source: "TUTOR",
+        reviewStatus: "VALID",
+        reason: "Arrived 15 minutes late.",
+        createdAt: new Date("2026-10-05T08:00:00Z"),
+      },
+    ],
+  };
+
+  show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(enText.excusePastCountLabel)).toBeTruthy();
+  expect(dialog.getByText("2")).toBeTruthy();
+  expect(dialog.getByText(enText.punishmentRecordLabel)).toBeTruthy();
+  expect(dialog.getByText("Arrived 15 minutes late.")).toBeTruthy();
+  expect(dialog.getByText("1 absence until your next red card.")).toBeTruthy();
+  expect(
+    dialog.getByText(
+      enText.excuseWillAwardRedNow.replace("{threshold}", "3"),
+    ),
+  ).toBeTruthy();
+  const thresholdFooterButtons = dialog
+    .getAllByRole("button")
+    .map((button) => button.textContent?.trim());
+  expect(thresholdFooterButtons).toEqual([
+    enText.cancel,
+    enText.continueToExcuse,
+    enText.negotiateReschedule,
+  ]);
+  expect(
+    dialog.getByRole("button", { name: enText.negotiateReschedule }).className,
+  ).toContain("btn-primary");
+  expect(
+    dialog.getByRole("button", { name: enText.continueToExcuse }).className,
+  ).toContain("btn-secondary");
+
+  // Option 1: Negotiate Reschedule closes excuse popup and opens reschedule suggestion dialog
+  fireEvent.click(
+    dialog.getByRole("button", { name: enText.negotiateReschedule }),
+  );
+  const rescheduleDialog = screen.getByRole("dialog", { name: enText.suggest });
+  expect(rescheduleDialog).toBeTruthy();
+  fireEvent.click(
+    within(rescheduleDialog).getByRole("button", { name: "Close editor" }),
+  );
+
+  // Option 2: Re-open and Continue to Excuse -> submit excuse and show red-card toast
+  state.excuseTuteeSession.mockResolvedValueOnce({
+    id: "ex-3",
+    status: "EXCUSED",
+    isLate: false,
+    reason: "School competition",
+    submittedAt: new Date(),
+    redCardAwarded: true,
+    removedByDiscipline: false,
+  });
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+  const summaryDialog = within(screen.getByRole("dialog"));
+  fireEvent.click(
+    summaryDialog.getByRole("button", { name: enText.continueToExcuse }),
+  );
+  const formDialog = within(screen.getByRole("dialog"));
+  fireEvent.change(formDialog.getByLabelText(enText.excuseReasonLabel), {
+    target: { value: "School competition" },
+  });
+  await act(async () => {
+    fireEvent.click(formDialog.getByRole("button", { name: enText.submitExcuse }));
+  });
+  expect(state.excuseTuteeSession).toHaveBeenCalledWith({
+    cohortId: state.data!.cohorts[0]!.id,
+    reason: "School competition",
+  });
+  expect(screen.getByText(enText.excuseSavedWithRedCard)).toBeTruthy();
+});
+
+it("keeps Continue to Excuse disabled when excuse summary fails to load and omits reschedule after session start", () => {
+  const enText = en.sessionPlanning;
+  state.data!.cohorts[0]!.startsAt = new Date("2020-01-01T07:00:00Z");
+  state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
+  state.excuseSummaryData = undefined;
+  state.excuseSummaryError = { message: "Network error" };
+
+  show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(enText.excuseSummaryLoadFailed)).toBeTruthy();
+  expect(
+    dialog.queryByRole("button", { name: enText.negotiateReschedule }),
+  ).toBeNull();
+  expect(
+    dialog
+      .getByRole("button", { name: enText.continueToExcuse })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+});
+
+it("shows forward-looking remaining-excuses guidance when not yet at the red-card threshold", () => {
+  const enText = en.sessionPlanning;
+  state.data!.cohorts[0]!.date = "2099-01-01";
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 0,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 3,
+    standing: {
+      validYellow: 0,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
+
+  show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("3 absences until your next red card.")).toBeTruthy();
+  expect(
+    dialog.getByText(
+      "After this excuse, 2 more excused absences will issue a red card. Reschedule if you can.",
+    ),
+  ).toBeTruthy();
+  const earlyFooterButtons = dialog
+    .getAllByRole("button")
+    .map((button) => button.textContent?.trim());
+  expect(earlyFooterButtons).toEqual([
+    enText.cancel,
+    enText.continueToExcuse,
+    enText.negotiateReschedule,
+  ]);
+  expect(
+    dialog.getByRole("button", { name: enText.negotiateReschedule }).className,
+  ).toContain("btn-primary");
+  expect(
+    dialog.getByRole("button", { name: enText.continueToExcuse }).className,
+  ).toContain("btn-secondary");
+});
+
+it("keeps Negotiate Reschedule primary and marks Continue to Excuse danger on removal, and promotes Continue to Excuse post-start", () => {
+  const enText = en.sessionPlanning;
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 2,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: true,
+    willTriggerRemoval: true,
+    excusesUntilNextRedCard: 1,
+    standing: {
+      validYellow: 0,
+      validRed: 1,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 1,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
+
+  const { unmount } = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+  const preStartDialog = within(screen.getByRole("dialog"));
+  expect(
+    preStartDialog
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim()),
+  ).toEqual([
+    enText.cancel,
+    enText.continueToExcuse,
+    enText.negotiateReschedule,
+  ]);
+  expect(
+    preStartDialog.getByRole("button", { name: enText.continueToExcuse })
+      .className,
+  ).toContain("btn-danger");
+  expect(
+    preStartDialog.getByRole("button", { name: enText.negotiateReschedule })
+      .className,
+  ).toContain("btn-primary");
+  unmount();
+
+  // Post-start loaded (non-removal): omits Negotiate Reschedule and promotes Continue to Excuse to primary
+  state.data!.cohorts[0]!.startsAt = new Date("2020-01-01T07:00:00Z");
+  state.excuseSummaryData = {
+    ...state.excuseSummaryData,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 2,
+  };
+  const { unmount: unmountPostStart } = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+  const postStartDialog = within(screen.getByRole("dialog"));
+  expect(
+    postStartDialog
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim()),
+  ).toEqual([enText.cancel, enText.continueToExcuse]);
+  expect(
+    postStartDialog.getByRole("button", { name: enText.continueToExcuse })
+      .className,
+  ).toContain("btn-primary");
+  unmountPostStart();
+
+  // Blocked agenda error pre-start keeps Negotiate Reschedule mounted (disabled) without flipping Continue to Excuse
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.error = null;
+  const blockedView = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: enText.excuseAbsence }));
+  state.error = { data: { code: "INTERNAL_SERVER_ERROR" } };
+  blockedView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  const blockedDialog = within(screen.getByRole("dialog"));
+  expect(
+    blockedDialog
+      .getAllByRole("button")
+      .map((button) => button.textContent?.trim()),
+  ).toEqual([
+    enText.cancel,
+    enText.continueToExcuse,
+    enText.negotiateReschedule,
+  ]);
+  expect(
+    blockedDialog
+      .getByRole("button", { name: enText.negotiateReschedule })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  expect(
+    blockedDialog
+      .getByRole("button", { name: enText.continueToExcuse })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+  expect(
+    blockedDialog.getByRole("button", { name: enText.continueToExcuse })
+      .className,
+  ).toContain("btn-secondary");
+});
+
 it("displays accurate tutee self-excuse modal cutoff notices across calendar-day and cutoff-time settings", () => {
   const futureDate = "2099-05-15";
   const futureStart = new Date("2099-05-15T15:30:00+08:00");
   const pastDate = "2020-05-15";
   const pastStart = new Date("2020-05-15T15:30:00+08:00");
+  state.error = null;
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 0,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 3,
+    standing: {
+      validYellow: 0,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
 
   // 1) Default (1 day before at 22:00): on-time notice for future session
   state.data!.cohorts[0]!.date = futureDate;
@@ -2311,6 +2630,11 @@ it("displays accurate tutee self-excuse modal cutoff notices across calendar-day
   state.data!.cohorts[0]!.endsAt = new Date(futureStart.getTime() + 3_600_000);
   const first = show("tutee", "en");
   fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
   expect(
     within(screen.getByRole("dialog")).getByText(
       messages.excuseOnTimeDayBeforeAtTimeHelp.replace("{time}", "22:00"),
@@ -2324,6 +2648,11 @@ it("displays accurate tutee self-excuse modal cutoff notices across calendar-day
   state.data!.cohorts[0]!.endsAt = new Date(pastStart.getTime() + 3_600_000);
   const second = show("tutee", "en");
   fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
   expect(
     within(screen.getByRole("dialog")).getByText(
       messages.excuseLateDayBeforeAtTimeHelp.replace("{time}", "22:00"),
@@ -2341,6 +2670,11 @@ it("displays accurate tutee self-excuse modal cutoff notices across calendar-day
   state.data!.cohorts[0]!.startsAt = futureStart;
   const third = show("tutee", "en");
   fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
   expect(
     within(screen.getByRole("dialog")).getByText(
       messages.excuseOnTimeBeforeDayHelp,
@@ -2356,6 +2690,11 @@ it("displays accurate tutee self-excuse modal cutoff notices across calendar-day
   };
   const fourth = show("tutee", "en");
   fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
   expect(
     within(screen.getByRole("dialog")).getByText(
       messages.excuseOnTimeDaysBeforeAtTimeHelp
@@ -2373,6 +2712,11 @@ it("displays accurate tutee self-excuse modal cutoff notices across calendar-day
   };
   show("tutee", "en");
   fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: messages.continueToExcuse,
+    }),
+  );
   expect(
     within(screen.getByRole("dialog")).getByText(
       messages.excuseOnTimeBeforeStartHelp,

@@ -232,7 +232,35 @@
     "rejectExcuseTitle": "Decline Late Excuse",
     "approveExcuseHelp": "Approving records this tutee's absence as excused in attendance and notifies them.",
     "rejectExcuseHelp": "Declining rejects this late excuse so you can record Unexcused Absent in attendance if they do not attend.",
-    "excuseReviewNoteLabel": "Note"
+    "excuseReviewNoteLabel": "Note",
+    "negotiateReschedule": "Negotiate Reschedule",
+    "continueToExcuse": "Continue to Excuse",
+    "excuseSummaryLoading": "Loading your absence and discipline record…",
+    "excuseSummaryLoadFailed": "Could not load your absence and discipline record. Please try again.",
+    "excusePastCountLabel": "Past Excused Absences",
+    "excusePastCountHelp": "Total excused absences on your record.",
+    "punishmentRecordLabel": "Punishment Record",
+    "punishmentRecordCounts": "{red} red, {yellow} yellow",
+    "punishmentEffectiveReds": "{effective} of {limit} effective red cards before removal",
+    "punishmentPendingCounts": "Pending review: {red} red, {yellow} yellow",
+    "punishmentHistoryHeading": "Disciplinary Cards",
+    "punishmentRecordEmpty": "No disciplinary cards on record.",
+    "excuseCardStatusValid": "Valid",
+    "excuseCardStatusPending": "Pending review",
+    "excuseWillAwardRedNow": "This excuse will issue a red card (1 every {threshold} excused absences). Reschedule if you can.",
+    "excuseWillAwardRedIfApproved": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences).",
+    "excuseWillRemoveNow": "This excuse will issue a red card (1 every {threshold} excused absences) and bring you to 2 effective red cards, removing you from active tutoring.",
+    "excuseWillRemoveIfApproved": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences) and reach 2 effective red cards, removing you from active tutoring.",
+    "excuseRescheduleSuggestion": "Can you meet at another time? Reschedule with your tutor if you can.",
+    "excuseRescheduleUnavailable": "Rescheduling is only available before the session starts.",
+    "excuseSavedWithRedCard": "Absence excused. An automatic red card was issued for reaching the excused-absence limit.",
+    "excuseSavedWithRemoval": "Absence excused. An automatic red card was issued and your active tutoring enrollment was removed at 2 effective red cards.",
+    "excuseBack": "Back",
+    "excuseUntilNextRed": "{count, plural, one {# absence} other {# absences}} until your next red card.",
+    "excuseWillAwardRedIfApprovedReschedule": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences). Reschedule if you can.",
+    "excuseAfterMoreWillAwardRed": "After this excuse, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
+    "excuseAfterMoreWillAwardRedIfApproved": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
+    "excuseAfterMoreWillAwardRedAfterStart": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card."
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -5176,7 +5204,11 @@
         "isLate": "Submitted after cutoff",
         "submittedAt": "Submitted time",
         "cancelledAt": "Cancelled time",
-        "adminAlertedAt": "Admin alert time"
+        "adminAlertedAt": "Admin alert time",
+        "tuteeExcusedAbsencesPerRedCard": "Excused absences per automatic red card",
+        "excuseId": "Linked absence excuse",
+        "excuse": "Absence excuse",
+        "disciplinaryCards": "Disciplinary cards"
       },
       "enums": {
         "Role": {
@@ -7565,10 +7597,10 @@
       "body": "Your tutor declined your late absence excuse.",
       "action": "View schedule"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "Consecutive Excused Absences",
-      "body": "A tutee reached the consecutive excused-absence threshold without a recorded session.",
-      "action": "Review tutee roster"
+    "tutee_excuse_red_card": {
+      "title": "Automatic Red Card Issued",
+      "body": "A red card was automatically issued for reaching the excused-absence limit.",
+      "action": "View discipline record"
     }
   },
   "requestAppeal": {
@@ -9547,7 +9579,7 @@
   },
   "programTiming": {
     "title": "Deadlines & Time Intervals",
-    "help": "Configure advance notice cutoffs, response windows, cooldowns, and attendance alert thresholds.",
+    "help": "Configure advance notice cutoffs, response windows, cooldowns, and automatic disciplinary thresholds.",
     "loading": "Loading time intervals…",
     "save": "Save Changes",
     "saving": "Saving…",
@@ -9560,7 +9592,7 @@
       "minutes": "minutes",
       "schoolDays": "school days",
       "days": "days",
-      "sessions": "consecutive sessions"
+      "sessions": "excused absences"
     },
     "fields": {
       "tuteeSessionExcuseCutoffDays": {
@@ -9598,9 +9630,9 @@
         "label": "Assigned Tutee Verification Window",
         "help": "Days after first tutor assignment for a tutee to finish email verification."
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "Consecutive Excused Absences Alert",
-        "help": "Alert admins when a tutee reaches this many consecutive excused absences without a session record."
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "Excused Absences per Red Card",
+        "help": "Automatically issue 1 valid red card for every N excused absences (set 0 to disable)."
       }
     }
   }

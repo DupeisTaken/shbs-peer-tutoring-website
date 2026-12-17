@@ -101,6 +101,15 @@ vi.mock("~/trpc/react", async () => {
           ["sessionPlanning", "calendarStatus"],
           remote.calendarStatus,
         ),
+        tuteeExcuseSummary: {
+          useQuery: () => ({
+            data: undefined,
+            error: null,
+            isLoading: false,
+            isFetching: false,
+            refetch: vi.fn(),
+          }),
+        },
         propose: write(remote.planningWrite),
         proposeCancellation: write(remote.planningWrite),
         suggest: write(remote.planningWrite),

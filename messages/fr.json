@@ -232,7 +232,35 @@
     "rejectExcuseTitle": "Refuser l'excuse tardive",
     "approveExcuseHelp": "L'approbation enregistre cette absence comme excusée et informe l'élève.",
     "rejectExcuseHelp": "Le refus vous permet d'enregistrer une absence non excusée lors de la saisie de présence.",
-    "excuseReviewNoteLabel": "Remarque"
+    "excuseReviewNoteLabel": "Remarque",
+    "negotiateReschedule": "Négocier un report",
+    "continueToExcuse": "Continuer vers l'excuse",
+    "excuseSummaryLoading": "Chargement de votre historique d'absences et de discipline…",
+    "excuseSummaryLoadFailed": "Impossible de charger votre historique d'absences et de discipline. Veuillez réessayer.",
+    "excusePastCountLabel": "Absences excusées passées",
+    "excusePastCountHelp": "Total des absences excusées dans votre dossier.",
+    "punishmentRecordLabel": "Dossier disciplinaire",
+    "punishmentRecordCounts": "{red} rouge(s), {yellow} jaune(s)",
+    "punishmentEffectiveReds": "{effective} sur {limit} cartons rouges effectifs avant retrait",
+    "punishmentPendingCounts": "En attente d'examen : {red} rouge(s), {yellow} jaune(s)",
+    "punishmentHistoryHeading": "Cartons disciplinaires",
+    "punishmentRecordEmpty": "Aucun carton disciplinaire dans votre dossier.",
+    "excuseCardStatusValid": "Valide",
+    "excuseCardStatusPending": "En attente d'examen",
+    "excuseWillAwardRedNow": "Cette justification émettra un carton rouge (1 toutes les {threshold} absences excusées). Reportez la séance si vous le pouvez.",
+    "excuseWillAwardRedIfApproved": "Si votre tuteur approuve cette justification tardive, vous recevrez un carton rouge (1 toutes les {threshold} absences excusées).",
+    "excuseWillRemoveNow": "Cette justification émettra un carton rouge (1 toutes les {threshold} absences excusées) et portera votre total à 2 cartons rouges effectifs, mettant fin à votre tutorat actif.",
+    "excuseWillRemoveIfApproved": "Si votre tuteur approuve cette justification tardive, vous recevrez un carton rouge (1 toutes les {threshold} absences excusées) et atteindrez 2 cartons rouges effectifs, mettant fin à votre tutorat actif.",
+    "excuseRescheduleSuggestion": "Pouvez-vous vous retrouver à un autre moment ? Reportez la séance avec votre tuteur si vous le pouvez.",
+    "excuseRescheduleUnavailable": "Le report n'est possible qu'avant le début de la séance.",
+    "excuseSavedWithRedCard": "Absence excusée. Un carton rouge automatique a été émis pour avoir atteint le seuil d'absences excusées.",
+    "excuseSavedWithRemoval": "Absence excusée. Un carton rouge automatique a été émis et votre inscription active a été retirée à 2 cartons rouges effectifs.",
+    "excuseBack": "Retour",
+    "excuseUntilNextRed": "Encore {count, plural, one {# absence} other {# absences}} avant votre prochain carton rouge.",
+    "excuseWillAwardRedIfApprovedReschedule": "Si votre tuteur approuve cette justification tardive, vous recevrez un carton rouge (1 toutes les {threshold} absences excusées). Reportez la séance si vous le pouvez.",
+    "excuseAfterMoreWillAwardRed": "Après cette absence, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge. Reportez la séance si vous le pouvez.",
+    "excuseAfterMoreWillAwardRedIfApproved": "Si cette justification tardive est approuvée, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge. Reportez la séance si vous le pouvez.",
+    "excuseAfterMoreWillAwardRedAfterStart": "Si cette justification tardive est approuvée, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge."
   },
   "nextRecruitment": {
     "savedForTarget": "Ouverture enregistrée pour {name}.",
@@ -5176,7 +5204,11 @@
         "isLate": "Soumis hors délai",
         "submittedAt": "Heure de soumission",
         "cancelledAt": "Heure d'annulation",
-        "adminAlertedAt": "Heure d'alerte administrateur"
+        "adminAlertedAt": "Heure d'alerte administrateur",
+        "tuteeExcusedAbsencesPerRedCard": "Absences excusées par carton rouge automatique",
+        "excuseId": "Excuse d'absence associée",
+        "excuse": "Excuse d'absence",
+        "disciplinaryCards": "Cartons disciplinaires"
       },
       "enums": {
         "Role": {
@@ -7565,10 +7597,10 @@
       "body": "Votre tuteur a refusé votre excuse d'absence tardive.",
       "action": "Voir l'emploi du temps"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "Alerte d'absences excusées consécutives",
-      "body": "Un élève a atteint le seuil d'absences excusées consécutives sans séance enregistrée.",
-      "action": "Voir la liste des élèves"
+    "tutee_excuse_red_card": {
+      "title": "Carton rouge automatique attribué",
+      "body": "Un carton rouge a été automatiquement attribué après avoir atteint le seuil d'absences excusées.",
+      "action": "Voir le dossier disciplinaire"
     }
   },
   "requestAppeal": {
@@ -9547,7 +9579,7 @@
   },
   "programTiming": {
     "title": "Délais et Intervalles de Temps",
-    "help": "Configurez les délais de préavis, fenêtres de réponse, périodes de carence et seuils d'alerte de présence.",
+    "help": "Configurez les délais de préavis, fenêtres de réponse, périodes d'attente et seuils disciplinaires automatiques.",
     "loading": "Chargement des intervalles de temps…",
     "save": "Enregistrer les modifications",
     "saving": "Enregistrement…",
@@ -9560,7 +9592,7 @@
       "minutes": "minutes",
       "schoolDays": "jours de classe",
       "days": "jours",
-      "sessions": "séances consécutives"
+      "sessions": "absences excusées"
     },
     "fields": {
       "tuteeSessionExcuseCutoffDays": {
@@ -9598,9 +9630,9 @@
         "label": "Délai de Vérification de l'Élève",
         "help": "Jours après la première attribution de tuteur pour terminer la vérification d'e-mail."
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "Alerte d'Absences Excusées Consécutives",
-        "help": "Alerte les administrateurs lorsqu'un élève atteint ce nombre d'absences excusées consécutives sans séance enregistrée."
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "Absences excusées par carton rouge",
+        "help": "Attribue automatiquement 1 carton rouge valide toutes les N absences excusées (0 pour désactiver)."
       }
     }
   }

@@ -209,7 +209,7 @@ export const notificationEventCategories = {
   tutee_excuse_cancelled: "attendance",
   tutee_excuse_approved: "attendance",
   tutee_excuse_rejected: "attendance",
-  tutee_consecutive_excused_absences: "attendance",
+  tutee_excuse_red_card: "attendance",
   school_departure_updated: "membership",
   request_invalidity_appeal_pending: "tutoring",
   room_assignment_needed: "tutoring",

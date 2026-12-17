@@ -51,6 +51,8 @@ const safeFields = new Set([
   "optOutCooldownDays",
   "signupVerificationWindowDays",
   "tuteeConsecutiveExcuseAlertThreshold",
+  "tuteeExcusedAbsencesPerRedCard",
+  "excuseId",
   "timingIntervalsVersion",
   "invalidatedAt",
   "invalidatedById",

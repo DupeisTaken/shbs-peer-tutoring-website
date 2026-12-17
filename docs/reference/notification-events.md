@@ -1273,16 +1273,16 @@ with the effective weekday localized by the shared formatter.
 | English | Absence Excuse Declined | Your tutor declined your late absence excuse. | View schedule |
 | 中文 | 请假申请未批准 | 你的辅导伙伴未批准你的逾期请假申请。 | 查看日程 |
 
-### tutee_consecutive_excused_absences
+### tutee_excuse_red_card
 
-- Recipient: Eligible management administrators.
-- Trigger: A tutee reaches the configured consecutive excused-absence alert threshold (default 4) without a recorded session, across their active-term timeline or within a pairing. [Emitter](../../src/server/session-planning/tutee-excuse.ts).
-- Category: Attendance. Authorized destination: `/admin/tutees`.
+- Recipient: Tutee owner(s) for the excused absence that crossed the threshold.
+- Trigger: A tutee's effective excused absences reach a multiple of the configured excused-absences-per-red-card threshold (default 3) while the Discipline module is enabled, automatically issuing 1 valid red card. [Emitter](../../src/server/session-planning/tutee-excuse.ts) and [attendance submitter](../../src/server/api/routers/tutor.ts).
+- Category: Attendance. Authorized destination: `/student?view=support`.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Consecutive Excused Absences | A tutee reached the consecutive excused-absence alert threshold without a session record. | View tutees |
-| 中文 | 连续请假提醒 | 有学习伙伴已连续多次请假且没有考勤记录，请关注。 | 查看学习伙伴 |
+| English | Automatic Red Card Issued | A red card was automatically issued for reaching the excused-absence limit. | View discipline record |
+| 中文 | 自动红牌通知 | 因累计请假次数达到上限，系统已自动发放 1 张红牌。 | 查看纪律记录 |
 
 ## Essential request-service notices
 

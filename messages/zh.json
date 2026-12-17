@@ -232,7 +232,35 @@
     "rejectExcuseTitle": "拒绝逾期请假",
     "approveExcuseHelp": "批准后，该学习伙伴本次缺席将记为请假并收到通知。",
     "rejectExcuseHelp": "拒绝后，若该学习伙伴未到场，你可以在考勤中将其记为无故缺席。",
-    "excuseReviewNoteLabel": "备注"
+    "excuseReviewNoteLabel": "备注",
+    "negotiateReschedule": "协商改期",
+    "continueToExcuse": "继续请假",
+    "excuseSummaryLoading": "正在加载请假与纪律记录…",
+    "excuseSummaryLoadFailed": "无法加载你的请假与纪律记录，请重试。",
+    "excusePastCountLabel": "历史请假次数",
+    "excusePastCountHelp": "你记录中的累计请假总次数。",
+    "punishmentRecordLabel": "纪律处分记录",
+    "punishmentRecordCounts": "{red} 张红牌，{yellow} 张黄牌",
+    "punishmentEffectiveReds": "当前有效红牌 {effective} / {limit}（满 {limit} 张自动移除）",
+    "punishmentPendingCounts": "待审核：{red} 张红牌，{yellow} 张黄牌",
+    "punishmentHistoryHeading": "纪律卡记录",
+    "punishmentRecordEmpty": "目前没有纪律卡记录。",
+    "excuseCardStatusValid": "有效",
+    "excuseCardStatusPending": "待审核",
+    "excuseWillAwardRedNow": "此次请假将发放 1 张红牌（每 {threshold} 次请假发放 1 张）。如可改期，请优先协商改期。",
+    "excuseWillAwardRedIfApproved": "若辅导伙伴批准此次逾期请假，系统将发放 1 张红牌（每 {threshold} 次请假发放 1 张）。",
+    "excuseWillRemoveNow": "此次请假将发放 1 张红牌（每 {threshold} 次请假发放 1 张），并累计满 2 张有效红牌，从而移除你的本期辅导资格。",
+    "excuseWillRemoveIfApproved": "若辅导伙伴批准此次逾期请假，系统将发放 1 张红牌（每 {threshold} 次请假发放 1 张），并累计满 2 张有效红牌，从而移除你的本期辅导资格。",
+    "excuseRescheduleSuggestion": "可以改到其他时间吗？如可改期，请优先与辅导伙伴协商改期。",
+    "excuseRescheduleUnavailable": "仅可在课程开始前发起改期协商。",
+    "excuseSavedWithRedCard": "请假已提交。因达到请假上限，系统已自动发放 1 张红牌。",
+    "excuseSavedWithRemoval": "请假已提交。系统已自动发放 1 张红牌，且因有效红牌满 2 张已移除你的本期辅导资格。",
+    "excuseBack": "返回",
+    "excuseUntilNextRed": "再请假 {count} 次将发放下一张红牌。",
+    "excuseWillAwardRedIfApprovedReschedule": "若辅导伙伴批准此次逾期请假，系统将发放 1 张红牌（每 {threshold} 次请假发放 1 张）。如可改期，请优先协商改期。",
+    "excuseAfterMoreWillAwardRed": "本次请假后，再请假 {count} 次将发放 1 张红牌。如可改期，请优先协商改期。",
+    "excuseAfterMoreWillAwardRedIfApproved": "若此次逾期请假获批，之后再请假 {count} 次将发放 1 张红牌。如可改期，请优先协商改期。",
+    "excuseAfterMoreWillAwardRedAfterStart": "若此次逾期请假获批，之后再请假 {count} 次将发放 1 张红牌。"
   },
   "nextRecruitment": {
     "savedForTarget": "已为 {name} 保存开放时间。",
@@ -5176,7 +5204,11 @@
         "isLate": "逾期提交",
         "submittedAt": "提交时间",
         "cancelledAt": "取消时间",
-        "adminAlertedAt": "管理员提醒时间"
+        "adminAlertedAt": "管理员提醒时间",
+        "tuteeExcusedAbsencesPerRedCard": "自动记红牌请假次数",
+        "excuseId": "关联请假记录",
+        "excuse": "请假记录",
+        "disciplinaryCards": "纪律卡"
       },
       "enums": {
         "Role": {
@@ -7565,10 +7597,10 @@
       "body": "辅导伙伴未批准你的逾期请假申请。",
       "action": "查看日程"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "连续请假无考勤提醒",
-      "body": "有学习伙伴已达到连续请假且无考勤记录的提醒阈值。",
-      "action": "查看学习伙伴名单"
+    "tutee_excuse_red_card": {
+      "title": "自动红牌通知",
+      "body": "因累计请假次数达到上限，系统已自动发放 1 张红牌。",
+      "action": "查看纪律记录"
     }
   },
   "requestAppeal": {
@@ -9547,7 +9579,7 @@
   },
   "programTiming": {
     "title": "截止时间与时间间隔",
-    "help": "配置请假提前截止时间、回复期限、冷却期和考勤提醒阈值。",
+    "help": "配置提前通知截止时间、响应窗口、冷却期以及自动纪律处罚阈值。",
     "loading": "正在加载时间间隔设置…",
     "save": "保存更改",
     "saving": "正在保存…",
@@ -9560,7 +9592,7 @@
       "minutes": "分钟",
       "schoolDays": "个上课日",
       "days": "天",
-      "sessions": "次连续辅导"
+      "sessions": "次有故缺席"
     },
     "fields": {
       "tuteeSessionExcuseCutoffDays": {
@@ -9598,9 +9630,9 @@
         "label": "已匹配学习伙伴验证期限",
         "help": "首次分配辅导伙伴后学习伙伴完成邮箱验证的天数。"
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "连续请假无考勤提醒阈值",
-        "help": "当学习伙伴连续请假且无考勤记录达到此次数时向管理员发送提醒。"
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "自动记红牌请假次数",
+        "help": "学习伙伴每累计请假达到此次数自动发放 1 张有效红牌（设为 0 则关闭）。"
       }
     }
   }

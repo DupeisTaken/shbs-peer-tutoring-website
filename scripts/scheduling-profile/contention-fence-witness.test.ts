@@ -58,21 +58,95 @@ void test("detached server execution requires and preserves explicit operation b
     const missing = createContentionFenceWitness();
     await missing.run("bulk", () => server.runInAsyncScope(() => missing.observeExecuteRaw(raw(), () => Promise.resolve(1))));
     await missing.run("acceptance", () => missing.observeExecuteRaw(raw(), () => Promise.resolve(1)));
-    assert.throws(() => missing.order(), /Missing or duplicate real period/);
+    assert.throws(() => missing.order(), /Missing or excessive real period/);
   } finally { server.emitDestroy(); }
 });
 
-void test("failed, missing, duplicate and unfinished acquisitions fail closed with raw terminals retained", async () => {
+void test("contiguous re-entrant period acquisitions within one operation preserve non-interleaved order while interleaved or excessive acquisitions fail closed", async () => {
+  for (const reverse of [false, true]) {
+    const witness = createContentionFenceWitness();
+    const runBulk = () => witness.run("bulk", async () => {
+      await witness.observeExecuteRaw(raw(), () => Promise.resolve(1));
+      await witness.observeExecuteRaw(raw(), () => Promise.resolve(1));
+    });
+    const runAcceptance = () => witness.run("acceptance", () => witness.observeExecuteRaw(raw(), () => Promise.resolve(1)));
+    if (reverse) { await runAcceptance(); await runBulk(); } else { await runBulk(); await runAcceptance(); }
+    assert.equal(witness.order(), reverse ? "acceptance-before-bulk" : "bulk-before-acceptance");
+    const evidence = buildContentionFenceEvidence(witness.snapshot(), audits(reverse));
+    assert.equal(evidence.order, reverse ? "acceptance-before-bulk" : "bulk-before-acceptance");
+  }
+  const interleaved = createContentionFenceWitness();
+  let releaseSecond: (value: number) => void = () => undefined;
+  const secondBulkLock = new Promise<number>((resolve) => { releaseSecond = resolve; });
+  const bulk = interleaved.run("bulk", async () => {
+    await interleaved.observeExecuteRaw(raw(), () => Promise.resolve(1));
+    await interleaved.observeExecuteRaw(raw(), () => secondBulkLock);
+  });
+  await interleaved.run("acceptance", () => interleaved.observeExecuteRaw(raw(), () => Promise.resolve(1)));
+  releaseSecond(1);
+  await bulk;
+  assert.throws(() => interleaved.order(), /Interleaved or out-of-order re-entrant period acquisition/);
+});
+
+void test("failed, missing, duplicate-ordinal, excessive and unfinished acquisitions fail closed with raw terminals retained", async () => {
   const failed = createContentionFenceWitness();
   await assert.rejects(failed.run("bulk", () => failed.observeExecuteRaw(raw(), () => Promise.reject(new Error("synthetic failure")))), /synthetic failure/);
   await failed.run("acceptance", () => failed.observeExecuteRaw(raw(), () => Promise.resolve(1)));
   assert.equal(failed.snapshot().operations[0]?.terminal, "failed");
   assert.equal(failed.snapshot().operations[0]?.failedAcquisitions, 1);
   assert.throws(() => failed.order(), /did not succeed/);
-  const duplicate = createContentionFenceWitness();
-  await duplicate.run("bulk", async () => { await duplicate.observeExecuteRaw(raw(), () => Promise.resolve(1)); await duplicate.observeExecuteRaw(raw(), () => Promise.resolve(1)); });
-  await duplicate.run("acceptance", () => duplicate.observeExecuteRaw(raw(), () => Promise.resolve(1)));
-  assert.throws(() => duplicate.order(), /Missing or duplicate real period/);
+  const excessiveRuntime = createContentionFenceWitness();
+  await assert.rejects(excessiveRuntime.run("bulk", async () => {
+    for (let i = 0; i < 4; i++) await excessiveRuntime.observeExecuteRaw(raw(), () => Promise.resolve(1));
+  }), /Unexpected repeated period-acquisition volume/);
+  assert.equal(excessiveRuntime.snapshot().operations[0]?.terminal, "failed");
+  assert.equal(excessiveRuntime.snapshot().operations[0]?.acquisitions.length, 3);
+  assert.equal(excessiveRuntime.snapshot().operations[0]?.failedAcquisitions, 1);
+  const duplicateOrdinal = (await observed()).snapshot();
+  duplicateOrdinal.operations[0]!.acquisitions.push({ ...duplicateOrdinal.operations[0]!.acquisitions[0]! });
+  assert.throws(() => buildContentionFenceEvidence(duplicateOrdinal, audits()), /Interleaved or out-of-order/);
+  const excessive = (await observed()).snapshot();
+  const baseAcq = excessive.operations[0]!.acquisitions[0]!;
+  excessive.operations[0]!.acquisitions = [1, 2, 3, 4].map((sequence) => ({ ...baseAcq, sequence, startedAt: baseAcq.acquiredAt, acquiredAt: baseAcq.acquiredAt }));
+  excessive.operations[1]!.acquisitions[0]!.sequence = 5;
+  assert.throws(() => buildContentionFenceEvidence(excessive, audits()), /Missing or excessive real period/);
+  const overlappingIntra = (await observed()).snapshot();
+  overlappingIntra.operations[0]!.startedAt = "2026-11-03T00:00:00.000Z";
+  overlappingIntra.operations[0]!.terminalAt = "2026-11-03T00:00:00.050Z";
+  overlappingIntra.operations[0]!.acquisitions = [
+    { sequence: 1, startedAt: "2026-11-03T00:00:00.010Z", acquiredAt: "2026-11-03T00:00:00.020Z", elapsedMs: 10 },
+    { sequence: 2, startedAt: "2026-11-03T00:00:00.015Z", acquiredAt: "2026-11-03T00:00:00.025Z", elapsedMs: 10 },
+  ];
+  overlappingIntra.operations[1]!.startedAt = "2026-11-03T00:00:00.000Z";
+  overlappingIntra.operations[1]!.terminalAt = "2026-11-03T00:00:00.060Z";
+  overlappingIntra.operations[1]!.acquisitions = [
+    { sequence: 3, startedAt: "2026-11-03T00:00:00.030Z", acquiredAt: "2026-11-03T00:00:00.040Z", elapsedMs: 10 },
+  ];
+  assert.throws(() => buildContentionFenceEvidence(overlappingIntra, audits()), /Overlapping re-entrant period acquisitions/);
+  const gapped = (await observed()).snapshot();
+  gapped.operations[1]!.acquisitions[0]!.sequence = 3;
+  assert.throws(() => buildContentionFenceEvidence(gapped, audits()), /incomplete\/duplicated/);
+  const reversedIntra = structuredClone(overlappingIntra);
+  reversedIntra.operations[0]!.acquisitions = [
+    { sequence: 2, startedAt: "2026-11-03T00:00:00.010Z", acquiredAt: "2026-11-03T00:00:00.015Z", elapsedMs: 5 },
+    { sequence: 1, startedAt: "2026-11-03T00:00:00.020Z", acquiredAt: "2026-11-03T00:00:00.025Z", elapsedMs: 5 },
+  ];
+  assert.throws(() => buildContentionFenceEvidence(reversedIntra, audits()), /Interleaved or out-of-order/);
+  const badOrdinal = (await observed()).snapshot();
+  badOrdinal.operations[0]!.acquisitions[0]!.sequence = 1.5;
+  assert.throws(() => buildContentionFenceEvidence(badOrdinal, audits()), /Invalid real period acquisition ordinal/);
+  const invertedCrossOp = (await observed()).snapshot();
+  invertedCrossOp.operations[0]!.startedAt = "2026-11-03T00:00:00.020Z";
+  invertedCrossOp.operations[0]!.terminalAt = "2026-11-03T00:00:00.040Z";
+  invertedCrossOp.operations[0]!.acquisitions = [
+    { sequence: 1, startedAt: "2026-11-03T00:00:00.025Z", acquiredAt: "2026-11-03T00:00:00.030Z", elapsedMs: 5 },
+  ];
+  invertedCrossOp.operations[1]!.startedAt = "2026-11-03T00:00:00.000Z";
+  invertedCrossOp.operations[1]!.terminalAt = "2026-11-03T00:00:00.015Z";
+  invertedCrossOp.operations[1]!.acquisitions = [
+    { sequence: 2, startedAt: "2026-11-03T00:00:00.005Z", acquiredAt: "2026-11-03T00:00:00.010Z", elapsedMs: 5 },
+  ];
+  assert.throws(() => buildContentionFenceEvidence(invertedCrossOp, audits()), /Cross-operation period acquisition chronology contradicts ordinals/);
   const snapshot = (await observed()).snapshot();
   snapshot.operations[0]!.terminal = "running";
   assert.throws(() => buildContentionFenceEvidence(snapshot, audits()), /did not succeed/);
