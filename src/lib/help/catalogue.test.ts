@@ -159,19 +159,29 @@ describe("maintained help catalogue completeness", () => {
           if (article.audience === "public") {
             expect(id, article.slug).not.toMatch(/^admin-/);
           }
-          const screenshot = getHelpScreenshot(id);
+          const matchingScreenshots = helpScreenshots.filter(
+            (item) => item.id === id,
+          );
           if (hasBakedScreenshots) {
-            expect(screenshot, `${article.slug}: ${id}`).toBeDefined();
+            expect(
+              matchingScreenshots.length,
+              `${article.slug}: ${id}`,
+            ).toBeGreaterThan(0);
           }
-          const callouts = screenshot
-            ? getStepCallouts(stepForCaptureView(step, view), screenshot)
-            : (stepForCaptureView(step, view).callouts ?? []);
+          const calloutSets =
+            matchingScreenshots.length > 0
+              ? matchingScreenshots.map((shot) =>
+                  getStepCallouts(stepForCaptureView(step, view), shot),
+                )
+              : [stepForCaptureView(step, view).callouts ?? []];
           // Field labels can be a complete single character, such as 名 or 姓.
           // Use the rendering schema; guide prose retains its stricter check.
-          expect(
-            () => validateHelpCallouts(callouts),
-            `${id}: callouts`,
-          ).not.toThrow();
+          for (const callouts of calloutSets) {
+            expect(
+              () => validateHelpCallouts(callouts),
+              `${id}: callouts`,
+            ).not.toThrow();
+          }
           if (article.audience === "public") {
             // Public onboarding explains the resulting participant workspace too.
             // Keep those synthetic examples explicit; management screens remain

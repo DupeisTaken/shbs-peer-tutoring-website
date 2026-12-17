@@ -5,6 +5,8 @@ import { createRequire } from "node:module";
 import { helpArticles } from "../src/lib/help/catalogue";
 import { helpScreenshots, helpCaptureInfo } from "../src/lib/help/screenshots";
 import {
+  findMissingAuthoredScreenshots,
+  parseCheckHelpCapturesArgs,
   validateCaptureReceipt,
   validateStepCaptureCoverage,
 } from "./help-capture-validation";
@@ -13,20 +15,15 @@ import { getHelpFontCorpus } from "./help-font-corpus";
 const hash = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 const root = process.cwd();
-const recordSources = process.argv.includes("--record-sources");
-const strictSources = process.argv.includes("--strict-sources");
-const strictCoverage = process.argv.includes("--strict-coverage");
-const requireCaptures = process.argv.includes("--require-captures");
-const allowPending = process.argv.includes("--allow-pending-step-captures");
-const reviewNote = process.argv
-  .find((arg) => arg.startsWith("--review-note="))
-  ?.slice(14);
-if (recordSources && !reviewNote?.trim())
-  throw new Error("Record a screenshot review note with --review-note=...");
-if (recordSources && allowPending)
-  throw new Error(
-    "Source fingerprints cannot be recorded in the pending-capture authoring mode",
-  );
+const {
+  recordSources,
+  strictSources,
+  strictCoverage,
+  requireCaptures,
+  allowPending,
+  reviewNote,
+  locales,
+} = parseCheckHelpCapturesArgs(process.argv.slice(2));
 const fingerprintsPath = path.join(
   root,
   "docs/guides/help/source-fingerprints.json",
@@ -122,20 +119,17 @@ if (isCleanCiBakedCheckout) {
     );
     validateCaptureReceipt(screenshot, bytes);
   }
-  // Ensure every authored screenshot step in the catalogue resolves to a baked frame.
-  const missingAuthored: string[] = [];
-  for (const article of helpArticles) {
-    for (const [index, step] of article.steps.entries()) {
-      if (!step.screenshot) continue;
-      const canonicalId = `${article.slug}-step-${index + 1}`;
-      if (!ids.has(`${canonicalId}:en`) && !ids.has(`${step.screenshot}:en`)) {
-        missingAuthored.push(`${canonicalId} (authored: ${step.screenshot})`);
-      }
-    }
-  }
+  // Ensure every authored screenshot step in the catalogue resolves to a baked
+  // frame for every requested locale (defaulting to English when --locales is omitted).
+  const requiredLocales = locales ?? ["en"];
+  const missingAuthored = findMissingAuthoredScreenshots(
+    helpArticles,
+    helpScreenshots,
+    { locales: requiredLocales },
+  );
   if (missingAuthored.length) {
     throw new Error(
-      `Baked manifest is missing ${missingAuthored.length} authored guide screenshots:\n${missingAuthored.slice(0, 20).join("\n")}`,
+      `Baked manifest is missing ${missingAuthored.length} authored guide screenshots (locales: ${requiredLocales.join(",")}):\n${missingAuthored.slice(0, 20).join("\n")}`,
     );
   }
   const allowPendingForRun =
@@ -143,9 +137,10 @@ if (isCleanCiBakedCheckout) {
     (helpCaptureInfo.assetOrigin === "ci-baked" && !strictCoverage);
   const coverage = validateStepCaptureCoverage(helpArticles, helpScreenshots, {
     allowPending: allowPendingForRun,
+    ...(locales ? { locales } : {}),
   });
   console.log(
-    `Verified ${helpScreenshots.length} raw capture receipts and ${coverage.illustrated}/${coverage.steps} exact step captures across ${helpArticles.length} guides.`,
+    `Verified ${helpScreenshots.length} raw capture receipts and ${coverage.illustrated}/${coverage.steps} exact step captures (locales: ${requiredLocales.join(",")}) across ${helpArticles.length} guides.`,
   );
   if (coverage.missing.length && allowPending)
     console.log(
