@@ -14,15 +14,20 @@ export function policyActionTarget(slug: string, revision: string) {
   return slug === "tutee-policy" ? revision : `${slug}:${revision}`;
 }
 
-/** Capabilities may coexist: management or crew accounts can also be participants. */
+/** Capabilities may coexist: management or crew accounts can also be participants.
+ * Revoked tutor access omits tutor-policy applicability while keeping tutee-policy
+ * applicability intact for dual-role accounts. */
 export function applicablePolicySlugs(user: {
   studentId: string | null;
   tutorId: string | null;
   tuteeMember?: boolean;
+  tutorAccessRevoked?: boolean | null;
 }): PolicySlug[] {
   return [
     ...(user.studentId || user.tuteeMember ? ["tutee-policy" as const] : []),
-    ...(user.tutorId ? ["tutor-policy" as const] : []),
+    ...(user.tutorId && !user.tutorAccessRevoked
+      ? ["tutor-policy" as const]
+      : []),
   ];
 }
 

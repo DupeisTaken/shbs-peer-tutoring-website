@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ZodError } from "zod";
 import type { Session } from "next-auth";
 import type { db as database } from "../db";
 import type * as ApplicationStatusMod from "~/server/tutors/application-status";
@@ -31,6 +32,12 @@ vi.mock("~/server/recovery/capture", async (importOriginal) => {
 });
 
 import { createCaller } from "./root";
+import {
+  INTERVIEW_ID_MAX_LENGTH,
+  MAX_INTERVIEW_PANEL_SIZE,
+  interviewCompletionInput,
+  interviewServiceInput,
+} from "~/server/interview-hours";
 
 const CUID = "c000000000000000000004001";
 const UUID = "11111111-1111-4111-8111-111111111111";
@@ -641,5 +648,388 @@ describe("Round-2 #1130: tutor.ts recoveryVoidedAt guards", () => {
       mergedIntoId: null,
       recoveryVoidedAt: null,
     });
+  });
+});
+
+describe("Round-4 #1315: Bounded interview, split, and tutee inputs", () => {
+  function spyCaller(role: Session["role"] = "HEAD", tutorId: string | null = null) {
+    const modelSpy = vi.fn();
+    const known: Record<string, unknown> = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue(liveUserFor(role, tutorId)),
+        findUniqueOrThrow: vi.fn().mockImplementation(async () => {
+          modelSpy("user.findUniqueOrThrow");
+          return liveUserFor(role, tutorId);
+        }),
+      },
+      tutor: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue(tutorId ? { id: tutorId, status: "ACTIVE" } : null),
+      },
+      programFeature: { findMany: vi.fn().mockResolvedValue([]) },
+      auditLog: { create: vi.fn().mockResolvedValue({ id: "audit-1" }) },
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      $executeRaw: vi.fn().mockResolvedValue(0),
+    };
+    const dbProxy: Record<string, unknown> = new Proxy(known, {
+      get(target, prop) {
+        if (prop in target) return target[prop as string];
+        const model = String(prop);
+        return {
+          findUnique: vi.fn().mockImplementation(async () => {
+            modelSpy(`${model}.findUnique`);
+            return null;
+          }),
+          findUniqueOrThrow: vi.fn().mockImplementation(async () => {
+            modelSpy(`${model}.findUniqueOrThrow`);
+            throw new Error(`stub ${model}.findUniqueOrThrow`);
+          }),
+          findFirst: vi.fn().mockImplementation(async () => {
+            modelSpy(`${model}.findFirst`);
+            return null;
+          }),
+          findMany: vi.fn().mockImplementation(async () => {
+            modelSpy(`${model}.findMany`);
+            return [];
+          }),
+          count: vi.fn().mockImplementation(async () => {
+            modelSpy(`${model}.count`);
+            return 0;
+          }),
+          create: vi.fn().mockImplementation(async () => {
+            modelSpy(`${model}.create`);
+            return { id: "stub" };
+          }),
+        };
+      },
+    });
+    known.$transaction = async <T>(fn: (tx: unknown) => Promise<T>) =>
+      fn(dbProxy);
+    return {
+      caller: createCaller({
+        db: dbProxy as unknown as typeof database,
+        headers: new Headers(),
+        session: sessionFor(role, tutorId),
+      }),
+      modelSpy,
+    };
+  }
+
+  async function expectZodRejected(run: () => Promise<unknown>) {
+    let caught: unknown;
+    try {
+      await run();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({ code: "BAD_REQUEST" });
+    expect((caught as { cause?: unknown }).cause).toBeInstanceOf(ZodError);
+  }
+
+  async function expectZodAccepted(
+    run: () => Promise<unknown>,
+    modelSpy: ReturnType<typeof vi.fn>,
+  ) {
+    modelSpy.mockClear();
+    let caught: unknown;
+    try {
+      await run();
+    } catch (error) {
+      caught = error;
+    }
+    if (caught !== undefined) {
+      expect((caught as { cause?: unknown }).cause).not.toBeInstanceOf(ZodError);
+    }
+    expect(modelSpy).toHaveBeenCalled();
+  }
+
+  const maxId = "t".repeat(INTERVIEW_ID_MAX_LENGTH);
+  const overId = "t".repeat(INTERVIEW_ID_MAX_LENGTH + 1);
+  const completedAt = new Date("2026-09-01T09:00:00.000Z");
+  const expectedUpdatedAt = new Date("2026-09-01T00:00:00.000Z");
+
+  it("bounds attendedTutorIds count and element length on interviewServiceInput, interviewCompletionInput, tutor.decideInterview, and interviewManagement.complete", async () => {
+    expect(
+      interviewServiceInput.safeParse({
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: makeCuids(MAX_INTERVIEW_PANEL_SIZE),
+      }).success,
+    ).toBe(true);
+    expect(
+      interviewServiceInput.safeParse({
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: [maxId],
+      }).success,
+    ).toBe(true);
+    expect(
+      interviewServiceInput.safeParse({
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: [],
+      }).success,
+    ).toBe(false);
+    expect(
+      interviewServiceInput.safeParse({
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: makeCuids(MAX_INTERVIEW_PANEL_SIZE + 1),
+      }).success,
+    ).toBe(false);
+    expect(
+      interviewServiceInput.safeParse({
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: [""],
+      }).success,
+    ).toBe(false);
+    expect(
+      interviewServiceInput.safeParse({
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: [overId],
+      }).success,
+    ).toBe(false);
+    expect(
+      interviewCompletionInput.safeParse({
+        applicationId: maxId,
+        reason: "Valid completion",
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: [CUID],
+      }).success,
+    ).toBe(true);
+    expect(
+      interviewCompletionInput.safeParse({
+        applicationId: overId,
+        reason: "Oversized applicationId",
+        durationMin: 30,
+        completedAt,
+        attendedTutorIds: [CUID],
+      }).success,
+    ).toBe(false);
+
+    const head = spyCaller("HEAD", CUID);
+    for (const badIds of [makeCuids(MAX_INTERVIEW_PANEL_SIZE + 1), [""], [overId]]) {
+      await expectZodRejected(() =>
+        head.caller.interviewManagement.complete({
+          applicationId: CUID,
+          reason: "Bounds check",
+          durationMin: 30,
+          completedAt,
+          attendedTutorIds: badIds,
+        }),
+      );
+      await expectZodRejected(() =>
+        head.caller.tutor.decideInterview({
+          applicationId: CUID,
+          accept: true,
+          comment: "Approved",
+          expectedUpdatedAt,
+          completion: { durationMin: 30, completedAt, attendedTutorIds: badIds },
+        }),
+      );
+    }
+
+    // Valid boundary value passes Zod validation and reaches the procedure body.
+    await expectZodAccepted(
+      () =>
+        head.caller.interviewManagement.complete({
+          applicationId: maxId,
+          reason: "Valid boundary",
+          durationMin: 30,
+          completedAt,
+          attendedTutorIds: Array.from(
+            { length: MAX_INTERVIEW_PANEL_SIZE },
+            (_, i) => `${i}${"x".repeat(INTERVIEW_ID_MAX_LENGTH - 1)}`,
+          ),
+        }),
+      head.modelSpy,
+    );
+  });
+
+  it("bounds attendedTutorIds on qualificationApplication.decide while preserving empty retained-service semantics", async () => {
+    const head = spyCaller("HEAD", CUID);
+
+    for (const badIds of [makeCuids(MAX_INTERVIEW_PANEL_SIZE + 1), [""], [overId]]) {
+      await expectZodRejected(() =>
+        head.caller.qualificationApplication.decide({
+          id: CUID,
+          accept: true,
+          comment: "Bounds check",
+          expectedUpdatedAt,
+          completion: { durationMin: 30, completedAt, attendedTutorIds: badIds },
+        }),
+      );
+    }
+    await expectZodRejected(() =>
+      head.caller.qualificationApplication.decide({
+        id: overId,
+        accept: true,
+        comment: "Oversized id",
+        expectedUpdatedAt,
+      }),
+    );
+    await expectZodRejected(() =>
+      head.caller.qualificationApplication.decide({
+        id: CUID,
+        accept: true,
+        comment: "Empty without retain flag",
+        expectedUpdatedAt,
+        completion: { durationMin: 30, completedAt, attendedTutorIds: [] },
+      }),
+    );
+
+    // Retained-service empty array passes Zod validation and reaches the procedure body.
+    await expectZodAccepted(
+      () =>
+        head.caller.qualificationApplication.decide({
+          id: maxId,
+          accept: true,
+          comment: "Retained empty intersection",
+          expectedUpdatedAt,
+          retainRecordedService: true,
+          completion: { durationMin: 30, completedAt, attendedTutorIds: [] },
+        }),
+      head.modelSpy,
+    );
+
+    // Exact 8-member panel with max-length IDs passes Zod validation.
+    await expectZodAccepted(
+      () =>
+        head.caller.qualificationApplication.decide({
+          id: maxId,
+          accept: true,
+          comment: "Max panel size",
+          expectedUpdatedAt,
+          completion: {
+            durationMin: 30,
+            completedAt,
+            attendedTutorIds: Array.from(
+              { length: MAX_INTERVIEW_PANEL_SIZE },
+              (_, i) => `${i}${"y".repeat(INTERVIEW_ID_MAX_LENGTH - 1)}`,
+            ),
+          },
+        }),
+      head.modelSpy,
+    );
+  });
+
+  it("bounds childOffers key length and entry count on sessionPlanning.formalizeSplit", async () => {
+    const tutor = spyCaller("TUTOR", CUID);
+    const validSlot = { date: "2026-09-14", startMin: 900, online: true };
+    const makeOffers = (count: number, keyLength = 25) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [
+          `k${String(i).padStart(keyLength - 1, "0")}`,
+          validSlot,
+        ]),
+      );
+
+    await expectZodRejected(() =>
+      tutor.caller.sessionPlanning.formalizeSplit({
+        requestId: CUID,
+        expectedVersion: 1,
+        clientKey: UUID,
+        childOffers: makeOffers(101),
+      }),
+    );
+
+    await expectZodRejected(() =>
+      tutor.caller.sessionPlanning.formalizeSplit({
+        requestId: CUID,
+        expectedVersion: 1,
+        clientKey: UUID,
+        childOffers: { "": validSlot },
+      }),
+    );
+
+    await expectZodRejected(() =>
+      tutor.caller.sessionPlanning.formalizeSplit({
+        requestId: CUID,
+        expectedVersion: 1,
+        clientKey: UUID,
+        childOffers: { ["k".repeat(129)]: validSlot },
+      }),
+    );
+
+    await expectZodRejected(() =>
+      tutor.caller.sessionPlanning.formalizeSplit({
+        requestId: "r".repeat(129),
+        expectedVersion: 1,
+        clientKey: UUID,
+      }),
+    );
+
+    // Exact boundary: 100 entries with 128-char keys passes Zod validation and reaches the procedure body.
+    await expectZodAccepted(
+      () =>
+        tutor.caller.sessionPlanning.formalizeSplit({
+          requestId: "r".repeat(128),
+          expectedVersion: 1,
+          clientKey: UUID,
+          childOffers: makeOffers(100, 128),
+        }),
+      tutor.modelSpy,
+    );
+  });
+
+  it("bounds englishName, email, phone, gradeLevel, and notes on admin.createTutee and admin.updateTutee (including whitespace-padded payloads)", async () => {
+    const head = spyCaller("HEAD");
+    const overLimits = [
+      { englishName: "A".repeat(201) },
+      { englishName: `${" ".repeat(65)}${"A".repeat(200)}` },
+      { email: `${"a".repeat(245)}@example.test` },
+      { phone: "1".repeat(41) },
+      { phone: `${" ".repeat(105)}555` },
+      { gradeLevel: "9".repeat(41) },
+      { gradeLevel: `${" ".repeat(105)}10` },
+      { notes: "N".repeat(2001) },
+      { notes: `${" ".repeat(2065)}note` },
+    ];
+
+    for (const override of overLimits) {
+      await expectZodRejected(() =>
+        head.caller.admin.createTutee({
+          englishName: "Student",
+          ...override,
+        }),
+      );
+
+      await expectZodRejected(() =>
+        head.caller.admin.updateTutee({
+          id: CUID,
+          expectedUpdatedAt,
+          englishName: "Student",
+          status: "ACTIVE",
+          ...override,
+        }),
+      );
+    }
+
+    // Exact boundary lengths (with modest surrounding whitespace) pass Zod validation and reach the procedure bodies.
+    const validBoundary = {
+      englishName: `  ${"A".repeat(200)}  `,
+      email: `${"a".repeat(241)}@example.test`,
+      phone: ` ${"1".repeat(40)} `,
+      gradeLevel: ` ${"9".repeat(40)} `,
+      notes: ` ${"N".repeat(2000)} `,
+    };
+    await expectZodAccepted(
+      () => head.caller.admin.createTutee(validBoundary),
+      head.modelSpy,
+    );
+    await expectZodAccepted(
+      () =>
+        head.caller.admin.updateTutee({
+          id: CUID,
+          expectedUpdatedAt,
+          status: "ACTIVE",
+          ...validBoundary,
+        }),
+      head.modelSpy,
+    );
   });
 });
