@@ -169,9 +169,11 @@ export function optionalEmailCategory(
     category === "review" ||
     category === "reminder"
     ? category
-    : ["info", "information", "monthly_hours"].includes(category)
-      ? "info"
-      : null;
+    : category === "weekly_schedule"
+      ? "reminder"
+      : ["info", "information", "monthly_hours"].includes(category)
+        ? "info"
+        : null;
 }
 
 async function eligibleDelivery(client: DomainDb, deliveryId: string) {

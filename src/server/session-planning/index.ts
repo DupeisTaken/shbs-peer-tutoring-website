@@ -436,7 +436,11 @@ async function loadCohort(tx: TransactionDb, id: string) {
 export async function readCurrentSessionReminderCohort(
   db: DomainDb,
   id: string,
-  options?: { readOnly?: boolean; prelockedUsers?: boolean },
+  options?: {
+    readOnly?: boolean;
+    prelockedUsers?: boolean;
+    skipIsolationUpgrade?: boolean;
+  },
 ) {
   const readOnly = options?.readOnly === true;
   return inTransaction(
@@ -483,7 +487,9 @@ export async function readCurrentSessionReminderCohort(
         continuationMembers: cohort.plan.continuationMembers.map((row) => ({ ...row, tuteeId: studentIds.get(row.tuteeId) ?? row.tuteeId })),
       } };
     },
-    readOnly ? { isolationLevel: "RepeatableRead" } : undefined,
+    readOnly && !options?.skipIsolationUpgrade
+      ? { isolationLevel: "RepeatableRead" }
+      : undefined,
   );
 }
 

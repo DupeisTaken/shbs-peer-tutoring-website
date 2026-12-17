@@ -92,7 +92,7 @@ nor turn an intentionally in-app-only event into email.
 | Announcements | Published or updated announcement titles | Configurable | Configurable |
 | Management updates | Management outcomes and translation updates | Configurable | Configurable |
 | General program updates | Unclassified legacy and general program notices | Configurable | Configurable |
-| Upcoming reminders | Interviews, meetings and confirmed tutoring | Email only | Configurable |
+| Upcoming reminders | Interviews, meetings, confirmed tutoring (24h/1h) and Sunday 16:00 next-week schedule digest | Email only | Configurable |
 
 Weekly account-requirements reminders (`category: "account_requirements"`,
 [account-requirements-reminders.ts](../../src/server/email/account-requirements-reminders.ts))
@@ -155,6 +155,24 @@ provide an exactly-once guarantee after a process crash.
 Each worker tick drains serial batches for up to 20 seconds or 1,000 rows, keeping
 the existing queue order. An in-flight SMTP attempt can finish beyond that budget;
 slow transport or a prolonged outage can still exhaust a reminder's lateness window.
+
+In addition, weekly upcoming-schedule reminders (`category: "weekly_schedule"`,
+`preferenceTopic: "reminders"`,
+[weekly-schedule-reminders.ts](../../src/server/email/weekly-schedule-reminders.ts))
+run every Sunday at 16:00 in the configured program time zone (within a bounded
+60-minute window, deduplicated per week, account and verified recipient via
+`EmailDelivery.reminderKey`). Opted-in (or lock-required) active tutors and tutees
+with at least one upcoming commitment during the coming Monday–Sunday week receive
+a single structured digest listing confirmed tutoring sessions (published cohorts
+and unpublished weekly pairings, respecting calendar overrides, pauses and absences),
+plus next week's school-calendar/pause alerts, pending reschedule count, and (for
+active tutors) upcoming meetings and interviews. Dual-role accounts receive one
+combined digest split into tutor and tutee sections, tutee views never disclose
+peers' names, empty weeks send nothing, and the callout reminds tutors to propose
+reschedules early (24-hour reply window) and tutees to suggest a new time early.
+Each digest carries the standard scoped `Unsubscribe` / `Manage email preferences`
+link for the `reminders` category and revalidates live eligibility and schedule
+data immediately before SMTP.
 
 Tutoring reminders require an active term, confirmed schedule and active participants.
 Ordinary recurring occurrences respect optional term bounds and are suppressed by

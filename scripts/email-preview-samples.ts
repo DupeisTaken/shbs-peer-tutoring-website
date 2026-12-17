@@ -14,10 +14,8 @@ import {
   historyInvitationScope,
   invitationPurpose,
 } from "../src/server/email/required-notice-details";
-import {
-  schoolHoursEmailCopy,
-  type SchoolHoursPublicReport,
-} from "../src/server/school-hours-email";
+import { schoolHoursEmailCopy, type SchoolHoursPublicReport } from "../src/server/school-hours-email";
+import { weeklyScheduleEmailCopy } from "../src/server/email/weekly-schedule-copy";
 import { emailText, type EmailLocale } from "../src/lib/email-locale";
 import type { EmailPresentation } from "../src/server/email/template";
 
@@ -363,6 +361,173 @@ export function emailPreviewSamples(
         appealUrl: `${previewOrigin}/request-appeal?token=synthetic`,
       }),
     });
+  samples.push({
+    name: "weekly-schedule-tutor",
+    ...weeklyScheduleEmailCopy({
+      locale,
+      weekStartDate: "2026-12-21",
+      weekEndDate: "2026-12-27",
+      roleScope: "tutor",
+      items: [
+        {
+          id: "cohort:1:tutor",
+          kind: "tutoring",
+          role: "tutor",
+          date: "2026-12-21",
+          startsAt: "2026-12-21T07:30:00.000Z",
+          endsAt: "2026-12-21T08:15:00.000Z",
+          title: "Mathematics",
+          partnerLabel: "Alex Chen, Jamie Wu",
+          location: { online: false, roomName: "204" },
+          tag: null,
+        },
+        {
+          id: "cohort:2:tutor",
+          kind: "tutoring",
+          role: "tutor",
+          date: "2026-12-23",
+          startsAt: "2026-12-23T08:00:00.000Z",
+          endsAt: "2026-12-23T08:45:00.000Z",
+          title: "Physics",
+          partnerLabel: "Sam Li",
+          location: { online: true, roomName: null },
+          tag: "rescheduled",
+        },
+        {
+          id: "meeting:1",
+          kind: "meeting",
+          role: "tutor",
+          date: "2026-12-24",
+          startsAt: "2026-12-24T04:15:00.000Z",
+          endsAt: null,
+          title: "Weekly Tutor Sync",
+          partnerLabel: null,
+          location: null,
+          tag: null,
+        },
+        {
+          id: "interview:1",
+          kind: "interview",
+          role: "tutor",
+          date: "2026-12-25",
+          startsAt: "2026-12-25T07:00:00.000Z",
+          endsAt: null,
+          title: "Morgan Park",
+          partnerLabel: null,
+          location: null,
+          tag: null,
+        },
+      ],
+      calendarNotices: [
+        {
+          kind: "school_day_override",
+          date: "2026-12-23",
+          isSchoolDay: true,
+          timetableWeekday: 1,
+        },
+        {
+          kind: "tutoring_pause",
+          startDate: "2026-12-25",
+          endDate: "2026-12-25",
+          schedulingEffect: "PAUSE_REGULAR",
+        },
+      ],
+      pendingRescheduleCount: 1,
+      link: `${previewOrigin}/signin?callbackUrl=%2Fschedule%23sessions`,
+      createdAt: new Date("2026-12-20T08:00:00Z"),
+      timeZone: "Asia/Shanghai",
+      unsubscribeUrl,
+    }),
+  });
+  samples.push({
+    name: "weekly-schedule-tutee",
+    ...weeklyScheduleEmailCopy({
+      locale,
+      weekStartDate: "2026-12-21",
+      weekEndDate: "2026-12-27",
+      roleScope: "tutee",
+      items: [
+        {
+          id: "cohort:1:tutee",
+          kind: "tutoring",
+          role: "tutee",
+          date: "2026-12-21",
+          startsAt: "2026-12-21T07:30:00.000Z",
+          endsAt: "2026-12-21T08:15:00.000Z",
+          title: "Mathematics",
+          partnerLabel: "Taylor Lin",
+          location: { online: false, roomName: "204" },
+          tag: null,
+        },
+        {
+          id: "cohort:3:tutee",
+          kind: "tutoring",
+          role: "tutee",
+          date: "2026-12-24",
+          startsAt: "2026-12-24T08:30:00.000Z",
+          endsAt: "2026-12-24T09:15:00.000Z",
+          title: "Chemistry",
+          partnerLabel: "Jordan Wu",
+          location: { online: true, roomName: null },
+          tag: "extra",
+        },
+      ],
+      calendarNotices: [
+        {
+          kind: "school_day_override",
+          date: "2026-12-23",
+          isSchoolDay: true,
+          timetableWeekday: 1,
+        },
+      ],
+      pendingRescheduleCount: 0,
+      link: `${previewOrigin}/signin?callbackUrl=%2Fstudent%3Fview%3Dschedule%23sessions`,
+      createdAt: new Date("2026-12-20T08:00:00Z"),
+      timeZone: "Asia/Shanghai",
+      unsubscribeUrl,
+    }),
+  });
+  samples.push({
+    name: "weekly-schedule-dual",
+    ...weeklyScheduleEmailCopy({
+      locale,
+      weekStartDate: "2026-12-21",
+      weekEndDate: "2026-12-27",
+      roleScope: "both",
+      items: [
+        {
+          id: "cohort:1:tutor",
+          kind: "tutoring",
+          role: "tutor",
+          date: "2026-12-21",
+          startsAt: "2026-12-21T07:30:00.000Z",
+          endsAt: "2026-12-21T08:15:00.000Z",
+          title: "Mathematics",
+          partnerLabel: "Alex Chen",
+          location: { online: false, roomName: "204" },
+          tag: null,
+        },
+        {
+          id: "cohort:4:tutee",
+          kind: "tutoring",
+          role: "tutee",
+          date: "2026-12-22",
+          startsAt: "2026-12-22T08:00:00.000Z",
+          endsAt: "2026-12-22T08:45:00.000Z",
+          title: "English Literature",
+          partnerLabel: "Riley Zhou",
+          location: { online: true, roomName: null },
+          tag: null,
+        },
+      ],
+      calendarNotices: [],
+      pendingRescheduleCount: 1,
+      link: `${previewOrigin}/signin?callbackUrl=%2Fschedule%23sessions`,
+      createdAt: new Date("2026-12-20T08:00:00Z"),
+      timeZone: "Asia/Shanghai",
+      unsubscribeUrl,
+    }),
+  });
   samples.push({
     name: "security",
     ...notificationEmailContent({

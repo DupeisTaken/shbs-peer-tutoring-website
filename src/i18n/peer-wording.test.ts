@@ -26,6 +26,7 @@ import { sessionPlanningNoticeCopy } from "~/server/session-planning-notice-copy
 import { accountChangeDetail } from "~/server/email/notification-policy";
 import { notificationEmailContent } from "~/server/email/notification-copy";
 import { accountRequirementsEmailCopy } from "~/server/email/account-requirements-copy";
+import { weeklyScheduleEmailCopy } from "~/server/email/weekly-schedule-copy";
 import { requestNoticeEmailCopy } from "~/server/email/request-notice-copy";
 import { renderEmail } from "~/server/email/template";
 
@@ -321,6 +322,63 @@ describe("Chinese peer roles", () => {
       accountReq.presentation.preview ?? "",
       accountReq.presentation.eyebrow ?? "",
     );
+    for (const roleScope of ["tutor", "tutee", "both"] as const) {
+      const weekly = weeklyScheduleEmailCopy({
+        weekStartDate: "2026-12-21",
+        weekEndDate: "2026-12-27",
+        roleScope,
+        items: [
+          {
+            id: "cohort:1:tutor",
+            kind: "tutoring",
+            role: roleScope === "tutee" ? "tutee" : "tutor",
+            date: "2026-12-21",
+            startsAt: "2026-12-21T07:30:00.000Z",
+            endsAt: "2026-12-21T08:15:00.000Z",
+            title: "Mathematics",
+            partnerLabel: "小林",
+            location: { online: false, roomName: "204" },
+            tag: "rescheduled",
+          },
+          ...(roleScope === "both"
+            ? [
+                {
+                  id: "cohort:2:tutee",
+                  kind: "tutoring" as const,
+                  role: "tutee" as const,
+                  date: "2026-12-22",
+                  startsAt: "2026-12-22T07:30:00.000Z",
+                  endsAt: "2026-12-22T08:15:00.000Z",
+                  title: "Physics",
+                  partnerLabel: "小陈",
+                  location: { online: true, roomName: null },
+                  tag: "extra" as const,
+                },
+              ]
+            : []),
+        ],
+        calendarNotices: [
+          {
+            kind: "school_day_override",
+            date: "2026-12-23",
+            isSchoolDay: true,
+            timetableWeekday: 1,
+          },
+        ],
+        pendingRescheduleCount: 1,
+        link: url,
+        createdAt: new Date("2026-12-20T08:00:00Z"),
+        timeZone: "Asia/Shanghai",
+        locale: "zh",
+        unsubscribeUrl: url,
+      });
+      samples.push(
+        weekly.subject,
+        weekly.text,
+        weekly.presentation.preview ?? "",
+        weekly.presentation.eyebrow ?? "",
+      );
+    }
     const rendered = renderEmail({
       brand: "SHBS",
       subject: "测试",

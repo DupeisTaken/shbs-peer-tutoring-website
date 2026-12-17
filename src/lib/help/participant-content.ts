@@ -1350,8 +1350,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Disabling a badge preserves notices and read state. Optional mail requires the program mail switch, verified delivery addresses and category eligibility. Reminders cover eligible interviews, meetings and confirmed tutoring; they are checked again before sending.",
-        "关闭角标会保留通知及已读状态。可选邮件依赖项目邮件开关、已验证地址及类别资格。提醒涵盖符合条件的面试、会议及已确认辅导，并在发送前再次检查。",
+        "Disabling a badge preserves notices and read state. Optional mail requires the program mail switch, verified delivery addresses and category eligibility. Reminders cover eligible interviews, meetings and confirmed tutoring (24 hours and 1 hour before start) plus a Sunday 16:00 digest of next week's schedule with early-reschedule guidance; they are checked again before sending.",
+        "关闭角标会保留通知及已读状态。可选邮件依赖项目邮件开关、已验证地址及类别资格。提醒涵盖符合条件的面试、会议及已确认辅导（开始前 24 小时与 1 小时），以及每周日 16:00 发送的下周日程概览与提前改期提示，并在发送前再次检查。",
       ),
       t(
         "Unsubscribe affects the account's chosen category across primary and included secondary mailboxes. It cannot disable administrator-required choices. Links expire after 90 days and should remain private.",

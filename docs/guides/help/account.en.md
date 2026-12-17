@@ -265,7 +265,7 @@ Saved preferences control eligible badges and optional mail without disabling re
 
 ### How it works
 
-Disabling a badge preserves notices and read state. Optional mail requires the program mail switch, verified delivery addresses and category eligibility. Reminders cover eligible interviews, meetings and confirmed tutoring; they are checked again before sending.
+Disabling a badge preserves notices and read state. Optional mail requires the program mail switch, verified delivery addresses and category eligibility. Reminders cover eligible interviews, meetings and confirmed tutoring (24 hours and 1 hour before start) plus a Sunday 16:00 digest of next week's schedule with early-reschedule guidance; they are checked again before sending.
 
 Unsubscribe affects the account's chosen category across primary and included secondary mailboxes. It cannot disable administrator-required choices. Links expire after 90 days and should remain private.
 

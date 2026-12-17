@@ -4,6 +4,11 @@ import {
   ACCOUNT_REQUIREMENTS_WINDOW_MS,
   isAccountRequirementsReminderDue,
 } from "~/lib/account-requirements-reminder";
+import {
+  WEEKLY_SCHEDULE_CATEGORY,
+  WEEKLY_SCHEDULE_WINDOW_MS,
+  isWeeklyScheduleReminderDue,
+} from "~/lib/weekly-schedule-reminder";
 import { notifyAfterCommit, recordTxNotifications } from "~/server/db-scope";
 import type { NotifyEntry } from "~/server/realtime/model-channels";
 import {
@@ -141,6 +146,27 @@ export function isStuckDeliveryEligibleForRequeue(
     }
   }
 
+  if (candidate.category === WEEKLY_SCHEDULE_CATEGORY) {
+    if (
+      !candidate.context ||
+      typeof candidate.context !== "object" ||
+      Array.isArray(candidate.context)
+    ) {
+      return false;
+    }
+    const scheduledAtRaw = (candidate.context as Record<string, unknown>)
+      .scheduledAt;
+    if (
+      typeof scheduledAtRaw !== "string" ||
+      !ISO_DATETIME_RE.test(scheduledAtRaw)
+    ) {
+      return false;
+    }
+    if (!isWeeklyScheduleReminderDue(new Date(scheduledAtRaw), env.now)) {
+      return false;
+    }
+  }
+
   if (SCHOOL_CALENDAR_EVENTS.has(candidate.event)) {
     if (
       !candidate.context ||
@@ -249,6 +275,17 @@ export async function resendStuckEmails(
               THEN ${now} >= (context->>'scheduledAt')::timestamptz
                 AND ${now} < (context->>'scheduledAt')::timestamptz
                   + (${ACCOUNT_REQUIREMENTS_WINDOW_MS / 60_000}::int * INTERVAL '1 minute')
+              ELSE false
+            END
+          )
+          AND (
+            category <> 'weekly_schedule'
+            OR CASE
+              WHEN jsonb_typeof(context) = 'object'
+                AND (context->>'scheduledAt') ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$'
+              THEN ${now} >= (context->>'scheduledAt')::timestamptz
+                AND ${now} < (context->>'scheduledAt')::timestamptz
+                  + (${WEEKLY_SCHEDULE_WINDOW_MS / 60_000}::int * INTERVAL '1 minute')
               ELSE false
             END
           )
