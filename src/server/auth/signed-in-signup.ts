@@ -29,6 +29,13 @@ const signedInAccountSelect = {
   profileVersion: true,
   sessionVersion: true,
   tutor: { select: { status: true } },
+  schoolDeparture: {
+    select: {
+      reason: true,
+      observerRevoked: true,
+      tutorDerived: true,
+    },
+  },
   academicProfile: { select: { gradeLevel: true, status: true } },
   emails: {
     where: { verifiedAt: { not: null } },
@@ -175,10 +182,16 @@ export async function resolveSignedInAccountPrefills(
             },
           })
         : Promise.resolve([]),
-      emailMatches.length
+      // Only read TutorApplication rows proven to belong to this user's linked tutor
+      // profile (never unverified public submissions matched solely by email).
+      user.tutorId
         ? db.tutorApplication.findFirst({
             where: {
-              OR: emailMatches,
+              OR: [
+                { requestedTutorId: user.tutorId },
+                { promotedTutorId: user.tutorId, status: "ACCEPTED" },
+              ],
+              invalidatedAt: null,
               preferredContact: { not: null },
             },
             orderBy: { createdAt: "desc" },
@@ -248,6 +261,7 @@ export function signedInWorkspaceHref(account: {
   tutorId: string | null;
   crewStatus: string | null;
   tuteeMember: boolean;
+  schoolDeparture?: { reason: string | null } | null;
 }): string {
   if (
     account.role === "HEAD" ||
@@ -258,7 +272,12 @@ export function signedInWorkspaceHref(account: {
     return "/admin";
   }
   if (account.tutorId) return "/dashboard";
-  if (account.crewStatus === "ACTIVE") return "/patrol";
+  if (
+    !account.schoolDeparture?.reason &&
+    (account.crewStatus === "ACTIVE" || account.crewStatus === "OPTED_OUT")
+  ) {
+    return "/patrol";
+  }
   if (account.tuteeMember) return "/student";
   return "/";
 }

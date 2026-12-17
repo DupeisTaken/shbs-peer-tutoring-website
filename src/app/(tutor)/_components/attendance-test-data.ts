@@ -26,7 +26,9 @@ export const attendanceOccurrence = {
   primaryPairingId: "a",
   tutorId: "tutor",
   tutorName: "Synthetic Tutor",
-  tutees: [{ id: "remaining", name: "Remaining Learner" }],
+  tutees: [{ id: "remaining", name: "Remaining Learner", excuse: null }],
+  allTuteesExcused: false,
+  pendingExcuseCount: 0,
   needsAttendance: true,
   canRecordAttendance: true,
 } satisfies AgendaCohort;

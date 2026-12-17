@@ -83,6 +83,11 @@ import {
   saveNameFieldPolicy,
   allocateNameFallbacks,
 } from "~/server/program/name-fields";
+import { setProgramTimingSettingsInputSchema } from "~/lib/program-timing";
+import {
+  getProgramTimingSettings,
+  saveProgramTimingSettings,
+} from "~/server/program/timing-settings";
 
 const featureKey = z.enum([
   "CREW",
@@ -695,6 +700,16 @@ export const programRouter = createTRPCRouter({
       canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
     };
   }),
+  timingSettings: adminProcedure.query(async ({ ctx }) => ({
+    ...(await getProgramTimingSettings(ctx.db)),
+    canEdit: ["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role),
+    canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
+  })),
+  setTimingSettings: adminOnlyProcedure
+    .input(setProgramTimingSettingsInputSchema)
+    .mutation(({ ctx, input }) =>
+      saveProgramTimingSettings(ctx.db, input, ctx.session.user),
+    ),
   // Coordinators propose this setting; Admin/Head apply it without activating refresh.
   setTimeZone: adminOnlyProcedure
     .input(

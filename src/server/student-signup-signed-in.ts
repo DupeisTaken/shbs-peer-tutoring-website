@@ -245,6 +245,10 @@ export async function submitSignedInStudentSignup(
       tx,
       fullPosted,
       locked.subjectIds,
+      undefined,
+      "WRITE",
+      [],
+      { preserveVerifiedAccountName: true },
     );
     const fields = (await getSignupSettings(tx)).tutee;
     const accepted = {

@@ -15,6 +15,7 @@ import { ProgramEmailSettings } from "~/app/_components/program-email-settings";
 import { useTranslations } from "next-intl";
 
 import { ProgramTimeZoneSettings } from "~/app/_components/program-time-zone-settings";
+import { ProgramTimingSettings } from "~/app/_components/program-timing-settings";
 import { RecruitmentSettings } from "~/app/_components/recruitment-settings";
 import { ProgramPublicQrLinks } from "~/app/_components/program-public-qr-links";
 import { NextRecruitmentSettings } from "~/app/_components/next-recruitment-settings";
@@ -211,6 +212,7 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
             {canReadSettings && (
               <>
                 <ProgramTimeZoneSettings />
+                <ProgramTimingSettings />
                 <ProgramCalendarSettings />
                 <SchoolCalendar />
               </>

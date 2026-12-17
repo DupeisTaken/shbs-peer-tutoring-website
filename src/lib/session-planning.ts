@@ -146,8 +146,12 @@ export function nextRecurringEffectiveDate(
   return addPlanningDays(thisMonday, now >= cutoffAt ? 14 : 7);
 }
 
-export function responseDeadline(deliveredAt: Date, cutoffAt: Date) {
-  const deadline = new Date(deliveredAt.getTime() + RESPONSE_WINDOW_MS);
+export function responseDeadline(
+  deliveredAt: Date,
+  cutoffAt: Date,
+  responseWindowMs: number = RESPONSE_WINDOW_MS,
+) {
+  const deadline = new Date(deliveredAt.getTime() + responseWindowMs);
   return deadline < cutoffAt ? deadline : null;
 }
 

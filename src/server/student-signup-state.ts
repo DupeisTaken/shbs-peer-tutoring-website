@@ -260,6 +260,7 @@ export async function normalizeStudentSignupAnswers(
   previous?: z.infer<typeof studentSignupAnswersInput>,
   mode: ChoiceValidationMode = "WRITE",
   droppedSubjectIds: string[] = [],
+  options?: { preserveVerifiedAccountName?: boolean },
 ) {
   if (mode === "WRITE") await lockEntity(tx, "signup-fields");
   const fields = (await getSignupSettings(tx)).tutee;
@@ -268,76 +269,74 @@ export async function normalizeStudentSignupAnswers(
   let answers = studentSignupAnswersInput.parse(
     normalizeTuteeFields({ ...posted, signatureName: "" }, fields),
   );
-  const unchangedName =
-    !!previous &&
-    (posted.firstName ?? "") === (previous.firstName ?? "") &&
-    (posted.lastName ?? "") === (previous.lastName ?? "") &&
-    (posted.preferredName ?? "") === (previous.preferredName ?? "") &&
-    posted.englishName === previous.englishName;
-  if (
-    previous &&
-    (posted.firstName ?? "") === (previous.firstName ?? "") &&
-    (posted.lastName ?? "") === (previous.lastName ?? "") &&
-    (posted.preferredName ?? "") === (previous.preferredName ?? "") &&
-    posted.englishName === previous.englishName
-  ) {
-    const previousNames = { ...previous, legacyName: previous.englishName };
-    const names = await configuredProfileNames(
-      tx,
-      posted,
-      previousNames,
-      "STUDENT",
-    );
-    answers = {
-      ...answers,
-      ...names,
-      preferredName: names.preferredName ?? undefined,
-      alternativeNames: names.alternativeNames ?? undefined,
-      englishName: fullPersonName(names) || previous.englishName,
-    };
-    // Keep the absence of structured parts on an unchanged historical unsplit name.
-    // Writing empty strings here would remove its grandfather marker on the next save.
-    if (
-      previous.firstName == null &&
-      previous.lastName == null &&
-      previous.preferredName == null &&
-      previous.englishName.trim()
-    ) {
-      delete answers.firstName;
-      delete answers.lastName;
-      delete answers.preferredName;
-      answers.englishName = previous.englishName;
-    }
-  }
   if (
     posted.secondChoiceId &&
     retainedSubjectIds.includes(posted.secondChoiceId)
   )
     answers.secondChoiceId = posted.secondChoiceId;
-  if (
-    !unchangedName &&
-    (answers.firstName !== undefined ||
-      answers.lastName !== undefined ||
-      answers.preferredName !== undefined)
-  ) {
-    const names = await configuredNewNames(tx, answers, "STUDENT");
-    answers = {
-      ...answers,
-      ...names,
-      preferredName: names.preferredName ?? undefined,
-      alternativeNames: names.alternativeNames ?? undefined,
-      englishName: fullPersonName(names),
-    };
-  } else if (!unchangedName)
-    answers = {
-      ...answers,
-      englishName: await configuredLegacyIntakeName(
+  // Signed-in intake populates name fields directly from the verified User account
+  // (no editable name inputs), so legacy unsplit or grandfathered non-Latin names
+  // bypass new-intake name re-validation.
+  if (!options?.preserveVerifiedAccountName) {
+    const unchangedName =
+      !!previous &&
+      (posted.firstName ?? "") === (previous.firstName ?? "") &&
+      (posted.lastName ?? "") === (previous.lastName ?? "") &&
+      (posted.preferredName ?? "") === (previous.preferredName ?? "") &&
+      posted.englishName === previous.englishName;
+    if (unchangedName) {
+      const previousNames = { ...previous, legacyName: previous.englishName };
+      const names = await configuredProfileNames(
         tx,
-        answers.englishName,
+        posted,
+        previousNames,
         "STUDENT",
-      ),
-    };
-  await assertPrimaryName(tx, answers.englishName, previous?.englishName);
+      );
+      answers = {
+        ...answers,
+        ...names,
+        preferredName: names.preferredName ?? undefined,
+        alternativeNames: names.alternativeNames ?? undefined,
+        englishName: fullPersonName(names) || previous.englishName,
+      };
+      // Keep the absence of structured parts on an unchanged historical unsplit name.
+      // Writing empty strings here would remove its grandfather marker on the next save.
+      if (
+        previous.firstName == null &&
+        previous.lastName == null &&
+        previous.preferredName == null &&
+        previous.englishName.trim()
+      ) {
+        delete answers.firstName;
+        delete answers.lastName;
+        delete answers.preferredName;
+        answers.englishName = previous.englishName;
+      }
+    } else if (
+      answers.firstName !== undefined ||
+      answers.lastName !== undefined ||
+      answers.preferredName !== undefined
+    ) {
+      const names = await configuredNewNames(tx, answers, "STUDENT");
+      answers = {
+        ...answers,
+        ...names,
+        preferredName: names.preferredName ?? undefined,
+        alternativeNames: names.alternativeNames ?? undefined,
+        englishName: fullPersonName(names),
+      };
+    } else {
+      answers = {
+        ...answers,
+        englishName: await configuredLegacyIntakeName(
+          tx,
+          answers.englishName,
+          "STUDENT",
+        ),
+      };
+    }
+    await assertPrimaryName(tx, answers.englishName, previous?.englishName);
+  }
   await assertOfferedGrade(tx, normalizeGrade(answers.gradeLevel).gradeLevel);
   const missing = missingTuteeFields(
     { ...answers, signatureName: "" },

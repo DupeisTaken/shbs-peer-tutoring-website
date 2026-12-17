@@ -16,7 +16,7 @@ import { ScheduleInterviewDetails } from "./schedule-interview-details";
 import { ScheduleMeetingDetails } from "./schedule-meeting-details";
 import { upcomingPreview, type ScheduleView } from "~/lib/schedule-overview";
 import {
-  MEETING_EXCUSE_CUTOFF_MS,
+  MEETING_EXCUSE_CUTOFF_MINUTES,
   canExcusePersonalMeeting,
 } from "~/lib/personal-schedule";
 import { focusVisibleContext } from "~/app/_components/focus-visible-context";
@@ -184,12 +184,15 @@ export function TutorSchedule({
       : undefined;
   const meetingRows =
     active && meetingsEnabled && !meetingsDenied ? meetings.data : undefined;
+  const meetingCutoffMinutes =
+    meetingRows?.excuseCutoffMinutes ?? MEETING_EXCUSE_CUTOFF_MINUTES;
   const meetingCutoffBoundaries = useMemo(
     () =>
       (meetingRows?.actionableTasks ?? []).map(
-        (row) => new Date(row.startsAt).getTime() - MEETING_EXCUSE_CUTOFF_MS + 1,
+        (row) =>
+          new Date(row.startsAt).getTime() - meetingCutoffMinutes * 60_000 + 1,
       ),
-    [meetingRows],
+    [meetingRows, meetingCutoffMinutes],
   );
   const meetingNowMs = useServerBoundaryClock(
     meetingRows?.serverNow?.getTime(),
@@ -200,9 +203,13 @@ export function TutorSchedule({
     if (meetingNowMs === undefined) return tasks;
     const current = new Date(meetingNowMs);
     return tasks.filter((row) =>
-      canExcusePersonalMeeting(new Date(row.startsAt), current),
+      canExcusePersonalMeeting(
+        new Date(row.startsAt),
+        current,
+        meetingCutoffMinutes,
+      ),
     );
-  }, [meetingRows, meetingNowMs]);
+  }, [meetingRows, meetingNowMs, meetingCutoffMinutes]);
   const datedInterviews =
     active && interviewsEnabled && !interviewsDenied
       ? useInfiniteInterviews

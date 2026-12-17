@@ -73,6 +73,18 @@ import { ownedStudentIds } from "~/server/student-ownership";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
+import {
+  getProgramAgendaSettings,
+  getProgramTimingSettings,
+} from "~/server/program/timing-settings-reader";
+import {
+  DEFAULT_PROGRAM_TIMING_SETTINGS,
+  sessionResponseWindowMs,
+} from "~/lib/program-timing";
+import {
+  areAllCohortTuteesExcused,
+  type TuteeExcuseStatus,
+} from "~/lib/tutee-excuse";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
 import { recordDomainAudit } from "~/server/audit/evidence";
 import {
@@ -3112,12 +3124,18 @@ export async function markSessionResponseDelivered(
       await tx.sessionPlanningResponse.update({ where: { id: response.id }, data: { deadline: null } });
     return false;
   }
+  const timing = await getProgramTimingSettings(tx);
   await tx.sessionPlanningResponse.update({
     where: { id: response.id },
     data: {
       deliveredAt: acceptedAt,
       deadline: explicitOnly
-        ? null : responseDeadline(acceptedAt, effectiveCutoffAt),
+        ? null
+        : responseDeadline(
+            acceptedAt,
+            effectiveCutoffAt,
+            sessionResponseWindowMs(timing.sessionResponseWindowHours),
+          ),
     },
   });
   return true;
@@ -4658,9 +4676,34 @@ const agendaCohortInclude = {
   participants: { include: { tutee: true } },
   sessions: { select: { id: true } },
 } satisfies Prisma.SessionPlanCohortInclude;
+type AgendaTuteeExcuse = Prisma.SessionTuteeExcuseGetPayload<Record<string, never>>;
 type AgendaCohortRow = Prisma.SessionPlanCohortGetPayload<{
   include: typeof agendaCohortInclude;
-}>;
+}> & {
+  tuteeExcuses?: AgendaTuteeExcuse[];
+};
+
+async function loadCohortExcuses(
+  tx: TransactionDb,
+  cohortIds: string[],
+): Promise<Map<string, AgendaTuteeExcuse[]>> {
+  const byCohort = new Map<string, AgendaTuteeExcuse[]>();
+  if (
+    !cohortIds.length ||
+    typeof tx.sessionTuteeExcuse?.findMany !== "function"
+  ) {
+    return byCohort;
+  }
+  const rows = await tx.sessionTuteeExcuse.findMany({
+    where: { cohortId: { in: cohortIds } },
+  });
+  for (const row of rows) {
+    const list = byCohort.get(row.cohortId);
+    if (list) list.push(row);
+    else byCohort.set(row.cohortId, [row]);
+  }
+  return byCohort;
+}
 type RecurringSchedule = Pick<
   Prisma.PairingGetPayload<Record<string, never>>,
   "dayOfWeek" | "startMin" | "endMin" | "scheduleConfirmed"
@@ -4834,6 +4877,59 @@ function projectAgendaCohort(
       Number(b.primary) - Number(a.primary) ||
       a.pairingId.localeCompare(b.pairingId),
   );
+  const excuseByTuteeId = new Map(
+    (row.tuteeExcuses ?? []).map((excuse) => [excuse.tuteeId, excuse]),
+  );
+  const excuseStatusByTuteeId = new Map<string, TuteeExcuseStatus>(
+    (row.tuteeExcuses ?? []).map((excuse) => [
+      excuse.tuteeId,
+      excuse.status,
+    ]),
+  );
+  const activeRosterTuteeIds = roster.map((person) => person.tuteeId);
+  const allTuteesExcused = areAllCohortTuteesExcused(
+    activeRosterTuteeIds,
+    excuseStatusByTuteeId,
+  );
+  const pendingExcuseCount =
+    row.status === "SCHEDULED" && !row.sessions.length && !row.refreshSuppressed
+      ? activeRosterTuteeIds.filter(
+          (id) => excuseStatusByTuteeId.get(id) === "PENDING_TUTOR",
+        ).length
+      : 0;
+  const projectExcuse = (tuteeId: string) => {
+    const excuse = excuseByTuteeId.get(tuteeId);
+    if (!excuse || excuse.status === "CANCELLED") return null;
+    return {
+      id: excuse.id,
+      status: excuse.status,
+      isLate: excuse.isLate,
+      reason: excuse.reason,
+      submittedAt: excuse.submittedAt,
+      reviewedAt: excuse.reviewedAt,
+      reviewNote: excuse.reviewNote,
+    };
+  };
+  const myOwnedPerson =
+    role === "tutee"
+      ? (history ? displayRoster : eligible).find((person) =>
+          owned.includes(person.tuteeId),
+        )
+      : undefined;
+  const myExcuse = myOwnedPerson ? projectExcuse(myOwnedPerson.tuteeId) : null;
+  const tutorExcuseSummary: {
+    allTuteesExcused?: boolean;
+    pendingExcuseCount?: number;
+  } =
+    role === "tutor"
+      ? {
+          ...(allTuteesExcused ? { allTuteesExcused: true } : {}),
+          ...(pendingExcuseCount > 0 ? { pendingExcuseCount } : {}),
+        }
+      : {};
+  const tuteeExcuseSummary: {
+    myExcuse?: NonNullable<ReturnType<typeof projectExcuse>> | null;
+  } = role === "tutee" && myExcuse ? { myExcuse } : {};
   return [
     {
       id: row.id,
@@ -4877,24 +4973,36 @@ function projectAgendaCohort(
       ...(newScheduleMove ? { newScheduleMove } : {}),
       tutorId: row.plan.tutorId,
       tutorName: row.plan.tutor.englishName,
-      tutees:
-        role === "tutor"
-          ? (history ? displayRoster : eligible).map((person) => ({
-              id: person.tuteeId,
-              name: person.tutee.englishName,
-            }))
-          : (history ? displayRoster : eligible)
-              .filter((person) => owned.includes(person.tuteeId))
-              .map((person) => ({
-                id: person.tuteeId,
-                name: person.tutee.englishName,
-              })),
+      ...tutorExcuseSummary,
+      ...tuteeExcuseSummary,
+      tutees: (role === "tutor"
+        ? history
+          ? displayRoster
+          : eligible
+        : (history ? displayRoster : eligible).filter((person) =>
+            owned.includes(person.tuteeId),
+          )
+      ).map(
+        (
+          person,
+        ): {
+          id: string;
+          name: string;
+          excuse?: ReturnType<typeof projectExcuse>;
+        } => {
+          const excuse = projectExcuse(person.tuteeId);
+          return excuse
+            ? { id: person.tuteeId, name: person.tutee.englishName, excuse }
+            : { id: person.tuteeId, name: person.tutee.englishName };
+        },
+      ),
       needsAttendance:
         !row.refreshSuppressed &&
         !row.sessions.length &&
         roster.length > 0 &&
         row.status === "SCHEDULED" &&
-        row.endsAt <= now,
+        row.endsAt <= now &&
+        !allTuteesExcused,
       // Attendance opens as soon as the planned session's school day begins (blocked on prior days)
       // and is restricted to scheduled, unrecorded sessions.
       canRecordAttendance:
@@ -4987,19 +5095,34 @@ export async function readSessionAgendaHistory(
         orderBy: [{ startsAt: "desc" }, { id: "desc" }],
         take: limit + 1,
       });
-      const [rooms, calendar, refreshSchedules] = await Promise.all([
+      const page = rows.slice(0, limit);
+      const [rooms, calendar, refreshSchedules, excusesByCohort] = await Promise.all([
         tx.room.findMany({ select: { id: true, name: true } }),
         tx.schoolCalendarDay.findMany(),
         readSessionRefreshSchedules(tx),
+        loadCohortExcuses(
+          tx,
+          page.map((row) => row.id),
+        ),
       ]);
       const roomNameById = new Map(rooms.map((room) => [room.id, room.name]));
       const calendarSnapshot = createSchoolCalendarSnapshot(calendar);
-      const page = rows.slice(0, limit);
       const last = page.at(-1);
       return {
         cohorts: page.flatMap((row) =>
           projectAgendaCohort(
-            { ...row, refreshSuppressed: row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now)) },
+            {
+              ...row,
+              tuteeExcuses: excusesByCohort.get(row.id) ?? [],
+              refreshSuppressed:
+                row.refreshSuppressed ||
+                (!row.sessions.length &&
+                  sessionRefreshSuppressed(
+                    row,
+                    refreshSchedules.get(row.plan.termId),
+                    now,
+                  )),
+            },
             input.role,
             context,
             roomNameById,
@@ -5035,7 +5158,8 @@ export async function readSessionAgenda(
     async (tx) => {
       const context = await agendaActorContext(tx, actor, role);
       const { owned, account, tutor, visibility } = context;
-      const timeZone = await getProgramTimeZone(tx);
+      const agendaSettings = await getProgramAgendaSettings(tx);
+      const timeZone = agendaSettings.timeZone;
       const publication = {
         ...planningWeeks(now, timeZone),
         timeZone,
@@ -5125,7 +5249,7 @@ export async function readSessionAgenda(
         left.startsAt.getTime() - right.startsAt.getTime() ||
         left.id.localeCompare(right.id),
     );
-    const [roomRows, calendar, tutoringPauses, refreshSchedules] = await Promise.all([
+    const [roomRows, calendar, tutoringPauses, refreshSchedules, excusesByCohort] = await Promise.all([
       tx.room.findMany({
         orderBy: { name: "asc" },
         select: { id: true, name: true },
@@ -5133,6 +5257,10 @@ export async function readSessionAgenda(
       tx.schoolCalendarDay.findMany(),
       pauseRanges(tx),
       readSessionRefreshSchedules(tx),
+      loadCohortExcuses(
+        tx,
+        rows.map((row) => row.id),
+      ),
     ]);
     const roomNameById = new Map(roomRows.map((room) => [room.id, room.name]));
     const calendarSnapshot = createSchoolCalendarSnapshot(calendar);
@@ -5225,7 +5353,7 @@ export async function readSessionAgenda(
       if (row.refreshSuppressed || (!row.sessions.length && sessionRefreshSuppressed(row, refreshSchedules.get(row.plan.termId), now))) continue;
       const rowContext = role === "tutee" ? { ...context, owned: ownedSources(row.plan) } : context;
       const projectedRows = projectAgendaCohort(
-        row,
+        { ...row, tuteeExcuses: excusesByCohort.get(row.id) ?? [] },
         role,
         rowContext,
         roomNameById,
@@ -5257,7 +5385,15 @@ export async function readSessionAgenda(
           projected.primaryPairingId = projected.primaryPairingId ? assignmentMap.get(projected.primaryPairingId) ?? projected.primaryPairingId : null;
           projected.tutees = projected.tutees.map((person) => {
             const id = studentMap.get(person.id);
-            return id ? { id, name: studentNames.get(id) ?? fail("The executing learner profile is unavailable.", "CONFLICT") } : person;
+            return id
+              ? {
+                  id,
+                  name:
+                    studentNames.get(id) ??
+                    fail("The executing learner profile is unavailable.", "CONFLICT"),
+                  ...(person.excuse ? { excuse: person.excuse } : {}),
+                }
+              : person;
           });
           if (projected.pausedTutees) projected.pausedTutees = projected.pausedTutees.map((person) => {
             const id = studentMap.get(person.id);
@@ -5459,6 +5595,13 @@ export async function readSessionAgenda(
     return {
       ...backlogPage,
       timeZone: publication.timeZone,
+      ...(agendaSettings.tuteeSessionExcuseCutoffHours !==
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours
+        ? {
+            tuteeExcuseCutoffHours:
+              agendaSettings.tuteeSessionExcuseCutoffHours,
+          }
+        : {}),
       windowStart: publication.start,
       windowEnd: publication.end,
       canTutorWrite:

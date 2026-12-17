@@ -193,6 +193,7 @@ export function StudentPortal({
     schedule,
     sessions,
     sessionsMore,
+    selfExcuses = [],
     cards,
     cardsMore,
     appeals,
@@ -400,6 +401,11 @@ export function StudentPortal({
                 })}{" "}
                 · {row.session.pairing.subject} · {attendance(row.status)}
               </p>
+              {row.absenceReason && (
+                <p className="muted mt-1 break-words text-sm">
+                  {t("excuseReasonValue", { reason: row.absenceReason })}
+                </p>
+              )}
               <FeedbackForm
                 sessionId={row.session.id}
                 initial={row.feedback}
@@ -413,6 +419,48 @@ export function StudentPortal({
             setPage={setPage}
             more={sessionsMore}
           />
+          {selfExcuses.length > 0 && (
+            <div className="space-y-3 border-t border-slate-200 pt-4">
+              <h3 className="text-base font-semibold text-slate-900">
+                {t("selfExcusedSessions")}
+              </h3>
+              {selfExcuses.map((excuse) => (
+                <div
+                  key={excuse.id}
+                  className="space-y-1 rounded-lg border border-slate-200 p-4"
+                >
+                  <p className="flex flex-wrap items-center gap-2 font-medium">
+                    <span>
+                      {programFormat.dateTime(excuse.startsAt, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                      })}{" "}
+                      · {excuse.subjects.join(" + ")} · {excuse.tutorName}
+                    </span>
+                    <span
+                      className={
+                        excuse.status === "PENDING_TUTOR"
+                          ? "badge-amber"
+                          : excuse.status === "REJECTED"
+                            ? "badge-red"
+                            : "badge-slate"
+                      }
+                    >
+                      {t(`selfExcuseStatus.${excuse.status}`)}
+                    </span>
+                  </p>
+                  <p className="muted break-words text-sm">
+                    {t("excuseReasonValue", { reason: excuse.reason })}
+                  </p>
+                  {excuse.reviewNote && (
+                    <p className="muted break-words text-xs">
+                      {t("selfExcuseReviewNote", { note: excuse.reviewNote })}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
       {(view === "all" || view === "support") && (

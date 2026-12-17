@@ -1455,6 +1455,7 @@ function Assignment({
   const admitted = useRef(false);
   const accepted = useRef(false);
   const [working, setWorking] = useState(false);
+  const assignBusy = working || Boolean(assign.isPending);
   const [emailFailed, setEmailFailed] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [approvalId, setApprovalId] = useState<string | null>(null);
@@ -1536,6 +1537,7 @@ function Assignment({
       } catch (failure) {
         const queued = queuedApprovalId(failure);
         if (!queued) throw failure;
+        assign.reset();
         setApprovalId(queued);
       }
       // Acceptance closes the write lifecycle before reads. A failed refresh
@@ -1586,10 +1588,18 @@ function Assignment({
               actions={
                 <button
                   className="btn-primary min-h-11 w-full sm:w-auto lg:min-h-10 lg:min-w-[7.5rem]"
-                  disabled={!tutorId || working || needsRefresh}
+                  disabled={!tutorId || assignBusy || needsRefresh}
                   onClick={() => {
+                    if (
+                      !tutorId ||
+                      assignBusy ||
+                      admitted.current ||
+                      needsRefresh
+                    )
+                      return;
                     // A later explicit reassignment starts a new review only after
                     // the previous write has synchronized; background reads cannot.
+                    assign.reset();
                     accepted.current = false;
                     setEmailFailed(false);
                     setApprovalId(null);
@@ -1612,8 +1622,10 @@ function Assignment({
               }}
               subjectId={subject.id}
               value={tutorId}
-              disabled={working || needsRefresh}
+              disabled={assignBusy || needsRefresh}
               onChange={(value) => {
+                if (assignBusy || admitted.current || needsRefresh) return;
+                assign.reset();
                 setOpen(null);
                 activeReview.current = null;
                 activeTicket.current = null;
@@ -1651,10 +1663,12 @@ function Assignment({
             tutorId,
             ticket: consequenceTicket,
           }}
-          busy={working}
+          busy={assignBusy}
           tutorId={tutorId}
           error={assign.error?.message}
           onCancel={() => {
+            if (assignBusy || admitted.current) return;
+            assign.reset();
             activeTicket.current = null;
             setConsequenceTicket(null);
           }}
@@ -1674,14 +1688,23 @@ function Assignment({
             ),
           })}
           message={`${subject.name} → ${participantNameLabel(tutors.find((tu) => tu.id === tutorId)?.englishName, tutors.find((tu) => tu.id === tutorId)?.user?.username, names("unnamed"))}\n\n${t(row.confirmedAt ? "assignVerifiedConsequences" : "assignConsequences")}`}
-          busy={working}
+          busy={assignBusy}
           error={assign.error?.message}
           onCancel={() => {
+            if (assignBusy || admitted.current) return;
+            assign.reset();
             activeReview.current = null;
             setOpen(null);
           }}
           onConfirm={(ticket) => {
-            if (!canWrite.current || activeReview.current !== open) return;
+            if (
+              !canWrite.current ||
+              activeReview.current !== open ||
+              assignBusy ||
+              admitted.current
+            )
+              return;
+            assign.reset();
             activeReview.current = null;
             setOpen(null);
             activeTicket.current = ticket;
@@ -1696,7 +1719,7 @@ function ReviewCard({
   row,
   review,
 }: {
-  row: Pick<Row, "name">;
+  row: Pick<Row, "name" | "subjectDropCooldownDays">;
   review: Omit<
     Row["reviews"][number],
     "subjectId" | "subjectName" | "reopenEligibleAt" | "reopenedAt"
@@ -1753,7 +1776,23 @@ function ReviewCard({
       setDecision(null);
       await refreshAfterResolve();
     },
+    onError: (error) => {
+      if (queuedApprovalId(error)) {
+        resolve.reset();
+        setDecision(null);
+      }
+    },
   });
+  const openDecision = (approve: boolean) => {
+    if (readOnly || resolve.isPending || refreshing || refreshFailed) return;
+    resolve.reset();
+    setDecision(approve);
+  };
+  const closeDecision = () => {
+    if (resolve.isPending || refreshing) return;
+    resolve.reset();
+    setDecision(null);
+  };
   return (
     <article className="card space-y-4 p-5">
       <div>
@@ -1782,14 +1821,14 @@ function ReviewCard({
           <button
             className="btn-danger btn-sm"
             disabled={resolve.isPending || refreshing || refreshFailed}
-            onClick={() => setDecision(true)}
+            onClick={() => openDecision(true)}
           >
             {t("approve")}
           </button>
           <button
             className="btn-secondary btn-sm"
             disabled={resolve.isPending || refreshing || refreshFailed}
-            onClick={() => setDecision(false)}
+            onClick={() => openDecision(false)}
           >
             {t("deny")}
           </button>
@@ -1824,13 +1863,15 @@ function ReviewCard({
                 ? t("approveAbortConsequences")
                 : review.kind === "SUBJECT_DROP"
                   ? t("approveSubjectDropConsequences", {
-                      days: SUBJECT_DROP_COOLDOWN_DAYS,
+                      days:
+                        row.subjectDropCooldownDays ??
+                        SUBJECT_DROP_COOLDOWN_DAYS,
                     })
                   : t("approveScheduleConsequences")
           }`}
           busy={resolve.isPending || refreshing}
           error={resolve.error?.message}
-          onCancel={() => setDecision(null)}
+          onCancel={closeDecision}
           onConfirm={(ticket) => {
             if (readOnly || resolve.isPending || refreshing || refreshFailed)
               return;

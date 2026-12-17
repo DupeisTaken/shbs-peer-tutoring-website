@@ -825,6 +825,7 @@ enum SignupSource {
 model Tutee {
   legacySignupDecline LegacySignupDecline?
   sessionPlanParticipants SessionPlanParticipant[]
+  sessionExcuses SessionTuteeExcuse[]
   /// Monotonic history ownership/group fence, independent of original roster evidence.
   historyIdentityRevision Int @default(0)
   personId String?
@@ -2718,6 +2719,16 @@ model ProgramSettings {
   secondaryEmailBindingEnabled Boolean @default(true)
   id String @id @default("program")
   timeZone String @default("Asia/Shanghai")
+  /// Configurable operational deadlines, cutoffs, and cooldown intervals.
+  tuteeSessionExcuseCutoffHours        Int      @default(24)
+  meetingExcuseCutoffMinutes           Int      @default(45)
+  sessionResponseWindowHours           Int      @default(24)
+  cardAppealWindowSchoolDays           Int      @default(5)
+  subjectDropCooldownDays              Int      @default(14)
+  optOutCooldownDays                   Int      @default(7)
+  signupVerificationWindowDays         Int      @default(7)
+  tuteeConsecutiveExcuseAlertThreshold Int      @default(4)
+  timingIntervalsVersion               Int      @default(0)
   updatedAt DateTime @default(now()) @updatedAt
 }
 
@@ -3264,12 +3275,48 @@ model SessionPlanCohort {
   status String @default("SCHEDULED")
   version Int @default(1)
   participants SessionPlanParticipant[]
+  tuteeExcuses SessionTuteeExcuse[]
   sessions Session[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   @@index([startsAt, status])
   @@index([status, date])
   @@index([planId])
+}
+
+enum SessionTuteeExcuseStatus {
+  EXCUSED
+  PENDING_TUTOR
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+/// Tutee-submitted self-excuse for a dated session cohort.
+/// Advance submissions (>= cutoff) are accepted immediately as EXCUSED;
+/// late submissions (< cutoff) enter PENDING_TUTOR for tutor review.
+model SessionTuteeExcuse {
+  id             String                   @id @default(cuid())
+  cohortId       String
+  cohort         SessionPlanCohort        @relation(fields: [cohortId], references: [id], onDelete: Restrict)
+  tuteeId        String
+  tutee          Tutee                    @relation(fields: [tuteeId], references: [id], onDelete: Restrict)
+  submittedById  String
+  status         SessionTuteeExcuseStatus
+  isLate         Boolean                  @default(false)
+  reason         String
+  submittedAt    DateTime                 @default(now())
+  reviewedAt     DateTime?
+  reviewedById   String?
+  reviewNote     String?
+  cancelledAt    DateTime?
+  adminAlertedAt DateTime?
+  version        Int                      @default(1)
+  updatedAt      DateTime                 @updatedAt
+
+  @@unique([cohortId, tuteeId])
+  @@index([tuteeId, submittedAt])
+  @@index([cohortId, status])
 }
 
 /// Participant IDs survive moves and form personal calendar event identities.

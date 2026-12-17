@@ -271,6 +271,9 @@ describe("recoveryVoidedAt guards (#1046, #1047)", () => {
           return [];
         }),
         tutorApplication: {
+          findUnique: vi.fn(async () => ({
+            requestedTutorId: "tutor-applicant",
+          })),
           findUniqueOrThrow: vi.fn(async () => ({
             id: "qual-1",
             type: "ADDITIONAL_SUBJECT",
@@ -284,16 +287,22 @@ describe("recoveryVoidedAt guards (#1046, #1047)", () => {
           })),
         },
         user: {
-          findUnique: vi.fn(async () => ({
-            role: "ADMIN",
-            tutorId: "tutor-chair",
-            suspendedAt: null,
-            mergedIntoId: null,
-            recoveryVoidedAt: null,
-            tutorAccessRevoked: false,
-            schoolDeparture: null,
-            ...actorOverrides,
-          })),
+          findUnique: vi.fn(
+            async ({ where }: { where: { id?: string; tutorId?: string } }) =>
+              where.tutorId === "tutor-applicant"
+                ? { id: "applicant-user-1" }
+                : {
+                    id: "actor-1",
+                    role: "ADMIN",
+                    tutorId: "tutor-chair",
+                    suspendedAt: null,
+                    mergedIntoId: null,
+                    recoveryVoidedAt: null,
+                    tutorAccessRevoked: false,
+                    schoolDeparture: null,
+                    ...actorOverrides,
+                  },
+          ),
           count: vi.fn(async () => 0),
         },
       }) as unknown as TransactionDb;

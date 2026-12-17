@@ -101,6 +101,7 @@ export async function reconcileApplicationPrelocked(
           email: { equals: app.email.trim(), mode: "insensitive" },
           type: "INITIAL",
           status: "ACCEPTED",
+          invalidatedAt: null,
           id: {
             not: applicationId,
             notIn: importedApplications.map((row) => row.recordId),

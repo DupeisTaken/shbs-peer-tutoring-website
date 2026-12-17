@@ -537,3 +537,115 @@ it("deduplicates signed-in tutor applications across verified secondary emails w
   expect(await db.tutorApplication.count()).toBe(2);
   await expectReviewerNotifications(["ADMIN"]);
 });
+
+it("ignores invalidated public TutorApplication rows in application.options, application.submitSignedIn, and public application.submit (#1266)", async () => {
+  const email = "applicant@example.test";
+  const user = await db.user.create({
+    data: {
+      id: "verified-applicant-1266",
+      name: "Verified Applicant",
+      email,
+      role: "STUDENT",
+      passwordHash: hashPasswordForTest("Pass1234!"),
+      emailVerifiedAt: new Date(),
+      mustChangePassword: false,
+    },
+  });
+  const policy = await currentPolicy(db, "tutor-policy");
+
+  // Unauthenticated party submits a bogus public tutor application using the verified user's email.
+  await client("192.0.2.20").application.submit({
+    name: "Spoofed Applicant",
+    email,
+    preferredContact: "Spoofed contact",
+    agreed: true,
+    policyRevision: policy.revision,
+    subjects: [{ subjectId: "intake-math" }],
+  });
+  const bogus = await db.tutorApplication.findFirstOrThrow();
+  await db.notification.deleteMany();
+
+  const signedInCaller = createCaller({
+    db,
+    session: {
+      user: { id: user.id, name: user.name, email: user.email },
+      role: "STUDENT",
+      tutorId: null,
+      expires: "2099-01-01T00:00:00.000Z",
+    },
+    headers: new Headers({ "x-signup-client-ip": "192.0.2.21" }),
+  });
+
+  // Before invalidation, the pending bogus row blocks new submissions.
+  expect(
+    (await signedInCaller.application.options()).signedInAccount,
+  ).toMatchObject({ ready: true, hasPendingApplication: true });
+
+  // Staff flag the bogus row as invalid while its status remains PENDING (and also test INTERVIEW).
+  await db.tutorApplication.update({
+    where: { id: bogus.id },
+    data: {
+      invalidatedAt: new Date(),
+      invalidReason: "Unverified bogus submission",
+      invalidatedById: "intake-admin",
+      invalidatedByName: "ADMIN",
+    },
+  });
+
+  expect(
+    (await signedInCaller.application.options()).signedInAccount,
+  ).toMatchObject({ ready: true, hasPendingApplication: false });
+
+  await db.tutorApplication.update({
+    where: { id: bogus.id },
+    data: { status: "INTERVIEW" },
+  });
+  expect(
+    (await signedInCaller.application.options()).signedInAccount,
+  ).toMatchObject({ ready: true, hasPendingApplication: false });
+
+  // Verified user can now submit their real application via application.submitSignedIn.
+  await expect(
+    signedInCaller.application.submitSignedIn({
+      agreed: true,
+      policyRevision: policy.revision,
+      preferredContact: "Real Discord @verified",
+      subjects: [{ subjectId: "intake-math" }],
+    }),
+  ).resolves.toEqual({ ok: true });
+
+  const activeApps = await db.tutorApplication.findMany({
+    where: { invalidatedAt: null },
+  });
+  expect(activeApps).toHaveLength(1);
+  expect(activeApps[0]).toMatchObject({
+    name: "Verified Applicant",
+    email,
+    preferredContact: "Real Discord @verified",
+    status: "PENDING",
+  });
+  await expectReviewerNotifications(["ADMIN"]);
+
+  // Once the real application is also flagged invalid, public application.submit is not suppressed either.
+  await db.tutorApplication.update({
+    where: { id: activeApps[0]!.id },
+    data: {
+      invalidatedAt: new Date(),
+      invalidReason: "Superseded",
+      invalidatedById: "intake-admin",
+      invalidatedByName: "ADMIN",
+    },
+  });
+  await client("192.0.2.22").application.submit({
+    name: "Fresh Public Applicant",
+    email,
+    preferredContact: "Fresh contact",
+    agreed: true,
+    policyRevision: policy.revision,
+    subjects: [{ subjectId: "intake-math" }],
+  });
+  expect(
+    await db.tutorApplication.count({ where: { invalidatedAt: null } }),
+  ).toBe(1);
+  await expectReviewerNotifications(["ADMIN"], 2);
+});

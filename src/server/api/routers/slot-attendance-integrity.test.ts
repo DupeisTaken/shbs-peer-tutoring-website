@@ -901,7 +901,68 @@ it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without
     shCount: 0,
   });
 
-  // 2. All tutees excused absent on the same day/slot -> 00:00–00:00, 0 hours, no overlap warning.
+  // 2. All tutees excused absent (via tutee self-excuse) on the same day/slot -> 00:00–00:00, 0 hours, no overlap warning.
+  // Manual EXCUSED_ABSENT without a tutee self-excuse is rejected.
+  await expect(
+    tutorCaller.tutor.submitAttendance({
+      pairingId: "pairing-excused",
+      date,
+      tutorStatus: "PRESENT",
+      tutees: [
+        { tuteeId, status: "EXCUSED_ABSENT", absenceReason: "Illness" },
+      ],
+      comments: "Manual excused rejected",
+    }),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+  await db.sessionPlan.create({
+    data: {
+      id: "plan-excused",
+      generationKey: "integrity-plan-excused",
+      tutorId,
+      termId: "integrity-term-2",
+      originalDate: "2026-01-05",
+      timeZone: "Asia/Shanghai",
+      sourceFingerprint: "fp-excused",
+      assignments: {
+        create: {
+          pairingId: "pairing-excused",
+          subject: "Chemistry",
+          tuteeIds: [tuteeId],
+          primary: true,
+        },
+      },
+      cohorts: {
+        create: {
+          id: "cohort-excused",
+          date: "2026-01-05",
+          startMin: 900,
+          endMin: 945,
+          startsAt: new Date("2026-01-05T07:00:00Z"),
+          endsAt: new Date("2026-01-05T07:45:00Z"),
+          online: true,
+        },
+      },
+    },
+  });
+  await db.sessionPlanParticipant.create({
+    data: {
+      planId: "plan-excused",
+      cohortId: "cohort-excused",
+      tuteeId,
+    },
+  });
+  await db.sessionTuteeExcuse.create({
+    data: {
+      cohortId: "cohort-excused",
+      tuteeId,
+      submittedById: "integrity-user",
+      status: "EXCUSED",
+      isLate: false,
+      reason: "Illness",
+    },
+  });
+
   const excusedWarnings = await tutorCaller.tutor.checkAttendanceWarnings({
     pairingId: "pairing-excused",
     date,
@@ -914,6 +975,8 @@ it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without
   expect(excusedWarnings.warnings).toEqual([]);
   const excused = await tutorCaller.tutor.submitAttendance({
     pairingId: "pairing-excused",
+    cohortId: "cohort-excused",
+    expectedCohortVersion: 1,
     date,
     tutorStatus: "PRESENT",
     tutees: [

@@ -415,3 +415,86 @@ it("enforces at least 2 distinct active availability slots when editing a 2-subj
     ),
   ).resolves.toEqual({ ok: true, version: 1 });
 });
+
+it("marks deactivated-level persisted subjects inactive, preserves assigned deactivated-level choices, and rejects newly selecting deactivated-level choices (#1287)", async () => {
+  const { user, payload } = await fixture();
+  const inactiveLevel = await db.subjectLevel.create({
+    data: {
+      id: "inactive-level",
+      name: "Archived Tier",
+      prefix: "Archived",
+      rank: 5,
+      active: false,
+    },
+  });
+  await db.subject.update({
+    where: { id: "math" },
+    data: { levelId: inactiveLevel.id },
+  });
+  await db.subject.create({
+    data: {
+      id: "archived-physics",
+      name: "Archived Physics",
+      baseName: "Physics",
+      levelId: inactiveLevel.id,
+      active: true,
+    },
+  });
+
+  const inspected = await inspectOwnedStudentSignup(db, user.id, "request");
+  expect(
+    inspected.persistedSubjects.find((s) => s.id === "math")?.active,
+  ).toBe(false);
+  expect(
+    inspected.persistedSubjects.find((s) => s.id === "science")?.active,
+  ).toBe(true);
+
+  // Assign math so it is a retained/grandfathered subject on the request.
+  const tutor = await db.tutor.create({
+    data: { id: "tutor-1287", englishName: "Tutor 1287", status: "ACTIVE" },
+  });
+  const pairing = await db.pairing.create({
+    data: {
+      id: "pair-1287",
+      tutorId: tutor.id,
+      termId: "signup-edit-term",
+      subject: "Mathematics",
+      dayOfWeek: 1,
+      startMin: 960,
+      endMin: 1020,
+      tutees: { create: { tuteeId: user.studentId! } },
+    },
+  });
+  await db.studentRequestExecutionAssignment.create({
+    data: {
+      surveyId: "request",
+      pairingId: pairing.id,
+      tuteeId: user.studentId!,
+      sourceTuteeId: user.studentId!,
+    },
+  });
+
+  // Keeping the assigned deactivated-level math choice while changing second choice to active writing succeeds.
+  await expect(
+    editOwnedStudentSignup(
+      db,
+      user.id,
+      draft({ ...payload, firstChoiceId: "math", secondChoiceId: "writing" }),
+    ),
+  ).resolves.toMatchObject({ ok: true, version: 1 });
+
+  // Newly selecting another deactivated-level subject (archived-physics) is rejected.
+  await expect(
+    editOwnedStudentSignup(db, user.id, {
+      ...draft({
+        ...payload,
+        firstChoiceId: "math",
+        secondChoiceId: "archived-physics",
+      }),
+      expectedVersion: 1,
+    }),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message: "Choose distinct active subjects and available time slots.",
+  });
+});

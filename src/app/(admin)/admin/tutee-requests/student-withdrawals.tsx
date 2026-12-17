@@ -14,6 +14,7 @@ import { SUBJECT_DROP_COOLDOWN_DAYS } from "~/lib/subject-drop";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
@@ -91,6 +92,7 @@ export function StudentWithdrawals({
     name: string;
     kind: string;
     subject?: string | null;
+    subjectDropCooldownDays?: number;
     approve: boolean;
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -128,7 +130,23 @@ export function StudentWithdrawals({
       setDecision(null);
       await refreshAfterResolve();
     },
+    onError: (error) => {
+      if (queuedApprovalId(error)) {
+        resolve.reset();
+        setDecision(null);
+      }
+    },
   });
+  const openDecision = (next: NonNullable<typeof decision>) => {
+    if (readBlocked || resolve.isPending || refreshing || refreshFailed) return;
+    resolve.reset();
+    setDecision(next);
+  };
+  const closeDecision = () => {
+    if (resolve.isPending || refreshing) return;
+    resolve.reset();
+    setDecision(null);
+  };
   const reviews = [
     ...(rows.data ?? []).flatMap((row) =>
       row.reviews
@@ -136,13 +154,18 @@ export function StudentWithdrawals({
         .map((review) => ({
           ...review,
           name: row.name,
+          subjectDropCooldownDays: row.subjectDropCooldownDays,
           subjectLabel:
             review.subjectName ?? review.assignment?.subject ?? null,
         })),
     ),
     ...(legacy.data ?? [])
       .filter((r) => r.kind === "STUDENT_ABORT")
-      .map((review) => ({ ...review, subjectLabel: null as string | null })),
+      .map((review) => ({
+        ...review,
+        subjectDropCooldownDays: undefined as number | undefined,
+        subjectLabel: null as string | null,
+      })),
   ].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
   const pending = reviews.filter((r) => r.state === "PENDING");
   const completed = reviews.filter((r) => r.state !== "PENDING");
@@ -238,11 +261,12 @@ export function StudentWithdrawals({
                       refreshFailed
                     }
                     onClick={() =>
-                      setDecision({
+                      openDecision({
                         id: review.id,
                         name: review.name,
                         kind: review.kind,
                         subject: review.subjectLabel,
+                        subjectDropCooldownDays: review.subjectDropCooldownDays,
                         approve: true,
                       })
                     }
@@ -258,7 +282,7 @@ export function StudentWithdrawals({
                       refreshFailed
                     }
                     onClick={() =>
-                      setDecision({
+                      openDecision({
                         id: review.id,
                         name: review.name,
                         kind: review.kind,
@@ -317,14 +341,16 @@ export function StudentWithdrawals({
               ? workflow("denyConsequences")
               : decision.kind === "SUBJECT_DROP"
                 ? workflow("approveSubjectDropConsequences", {
-                    days: SUBJECT_DROP_COOLDOWN_DAYS,
+                    days:
+                      decision.subjectDropCooldownDays ??
+                      SUBJECT_DROP_COOLDOWN_DAYS,
                   })
                 : workflow("approveAbortConsequences")
           }`}
           busy={resolve.isPending || refreshing}
           canConfirm={!readBlocked && !refreshFailed}
           error={resolve.error?.message}
-          onCancel={() => setDecision(null)}
+          onCancel={closeDecision}
           onConfirm={(ticket) => {
             if (readBlocked || resolve.isPending || refreshing || refreshFailed)
               return;

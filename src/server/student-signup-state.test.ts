@@ -3,6 +3,7 @@ import type { TransactionDb } from "./transactions";
 import {
   editStudentSignupAnswers,
   lockedOwnedSignup,
+  normalizeStudentSignupAnswers,
   restoreStudentSignupAnswers,
   studentSignupAnswersInput,
 } from "./student-signup-state";
@@ -425,5 +426,149 @@ it("rejects headEditSignup when replacing a dropped subject restores 2 active su
     code: "BAD_REQUEST",
     message:
       "Choose at least as many available time slots as requested subjects.",
+  });
+});
+
+it("preserveVerifiedAccountName allows legacy unsplit and grandfathered non-Latin names under strict name-field policies (#1293)", async () => {
+  const strictNameFields = {
+    STUDENT: {
+      firstName: "required",
+      lastName: "required",
+      preferredName: "required",
+      alternativeNames: "required",
+    },
+  };
+  const makeTx = (nameFields: Record<string, unknown>) =>
+    ({
+      $executeRaw: vi.fn(async () => 1),
+      $queryRaw: vi.fn(async () => []),
+      programSettings: {
+        findUnique: vi.fn(async () => ({
+          nameFields,
+          nameFieldsVersion: 1,
+          offeredGrades: [9, 10, 11, 12],
+          usePreferredNames: true,
+          showAlternateNames: false,
+          signupFields: null,
+        })),
+      },
+      subject: {
+        findMany: vi.fn(async () => [
+          { id: "subj-math", active: true, level: { active: true } },
+        ]),
+        count: vi.fn(async () => 1),
+      },
+      timeSlot: {
+        findMany: vi.fn(async () => [{ id: "slot-1", active: true }]),
+        count: vi.fn(async () => 1),
+      },
+    }) as unknown as TransactionDb;
+
+  const unsplitPosted = studentSignupAnswersInput.parse({
+    englishName: "Jordan Lee",
+    preferredContact: "Discord @jordan",
+    gradeLevel: "10",
+    firstChoiceId: "subj-math",
+    slotIds: ["slot-1"],
+  });
+
+  // Without preserveVerifiedAccountName, new-intake validation rejects legacy unsplit names under strict rules.
+  await expect(
+    normalizeStudentSignupAnswers(makeTx(strictNameFields), unsplitPosted),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message: "PROFILE_NAME_FIELDS_REQUIRED",
+  });
+
+  // With preserveVerifiedAccountName, legacy unsplit names survive strict and hidden name-field rules.
+  const preservedUnsplit = await normalizeStudentSignupAnswers(
+    makeTx(strictNameFields),
+    unsplitPosted,
+    [],
+    undefined,
+    "WRITE",
+    [],
+    { preserveVerifiedAccountName: true },
+  );
+  expect(preservedUnsplit.englishName).toBe("Jordan Lee");
+  expect(preservedUnsplit.firstName).toBeUndefined();
+  expect(preservedUnsplit.lastName).toBeUndefined();
+
+  const hiddenNameFields = {
+    STUDENT: {
+      firstName: "required",
+      lastName: "hidden",
+      preferredName: "hidden",
+      alternativeNames: "hidden",
+    },
+  };
+  const preservedUnderHidden = await normalizeStudentSignupAnswers(
+    makeTx(hiddenNameFields),
+    unsplitPosted,
+    [],
+    undefined,
+    "WRITE",
+    [],
+    { preserveVerifiedAccountName: true },
+  );
+  expect(preservedUnderHidden.englishName).toBe("Jordan Lee");
+
+  // Grandfathered non-Latin unsplit and split names are preserved without failing Latin script checks.
+  const nonLatinUnsplit = studentSignupAnswersInput.parse({
+    englishName: "王小明",
+    preferredContact: "WeChat",
+    gradeLevel: "10",
+    firstChoiceId: "subj-math",
+    slotIds: ["slot-1"],
+  });
+  await expect(
+    normalizeStudentSignupAnswers(makeTx({}), nonLatinUnsplit),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message: "PROFILE_LATIN_NAME_REQUIRED",
+  });
+  await expect(
+    normalizeStudentSignupAnswers(
+      makeTx(strictNameFields),
+      nonLatinUnsplit,
+      [],
+      undefined,
+      "WRITE",
+      [],
+      { preserveVerifiedAccountName: true },
+    ),
+  ).resolves.toMatchObject({ englishName: "王小明" });
+
+  const nonLatinSplit = studentSignupAnswersInput.parse({
+    firstName: "小明",
+    lastName: "王",
+    preferredName: "明明",
+    englishName: "小明 王",
+    preferredContact: "WeChat",
+    gradeLevel: "10",
+    firstChoiceId: "subj-math",
+    slotIds: ["slot-1"],
+  });
+  await expect(
+    normalizeStudentSignupAnswers(makeTx({}), nonLatinSplit),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+    message: "PROFILE_LATIN_NAME_REQUIRED",
+  });
+  await expect(
+    normalizeStudentSignupAnswers(
+      makeTx(strictNameFields),
+      nonLatinSplit,
+      [],
+      undefined,
+      "WRITE",
+      [],
+      { preserveVerifiedAccountName: true },
+    ),
+  ).resolves.toMatchObject({
+    firstName: "小明",
+    lastName: "王",
+    preferredName: "明明",
+    englishName: "小明 王",
   });
 });

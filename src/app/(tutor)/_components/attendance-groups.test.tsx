@@ -153,7 +153,7 @@ it("retains the original cohort roster when another saved group or assignment ch
       pairingIds: ["b"],
       primaryPairingId: "b",
       version: 8,
-      tutees: [{ id: "moved", name: "Moved Learner" }],
+      tutees: [{ id: "moved", name: "Moved Learner", excuse: null }],
     }),
   );
   expect(screen.getByText("Remaining Learner")).toBeTruthy();

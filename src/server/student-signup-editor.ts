@@ -4,6 +4,7 @@ import { surveyInput } from "~/lib/student-signup";
 import { currentStudentSignupPayload } from "./student-signup-answers";
 import { ownedStudentIds } from "./student-ownership";
 import { inTransaction, type DomainDb } from "./transactions";
+import { isActiveCourseSubject } from "./course-choices";
 import { consumeStudentAction } from "./student-workflow";
 import {
   assignedSignupSubjects,
@@ -77,10 +78,21 @@ export async function inspectOwnedStudentSignup(
         (value): value is string => typeof value === "string" && !!value,
       );
       const dropped = await droppedSignupSubjects(tx, row.id, subjectIds);
-      const persistedSubjects = await tx.subject.findMany({
-        where: { id: { in: subjectIds } },
-        select: { id: true, name: true, active: true },
-      });
+      const persistedSubjects = (
+        await tx.subject.findMany({
+          where: { id: { in: subjectIds } },
+          select: {
+            id: true,
+            name: true,
+            active: true,
+            level: { select: { active: true } },
+          },
+        })
+      ).map((subject) => ({
+        id: subject.id,
+        name: subject.name,
+        active: isActiveCourseSubject(subject),
+      }));
       const persistedSlots = await tx.timeSlot.findMany({
         where: {
           id: {

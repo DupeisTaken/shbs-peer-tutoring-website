@@ -286,6 +286,7 @@ function RequestCard({
     id: string;
     name: string;
   } | null>(null);
+  const [queuedApproval, setQueuedApproval] = useState<string | null>(null);
   const assign = api.admin.assignSignup.useMutation({
     onSuccess: (data) => {
       setConfirmCourse(null);
@@ -293,11 +294,27 @@ function RequestCard({
       return onChanged();
     },
     onError: (error) => {
-      if (queuedApprovalId(error)) setConfirmCourse(null);
+      const queued = queuedApprovalId(error);
+      if (queued) {
+        setQueuedApproval(queued);
+        assign.reset();
+        setConfirmCourse(null);
+      }
       return onChanged(); // refresh on a stale-write conflict
     },
   });
-  const assignApprovalId = queuedApprovalId(assign.error);
+  const assignApprovalId = queuedApproval ?? queuedApprovalId(assign.error);
+  const openConfirmation = (course: { id: string; name: string } | null) => {
+    if (!course || !picks[course.name] || assign.isPending) return;
+    assign.reset();
+    setQueuedApproval(null);
+    setConfirmCourse(course);
+  };
+  const closeConfirmation = () => {
+    if (assign.isPending) return;
+    assign.reset();
+    setConfirmCourse(null);
+  };
 
   const detailsId = useId();
   const choicesId = useId();
@@ -367,7 +384,7 @@ function RequestCard({
         <WorkloadAssignmentConfirmation
           operation="admin.assignSignup"
           payload={assignmentPayload}
-          onCancel={() => setConfirmCourse(null)}
+          onCancel={closeConfirmation}
           busy={assign.isPending}
           tutorId={picks[confirmCourse!.name] ?? ""}
           error={assignApprovalId ? undefined : assign.error?.message}
@@ -626,7 +643,7 @@ function RequestCard({
                                 !picks[p.course!.name] ||
                                 assign.isPending
                               }
-                              onClick={() => setConfirmCourse(p.course)}
+                              onClick={() => openConfirmation(p.course)}
                             >
                               {assign.isPending
                                 ? t("admin.requests.assigning")
@@ -640,10 +657,13 @@ function RequestCard({
                                 })
                               : t("admin.requests.assignToTutor")
                           }
-                          disabled={!filled}
+                          disabled={!filled || assign.isPending}
                           subjectId={p.course?.id ?? ""}
                           value={filled ? (picks[p.course!.name] ?? "") : ""}
                           onChange={(value) => {
+                            if (assign.isPending) return;
+                            assign.reset();
+                            setQueuedApproval(null);
                             setConfirmCourse(null);
                             if (filled)
                               setPicks((prev) => ({

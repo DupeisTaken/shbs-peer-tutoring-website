@@ -87,6 +87,7 @@ vi.mock("~/trpc/react", () => ({
           mutateAsync: mocks.assign,
           isPending: false,
           error: null,
+          reset: vi.fn(),
         }),
       },
       subjectEligibility: {
