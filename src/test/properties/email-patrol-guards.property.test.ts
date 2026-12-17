@@ -65,10 +65,13 @@ import {
   isStuckDeliveryEligibleForRequeue,
 } from "~/server/email/resend-stuck";
 import { schoolCalendarReminderDue } from "~/server/school-calendar-notifications";
+import { portalAccess } from "~/lib/portal-access";
 import {
   PATROL_CREDIT_INTERVAL_MS,
+  evaluateLiveCrewPatrolEligibility,
   isRecentPatrol,
   patrolEvidenceWindows,
+  type LiveCrewPatrolAccount,
 } from "~/server/crew/patrol-credit";
 import {
   codeEmailCopy,
@@ -3709,6 +3712,200 @@ describe("Cluster 14: Email delivery priority, lane isolation, stuck-requeue gua
           });
           const schoolMaxLen = locale === "en" ? 41 : 25;
           assertConcise(schoolEmail.subject, schoolMaxLen);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 25: Post-lock crew.submitPatrol live eligibility & feature guard invariants (#1285)", () => {
+  const roleArb = fc.constantFrom(
+    "HEAD",
+    "ADMIN",
+    "COORDINATOR",
+    "TUTOR",
+    "CREW",
+    "STUDENT",
+    "VIEWER",
+  );
+  const crewStatusArb = fc.constantFrom(
+    "ACTIVE",
+    "INACTIVE",
+    "OPTED_OUT",
+    null,
+  );
+  const departureArb = fc.oneof(
+    fc.constant(null),
+    fc.record({
+      reason: fc.constantFrom("GRADUATED", "TRANSFERRED", null),
+      observerRevoked: fc.boolean(),
+      tutorDerived: fc.boolean(),
+    }),
+  );
+  const accountArb: fc.Arbitrary<LiveCrewPatrolAccount> = fc.record({
+    role: roleArb,
+    crewStatus: crewStatusArb,
+    suspendedAt: fc.option(boundedDateArb, { nil: null }),
+    mergedIntoId: fc.option(safeIdArb(2, 12), { nil: null }),
+    recoveryVoidedAt: fc.option(boundedDateArb, { nil: null }),
+    emailVerifiedAt: fc.oneof(
+      fc.constant(null),
+      fc.constant(undefined),
+      boundedDateArb,
+    ),
+    mustChangePassword: fc.oneof(
+      fc.constant(true),
+      fc.constant(false),
+      fc.constant(undefined),
+    ),
+    schoolDeparture: departureArb,
+  });
+
+  it("matches protectedProcedure + crewProcedure + portalAccess.canParticipate across all role/status/feature states", () => {
+    fc.assert(
+      fc.property(
+        fc.option(accountArb, { nil: null }),
+        fc.boolean(),
+        (account, crewFeatureEnabled) => {
+          const decision = evaluateLiveCrewPatrolEligibility(
+            account,
+            crewFeatureEnabled,
+          );
+
+          if (account === null) {
+            expect(decision.allowed).toBe(false);
+            if (!decision.allowed) {
+              expect(decision.code).toBe("FORBIDDEN");
+              expect(decision.reason).toBe("ACCOUNT_MISSING");
+            }
+            return;
+          }
+
+          const access = portalAccess({
+            role: account.role,
+            suspendedAt: account.suspendedAt,
+            mergedIntoId: account.mergedIntoId,
+            recoveryVoidedAt: account.recoveryVoidedAt,
+            schoolDeparture: account.schoolDeparture
+              ? {
+                  reason: account.schoolDeparture.reason,
+                  observerRevoked:
+                    account.schoolDeparture.observerRevoked ?? false,
+                  tutorDerived: account.schoolDeparture.tutorDerived ?? false,
+                }
+              : null,
+          });
+          const elevated = ["HEAD", "ADMIN", "COORDINATOR"].includes(
+            account.role,
+          );
+          const expectedAllowed =
+            crewFeatureEnabled &&
+            !account.mergedIntoId &&
+            !account.recoveryVoidedAt &&
+            !account.suspendedAt &&
+            account.mustChangePassword !== true &&
+            account.emailVerifiedAt !== null &&
+            access.canParticipate &&
+            (elevated || account.crewStatus === "ACTIVE");
+
+          expect(decision.allowed).toBe(expectedAllowed);
+          if (!decision.allowed) {
+            expect(decision.code).toBe("FORBIDDEN");
+            expect(decision.message.length).toBeGreaterThan(0);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("fails closed monotonically whenever any single concurrent revocation, departure, merge, void, suspension, demotion, or CREW disablement occurs", () => {
+    const eligibleRoleAndStatusArb = fc.oneof(
+      fc.record({
+        role: fc.constantFrom("HEAD", "ADMIN", "COORDINATOR"),
+        crewStatus: crewStatusArb,
+      }),
+      fc.record({
+        role: fc.constantFrom("CREW", "TUTOR", "STUDENT"),
+        crewStatus: fc.constant("ACTIVE" as const),
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        eligibleRoleAndStatusArb,
+        boundedDateArb,
+        safeIdArb(2, 12),
+        fc.constantFrom("GRADUATED", "TRANSFERRED"),
+        fc.constantFrom("INACTIVE", "OPTED_OUT", null),
+        (identity, timestamp, survivorId, departureReason, revokedStatus) => {
+          const base: LiveCrewPatrolAccount = {
+            role: identity.role,
+            crewStatus: identity.crewStatus,
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            emailVerifiedAt: timestamp,
+            mustChangePassword: false,
+            schoolDeparture: null,
+          };
+
+          expect(evaluateLiveCrewPatrolEligibility(base, true)).toEqual({
+            allowed: true,
+          });
+
+          const mutations: Array<{
+            account: LiveCrewPatrolAccount | null;
+            crewEnabled: boolean;
+          }> = [
+            { account: base, crewEnabled: false },
+            { account: null, crewEnabled: true },
+            { account: { ...base, suspendedAt: timestamp }, crewEnabled: true },
+            {
+              account: { ...base, mergedIntoId: survivorId },
+              crewEnabled: true,
+            },
+            {
+              account: { ...base, recoveryVoidedAt: timestamp },
+              crewEnabled: true,
+            },
+            {
+              account: {
+                ...base,
+                schoolDeparture: {
+                  reason: departureReason,
+                  observerRevoked: false,
+                  tutorDerived: false,
+                },
+              },
+              crewEnabled: true,
+            },
+            { account: { ...base, role: "VIEWER" }, crewEnabled: true },
+            {
+              account: { ...base, mustChangePassword: true },
+              crewEnabled: true,
+            },
+            { account: { ...base, emailVerifiedAt: null }, crewEnabled: true },
+          ];
+          if (!["HEAD", "ADMIN", "COORDINATOR"].includes(base.role)) {
+            mutations.push({
+              account: { ...base, crewStatus: revokedStatus },
+              crewEnabled: true,
+            });
+          }
+
+          for (const mutated of mutations) {
+            const decision = evaluateLiveCrewPatrolEligibility(
+              mutated.account,
+              mutated.crewEnabled,
+            );
+            expect(decision.allowed).toBe(false);
+            if (!decision.allowed) {
+              expect(decision.code).toBe("FORBIDDEN");
+              expect(decision.message.length).toBeGreaterThan(0);
+            }
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },
