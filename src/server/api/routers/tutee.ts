@@ -8,6 +8,7 @@ import {
 } from "~/server/signup-admission";
 import { readPublicSignupTransition } from "~/server/program/public-signup-transition";
 import { readStudentSignupRestriction } from "~/server/student-intake-restriction";
+import { databaseScope } from "~/server/db-scope";
 import { inTransaction } from "~/server/transactions";
 import { getSignupSettingsBundle } from "~/server/program/signup-fields";
 import { courseChoices } from "~/server/course-choices";
@@ -360,89 +361,97 @@ export const tuteeRouter = createTRPCRouter({
         getSignupSettingsBundle(ctx.db),
       ]);
       const activeSlotIds = slots.map((slot) => slot.id);
-      const intake = await inTransaction(ctx.db, async (tx) => {
-        const transition = await readPublicSignupTransition(tx);
-        const signupRestriction = ctx.session?.user
-          ? await readStudentSignupRestriction(
-              tx,
-              transition.current?.termId ?? null,
-              ctx.session.user.id,
-            )
-          : null;
-        const resolvedAccount = ctx.session?.user
-          ? await resolveSignedInSignupAccount(tx, ctx.session.user.id)
-          : null;
-        let signedInAccount:
-          | {
-              ready: false;
-              needsOnboarding: true;
-            }
-          | {
-              ready: true;
-              needsOnboarding: false;
-              name: string;
-              firstName: string | null;
-              lastName: string | null;
-              preferredName: string | null;
-              alternativeNames: string | null;
-              legacyName: string | null;
-              email: string;
-              role: string;
-              gradeLevel: string | null;
-              phone: string | null;
-              preferredContact: string | null;
-              accountSlotIds: string[];
-              hasOpenConfirmedRequest: boolean;
-            }
-          | null = null;
-        if (resolvedAccount) {
-          if (!resolvedAccount.ready) {
-            signedInAccount = { ready: false, needsOnboarding: true };
-          } else {
-            const { user, verifiedEmails } = resolvedAccount;
-            const termId = transition.current?.termId ?? null;
-            const owned = await ownedStudentIds(tx, user.id);
-            let hasOpenConfirmedRequest = false;
-            if (termId) {
-              hasOpenConfirmedRequest =
-                (await tx.studentSurvey.count({
-                  where: {
-                    intakeTermId: termId,
-                    state: "OPEN",
-                    confirmedAt: { not: null },
-                    OR: [
-                      { email: { in: verifiedEmails } },
-                      ...(owned.length ? [{ tuteeId: { in: owned } }] : []),
-                    ],
-                  },
-                })) > 0;
-            }
-            const prefills = await resolveSignedInAccountPrefills(
-              tx,
-              user,
-              verifiedEmails,
-              owned,
-              activeSlotIds,
-            );
-            signedInAccount = {
-              ready: true,
-              needsOnboarding: false,
-              ...signedInAccountIdentityFields(user),
-              role: user.role,
-              gradeLevel:
-                user.academicProfile?.status === "REPORTED" &&
-                user.academicProfile.gradeLevel != null
-                  ? String(user.academicProfile.gradeLevel)
-                  : null,
-              phone: prefills.phone,
-              preferredContact: prefills.preferredContact,
-              accountSlotIds: prefills.accountSlotIds,
-              hasOpenConfirmedRequest,
-            };
+      const ownsIntakeTx = "$transaction" in ctx.db && !databaseScope.getStore();
+      const intake = await inTransaction(
+        ctx.db,
+        async (tx) => {
+          if (ownsIntakeTx) {
+            await tx.$executeRaw`SET TRANSACTION READ ONLY`;
           }
-        }
-        return { transition, signupRestriction, signedInAccount };
-      });
+          const transition = await readPublicSignupTransition(tx);
+          const signupRestriction = ctx.session?.user
+            ? await readStudentSignupRestriction(
+                tx,
+                transition.current?.termId ?? null,
+                ctx.session.user.id,
+              )
+            : null;
+          const resolvedAccount = ctx.session?.user
+            ? await resolveSignedInSignupAccount(tx, ctx.session.user.id)
+            : null;
+          let signedInAccount:
+            | {
+                ready: false;
+                needsOnboarding: true;
+              }
+            | {
+                ready: true;
+                needsOnboarding: false;
+                name: string;
+                firstName: string | null;
+                lastName: string | null;
+                preferredName: string | null;
+                alternativeNames: string | null;
+                legacyName: string | null;
+                email: string;
+                role: string;
+                gradeLevel: string | null;
+                phone: string | null;
+                preferredContact: string | null;
+                accountSlotIds: string[];
+                hasOpenConfirmedRequest: boolean;
+              }
+            | null = null;
+          if (resolvedAccount) {
+            if (!resolvedAccount.ready) {
+              signedInAccount = { ready: false, needsOnboarding: true };
+            } else {
+              const { user, verifiedEmails } = resolvedAccount;
+              const termId = transition.current?.termId ?? null;
+              const owned = await ownedStudentIds(tx, user.id);
+              let hasOpenConfirmedRequest = false;
+              if (termId) {
+                hasOpenConfirmedRequest =
+                  (await tx.studentSurvey.count({
+                    where: {
+                      intakeTermId: termId,
+                      state: "OPEN",
+                      confirmedAt: { not: null },
+                      OR: [
+                        { email: { in: verifiedEmails } },
+                        ...(owned.length ? [{ tuteeId: { in: owned } }] : []),
+                      ],
+                    },
+                  })) > 0;
+              }
+              const prefills = await resolveSignedInAccountPrefills(
+                tx,
+                user,
+                verifiedEmails,
+                owned,
+                activeSlotIds,
+              );
+              signedInAccount = {
+                ready: true,
+                needsOnboarding: false,
+                ...signedInAccountIdentityFields(user),
+                role: user.role,
+                gradeLevel:
+                  user.academicProfile?.status === "REPORTED" &&
+                  user.academicProfile.gradeLevel != null
+                    ? String(user.academicProfile.gradeLevel)
+                    : null,
+                phone: prefills.phone,
+                preferredContact: prefills.preferredContact,
+                accountSlotIds: prefills.accountSlotIds,
+                hasOpenConfirmedRequest,
+              };
+            }
+          }
+          return { transition, signupRestriction, signedInAccount };
+        },
+        { isolationLevel: "RepeatableRead" },
+      );
       const { transition, signupRestriction, signedInAccount } = intake;
       return {
         subjects: subjects.map(({ id, name }) => ({ id, name })),

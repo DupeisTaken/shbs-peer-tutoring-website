@@ -15,7 +15,7 @@ import { recordAudit } from "~/server/audit/log";
 import { recordDomainAudit } from "~/server/audit/evidence";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { isSerializationFailure } from "~/server/auth/username-snapshot";
-import { runWithAfterCommitScope } from "~/server/db-scope";
+import { databaseScope, runWithAfterCommitScope } from "~/server/db-scope";
 import { notifyAdmins } from "~/server/notifications/create";
 import {
   inTransaction,
@@ -24,6 +24,7 @@ import {
 } from "~/server/transactions";
 import {
   assertNextRecruitmentActor,
+  inReadOnlySnapshot,
   lockNextRecruitment,
   validateNextRecruitmentRefresh,
 } from "./next-recruitment";
@@ -308,7 +309,7 @@ async function projectedRow(tx: TransactionDb, row: ScheduledProgramRefresh) {
   const projected = publicRow(row);
   if (row.state !== "SCHEDULED") return projected;
   try {
-    await validateAuthorization(tx, row);
+    await validateAuthorizationReadOnly(tx, row);
   } catch (error) {
     const reason = blockingReason(error);
     if (!reason) throw error;
@@ -317,11 +318,11 @@ async function projectedRow(tx: TransactionDb, row: ScheduledProgramRefresh) {
   return projected;
 }
 
-/** Reads never mutate a schedule. A stale authorization is presented as blocked
- * immediately, including before its due time or the worker's next sweep. */
+/** Reads never mutate a schedule or take write locks. A stale authorization is
+ * projected as blocked in a lock-free RepeatableRead read-only snapshot,
+ * including before its due time or the worker's next sweep. */
 export async function readRefreshSchedule(db: DomainDb, id?: string) {
-  return inTransaction(db, async (tx) => {
-    await lockNextRecruitment(tx);
+  return inReadOnlySnapshot(db, async (tx) => {
     const active = await tx.term.findFirst({
       where: { active: true },
       orderBy: { createdAt: "desc" },
@@ -342,14 +343,14 @@ export async function readRefreshSchedule(db: DomainDb, id?: string) {
   });
 }
 
-/** Public consumers receive only period/time/state. Private evidence and identities
- * remain on the server; a pending Admin proposal never creates an approved schedule. */
+/** Public consumers receive only period/time/state from a lock-free RepeatableRead
+ * read-only snapshot. Private evidence and identities remain on the server;
+ * a pending Admin proposal never creates an approved schedule. */
 export async function readPublicRefreshSchedule(
   db: DomainDb,
   sourceTermId: string,
 ) {
-  return inTransaction(db, async (tx) => {
-    await lockNextRecruitment(tx);
+  return inReadOnlySnapshot(db, async (tx) => {
     const row = await tx.scheduledProgramRefresh.findUnique({
       where: { sourceTermId },
     });
@@ -417,18 +418,26 @@ export async function processScheduledRefresh(
   { reviewOnly = false }: { reviewOnly?: boolean } = {},
 ) {
   if (reviewOnly) {
-    const candidate = await db.scheduledProgramRefresh.findUnique({
-      where: { id },
-    });
-    if (candidate?.state !== "SCHEDULED") return null;
-    try {
-      await validateAuthorizationReadOnly(db, candidate);
-      return null;
-    } catch (error) {
-      if (!blockingReason(error)) throw error;
-      // Recognized blocking drift falls through to the locked authoritative
-      // transaction below so blocking, audit, and notices stay atomic.
-    }
+    const checkReviewOnly = async (client: DomainDb) => {
+      const candidate = await client.scheduledProgramRefresh.findUnique({
+        where: { id },
+      });
+      if (candidate?.state !== "SCHEDULED") return false;
+      try {
+        await validateAuthorizationReadOnly(client, candidate);
+        return false;
+      } catch (error) {
+        if (!blockingReason(error)) throw error;
+        // Recognized blocking drift falls through to the locked authoritative
+        // transaction below so blocking, audit, and notices stay atomic.
+        return true;
+      }
+    };
+    const shouldFallThrough =
+      "$transaction" in db && !databaseScope.getStore()
+        ? await inReadOnlySnapshot(db, checkReviewOnly)
+        : await checkReviewOnly(db);
+    if (!shouldFallThrough) return null;
   }
   return runWithAfterCommitScope(db, () =>
     inTransaction(db, async (tx) => {
