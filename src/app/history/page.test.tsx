@@ -4,13 +4,43 @@ import { cleanup, render, screen } from "@testing-library/react";
 import en from "../../../messages/en.json";
 import HistoryPage from "./page";
 
+const activeAccount = () => ({
+  id: "student",
+  name: "Active Student",
+  email: "student@example.test",
+  username: "student1",
+  role: "STUDENT" as const,
+  emailVerifiedAt: new Date("2026-09-01T00:00:00Z") as Date | null,
+  mustChangePassword: false,
+  tuteeMember: true,
+  studentId: "stu-1",
+  tutorId: null,
+  tutorAccessRevoked: false,
+  crewStatus: null,
+  canTranslate: false,
+  suspendedAt: null as Date | null,
+  mergedIntoId: null as string | null,
+  recoveryVoidedAt: null as Date | null,
+  schoolDeparture: null as {
+    reason: string;
+    observerRevoked: boolean;
+    tutorDerived: boolean;
+  } | null,
+  tutor: null,
+});
+
 const mock = vi.hoisted(() => ({
   signedIn: true,
   workspaceHeader: true,
   redirect: vi.fn(),
+  findUser: vi.fn(),
+  getHeader: vi.fn(),
 }));
 vi.mock("~/server/auth", () => ({
   auth: async () => (mock.signedIn ? { user: { id: "student" } } : null),
+}));
+vi.mock("~/server/db", () => ({
+  db: { user: { findUnique: mock.findUser } },
 }));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
@@ -32,12 +62,14 @@ vi.mock("~/app/_components/sign-out-button", () => ({
   SignOutButton: () => <button>Sign out</button>,
 }));
 vi.mock("~/app/_components/signed-in-workspace-header", () => ({
-  getSignedInWorkspaceHeader: async ({ title }: { title: string }) =>
-    mock.workspaceHeader ? (
-      <header data-header="workspace" data-title={title}>
+  getSignedInWorkspaceHeader: async (args: { title: string }) => {
+    mock.getHeader(args);
+    return mock.workspaceHeader ? (
+      <header data-header="workspace" data-title={args.title}>
         Workspace header
       </header>
-    ) : null,
+    ) : null;
+  },
 }));
 vi.mock("~/app/_components/language-switcher", () => ({
   LanguageSwitcher: ({ compactAtDesktop }: { compactAtDesktop: boolean }) => (
@@ -50,6 +82,7 @@ beforeEach(() => {
   mock.signedIn = true;
   mock.workspaceHeader = true;
   vi.clearAllMocks();
+  mock.findUser.mockResolvedValue(activeAccount());
 });
 afterEach(cleanup);
 
@@ -99,6 +132,86 @@ it("preserves the existing sign-in return destination", async () => {
   mock.signedIn = false;
   await expect(HistoryPage()).rejects.toThrow("REDIRECT");
   expect(mock.redirect).toHaveBeenCalledWith("/signin?callbackUrl=%2Fhistory");
+  expect(mock.findUser).not.toHaveBeenCalled();
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("redirects missing live accounts to /signin before rendering history", async () => {
+  mock.findUser.mockResolvedValue(null);
+  await expect(HistoryPage()).rejects.toThrow("REDIRECT");
+  expect(mock.redirect).toHaveBeenCalledWith("/signin");
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("redirects merged accounts to /signin before suspension or onboarding checks", async () => {
+  mock.findUser.mockResolvedValue({
+    ...activeAccount(),
+    mergedIntoId: "survivor-1",
+    suspendedAt: new Date("2026-09-02T00:00:00Z"),
+    emailVerifiedAt: null,
+    mustChangePassword: true,
+  });
+  await expect(HistoryPage()).rejects.toThrow("REDIRECT");
+  expect(mock.redirect).toHaveBeenCalledWith("/signin");
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("redirects recovery-voided accounts to /signin before suspension or onboarding checks", async () => {
+  mock.findUser.mockResolvedValue({
+    ...activeAccount(),
+    recoveryVoidedAt: new Date("2026-09-03T00:00:00Z"),
+    suspendedAt: new Date("2026-09-02T00:00:00Z"),
+    emailVerifiedAt: null,
+  });
+  await expect(HistoryPage()).rejects.toThrow("REDIRECT");
+  expect(mock.redirect).toHaveBeenCalledWith("/signin");
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("redirects suspended accounts to /suspended before onboarding checks", async () => {
+  mock.findUser.mockResolvedValue({
+    ...activeAccount(),
+    suspendedAt: new Date("2026-09-02T00:00:00Z"),
+    emailVerifiedAt: null,
+    mustChangePassword: true,
+  });
+  await expect(HistoryPage()).rejects.toThrow("REDIRECT");
+  expect(mock.redirect).toHaveBeenCalledWith("/suspended");
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("redirects unverified accounts to /onboarding/email", async () => {
+  mock.findUser.mockResolvedValue({
+    ...activeAccount(),
+    emailVerifiedAt: null,
+  });
+  await expect(HistoryPage()).rejects.toThrow("REDIRECT");
+  expect(mock.redirect).toHaveBeenCalledWith("/onboarding/email");
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("redirects mustChangePassword accounts to /onboarding/email", async () => {
+  mock.findUser.mockResolvedValue({
+    ...activeAccount(),
+    mustChangePassword: true,
+  });
+  await expect(HistoryPage()).rejects.toThrow("REDIRECT");
+  expect(mock.redirect).toHaveBeenCalledWith("/onboarding/email");
+  expect(mock.getHeader).not.toHaveBeenCalled();
+});
+
+it("retains personal history access for departed verified accounts", async () => {
+  mock.findUser.mockResolvedValue({
+    ...activeAccount(),
+    schoolDeparture: {
+      reason: "GRADUATED",
+      observerRevoked: false,
+      tutorDerived: false,
+    },
+  });
+  render(await HistoryPage());
+  expect(screen.getByText("Historical enrollments")).toBeTruthy();
+  expect(screen.getByText("Retained tutor history")).toBeTruthy();
 });
 
 it("gives the main landmark tabIndex=-1 so skip links move programmatic focus (#1119)", async () => {
