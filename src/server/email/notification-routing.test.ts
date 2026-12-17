@@ -231,10 +231,13 @@ it("sends an eligible ordinary notice before recording SMTP acceptance", async (
   expect(mocks.account).toHaveBeenCalledWith({
     where: { id: "account-1" },
     select: {
+      role: true,
       mergedIntoId: true,
       recoveryVoidedAt: true,
       suspendedAt: true,
       tutorAccessRevoked: true,
+      schoolDeparture: { select: { reason: true } },
+      tutor: { select: { status: true } },
     },
   });
   expect(mocks.update).toHaveBeenCalledWith({
