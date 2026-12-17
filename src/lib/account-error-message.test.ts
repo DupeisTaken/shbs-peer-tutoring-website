@@ -2170,4 +2170,61 @@ describe("localizeAccountError", () => {
       }
     }
   });
+
+  it("localizes signup contact options and tutoring notice conflict errors across all 7 non-English locales (#1303)", () => {
+    const entries: ReadonlyArray<[string, string]> = [
+      [
+        "Contact options changed. Reload settings and try again.",
+        "联系方式选项已变更，请重新加载设置后重试。",
+      ],
+      [
+        "Custom contact methods must have a label.",
+        "自定义联系方式必须填写名称。",
+      ],
+      [
+        "Contact method IDs must be unique.",
+        "联系方式 ID 不能重复。",
+      ],
+      [
+        "The tutoring notice changed. Reload before reviewing.",
+        "辅导通知已变更，请重新加载后再查看。",
+      ],
+      [
+        "The tutoring notice changed. Reload before requesting review.",
+        "辅导通知已变更，请重新加载后再申请审核。",
+      ],
+    ];
+
+    for (const [english, expectedZh] of entries) {
+      expect(localizeAccountError(english, "en")).toBe(english);
+      expect(localizeAccountError(english, "en-US")).toBe(english);
+      expect(localizeAccountError(english, "zh")).toBe(expectedZh);
+      expect(localizeAccountError(english, "zh-CN")).toBe(expectedZh);
+
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(english, locale);
+        expect(localized, `${locale}: ${english}`).not.toBe(english);
+        expect(localized.trim().length).toBeGreaterThan(0);
+        expect(localizeAccountError(english, `${locale}-XX`)).toBe(localized);
+        expect(localizeAccountError(localized, locale)).toBe(localized);
+        expect(
+          localizeAccountErrorOrFallback(localized, locale, "fallback"),
+        ).toBe(localized);
+      }
+    }
+
+    // Also localize inside server Zod validation summaries.
+    expect(
+      localizeAccountError(
+        "Please correct the highlighted field: Custom contact methods must have a label.",
+        "zh",
+      ),
+    ).toBe("请修正标记的栏位：自定义联系方式必须填写名称。");
+    expect(
+      localizeAccountError(
+        "Please correct the highlighted field: Contact method IDs must be unique.",
+        "zh",
+      ),
+    ).toBe("请修正标记的栏位：联系方式 ID 不能重复。");
+  });
 });

@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   captchaAction: "",
   captchaEmail: "",
   captchaPending: false,
+  myApplication: null as Record<string, unknown> | null,
 }));
 vi.mock("~/trpc/react", async () => ({
   api: {
@@ -44,6 +45,30 @@ vi.mock("~/trpc/react", async () => ({
       },
     },
     crew: {
+      myApplication: {
+        useQuery: () => ({
+          data: state.myApplication,
+          isLoading: false,
+          isError: false,
+          isFetching: false,
+          refetch: vi.fn(),
+        }),
+      },
+      submitSignedInApplication: {
+        useMutation: () => ({
+          mutateAsync: vi.fn(),
+          isPending: false,
+          isSuccess: false,
+          error: null,
+        }),
+      },
+      claimMyInvitation: {
+        useMutation: () => ({
+          mutateAsync: vi.fn(),
+          isPending: false,
+          error: null,
+        }),
+      },
       submitApplication: { useMutation: () => ({ mutateAsync: state.apply }) },
       requestStatus: { useMutation: () => ({ mutateAsync: state.request }) },
       verifyApplication: { useMutation: () => ({ mutateAsync: state.verify }) },
@@ -112,14 +137,14 @@ const available = {
     email: "crew@example.test",
   },
 };
-function view(locale: "en" | "zh" = "en") {
+function view(locale: "en" | "zh" = "en", signedIn = false) {
   return (
     <NextIntlClientProvider
       locale={locale}
       messages={locale === "en" ? en : zh}
       timeZone="Asia/Shanghai"
     >
-      <CrewSignupForm />
+      <CrewSignupForm signedIn={signedIn} />
     </NextIntlClientProvider>
   );
 }
@@ -154,6 +179,7 @@ async function verified(result: unknown = pending) {
 }
 beforeEach(() => {
   state.nameStates = undefined;
+  state.myApplication = null;
   vi.resetAllMocks();
   state.captchaPending = false;
   state.apply.mockResolvedValue({ ok: true });
@@ -475,4 +501,124 @@ it("localizes crew-disabled guidance and email verification in Chinese", async (
   await sent();
   expect(screen.getByRole("heading", { name: "验证邮箱" })).toBeTruthy();
   expect(screen.getByText(zh.public.crewSignup.verifyHint)).toBeTruthy();
+});
+
+it.each(["en", "zh"] as const)(
+  "routes opted-out signed-in Crew members to /patrol for reentry instead of /my-account in %s (#1301)",
+  (locale) => {
+    const copy = locale === "en" ? en : zh;
+    state.myApplication = {
+      ready: true,
+      needsOnboarding: false,
+      name: "Dual Role",
+      email: "dual@example.test",
+      role: "TUTOR",
+      crewStatus: "OPTED_OUT",
+      gradeLevel: null,
+      preferredContact: null,
+      application: null,
+    };
+    render(view(locale, true));
+    expect(screen.getByText(copy.public.signedInSignup.crewOptedOut)).toBeTruthy();
+    const link = screen.getByRole("link", {
+      name: copy.public.signedInSignup.openPatrol,
+    });
+    expect(link.getAttribute("href")).toBe("/patrol");
+    expect(document.querySelector('a[href="/my-account"]')).toBeNull();
+  },
+);
+
+it("shows active patrol link and inactive warning for signed-in Crew accounts", () => {
+  state.myApplication = {
+    ready: true,
+    needsOnboarding: false,
+    name: "Active Crew",
+    email: "active@example.test",
+    role: "STUDENT",
+    crewStatus: "ACTIVE",
+    gradeLevel: null,
+    preferredContact: null,
+    application: null,
+  };
+  const { unmount } = render(view("en", true));
+  expect(screen.getByText(en.public.signedInSignup.crewAlreadyActive)).toBeTruthy();
+  expect(
+    screen
+      .getByRole("link", { name: en.public.signedInSignup.openPatrol })
+      .getAttribute("href"),
+  ).toBe("/patrol");
+  unmount();
+
+  state.myApplication = {
+    ready: true,
+    needsOnboarding: false,
+    name: "Inactive Crew",
+    email: "inactive@example.test",
+    role: "CREW",
+    crewStatus: "INACTIVE",
+    gradeLevel: null,
+    preferredContact: null,
+    application: null,
+  };
+  render(view("en", true));
+  expect(screen.getByText(en.public.signedInSignup.crewSuspended)).toBeTruthy();
+  expect(document.querySelector('a[href="/patrol"]')).toBeNull();
+  expect(document.querySelector('a[href="/my-account"]')).toBeNull();
+});
+
+it.each([
+  ["en", "OPTED_OUT"],
+  ["zh", "OPTED_OUT"],
+  ["en", "ACTIVE"],
+  ["zh", "ACTIVE"],
+] as const)(
+  "shows departed warning without a /patrol link or reentry instruction for departed %s %s Crew accounts (#1301)",
+  (locale, crewStatus) => {
+    const copy = locale === "en" ? en : zh;
+    state.myApplication = {
+      ready: true,
+      needsOnboarding: false,
+      name: "Departed Crew",
+      email: "departed@example.test",
+      role: "CREW",
+      crewStatus,
+      departed: true,
+      canParticipate: false,
+      gradeLevel: null,
+      preferredContact: null,
+      application: null,
+    };
+    render(view(locale, true));
+    expect(screen.getByText(copy.public.signedInSignup.crewDeparted)).toBeTruthy();
+    expect(screen.queryByText(copy.public.signedInSignup.crewOptedOut)).toBeNull();
+    expect(screen.queryByText(copy.public.signedInSignup.crewAlreadyActive)).toBeNull();
+    expect(document.querySelector('a[href="/patrol"]')).toBeNull();
+    expect(
+      screen
+        .getByRole("link", { name: copy.public.signedInSignup.openAccountSettings })
+        .getAttribute("href"),
+    ).toBe("/my-account");
+  },
+);
+
+it("never renders a bouncing /patrol link when canParticipate is false on a non-departed account (#1301)", () => {
+  for (const crewStatus of ["ACTIVE", "OPTED_OUT"] as const) {
+    state.myApplication = {
+      ready: true,
+      needsOnboarding: false,
+      name: "Viewer",
+      email: "viewer@example.test",
+      role: "VIEWER",
+      crewStatus,
+      departed: false,
+      canParticipate: false,
+      gradeLevel: null,
+      preferredContact: null,
+      application: null,
+    };
+    const { unmount } = render(view("en", true));
+    expect(screen.getByText(en.public.signedInSignup.crewSuspended)).toBeTruthy();
+    expect(document.querySelector('a[href="/patrol"]')).toBeNull();
+    unmount();
+  }
 });

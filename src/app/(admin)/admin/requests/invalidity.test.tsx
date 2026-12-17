@@ -10,7 +10,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import zh from "../../../../../messages/zh.json";
 import en from "../../../../../messages/en.json";
 import { SessionViewProvider } from "~/app/_components/session-view-state";
@@ -54,9 +54,15 @@ const mocks = vi.hoisted(() => ({
   invalidatePairings: vi.fn(),
   unassign: vi.fn(),
   assign: vi.fn(),
+  assignReset: vi.fn(),
   assignError: null as Error | null,
+  assignSignup: vi.fn(),
+  assignSignupReset: vi.fn(),
+  legacySecondChoice: null as { id: string; name: string } | null,
   assignmentConfirm: null as ((overrideTicket?: string) => unknown) | null,
+  assignmentCancel: null as (() => void) | null,
   timedConfirm: null as ((ticket: string) => unknown) | null,
+  timedCancel: null as (() => void) | null,
   fetchRequests: vi.fn(),
   fetchTutees: vi.fn(),
   changeSurvey: vi.fn(),
@@ -91,6 +97,7 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
     onCancel: () => void;
   }) => {
     mocks.timedConfirm = onConfirm;
+    mocks.timedCancel = onCancel;
     return (
       <div
         role="dialog"
@@ -144,6 +151,7 @@ vi.mock("~/app/_components/qualified-tutor-select", () => ({
       >
         <option value="">Choose</option>
         <option value="chosen-tutor">Chosen Tutor</option>
+        <option value="other-tutor">Other Tutor</option>
       </select>
       {actions}
     </div>
@@ -166,6 +174,7 @@ vi.mock("~/app/_components/assignment-workload", () => ({
     onCancel: () => void;
   }) => {
     mocks.assignmentConfirm = onConfirm;
+    mocks.assignmentCancel = onCancel;
     return (
       <div
         role="dialog"
@@ -225,7 +234,9 @@ vi.mock("~/trpc/react", () => ({
     },
     studentWorkflow: {
       headUnassign: { useMutation: () => ({ mutateAsync: mocks.unassign }) },
-      resolveReview: { useMutation: () => ({ mutateAsync: vi.fn() }) },
+      resolveReview: {
+        useMutation: () => ({ mutateAsync: vi.fn(), reset: vi.fn() }),
+      },
       resolveSignupAppeal: { useMutation: () => ({ mutateAsync: vi.fn() }) },
       adminRequests: {
         useQuery: () => ({
@@ -298,10 +309,36 @@ vi.mock("~/trpc/react", () => ({
       },
       resend: { useMutation: () => ({ mutate: vi.fn() }) },
       assign: {
-        useMutation: () => ({
-          mutateAsync: mocks.assign,
-          error: mocks.assignError,
-        }),
+        useMutation: () => {
+          const [error, setError] = useState<Error | null>(null);
+          const [pending, setPending] = useState(false);
+          return {
+            error: mocks.assignError ?? error,
+            isPending: pending,
+            reset: () => {
+              mocks.assignReset();
+              mocks.assignError = null;
+              setError(null);
+            },
+            mutateAsync: async (input: unknown): Promise<unknown> => {
+              setPending(true);
+              setError(null);
+              try {
+                const result: unknown = await mocks.assign(input);
+                setPending(false);
+                return result;
+              } catch (failure) {
+                const err =
+                  failure instanceof Error
+                    ? failure
+                    : new Error(String(failure));
+                setError(err);
+                setPending(false);
+                throw failure;
+              }
+            },
+          };
+        },
       },
       setRequestInvalidity: {
         useMutation: () => ({ mutateAsync: mocks.changeSurvey }),
@@ -326,6 +363,11 @@ vi.mock("~/trpc/react", () => ({
             {
               id: "chosen-tutor",
               englishName: "Chosen Tutor",
+              status: "ACTIVE",
+            },
+            {
+              id: "other-tutor",
+              englishName: "Other Tutor",
               status: "ACTIVE",
             },
           ],
@@ -383,14 +425,48 @@ vi.mock("~/trpc/react", () => ({
               // The real roster read has no `unverified` flag; its absence is not proof.
               signatureName: null,
               firstChoice: { id: "math", name: "Mathematics" },
-              secondChoice: null,
+              secondChoice: mocks.legacySecondChoice,
               availabilities: [],
               bannedMatch: null,
             },
           ],
         }),
       },
-      assignSignup: { useMutation: () => ({ mutate: vi.fn() }) },
+      assignSignup: {
+        useMutation: (opts?: {
+          onSuccess?: (data: { fulfilled?: boolean }) => unknown;
+          onError?: (error: unknown) => unknown;
+        }) => {
+          const [error, setError] = useState<unknown>(null);
+          const [pending, setPending] = useState(false);
+          return {
+            error: error as Error | null,
+            isPending: pending,
+            reset: () => {
+              mocks.assignSignupReset();
+              setError(null);
+            },
+            mutate: vi.fn(),
+            mutateAsync: async (input: unknown) => {
+              setPending(true);
+              setError(null);
+              try {
+                const result = (await mocks.assignSignup(input)) as {
+                  fulfilled?: boolean;
+                };
+                setPending(false);
+                await opts?.onSuccess?.(result);
+                return result;
+              } catch (failure) {
+                setError(failure);
+                setPending(false);
+                await opts?.onError?.(failure);
+                throw failure;
+              }
+            },
+          };
+        },
+      },
       deleteTutee: { useMutation: () => ({ mutate: vi.fn() }) },
       setSignupInvalidity: {
         useMutation: () => ({ mutateAsync: mocks.changeSignup }),
@@ -454,9 +530,15 @@ beforeEach(() => {
   mocks.extraSubjects = [];
   mocks.pairings = null;
   mocks.assignError = null;
+  mocks.assignReset.mockReset();
+  mocks.assignSignupReset.mockReset();
+  mocks.legacySecondChoice = null;
   mocks.assignmentConfirm = null;
+  mocks.assignmentCancel = null;
   mocks.timedConfirm = null;
+  mocks.timedCancel = null;
   mocks.assign.mockResolvedValue({ ok: true, emailSent: true });
+  mocks.assignSignup.mockResolvedValue({ ok: true, fulfilled: false });
   mocks.invalidateRequests.mockResolvedValue(undefined);
   mocks.invalidateTutees.mockResolvedValue(undefined);
   mocks.invalidatePairings.mockResolvedValue(undefined);
@@ -2273,4 +2355,236 @@ it("retains an open invalidity draft when an unverified request confirms under t
     within(screen.getByRole("dialog")).getByRole<HTMLTextAreaElement>("textbox")
       .value,
   ).toBe("Pending unverified flag draft");
+});
+
+it("clears Assignment mutation errors on cancel, reopen, and tutor switch without allowing mid-flight cancel (#1318)", async () => {
+  mocks.invalid = false;
+  let rejectPending!: (error: Error) => void;
+  mocks.assign.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectPending = reject;
+      }),
+  );
+  render(content());
+
+  const mathRow = screen.getByRole("group", { name: "Mathematics" });
+  const select = within(mathRow).getByRole<HTMLSelectElement>("combobox");
+
+  // Select Tutor A -> resets, open TimedActionDialog -> confirm -> WorkloadAssignmentConfirmation.
+  fireEvent.change(select, { target: { value: "chosen-tutor" } });
+  const resetsAfterSelect = mocks.assignReset.mock.calls.length;
+  expect(resetsAfterSelect).toBeGreaterThanOrEqual(1);
+
+  fireEvent.click(
+    within(mathRow).getByRole("button", { name: en.workflow.assign }),
+  );
+  const timedDialog = screen.getByRole("dialog");
+  expect(within(timedDialog).queryByRole("alert")).toBeNull();
+  fireEvent.click(
+    within(timedDialog).getByRole("button", { name: "Confirm release" }),
+  );
+  const workloadDialog = screen.getByRole("dialog", {
+    name: "Assignment consequences",
+  });
+  expect(within(workloadDialog).queryByRole("alert")).toBeNull();
+
+  // Hold assign pending -> cancel is blocked and does not call reset mid-flight.
+  const resetsBeforeConfirm = mocks.assignReset.mock.calls.length;
+  fireEvent.click(
+    within(workloadDialog).getByRole("button", { name: "Confirm assignment" }),
+  );
+  await waitFor(() =>
+    expect(workloadDialog.getAttribute("aria-busy")).toBe("true"),
+  );
+  expect(
+    within(workloadDialog).getByRole<HTMLButtonElement>("button", {
+      name: "Cancel assignment",
+    }).disabled,
+  ).toBe(true);
+  act(() => {
+    mocks.assignmentCancel?.();
+  });
+  expect(
+    screen.getByRole("dialog", { name: "Assignment consequences" }),
+  ).toBe(workloadDialog);
+  expect(mocks.assignReset).toHaveBeenCalledTimes(resetsBeforeConfirm);
+
+  // Reject -> WorkloadAssignmentConfirmation stays open showing the error banner.
+  await act(async () => {
+    rejectPending(new Error("Tutor A unavailable"));
+  });
+  await waitFor(() =>
+    expect(within(workloadDialog).getByRole("alert").textContent).toBe(
+      "Tutor A unavailable",
+    ),
+  );
+
+  // Cancel WorkloadAssignmentConfirmation -> resets error and closes.
+  fireEvent.click(
+    within(workloadDialog).getByRole("button", { name: "Cancel assignment" }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mocks.assignReset.mock.calls.length).toBeGreaterThan(
+    resetsBeforeConfirm,
+  );
+
+  // Switch to Tutor B and open TimedActionDialog -> clean dialog, no leaked error.
+  const resetsBeforeSwitch = mocks.assignReset.mock.calls.length;
+  fireEvent.change(select, { target: { value: "other-tutor" } });
+  expect(mocks.assignReset.mock.calls.length).toBeGreaterThan(
+    resetsBeforeSwitch,
+  );
+  fireEvent.click(
+    within(mathRow).getByRole("button", { name: en.workflow.assign }),
+  );
+  const timedDialog2 = screen.getByRole("dialog");
+  expect(within(timedDialog2).queryByRole("alert")).toBeNull();
+
+  // Cancel TimedActionDialog -> also calls assign.reset() and closes cleanly.
+  const resetsBeforeTimedCancel = mocks.assignReset.mock.calls.length;
+  fireEvent.click(
+    within(timedDialog2).getByRole("button", { name: "Cancel release" }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mocks.assignReset.mock.calls.length).toBeGreaterThan(
+    resetsBeforeTimedCancel,
+  );
+
+  // Fail again and switch tutor directly without cancelling -> clears error for the next confirmation.
+  mocks.assign.mockRejectedValueOnce(new Error("Tutor B conflict"));
+  fireEvent.click(
+    within(mathRow).getByRole("button", { name: en.workflow.assign }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Confirm release" }));
+  const workloadDialog2 = screen.getByRole("dialog", {
+    name: "Assignment consequences",
+  });
+  fireEvent.click(
+    within(workloadDialog2).getByRole("button", { name: "Confirm assignment" }),
+  );
+  await waitFor(() =>
+    expect(within(workloadDialog2).getByRole("alert").textContent).toBe(
+      "Tutor B conflict",
+    ),
+  );
+  fireEvent.change(select, { target: { value: "chosen-tutor" } });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(
+    within(mathRow).getByRole("button", { name: en.workflow.assign }),
+  );
+  expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
+});
+
+it("clears RequestCard assignSignup errors on cancel, choice switch, and tutor change while blocking mid-flight cancel and preserving queued approvals (#1318)", async () => {
+  mocks.survey = false;
+  mocks.invalid = false;
+  mocks.legacySecondChoice = { id: "physics", name: "Physics" };
+  let rejectPending!: (error: Error) => void;
+  mocks.assignSignup.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectPending = reject;
+      }),
+  );
+
+  render(content(true));
+
+  const selects = screen.getAllByRole<HTMLSelectElement>("combobox");
+  const assignButtons = screen.getAllByRole<HTMLButtonElement>("button", {
+    name: en.workflow.assign,
+  });
+  expect(selects).toHaveLength(2);
+  expect(assignButtons).toHaveLength(2);
+
+  // Pick a tutor for Choice 1 (Mathematics) and open WorkloadAssignmentConfirmation.
+  fireEvent.change(selects[0]!, { target: { value: "chosen-tutor" } });
+  fireEvent.click(assignButtons[0]!);
+  const dialog1 = screen.getByRole("dialog", {
+    name: "Assignment consequences",
+  });
+  expect(within(dialog1).queryByRole("alert")).toBeNull();
+
+  // Hold pending -> cancel is blocked and reset is not called mid-flight.
+  const resetsBeforePending = mocks.assignSignupReset.mock.calls.length;
+  fireEvent.click(
+    within(dialog1).getByRole("button", { name: "Confirm assignment" }),
+  );
+  await waitFor(() => expect(dialog1.getAttribute("aria-busy")).toBe("true"));
+  expect(
+    within(dialog1).getByRole<HTMLButtonElement>("button", {
+      name: "Cancel assignment",
+    }).disabled,
+  ).toBe(true);
+  act(() => {
+    mocks.assignmentCancel?.();
+  });
+  expect(
+    screen.getByRole("dialog", { name: "Assignment consequences" }),
+  ).toBe(dialog1);
+  expect(mocks.assignSignupReset).toHaveBeenCalledTimes(resetsBeforePending);
+
+  // Reject -> dialog stays open with the error banner.
+  await act(async () => {
+    rejectPending(new Error("Mathematics slot already full"));
+  });
+  await waitFor(() =>
+    expect(within(dialog1).getByRole("alert").textContent).toBe(
+      "Mathematics slot already full",
+    ),
+  );
+
+  // Cancel -> calls reset(), closes dialog, and removes stale error from card too.
+  fireEvent.click(
+    within(dialog1).getByRole("button", { name: "Cancel assignment" }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText("Mathematics slot already full")).toBeNull();
+  expect(mocks.assignSignupReset.mock.calls.length).toBeGreaterThan(
+    resetsBeforePending,
+  );
+
+  // Pick a tutor for Choice 2 (Physics) and open confirmation -> clean dialog with no leaked error.
+  fireEvent.change(selects[1]!, { target: { value: "other-tutor" } });
+  fireEvent.click(assignButtons[1]!);
+  const dialog2 = screen.getByRole("dialog", {
+    name: "Assignment consequences",
+  });
+  expect(within(dialog2).queryByRole("alert")).toBeNull();
+
+  // Fail Choice 2, then open Choice 1 directly without cancelling -> resets error cleanly.
+  mocks.assignSignup.mockRejectedValueOnce(new Error("Physics failed"));
+  fireEvent.click(
+    within(dialog2).getByRole("button", { name: "Confirm assignment" }),
+  );
+  await waitFor(() =>
+    expect(within(dialog2).getByRole("alert").textContent).toBe(
+      "Physics failed",
+    ),
+  );
+  const resetsBeforeSwitch = mocks.assignSignupReset.mock.calls.length;
+  fireEvent.click(assignButtons[0]!);
+  expect(mocks.assignSignupReset.mock.calls.length).toBeGreaterThan(
+    resetsBeforeSwitch,
+  );
+  const dialog3 = screen.getByRole("dialog", {
+    name: "Assignment consequences",
+  });
+  expect(within(dialog3).queryByRole("alert")).toBeNull();
+
+  // Coordinator queued approval resets the mutation, closes the dialog, and still shows QueuedApprovalNotice on the card.
+  const resetsBeforeQueued = mocks.assignSignupReset.mock.calls.length;
+  mocks.assignSignup.mockRejectedValueOnce({
+    data: { approvalId: "legacy-proposal-99" },
+  });
+  fireEvent.click(
+    within(dialog3).getByRole("button", { name: "Confirm assignment" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mocks.assignSignupReset).toHaveBeenCalledTimes(resetsBeforeQueued + 1);
+  expect(
+    screen
+      .getByRole("link", { name: en.approvals.viewRequest })
+      .getAttribute("href"),
+  ).toBe("/admin/approvals?request=legacy-proposal-99");
 });

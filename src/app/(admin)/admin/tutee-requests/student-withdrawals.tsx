@@ -14,6 +14,7 @@ import { SUBJECT_DROP_COOLDOWN_DAYS } from "~/lib/subject-drop";
 import { Button } from "~/app/_components/ui/button";
 import { FormActions, InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { queuedApprovalId } from "~/lib/approval-outcome";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
@@ -128,7 +129,23 @@ export function StudentWithdrawals({
       setDecision(null);
       await refreshAfterResolve();
     },
+    onError: (error) => {
+      if (queuedApprovalId(error)) {
+        resolve.reset();
+        setDecision(null);
+      }
+    },
   });
+  const openDecision = (next: NonNullable<typeof decision>) => {
+    if (readBlocked || resolve.isPending || refreshing || refreshFailed) return;
+    resolve.reset();
+    setDecision(next);
+  };
+  const closeDecision = () => {
+    if (resolve.isPending || refreshing) return;
+    resolve.reset();
+    setDecision(null);
+  };
   const reviews = [
     ...(rows.data ?? []).flatMap((row) =>
       row.reviews
@@ -238,7 +255,7 @@ export function StudentWithdrawals({
                       refreshFailed
                     }
                     onClick={() =>
-                      setDecision({
+                      openDecision({
                         id: review.id,
                         name: review.name,
                         kind: review.kind,
@@ -258,7 +275,7 @@ export function StudentWithdrawals({
                       refreshFailed
                     }
                     onClick={() =>
-                      setDecision({
+                      openDecision({
                         id: review.id,
                         name: review.name,
                         kind: review.kind,
@@ -324,7 +341,7 @@ export function StudentWithdrawals({
           busy={resolve.isPending || refreshing}
           canConfirm={!readBlocked && !refreshFailed}
           error={resolve.error?.message}
-          onCancel={() => setDecision(null)}
+          onCancel={closeDecision}
           onConfirm={(ticket) => {
             if (readBlocked || resolve.isPending || refreshing || refreshFailed)
               return;

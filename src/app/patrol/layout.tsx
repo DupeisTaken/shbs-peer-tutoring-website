@@ -6,6 +6,7 @@ import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
 import { pageMetadata } from "~/server/branding-metadata";
 import { getFeatures } from "~/server/program/features";
+import { portalAccess } from "~/lib/portal-access";
 import { sessionIdentity } from "~/lib/session-identity";
 import {
   resolveWorkspaceNavigation,
@@ -51,9 +52,12 @@ export default async function PatrolLayout({
   const role = me.role;
   const elevated =
     role === "HEAD" || role === "ADMIN" || role === "COORDINATOR";
-  // Crew (any status) and crew-only logins reach the portal; the page itself gates patrolling on
-  // ACTIVE and shows a read-only notice otherwise. Elevated roles oversee the crew.
-  const isCrew = me.crewStatus != null || role === "CREW";
+  const access = portalAccess(me);
+  // Departed, viewer, merged, or recovery-voided accounts cannot patrol or submit Crew requests.
+  if (!access.canParticipate) redirect("/");
+  // Crew members (ACTIVE, OPTED_OUT for reentry, or INACTIVE read-only notice) reach the portal;
+  // the page itself gates patrolling on ACTIVE. Elevated roles oversee the crew.
+  const isCrew = me.crewStatus != null;
   if (!isCrew && !elevated) redirect("/");
   const nav = resolveWorkspaceNavigation({
     account: me,
