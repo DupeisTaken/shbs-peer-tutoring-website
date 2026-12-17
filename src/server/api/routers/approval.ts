@@ -300,6 +300,7 @@ const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "admin.deleteMeeting",
   "admin.recordMeetingAttendance",
   "admin.createAdjustment",
+  "admin.deleteAdjustment",
   "admin.cancelTuteeOptOut",
   "admin.reinstateTutee",
   "admin.declineSignup",

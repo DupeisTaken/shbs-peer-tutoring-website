@@ -1970,3 +1970,250 @@ it("a newer revocation defeats a stale reissue review and only a fresh review ca
   expect(restored.snapshot).toEqual(revoked.snapshot);
   expect(restored.sourceBaseline).toEqual(revoked.sourceBaseline);
 });
+
+it("replaces superseded opening.people entries cleanly after tutor linking with same or updated schoolAccountKey (#1304)", async () => {
+  await reviewOpening();
+  const linkedUserId = id("opening-linked-B");
+  await db.user.create({
+    data: {
+      id: linkedUserId,
+      email: `${linkedUserId}@example.test`,
+      tutorId: id("B"),
+      role: "TUTOR",
+      firstName: "Linked",
+      lastName: "B",
+    },
+  });
+
+  // Update with the SAME schoolAccountKey that tutor:B originally saved.
+  const sameKeyPreview = await schoolHoursBaselinePreview(db);
+  expect(sameKeyPreview.blockers).toEqual([]);
+  await reviewSchoolHoursBaseline(
+    db,
+    {
+      expectedContentHash: sameKeyPreview.contentHash,
+      expectedBaselineVersion: sameKeyPreview.baselineVersion,
+      acknowledged: true,
+      reason: "Update opening balance after linking with same school identifier",
+      participants: [
+        {
+          beneficiaryId: `user:${linkedUserId}`,
+          schoolAccountKey: `school:tutor:${id("B")}`,
+          earned: 0,
+          extras: 1,
+          deductions: 0,
+          crew: 0,
+          reviewed: true,
+        },
+      ],
+    },
+    actorId,
+  );
+
+  const afterSameKey = await db.schoolHoursSchedule.findUniqueOrThrow({
+    where: { id: "program" },
+  });
+  const sameKeyPeople = (
+    afterSameKey.openingBaseline as { people: { beneficiaryId: string }[] }
+  ).people;
+  expect(
+    sameKeyPeople.some((row) => row.beneficiaryId === `tutor:${id("B")}`),
+  ).toBe(false);
+  expect(
+    sameKeyPeople.filter((row) => row.beneficiaryId === `user:${linkedUserId}`),
+  ).toHaveLength(1);
+
+  // Also test updating with a DIFFERENT schoolAccountKey after restoring a raw tutor:B entry.
+  const seeded = JSON.parse(JSON.stringify(afterSameKey.openingBaseline)) as {
+    people: {
+      beneficiaryId: string;
+      schoolAccountKey: string;
+      components: { earned: number; extras: number; deductions: number; crew: number };
+      carryHours: string;
+      provenanceUserIds: string[];
+      provenanceTutorIds: string[];
+    }[];
+    sources: unknown[];
+  };
+  seeded.people = [
+    ...seeded.people.filter((row) => row.beneficiaryId !== `user:${linkedUserId}`),
+    {
+      beneficiaryId: `tutor:${id("B")}`,
+      schoolAccountKey: `school:tutor:${id("B")}`,
+      components: { earned: 0, extras: 1, deductions: 0, crew: 0 },
+      carryHours: "0",
+      provenanceUserIds: [],
+      provenanceTutorIds: [id("B")],
+    },
+  ];
+  await db.schoolHoursSchedule.update({
+    where: { id: "program" },
+    data: { openingBaseline: seeded as Prisma.InputJsonObject },
+  });
+
+  const updatedKeyPreview = await schoolHoursBaselinePreview(db);
+  await reviewSchoolHoursBaseline(
+    db,
+    {
+      expectedContentHash: updatedKeyPreview.contentHash,
+      expectedBaselineVersion: updatedKeyPreview.baselineVersion,
+      acknowledged: true,
+      reason: "Update opening balance after linking with new school identifier",
+      participants: [
+        {
+          beneficiaryId: `user:${linkedUserId}`,
+          schoolAccountKey: `school:updated:${linkedUserId}`,
+          earned: 0,
+          extras: 1.5,
+          deductions: 0,
+          crew: 0,
+          reviewed: true,
+        },
+      ],
+    },
+    actorId,
+  );
+
+  const finalPreview = await schoolHoursBaselinePreview(db);
+  expect(finalPreview.blockers).toEqual([]);
+  expect(
+    finalPreview.participants.find(
+      (row) => row.beneficiaryId === `user:${linkedUserId}`,
+    ),
+  ).toMatchObject({
+    schoolAccountKey: `school:updated:${linkedUserId}`,
+    alreadyReported: { earned: 0, extras: 1.5, deductions: 0, crew: 0 },
+  });
+
+  await enable();
+  const issued = await issue();
+  expect(participantRow(issued.report, `user:${linkedUserId}`)).toMatchObject({
+    previous: { earned: 0, extras: 1.5, deductions: 0, crew: 0 },
+    current: { earned: 0, extras: 2, deductions: 0, crew: 0 },
+    hoursToAdd: 0.5,
+  });
+});
+
+it("collapses merged accounts in opening.people without doubling balances or leaving ACCOUNT_MAPPING_CONFLICT (#1304)", async () => {
+  await expect(
+    db.$transaction(
+      async (tx) => {
+        const retiredId = id("opening-merge-retired");
+        await tx.user.create({
+          data: {
+            id: retiredId,
+            email: `${retiredId}@example.test`,
+            role: "CREW",
+          },
+        });
+        await tx.patrol.create({
+          data: {
+            id: id("opening-merge-patrol"),
+            crewUserId: retiredId,
+            hours: 1.5,
+          },
+        });
+        await reviewOpening(tx);
+        await tx.user.update({
+          where: { id: retiredId },
+          data: { mergedIntoId: id("crew") },
+        });
+        const conflicted = await schoolHoursBaselinePreview(tx);
+        expect(conflicted.blockers).toContainEqual(
+          expect.objectContaining({
+            code: "ACCOUNT_MAPPING_CONFLICT",
+            beneficiaryId: `user:${id("crew")}`,
+          }),
+        );
+
+        await reviewSchoolHoursBaseline(
+          tx,
+          {
+            expectedContentHash: conflicted.contentHash,
+            expectedBaselineVersion: conflicted.baselineVersion,
+            acknowledged: true,
+            reason: "Reconcile merged accounts in opening review",
+            participants: [
+              {
+                beneficiaryId: `user:${id("crew")}`,
+                schoolAccountKey: `school:user:${id("crew")}`,
+                earned: 0,
+                extras: 0,
+                deductions: 0,
+                crew: 1,
+                reviewed: true,
+              },
+            ],
+          },
+          actorId,
+        );
+
+        const reconciled = await schoolHoursBaselinePreview(tx);
+        expect(reconciled.blockers).toEqual([]);
+        expect(
+          reconciled.participants.find(
+            (row) => row.beneficiaryId === `user:${id("crew")}`,
+          ),
+        ).toMatchObject({
+          schoolAccountKey: `school:user:${id("crew")}`,
+          alreadyReported: { earned: 0, extras: 0, deductions: 0, crew: 1 },
+          current: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+        });
+        await enable(tx);
+        const issued = await issue(month, undefined, tx);
+        expect(participantRow(issued.report, `user:${id("crew")}`)).toMatchObject({
+          hoursToAdd: 1,
+        });
+        throw new Error("rollback synthetic opening merge fixture");
+      },
+      { timeout: 20000 },
+    ),
+  ).rejects.toThrow("rollback synthetic opening merge fixture");
+});
+
+it("consumes linked tutor opening entries under legacy committed snapshots predating consumedOpeningIds (#1304)", async () => {
+  await expect(
+    db.$transaction(
+      async (tx) => {
+        await reviewOpening(tx);
+        const linkedId = id("legacy-linked-B");
+        await tx.user.create({
+          data: {
+            id: linkedId,
+            email: `${linkedId}@example.test`,
+            tutorId: id("B"),
+            role: "TUTOR",
+          },
+        });
+        await enable(tx);
+        const first = await issue(month, undefined, tx);
+        const saved = await tx.schoolHoursReport.findUniqueOrThrow({
+          where: { id: first.receipt.reportId },
+        });
+        const legacyBaseline = JSON.parse(
+          JSON.stringify(saved.sourceBaseline),
+        ) as {
+          people: unknown[];
+          sources: unknown[];
+          consumedOpeningIds?: string[];
+        };
+        delete legacyBaseline.consumedOpeningIds;
+        await tx.schoolHoursReport.update({
+          where: { id: saved.id },
+          data: { sourceBaseline: legacyBaseline as Prisma.InputJsonObject },
+        });
+
+        const next = await previewSchoolHours(tx, "2013-10");
+        expect(next.blockers).toEqual([]);
+        expect(participantRow(next, `user:${linkedId}`)).toMatchObject({
+          previous: { earned: 0, extras: 2, deductions: 0, crew: 0 },
+          current: { earned: 0, extras: 2, deductions: 0, crew: 0 },
+          hoursToAdd: 0,
+          unchanged: true,
+        });
+        throw new Error("rollback synthetic legacy consumedOpeningIds fixture");
+      },
+      { timeout: 20000 },
+    ),
+  ).rejects.toThrow("rollback synthetic legacy consumedOpeningIds fixture");
+});

@@ -107,8 +107,140 @@ const baselineSchema = z.object({
 });
 type Baseline = z.infer<typeof baselineSchema>;
 export type SchoolHoursBaselineSource = z.infer<typeof sourceSchema>;
-type Person = z.infer<typeof personSchema>;
+export type SchoolHoursBaselinePerson = z.infer<typeof personSchema>;
+type Person = SchoolHoursBaselinePerson;
 const emptyBaseline = (): Baseline => ({ people: [], sources: [] });
+
+/** Resolve a stored baseline person to its current canonical beneficiary ID.
+ * Falls back to unique live user provenance if a tutor profile was removed. */
+export function resolveSchoolHoursPersonBeneficiary(
+  person: Pick<
+    SchoolHoursBaselinePerson,
+    "beneficiaryId" | "provenanceUserIds"
+  >,
+  resolveBeneficiary: (id: string) => string | null,
+): string | null {
+  const direct = resolveBeneficiary(person.beneficiaryId);
+  if (direct) return direct;
+  // Tutor profile removal is safe only when its retained account still proves
+  // who owns the frozen balance; account loss is never a silent reversal.
+  const roots = [
+    ...new Set(
+      person.provenanceUserIds
+        .map((id) => resolveBeneficiary(`user:${id}`))
+        .filter((id): id is string => !!id),
+    ),
+  ];
+  return roots.length === 1 ? roots[0]! : null;
+}
+
+/** Replace superseded opening.people entries whose resolved canonical
+ * beneficiary matches any reviewed participant, keeping unreviewed entries
+ * intact and returning both the sorted merged list and superseded raw IDs. */
+export function mergeSchoolHoursOpeningPeople(params: {
+  existingPeople: readonly SchoolHoursBaselinePerson[];
+  reviewedPeople: readonly SchoolHoursBaselinePerson[];
+  resolveBeneficiary: (id: string) => string | null;
+}): {
+  people: SchoolHoursBaselinePerson[];
+  supersededOpeningIds: Set<string>;
+} {
+  const reviewedIds = new Set(
+    params.reviewedPeople.map((person) => person.beneficiaryId),
+  );
+  const supersededOpeningIds = new Set<string>();
+  const retained: SchoolHoursBaselinePerson[] = [];
+  for (const old of params.existingPeople) {
+    const canonical =
+      resolveSchoolHoursPersonBeneficiary(old, params.resolveBeneficiary) ??
+      old.beneficiaryId;
+    if (reviewedIds.has(canonical)) {
+      supersededOpeningIds.add(old.beneficiaryId);
+      continue;
+    }
+    retained.push(old);
+  }
+  const people = [...retained, ...params.reviewedPeople].sort((a, b) =>
+    a.beneficiaryId.localeCompare(b.beneficiaryId),
+  );
+  return { people, supersededOpeningIds };
+}
+
+/** Determine which raw opening.people / opening.sources beneficiaryIds have
+ * already been consumed by a committed head baseline.
+ *
+ * Modern reports store an explicit `consumedOpeningIds` list so newly reviewed
+ * opening entries that later merge into a previously committed participant are
+ * never silently dropped. Legacy committed snapshots predating
+ * `consumedOpeningIds` fall back to committed beneficiary IDs, committed
+ * provenance IDs, and matching-account-key canonical resolution so pre-commit
+ * linked tutors / merged accounts are still recognized as consumed without
+ * swallowing post-commit independent participants that later merge. */
+export function resolveSchoolHoursConsumedOpeningIds(params: {
+  committed: Pick<Baseline, "people" | "consumedOpeningIds">;
+  openingPeople: readonly SchoolHoursBaselinePerson[];
+  resolveBeneficiary: (id: string) => string | null;
+}): Set<string> {
+  if (params.committed.consumedOpeningIds !== undefined) {
+    return new Set(params.committed.consumedOpeningIds);
+  }
+  const consumed = new Set<string>();
+  if (params.committed.people.length === 0) return consumed;
+
+  const committedProvenanceUsers = new Set<string>();
+  const committedProvenanceTutors = new Set<string>();
+  const committedKeysByCanonicalId = new Map<string, Set<string>>();
+
+  for (const person of params.committed.people) {
+    consumed.add(person.beneficiaryId);
+    for (const userId of person.provenanceUserIds) {
+      committedProvenanceUsers.add(userId);
+      consumed.add(`user:${userId}`);
+    }
+    for (const tutorId of person.provenanceTutorIds) {
+      committedProvenanceTutors.add(tutorId);
+      consumed.add(`tutor:${tutorId}`);
+    }
+    const canonical =
+      resolveSchoolHoursPersonBeneficiary(person, params.resolveBeneficiary) ??
+      person.beneficiaryId;
+    let keysForCanonical = committedKeysByCanonicalId.get(canonical);
+    if (!keysForCanonical) {
+      keysForCanonical = new Set<string>();
+      committedKeysByCanonicalId.set(canonical, keysForCanonical);
+    }
+    keysForCanonical.add(person.schoolAccountKey);
+  }
+
+  for (const openingPerson of params.openingPeople) {
+    if (consumed.has(openingPerson.beneficiaryId)) continue;
+    const matchesProvenance =
+      openingPerson.provenanceUserIds.some((userId) =>
+        committedProvenanceUsers.has(userId),
+      ) ||
+      openingPerson.provenanceTutorIds.some((tutorId) =>
+        committedProvenanceTutors.has(tutorId),
+      );
+    if (matchesProvenance) {
+      consumed.add(openingPerson.beneficiaryId);
+      continue;
+    }
+    const canonical = resolveSchoolHoursPersonBeneficiary(
+      openingPerson,
+      params.resolveBeneficiary,
+    );
+    if (
+      canonical &&
+      committedKeysByCanonicalId
+        .get(canonical)
+        ?.has(openingPerson.schoolAccountKey)
+    ) {
+      consumed.add(openingPerson.beneficiaryId);
+    }
+  }
+
+  return consumed;
+}
 
 /** Validate committed sources and unconsumed opening sources against current
  * live sources in O(N + M) time using an indexed Map lookup. Deduplicates by
@@ -518,27 +650,26 @@ async function accounting(db: DomainDb) {
           "Previously reviewed school-reporting evidence was restored as an archive. Reconcile its reporting boundary before issuing.",
       });
   }
-  const resolvePerson = (person: Person) => {
-    const direct = current.resolve(person.beneficiaryId);
-    if (direct) return direct;
-    // Tutor profile removal is safe only when its retained account still proves
-    // who owns the frozen balance; account loss is never a silent reversal.
-    const roots = [
-      ...new Set(
-        person.provenanceUserIds
-          .map((id) => current.resolve(`user:${id}`))
-          .filter((id): id is string => !!id),
-      ),
-    ];
-    return roots.length === 1 ? roots[0]! : null;
-  };
+  const resolvePerson = (person: Person) =>
+    resolveSchoolHoursPersonBeneficiary(person, current.resolve);
   // Consumption follows the reviewed opening entry, not today's merged account.
   // A newly reviewed balance can later retire into a previously reported owner;
   // dropping it by canonical equality would report its historical hours twice.
-  const consumedOpeningIds = new Set(
-    committed.consumedOpeningIds ??
-      committed.people.map((person) => person.beneficiaryId),
-  );
+  const consumedOpeningIds = resolveSchoolHoursConsumedOpeningIds({
+    committed,
+    openingPeople: opening.people,
+    resolveBeneficiary: current.resolve,
+  });
+  const committedBeneficiaryIds = new Set<string>();
+  for (const person of committed.people) {
+    const id = resolvePerson(person);
+    if (id) committedBeneficiaryIds.add(id);
+  }
+  for (const person of opening.people) {
+    if (!consumedOpeningIds.has(person.beneficiaryId)) continue;
+    const id = resolvePerson(person);
+    if (id) committedBeneficiaryIds.add(id);
+  }
   for (const person of [
     ...committed.people,
     ...opening.people.filter(
@@ -566,11 +697,19 @@ async function accounting(db: DomainDb) {
       for (const key of keys)
         old.components[key] = sum(old.components[key], person.components[key]);
       old.carryHours = sumSchoolHoursCarry([old.carryHours, person.carryHours]);
+      for (const uid of person.provenanceUserIds)
+        if (!old.provenanceUserIds.includes(uid))
+          old.provenanceUserIds.push(uid);
+      for (const tid of person.provenanceTutorIds)
+        if (!old.provenanceTutorIds.includes(tid))
+          old.provenanceTutorIds.push(tid);
     } else
       previous.set(id, {
         ...person,
         beneficiaryId: id,
         components: { ...person.components },
+        provenanceUserIds: [...person.provenanceUserIds],
+        provenanceTutorIds: [...person.provenanceTutorIds],
       });
   }
   blockers.push(
@@ -630,6 +769,8 @@ async function accounting(db: DomainDb) {
     head,
     current,
     previous,
+    consumedOpeningIds,
+    committedBeneficiaryIds,
     participants,
     blockers,
     contentHash: digest({
@@ -674,17 +815,18 @@ export async function reviewSchoolHoursBaseline(
     )
       throw conflict();
     const opening = parseBaseline(result.config?.openingBaseline);
+    const reviewedPeople: Person[] = [];
     for (const row of input.participants) {
       const live = result.current.people.get(row.beneficiaryId);
       if (!live)
         throw invalid(
           "The participant is no longer present in the reviewed sources.",
         );
-      if (result.head && result.previous.has(row.beneficiaryId))
+      if (result.head && result.committedBeneficiaryIds.has(row.beneficiaryId))
         throw invalid(
           "Committed balances cannot be overwritten. Correct source records and issue an incremental correction.",
         );
-      const person: Person = {
+      reviewedPeople.push({
         beneficiaryId: row.beneficiaryId,
         schoolAccountKey: row.schoolAccountKey,
         components: {
@@ -696,32 +838,41 @@ export async function reviewSchoolHoursBaseline(
         carryHours: "0",
         provenanceUserIds: live.provenanceUserIds,
         provenanceTutorIds: live.provenanceTutorIds,
-      };
-      opening.people = opening.people.filter(
-        (old) => old.beneficiaryId !== row.beneficiaryId,
-      );
-      opening.people.push(person);
+      });
     }
-    opening.people.sort((a, b) =>
-      a.beneficiaryId.localeCompare(b.beneficiaryId),
+    const mergedOpening = mergeSchoolHoursOpeningPeople({
+      existingPeople: opening.people,
+      reviewedPeople,
+      resolveBeneficiary: result.current.resolve,
+    });
+    opening.people = mergedOpening.people;
+    const reviewed = new Set(
+      input.participants.map((row) => row.beneficiaryId),
     );
     const mappings = opening.people.map((row) => row.schoolAccountKey);
-    if (new Set(mappings).size !== mappings.length)
+    const retainedPreviousKeys = new Set(
+      [...result.previous.values()]
+        .filter((person) => !reviewed.has(person.beneficiaryId))
+        .map((person) => person.schoolAccountKey),
+    );
+    if (
+      new Set(mappings).size !== mappings.length ||
+      reviewedPeople.some((person) =>
+        retainedPreviousKeys.has(person.schoolAccountKey),
+      )
+    )
       throw invalid(
         "Each independent participant needs a distinct school identifier.",
       );
     // A partial review anchors only its selected people. Preserve everyone
     // else's reviewed ownership evidence rather than adopting a background read.
-    const reviewed = new Set(
-      input.participants.map((row) => row.beneficiaryId),
-    );
     opening.sources = [
       ...opening.sources.filter(
         (source) =>
           !reviewed.has(
             result.current.resolve(source.beneficiaryId) ??
               source.beneficiaryId,
-          ),
+          ) && !mergedOpening.supersededOpeningIds.has(source.beneficiaryId),
       ),
       ...result.current.sources.filter((source) =>
         reviewed.has(source.beneficiaryId),
@@ -1126,24 +1277,27 @@ async function createReport(
       schoolAccountKey: row.schoolAccountKey,
       components: row.current,
       carryHours: row.carryOutHours ?? "0",
-      provenanceUserIds:
-        result.state.current.people.get(row.beneficiaryId)?.provenanceUserIds ??
-        result.state.previous.get(row.beneficiaryId)?.provenanceUserIds ??
-        [],
-      provenanceTutorIds:
-        result.state.current.people.get(row.beneficiaryId)
-          ?.provenanceTutorIds ??
-        result.state.previous.get(row.beneficiaryId)?.provenanceTutorIds ??
-        [],
+      provenanceUserIds: [
+        ...new Set([
+          ...(result.state.current.people.get(row.beneficiaryId)
+            ?.provenanceUserIds ?? []),
+          ...(result.state.previous.get(row.beneficiaryId)?.provenanceUserIds ??
+            []),
+        ]),
+      ],
+      provenanceTutorIds: [
+        ...new Set([
+          ...(result.state.current.people.get(row.beneficiaryId)
+            ?.provenanceTutorIds ?? []),
+          ...(result.state.previous.get(row.beneficiaryId)
+            ?.provenanceTutorIds ?? []),
+        ]),
+      ],
     })),
     sources: result.state.current.sources,
     consumedOpeningIds: [
       ...new Set([
-        ...(parseBaseline(result.state.head?.sourceBaseline)
-          .consumedOpeningIds ??
-          parseBaseline(result.state.head?.sourceBaseline).people.map(
-            (person) => person.beneficiaryId,
-          )),
+        ...result.state.consumedOpeningIds,
         ...parseBaseline(config.openingBaseline).people.map(
           (person) => person.beneficiaryId,
         ),

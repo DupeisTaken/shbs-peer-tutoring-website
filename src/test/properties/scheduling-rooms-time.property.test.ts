@@ -116,10 +116,17 @@ import {
 import { expectedAssignmentRoster } from "~/server/session-planning";
 import {
   findParticipantScheduleConflict,
+  resolvePairingGroupPrimaryAfterRemoval,
   scheduleParticipantKeys,
   type ParticipantIdentityMaps,
   type ParticipantPlannedSchedule,
 } from "~/server/tutor-scheduling";
+import {
+  isLiveRequestExecutionAssignment,
+  pairingDeletionGuardBlocker,
+  type PairingDeletionGuardCounts,
+  type PairingRequestExecutionCandidate,
+} from "~/server/session-planning/deletion-guards";
 import {
   createSchoolCalendarSnapshot,
   groupSchoolCalendarHolidays,
@@ -5194,5 +5201,188 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
         { numRuns: PROP_RUNS.standard },
       );
     });
+  });
+});
+
+// ============================================================================
+// 22. PairingGroup primary re-election / dissolution & pairing deletion guards (#1306, #1307)
+// ============================================================================
+describe("22. PairingGroup primary re-election / dissolution & pairing deletion guards (#1306, #1307)", () => {
+  it("resolvePairingGroupPrimaryAfterRemoval is permutation-invariant, dissolves <2 members, preserves live primaries, deterministically re-elects min ID, and is idempotent (#1306)", () => {
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        fc.array(safeIdArb(1, 16), { minLength: 0, maxLength: 8 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), { minLength: 8, maxLength: 8 }),
+        (currentPrimaryId, rawRemaining, permKeys) => {
+          const result = resolvePairingGroupPrimaryAfterRemoval(
+            currentPrimaryId,
+            rawRemaining,
+          );
+          const permuted = resolvePairingGroupPrimaryAfterRemoval(
+            currentPrimaryId,
+            permuteWithKeys(rawRemaining, permKeys),
+          );
+          expect(permuted).toEqual(result);
+
+          // Duplicate member IDs never affect the decision
+          const duplicated = resolvePairingGroupPrimaryAfterRemoval(
+            currentPrimaryId,
+            [...rawRemaining, ...rawRemaining],
+          );
+          expect(duplicated).toEqual(result);
+
+          const uniqueSorted = sortedUniqueStrings(rawRemaining);
+          if (uniqueSorted.length < 2) {
+            expect(result).toEqual({
+              action: "dissolve",
+              detachPairingIds: uniqueSorted,
+            });
+          } else if (uniqueSorted.includes(currentPrimaryId)) {
+            expect(result).toEqual({
+              action: "keep",
+              primaryPairingId: currentPrimaryId,
+            });
+          } else {
+            expect(result).toEqual({
+              action: "reassign",
+              primaryPairingId: uniqueSorted[0]!,
+            });
+            if (result.action !== "reassign") {
+              throw new Error("Expected reassign transition");
+            }
+            // Re-elected primary is live, never dangling, and idempotent on re-check
+            expect(uniqueSorted).toContain(result.primaryPairingId);
+            expect(
+              resolvePairingGroupPrimaryAfterRemoval(
+                result.primaryPairingId,
+                rawRemaining,
+              ),
+            ).toEqual({
+              action: "keep",
+              primaryPairingId: result.primaryPairingId,
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("pairingDeletionGuardBlocker is sound, enforces published-plan precedence over active requests, and is monotonic under count increases (#1307)", () => {
+    const countArb = fc.integer({ min: 0, max: 5 });
+    const countsArb: fc.Arbitrary<PairingDeletionGuardCounts> = fc.record({
+      sessionPlanAssignments: countArb,
+      sessionPlanContinuationMembers: countArb,
+      sessionPlanExecutions: fc.option(countArb, { nil: undefined }),
+      activeRequestAssignments: countArb,
+    });
+
+    fc.assert(
+      fc.property(
+        countsArb,
+        fc.record({
+          sessionPlanAssignments: countArb,
+          sessionPlanContinuationMembers: countArb,
+          sessionPlanExecutions: countArb,
+          activeRequestAssignments: countArb,
+        }),
+        (counts, deltas) => {
+          const blocker = pairingDeletionGuardBlocker(counts);
+          const hasPublished =
+            counts.sessionPlanAssignments > 0 ||
+            counts.sessionPlanContinuationMembers > 0 ||
+            (counts.sessionPlanExecutions ?? 0) > 0;
+          const hasActiveRequest = counts.activeRequestAssignments > 0;
+
+          if (hasPublished) {
+            expect(blocker).toBe("publishedSessionPlan");
+          } else if (hasActiveRequest) {
+            expect(blocker).toBe("activeStudentRequestAssignment");
+          } else {
+            expect(blocker).toBeNull();
+          }
+
+          // Monotonicity: adding more references never unblocks deletion
+          const increased = pairingDeletionGuardBlocker({
+            sessionPlanAssignments:
+              counts.sessionPlanAssignments + deltas.sessionPlanAssignments,
+            sessionPlanContinuationMembers:
+              counts.sessionPlanContinuationMembers +
+              deltas.sessionPlanContinuationMembers,
+            sessionPlanExecutions:
+              (counts.sessionPlanExecutions ?? 0) + deltas.sessionPlanExecutions,
+            activeRequestAssignments:
+              counts.activeRequestAssignments + deltas.activeRequestAssignments,
+          });
+          if (blocker !== null) {
+            expect(increased).not.toBeNull();
+          }
+          if (blocker === "publishedSessionPlan") {
+            expect(increased).toBe("publishedSessionPlan");
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isLiveRequestExecutionAssignment matches exact headUnassign reachability (active term, live PairingTutee, OPEN survey, matching source/term, confirmed or unexpired) (#1307)", () => {
+    const surveyStateArb = fc.constantFrom(
+      "OPEN",
+      "ABORTED",
+      "WITHDRAWN",
+      "EXPIRED",
+      "COMPLETED",
+    );
+    const termIdArb = fc.constantFrom("term-a", "term-b");
+    const tuteeIdArb = fc.constantFrom("tutee-1", "tutee-2");
+    const now = new Date("2026-06-15T12:00:00Z");
+    const dateOffsetArb = fc.constantFrom(
+      new Date("2026-06-15T11:59:59Z"),
+      new Date("2026-06-15T12:00:00Z"),
+      new Date("2026-06-15T12:00:01Z"),
+    );
+
+    const candidateArb: fc.Arbitrary<PairingRequestExecutionCandidate> =
+      fc.record({
+        surveyId: safeIdArb(1, 12),
+        tuteeId: tuteeIdArb,
+        sourceTuteeId: tuteeIdArb,
+        hasPairingTutee: fc.boolean(),
+        pairingTermId: termIdArb,
+        pairingTermActive: fc.boolean(),
+        survey: fc.option(
+          fc.record({
+            state: surveyStateArb,
+            tuteeId: fc.option(tuteeIdArb, { nil: null }),
+            intakeTermId: termIdArb,
+            confirmedAt: fc.option(dateOffsetArb, { nil: null }),
+            verificationDueAt: fc.option(dateOffsetArb, { nil: null }),
+          }),
+          { nil: null },
+        ),
+      });
+
+    fc.assert(
+      fc.property(candidateArb, (candidate) => {
+        const live = isLiveRequestExecutionAssignment(candidate, now);
+        const s = candidate.survey;
+        const expected =
+          candidate.pairingTermActive &&
+          candidate.hasPairingTutee &&
+          s !== null &&
+          s.state === "OPEN" &&
+          s.tuteeId !== null &&
+          s.tuteeId === candidate.sourceTuteeId &&
+          s.intakeTermId === candidate.pairingTermId &&
+          (s.confirmedAt !== null ||
+            s.verificationDueAt === null ||
+            s.verificationDueAt.getTime() > now.getTime());
+
+        expect(live).toBe(expected);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 });
