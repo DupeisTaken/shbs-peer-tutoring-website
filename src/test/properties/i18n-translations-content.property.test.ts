@@ -21,7 +21,14 @@ import {
   missingKeyPlaceholder,
   onIntlError,
 } from "~/i18n/fallback";
+import type { AbstractIntlMessages } from "next-intl";
 import { applyClientMessageOverrides } from "~/i18n/apply-overrides";
+import {
+  ACCOUNT_REVIEW_CLIENT_MESSAGE_NAMESPACES,
+  ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES,
+  pickAccountReviewClientMessages,
+  pickSignedInClientMessages,
+} from "~/i18n/public-namespaces";
 import { mergeLanguages, type StoredLanguage } from "~/server/i18n/languages";
 import {
   getCachedMessageOverrides,
@@ -3887,6 +3894,255 @@ describe("help center access, capture route, image budget, screenshot copy/annot
           } finally {
             setHomeCacheEnabledForTest(false);
             setMessageOverridesCacheEnabledForTest(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("readCachedMessageOverrides anchors TTL to read start time across arbitrary query durations (#1260)", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.constantFrom("en", "zh", "fr", "pt-br"),
+        fc.integer({ min: 0, max: 45_000 }),
+        fc.string({ minLength: 1, maxLength: 24 }),
+        async (locale, queryDurationMs, overrideValue) => {
+          vi.useFakeTimers();
+          vi.setSystemTime(new Date("2026-02-01T00:00:00.000Z"));
+          setMessageOverridesCacheEnabledForTest(true);
+          try {
+            let resolveQuery!: (rows: MessageOverrideRow[]) => void;
+            const pending = readCachedMessageOverrides(
+              locale,
+              () =>
+                new Promise<MessageOverrideRow[]>((resolve) => {
+                  resolveQuery = resolve;
+                }),
+            );
+            vi.advanceTimersByTime(queryDurationMs);
+            resolveQuery([{ key: "common.save", value: overrideValue }]);
+            const returned = await pending;
+            expect(returned).toEqual([
+              { key: "common.save", value: overrideValue },
+            ]);
+
+            const remainingMs = 30_000 - queryDurationMs;
+            if (remainingMs <= 0) {
+              expect(getCachedMessageOverrides(locale)).toBeNull();
+            } else {
+              vi.advanceTimersByTime(remainingMs - 1);
+              expect(getCachedMessageOverrides(locale)).toEqual([
+                { key: "common.save", value: overrideValue },
+              ]);
+              vi.advanceTimersByTime(1);
+              expect(getCachedMessageOverrides(locale)).toBeNull();
+            }
+          } finally {
+            setMessageOverridesCacheEnabledForTest(false);
+            vi.useRealTimers();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("pickAccountReviewClientMessages preserves every account-review leaf without leaking unrelated admin keys (#1296)", () => {
+    const accountReviewSet = new Set<string>(
+      ACCOUNT_REVIEW_CLIENT_MESSAGE_NAMESPACES,
+    );
+    const strippedAdminNamespaces = ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES.filter(
+      (ns) => ns !== "admin" && ns !== "notificationLocks" && !accountReviewSet.has(ns),
+    );
+    const allowedNotificationLockKeys = ["reload", "loadFailed"] as const;
+    const allowedRoomKeys = [
+      "noReason",
+      "reviewUnavailable",
+      "reviewSummary",
+      "reviewRoom",
+      "reviewRoomUnavailable",
+      "reviewRemove",
+      "reviewCurrent",
+      "reviewProposed",
+    ] as const;
+    const allowedProgramEffectKeys = [
+      "effectTutees",
+      "effectPairings",
+      "effectReactivate",
+      "effectHoursReset",
+      "effectHoursKeep",
+    ] as const;
+    const allowedRecipientKeys = [
+      "button",
+      "include",
+      "exclude",
+      "mode",
+      "grades",
+      "statuses",
+      "subjects",
+      "assignment",
+      "all",
+      "filtered",
+      "specific",
+      "any",
+      "with",
+      "without",
+    ] as const;
+
+    const secretKeyArb = fc
+      .string({ minLength: 1, maxLength: 18 })
+      .filter(
+        (key) =>
+          !/^(?:__proto__|constructor|prototype)$/.test(key) &&
+          !(allowedNotificationLockKeys as readonly string[]).includes(key) &&
+          !(allowedRoomKeys as readonly string[]).includes(key) &&
+          !(allowedProgramEffectKeys as readonly string[]).includes(key) &&
+          key !== "features" &&
+          !(allowedRecipientKeys as readonly string[]).includes(key) &&
+          !["users", "cards", "adjustments", "interventions", "requests", "program", "rooms", "announcements"].includes(key),
+      );
+
+    fc.assert(
+      fc.property(
+        fc.string({ minLength: 1, maxLength: 24 }),
+        fc.dictionary(secretKeyArb, fc.string({ maxLength: 16 }), {
+          minKeys: 1,
+          maxKeys: 4,
+          noNullPrototype: true,
+        }),
+        (token, extraAdminSecrets) => {
+          const notificationLocks: Record<string, string> = {
+            ...extraAdminSecrets,
+            deliveryTab: `secret-delivery-${token}`,
+            readOnly: `secret-readonly-${token}`,
+          };
+          for (const key of allowedNotificationLockKeys) {
+            notificationLocks[key] = `lock-${key}-${token}`;
+          }
+
+          const rooms: Record<string, string> = {
+            ...extraAdminSecrets,
+            addRoom: `secret-add-room-${token}`,
+            adminHelp: `secret-admin-help-${token}`,
+          };
+          for (const key of allowedRoomKeys) {
+            rooms[key] = `room-${key}-${token}`;
+          }
+
+          const program: Record<string, unknown> = {
+            ...extraAdminSecrets,
+            refreshButton: `secret-refresh-${token}`,
+            features: { on: `on-${token}`, off: `off-${token}` },
+          };
+          for (const key of allowedProgramEffectKeys) {
+            program[key] = `program-${key}-${token}`;
+          }
+
+          const recipients: Record<string, string> = {
+            ...extraAdminSecrets,
+            overrideHelp: `secret-override-${token}`,
+            frozenCount: `secret-frozen-${token}`,
+          };
+          for (const key of allowedRecipientKeys) {
+            recipients[key] = `recip-${key}-${token}`;
+          }
+
+          const catalog: Record<string, unknown> = {
+            common: { save: `save-${token}` },
+            notificationLocks,
+            admin: {
+              ...extraAdminSecrets,
+              users: { roles: { ADMIN: `admin-${token}` }, secretUserKey: "x" },
+              program,
+              rooms,
+              announcements: {
+                recipients,
+                secretAnnouncementKey: `secret-ann-${token}`,
+              },
+              audit: { secretAuditKey: `secret-audit-${token}` },
+            },
+          };
+          for (const ns of ACCOUNT_REVIEW_CLIENT_MESSAGE_NAMESPACES) {
+            catalog[ns] = { marker: `${ns}-${token}` };
+          }
+          for (const ns of strippedAdminNamespaces) {
+            catalog[ns] = { secret: `${ns}-${token}` };
+          }
+
+          const messages = catalog as AbstractIntlMessages;
+          const signedIn = pickSignedInClientMessages(messages);
+          const delta = pickAccountReviewClientMessages(messages);
+
+          // Standard signed-in bundle never leaks notificationLocks or admin review subtrees.
+          expect(Object.hasOwn(signedIn, "notificationLocks")).toBe(false);
+          const signedInAdmin = signedIn.admin as Record<string, unknown>;
+          expect(Object.hasOwn(signedInAdmin, "program")).toBe(false);
+          expect(Object.hasOwn(signedInAdmin, "rooms")).toBe(false);
+          expect(Object.hasOwn(signedInAdmin, "announcements")).toBe(false);
+
+          // Account-review delta preserves every allowlisted leaf verbatim and strips everything else.
+          const deltaLocks = delta.notificationLocks as Record<string, unknown>;
+          expect(Object.keys(deltaLocks).sort()).toEqual(
+            [...allowedNotificationLockKeys].sort(),
+          );
+          for (const key of allowedNotificationLockKeys) {
+            expect(deltaLocks[key]).toBe(`lock-${key}-${token}`);
+          }
+
+          const deltaAdmin = delta.admin as Record<string, unknown>;
+          expect(Object.keys(deltaAdmin).sort()).toEqual([
+            "announcements",
+            "program",
+            "rooms",
+          ]);
+
+          const deltaRooms = deltaAdmin.rooms as Record<string, unknown>;
+          expect(Object.keys(deltaRooms).sort()).toEqual(
+            [...allowedRoomKeys].sort(),
+          );
+          for (const key of allowedRoomKeys) {
+            expect(deltaRooms[key]).toBe(`room-${key}-${token}`);
+          }
+
+          const deltaProgram = deltaAdmin.program as Record<string, unknown>;
+          expect(Object.keys(deltaProgram).sort()).toEqual(
+            ["features", ...allowedProgramEffectKeys].sort(),
+          );
+          expect(deltaProgram.features).toEqual({
+            on: `on-${token}`,
+            off: `off-${token}`,
+          });
+          for (const key of allowedProgramEffectKeys) {
+            expect(deltaProgram[key]).toBe(`program-${key}-${token}`);
+          }
+
+          const deltaAnnouncements = deltaAdmin.announcements as Record<
+            string,
+            unknown
+          >;
+          expect(Object.keys(deltaAnnouncements)).toEqual(["recipients"]);
+          const deltaRecipients = deltaAnnouncements.recipients as Record<
+            string,
+            unknown
+          >;
+          expect(Object.keys(deltaRecipients).sort()).toEqual(
+            [...allowedRecipientKeys].sort(),
+          );
+          for (const key of allowedRecipientKeys) {
+            expect(deltaRecipients[key]).toBe(`recip-${key}-${token}`);
+          }
+
+          for (const ns of strippedAdminNamespaces) {
+            expect(Object.hasOwn(delta, ns)).toBe(false);
+            expect(Object.hasOwn(signedIn, ns)).toBe(false);
+          }
+          for (const secretKey of Object.keys(extraAdminSecrets)) {
+            expect(Object.hasOwn(deltaAdmin, secretKey)).toBe(false);
+            expect(Object.hasOwn(deltaLocks, secretKey)).toBe(false);
+            expect(Object.hasOwn(deltaRooms, secretKey)).toBe(false);
+            expect(Object.hasOwn(deltaProgram, secretKey)).toBe(false);
+            expect(Object.hasOwn(deltaRecipients, secretKey)).toBe(false);
           }
         },
       ),

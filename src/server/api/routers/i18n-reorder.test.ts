@@ -6,6 +6,8 @@ import type * as LanguagesModule from "~/server/i18n/languages";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 const mocks = vi.hoisted(() => ({
   invalidateLanguagesCache: vi.fn(),
+  invalidateMessageOverridesCache: vi.fn(),
+  invalidateHomeCache: vi.fn(),
   findUser: vi.fn(),
   findUniqueLang: vi.fn(),
   findManyLang: vi.fn(),
@@ -13,6 +15,20 @@ const mocks = vi.hoisted(() => ({
   createLang: vi.fn(),
   updateLang: vi.fn(),
   upsertLang: vi.fn(),
+  deleteManyLang: vi.fn(),
+  deleteManyOverride: vi.fn(),
+  deleteManyHomeContent: vi.fn(),
+  deleteManyNewsTranslation: vi.fn(),
+  deleteManySectionTranslation: vi.fn(),
+  findManyCustomPage: vi.fn(),
+  updateCustomPage: vi.fn(),
+  findManyPageLayout: vi.fn(),
+  updatePageLayout: vi.fn(),
+  findManyPolicyDocument: vi.fn(),
+  deleteManyPolicyDocument: vi.fn(),
+  createManyPolicyArchive: vi.fn(),
+  executeRaw: vi.fn(),
+  queryRaw: vi.fn(),
 }));
 vi.mock("~/server/i18n/languages", async (importOriginal) => {
   const actual = await importOriginal<typeof LanguagesModule>();
@@ -23,6 +39,12 @@ vi.mock("~/server/i18n/languages", async (importOriginal) => {
     listManagedLanguages: vi.fn(),
   };
 });
+vi.mock("~/server/i18n/message-overrides-cache", () => ({
+  invalidateMessageOverridesCache: mocks.invalidateMessageOverridesCache,
+}));
+vi.mock("~/server/home/cache", () => ({
+  invalidateHomeCache: mocks.invalidateHomeCache,
+}));
 
 import { i18nRouter } from "./i18n";
 
@@ -36,6 +58,8 @@ const headSession: Session = {
 function makeCaller() {
   const auditLog = { create: vi.fn().mockResolvedValue({ id: "audit-1" }) };
   const tx = {
+    $executeRaw: mocks.executeRaw,
+    $queryRaw: mocks.queryRaw,
     user: { findUnique: mocks.findUser },
     auditLog,
     language: {
@@ -45,9 +69,31 @@ function makeCaller() {
       create: mocks.createLang,
       update: mocks.updateLang,
       upsert: mocks.upsertLang,
+      deleteMany: mocks.deleteManyLang,
     },
+    messageOverride: { deleteMany: mocks.deleteManyOverride },
+    homeContent: { deleteMany: mocks.deleteManyHomeContent },
+    newsTranslation: { deleteMany: mocks.deleteManyNewsTranslation },
+    landingSectionTranslation: {
+      deleteMany: mocks.deleteManySectionTranslation,
+    },
+    customPage: {
+      findMany: mocks.findManyCustomPage,
+      update: mocks.updateCustomPage,
+    },
+    pageLayout: {
+      findMany: mocks.findManyPageLayout,
+      update: mocks.updatePageLayout,
+    },
+    policyDocument: {
+      findMany: mocks.findManyPolicyDocument,
+      deleteMany: mocks.deleteManyPolicyDocument,
+    },
+    policyArchive: { createMany: mocks.createManyPolicyArchive },
   };
   const db = {
+    $executeRaw: mocks.executeRaw,
+    $queryRaw: mocks.queryRaw,
     user: { findUnique: mocks.findUser },
     auditLog,
     language: tx.language,
@@ -62,8 +108,12 @@ function makeCaller() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.executeRaw.mockResolvedValue(1);
+  mocks.queryRaw.mockResolvedValue([]);
   mocks.findUser.mockResolvedValue({
     id: "head-1",
+    name: "Head",
+    username: "head",
     role: "HEAD",
     canTranslate: true,
     suspendedAt: null,
@@ -79,6 +129,18 @@ beforeEach(() => {
   mocks.findManyLang.mockResolvedValue([]);
   mocks.aggregateLang.mockResolvedValue({ _max: { sortOrder: 100 } });
   mocks.createLang.mockResolvedValue({ code: "zz" });
+  mocks.deleteManyLang.mockResolvedValue({ count: 1 });
+  mocks.deleteManyOverride.mockResolvedValue({ count: 0 });
+  mocks.deleteManyHomeContent.mockResolvedValue({ count: 0 });
+  mocks.deleteManyNewsTranslation.mockResolvedValue({ count: 0 });
+  mocks.deleteManySectionTranslation.mockResolvedValue({ count: 0 });
+  mocks.findManyCustomPage.mockResolvedValue([]);
+  mocks.updateCustomPage.mockResolvedValue({ id: "page-1" });
+  mocks.findManyPageLayout.mockResolvedValue([]);
+  mocks.updatePageLayout.mockResolvedValue({ ownerKey: "landing" });
+  mocks.findManyPolicyDocument.mockResolvedValue([]);
+  mocks.deleteManyPolicyDocument.mockResolvedValue({ count: 0 });
+  mocks.createManyPolicyArchive.mockResolvedValue({ count: 0 });
 });
 
 it("rejects arbitrary unknown language codes without upserting rows", async () => {
@@ -289,3 +351,132 @@ it("rejects stale expectedEnabled in setLanguageEnabled with CONFLICT and missin
   expect(mocks.upsertLang).toHaveBeenCalledOnce();
   expect(mocks.invalidateLanguagesCache).toHaveBeenCalledOnce();
 });
+
+it("deleteLanguage locks canonical resources, cleans CMS/policy rows, archives policies, and invalidates home/language/override caches (#1261)", async () => {
+  mocks.findManyCustomPage.mockResolvedValue([
+    { id: "page-with-zz", title: { en: "About", zz: "About ZZ" } },
+    { id: "page-without-zz", title: { en: "Keep" } },
+  ]);
+  mocks.findManyPageLayout.mockResolvedValue([
+    {
+      ownerKey: "landing",
+      blocks: [
+        { id: "b1", type: "RICH_TEXT", text: { en: "Hello", zz: "Halo" } },
+        {
+          id: "b2",
+          type: "COLUMNS",
+          columns: [
+            [
+              {
+                id: "c1",
+                type: "BUTTONS",
+                buttons: [{ label: { en: "Go", zz: "Go ZZ" }, href: "/help", style: "primary" }],
+              },
+            ],
+          ],
+        },
+      ],
+    },
+    {
+      ownerKey: "page:untouched",
+      blocks: [{ id: "b3", type: "RICH_TEXT", text: { en: "Untouched" } }],
+    },
+  ]);
+  mocks.findManyPolicyDocument.mockResolvedValue([
+    {
+      slug: "tutee-policy",
+      locale: "zz",
+      title: "ZZ Policy",
+      body: "Body ZZ",
+      version: "1",
+    },
+  ]);
+
+  await expect(makeCaller().deleteLanguage({ code: "zz" })).resolves.toEqual({
+    ok: true,
+  });
+
+  const lockKeys = mocks.executeRaw.mock.calls
+    .map((call): unknown => call[1])
+    .filter((arg): arg is string => typeof arg === "string");
+  expect(lockKeys).toEqual([
+    "identity:username-namespace",
+    "translation:destinations",
+    "i18n:languages",
+    "policy:tutee-policy",
+    "policy:tutor-policy",
+  ]);
+  expect(mocks.deleteManyOverride).toHaveBeenCalledWith({
+    where: { locale: "zz" },
+  });
+  expect(mocks.deleteManyHomeContent).toHaveBeenCalledWith({
+    where: { locale: "zz" },
+  });
+  expect(mocks.deleteManyNewsTranslation).toHaveBeenCalledWith({
+    where: { locale: "zz" },
+  });
+  expect(mocks.deleteManySectionTranslation).toHaveBeenCalledWith({
+    where: { locale: "zz" },
+  });
+  expect(mocks.updateCustomPage).toHaveBeenCalledTimes(1);
+  expect(mocks.updateCustomPage).toHaveBeenCalledWith({
+    where: { id: "page-with-zz" },
+    data: { title: { en: "About" } },
+  });
+  expect(mocks.updatePageLayout).toHaveBeenCalledTimes(1);
+  expect(mocks.updatePageLayout).toHaveBeenCalledWith({
+    where: { ownerKey: "landing" },
+    data: {
+      blocks: [
+        { id: "b1", type: "RICH_TEXT", text: { en: "Hello" } },
+        {
+          id: "b2",
+          type: "COLUMNS",
+          columns: [
+            [
+              {
+                id: "c1",
+                type: "BUTTONS",
+                buttons: [{ label: { en: "Go" }, href: "/help", style: "primary" }],
+              },
+            ],
+          ],
+        },
+      ],
+    },
+  });
+  expect(mocks.createManyPolicyArchive).toHaveBeenCalledWith({
+    data: [
+      {
+        slug: "tutee-policy",
+        locale: "zz",
+        title: "ZZ Policy",
+        body: "Body ZZ",
+        version: "1",
+        archivedByName: "Head",
+      },
+    ],
+  });
+  expect(mocks.deleteManyPolicyDocument).toHaveBeenCalledWith({
+    where: { locale: "zz" },
+  });
+  expect(mocks.deleteManyLang).toHaveBeenCalledWith({
+    where: { code: "zz", builtIn: false },
+  });
+  expect(mocks.invalidateLanguagesCache).toHaveBeenCalledOnce();
+  expect(mocks.invalidateMessageOverridesCache).toHaveBeenCalledWith("zz");
+  expect(mocks.invalidateHomeCache).toHaveBeenCalledOnce();
+});
+
+it.each(["en", "zh", "EN", " zh ", "Fr"])(
+  "deleteLanguage refuses built-in locale variant %s without touching storage",
+  async (code) => {
+    await expect(makeCaller().deleteLanguage({ code })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(mocks.deleteManyOverride).not.toHaveBeenCalled();
+    expect(mocks.deleteManyHomeContent).not.toHaveBeenCalled();
+    expect(mocks.deleteManyLang).not.toHaveBeenCalled();
+    expect(mocks.invalidateHomeCache).not.toHaveBeenCalled();
+  },
+);
