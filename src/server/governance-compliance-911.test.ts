@@ -199,10 +199,15 @@ describe("Issue #911 governance & compliance guards", () => {
     const actor = activeActor("ADMIN");
     const dbMock = {
       user: { findUnique: vi.fn().mockResolvedValue(actor) },
+      $queryRaw: vi.fn().mockImplementation(async () => {
+        lockOrder.push("user-row-share");
+        return [{ id: actor.id }];
+      }),
       programFeature: {
-        findMany: vi
-          .fn()
-          .mockResolvedValue([{ key: "SERVICE_HOURS", enabled: true }]),
+        findMany: vi.fn().mockImplementation(async () => {
+          lockOrder.push("read-features");
+          return [{ key: "SERVICE_HOURS", enabled: true }];
+        }),
       },
       term: {
         findFirst: vi.fn().mockImplementation(async () => {
@@ -228,9 +233,15 @@ describe("Issue #911 governance & compliance guards", () => {
       reason: "Test",
     });
     const periodLockIdx = lockOrder.indexOf("entity:program:period");
+    const nsLockIdx = lockOrder.indexOf("username-namespace");
+    const actorLockIdx = lockOrder.indexOf("user-row-share");
+    const featuresIdx = lockOrder.indexOf("read-features");
     const readPeriodIdx = lockOrder.indexOf("read-active-period");
     expect(periodLockIdx).toBeGreaterThanOrEqual(0);
-    expect(readPeriodIdx).toBeGreaterThan(periodLockIdx);
+    expect(nsLockIdx).toBeGreaterThan(periodLockIdx);
+    expect(actorLockIdx).toBeGreaterThan(nsLockIdx);
+    expect(featuresIdx).toBeGreaterThan(actorLockIdx);
+    expect(readPeriodIdx).toBeGreaterThan(featuresIdx);
   });
 
   it("enforces CREW feature and school participation in admin.setCrewStatus when activating", async () => {
