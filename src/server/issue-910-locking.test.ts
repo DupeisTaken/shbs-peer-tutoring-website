@@ -311,9 +311,11 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
     expect(stored?.codeHash).toBe("newer-concurrent-hash");
   });
 
-  it("student-continuation rejects VIEWER inside transaction after locking User row and never escalates role", async () => {
+  it("student-continuation rejects VIEWER in lock-free read-only reads and locks User row on cached write replay without escalating role", async () => {
     const queryRawCalls: string[] = [];
+    const executeRawSql: string[] = [];
     const lockKeys: string[] = [];
+    const isolations: Array<string | undefined> = [];
     const viewerUser = {
       id: "viewer-1",
       role: "VIEWER",
@@ -323,8 +325,14 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
       email: "viewer@example.test",
       academicProfile: null,
     };
+    const lockRecorder = makeLockRecorder(lockKeys);
     const tx = {
-      $executeRaw: makeLockRecorder(lockKeys),
+      $executeRaw: vi.fn(
+        async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          executeRawSql.push(strings.join("?"));
+          return lockRecorder(strings, ...values);
+        },
+      ),
       $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
         queryRawCalls.push(strings.join("?"));
         return [{ id: "viewer-1" }];
@@ -338,24 +346,41 @@ describe("Issue #910 concurrency, locking, and continuation guards", () => {
       },
     };
     const db = {
-      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) =>
-        fn(tx),
+      $transaction: vi.fn(
+        async (
+          fn: (client: typeof tx) => Promise<unknown>,
+          options?: { isolationLevel?: string },
+        ) => {
+          isolations.push(options?.isolationLevel);
+          return fn(tx);
+        },
       ),
       studentSurvey: {
         findMany: vi.fn().mockResolvedValue([]),
       },
     };
 
+    // Read-only continuationStatus runs in RepeatableRead READ ONLY with zero locks.
     await expect(continuationStatus(db as never, "viewer-1")).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
-    expect(queryRawCalls.some((sql) => sql.includes("FOR SHARE"))).toBe(true);
+    expect(isolations).toEqual(["RepeatableRead"]);
+    expect(executeRawSql).toContain("SET TRANSACTION READ ONLY");
+    expect(lockKeys).toEqual([]);
+    expect(queryRawCalls.some((sql) => sql.includes("FOR SHARE"))).toBe(false);
 
+    // Read-only continuationReceipt rejects VIEWER in READ ONLY BEFORE any advisory lock.
     queryRawCalls.length = 0;
+    executeRawSql.length = 0;
+    lockKeys.length = 0;
+    isolations.length = 0;
     await expect(
       continuationReceipt(db as never, "viewer-1", "client-key-1"),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(queryRawCalls.some((sql) => sql.includes("FOR SHARE"))).toBe(true);
+    expect(isolations).toEqual([undefined]);
+    expect(executeRawSql).toContain("SET TRANSACTION READ ONLY");
+    expect(lockKeys).toEqual([]);
+    expect(queryRawCalls.some((sql) => sql.includes("FOR SHARE"))).toBe(false);
 
     // Fresh joinContinuation rejects VIEWER immediately without locking User FOR UPDATE
     // ahead of lockStudentRequestReview (preserving deadlock-free ordering with legacy writers).
