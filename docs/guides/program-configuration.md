@@ -72,7 +72,7 @@ See [approval-policy.ts](../../src/lib/approval-policy.ts).
 | Purpose | User entry | Management entry / outcome |
 | --- | --- | --- |
 | Help & guides | **Help Center** (`/help`) | Top-bar **Help Center** (`/help#handbooks`, or direct `/admin/help`) for bilingual Geist PDF role handbooks |
-| Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **Action Queue → Signup Requests** (`/admin/requests`): verify demand, match by original priority |
+| Request tutoring | `/tutee-signup` (`/tutee`, `/signup` redirect) → 4-digit mailbox code → receipt popup → `/register-account` | **Action Queue → Signup Requests** (`/admin/requests`): inspect **Details** (submission, contact, missing-phone warnings, availability grid) and **Actions** (**View account**, **Resend setup link**, **Edit signup answers**, **Flag invalid**), verify demand, match by original priority |
 | Become a tutor | `/tutor-signup` (`/tutor` redirects) | **Action Queue → Tutor Applications**: assign qualified panel/chair, interview, vote and record completion |
 | Accept an invitation | `/register-account` (`/register` redirects) or signed-in **Add access** | **Members → Registration Codes** and **Users & Roles**; codes alone never grant access without verification and review |
 | Participate as a tutee | `/student` (Dashboard, Schedule, Requests, Attendance, Support; Messages at `/messages` and Account Settings at `/my-account`) | **Members → Tutee Roster**, **Sessions → Pairings** / **Tutee Discipline**, **Action Queue → Tutee Withdrawals** |
@@ -135,6 +135,7 @@ and mutations without erasing historical records. See
 | --- | --- |
 | Program timezone | Admin/Head apply supported IANA zone; Coordinator proposes; initial/cached read failures keep the section heading with read-only Retry without overwriting drafts ([details](#program-time-zone)) |
 | Recruitment windows | Independent active-period Tutor and Tutee windows ([details](#tutor-and-tutee-recruitment-windows)) |
+| Signup forms & tutee contact options | **Configuration → Signup Forms** (`/admin/signup-forms`): per-form **Required / Optional / Hidden** fields for **Tutee signup** and **Tutor signup**, plus **Contact Methods and Samples** on the **Tutee signup** tab (customize **Phone Sample** and **Default Contact Sample** placeholders, edit built-in methods or add custom **Selectable Contact Methods** (1–12 total) with optional per-method **Sample Placeholder** and **Requires phone number** rules, reorder/remove methods, or **Restore Defaults**; Admin/Head apply directly, Coordinators propose via **Management Actions**; governs new submissions immediately without altering existing submissions) |
 | Names and grades | Offered grades, **Use preferred names**, **Show names in another language**, and per-account-type Required/Optional/Hidden name rules ([name fields](user-guide.md#names-and-academic-details), [reference](../reference/name-fields.md)) |
 | Catalogues | **Subjects & Levels** (distinguishes loading/empty/failed reads with read-only Retry and locks edits during cached or post-save refresh recovery), **Time Slots**, **Rooms** |
 | Policy versions | Published database revisions in **Policy Documents**; repo drafts never auto-publish |
@@ -602,11 +603,12 @@ Available only after an official Q1 → Q2 or Q3 → Q4 refresh in quarter mode:
   answers actually change). Routine detail, availability and unassigned-choice
   changes belong in student self-edits; scheduling mismatches and drops belong
   in tutor schedule-conflict review or reviewed withdrawal workflows.
-  Management **Edit signup answers** (`/admin/requests`) is a **last-resort
-  override** reserved for extraordinary cases or administrative corrections
-  (classified as a reversal: Admin/Head apply after a 5-second timed consequence
-  review; Coordinators can only propose; removing an assigned subject releases
-  its current assignment while keeping historical sessions and signed evidence).
+  Management **Actions → Edit signup answers** (also linked from the **Details**
+  dialog footer on `/admin/requests`) is a **last-resort override** reserved for
+  extraordinary cases or administrative corrections (classified as a reversal:
+  Admin/Head apply after a 5-second timed consequence review; Coordinators can
+  only propose; removing an assigned subject releases its current assignment
+  while keeping historical sessions and signed evidence).
 
 | Tutee request event | Identity & consent | Priority, deadline & records |
 | --- | --- | --- |

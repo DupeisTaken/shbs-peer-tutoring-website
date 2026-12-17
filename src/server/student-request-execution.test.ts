@@ -9,6 +9,8 @@ import { applyScheduleRejection, assignStudentRequest, resolveStudentReview, stu
 import { currentPolicy } from "./policy-acceptance";
 import { lockEntity } from "./transactions";
 import { transferredPlanIsCurrent } from "./participant-execution";
+import { reconcileStudentContinuations } from "./student-continuation-assignment";
+import { applyQuarterWithdrawal, lockQuarterWithdrawalScope } from "./student-quarter-withdrawal";
 import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -307,4 +309,215 @@ it("admits a fresh exact independent request on a canonical profile with closed 
   await db.$transaction((tx) => releaseStudentRequestExecution(tx, b, { pairingId }));
   await expect(db.$transaction((tx) => admitStudentRequestExecution(tx, b, pairingId, "canonical"))).rejects.toMatchObject({ code: "CONFLICT" });
   await expect(db.pairingTutee.create({ data: { pairingId, tuteeId: "canonical" } })).rejects.toThrow(/Closed or expired student request/);
+});
+
+it("transitions affected ASSIGNED StudentContinuationAssignment rows to RELEASED without triggering spurious reconciliation notices (#1294)", async () => {
+  const a = await request("a");
+  await db.pairing.create({
+    data: {
+      id: "second-pairing",
+      tutorId: "tutor",
+      termId: "term",
+      subject: "Physics",
+      dayOfWeek: 3,
+      startMin: 600,
+      endMin: 660,
+      scheduleConfirmed: true,
+      tutees: { create: { tuteeId: "canonical" } },
+    },
+  });
+  await db.$transaction(async (tx) => {
+    await recordStudentRequestExecution(tx, a, "shared", "canonical");
+    await recordStudentRequestExecution(tx, a, "second-pairing", "canonical");
+  });
+  const snapshot = {
+    tutorId: "tutor",
+    subject: "Mathematics",
+    sourceGroupId: null,
+    dayOfWeek: 1,
+    startMin: 600,
+    endMin: 660,
+    timeSlotId: null,
+  };
+  await db.studentContinuationAssignment.createMany({
+    data: [
+      {
+        id: "cont-shared",
+        surveyId: a.id,
+        sourcePairingId: "prior-shared",
+        sourceTuteeId: "original-a",
+        targetTermId: "term",
+        targetPairingId: "shared",
+        tuteeId: "original-a",
+        tutorId: "tutor",
+        status: "ASSIGNED",
+        assignedAt: originalTime,
+        snapshot,
+      },
+      {
+        id: "cont-second",
+        surveyId: a.id,
+        sourcePairingId: "prior-second",
+        sourceTuteeId: "original-a",
+        targetTermId: "term",
+        targetPairingId: "second-pairing",
+        tuteeId: "original-a",
+        tutorId: "tutor",
+        status: "ASSIGNED",
+        assignedAt: originalTime,
+        snapshot: { ...snapshot, subject: "Physics", dayOfWeek: 3 },
+      },
+      {
+        id: "cont-unassigned",
+        surveyId: a.id,
+        sourcePairingId: "prior-unassigned",
+        sourceTuteeId: "original-a",
+        targetTermId: "term",
+        targetPairingId: null,
+        tuteeId: "original-a",
+        tutorId: "tutor",
+        status: "UNASSIGNED",
+        reason: "ROOM_UNAVAILABLE",
+        snapshot,
+      },
+    ],
+  });
+
+  const releaseOneTime = new Date("2026-09-02T00:00:00Z");
+  await db.$transaction((tx) =>
+    releaseStudentRequestExecution(tx, a, {
+      pairingId: "shared",
+      now: releaseOneTime,
+      unassignedStatus: "PENDING",
+    }),
+  );
+  expect(
+    await db.studentContinuationAssignment.findUnique({ where: { id: "cont-shared" } }),
+  ).toMatchObject({ status: "RELEASED", reason: "RELEASED", releasedAt: releaseOneTime });
+  expect(
+    await db.studentContinuationAssignment.findUnique({ where: { id: "cont-second" } }),
+  ).toMatchObject({ status: "ASSIGNED", reason: null, releasedAt: null });
+  expect(
+    await db.studentContinuationAssignment.findUnique({ where: { id: "cont-unassigned" } }),
+  ).toMatchObject({ status: "UNASSIGNED", reason: "ROOM_UNAVAILABLE", releasedAt: null });
+
+  const releaseAllTime = new Date("2026-09-03T00:00:00Z");
+  await db.$transaction((tx) =>
+    releaseStudentRequestExecution(tx, a, { now: releaseAllTime }),
+  );
+  expect(
+    await db.studentContinuationAssignment.findUnique({ where: { id: "cont-second" } }),
+  ).toMatchObject({ status: "RELEASED", reason: "RELEASED", releasedAt: releaseAllTime });
+  expect(
+    await db.studentContinuationAssignment.findUnique({ where: { id: "cont-unassigned" } }),
+  ).toMatchObject({ status: "UNASSIGNED", reason: "ROOM_UNAVAILABLE", releasedAt: null });
+
+  expect(await reconcileStudentContinuations(db, releaseAllTime)).toEqual({ released: 0 });
+  expect(
+    await db.notification.count({ where: { event: "student_continuation_released" } }),
+  ).toBe(0);
+});
+
+it("manual quarter withdrawal releases disbanded pairing room reservations while keeping intact pairings unaffected (#1295)", async () => {
+  await db.room.createMany({
+    data: [
+      { id: "room-disbanded", name: "Room Disbanded" },
+      { id: "room-intact", name: "Room Intact" },
+    ],
+  });
+  await db.tutee.createMany({
+    data: [
+      { id: "manual-tutee", englishName: "Manual Tutee", status: "ACTIVE", intakeTermId: "term" },
+      { id: "peer-tutee", englishName: "Peer Tutee", status: "ACTIVE", intakeTermId: "term" },
+    ],
+  });
+  await db.user.createMany({
+    data: [
+      { id: "manual-owner", name: "Manual Tutee", email: "manual@example.test", role: "STUDENT", tuteeMember: true, studentId: "manual-tutee" },
+      { id: "reviewer", name: "Reviewer", email: "reviewer@example.test", role: "ADMIN" },
+    ],
+  });
+  await db.pairing.createMany({
+    data: [
+      {
+        id: "manual-disbanded",
+        tutorId: "tutor",
+        termId: "term",
+        subject: "Chemistry",
+        dayOfWeek: 2,
+        startMin: 600,
+        endMin: 660,
+        scheduleConfirmed: true,
+        roomId: "room-disbanded",
+        roomNeedsAssignment: false,
+        roomVersion: 2,
+      },
+      {
+        id: "manual-shared",
+        tutorId: "tutor",
+        termId: "term",
+        subject: "Biology",
+        dayOfWeek: 4,
+        startMin: 600,
+        endMin: 660,
+        scheduleConfirmed: true,
+        roomId: "room-intact",
+        roomNeedsAssignment: false,
+        roomVersion: 5,
+      },
+    ],
+  });
+  await db.pairingTutee.createMany({
+    data: [
+      { pairingId: "manual-disbanded", tuteeId: "manual-tutee" },
+      { pairingId: "manual-shared", tuteeId: "manual-tutee" },
+      { pairingId: "manual-shared", tuteeId: "peer-tutee" },
+    ],
+  });
+  const review = await db.studentRequestReview.create({
+    data: {
+      id: "manual-withdrawal-review",
+      legacyTuteeId: "manual-tutee",
+      legacyIntakeTermId: "term",
+      kind: "STUDENT_ABORT",
+      requestedByUserId: "manual-owner",
+      reason: "Leaving this quarter",
+    },
+  });
+
+  const beforeDisbanded = await db.pairing.findUniqueOrThrow({
+    where: { id: "manual-disbanded" },
+    select: { roomVersion: true },
+  });
+  const beforeShared = await db.pairing.findUniqueOrThrow({
+    where: { id: "manual-shared" },
+    select: { roomVersion: true },
+  });
+
+  const now = new Date("2026-09-05T00:00:00Z");
+  await db.$transaction(async (tx) => {
+    const scope = await lockQuarterWithdrawalScope(tx, { reviewId: review.id });
+    await applyQuarterWithdrawal(tx, scope, { actorId: "reviewer", now });
+  });
+
+  expect(await db.tutee.findUnique({ where: { id: "manual-tutee" } })).toMatchObject({
+    status: "INACTIVE",
+  });
+  // PairingTutee DELETE trigger bumps roomVersion (+1) and releaseDisbandedPairingReservations bumps it again (+1).
+  expect(await db.pairing.findUnique({ where: { id: "manual-disbanded" } })).toMatchObject({
+    scheduleConfirmed: false,
+    roomId: null,
+    roomNeedsAssignment: false,
+    roomShortageKey: null,
+    roomVersion: beforeDisbanded.roomVersion + 2,
+  });
+  // Intact shared pairing gets only the PairingTutee DELETE trigger bump (+1); room reservation stays intact.
+  expect(await db.pairing.findUnique({ where: { id: "manual-shared" } })).toMatchObject({
+    scheduleConfirmed: true,
+    roomId: "room-intact",
+    roomVersion: beforeShared.roomVersion + 1,
+  });
+  expect(
+    await db.pairingTutee.findMany({ where: { pairingId: "manual-shared" }, select: { tuteeId: true } }),
+  ).toEqual([{ tuteeId: "peer-tutee" }]);
 });

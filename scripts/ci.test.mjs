@@ -1379,11 +1379,78 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     /^sha512-/,
   );
 
+  const validateStep = helpWorkflow.jobs.bake.steps.find(
+    (step) => step.name === "Validate workflow inputs",
+  );
+  assert.ok(validateStep, "help-assets.yml must validate workflow inputs");
+  assert.equal(
+    validateStep.env?.INPUT_LOCALES,
+    "${{ inputs.locales || 'en,zh' }}",
+  );
+  assert.equal(
+    validateStep.env?.WILL_PUBLISH_RELEASE,
+    "${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true) }}",
+  );
+  assert.equal(
+    validateStep.env?.INPUT_EXPORT_MARKDOWN,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown == true }}",
+  );
+  const localeRegexMatch = validateStep.run.match(
+    /\[\[ ! "\$INPUT_LOCALES" =~ ([^\s]+) \]\]/,
+  );
+  assert.ok(
+    localeRegexMatch,
+    "Validate workflow inputs must guard INPUT_LOCALES with an explicit regex",
+  );
+  const localeRegex = new RegExp(localeRegexMatch[1]);
+  for (const valid of ["en", "zh", "en,zh", "zh,en"]) {
+    assert.equal(localeRegex.test(valid), true, `valid locale input: ${valid}`);
+  }
+  for (const invalid of [
+    "",
+    " ",
+    "fr",
+    "en,fr",
+    "fr,zh",
+    "en,en",
+    "zh,zh",
+    "en,zh,en",
+    "en,",
+    ",zh",
+    "en,,zh",
+    "en, zh",
+    "EN",
+    "zh-CN",
+  ]) {
+    assert.equal(
+      localeRegex.test(invalid),
+      false,
+      `invalid locale input must be rejected: ${JSON.stringify(invalid)}`,
+    );
+  }
+  assert.match(
+    validateStep.run,
+    /\$WILL_PUBLISH_RELEASE" == "true" && "\$INPUT_LOCALES" != "en,zh" && "\$INPUT_LOCALES" != "zh,en"/,
+    "partial-locale main publish_release dispatches must fail fast in Validate workflow inputs",
+  );
+  assert.match(
+    validateStep.run,
+    /\$INPUT_EXPORT_MARKDOWN" == "true" && "\$INPUT_LOCALES" != "en,zh" && "\$INPUT_LOCALES" != "zh,en"/,
+    "partial-locale export_markdown dispatches must fail fast in Validate workflow inputs",
+  );
+
   const verifyStep = helpWorkflow.jobs.bake.steps.find((step) =>
     step.name.includes("Verify baked screenshot manifest"),
   );
   assert.ok(verifyStep);
-  assert.match(verifyStep.run, /check-help-captures\.ts --require-captures/);
+  assert.equal(
+    verifyStep.env?.INPUT_LOCALES,
+    "${{ inputs.locales || 'en,zh' }}",
+  );
+  assert.match(
+    verifyStep.run,
+    /check-help-captures\.ts --require-captures --locales="\$INPUT_LOCALES"/,
+  );
   const packageStep = helpWorkflow.jobs.bake.steps.find((step) =>
     step.name.includes("Package baked runtime screenshot bundle"),
   );
@@ -1395,8 +1462,38 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   assert.equal(helpPublish.needs, "bake");
   assert.equal(
     helpPublish.if,
-    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)",
+    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.publish_release == true && (inputs.locales == '' || inputs.locales == 'en,zh' || inputs.locales == 'zh,en')))",
   );
+  const evaluateHelpPublishIf = ({
+    ref = "refs/heads/main",
+    eventName = "push",
+    publishRelease = true,
+    locales = "en,zh",
+  }) =>
+    Boolean(
+      vm.runInNewContext(helpPublish.if, {
+        github: { ref, event_name: eventName },
+        inputs: { publish_release: publishRelease, locales },
+      }),
+    );
+  for (const [scenario, expected] of [
+    [{ eventName: "push", locales: "" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "en,zh" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "zh,en" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "zh" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "en" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "fr" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: false, locales: "en,zh" }, false],
+    [{ ref: "refs/heads/feature", eventName: "workflow_dispatch", publishRelease: true, locales: "en,zh" }, false],
+    [{ ref: "refs/heads/feature", eventName: "workflow_dispatch", publishRelease: true, locales: "zh" }, false],
+  ]) {
+    assert.equal(
+      evaluateHelpPublishIf(scenario),
+      expected,
+      JSON.stringify(scenario),
+    );
+  }
   assert.deepEqual(helpPublish.permissions, {
     contents: "write",
     actions: "write",
