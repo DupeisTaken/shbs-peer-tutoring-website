@@ -83,7 +83,7 @@ import {
   hasEnoughTuteeAvailabilitySlots,
 } from "~/lib/student-signup";
 import { recordDomainAudit } from "./audit/evidence";
-import { getProgramTimingSettings } from "./program/timing-settings";
+import { getProgramTimingSettings } from "./program/timing-settings-reader";
 import {
   canReopenSubjectDrop,
   canRequestSubjectDrop,
@@ -2209,7 +2209,7 @@ export async function studentRequestRows(
       });
       if (!term) return [];
       const owned = userId ? await ownedStudentIds(tx, userId) : null;
-      const [rows, subjects, profiles, slots, signupSettingsBundle, timing] =
+      const [rows, subjects, profiles, slots, signupSettingsBundle] =
         await Promise.all([
           tx.studentSurvey.findMany({
             where: {
@@ -2237,10 +2237,9 @@ export async function studentRequestRows(
             orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
           }),
           getSignupSettingsBundle(tx),
-          getProgramTimingSettings(tx),
         ]);
       const timingMeta: { subjectDropCooldownDays?: number } = {
-        subjectDropCooldownDays: timing.subjectDropCooldownDays,
+        subjectDropCooldownDays: signupSettingsBundle.subjectDropCooldownDays,
       };
       const reviewPairingIds = [
         ...new Set(

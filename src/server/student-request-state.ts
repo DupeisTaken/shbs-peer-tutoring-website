@@ -33,7 +33,7 @@ import {
   type TransactionDb,
 } from "./transactions";
 
-import { getProgramTimingSettings } from "~/server/program/timing-settings";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { signupVerificationWindowMs } from "~/lib/program-timing";
 
 export const VERIFICATION_WEEK_MS = 7 * 24 * 60 * 60_000;

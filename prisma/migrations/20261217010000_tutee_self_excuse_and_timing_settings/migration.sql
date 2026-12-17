@@ -45,6 +45,11 @@ CREATE UNIQUE INDEX "SessionTuteeExcuse_cohortId_tuteeId_key" ON "SessionTuteeEx
 CREATE INDEX "SessionTuteeExcuse_tuteeId_submittedAt_idx" ON "SessionTuteeExcuse"("tuteeId", "submittedAt");
 CREATE INDEX "SessionTuteeExcuse_cohortId_status_idx" ON "SessionTuteeExcuse"("cohortId", "status");
 
+-- Attach causal recovery change-journal trigger to SessionTuteeExcuse.
+CREATE TRIGGER recovery_change_journal
+  AFTER INSERT OR UPDATE OR DELETE ON "SessionTuteeExcuse"
+  FOR EACH ROW EXECUTE FUNCTION recovery_capture_change();
+
 -- Align SQL notification topic routing and email context with tutee self-excuse events.
 CREATE OR REPLACE FUNCTION notification_topic(evt TEXT, recipient_role TEXT, target TEXT) RETURNS TEXT LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN

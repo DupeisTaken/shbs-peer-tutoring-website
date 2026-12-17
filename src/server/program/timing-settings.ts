@@ -1,6 +1,5 @@
 import { TRPCError } from "@trpc/server";
 import {
-  DEFAULT_PROGRAM_TIMING_SETTINGS,
   setProgramTimingSettingsInputSchema,
   type SetProgramTimingSettingsInput,
   type VersionedProgramTimingSettings,
@@ -9,60 +8,9 @@ import { recordAudit } from "~/server/audit/log";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { assertNextRecruitmentActor } from "~/server/program/next-recruitment";
 import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
+import { getProgramTimingSettings } from "./timing-settings-reader";
 
-const TIMING_SELECT = {
-  tuteeSessionExcuseCutoffHours: true,
-  meetingExcuseCutoffMinutes: true,
-  sessionResponseWindowHours: true,
-  cardAppealWindowSchoolDays: true,
-  subjectDropCooldownDays: true,
-  optOutCooldownDays: true,
-  signupVerificationWindowDays: true,
-  tuteeConsecutiveExcuseAlertThreshold: true,
-  timingIntervalsVersion: true,
-} as const;
-
-export async function getProgramTimingSettings(
-  db: DomainDb,
-): Promise<VersionedProgramTimingSettings> {
-  if (typeof db.programSettings?.findUnique !== "function") {
-    return {
-      ...DEFAULT_PROGRAM_TIMING_SETTINGS,
-      version: 0,
-    };
-  }
-  const row = await db.programSettings.findUnique({
-    where: { id: "program" },
-    select: TIMING_SELECT,
-  });
-  return {
-    tuteeSessionExcuseCutoffHours:
-      row?.tuteeSessionExcuseCutoffHours ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
-    meetingExcuseCutoffMinutes:
-      row?.meetingExcuseCutoffMinutes ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.meetingExcuseCutoffMinutes,
-    sessionResponseWindowHours:
-      row?.sessionResponseWindowHours ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours,
-    cardAppealWindowSchoolDays:
-      row?.cardAppealWindowSchoolDays ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.cardAppealWindowSchoolDays,
-    subjectDropCooldownDays:
-      row?.subjectDropCooldownDays ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.subjectDropCooldownDays,
-    optOutCooldownDays:
-      row?.optOutCooldownDays ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.optOutCooldownDays,
-    signupVerificationWindowDays:
-      row?.signupVerificationWindowDays ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.signupVerificationWindowDays,
-    tuteeConsecutiveExcuseAlertThreshold:
-      row?.tuteeConsecutiveExcuseAlertThreshold ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeConsecutiveExcuseAlertThreshold,
-    version: row?.timingIntervalsVersion ?? 0,
-  };
-}
+export { getProgramTimingSettings };
 
 export async function saveProgramTimingSettings(
   db: DomainDb,

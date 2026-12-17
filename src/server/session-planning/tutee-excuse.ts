@@ -15,7 +15,7 @@ import {
 } from "~/server/notifications/create";
 import { requirePolicy } from "~/server/policy-acceptance";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
-import { getProgramTimingSettings } from "~/server/program/timing-settings";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { ownedStudentIds } from "~/server/student-ownership";

@@ -23,7 +23,7 @@ import {
 import { recordAudit } from "./audit/log";
 import { withRecoveryDeliverySource } from "./recovery/delivery-effects";
 
-import { getProgramTimingSettings } from "~/server/program/timing-settings";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { optOutCooldownMs } from "~/lib/program-timing";
 
 type Member = { kind: "tutor" | "crew"; id: string };

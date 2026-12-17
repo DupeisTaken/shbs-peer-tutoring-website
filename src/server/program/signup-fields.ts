@@ -1,4 +1,5 @@
 import type { PrismaClient } from "../../../generated/prisma";
+import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { signupSettings } from "~/lib/signup-fields";
 import { tuteeContactConfig } from "~/lib/signup-contact-config";
 
@@ -31,5 +32,8 @@ export async function getSignupSettingsBundle(
     hasStoredContactConfig,
     secondaryEmailBindingEnabled:
       settings?.secondaryEmailBindingEnabled ?? true,
+    subjectDropCooldownDays:
+      settings?.subjectDropCooldownDays ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.subjectDropCooldownDays,
   };
 }
