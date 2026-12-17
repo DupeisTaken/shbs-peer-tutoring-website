@@ -212,8 +212,16 @@
     "submitExcuse": "提交请假",
     "excuseReasonLabel": "请假原因",
     "excuseReasonRequired": "请填写请假原因。",
-    "excuseOnTimeHelp": "提前至少 {hours} 小时提交将立即记为请假并通知辅导伙伴。",
-    "excuseLateHelp": "距辅导开始不足 {hours} 小时，此次逾期请假将发送给辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
+    "excuseOnTimeBeforeStartHelp": "在辅导开始前提交将立即记为请假并通知辅导伙伴。",
+    "excuseLateAfterStartHelp": "本次辅导已开始，此次逾期请假将发送给辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
+    "excuseOnTimeDayBeforeAtTimeHelp": "在辅导前一天 {time} 前提交将立即记为请假并通知辅导伙伴。",
+    "excuseLateDayBeforeAtTimeHelp": "已过辅导前一天 {time} 的提前请假截止时间，此次逾期请假将发送给辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
+    "excuseOnTimeBeforeDayHelp": "在辅导日期之前提交将立即记为请假并通知辅导伙伴。",
+    "excuseLateBeforeDayHelp": "辅导当日提交的请假需由辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "在辅导前至少 {days} 天的 {time} 前提交将立即记为请假并通知辅导伙伴。",
+    "excuseLateDaysBeforeAtTimeHelp": "已过提前请假截止时间（辅导前 {days} 天 {time}），此次逾期请假将发送给辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
+    "excuseOnTimeDaysBeforeHelp": "在辅导前至少 {days} 天提交将立即记为请假并通知辅导伙伴。",
+    "excuseLateDaysBeforeHelp": "已过提前请假截止时间（辅导前 {days} 天），此次逾期请假将发送给辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
     "tuteeExcuseActiveTitle": "已请假",
     "tuteeExcusePendingTitle": "逾期请假待辅导伙伴审核",
     "tuteeExcuseDeclinedTitle": "逾期请假未获批准",
@@ -5151,6 +5159,9 @@
         "reopenEligibleAt": "可重新开启时间",
         "reopenedAt": "重新开启时间",
         "tuteeSessionExcuseCutoffHours": "学习伙伴辅导请假提前截止时间（小时）",
+        "tuteeSessionExcuseCutoffDays": "学习伙伴辅导请假提前天数",
+        "tuteeSessionExcuseCutoffTimeEnabled": "启用学习伙伴请假具体截止时刻",
+        "tuteeSessionExcuseCutoffMinutes": "学习伙伴请假截止时刻（当日分钟数）",
         "meetingExcuseCutoffMinutes": "辅导伙伴会议请假提前截止时间（分钟）",
         "sessionResponseWindowHours": "调课与加课方案回复期限（小时）",
         "cardAppealWindowSchoolDays": "纪律卡片申诉期限（上课日）",
@@ -9543,6 +9554,7 @@
     "saved": "时间间隔设置已保存。",
     "readOnly": "仅管理人员可修改时间间隔设置。",
     "rangeError": "请输入 {min} 到 {max} {unit} 之间的整数。",
+    "timeError": "请输入有效的 24 小时制时间（HH:MM）。",
     "units": {
       "hours": "小时",
       "minutes": "分钟",
@@ -9551,9 +9563,16 @@
       "sessions": "次连续辅导"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
-        "label": "学习伙伴辅导请假提前截止时间",
-        "help": "学习伙伴无需辅导伙伴批准即可自助请假的提前小时数（填 0 表示辅导开始前随时可自助请假）。"
+      "tuteeSessionExcuseCutoffDays": {
+        "label": "学习伙伴辅导请假提前天数",
+        "help": "学习伙伴无需辅导伙伴批准即可自助请假的提前自然日数（1 表示辅导前一天；0 表示辅导开始前随时可自助请假）。"
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "学习伙伴辅导请假截止时刻",
+        "toggleLabel": "在截止日启用具体截止时刻",
+        "helpEnabled": "提前请假须在项目时区下截止日该时刻前提交。",
+        "helpDisabled": "未设置具体时刻——截止日 23:59 前均可提交提前请假。",
+        "helpZeroDays": "当请假提前天数至少为 1 天时生效。"
       },
       "meetingExcuseCutoffMinutes": {
         "label": "辅导伙伴会议请假提前截止时间",

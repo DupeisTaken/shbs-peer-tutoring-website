@@ -4,6 +4,7 @@ const TIME_ZONE_CACHE_LIMIT = 64;
 const PARSER_CACHE_LIMIT = 1024;
 const validTimeZones = new Map<string, true>();
 const dateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
+const wallClockFormatters = new Map<string, Intl.DateTimeFormat>();
 
 /** Bound reusable Intl state even when callers supply many different zones. */
 function remember<K, V>(cache: Map<K, V>, key: K, value: V, limit: number) {
@@ -66,6 +67,42 @@ export function programMinuteOfDay(
 ): number {
   const input = programDateTimeInput(date, timeZone);
   return Number(input.slice(11, 13)) * 60 + Number(input.slice(14, 16));
+}
+
+export function programWallClock(
+  date: Date,
+  timeZone = DEFAULT_TIME_ZONE,
+): {
+  dateKey: string;
+  minuteOfDay: number;
+  second: number;
+  millisecond: number;
+} {
+  const formatter =
+    wallClockFormatters.get(timeZone) ??
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    });
+  remember(wallClockFormatters, timeZone, formatter, TIME_ZONE_CACHE_LIMIT);
+  const parts = formatter.formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find((p) => p.type === type)!.value;
+  const hour = Number(get("hour")) % 24;
+  const minute = Number(get("minute"));
+  const second = Number(get("second"));
+  return {
+    dateKey: `${get("year")}-${get("month")}-${get("day")}`,
+    minuteOfDay: hour * 60 + minute,
+    second,
+    millisecond: date.getUTCMilliseconds(),
+  };
 }
 
 /** Convert a school wall-clock input to an instant without depending on the browser/VM zone.

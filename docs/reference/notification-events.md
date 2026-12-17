@@ -1221,7 +1221,7 @@ with the effective weekday localized by the shared formatter.
 ### tutee_session_excused
 
 - Recipient: Assigned active tutor for the scheduled session cohort.
-- Trigger: A tutee submits an advance self-excused absence on or before the configured session excuse cutoff (default 24 hours). [Emitter](../../src/server/session-planning/tutee-excuse.ts).
+- Trigger: A tutee submits an advance self-excused absence on or before the configured session excuse cutoff (default: by 22:00 the day before the session in the session/program time zone). [Emitter](../../src/server/session-planning/tutee-excuse.ts).
 - Category: Attendance. Authorized destination: `/schedule#session-<cohortId>`.
 
 | Language | Title | Description | Action |

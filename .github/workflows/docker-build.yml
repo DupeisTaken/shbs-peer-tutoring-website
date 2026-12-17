@@ -55,7 +55,7 @@ jobs:
           key: ${{ runner.os }}-lint-ts-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}
           restore-keys: ${{ runner.os }}-lint-ts-
       - name: Generate route types, lint and type-check
-        # Typed ESLint exhausted 6 GiB as the codebase grew; scope the verified 8 GiB heap to this check.
+        # Typed ESLint exhausted 6 GiB on cold full-repo runs; scope the bounded 8 GiB heap to this check.
         env:
           NODE_OPTIONS: --max-old-space-size=8192
         run: npm run check

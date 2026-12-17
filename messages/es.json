@@ -212,8 +212,16 @@
     "submitExcuse": "Enviar justificación",
     "excuseReasonLabel": "Motivo de la ausencia",
     "excuseReasonRequired": "Ingresa un motivo para tu ausencia.",
-    "excuseOnTimeHelp": "Enviar al menos {hours} horas antes de la sesión justifica tu ausencia al instante y notifica a tu tutor.",
-    "excuseLateHelp": "Esta sesión comienza en menos de {hours} horas. Tu justificación tardía se enviará a tu tutor para su aprobación.",
+    "excuseOnTimeBeforeStartHelp": "Enviar antes del inicio de la sesión justifica tu ausencia al instante y notifica a tu tutor.",
+    "excuseLateAfterStartHelp": "Esta sesión ya comenzó. Tu justificación tardía se enviará a tu tutor para su aprobación.",
+    "excuseOnTimeDayBeforeAtTimeHelp": "Enviar antes de las {time} del día anterior a la sesión justifica tu ausencia al instante y notifica a tu tutor.",
+    "excuseLateDayBeforeAtTimeHelp": "Ya pasó el límite de las {time} del día anterior. Tu justificación tardía se enviará a tu tutor para su aprobación.",
+    "excuseOnTimeBeforeDayHelp": "Enviar antes del día de la sesión justifica tu ausencia al instante y notifica a tu tutor.",
+    "excuseLateBeforeDayHelp": "Las justificaciones del mismo día requieren aprobación del tutor. Se enviará a tu tutor para revisión.",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "Enviar antes de las {time} al menos {days} días antes de la sesión justifica tu ausencia al instante y notifica a tu tutor.",
+    "excuseLateDaysBeforeAtTimeHelp": "Ya pasó el límite ({time}, {days} días antes de la sesión). Tu justificación tardía se enviará a tu tutor para su aprobación.",
+    "excuseOnTimeDaysBeforeHelp": "Enviar al menos {days} días antes de la sesión justifica tu ausencia al instante y notifica a tu tutor.",
+    "excuseLateDaysBeforeHelp": "Ya pasó el límite ({days} días antes de la sesión). Tu justificación tardía se enviará a tu tutor para su aprobación.",
     "tuteeExcuseActiveTitle": "Ausencia justificada",
     "tuteeExcusePendingTitle": "Justificación tardía pendiente de aprobación",
     "tuteeExcuseDeclinedTitle": "Justificación tardía rechazada",
@@ -5151,6 +5159,9 @@
         "reopenEligibleAt": "Fecha y hora de elegibilidad para reapertura",
         "reopenedAt": "Fecha y hora de reapertura",
         "tuteeSessionExcuseCutoffHours": "Límite de justificación de sesión (horas)",
+        "tuteeSessionExcuseCutoffDays": "Límite de justificación de sesión (días)",
+        "tuteeSessionExcuseCutoffTimeEnabled": "Hora límite de justificación activada",
+        "tuteeSessionExcuseCutoffMinutes": "Hora límite de justificación (minuto del día)",
         "meetingExcuseCutoffMinutes": "Límite de justificación de reunión (minutos)",
         "sessionResponseWindowHours": "Plazo de respuesta de propuesta (horas)",
         "cardAppealWindowSchoolDays": "Plazo de apelación de tarjeta (días lectivos)",
@@ -9543,6 +9554,7 @@
     "saved": "Configuración de intervalos guardada.",
     "readOnly": "Solo el personal puede cambiar los intervalos de tiempo.",
     "rangeError": "Ingresa un número entero entre {min} y {max} {unit}.",
+    "timeError": "Ingresa una hora válida en formato de 24 horas (HH:MM).",
     "units": {
       "hours": "horas",
       "minutes": "minutos",
@@ -9551,9 +9563,16 @@
       "sessions": "sesiones consecutivas"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
-        "label": "Límite de Justificación de Sesión",
-        "help": "Horas antes de una sesión en las que el estudiante puede justificar su ausencia sin aprobación del tutor (0 permite en cualquier momento antes del inicio)."
+      "tuteeSessionExcuseCutoffDays": {
+        "label": "Límite de justificación de sesión",
+        "help": "Días calendario antes de la sesión para justificarse sin aprobación del tutor (1 = el día anterior; 0 = cualquier momento antes del inicio)."
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "Hora límite de justificación",
+        "toggleLabel": "Usar una hora límite específica en el día de corte",
+        "helpEnabled": "Las justificaciones anticipadas deben enviarse antes de esta hora en la zona horaria del programa.",
+        "helpDisabled": "Sin hora específica — se aceptan hasta las 23:59 del día de corte.",
+        "helpZeroDays": "Se aplica cuando el límite de justificación es de al menos 1 día antes de la sesión."
       },
       "meetingExcuseCutoffMinutes": {
         "label": "Límite de Justificación de Reunión",

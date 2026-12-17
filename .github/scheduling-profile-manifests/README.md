@@ -155,6 +155,19 @@ default timing settings; tutee self-excuses, late tutor review, manual
 have separate candidate regression evidence. Hashes come from immutable Git blob
 bytes.
 
+PR #1344 pins its integrated main base `e8972efbf6d9c26fb8074fdf6e9f71c88e39ef29`
+for all existing scheduling scenarios. Its scoped manifest binds both complete
+schema hashes, the unchanged dependency lock, all 178 historical migrations and
+the sole `20261217020000_tutee_excuse_day_cutoff` addition. That migration adds
+calendar-day and toggleable time-of-day cutoff columns (`tuteeSessionExcuseCutoffDays`,
+`tuteeSessionExcuseCutoffTimeEnabled`, `tuteeSessionExcuseCutoffMinutes`) with
+defaults (`1`, `true`, `1320`) to `ProgramSettings`, retaining the legacy
+`tuteeSessionExcuseCutoffHours` column for non-destructive migration compatibility.
+Existing ordinary scheduling fixtures use default timing settings and have no
+`SessionTuteeExcuse` rows; calendar-day and cutoff-time classification, live-poll
+cutoff counts, and Program Settings UI behavior have separate candidate regression
+evidence. Hashes come from immutable Git blob bytes.
+
 Update these inputs only after reviewing every additional migration and schema
 change. Missing, changed or unlisted inputs fail comparison. Manual workflow inputs
 take precedence; a baseline override requires an explicit selected manifest.

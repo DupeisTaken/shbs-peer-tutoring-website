@@ -261,7 +261,7 @@ export async function checkAndAlertConsecutiveTuteeExcuses(
 
 /**
  * Tutee self-excuses an absence from a dated session cohort.
- * - On or before the configured advance cutoff (default 24h): immediately EXCUSED.
+ * - On or before the configured advance cutoff (default: by 22:00 the day before the session): immediately EXCUSED.
  * - After the cutoff (while attendance is still unrecorded): PENDING_TUTOR for tutor review.
  */
 export async function excuseTuteeSession(
@@ -369,7 +369,13 @@ export async function excuseTuteeSession(
     const classification = classifyTuteeExcuseSubmission(
       cohort.startsAt,
       now,
-      timing.tuteeSessionExcuseCutoffHours,
+      {
+        cutoffDays: timing.tuteeSessionExcuseCutoffDays,
+        cutoffTimeEnabled: timing.tuteeSessionExcuseCutoffTimeEnabled,
+        cutoffMinutes: timing.tuteeSessionExcuseCutoffMinutes,
+        timeZone: cohort.plan.timeZone,
+        sessionDate: cohort.date,
+      },
     );
     const existing = cohort.tuteeExcuses.find(
       (e) => e.tuteeId === matchedParticipant.tuteeId,

@@ -20,11 +20,19 @@ function baseRow(overrides: Record<string, unknown> = {}) {
     hasTutorId: true,
     hasTuteePolicy: true,
     timeZone: "Asia/Shanghai",
+    meetingExcuseCutoffMinutes: 45,
+    tuteeSessionExcuseCutoffDays: 1,
+    tuteeSessionExcuseCutoffTimeEnabled: true,
+    tuteeSessionExcuseCutoffMinutes: 1320,
     cohortCount: 4n,
     cohortMaxUpdatedAt: new Date("2026-10-26T00:00:00.000Z"),
     cohortVersionSum: 4n,
     cohortEndedScheduledCount: 0n,
     cohortStartedScheduledCount: 1n,
+    cohortPastTuteeExcuseCutoffCount: 0n,
+    excuseCount: 0n,
+    excuseMaxUpdatedAt: null,
+    excuseVersionSum: 0n,
     participantCount: 4n,
     participantMaxUpdatedAt: new Date("2026-10-26T00:00:00.000Z"),
     participantVersionSum: 4n,
@@ -152,6 +160,27 @@ describe("readSchedulePollFingerprint", () => {
     expect(b.agenda).toBe(a.agenda);
     expect(b.calendar).toBe(a.calendar);
     expect(b.interviews).toBe(a.interviews);
+
+    for (const override of [
+      { tuteeSessionExcuseCutoffDays: 2 },
+      { tuteeSessionExcuseCutoffTimeEnabled: false },
+      { tuteeSessionExcuseCutoffMinutes: 1260 },
+      { cohortPastTuteeExcuseCutoffCount: 1n },
+    ]) {
+      const dbChanged = {
+        $queryRaw: vi.fn().mockResolvedValue([baseRow(override)]),
+      };
+      const changed = await readSchedulePollFingerprint(
+        dbChanged as never,
+        { id: "user-1", tutorId: "tutor-1" },
+        { role: "tutor", includeInterviews: true, includeMeetings: true },
+        now,
+      );
+      expect(changed.agenda).not.toBe(a.agenda);
+      expect(changed.calendar).toBe(a.calendar);
+      expect(changed.interviews).toBe(a.interviews);
+      expect(changed.meetings).toBe(a.meetings);
+    }
   });
 
   it("fails closed with UNAUTHORIZED or FORBIDDEN when account or role access is revoked", async () => {

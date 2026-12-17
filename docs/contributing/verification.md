@@ -13,7 +13,7 @@ Run all commands from the repository root:
   (incremental `tsconfig.tsbuildinfo`; works in a fresh checkout without
   starting the dev server). Fix warning root causes instead of suppressing
   diagnostics.
-- Typed lint can exceed Node's 6 GiB heap; CI scopes
+- Typed lint can exceed Node's default 4 GiB heap; CI scopes
   `NODE_OPTIONS=--max-old-space-size=8192` to `npm run check` only. Scope the same
   override locally if needed and restore the environment afterward.
 

@@ -50,12 +50,12 @@ import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
 import {
+  DEFAULT_TUTEE_EXCUSE_CUTOFF_CONFIG,
   canSelfExcuseBeforeCutoff,
   isActiveTuteeExcuse,
   isEffectiveTuteeExcuse,
 } from "~/lib/tutee-excuse";
 import { FieldRequirement } from "./field-requirement";
-import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { focusVisibleContext } from "./focus-visible-context";
 import { AgendaBadge, AgendaEventCard } from "./agenda-event-card";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
@@ -2208,9 +2208,10 @@ export function SessionAgenda({
                 )}
               </p>
               {(() => {
-                const cutoffHours =
-                  data.tuteeExcuseCutoffHours ??
-                  DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours;
+                const cutoff =
+                  data.tuteeExcuseCutoff ?? DEFAULT_TUTEE_EXCUSE_CUTOFF_CONFIG;
+                const cohortTimeZone =
+                  excuseEditor.cohort.timeZone ?? data.timeZone;
                 const onTime =
                   isEffectiveTuteeExcuse(
                     excuseEditor.cohort.myExcuse?.status,
@@ -2218,13 +2219,51 @@ export function SessionAgenda({
                   canSelfExcuseBeforeCutoff(
                     excuseEditor.cohort.startsAt,
                     now,
-                    cutoffHours,
+                    {
+                      ...cutoff,
+                      timeZone: cohortTimeZone,
+                      sessionDate: excuseEditor.cohort.date,
+                    },
                   );
+                const time = minToHm(cutoff.cutoffMinutes);
+                const helpText = (() => {
+                  if (cutoff.cutoffDays <= 0) {
+                    return onTime
+                      ? t("excuseOnTimeBeforeStartHelp")
+                      : t("excuseLateAfterStartHelp");
+                  }
+                  if (cutoff.cutoffDays === 1) {
+                    if (cutoff.cutoffTimeEnabled) {
+                      return onTime
+                        ? t("excuseOnTimeDayBeforeAtTimeHelp", { time })
+                        : t("excuseLateDayBeforeAtTimeHelp", { time });
+                    }
+                    return onTime
+                      ? t("excuseOnTimeBeforeDayHelp")
+                      : t("excuseLateBeforeDayHelp");
+                  }
+                  if (cutoff.cutoffTimeEnabled) {
+                    return onTime
+                      ? t("excuseOnTimeDaysBeforeAtTimeHelp", {
+                          days: cutoff.cutoffDays,
+                          time,
+                        })
+                      : t("excuseLateDaysBeforeAtTimeHelp", {
+                          days: cutoff.cutoffDays,
+                          time,
+                        });
+                  }
+                  return onTime
+                    ? t("excuseOnTimeDaysBeforeHelp", {
+                        days: cutoff.cutoffDays,
+                      })
+                    : t("excuseLateDaysBeforeHelp", {
+                        days: cutoff.cutoffDays,
+                      });
+                })();
                 return (
                   <InlineNotice tone={onTime ? "info" : "warning"}>
-                    {onTime
-                      ? t("excuseOnTimeHelp", { hours: cutoffHours })
-                      : t("excuseLateHelp", { hours: cutoffHours })}
+                    {helpText}
                   </InlineNotice>
                 );
               })()}
