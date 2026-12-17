@@ -1,8 +1,10 @@
 import { TRPCError } from "@trpc/server";
 import type { StudentSurvey } from "../../generated/prisma";
 import {
+  executionPairingId,
   executionParticipantId,
   executionSourceIds,
+  pairingEvidenceIds,
   releaseDisbandedPairingReservations,
   supersededPairingIds,
 } from "./participant-execution";
@@ -338,6 +340,19 @@ export async function releaseStudentRequestExecution(
   await tx.studentRequestExecutionAssignment.updateMany({
     where: { surveyId: row.id, releasedAt: null, ...(options.pairingId ? { pairingId: options.pairingId } : {}) },
     data: { releasedAt: now, revision: { increment: 1 } },
+  });
+  const relatedContinuationPairingIds = options.pairingId
+    ? await pairingEvidenceIds(tx, [await executionPairingId(tx, options.pairingId)])
+    : null;
+  await tx.studentContinuationAssignment.updateMany({
+    where: {
+      surveyId: row.id,
+      status: "ASSIGNED",
+      ...(relatedContinuationPairingIds
+        ? { targetPairingId: { in: relatedContinuationPairingIds } }
+        : {}),
+    },
+    data: { status: "RELEASED", reason: "RELEASED", releasedAt: now },
   });
   const removedPairingIds: string[] = [];
   const retainedPairingIds: string[] = [];

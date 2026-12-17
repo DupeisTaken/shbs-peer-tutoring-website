@@ -20,7 +20,11 @@ import { assertRequestProcessable } from "~/server/request-invalidity";
 import { notifyUsers } from "~/server/notifications/create";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
 import { courseChoices } from "~/server/course-choices";
-import { interviewServiceInput } from "~/server/interview-hours";
+import {
+  INTERVIEW_ID_MAX_LENGTH,
+  MAX_INTERVIEW_PANEL_SIZE,
+  interviewServiceInput,
+} from "~/server/interview-hours";
 
 export const qualificationApplicationRouter = createTRPCRouter({
   mine: tutorProcedure.query(({ ctx }) =>
@@ -82,7 +86,7 @@ export const qualificationApplicationRouter = createTRPCRouter({
     .input(
       z
         .object({
-          subjectId: z.string().min(1),
+          subjectId: z.string().min(1).max(INTERVIEW_ID_MAX_LENGTH),
           reason: z.string().trim().min(1).max(2000),
         })
         .strict(),
@@ -176,7 +180,14 @@ export const qualificationApplicationRouter = createTRPCRouter({
     ),
 
   recall: activeTutorProcedure
-    .input(z.object({ id: z.string().min(1), expectedUpdatedAt }).strict())
+    .input(
+      z
+        .object({
+          id: z.string().min(1).max(INTERVIEW_ID_MAX_LENGTH),
+          expectedUpdatedAt,
+        })
+        .strict(),
+    )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         // Canonical lock order: username-namespace -> User FOR SHARE -> live actor check -> interview.
@@ -248,7 +259,7 @@ export const qualificationApplicationRouter = createTRPCRouter({
     .input(
       z
         .object({
-          id: z.string().min(1),
+          id: z.string().min(1).max(INTERVIEW_ID_MAX_LENGTH),
           accept: z.boolean(),
           comment: z.string().trim().min(1).max(500),
           expectedUpdatedAt,
@@ -256,7 +267,9 @@ export const qualificationApplicationRouter = createTRPCRouter({
           // Only the explicit retained-service path accepts that empty intersection.
           completion: interviewServiceInput
             .extend({
-              attendedTutorIds: z.array(z.string()),
+              attendedTutorIds: z
+                .array(z.string().min(1).max(INTERVIEW_ID_MAX_LENGTH))
+                .max(MAX_INTERVIEW_PANEL_SIZE),
             })
             .optional(),
           retainRecordedService: z.literal(true).optional(),
