@@ -92,6 +92,7 @@ function expiredFixture(failAudit = false) {
         return { count: current.mappings.length };
       },
     },
+    studentContinuationAssignment: { updateMany: async () => ({ count: 0 }) },
     participantConsolidation: { findUnique: async () => null, findMany: async () => [] },
     pairingExecutionSuccessor: { findMany: async () => [], count: async () => 0 },
     pairing: {

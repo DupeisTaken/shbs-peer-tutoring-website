@@ -485,6 +485,15 @@ it("manual quarter withdrawal releases disbanded pairing room reservations while
     },
   });
 
+  const beforeDisbanded = await db.pairing.findUniqueOrThrow({
+    where: { id: "manual-disbanded" },
+    select: { roomVersion: true },
+  });
+  const beforeShared = await db.pairing.findUniqueOrThrow({
+    where: { id: "manual-shared" },
+    select: { roomVersion: true },
+  });
+
   const now = new Date("2026-09-05T00:00:00Z");
   await db.$transaction(async (tx) => {
     const scope = await lockQuarterWithdrawalScope(tx, { reviewId: review.id });
@@ -494,17 +503,19 @@ it("manual quarter withdrawal releases disbanded pairing room reservations while
   expect(await db.tutee.findUnique({ where: { id: "manual-tutee" } })).toMatchObject({
     status: "INACTIVE",
   });
+  // PairingTutee DELETE trigger bumps roomVersion (+1) and releaseDisbandedPairingReservations bumps it again (+1).
   expect(await db.pairing.findUnique({ where: { id: "manual-disbanded" } })).toMatchObject({
     scheduleConfirmed: false,
     roomId: null,
     roomNeedsAssignment: false,
     roomShortageKey: null,
-    roomVersion: 3,
+    roomVersion: beforeDisbanded.roomVersion + 2,
   });
+  // Intact shared pairing gets only the PairingTutee DELETE trigger bump (+1); room reservation stays intact.
   expect(await db.pairing.findUnique({ where: { id: "manual-shared" } })).toMatchObject({
     scheduleConfirmed: true,
     roomId: "room-intact",
-    roomVersion: 5,
+    roomVersion: beforeShared.roomVersion + 1,
   });
   expect(
     await db.pairingTutee.findMany({ where: { pairingId: "manual-shared" }, select: { tuteeId: true } }),
