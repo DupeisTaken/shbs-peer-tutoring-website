@@ -1,12 +1,18 @@
 /** Unit tests for scripts/help-capture-validation.ts using synthetic fixtures. */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import path from "node:path";
 import test from "node:test";
 import type { HelpArticle, HelpCallout } from "../src/lib/help/types";
 import type { HelpScreenshot } from "../src/lib/help/screenshots";
 import {
   directionsSha256,
+  findMissingAuthoredScreenshots,
   jpegDimensions,
+  parseCheckHelpCapturesArgs,
+  parseHelpCaptureLocales,
   validateCaptureReceipt,
   validateStepCaptureCoverage,
 } from "./help-capture-validation";
@@ -782,4 +788,248 @@ void test("computeViewportClip strictly stays within viewport bounds and include
   assert.ok(narrowClip.width >= 640);
   assert.ok(narrowClip.y + narrowClip.height >= 520);
   assert.ok(narrowClip.y + narrowClip.height <= viewport.height);
+});
+
+void test("parseHelpCaptureLocales and parseCheckHelpCapturesArgs enforce supported non-duplicate locales", () => {
+  assert.deepEqual(parseHelpCaptureLocales("en"), ["en"]);
+  assert.deepEqual(parseHelpCaptureLocales("zh"), ["zh"]);
+  assert.deepEqual(parseHelpCaptureLocales("en,zh"), ["en", "zh"]);
+  assert.deepEqual(parseHelpCaptureLocales("zh,en"), ["zh", "en"]);
+
+  for (const invalid of [
+    "",
+    " ",
+    "fr",
+    "en,fr",
+    "en,en",
+    "zh,zh",
+    "en,zh,en",
+    "en,",
+    ",zh",
+    "en,,zh",
+    "en, zh",
+    "EN",
+  ]) {
+    assert.throws(
+      () => parseHelpCaptureLocales(invalid),
+      /Invalid --locales|Unsupported help capture locale|Duplicate help capture locale/,
+      JSON.stringify(invalid),
+    );
+  }
+
+  assert.equal(parseCheckHelpCapturesArgs([]).locales, undefined);
+  assert.deepEqual(
+    parseCheckHelpCapturesArgs(["--require-captures", "--locales=zh"]),
+    {
+      recordSources: false,
+      strictSources: false,
+      strictCoverage: false,
+      requireCaptures: true,
+      allowPending: false,
+      reviewNote: undefined,
+      locales: ["zh"],
+    },
+  );
+  assert.deepEqual(parseCheckHelpCapturesArgs(["--locales", "en,zh"]).locales, [
+    "en",
+    "zh",
+  ]);
+
+  assert.throws(
+    () => parseCheckHelpCapturesArgs(["--locales=fr"]),
+    /Unsupported help capture locale/,
+  );
+  assert.throws(
+    () => parseCheckHelpCapturesArgs(["--locales=en,en"]),
+    /Duplicate help capture locale/,
+  );
+  assert.throws(
+    () => parseCheckHelpCapturesArgs(["--locales="]),
+    /Invalid --locales/,
+  );
+  assert.throws(
+    () => parseCheckHelpCapturesArgs(["--locales"]),
+    /Missing value for --locales/,
+  );
+  assert.throws(
+    () => parseCheckHelpCapturesArgs(["--locales=en", "--locales=zh"]),
+    /Duplicate --locales argument/,
+  );
+  assert.throws(
+    () => parseCheckHelpCapturesArgs(["--unknown-flag"]),
+    /Unknown check-help-captures argument/,
+  );
+});
+
+void test("locale-scoped findMissingAuthoredScreenshots and validateStepCaptureCoverage support zh, en, en,zh, and default modes", () => {
+  const article = makeArticle({
+    steps: [
+      {
+        title: { en: "Open the dashboard", zh: "打开面板" },
+        body: sampleBody,
+        screenshot: "getting-started-step-1",
+        supplementaryScreenshots: ["getting-started-step-1-view-2"],
+      },
+    ],
+  });
+  const enPrimary = makeCapture({ locale: "en" });
+  const zhPrimary = makeCapture({ locale: "zh" });
+  const enSupplement = makeCapture({
+    id: "getting-started-step-1-view-2",
+    locale: "en",
+  });
+  const zhSupplement = makeCapture({
+    id: "getting-started-step-1-view-2",
+    locale: "zh",
+  });
+
+  // Default behavior (locales omitted) still requires English.
+  assert.deepEqual(
+    findMissingAuthoredScreenshots([article], [enPrimary]),
+    [],
+  );
+  assert.equal(
+    findMissingAuthoredScreenshots([article], [zhPrimary]).length,
+    1,
+  );
+  assert.throws(
+    () => validateStepCaptureCoverage([article], [zhPrimary, zhSupplement]),
+    /Full step capture coverage is incomplete \(0\/1\)/,
+  );
+
+  // Single-locale zh passes when all zh frames are present and fails on en-only or missing zh supplement.
+  assert.deepEqual(
+    findMissingAuthoredScreenshots([article], [zhPrimary], { locales: ["zh"] }),
+    [],
+  );
+  assert.deepEqual(
+    validateStepCaptureCoverage([article], [zhPrimary, zhSupplement], {
+      locales: ["zh"],
+    }),
+    { steps: 1, illustrated: 1, missing: [] },
+  );
+  assert.equal(
+    findMissingAuthoredScreenshots([article], [enPrimary], { locales: ["zh"] })
+      .length,
+    1,
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage([article], [enPrimary, enSupplement], {
+        locales: ["zh"],
+      }),
+    /getting-started-step-1 \[zh\]/,
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage([article], [zhPrimary], {
+        locales: ["zh"],
+      }),
+    /getting-started-step-1-view-2 \[zh\]/,
+  );
+
+  // Single-locale en passes on en frames and fails on zh-only.
+  assert.deepEqual(
+    validateStepCaptureCoverage([article], [enPrimary, enSupplement], {
+      locales: ["en"],
+    }),
+    { steps: 1, illustrated: 1, missing: [] },
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage([article], [zhPrimary, zhSupplement], {
+        locales: ["en"],
+      }),
+    /getting-started-step-1 \[en\]/,
+  );
+
+  // Full en,zh requires BOTH locales on primary and supplementary views.
+  assert.deepEqual(
+    findMissingAuthoredScreenshots([article], [enPrimary, zhPrimary], {
+      locales: ["en", "zh"],
+    }),
+    [],
+  );
+  assert.deepEqual(
+    validateStepCaptureCoverage(
+      [article],
+      [enPrimary, zhPrimary, enSupplement, zhSupplement],
+      { locales: ["en", "zh"] },
+    ),
+    { steps: 1, illustrated: 1, missing: [] },
+  );
+  assert.deepEqual(
+    findMissingAuthoredScreenshots([article], [enPrimary], {
+      locales: ["en", "zh"],
+    }),
+    ["getting-started-step-1:zh (authored: getting-started-step-1)"],
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage(
+        [article],
+        [enPrimary, enSupplement],
+        { locales: ["en", "zh"] },
+      ),
+    /getting-started-step-1 \[zh\]/,
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage(
+        [article],
+        [enPrimary, zhPrimary, enSupplement],
+        { locales: ["en", "zh"] },
+      ),
+    /getting-started-step-1-view-2 \[zh\]/,
+  );
+
+  // Invalid or duplicate locale arrays fail closed.
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage([article], [enPrimary], {
+        locales: ["fr" as "en"],
+      }),
+    /Unsupported help capture locale/,
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage([article], [enPrimary], {
+        locales: ["en", "en"],
+      }),
+    /Duplicate help capture locale/,
+  );
+  assert.throws(
+    () =>
+      validateStepCaptureCoverage([article], [enPrimary], {
+        locales: [],
+      }),
+    /At least one supported help capture locale/,
+  );
+});
+
+void test("check-help-captures CLI rejects unsupported and duplicate --locales flags immediately", () => {
+  const require = createRequire(import.meta.url);
+  const tsxCli = require.resolve("tsx/cli");
+  const scriptPath = path.resolve(import.meta.dirname, "check-help-captures.ts");
+  for (const [flag, pattern] of [
+    ["--locales=fr", /Unsupported help capture locale "fr"/],
+    ["--locales=en,en", /Duplicate help capture locale "en"/],
+    ["--locales=", /Invalid --locales value/],
+  ] as const) {
+    assert.throws(
+      () =>
+        execFileSync(process.execPath, [tsxCli, scriptPath, flag], {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "pipe"],
+        }),
+      (err: unknown) => {
+        const stderr =
+          err && typeof err === "object" && "stderr" in err
+            ? String(err.stderr)
+            : "";
+        return pattern.test(stderr);
+      },
+      `CLI must reject ${flag}`,
+    );
+  }
 });

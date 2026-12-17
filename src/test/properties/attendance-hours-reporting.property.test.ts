@@ -115,6 +115,8 @@ import { headcountMin } from "~/server/crew/flags";
 import {
   attendanceRatingField,
   autoAbsenceCardTuteeIds,
+  isNoActualSession,
+  resolvePlannedSessionDurationMin,
 } from "~/lib/attendance-submission";
 import { QUARTERS, type Quarter } from "~/lib/period";
 import { programDateTimeInput } from "~/lib/program-time";
@@ -3072,6 +3074,119 @@ describe("Cluster 9: Meeting absence allowance & archive isolation (83370bf85), 
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isNoActualSession is permutation-invariant and matches tutor-absent or non-empty all-absent rosters", () => {
+    fc.assert(
+      fc.property(
+        tutorStatusArb,
+        fc.array(tuteeStatusArb, { minLength: 0, maxLength: 10 }),
+        fc.array(fc.integer({ min: -1000, max: 1000 }), {
+          minLength: 0,
+          maxLength: 10,
+        }),
+        (tutorStatus, tuteeStatuses, keys) => {
+          const result = isNoActualSession({ tutorStatus, tuteeStatuses });
+          const expected =
+            tutorStatus === "TUTOR_ABSENT" ||
+            (tuteeStatuses.length > 0 &&
+              tuteeStatuses.every((status) => status !== "PRESENT"));
+          expect(result).toBe(expected);
+          expect(
+            isNoActualSession({
+              tutorStatus,
+              tuteeStatuses: permuteWithKeys(tuteeStatuses, keys),
+            }),
+          ).toBe(result);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("computeSessionHours stores 0 duration for 00:00–00:00 non-held sessions, preserves 1x planned baseline on unexcused no-shows, and 00:00–00:00 never overlaps any interval", () => {
+    fc.assert(
+      fc.property(
+        tutorStatusArb,
+        fc.array(tuteeStatusArb, { minLength: 1, maxLength: 8 }),
+        fc.integer({ min: 15, max: 180 }),
+        fc.integer({ min: 0, max: 1439 }),
+        fc.integer({ min: 1, max: 1440 }),
+        pastDateArb,
+        (tutorStatus, tuteeStatuses, plannedMin, rawA, rawB, date) => {
+          const startMin = Math.min(rawA, rawB - 1);
+          const endMin = Math.max(startMin + 1, rawB);
+          // Half-open overlap check: [0, 0) never collides with any [startMin, endMin) or [0, 0).
+          expect(0 < endMin && 0 > startMin).toBe(false);
+          expect(startMin < 0 && endMin > 0).toBe(false);
+          expect(0 < 0 && 0 > 0).toBe(false);
+
+          const zeroComputed = computeSessionHours({
+            tutorStatus,
+            tuteeStatuses,
+            startMin: 0,
+            endMin: 0,
+            date,
+            plannedDurationMin: plannedMin,
+          });
+          expect(zeroComputed.durationMin).toBe(0);
+          const factor = sessionFactor(tutorStatus, tuteeStatuses);
+          expect(zeroComputed.shFactor).toBe(factor);
+          expect(zeroComputed.shCount).toBe(
+            factor === 1 ? shCount(plannedMin, factor) : 0,
+          );
+
+          // Positive actual windows always use actual duration, ignoring plannedDurationMin.
+          const timedComputed = computeSessionHours({
+            tutorStatus,
+            tuteeStatuses,
+            startMin,
+            endMin,
+            date,
+            plannedDurationMin: plannedMin,
+          });
+          expect(timedComputed.durationMin).toBe(endMin - startMin);
+          expect(timedComputed.shCount).toBe(
+            shCount(endMin - startMin, factor),
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolvePlannedSessionDurationMin prefers cohort > timeSlot > pairing > fallback > default 45", () => {
+    const windowArb = fc.option(
+      fc
+        .tuple(fc.integer({ min: 0, max: 1300 }), fc.integer({ min: 1, max: 120 }))
+        .map(([startMin, len]) => ({ startMin, endMin: startMin + len })),
+      { nil: null },
+    );
+    fc.assert(
+      fc.property(
+        windowArb,
+        windowArb,
+        windowArb,
+        fc.option(fc.integer({ min: 1, max: 180 }), { nil: null }),
+        (planningCohort, timeSlot, pairing, fallbackMin) => {
+          const resolved = resolvePlannedSessionDurationMin({
+            planningCohort,
+            timeSlot,
+            pairing,
+            fallbackMin,
+          });
+          const expected = planningCohort
+            ? planningCohort.endMin - planningCohort.startMin
+            : timeSlot
+              ? timeSlot.endMin - timeSlot.startMin
+              : pairing
+                ? pairing.endMin - pairing.startMin
+                : (fallbackMin ?? 45);
+          expect(resolved).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

@@ -46,7 +46,7 @@ This GitHub training copy includes role-specific instructions. Signing in and cu
 - [Preview and apply supported admission recovery](#preview-and-apply-supported-admission-recovery)
 - [Configure recruitment and next-period openings](#configure-recruitment-and-next-period-openings)
 - [Set school days and no-tutoring notices](#set-school-days-and-no-tutoring-notices)
-- [Configure signup fields, names and academics](#configure-signup-fields-names-and-academics)
+- [Configure signup fields, contact options, names and academics](#configure-signup-fields-contact-options-names-and-academics)
 - [Configure email, notification and access controls](#configure-email-notification-and-access-controls)
 - [Prepare optional-feature changes](#prepare-optional-feature-changes)
 - [Download and maintain help handbooks](#download-and-maintain-help-handbooks)
@@ -98,7 +98,7 @@ Open: `/admin/requests`
 
 ### Walkthrough
 
-1. **Choose the request tab** Open Signup Requests → Needs matching. Find the student in the list and expand the request. Check its source and verification labels, subject choices, available times and current answer revisions.
+1. **Choose the request tab and inspect details** Open Signup Requests → Needs matching (use Request filter to switch between Open, Unverified, Invalid, and All). Expand a student's card to review subject choices and any missing-phone warning, or choose Details to open Signup Details with Submission info, Contact details (phone, preferred reach, email with Copy email, and any missing-phone warning—hidden for read-only observers), the weekday-grouped Availability grid, and staff shortcuts. Use the card's Actions menu for View account, Resend setup link (on unconfirmed open requests), Edit signup answers, and Flag invalid.
 
 2. **Compare tutors** Choose Select tutor for one choice. Review qualification, willingness, availability, assigned teaching blocks and the tutor's preferred maximum. Preferred capacity is advisory; it is not an automatic prohibition.
 
@@ -114,7 +114,7 @@ The intended subject choice is assigned, or a clearly identified proposal waits 
 
 Self-service, Staff-entered and Earlier signup describe provenance. Earlier signup means the entry source is unknown, not that it has older priority. The verified survey retains its original submission priority.
 
-For routine changes after signup, rely on ordinary participant and review workflows first: student self-edits on /student for details, availability or unassigned choices, tutor schedule-conflict reviews, or reviewed withdrawal requests. Treat management Edit signup answers strictly as a last-resort Admin/Head override (Coordinators can only propose via Management Actions) because changing an assigned subject releases its current assignment after a 5-second consequence review.
+For routine changes after signup, rely on ordinary participant and review workflows first: student self-edits on /student for details, availability or unassigned choices, tutor schedule-conflict reviews, or reviewed withdrawal requests. Treat management Actions → Edit signup answers (also reachable from the Details dialog) strictly as a last-resort Admin/Head override (Coordinators can only propose via Management Actions) because changing an assigned subject releases its current assignment after a 5-second consequence review.
 
 ### Troubleshooting
 
@@ -132,9 +132,9 @@ Open: `/admin/requests`
 
 ### Walkthrough
 
-1. **Inspect the exact request** Open Signup Requests or Tutor Applications. Use Request validity to find flagged or unflagged entries, then open the request before making a change.
+1. **Inspect the exact request** Open Signup Requests or Tutor Applications. Use Request filter (Open, Unverified, Invalid, All) on Signup Requests—or Request validity on Tutor Applications—to locate flagged or unflagged entries. On Signup Requests, open Details if you need to check submission info, contact details or availability before making a change.
 
-2. **Explain the flag or correction** Choose Flag invalid or Review invalid flag → Clear invalid flag. Enter a reason suitable for the submitter to read, review the named entry, then save or submit for review.
+2. **Explain the flag or correction** On Signup Requests, open the card's Actions menu and choose Flag invalid or Review invalid flag → Clear invalid flag (on Tutor Applications these controls appear directly on the card). Enter a reason suitable for the submitter to read, review the named entry, then save or submit for review.
 
 3. **Check email and appeals** Read the invalidity dialog's email state and latest appeal. Refresh status reads only. Admin/Head may retry an eligible failed status email and decide a tutee invalidity appeal after reading its full reason.
 
@@ -646,7 +646,7 @@ Open: `/admin/attendance`
 
 1. **Find the submitted session** Open Attendance Submissions and use the available person/date/period filters. Read the actual time, room, tutor/student attendance, comments and any cards rather than relying on the recurring plan.
 
-2. **Open the correction** Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together.
+2. **Open the correction** Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together. When corrected to tutor absent or all tutees absent, time, room and rating fields hide automatically and save as 00:00–00:00 so non-held records do not overlap other sessions.
 
 3. **Review all consequences** Read any recalculated credits, flags, deductions or participation effects. Submit the complete correction through direct Admin/Head application or the eligible Coordinator review path.
 
@@ -1276,9 +1276,9 @@ School-day overrides affect disciplinary appeal deadlines. A tutoring pause does
 
 - **Sessions remain paused after removing a notice** Inspect every overlapping pause and the exact inclusive range. Check whether the item was only a pending proposal. Do not change past attendance to make the plan match a new pause.
 
-## Configure signup fields, names and academics
+## Configure signup fields, contact options, names and academics
 
-Set Required/Optional/Hidden fields, name presentation and academic confirmation without rewriting accepted evidence.
+Set Required/Optional/Hidden fields, tutee contact methods and samples, name presentation and academic confirmation without rewriting accepted evidence.
 
 Open: `/admin/signup-forms`
 
@@ -1288,25 +1288,25 @@ Open: `/admin/signup-forms`
 
 ### Walkthrough
 
-1. **Choose the form and field** Open Signup Forms and choose the intended form, such as Tutor signup. Read the current field requirements and choose Configure on the named row. Select Required, Optional or Hidden for that field.
+1. **Choose the form and field** Open Signup Forms and choose Tutee signup or Tutor signup. Read the current field requirements and choose Configure on a row to set Required, Optional or Hidden. Admin/Head choose Save field to apply directly; Coordinators choose Request Admin Approval.
 
-2. **Review name and grade policy** Open Program Settings → Account Settings → Names and Grades. Check the name options in Display preview and review Offered grades for future confirmations. Expand Name Field Requirements to check Latin-letter and other name rules for each account type.
+2. **Configure tutee contact methods and samples** On the Tutee signup tab, scroll to Contact Methods and Samples. Customize Phone Sample and Default Contact Sample—leave either blank to keep each language's built-in example. Under Selectable Contact Methods, edit built-in choices (Email, Text / SMS, Phone Call, Other) or choose Add Method (up to 12 methods; at least 1 must remain) to add custom options with a Method Name and optional Sample Placeholder. Toggle Requires phone number on any method that needs a student's phone number, reorder with Move up / Move down, remove extras with Remove, or choose Restore Defaults. Admin/Head choose Save Contact Options to apply immediately to new submissions; Coordinators choose Submit for Approval.
 
-3. **Save the intended scope** Review the intended requirement in the field's Configure dialog. Admin/Head use Save to apply the setting. Coordinators use Submit for approval. Check the field row after a successful save.
+3. **Review name and grade policy** Review Name Field Requirements below the signup tabs (or open Program Settings → Account Settings → Names and Grades). Check the name options in Display preview, review Offered grades for future confirmations, and verify Latin-letter and other name rules for each account type.
 
-4. **Preview actual signup** Open the affected public form after the setting applies. Check the field label, required marker and validation. For a shared account policy change, check the relevant account-profile editor too.
+4. **Preview actual signup** Open the affected public form after settings apply. Check field labels, required markers, selectable contact methods, sample placeholders and phone-number validation. For a shared account policy change, check the relevant account-profile editor too.
 
 ### What happens next
 
-Only the reviewed form/profile requirements apply and participant-facing guidance matches them.
+Only the reviewed form, contact-option and profile requirements apply to new submissions, and participant-facing guidance matches them.
 
 ### How it works
 
-Name display preferences do not alter original names, usernames or historical signatures. If every name field is hidden, the self-profile explains that state rather than presenting an empty Save form. Failed requirement reads must not substitute guessed defaults.
+Field, contact-option and name display changes apply to new submissions without rewriting existing submissions, original names, usernames or historical signatures. On tutee signup, selecting a contact method marked Requires phone number requires a phone number (and flags missing phone numbers on Signup Requests). If every name field is hidden, the self-profile explains that state rather than presenting an empty Save form. Failed requirement reads must not substitute guessed defaults.
 
 ### Troubleshooting
 
-- **A field still appears or saving is blocked** Confirm form kind, applied versus pending state and current policy read. Retry failed settings reads while keeping your draft; use explicit Reload for version conflicts before making another save.
+- **A field or contact option still appears or saving is blocked** Confirm form kind, applied versus pending approval state, that every custom contact method has a name, and that the current policy loaded cleanly. Retry failed settings reads while keeping your draft; use explicit Reload for version conflicts before making another save.
 
 ## Configure email, notification and access controls
 

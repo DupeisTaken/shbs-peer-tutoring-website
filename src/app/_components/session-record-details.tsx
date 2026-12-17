@@ -7,8 +7,8 @@ import type { RouterOutputs } from "~/trpc/react";
 
 const evaluationFields = [
   "ratingPreparedness",
-  "ratingParticipation",
   "ratingUnderstanding",
+  "ratingParticipation",
   "ratingBehavior",
   "ratingProgress",
 ] as const;

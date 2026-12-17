@@ -278,6 +278,8 @@ it("submits TUTOR_ABSENT directly without selecting ratings first and omits hidd
   expect(transport.requests[0]!.input).toMatchObject({
     tutorStatus: "TUTOR_ABSENT",
     tutorAbsentReason: "Medical appointment",
+    startMin: 0,
+    endMin: 0,
     tutees: [
       { tuteeId: "remaining", status: "PRESENT", absenceReason: undefined },
     ],
@@ -290,7 +292,7 @@ it("submits TUTOR_ABSENT directly without selecting ratings first and omits hidd
   });
 });
 
-it("submits when all tutees are absent and optional ratings are left unchecked", async () => {
+it("submits when all tutees are absent and strips previously selected ratings and room", async () => {
   render(
     <QueryClientProvider client={client}>
       <AttendanceForm
@@ -300,6 +302,7 @@ it("submits when all tutees are absent and optional ratings are left unchecked",
       />
     </QueryClientProvider>,
   );
+  fill();
   fireEvent.change(
     screen.getByLabelText("Remaining Learner tutor.attendance.tuteeAttendance"),
     { target: { value: "UNEXCUSED_ABSENT" } },
@@ -311,6 +314,10 @@ it("submits when all tutees are absent and optional ratings are left unchecked",
   await waitFor(() => expect(transport.requests).toHaveLength(1));
   expect(transport.requests[0]!.input).toMatchObject({
     tutorStatus: "PRESENT",
+    startMin: 0,
+    endMin: 0,
+    actualRoomId: null,
+    online: false,
     tutees: [{ tuteeId: "remaining", status: "UNEXCUSED_ABSENT" }],
     ratingPreparedness: undefined,
     ratingParticipation: undefined,
@@ -422,6 +429,8 @@ it("strips previously selected ratings and excused-absence state when switching 
   expect(transport.requests[0]!.input).toMatchObject({
     tutorStatus: "TUTOR_ABSENT",
     tutorAbsentReason: "Illness",
+    startMin: 0,
+    endMin: 0,
     tutees: [
       { tuteeId: "remaining", status: "PRESENT", absenceReason: undefined },
     ],
@@ -431,5 +440,40 @@ it("strips previously selected ratings and excused-absence state when switching 
     ratingBehavior: undefined,
     ratingProgress: undefined,
     cards: undefined,
+  });
+});
+
+it("submits TUTOR_ABSENT as 00:00–00:00 even if time fields were previously cleared", async () => {
+  render(
+    <QueryClientProvider client={client}>
+      <AttendanceForm
+        occurrence={attendanceOccurrence}
+        open
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText("tutor.attendance.start"), {
+    target: { value: "" },
+  });
+  fireEvent.change(screen.getByLabelText("tutor.attendance.end"), {
+    target: { value: "" },
+  });
+  fireEvent.change(screen.getByLabelText("tutor.attendance.tutorStatus"), {
+    target: { value: "TUTOR_ABSENT" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/tutor\.attendance\.tutorAbsentReason/),
+    { target: { value: "Family emergency" } },
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Notified tutee in advance" },
+  });
+  await submit();
+  await waitFor(() => expect(transport.requests).toHaveLength(1));
+  expect(transport.requests[0]!.input).toMatchObject({
+    tutorStatus: "TUTOR_ABSENT",
+    startMin: 0,
+    endMin: 0,
   });
 });

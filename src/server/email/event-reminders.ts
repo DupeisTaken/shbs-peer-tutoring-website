@@ -234,13 +234,22 @@ async function datedOccurrence(
     await client.session.count({
       where: {
         date: { gte: dayStart, lt: new Date(dayStart.getTime() + 86_400_000) },
-        startMin: { lt: cohort.endMin },
-        endMin: { gt: cohort.startMin },
         AND: [
           {
             OR: [
+              // Exact dated cohort record suppresses regardless of recorded window (including 00:00–00:00).
               { planningCohortId: cohort.id },
-              { pairingId: { in: pairingIds } },
+              {
+                planningCohortId: null,
+                pairingId: { in: pairingIds },
+                startMin: 0,
+                endMin: 0,
+              },
+              {
+                pairingId: { in: pairingIds },
+                startMin: { lt: cohort.endMin },
+                endMin: { gt: cohort.startMin },
+              },
             ],
           },
           {
@@ -556,17 +565,28 @@ async function occurrence(
         pairingId: { in: pairings.map((row) => row.id) },
         tutorId: first.tutorId,
         date: { gte: dayStart, lt: new Date(dayStart.getTime() + 86_400_000) },
-        startMin: { lt: first.endMin },
-        endMin: { gt: first.startMin },
-        OR: [
-          { tutorStatus: { in: ["TUTOR_ABSENT", "RESCHEDULED"] } },
+        AND: [
           {
-            tutees: {
-              some: {
-                tuteeId: { in: students },
-                status: { in: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] },
+            OR: [
+              {
+                startMin: { lt: first.endMin },
+                endMin: { gt: first.startMin },
               },
-            },
+              { startMin: 0, endMin: 0 },
+            ],
+          },
+          {
+            OR: [
+              { tutorStatus: { in: ["TUTOR_ABSENT", "RESCHEDULED"] } },
+              {
+                tutees: {
+                  some: {
+                    tuteeId: { in: students },
+                    status: { in: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] },
+                  },
+                },
+              },
+            ],
           },
         ],
       },

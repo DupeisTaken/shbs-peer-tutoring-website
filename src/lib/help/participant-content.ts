@@ -221,8 +221,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Complete the request", "填写申请"),
         body: t(
-          "Choose Request a Tutor. Enter the required names, contact preference, subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.",
-          "选择“申请辅导”，填写必填姓名、联系方式偏好、科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段）。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
+          "Choose Request a Tutor. Enter the required names, select a Preferred Contact Method and fill in your contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any custom method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.",
+          "选择“申请辅导”，填写必填姓名，选择“首选联系方式”并填写联系信息（选择“短信”“电话”或任意标明需要电话号码的自定义方式时，须填写电话号码），再选择科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段）。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
         ),
         screenshot: "signup",
       },
@@ -2870,8 +2870,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Record actual time and location", "记录实际时间与地点"),
         body: t(
-          "Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. Manually edited actual times outside typical daytime hours (06:00–22:00) require confirmation before saving. Multiple sessions may share a room in attendance reports, and a truthful historical report does not reserve a future room.",
-          "确认实际起止时间、教室或线上。计划课次为四十五分钟，但出勤记录实际时长。手动修改的实际时间若超出常规白天时段（06:00–22:00），提交前须二次确认。出勤记录允许同时间共用同一教室，如实历史记录不会预订未来教室。",
+          "Confirm actual start/end and room or Online; planned lessons use 45 minutes but attendance records the duration that actually occurred. When no actual session occurred (tutor absent or all tutees absent), the time, room and rating fields hide automatically and the entry saves as 00:00–00:00 on that date so it does not collide with other sessions (an unexcused tutee no-show still awards 1x baseline credit from the planned duration). Manually edited actual times outside typical daytime hours (06:00–22:00) require confirmation before saving. Multiple sessions may share a room in attendance reports, and a truthful historical report does not reserve a future room.",
+          "确认实际起止时间、教室或线上。计划课次为四十五分钟，但出勤记录实际时长。当未实际开展辅导（辅导伙伴缺席或全部学习伙伴缺席）时，起止时间、教室与课次评分栏会自动隐藏，并按当日 00:00–00:00 保存，避免与其他课次时间冲突（学习伙伴无故缺席仍按计划时长计 1x 基础服务时数）。手动修改的实际时间若超出常规白天时段（06:00–22:00），提交前须二次确认。出勤记录允许同时间共用同一教室，如实历史记录不会预订未来教室。",
         ),
         screenshot: "tutor-attendance",
       },
@@ -2888,8 +2888,8 @@ export const participantArticles: HelpArticle[] = [
           "核对提示、提交并查看回执",
         ),
         body: t(
-          "Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a session of at least 5 minutes holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
-          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次课次时长至少 5 分钟且在存在服务器审核提示的情况下确认提交，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的课次不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定；“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
+          "Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a held session of at least 5 minutes—or a non-held 00:00–00:00 entry with a non-time warning—holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; held sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
+          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次实际授课时长至少 5 分钟，或未实际授课（00:00–00:00）记录命中非时间类提示，在存在服务器审核提示的情况下确认提交时，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的实际授课不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定；“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
         ),
       },
     ],

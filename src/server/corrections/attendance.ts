@@ -15,6 +15,10 @@ import {
   type TuteeAttendanceStatus,
 } from "~/lib/service-hours";
 import {
+  isNoActualSession,
+  resolvePlannedSessionDurationMin,
+} from "~/lib/attendance-submission";
+import {
   inTransaction,
   lockEntity,
   type DomainDb,
@@ -45,7 +49,7 @@ export const attendanceCorrectionInput = z
     reason,
     date: z.coerce.date(),
     startMin: z.number().int().min(0).max(1439),
-    endMin: z.number().int().min(1).max(1440),
+    endMin: z.number().int().min(0).max(1440),
     tutorStatus: z.enum(["PRESENT", "RESCHEDULED", "EXTRA", "TUTOR_ABSENT"]),
     tutorAbsentReason: z.string().trim().max(1000).nullable(),
     comments: z.string().max(5000).nullable(),
@@ -69,10 +73,19 @@ export const attendanceCorrectionInput = z
   .superRefine((v, c) => {
     const fail = (message: string) =>
       c.addIssue({ code: z.ZodIssueCode.custom, message });
-    if (v.endMin <= v.startMin) fail("End time must be after start time.");
+    const noActualSession = isNoActualSession({
+      tutorStatus: v.tutorStatus,
+      tuteeStatuses: v.tutees.map((t) => t.status),
+    });
+    const zeroWindow = v.startMin === 0 && v.endMin === 0;
+    if (zeroWindow ? !noActualSession : v.endMin <= v.startMin)
+      fail("End time must be after start time.");
     if (v.tutorStatus === "TUTOR_ABSENT" && !v.tutorAbsentReason)
       fail("Give a tutor absence reason.");
-    if (v.tutees.some((t) => t.status === "EXCUSED_ABSENT" && !t.absenceReason))
+    if (
+      v.tutorStatus !== "TUTOR_ABSENT" &&
+      v.tutees.some((t) => t.status === "EXCUSED_ABSENT" && !t.absenceReason)
+    )
       fail("Give each excused absence a reason.");
     if (
       v.tutorStatus !== "TUTOR_ABSENT" &&
@@ -284,6 +297,9 @@ export async function correctAttendance(
         tutees: { include: { tutee: { select: { englishName: true } } } },
         cards: true,
         flags: true,
+        planningCohort: { select: { startMin: true, endMin: true } },
+        timeSlot: { select: { startMin: true, endMin: true } },
+        pairing: { select: { startMin: true, endMin: true } },
       },
     });
     const primary = before.find((s) => s.id === primaryId)!;
@@ -324,9 +340,15 @@ export async function correctAttendance(
     } = input;
     void _id;
     void _version;
+    const plannedDurationMin = resolvePlannedSessionDurationMin({
+      planningCohort: primary.planningCohort,
+      timeSlot: primary.timeSlot,
+      pairing: primary.pairing,
+    });
     const computed = computeSessionHours({
       ...input,
       tuteeStatuses: tutees.map((t) => t.status),
+      plannedDurationMin,
     });
     const evidenceChanged = attendanceEvidenceChanged({
       primary,
@@ -347,7 +369,8 @@ export async function correctAttendance(
       primary.endMin !== input.endMin;
     // Preserve the ability to correct old overlapping data without moving its window;
     // new overlaps need the existing block corrected rather than another credit.
-    if (timeChanged) {
+    // Non-held 00:00–00:00 records never collide with other sessions on the day.
+    if (timeChanged && !(input.startMin === 0 && input.endMin === 0)) {
       const dayStart = new Date(
         `${input.date.toISOString().slice(0, 10)}T00:00:00Z`,
       );

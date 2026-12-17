@@ -2787,6 +2787,17 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
           expect(matched).toBe(
             patrolOverlapsSessionWindow(midnightSession, obs, timeZone),
           );
+          // Non-held 00:00–00:00 sessions never match any patrol observation (even at 00:00–00:15).
+          expect(
+            patrolOverlapsSessionWindow(
+              { ...midnightSession, online: false, startMin: 0, endMin: 0 },
+              {
+                roomId: "room-1",
+                observedAt: parseProgramDateTime("2026-09-15T00:05", timeZone),
+              },
+              timeZone,
+            ),
+          ).toBe(false);
         },
       ),
       { numRuns: PROP_RUNS.standard },

@@ -484,7 +484,7 @@ describe("upcoming event reminders", () => {
     },
   );
 
-  it("queries explicit tutor and assigned tutee absence on the exact school date and overlapping block", async () => {
+  it("queries explicit tutor and assigned tutee absence on the exact school date and overlapping or 00:00–00:00 non-held block", async () => {
     const f = fixture("tutoring");
     await queueEventReminders(f.db, hourBefore);
     expect(f.client.session.count).toHaveBeenCalledWith({
@@ -495,17 +495,28 @@ describe("upcoming event reminders", () => {
           gte: new Date("2026-10-28T00:00:00Z"),
           lt: new Date("2026-10-29T00:00:00Z"),
         },
-        startMin: { lt: 990 },
-        endMin: { gt: 930 },
-        OR: [
-          { tutorStatus: { in: ["TUTOR_ABSENT", "RESCHEDULED"] } },
+        AND: [
           {
-            tutees: {
-              some: {
-                tuteeId: { in: ["student"] },
-                status: { in: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] },
+            OR: [
+              {
+                startMin: { lt: 990 },
+                endMin: { gt: 930 },
               },
-            },
+              { startMin: 0, endMin: 0 },
+            ],
+          },
+          {
+            OR: [
+              { tutorStatus: { in: ["TUTOR_ABSENT", "RESCHEDULED"] } },
+              {
+                tutees: {
+                  some: {
+                    tuteeId: { in: ["student"] },
+                    status: { in: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] },
+                  },
+                },
+              },
+            ],
           },
         ],
       },
