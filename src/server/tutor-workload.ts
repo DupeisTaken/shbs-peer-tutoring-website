@@ -9,6 +9,7 @@ import { isAssignableTutor } from "~/lib/assignment-qualification";
 import { portalAccess } from "~/lib/portal-access";
 import { pairingEntries } from "~/lib/pairing-groups";
 import { lockAccountProfile } from "~/server/account-profile";
+import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { staleConflict } from "~/server/concurrency";
 import { recordDomainAudit } from "~/server/audit/evidence";
@@ -149,6 +150,7 @@ export async function saveWorkloadPreference(
         code: "FORBIDDEN",
         message: "An active linked tutor account is required.",
       });
+    await requireParticipantSourceParticipation(tx, "TUTOR", tutorId);
     if (options?.requireTutorPolicy) {
       await lockPolicy(tx, "tutor-policy");
       await requirePolicy(tx, userId, "tutor-policy");

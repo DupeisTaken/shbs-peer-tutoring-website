@@ -128,6 +128,12 @@ const basePayload = {
 function createFixture(overrides?: {
   payload?: Partial<typeof basePayload>;
   reviews?: Array<Record<string, unknown>>;
+  subjects?: Array<{
+    id: string;
+    name: string;
+    active: boolean;
+    level: { active: boolean } | null;
+  }>;
   assignments?: Array<{
     surveyId: string;
     pairingId: string;
@@ -177,10 +183,10 @@ function createFixture(overrides?: {
     },
   };
 
-  const subjects = [
-    { id: "subj-math", name: "Math", active: true },
-    { id: "subj-econ", name: "Econ", active: true },
-    { id: "subj-phys", name: "Physics", active: true },
+  const subjects = overrides?.subjects ?? [
+    { id: "subj-math", name: "Math", active: true, level: null },
+    { id: "subj-econ", name: "Econ", active: true, level: null },
+    { id: "subj-phys", name: "Physics", active: true, level: null },
   ];
 
   const users = [
@@ -256,6 +262,11 @@ function createFixture(overrides?: {
   mocks.managementNotificationRecipients.mockResolvedValue([
     { id: "admin-user", role: "ADMIN" },
   ]);
+
+  const subjectFindUnique = vi.fn(
+    async ({ where }: { where: { id: string } }) =>
+      subjects.find((s) => s.id === where.id) ?? null,
+  );
 
   const tx = {
     $executeRaw: vi.fn(async () => 1),
@@ -346,9 +357,7 @@ function createFixture(overrides?: {
       ),
     },
     subject: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
-        subjects.find((s) => s.id === where.id) ?? null,
-      ),
+      findUnique: subjectFindUnique,
       findMany: vi.fn(async ({ where }: { where?: { id?: { in: string[] } } }) =>
         where?.id?.in
           ? subjects.filter((s) => where.id!.in.includes(s.id))
@@ -529,7 +538,7 @@ function createFixture(overrides?: {
     },
   } as unknown as TransactionDb;
 
-  return { tx, survey, reviews, notifications };
+  return { tx, survey, reviews, notifications, subjectFindUnique };
 }
 
 beforeEach(() => {
@@ -992,5 +1001,113 @@ describe("single-subject drop, cooldown lock, reopen & privacy isolation", () =>
     await expect(
       editStudentAvailability(f.tx, "student-user", "survey-1", ["slot-1"], 1),
     ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("rejects assignStudentRequest when the requested subject belongs to a deactivated SubjectLevel (#1287)", async () => {
+    const f = createFixture({
+      assignments: [],
+      subjects: [
+        {
+          id: "subj-math",
+          name: "AP Math",
+          active: true,
+          level: { active: false },
+        },
+        {
+          id: "subj-econ",
+          name: "Econ",
+          active: true,
+          level: { active: true },
+        },
+      ],
+    });
+
+    await expect(
+      assignStudentRequest(
+        f.tx,
+        "survey-1",
+        "admin-user",
+        "assign-ticket-deactivated-level",
+        "subj-math",
+        "tutor-math",
+      ),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "Choose an active subject and tutor.",
+    });
+
+    expect(f.subjectFindUnique).toHaveBeenCalledWith({
+      where: { id: "subj-math" },
+      include: { level: true },
+    });
+  });
+
+  it("rejects reopenDroppedSubject when the dropped subject belongs to a deactivated SubjectLevel (#1287)", async () => {
+    const f = createFixture({
+      assignments: [
+        {
+          surveyId: "survey-1",
+          pairingId: "pair-econ",
+          tuteeId: "tutee-1",
+          sourceTuteeId: "tutee-1",
+        },
+      ],
+      subjects: [
+        {
+          id: "subj-math",
+          name: "AP Math",
+          active: true,
+          level: { active: false },
+        },
+        {
+          id: "subj-econ",
+          name: "Econ",
+          active: true,
+          level: { active: true },
+        },
+      ],
+      reviews: [
+        {
+          id: "drop-rev-deactivated-level",
+          surveyId: "survey-1",
+          kind: "SUBJECT_DROP",
+          pairingId: "pair-math",
+          subjectId: "subj-math",
+          requestedByUserId: "student-user",
+          reason: "Too busy",
+          state: "APPROVED",
+          createdAt: new Date("2026-09-10T00:00:00.000Z"),
+          resolvedAt: new Date("2026-09-11T00:00:00.000Z"),
+          resolvedByUserId: "admin-user",
+          reopenEligibleAt: new Date(Date.now() - 60_000),
+          reopenedAt: null,
+        },
+      ],
+    });
+
+    await expect(
+      reopenDroppedSubject(
+        f.tx,
+        "student-user",
+        "survey-1",
+        "drop-rev-deactivated-level",
+        "reopen-ticket-deactivated-level",
+      ),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message: "This subject is no longer active in the current program.",
+    });
+
+    expect(f.subjectFindUnique).toHaveBeenCalledWith({
+      where: { id: "subj-math" },
+      select: {
+        id: true,
+        name: true,
+        active: true,
+        level: { select: { active: true } },
+      },
+    });
+    expect(f.reviews[0]!.reopenedAt).toBeNull();
+    expect(f.survey.priorityAt).toBeNull();
   });
 });

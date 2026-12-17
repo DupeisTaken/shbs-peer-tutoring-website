@@ -1,5 +1,9 @@
 import { TRPCError } from "@trpc/server";
-import { inheritedSubjectIds } from "~/lib/course-catalogue";
+import { isAssignableTutor } from "~/lib/assignment-qualification";
+import {
+  inheritedSubjectIds,
+  isActiveCourseSubject,
+} from "~/lib/course-catalogue";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import {
   lockEntity,
@@ -18,12 +22,35 @@ export async function approveQualification(
   approvedById: string,
 ) {
   await lockCatalogue(tx);
-  await tx.tutor.findUniqueOrThrow({ where: { id: tutorId } });
+  await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${tutorId} FOR SHARE`;
+  const tutor = await tx.tutor.findUniqueOrThrow({
+    where: { id: tutorId },
+    include: {
+      user: {
+        select: {
+          id: true,
+          role: true,
+          tutorAccessRevoked: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          schoolDeparture: { select: { reason: true } },
+        },
+      },
+    },
+  });
+  await requireParticipantSourceParticipation(tx, "TUTOR", tutorId);
+  if (!isAssignableTutor(tutor))
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message:
+        "Choose an active, unrevoked tutor before approving a qualification.",
+    });
   const source = await tx.subject.findUniqueOrThrow({
     where: { id: subjectId },
     include: { level: true },
   });
-  if (!source.active || source.level?.active === false)
+  if (!isActiveCourseSubject(source))
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Choose an active subject and level.",
@@ -96,8 +123,12 @@ export async function assertQualifiedByName(
   tutorId: string,
   name: string,
 ) {
-  const subject = await tx.subject.findUnique({ where: { name } });
-  if (!subject?.active)
+  await lockCatalogue(tx);
+  const subject = await tx.subject.findUnique({
+    where: { name },
+    include: { level: true },
+  });
+  if (!isActiveCourseSubject(subject))
     throw new TRPCError({
       code: "BAD_REQUEST",
       message: "Choose an active catalogue subject.",

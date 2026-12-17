@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { surveyInput } from "~/lib/student-signup";
 import type { TransactionDb } from "./transactions";
+import { ACTIVE_COURSE_SUBJECT_WHERE } from "./course-choices";
 import { lockCatalogue } from "./qualifications";
 
 /** Server-owned preview mode never changes the ordinary writer's lock default. */
@@ -28,7 +29,14 @@ export async function validateChoices(
     (await tx.subject.count({
       where: {
         id: { in: ids },
-        OR: [{ active: true }, { id: { in: retainedSubjectIds } }],
+        ...(retainedSubjectIds.length
+          ? {
+              OR: [
+                ACTIVE_COURSE_SUBJECT_WHERE,
+                { id: { in: retainedSubjectIds } },
+              ],
+            }
+          : ACTIVE_COURSE_SUBJECT_WHERE),
       },
     })) === ids.length &&
     (await tx.timeSlot.count({

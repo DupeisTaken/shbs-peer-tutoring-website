@@ -194,14 +194,36 @@ it("keeps signed-out public signup independent of private account and draft read
 });
 
 it.each(routes)(
-  "reads the signed-in account's actual current intake through %s",
+  "reads the signed-in account's actual current intake through %s with publicCaller and historyAccessRevision guard (#1264)",
   async (_route, page) => {
     renderToStaticMarkup(await page());
     expect(mocks.restriction).toHaveBeenCalledWith(
       {},
       "active-intake",
       "synthetic-owner",
+      { publicCaller: true, expectedHistoryRevision: 0 },
     );
+    expect(mocks.form).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(routes)(
+  "forwards session.historyAccessRevision and degrades cleanly when publicCaller returns null through %s (#1264)",
+  async (_route, page) => {
+    mocks.auth.mockResolvedValueOnce({
+      user: { id: "synthetic-owner" },
+      historyAccessRevision: 4,
+    });
+    mocks.restriction.mockResolvedValueOnce(null);
+    const html = renderToStaticMarkup(await page());
+    expect(mocks.restriction).toHaveBeenCalledWith(
+      {},
+      "active-intake",
+      "synthetic-owner",
+      { publicCaller: true, expectedHistoryRevision: 4 },
+    );
+    expect(html).toContain("survey.intro");
+    expect(html).not.toContain("workflow.abortFinal");
     expect(mocks.form).toHaveBeenCalledOnce();
   },
 );
