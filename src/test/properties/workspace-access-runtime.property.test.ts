@@ -1985,7 +1985,13 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
       studentId: fc.option(safeIdArb(2, 12), { nil: null }),
       tuteeMember: fc.boolean(),
       crewStatus: fc.option(
-        fc.constantFrom("ACTIVE", "PENDING", "INACTIVE", "SUSPENDED"),
+        fc.constantFrom(
+          "ACTIVE",
+          "OPTED_OUT",
+          "PENDING",
+          "INACTIVE",
+          "SUSPENDED",
+        ),
         { nil: null },
       ),
       tutorId: fc.option(safeIdArb(2, 12), { nil: null }),
@@ -2126,14 +2132,22 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
             );
           }
 
-          // Crew agreement
+          // Crew agreement (#1301): active and opted-out non-departed, non-VIEWER members
+          // reach /patrol (for active patrolling or Crew reentry). Departed accounts
+          // (including departed role=CREW), INACTIVE accounts, and VIEWERs never receive /patrol links.
           const expectedCrew =
             crewEnabled &&
-            (account.crewStatus === "ACTIVE" || account.role === "CREW");
+            access.canParticipate &&
+            (account.crewStatus === "ACTIVE" ||
+              account.crewStatus === "OPTED_OUT");
           if (currentArea !== "crew") {
             expect(nav.items.some((i) => i.id === "crew")).toBe(expectedCrew);
           }
           expect(landing.byPath["/crew"] !== undefined).toBe(expectedCrew);
+          if (access.departed || account.role === "VIEWER") {
+            expect(nav.items.some((i) => i.id === "crew")).toBe(false);
+            expect(landing.byPath["/crew"]).toBeUndefined();
+          }
 
           // Translations agreement & VIEWER write-isolation
           if (currentArea !== "translations") {
@@ -2332,6 +2346,16 @@ describe("Cluster 3: Workspace schedule polling, staff queue scoping, and cross-
             if (!access.canParticipate) {
               expect(hrefs).not.toContain("/tutee");
               expect(hrefs).not.toContain("/tutor");
+              expect(hrefs).not.toContain("/crew");
+              expect(hrefs).not.toContain("/patrol");
+            }
+            if (
+              crewEnabled &&
+              access.canParticipate &&
+              (account!.crewStatus === "ACTIVE" ||
+                account!.crewStatus === "OPTED_OUT")
+            ) {
+              expect(hrefs).toContain("/patrol");
               expect(hrefs).not.toContain("/crew");
             }
           } else {

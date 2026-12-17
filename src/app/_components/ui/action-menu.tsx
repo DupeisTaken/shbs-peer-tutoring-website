@@ -70,6 +70,16 @@ export function ActionMenu({
     setOpen(false);
   }
 
+  const restoreTriggerFocus = useCallback((preventScroll = false) => {
+    const trigger = triggerRef.current;
+    if (!trigger?.isConnected || trigger.disabled) return;
+    if (preventScroll) {
+      trigger.focus({ preventScroll: true });
+    } else {
+      trigger.focus();
+    }
+  }, []);
+
   const focusMenuItem = useCallback((position: "first" | "last") => {
     const enabled = Array.from(
       menuRef.current?.querySelectorAll<HTMLButtonElement>(
@@ -155,6 +165,7 @@ export function ActionMenu({
       ) {
         return;
       }
+      focusTargetOnOpen.current = null;
       setOpen(false);
     };
 
@@ -162,8 +173,9 @@ export function ActionMenu({
       if (shouldIgnorePopoverEscape(menuRef.current, event)) return;
       event.preventDefault();
       event.stopPropagation();
+      focusTargetOnOpen.current = null;
+      restoreTriggerFocus();
       setOpen(false);
-      triggerRef.current?.focus();
     };
 
     const onViewportScroll = (event: Event) => {
@@ -182,7 +194,7 @@ export function ActionMenu({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", onViewportScroll, true);
     };
-  }, [isOpen, updatePosition]);
+  }, [isOpen, restoreTriggerFocus, updatePosition]);
 
   if (visibleItems.length === 0) return null;
 
@@ -203,7 +215,17 @@ export function ActionMenu({
       } else {
         openMenu(target);
       }
+    } else if (event.key === "Escape" && isOpen) {
+      if (shouldIgnorePopoverEscape(menuRef.current, event.nativeEvent)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      focusTargetOnOpen.current = null;
+      restoreTriggerFocus(true);
+      setOpen(false);
     } else if (event.key === "Tab" && isOpen) {
+      focusTargetOnOpen.current = null;
       setOpen(false);
     }
   };
@@ -220,6 +242,28 @@ export function ActionMenu({
   };
 
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      if (shouldIgnorePopoverEscape(menuRef.current, event.nativeEvent)) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      focusTargetOnOpen.current = null;
+      restoreTriggerFocus(true);
+      setOpen(false);
+      return;
+    }
+
+    if (event.key === "Tab") {
+      // Restore focus synchronously to the trigger before closing (without
+      // calling preventDefault) so native Tab / Shift+Tab advances from the
+      // trigger's real DOM position rather than the portal mount point.
+      focusTargetOnOpen.current = null;
+      restoreTriggerFocus(true);
+      setOpen(false);
+      return;
+    }
+
     const enabled = Array.from(
       menuRef.current?.querySelectorAll<HTMLButtonElement>(
         'button[role="menuitem"]:not(:disabled)',
@@ -235,24 +279,27 @@ export function ActionMenu({
       enabled[(currentIndex + 1) % enabled.length]?.focus();
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      enabled[(currentIndex - 1 + enabled.length) % enabled.length]?.focus();
+      const prevIndex =
+        currentIndex === -1
+          ? enabled.length - 1
+          : (currentIndex - 1 + enabled.length) % enabled.length;
+      enabled[prevIndex]?.focus();
     } else if (event.key === "Home") {
       event.preventDefault();
       enabled[0]?.focus();
     } else if (event.key === "End") {
       event.preventDefault();
       enabled[enabled.length - 1]?.focus();
-    } else if (event.key === "Tab") {
-      setOpen(false);
     }
   };
 
   const handleItemSelect = (item: ActionMenuItem) => {
     if (item.disabled) return;
-    setOpen(false);
+    focusTargetOnOpen.current = null;
     // Restore focus to the trigger first so if the chosen action opens a native
     // <dialog>, the dialog's own focus-return captures this visible trigger.
-    triggerRef.current?.focus();
+    restoreTriggerFocus();
+    setOpen(false);
     item.onSelect();
   };
 
@@ -263,6 +310,7 @@ export function ActionMenu({
             ref={menuRef}
             id={menuId}
             role="menu"
+            tabIndex={-1}
             aria-label={ariaLabel ?? label}
             onKeyDown={handleMenuKeyDown}
             style={
@@ -275,14 +323,15 @@ export function ActionMenu({
                   }
                 : { position: "fixed", top: "-9999px", left: "-9999px" }
             }
-            className="popover-surface z-30 w-max max-w-[calc(100vw-1.5rem)] min-w-[13.5rem] overflow-y-auto p-1.5"
+            className="popover-surface z-30 w-max max-w-[calc(100vw-1.5rem)] min-w-[13.5rem] overflow-y-auto overscroll-contain p-1.5 focus:outline-hidden"
           >
-            <div className="flex flex-col gap-0.5">
+            <div role="none" className="flex flex-col gap-0.5">
               {visibleItems.map((item, index) => {
                 const danger = item.tone === "danger";
                 return (
                   <div
                     key={item.id}
+                    role="none"
                     className={
                       item.separatorBefore && index > 0
                         ? "mt-1 border-t border-slate-200/80 pt-1"
@@ -292,17 +341,19 @@ export function ActionMenu({
                     <button
                       type="button"
                       role="menuitem"
+                      tabIndex={-1}
                       aria-haspopup={item.opensDialog ? "dialog" : undefined}
                       disabled={item.disabled}
                       onClick={() => handleItemSelect(item)}
-                      className={`focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9 lg:py-1.5 ${
+                      className={`flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-sm font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:outline-hidden focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9 lg:py-1.5 ${
                         danger
-                          ? "text-red-700 hover:bg-red-50/90 hover:text-red-800"
-                          : "text-slate-700 hover:bg-slate-100 hover:text-slate-950"
+                          ? "text-red-700 hover:bg-red-50/90 hover:text-red-800 focus-visible:ring-red-500 active:bg-red-100/80"
+                          : "focus-visible:ring-accent-500 text-slate-700 hover:bg-slate-100 hover:text-slate-950 active:bg-slate-200/70"
                       }`}
                     >
                       {item.icon && (
                         <span
+                          aria-hidden="true"
                           className={`shrink-0 ${
                             danger ? "text-red-600" : "text-slate-500"
                           }`}

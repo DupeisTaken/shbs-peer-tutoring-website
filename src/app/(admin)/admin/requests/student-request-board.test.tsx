@@ -18,8 +18,10 @@ const mocks = vi.hoisted(() => ({
   unassign: vi.fn(),
   appeal: vi.fn(),
   resolveReview: vi.fn(),
+  resolveReset: vi.fn(),
   resolvePending: false,
   resolveOnSuccess: undefined as undefined | (() => Promise<void> | void),
+  timedCancel: null as null | (() => void),
   refresh: vi.fn(),
   invalidateLegacyReviews: vi.fn(),
   invalidateNavQueueCounts: vi.fn(),
@@ -30,7 +32,7 @@ const mocks = vi.hoisted(() => ({
   ready: true,
   accountId: "head",
 }));
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createTestQueryClient } from "~/test/query-client";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
@@ -48,6 +50,8 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
     target,
     title,
     children,
+    busy,
+    error,
     canConfirm = true,
     onConfirm,
     onCancel,
@@ -56,28 +60,39 @@ vi.mock("~/app/_components/timed-action-dialog", () => ({
     target: string;
     title: string;
     children?: ReactNode;
+    busy?: boolean;
+    error?: string;
     canConfirm?: boolean;
     onConfirm: (ticket: string) => unknown;
     onCancel: () => void;
-  }) => (
-    <div
-      role="dialog"
-      aria-label={title}
-      data-action={action}
-      data-target={target}
-    >
-      {children}
-      <button
-        disabled={!canConfirm}
-        onClick={() =>
-          void Promise.resolve(onConfirm("fresh-ticket")).catch(() => undefined)
-        }
+  }) => {
+    mocks.timedCancel = onCancel;
+    return (
+      <div
+        role="dialog"
+        aria-label={title}
+        aria-busy={busy}
+        data-action={action}
+        data-target={target}
       >
-        Confirm
-      </button>
-      <button onClick={onCancel}>Cancel</button>
-    </div>
-  ),
+        {children}
+        {error && <p role="alert">{error}</p>}
+        <button
+          disabled={Boolean(busy) || !canConfirm}
+          onClick={() =>
+            void Promise.resolve(onConfirm("fresh-ticket")).catch(
+              () => undefined,
+            )
+          }
+        >
+          Confirm
+        </button>
+        <button disabled={Boolean(busy)} onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    );
+  },
 }));
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -100,11 +115,39 @@ vi.mock("~/trpc/react", () => ({
     },
     studentWorkflow: {
       resolveReview: {
-        useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
+        useMutation: (opts?: {
+          onSuccess?: () => Promise<void> | void;
+          onError?: (error: unknown) => void;
+        }) => {
           mocks.resolveOnSuccess = opts?.onSuccess;
+          const [error, setError] = useState<Error | null>(null);
+          const [pending, setPending] = useState(false);
           return {
-            mutateAsync: mocks.resolveReview,
-            isPending: mocks.resolvePending,
+            error,
+            isPending: mocks.resolvePending || pending,
+            reset: () => {
+              mocks.resolveReset();
+              setError(null);
+            },
+            mutateAsync: async (input: unknown): Promise<unknown> => {
+              setPending(true);
+              setError(null);
+              try {
+                const result: unknown = await mocks.resolveReview(input);
+                setPending(false);
+                await opts?.onSuccess?.();
+                return result;
+              } catch (failure) {
+                const err =
+                  failure instanceof Error
+                    ? failure
+                    : new Error(String(failure));
+                setError(err);
+                setPending(false);
+                opts?.onError?.(failure);
+                throw failure;
+              }
+            },
           };
         },
       },
@@ -120,7 +163,11 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       assign: {
-        useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+        useMutation: () => ({
+          mutateAsync: vi.fn(),
+          isPending: false,
+          reset: vi.fn(),
+        }),
       },
       setRequestInvalidity: {
         useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -153,8 +200,10 @@ beforeEach(() => {
   mocks.unassign.mockResolvedValue({ ok: true, version: 3 });
   mocks.appeal.mockResolvedValue({ ok: true });
   mocks.resolveReview.mockResolvedValue({ ok: true });
+  mocks.resolveReset.mockReset();
   mocks.resolvePending = false;
   mocks.resolveOnSuccess = undefined;
+  mocks.timedCancel = null;
   mocks.refresh.mockResolvedValue(undefined);
   mocks.invalidateLegacyReviews.mockResolvedValue(undefined);
   mocks.invalidateNavQueueCounts.mockResolvedValue(undefined);
@@ -1218,4 +1267,101 @@ it("displays phone alongside preferred contact on request cards and flags phone-
   expect(missingPhoneDialog.textContent).toContain("missingPhoneHint");
   expect(missingPhoneDialog.textContent).toContain("nophone@example.test");
   expect(within(missingPhoneDialog).queryByText("phone")).toBeNull();
+});
+
+it("keeps a failed ReviewCard error visible in the open dialog, clears it on cancel and decision switch, and blocks mid-flight cancel (#1318)", async () => {
+  mocks.legacy.mockReturnValue({
+    data: [
+      {
+        id: "rev-reset-1",
+        name: "Student Alpha",
+        kind: "SCHEDULE_CONFLICT",
+        state: "PENDING",
+        reason: "Cannot meet Tuesdays",
+        createdAt: new Date("2026-10-01T00:00:00Z"),
+        assignment: null,
+        subjectName: "Math",
+      },
+    ],
+  });
+  let rejectPending!: (error: Error) => void;
+  mocks.resolveReview.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectPending = reject;
+      }),
+  );
+
+  render(
+    <ReadOnlyProvider value={false}>
+      <StudentRequestBoard />
+    </ReadOnlyProvider>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /^reviews / }));
+
+  // Open Approve -> resets before opening.
+  fireEvent.click(screen.getByRole("button", { name: "approve" }));
+  expect(mocks.resolveReset).toHaveBeenCalledTimes(1);
+  const approveDialog = screen.getByRole("dialog", { name: "approve" });
+  expect(within(approveDialog).queryByRole("alert")).toBeNull();
+
+  // Hold pending -> cancel is blocked and does not call reset mid-flight.
+  fireEvent.click(within(approveDialog).getByRole("button", { name: "Confirm" }));
+  await waitFor(() =>
+    expect(approveDialog.getAttribute("aria-busy")).toBe("true"),
+  );
+  expect(
+    within(approveDialog).getByRole<HTMLButtonElement>("button", {
+      name: "Cancel",
+    }).disabled,
+  ).toBe(true);
+  act(() => {
+    mocks.timedCancel?.();
+  });
+  expect(screen.getByRole("dialog")).toBe(approveDialog);
+  expect(mocks.resolveReset).toHaveBeenCalledTimes(1);
+
+  // Reject -> dialog stays open with error banner.
+  await act(async () => {
+    rejectPending(new Error("Review conflict"));
+  });
+  await waitFor(() =>
+    expect(within(approveDialog).getByRole("alert").textContent).toBe(
+      "Review conflict",
+    ),
+  );
+
+  // Cancel -> calls reset() and closes dialog.
+  fireEvent.click(within(approveDialog).getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mocks.resolveReset).toHaveBeenCalledTimes(2);
+
+  // Open Deny -> clean dialog with no leaked error banner.
+  fireEvent.click(screen.getByRole("button", { name: "deny" }));
+  expect(mocks.resolveReset).toHaveBeenCalledTimes(3);
+  const denyDialog = screen.getByRole("dialog", { name: "deny" });
+  expect(within(denyDialog).queryByRole("alert")).toBeNull();
+
+  // Fail Deny, then switch directly to Approve -> resets and shows clean dialog.
+  mocks.resolveReview.mockRejectedValueOnce(new Error("Deny failed"));
+  fireEvent.click(within(denyDialog).getByRole("button", { name: "Confirm" }));
+  await waitFor(() =>
+    expect(within(denyDialog).getByRole("alert").textContent).toBe(
+      "Deny failed",
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "approve" }));
+  expect(mocks.resolveReset).toHaveBeenCalledTimes(4);
+  const approveDialog2 = screen.getByRole("dialog", { name: "approve" });
+  expect(within(approveDialog2).queryByRole("alert")).toBeNull();
+
+  // Coordinator queued approval resets the mutation and closes the dialog cleanly.
+  mocks.resolveReview.mockRejectedValueOnce({
+    data: { approvalId: "review-proposal-1" },
+  });
+  fireEvent.click(
+    within(approveDialog2).getByRole("button", { name: "Confirm" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mocks.resolveReset).toHaveBeenCalledTimes(5);
 });
