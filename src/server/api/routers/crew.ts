@@ -6,6 +6,7 @@ import { requestMembership, recallMembership } from "~/server/membership";
 import { createHash } from "node:crypto";
 import { inTransaction, lockEntity } from "~/server/transactions";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule";
+import { lockUsernameNamespace } from "~/server/auth/username";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { roomReference } from "~/lib/room-reference";
@@ -23,7 +24,13 @@ import {
 } from "~/server/period";
 import { syncSessionFlag } from "~/server/crew/flags";
 import { assertObservedTimes } from "~/server/crew/observation-time";
-import { eligiblePatrolCredit, lockPatrolCreditOwner, reservePatrolEvidence, PATROL_HOURS } from "~/server/crew/patrol-credit";
+import {
+  assertLiveCrewPatrolEligibility,
+  eligiblePatrolCredit,
+  lockPatrolCreditOwner,
+  reservePatrolEvidence,
+  PATROL_HOURS,
+} from "~/server/crew/patrol-credit";
 import { captchaGrantInput } from "~/lib/captcha";
 import { withProtectedSignup } from "~/server/captcha";
 import { withSignupAdmission, signupMetric } from "~/server/signup-admission";
@@ -146,8 +153,16 @@ export const crewRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: attendance schedule -> program:period ->
+        // identity:username-namespace -> sorted account-profile:* (via
+        // lockPatrolCreditOwner) -> actor User FOR SHARE -> patrol-submit:* ->
+        // sorted session-flag:*.
         await lockAttendanceSchedule(tx);
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
         const ownerIds = await lockPatrolCreditOwner(tx, ctx.session.user.id);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        await assertLiveCrewPatrolEligibility(tx, ctx.session.user.id);
         await lockEntity(tx, `patrol-submit:${input.submissionKey}`);
         const payloadHash = createHash("sha256")
           .update(

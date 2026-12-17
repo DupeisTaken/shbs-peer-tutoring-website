@@ -13,6 +13,7 @@ import {
   previewTicket,
   RECORD_TABLES,
 } from "~/server/record-transfer";
+import type { LegacySignupDeclineSnapshot } from "~/lib/legacy-signup-decline";
 import * as patrolCredit from "~/server/crew/patrol-credit";
 
 const file = (name: string, rows: Record<string, unknown>[]): TransferFile => ({
@@ -262,6 +263,24 @@ const TEST_SCHEMA: ColumnMeta[] = [
     defaulted: true,
     enumValues: ["PENDING", "APPROVED", "DENIED", "RECALLED"],
   }),
+  col("TutorStatusRequest", "id", { primary: true }),
+  col("TutorStatusRequest", "tutorId"),
+  col("TutorStatusRequest", "kind", { enumValues: ["OPT_OUT", "REENTRY"] }),
+  col("TutorStatusRequest", "state", {
+    defaulted: true,
+    enumValues: ["PENDING", "APPROVED", "DENIED", "RECALLED"],
+  }),
+  col("TutorStatusRequest", "reason", { nullable: true }),
+  col("LegacySignupDecline", "tuteeId", { primary: true }),
+  col("LegacySignupDecline", "termId"),
+  col("LegacySignupDecline", "resolvedAt", {
+    type: "timestamp",
+    defaulted: true,
+  }),
+  col("LegacySignupDecline", "resolvedById"),
+  col("LegacySignupDecline", "resolvedByName", { nullable: true }),
+  col("LegacySignupDecline", "expectedUpdatedAt", { type: "timestamp" }),
+  col("LegacySignupDecline", "intakeSnapshot", { type: "jsonb" }),
   col("DisciplinaryCard", "id", { primary: true }),
   col("DisciplinaryCard", "tuteeId"),
   col("DisciplinaryCard", "color", { enumValues: ["YELLOW", "RED"] }),
@@ -296,10 +315,6 @@ const TEST_SCHEMA: ColumnMeta[] = [
     defaulted: true,
     enumValues: ["PENDING", "ACCEPTED", "REJECTED"],
   }),
-  col("HistoricalAcademicRecord", "id", { primary: true }),
-  col("HistoricalAcademicRecord", "tutorId", { nullable: true }),
-  col("HistoricalAcademicRecord", "tuteeId", { nullable: true }),
-  col("HistoricalAcademicRecord", "source"),
 ];
 
 type MockState = {
@@ -362,6 +377,7 @@ type MockState = {
       term: { active: boolean; schoolYear: string; quarter: string };
     }
   >;
+  pairingTutees?: { pairingId: string; tuteeId: string }[];
   sessions?: Record<
     string,
     {
@@ -439,19 +455,20 @@ function createMockTx(state: MockState = {}) {
       personId: "person-head",
     },
   };
-  const terms = state.terms ?? {};
-  const tutors = state.tutors ?? {};
-  const tutees = state.tutees ?? {};
-  const pairings = state.pairings ?? {};
-  const sessions = state.sessions ?? {};
-  const sessionFlags = state.sessionFlags ?? {};
-  const meetings = state.meetings ?? {};
-  const patrols = state.patrols ?? {};
-  const surveys = state.surveys ?? {};
-  const cards = state.cards ?? {};
-  const academicProfiles = state.academicProfiles ?? {};
-  const announcements = state.announcements ?? {};
-  const importedProvenance = state.importedProvenance ?? new Set<string>();
+  const terms = { ...(state.terms ?? {}) };
+  const tutors = { ...(state.tutors ?? {}) };
+  const tutees = { ...(state.tutees ?? {}) };
+  const pairings = { ...(state.pairings ?? {}) };
+  const pairingTutees = [...(state.pairingTutees ?? [])];
+  const sessions = { ...(state.sessions ?? {}) };
+  const sessionFlags = { ...(state.sessionFlags ?? {}) };
+  const meetings = { ...(state.meetings ?? {}) };
+  const patrols = { ...(state.patrols ?? {}) };
+  const surveys = { ...(state.surveys ?? {}) };
+  const cards = { ...(state.cards ?? {}) };
+  const academicProfiles = { ...(state.academicProfiles ?? {}) };
+  const announcements = { ...(state.announcements ?? {}) };
+  const importedProvenance = new Set(state.importedProvenance ?? []);
 
   const sqlText = (query: unknown) => {
     if (Array.isArray(query)) return query.join("?");
@@ -487,11 +504,80 @@ function createMockTx(state: MockState = {}) {
           (v) => typeof v === "string" && v.startsWith("{"),
         ) as string | undefined;
         if (tableMatch && jsonArg) {
+          const tbl = tableMatch[1]!;
+          const parsedRow = JSON.parse(jsonArg) as Record<string, unknown>;
           insertedSqlPayloads.push({
-            table: tableMatch[1]!,
-            row: JSON.parse(jsonArg) as Record<string, unknown>,
+            table: tbl,
+            row: parsedRow,
           });
-          events.push(`insert:${tableMatch[1]}`);
+          events.push(`insert:${tbl}`);
+          // Reflect earlier-table inserts in the mock DB, matching real PostgreSQL within the tx.
+          if (tbl === "Term" && typeof parsedRow.id === "string") {
+            terms[parsedRow.id] = {
+              id: parsedRow.id,
+              active: Boolean(parsedRow.active),
+              schoolYear:
+                typeof parsedRow.schoolYear === "string"
+                  ? parsedRow.schoolYear
+                  : "",
+              quarter:
+                typeof parsedRow.quarter === "string"
+                  ? parsedRow.quarter
+                  : "Q1",
+            };
+          } else if (tbl === "Tutor" && typeof parsedRow.id === "string") {
+            tutors[parsedRow.id] = {
+              id: parsedRow.id,
+              status:
+                typeof parsedRow.status === "string"
+                  ? parsedRow.status
+                  : "ACTIVE",
+              username:
+                typeof parsedRow.username === "string"
+                  ? parsedRow.username
+                  : null,
+              email:
+                typeof parsedRow.email === "string" ? parsedRow.email : null,
+            };
+          } else if (tbl === "Tutee" && typeof parsedRow.id === "string") {
+            tutees[parsedRow.id] = {
+              id: parsedRow.id,
+              status:
+                typeof parsedRow.status === "string"
+                  ? parsedRow.status
+                  : "ACTIVE",
+              intakeTermId:
+                typeof parsedRow.intakeTermId === "string"
+                  ? parsedRow.intakeTermId
+                  : null,
+            };
+          } else if (
+            tbl === "StudentSurvey" &&
+            typeof parsedRow.id === "string"
+          ) {
+            surveys[parsedRow.id] = {
+              id: parsedRow.id,
+              state:
+                typeof parsedRow.state === "string" ? parsedRow.state : "OPEN",
+              intakeTermId:
+                typeof parsedRow.intakeTermId === "string"
+                  ? parsedRow.intakeTermId
+                  : "",
+              tuteeId:
+                typeof parsedRow.tuteeId === "string"
+                  ? parsedRow.tuteeId
+                  : null,
+            };
+          } else if (
+            tbl === "PairingTutee" &&
+            typeof parsedRow.pairingId === "string" &&
+            typeof parsedRow.tuteeId === "string"
+          ) {
+            pairingTutees.push({
+              pairingId: parsedRow.pairingId,
+              tuteeId: parsedRow.tuteeId,
+            });
+          }
         }
         return 1;
       }
@@ -575,7 +661,22 @@ function createMockTx(state: MockState = {}) {
             }>;
           };
         }) => {
-          const all = Object.values(users);
+          const hydrateUser = (u: (typeof users)[string]) => ({
+            ...u,
+            tutor:
+              u.tutor !== undefined
+                ? u.tutor
+                : u.tutorId && tutors[u.tutorId]
+                  ? { status: tutors[u.tutorId]!.status }
+                  : null,
+            student:
+              u.student !== undefined
+                ? u.student
+                : u.studentId && tutees[u.studentId]
+                  ? { status: tutees[u.studentId]!.status }
+                  : null,
+          });
+          const all = Object.values(users).map(hydrateUser);
           if (args?.where?.id?.in) {
             return all.filter((u) => args.where!.id!.in!.includes(u.id));
           }
@@ -803,6 +904,27 @@ function createMockTx(state: MockState = {}) {
         return pairings[args.where.id] ?? null;
       }),
     },
+    pairingTutee: {
+      count: vi.fn(
+        async (args?: {
+          where?: {
+            tuteeId?: string;
+            pairing?: { term?: { active?: boolean } };
+          };
+        }) => {
+          return pairingTutees.filter((pt) => {
+            if (args?.where?.tuteeId && pt.tuteeId !== args.where.tuteeId) {
+              return false;
+            }
+            if (args?.where?.pairing?.term?.active !== undefined) {
+              const pair = pairings[pt.pairingId];
+              return pair?.term.active === args.where.pairing.term.active;
+            }
+            return true;
+          }).length;
+        },
+      ),
+    },
     session: {
       findUnique: vi.fn(async (args: { where: { id: string } }) => {
         return sessions[args.where.id] ?? null;
@@ -888,6 +1010,13 @@ function createMockTx(state: MockState = {}) {
       findUnique: vi.fn(async (args: { where: { id: string } }) => {
         return surveys[args.where.id] ?? null;
       }),
+      count: vi.fn(
+        async (args?: { where?: { tuteeId?: string } }) => {
+          return Object.values(surveys).filter(
+            (s) => !args?.where?.tuteeId || s.tuteeId === args.where.tuteeId,
+          ).length;
+        },
+      ),
     },
     disciplinaryCard: {
       findUnique: vi.fn(async (args: { where: { id: string } }) => {
@@ -2479,6 +2608,817 @@ describe("Issue #1161: Tutor.csv username validation and email normalization", (
       { prelockedUsers: true },
     );
     expect(summary).toEqual([{ table: "Tutor", created: 0, skipped: 1 }]);
+    expect(mock.insertedSqlPayloads).toHaveLength(0);
+  });
+});
+
+describe("Issue #1311: historical target boundary guards for LegacySignupDecline, TutorStatusRequest, CrewStatusRequest, and HistoricalAcademicRecord", () => {
+  const pastTs = "2024-09-01T08:00:00.000Z";
+
+  function makeDeclineSnapshot(
+    tuteeId: string,
+    termId: string,
+  ): LegacySignupDeclineSnapshot {
+    return {
+      schemaVersion: 1,
+      source: {
+        id: tuteeId,
+        englishName: "Legacy Learner",
+        firstName: null,
+        lastName: null,
+        preferredName: null,
+        legacyName: null,
+        alternativeNames: null,
+        email: "legacy@example.test",
+        phone: null,
+        preferredContact: null,
+        notes: null,
+        gradeLevel: "10",
+        academicallyGraduated: false,
+        signupSource: "UNKNOWN",
+        intakeTermId: null,
+        signupSubmittedAt: null,
+        createdAt: pastTs,
+        status: "PENDING",
+        firstChoice: null,
+        secondChoice: null,
+        signedRulebook: false,
+        signatureName: null,
+        signedAt: null,
+      },
+      decisionPeriod: {
+        id: termId,
+        name: "24-25 Q1",
+        schoolYear: "24-25",
+        quarter: "Q1",
+      },
+      availability: [],
+      ownership: {
+        userId: null,
+        retainedOwnerId: null,
+        personId: null,
+        historyIdentityRevision: 0,
+      },
+      pairings: [],
+    };
+  }
+
+  function makeDeclineRow(tuteeId: string, termId: string) {
+    return {
+      tuteeId,
+      termId,
+      resolvedAt: pastTs,
+      resolvedById: "former-reviewer",
+      resolvedByName: "Former Reviewer",
+      expectedUpdatedAt: pastTs,
+      intakeSnapshot: makeDeclineSnapshot(tuteeId, termId),
+    };
+  }
+
+  function boundaryState(): MockState {
+    return {
+      terms: {
+        "active-term": {
+          id: "active-term",
+          active: true,
+          schoolYear: "26-27",
+          quarter: "Q1",
+        },
+        "past-term": {
+          id: "past-term",
+          active: false,
+          schoolYear: "24-25",
+          quarter: "Q1",
+        },
+      },
+      tutors: {
+        "active-tutor": { id: "active-tutor", status: "ACTIVE" },
+        "pending-tutor": { id: "pending-tutor", status: "PENDING" },
+        "graduated-tutor": { id: "graduated-tutor", status: "GRADUATED" },
+        "opted-out-tutor": { id: "opted-out-tutor", status: "OPTED_OUT" },
+        "archived-tutor": { id: "archived-tutor", status: "ARCHIVED" },
+        "transferred-tutor": { id: "transferred-tutor", status: "TRANSFERRED" },
+        "archived-tutor-live-owner": {
+          id: "archived-tutor-live-owner",
+          status: "ARCHIVED",
+        },
+        "archived-tutor-retained-live": {
+          id: "archived-tutor-retained-live",
+          status: "ARCHIVED",
+        },
+        "archived-tutor-inactive-owner": {
+          id: "archived-tutor-inactive-owner",
+          status: "ARCHIVED",
+        },
+      },
+      tutees: {
+        "active-tutee": { id: "active-tutee", status: "ACTIVE" },
+        "pending-tutee": { id: "pending-tutee", status: "PENDING" },
+        "past-tutee": {
+          id: "past-tutee",
+          status: "INACTIVE",
+          intakeTermId: "past-term",
+        },
+        "past-tutee-active-intake": {
+          id: "past-tutee-active-intake",
+          status: "INACTIVE",
+          intakeTermId: "active-term",
+        },
+        "past-tutee-with-survey": {
+          id: "past-tutee-with-survey",
+          status: "INACTIVE",
+          intakeTermId: "past-term",
+        },
+        "past-tutee-with-active-pairing": {
+          id: "past-tutee-with-active-pairing",
+          status: "INACTIVE",
+          intakeTermId: "past-term",
+        },
+        "past-tutee-live-owner": {
+          id: "past-tutee-live-owner",
+          status: "INACTIVE",
+          intakeTermId: "past-term",
+        },
+        "past-tutee-retained-live": {
+          id: "past-tutee-retained-live",
+          status: "INACTIVE",
+          intakeTermId: "past-term",
+        },
+        "past-tutee-inactive-owner": {
+          id: "past-tutee-inactive-owner",
+          status: "INACTIVE",
+          intakeTermId: "past-term",
+        },
+      },
+      pairings: {
+        "active-pair": {
+          id: "active-pair",
+          tutorId: "active-tutor",
+          termId: "active-term",
+          term: { active: true, schoolYear: "26-27", quarter: "Q1" },
+        },
+      },
+      pairingTutees: [
+        { pairingId: "active-pair", tuteeId: "past-tutee-with-active-pairing" },
+      ],
+      surveys: {
+        "past-survey": {
+          id: "past-survey",
+          state: "RECALLED",
+          intakeTermId: "past-term",
+          tuteeId: "past-tutee-with-survey",
+        },
+      },
+      users: {
+        HEAD: { id: "HEAD", role: "HEAD", personId: "p-head" },
+        "active-crew": {
+          id: "active-crew",
+          role: "CREW",
+          crewStatus: "ACTIVE",
+          personId: "p-ac",
+        },
+        "suspended-active-crew": {
+          id: "suspended-active-crew",
+          role: "CREW",
+          crewStatus: "ACTIVE",
+          suspendedAt: new Date(pastTs),
+          personId: "p-sac",
+        },
+        "opted-out-crew": {
+          id: "opted-out-crew",
+          role: "CREW",
+          crewStatus: "OPTED_OUT",
+          personId: "p-ooc",
+        },
+        "inactive-crew": {
+          id: "inactive-crew",
+          role: "CREW",
+          crewStatus: "INACTIVE",
+          personId: "p-ic",
+        },
+        "non-crew-user": {
+          id: "non-crew-user",
+          role: "STUDENT",
+          crewStatus: null,
+          personId: "p-nc",
+        },
+        "merged-crew": {
+          id: "merged-crew",
+          role: "CREW",
+          crewStatus: "ACTIVE",
+          mergedIntoId: "opted-out-crew",
+          personId: "p-mc",
+        },
+        "voided-crew": {
+          id: "voided-crew",
+          role: "CREW",
+          crewStatus: "ACTIVE",
+          recoveryVoidedAt: new Date(pastTs),
+          personId: "p-vc",
+        },
+        "departed-crew": {
+          id: "departed-crew",
+          role: "CREW",
+          crewStatus: "ACTIVE",
+          schoolDeparture: { reason: "GRADUATED" },
+          personId: "p-dc",
+        },
+        "live-dual-tutor-owner": {
+          id: "live-dual-tutor-owner",
+          role: "TUTOR",
+          tutorId: "archived-tutor-live-owner",
+          crewStatus: "ACTIVE",
+          personId: "p-ldto",
+        },
+        "live-dual-tutee-owner": {
+          id: "live-dual-tutee-owner",
+          role: "TUTOR",
+          tutorId: "active-tutor",
+          studentId: "past-tutee-live-owner",
+          personId: "p-ldso",
+        },
+        "inactive-dual-owner": {
+          id: "inactive-dual-owner",
+          role: "STUDENT",
+          tutorId: "archived-tutor-inactive-owner",
+          studentId: "past-tutee-inactive-owner",
+          crewStatus: null,
+          personId: "p-ido",
+        },
+      },
+      tutorProfileOwnership: [
+        {
+          tutorId: "archived-tutor-retained-live",
+          userId: "active-crew",
+        },
+      ],
+      studentProfileOwnership: [
+        {
+          tuteeId: "past-tutee-retained-live",
+          userId: "active-crew",
+        },
+      ],
+      academicProfiles: {
+        // An inactive participant's linked user may still carry an active-year profile;
+        // HistoricalAcademicRecord must not conflate that with AcademicConfirmation.
+        "inactive-dual-owner": {
+          userId: "inactive-dual-owner",
+          schoolYear: "26-27",
+          status: "REPORTED",
+          reconfirmRequired: false,
+        },
+      },
+    };
+  }
+
+  it.each([
+    [
+      "LegacySignupDecline targeting ACTIVE tutee",
+      file("LegacySignupDecline", [makeDeclineRow("active-tutee", "past-term")]),
+      /inactive legacy profile/i,
+    ],
+    [
+      "LegacySignupDecline targeting PENDING tutee",
+      file("LegacySignupDecline", [makeDeclineRow("pending-tutee", "past-term")]),
+      /inactive legacy profile/i,
+    ],
+    [
+      "LegacySignupDecline targeting missing tutee",
+      file("LegacySignupDecline", [makeDeclineRow("missing-tutee", "past-term")]),
+      /inactive legacy profile/i,
+    ],
+    [
+      "LegacySignupDecline targeting active term",
+      file("LegacySignupDecline", [makeDeclineRow("past-tutee", "active-term")]),
+      /inactive decision term/i,
+    ],
+    [
+      "LegacySignupDecline targeting missing term",
+      file("LegacySignupDecline", [makeDeclineRow("past-tutee", "missing-term")]),
+      /inactive decision term/i,
+    ],
+    [
+      "LegacySignupDecline targeting INACTIVE tutee with active intakeTermId",
+      file("LegacySignupDecline", [
+        makeDeclineRow("past-tutee-active-intake", "past-term"),
+      ]),
+      /inactive legacy profile/i,
+    ],
+    [
+      "LegacySignupDecline targeting INACTIVE tutee with survey",
+      file("LegacySignupDecline", [
+        makeDeclineRow("past-tutee-with-survey", "past-term"),
+      ]),
+      /inactive legacy profile/i,
+    ],
+    [
+      "LegacySignupDecline targeting INACTIVE tutee with active-term pairing",
+      file("LegacySignupDecline", [
+        makeDeclineRow("past-tutee-with-active-pairing", "past-term"),
+      ]),
+      /no active assignments/i,
+    ],
+    [
+      "TutorStatusRequest targeting ACTIVE tutor",
+      file("TutorStatusRequest", [
+        {
+          id: "tsr-active",
+          tutorId: "active-tutor",
+          kind: "OPT_OUT",
+          state: "APPROVED",
+        },
+      ]),
+      /inactive tutor/i,
+    ],
+    [
+      "TutorStatusRequest targeting PENDING tutor",
+      file("TutorStatusRequest", [
+        {
+          id: "tsr-pending",
+          tutorId: "pending-tutor",
+          kind: "REENTRY",
+          state: "DENIED",
+        },
+      ]),
+      /inactive tutor/i,
+    ],
+    [
+      "CrewStatusRequest targeting live ACTIVE crew user",
+      file("CrewStatusRequest", [
+        {
+          id: "csr-active",
+          userId: "active-crew",
+          kind: "OPT_OUT",
+          state: "APPROVED",
+        },
+      ]),
+      /inactive, departed, or retired crew member/i,
+    ],
+    [
+      "CrewStatusRequest targeting suspended live ACTIVE crew user",
+      file("CrewStatusRequest", [
+        {
+          id: "csr-suspended-active",
+          userId: "suspended-active-crew",
+          kind: "OPT_OUT",
+          state: "DENIED",
+        },
+      ]),
+      /inactive, departed, or retired crew member/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting ACTIVE tutor",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-active-tutor",
+          tutorId: "active-tutor",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive tutor/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting PENDING tutor",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-pending-tutor",
+          tutorId: "pending-tutor",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive tutor/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting ACTIVE tutee",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-active-tutee",
+          tuteeId: "active-tutee",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive tutee/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting PENDING tutee",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-pending-tutee",
+          tuteeId: "pending-tutee",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive tutee/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting INACTIVE tutee with active intakeTermId",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-active-intake-tutee",
+          tuteeId: "past-tutee-active-intake",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive intake term/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting active term schoolYear (accountless inactive tutor)",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-active-year-tutor",
+          tutorId: "graduated-tutor",
+          schoolYear: "26-27",
+          rawGrade: "12",
+          source: "Archive",
+        },
+      ]),
+      /active school year/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting active term schoolYear (accountless inactive tutee)",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-active-year-tutee",
+          tuteeId: "past-tutee",
+          schoolYear: "26-27",
+          rawGrade: "11",
+          source: "Archive",
+        },
+      ]),
+      /active school year/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting inactive tutor linked to live active crew user",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-live-tutor-owner",
+          tutorId: "archived-tutor-live-owner",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive, departed, or retired account/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting inactive tutee linked to live active tutor user",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-live-tutee-owner",
+          tuteeId: "past-tutee-live-owner",
+          schoolYear: "24-25",
+          rawGrade: "9",
+          source: "Archive",
+        },
+      ]),
+      /inactive, departed, or retired account/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting inactive tutor with retained ownership by active crew user",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-retained-tutor-owner",
+          tutorId: "archived-tutor-retained-live",
+          schoolYear: "24-25",
+          rawGrade: "10",
+          source: "Archive",
+        },
+      ]),
+      /inactive, departed, or retired account/i,
+    ],
+    [
+      "HistoricalAcademicRecord targeting inactive tutee with retained ownership by active crew user",
+      file("HistoricalAcademicRecord", [
+        {
+          id: "har-retained-tutee-owner",
+          tuteeId: "past-tutee-retained-live",
+          schoolYear: "24-25",
+          rawGrade: "9",
+          source: "Archive",
+        },
+      ]),
+      /inactive, departed, or retired account/i,
+    ],
+  ] as const)("rejects %s", async (_label, csvFile, expectedError) => {
+    const mock = createMockTx(boundaryState());
+    await expect(
+      applyRecords(mock.db, [csvFile], { prelockedUsers: true }),
+    ).rejects.toThrow(expectedError);
+    expect(mock.insertedSqlPayloads).toHaveLength(0);
+  });
+
+  it("rejects HistoricalAcademicRecord when same-batch StudentProfileOwnership binds the inactive tutee to an active participant user", async () => {
+    const mock = createMockTx(boundaryState());
+    await expect(
+      applyRecords(
+        mock.db,
+        [
+          file("Tutee", [
+            {
+              id: "batch-owned-tutee",
+              englishName: "Batch Learner",
+              status: "INACTIVE",
+              intakeTermId: "past-term",
+            },
+          ]),
+          file("HistoricalAcademicRecord", [
+            {
+              id: "har-batch-owned",
+              tuteeId: "batch-owned-tutee",
+              schoolYear: "24-25",
+              rawGrade: "10",
+              source: "Archive",
+            },
+          ]),
+          file("StudentProfileOwnership", [
+            { tuteeId: "batch-owned-tutee", userId: "active-crew" },
+          ]),
+        ],
+        { prelockedUsers: true },
+      ),
+    ).rejects.toThrow(/inactive, departed, or retired account/i);
+  });
+
+  it("rejects LegacySignupDecline when a StudentSurvey for the same tutee is imported in the same batch", async () => {
+    const mock = createMockTx(boundaryState());
+    await expect(
+      applyRecords(
+        mock.db,
+        [
+          file("Tutee", [
+            {
+              id: "batch-survey-tutee",
+              englishName: "Batch Learner",
+              status: "INACTIVE",
+              intakeTermId: "past-term",
+            },
+          ]),
+          file("StudentSurvey", [
+            {
+              id: "batch-survey",
+              email: "batch@example.test",
+              intakeTermId: "past-term",
+              tuteeId: "batch-survey-tutee",
+              state: "RECALLED",
+            },
+          ]),
+          file("LegacySignupDecline", [
+            makeDeclineRow("batch-survey-tutee", "past-term"),
+          ]),
+        ],
+        { prelockedUsers: true },
+      ),
+    ).rejects.toThrow(/inactive legacy profile/i);
+  });
+
+  it("rejects child records when parent CSV skips an identical existing active row", async () => {
+    const mock = createMockTx({
+      ...boundaryState(),
+      existingMatch: (table) =>
+        table === "Tutor" ? [{ matches: true }] : [],
+    });
+    await expect(
+      applyRecords(
+        mock.db,
+        [
+          file("Tutor", [
+            {
+              id: "active-tutor",
+              englishName: "Live Tutor",
+              status: "ACTIVE",
+            },
+          ]),
+          file("TutorStatusRequest", [
+            {
+              id: "tsr-after-skip",
+              tutorId: "active-tutor",
+              kind: "OPT_OUT",
+              state: "APPROVED",
+            },
+          ]),
+        ],
+        { prelockedUsers: true },
+      ),
+    ).rejects.toThrow(/inactive tutor/i);
+  });
+
+  it("accepts valid historical targets across all four models (existing DB targets and same-batch archive targets)", async () => {
+    const mock = createMockTx(boundaryState());
+    const summary = await applyRecords(
+      mock.db,
+      [
+        file("Term", [
+          {
+            id: "batch-past-term",
+            schoolYear: "23-24",
+            quarter: "Q2",
+            name: "23-24 Q2",
+            active: false,
+          },
+        ]),
+        file("Tutor", [
+          {
+            id: "batch-graduated-tutor",
+            englishName: "Batch Past Tutor",
+            status: "GRADUATED",
+          },
+        ]),
+        file("Tutee", [
+          {
+            id: "batch-past-tutee",
+            englishName: "Batch Past Tutee",
+            status: "INACTIVE",
+            intakeTermId: "batch-past-term",
+          },
+        ]),
+        file("LegacySignupDecline", [
+          makeDeclineRow("past-tutee", "past-term"),
+          makeDeclineRow("batch-past-tutee", "batch-past-term"),
+        ]),
+        file("TutorStatusRequest", [
+          {
+            id: "tsr-grad",
+            tutorId: "graduated-tutor",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+          {
+            id: "tsr-optout",
+            tutorId: "opted-out-tutor",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+          {
+            id: "tsr-arch",
+            tutorId: "archived-tutor",
+            kind: "REENTRY",
+            state: "DENIED",
+          },
+          {
+            id: "tsr-trans",
+            tutorId: "transferred-tutor",
+            kind: "OPT_OUT",
+            state: "RECALLED",
+          },
+          {
+            id: "tsr-batch",
+            tutorId: "batch-graduated-tutor",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+        ]),
+        file("CrewStatusRequest", [
+          {
+            id: "csr-optout",
+            userId: "opted-out-crew",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+          {
+            id: "csr-inactive",
+            userId: "inactive-crew",
+            kind: "REENTRY",
+            state: "DENIED",
+          },
+          {
+            id: "csr-null",
+            userId: "non-crew-user",
+            kind: "OPT_OUT",
+            state: "RECALLED",
+          },
+          {
+            id: "csr-merged",
+            userId: "merged-crew",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+          {
+            id: "csr-voided",
+            userId: "voided-crew",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+          {
+            id: "csr-departed",
+            userId: "departed-crew",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+        ]),
+        file("HistoricalAcademicRecord", [
+          {
+            id: "har-grad-tutor",
+            tutorId: "graduated-tutor",
+            tuteeId: null,
+            schoolYear: "24-25",
+            rawGrade: "12",
+            source: "Archive",
+          },
+          {
+            id: "har-null-year-tutee",
+            tutorId: null,
+            tuteeId: "past-tutee",
+            schoolYear: null,
+            rawGrade: "10",
+            source: "Archive",
+          },
+          {
+            id: "har-linked-inactive-tutor",
+            tutorId: "archived-tutor-inactive-owner",
+            tuteeId: null,
+            schoolYear: "24-25",
+            rawGrade: "11",
+            source: "Archive",
+          },
+          {
+            id: "har-linked-inactive-tutee",
+            tutorId: null,
+            tuteeId: "past-tutee-inactive-owner",
+            schoolYear: "24-25",
+            rawGrade: "9",
+            source: "Archive",
+          },
+          {
+            id: "har-batch-tutor",
+            tutorId: "batch-graduated-tutor",
+            tuteeId: null,
+            schoolYear: "23-24",
+            rawGrade: "12",
+            source: "Archive",
+          },
+          {
+            id: "har-batch-tutee",
+            tutorId: null,
+            tuteeId: "batch-past-tutee",
+            schoolYear: "23-24",
+            rawGrade: "10",
+            source: "Archive",
+          },
+        ]),
+      ],
+      { prelockedUsers: true },
+    );
+    expect(summary).toEqual([
+      { table: "Term", created: 1, skipped: 0 },
+      { table: "Tutor", created: 1, skipped: 0 },
+      { table: "Tutee", created: 1, skipped: 0 },
+      { table: "HistoricalAcademicRecord", created: 6, skipped: 0 },
+      { table: "TutorStatusRequest", created: 5, skipped: 0 },
+      { table: "CrewStatusRequest", created: 6, skipped: 0 },
+      { table: "LegacySignupDecline", created: 2, skipped: 0 },
+    ]);
+  });
+
+  it("preserves idempotent skipping for existing native rows across all four models", async () => {
+    const mock = createMockTx({
+      ...boundaryState(),
+      existingMatch: () => [{ matches: true }],
+    });
+    const summary = await applyRecords(
+      mock.db,
+      [
+        file("LegacySignupDecline", [
+          makeDeclineRow("active-tutee", "active-term"),
+        ]),
+        file("TutorStatusRequest", [
+          {
+            id: "existing-tsr",
+            tutorId: "active-tutor",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+        ]),
+        file("CrewStatusRequest", [
+          {
+            id: "existing-csr",
+            userId: "active-crew",
+            kind: "OPT_OUT",
+            state: "APPROVED",
+          },
+        ]),
+        file("HistoricalAcademicRecord", [
+          {
+            id: "existing-har",
+            tutorId: "active-tutor",
+            schoolYear: "26-27",
+            rawGrade: "11",
+            source: "Native",
+          },
+        ]),
+      ],
+      { prelockedUsers: true },
+    );
+    expect(summary.every((s) => s.created === 0 && s.skipped === 1)).toBe(true);
     expect(mock.insertedSqlPayloads).toHaveLength(0);
   });
 });

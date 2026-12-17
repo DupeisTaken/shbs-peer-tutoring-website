@@ -14,11 +14,20 @@ import {
   readRecordArchive,
 } from "~/lib/record-transfer-archive";
 import {
+  crewStatusRequestTargetError,
+  HISTORICAL_TUTOR_STATUSES,
+  historicalAcademicRecordTargetError,
   historicalImportError,
+  isActiveCrewUser,
+  isActiveParticipantUser,
   isCanonicalImportedUsername,
+  isHistoricalTutorStatus,
+  legacySignupDeclineTargetError,
   normalizeImportedEmail,
   oldestLivePatrolBucketMs,
   recordTransferImportError,
+  tutorStatusRequestTargetError,
+  type HistoricalUserTargetState,
 } from "~/server/record-transfer-boundary";
 import {
   PATROL_CREDIT_INTERVAL_MS,
@@ -1030,6 +1039,173 @@ describe("Cluster 2: Record transfer CSV, ZIP archives & historical import bound
       fc.property(invalidEmailArb, (bad) => {
         expect(normalizeImportedEmail(bad)).toBeNull();
       }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("enforces historical target boundaries for LegacySignupDecline, TutorStatusRequest, CrewStatusRequest, and HistoricalAcademicRecord (#1311)", () => {
+    const tutorStatusArb = fc.oneof(
+      fc.constantFrom(
+        "ACTIVE",
+        "PENDING",
+        "GRADUATED",
+        "OPTED_OUT",
+        "ARCHIVED",
+        "TRANSFERRED",
+      ),
+      fc.constant(null),
+      alphaStringArb(1, 12),
+    );
+    const tuteeStatusArb = fc.oneof(
+      fc.constantFrom("ACTIVE", "PENDING", "INACTIVE"),
+      fc.constant(null),
+      alphaStringArb(1, 12),
+    );
+    const crewStatusArb = fc.oneof(
+      fc.constantFrom("ACTIVE", "OPTED_OUT", "INACTIVE"),
+      fc.constant(null),
+      alphaStringArb(1, 12),
+    );
+    const userTargetArb: fc.Arbitrary<HistoricalUserTargetState> = fc.record({
+      mergedIntoId: fc.oneof(fc.constant(null), safeIdArb(1, 10)),
+      recoveryVoidedAt: fc.oneof(fc.constant(null), boundedDateArb),
+      crewStatus: crewStatusArb,
+      schoolDepartureReason: fc.oneof(
+        fc.constant(null),
+        fc.constantFrom("GRADUATED", "TRANSFERRED"),
+      ),
+      tutorStatus: tutorStatusArb,
+      studentStatus: tuteeStatusArb,
+    });
+
+    // 1. LegacySignupDecline: accepted iff tutee is INACTIVE, decision term exists and is inactive,
+    //    intake term is not active, and there are zero surveys and zero active-term pairings.
+    fc.assert(
+      fc.property(
+        tuteeStatusArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 5 }),
+        fc.integer({ min: 0, max: 5 }),
+        (
+          tuteeStatus,
+          termExists,
+          termActive,
+          intakeTermActive,
+          surveyCount,
+          activePairingCount,
+        ) => {
+          const err = legacySignupDeclineTargetError({
+            tuteeStatus,
+            termExists,
+            termActive,
+            intakeTermActive,
+            surveyCount,
+            activePairingCount,
+          });
+          const expectedValid =
+            tuteeStatus === "INACTIVE" &&
+            termExists &&
+            !termActive &&
+            !intakeTermActive &&
+            surveyCount === 0 &&
+            activePairingCount === 0;
+          expect(err === null).toBe(expectedValid);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // 2. TutorStatusRequest: rejects ACTIVE, PENDING, and any non-historical status; accepts
+    //    GRADUATED/OPTED_OUT/ARCHIVED/TRANSFERRED (and defers missing FK when null).
+    fc.assert(
+      fc.property(tutorStatusArb, (tutorStatus) => {
+        const err = tutorStatusRequestTargetError({ tutorStatus });
+        const expectedValid =
+          tutorStatus === null || HISTORICAL_TUTOR_STATUSES.has(tutorStatus);
+        expect(err === null).toBe(expectedValid);
+        if (tutorStatus !== null) {
+          expect(isHistoricalTutorStatus(tutorStatus)).toBe(
+            HISTORICAL_TUTOR_STATUSES.has(tutorStatus),
+          );
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // 3. CrewStatusRequest: rejects live ACTIVE crew (neither merged, voided, nor departed);
+    //    accepts OPTED_OUT/INACTIVE/null crewStatus and retired/voided/departed accounts.
+    fc.assert(
+      fc.property(fc.option(userTargetArb, { nil: null }), (user) => {
+        const err = crewStatusRequestTargetError(user);
+        const liveCrew =
+          user !== null &&
+          user.mergedIntoId === null &&
+          user.recoveryVoidedAt === null &&
+          user.schoolDepartureReason === null &&
+          user.crewStatus === "ACTIVE";
+        expect(isActiveCrewUser(user)).toBe(liveCrew);
+        expect(err !== null).toBe(liveCrew);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // 4. HistoricalAcademicRecord: rejects active schoolYear, live Tutor/Tutee, active intake term,
+    //    or any linked live active participant User; accepts inactive/historical targets.
+    fc.assert(
+      fc.property(
+        fc.option(schoolYearArb, { nil: null }),
+        fc.option(schoolYearArb, { nil: null }),
+        tutorStatusArb,
+        tuteeStatusArb,
+        fc.boolean(),
+        fc.array(userTargetArb, { minLength: 0, maxLength: 3 }),
+        (
+          schoolYear,
+          activeTermSchoolYear,
+          tutorStatus,
+          tuteeStatus,
+          tuteeIntakeTermActive,
+          linkedUsers,
+        ) => {
+          const err = historicalAcademicRecordTargetError({
+            schoolYear,
+            activeTermSchoolYear,
+            tutorStatus,
+            tuteeStatus,
+            tuteeIntakeTermActive,
+            linkedUsers,
+          });
+          const sameActiveYear =
+            activeTermSchoolYear !== null &&
+            schoolYear !== null &&
+            schoolYear === activeTermSchoolYear;
+          const liveTutor =
+            tutorStatus !== null && !HISTORICAL_TUTOR_STATUSES.has(tutorStatus);
+          const liveTutee = tuteeStatus !== null && tuteeStatus !== "INACTIVE";
+          const liveLinkedUser = linkedUsers.some((u) => {
+            const retired =
+              u.mergedIntoId !== null ||
+              u.recoveryVoidedAt !== null ||
+              u.schoolDepartureReason !== null;
+            const activeRole =
+              (u.tutorStatus !== null &&
+                !HISTORICAL_TUTOR_STATUSES.has(u.tutorStatus)) ||
+              (u.studentStatus !== null && u.studentStatus !== "INACTIVE") ||
+              u.crewStatus === "ACTIVE";
+            expect(isActiveParticipantUser(u)).toBe(!retired && activeRole);
+            return !retired && activeRole;
+          });
+          const shouldReject =
+            sameActiveYear ||
+            liveTutor ||
+            liveTutee ||
+            tuteeIntakeTermActive ||
+            liveLinkedUser;
+          expect(err !== null).toBe(shouldReject);
+        },
+      ),
       { numRuns: PROP_RUNS.standard },
     );
   });

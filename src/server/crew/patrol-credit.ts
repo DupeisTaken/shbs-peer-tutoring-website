@@ -1,12 +1,190 @@
 import { TRPCError } from "@trpc/server";
+import { portalAccess } from "~/lib/portal-access";
 import {
   accountRetirementFamilyIds,
   accountRetirementChain,
 } from "~/server/account-history";
+import { getFeatures } from "~/server/program/features";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 
 export const PATROL_CREDIT_INTERVAL_MS = 20 * 60_000;
 export const PATROL_HOURS = 0.5;
+
+const ELEVATED_CREW_ROLES = new Set(["HEAD", "ADMIN", "COORDINATOR"]);
+
+export interface LiveCrewPatrolAccount {
+  role: string;
+  crewStatus: string | null;
+  suspendedAt: Date | null;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  emailVerifiedAt?: Date | null;
+  mustChangePassword?: boolean;
+  schoolDeparture: {
+    reason: string | null;
+    observerRevoked?: boolean;
+    tutorDerived?: boolean;
+  } | null;
+}
+
+export type CrewPatrolEligibilityDecision =
+  | { allowed: true }
+  | {
+      allowed: false;
+      code: "FORBIDDEN";
+      reason:
+        | "ACCOUNT_MISSING"
+        | "ACCOUNT_RETIRED"
+        | "ACCOUNT_VOIDED"
+        | "ACCOUNT_SUSPENDED"
+        | "ACCOUNT_SETUP_INCOMPLETE"
+        | "CREW_FEATURE_DISABLED"
+        | "SCHOOL_DEPARTURE"
+        | "VIEWER_NOT_ALLOWED"
+        | "CREW_STATUS_NOT_ACTIVE";
+      message: string;
+    };
+
+/**
+ * Pure post-lock eligibility check matching `protectedProcedure` + `crewProcedure`
+ * + `portalAccess.canParticipate`. Evaluates the locked live `User` row and `CREW`
+ * feature toggle so concurrently revoked, suspended, departed, retired, voided,
+ * demoted, or feature-disabled callers cannot record patrols or claim credit.
+ */
+export function evaluateLiveCrewPatrolEligibility(
+  account: LiveCrewPatrolAccount | null,
+  crewFeatureEnabled: boolean,
+): CrewPatrolEligibilityDecision {
+  if (!account) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "ACCOUNT_MISSING",
+      message: "Active crew access required.",
+    };
+  }
+  if (account.mergedIntoId) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "ACCOUNT_RETIRED",
+      message: "This login has been retired.",
+    };
+  }
+  if (account.recoveryVoidedAt) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "ACCOUNT_VOIDED",
+      message: "This account is no longer active.",
+    };
+  }
+  if (account.suspendedAt) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "ACCOUNT_SUSPENDED",
+      message: "Your account is suspended.",
+    };
+  }
+  if (account.mustChangePassword === true || account.emailVerifiedAt === null) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "ACCOUNT_SETUP_INCOMPLETE",
+      message:
+        "Confirm your email address and password before making account changes.",
+    };
+  }
+  if (!crewFeatureEnabled) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "CREW_FEATURE_DISABLED",
+      message: "The crew module is disabled.",
+    };
+  }
+  const access = portalAccess({
+    role: account.role,
+    suspendedAt: account.suspendedAt,
+    mergedIntoId: account.mergedIntoId,
+    recoveryVoidedAt: account.recoveryVoidedAt,
+    schoolDeparture: account.schoolDeparture
+      ? {
+          reason: account.schoolDeparture.reason,
+          observerRevoked: account.schoolDeparture.observerRevoked ?? false,
+          tutorDerived: account.schoolDeparture.tutorDerived ?? false,
+        }
+      : null,
+  });
+  if (access.departed) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "SCHOOL_DEPARTURE",
+      message:
+        "School departure is confirmed. Ask Admin or Head to review your return.",
+    };
+  }
+  if (!access.canParticipate || account.role === "VIEWER") {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "VIEWER_NOT_ALLOWED",
+      message: "Active crew access required.",
+    };
+  }
+  if (
+    !ELEVATED_CREW_ROLES.has(account.role) &&
+    account.crewStatus !== "ACTIVE"
+  ) {
+    return {
+      allowed: false,
+      code: "FORBIDDEN",
+      reason: "CREW_STATUS_NOT_ACTIVE",
+      message: "Active crew access required.",
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Re-verify live actor crew eligibility and `CREW` feature enablement AFTER acquiring
+ * canonical locks (`lockAttendanceSchedule` -> `program:period` -> `lockUsernameNamespace`
+ * -> `lockPatrolCreditOwner` -> `User FOR SHARE`).
+ */
+export async function assertLiveCrewPatrolEligibility(
+  tx: TransactionDb,
+  userId: string,
+): Promise<void> {
+  const account = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      role: true,
+      crewStatus: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      emailVerifiedAt: true,
+      mustChangePassword: true,
+      schoolDeparture: {
+        select: {
+          reason: true,
+          observerRevoked: true,
+          tutorDerived: true,
+        },
+      },
+    },
+  });
+  const features = await getFeatures(tx);
+  const decision = evaluateLiveCrewPatrolEligibility(account, features.CREW);
+  if (!decision.allowed) {
+    throw new TRPCError({
+      code: decision.code,
+      message: decision.message,
+    });
+  }
+}
 
 /** UTC buckets are independent of timezone/DST and ignore room order, notes and headcounts.
  * A sweep consumes every bucket it observed, but earns only one credit. */
@@ -41,6 +219,26 @@ export function isRecentPatrol(
   );
 }
 
+async function assertPatrolAuthorExists(
+  tx: TransactionDb,
+  authorId: string,
+  historical: boolean,
+) {
+  if (typeof tx.user?.findUnique !== "function") return;
+  const exists = await tx.user.findUnique({
+    where: { id: authorId },
+    select: { id: true },
+  });
+  if (!exists) {
+    throw new TRPCError({
+      code: historical ? "NOT_FOUND" : "FORBIDDEN",
+      message: historical
+        ? "Patrol author account not found."
+        : "Active crew access required.",
+    });
+  }
+}
+
 /** Share combine's account advisory locks, in the same sorted order and before row writes.
  * Re-read the ownership mapping after waiting: retiring an account cannot reset its budget.
  * Corrections may retain a retired author, while new submissions require a live login. */
@@ -49,10 +247,12 @@ export async function lockPatrolCreditOwner(
   authorId: string,
   historical = false,
 ) {
+  await assertPatrolAuthorExists(tx, authorId, historical);
   const initial = await accountRetirementChain(tx, authorId);
   const ownerId = initial[initial.length - 1]!;
   for (const id of [...initial].sort())
     await lockEntity(tx, `account-profile:${id}`);
+  await assertPatrolAuthorExists(tx, authorId, historical);
   const current = await accountRetirementChain(tx, authorId);
   if (JSON.stringify(current) !== JSON.stringify(initial))
     throw new TRPCError({
