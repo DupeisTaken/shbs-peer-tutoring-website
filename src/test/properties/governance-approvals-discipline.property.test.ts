@@ -4024,7 +4024,8 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         fc.option(safeIdArb(1, 10), { nil: null }),
         fc.option(safeIdArb(1, 10), { nil: null }),
         fc.boolean(),
-        (slug, revision, studentId, tutorId, tuteeMember) => {
+        fc.constantFrom(undefined, null, false, true),
+        (slug, revision, studentId, tutorId, tuteeMember, tutorAccessRevoked) => {
           // Collision-free policyActionTarget for colon-free revisions
           expect(policyActionTarget("tutee-policy", revision)).toBe(revision);
           expect(policyActionTarget("tutor-policy", revision)).toBe(
@@ -4039,16 +4040,26 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
             );
           }
 
-          // applicablePolicySlugs
+          // applicablePolicySlugs (#1300: tutorAccessRevoked omits tutor-policy while preserving tutee-policy)
           const slugs = applicablePolicySlugs({
             studentId,
             tutorId,
             tuteeMember,
+            tutorAccessRevoked,
           });
           expect(slugs.includes("tutee-policy")).toBe(
-            Boolean(studentId ?? tuteeMember),
+            Boolean(studentId) || tuteeMember,
           );
-          expect(slugs.includes("tutor-policy")).toBe(Boolean(tutorId));
+          expect(slugs.includes("tutor-policy")).toBe(
+            Boolean(tutorId && !tutorAccessRevoked),
+          );
+          if (tutorAccessRevoked === true) {
+            expect(slugs).not.toContain("tutor-policy");
+          }
+          expect(new Set(slugs).size).toBe(slugs.length);
+          if (slugs.length === 2) {
+            expect(slugs).toEqual(["tutee-policy", "tutor-policy"]);
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

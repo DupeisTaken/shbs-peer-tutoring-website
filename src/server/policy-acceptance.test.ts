@@ -1,5 +1,14 @@
-import { expect, it, vi } from "vitest";
-import type { TransactionDb } from "./transactions";
+import { describe, expect, it, vi } from "vitest";
+import type { Session } from "next-auth";
+import type { db as database } from "./db";
+import type { DomainDb, TransactionDb } from "./transactions";
+
+vi.mock("~/server/auth", () => ({ auth: async () => null }));
+vi.mock("~/server/db", () => ({ db: {} }));
+
+import { applicablePolicySlugs } from "~/lib/policy-evidence";
+import { createCaller } from "./api/root";
+import { studentPolicyStatus } from "./student-workflow";
 import {
   MAX_POLICY_BODY_LENGTH,
   POLICY_SLUGS,
@@ -120,5 +129,325 @@ it("defaults requirePolicy to the self-directed message and supports custom thir
     code: "PRECONDITION_FAILED",
     message:
       "Every participating tutee must read and accept the current tutee policy before formal scheduling.",
+  });
+});
+
+describe("Issue #1300: tutorAccessRevoked omits tutor-policy in studentPolicyStatus and student.acceptanceRecords", () => {
+  const publishedDocs: Record<
+    "tutee-policy" | "tutor-policy",
+    { locale: string; body: string; title: string; version: string }[]
+  > = {
+    "tutee-policy": [
+      {
+        locale: "en",
+        body: "Published tutee policy v2",
+        title: "Tutee Policy",
+        version: "2",
+      },
+    ],
+    "tutor-policy": [
+      {
+        locale: "en",
+        body: "Published tutor policy v3",
+        title: "Tutor Policy",
+        version: "3",
+      },
+    ],
+  };
+
+  function statusDb(options: {
+    user: {
+      studentId: string | null;
+      tutorId: string | null;
+      tutorAccessRevoked: boolean;
+      tuteeMember: boolean;
+      role?: string;
+    };
+    acceptedSlugs?: ("tutee-policy" | "tutor-policy")[];
+    docs?: Partial<typeof publishedDocs>;
+  }) {
+    const accepted = new Set(options.acceptedSlugs ?? []);
+    const docs = { ...publishedDocs, ...options.docs };
+    return {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          role: options.user.role ?? "TUTOR",
+          studentId: options.user.studentId,
+          tutorId: options.user.tutorId,
+          tutorAccessRevoked: options.user.tutorAccessRevoked,
+          tuteeMember: options.user.tuteeMember,
+          suspendedAt: null,
+          emailVerifiedAt: new Date("2026-09-01T00:00:00.000Z"),
+          mustChangePassword: false,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          historyAccessRevision: 1,
+          schoolDeparture: null,
+        }),
+        findUniqueOrThrow: vi.fn().mockResolvedValue({ mergedIntoId: null }),
+      },
+      policyDocument: {
+        findMany: vi
+          .fn()
+          .mockImplementation(({ where }: { where: { slug: "tutee-policy" | "tutor-policy" } }) =>
+            Promise.resolve(docs[where.slug] ?? []),
+          ),
+      },
+      accountHistoryLink: { findMany: vi.fn().mockResolvedValue([]) },
+      retiredHistoryOwnership: { findMany: vi.fn().mockResolvedValue([]) },
+      policyAcceptance: {
+        findFirst: vi
+          .fn()
+          .mockImplementation(({ where }: { where: { slug: "tutee-policy" | "tutor-policy" } }) =>
+            Promise.resolve(
+              accepted.has(where.slug)
+                ? { id: `acc-${where.slug}`, acceptedAt: new Date("2026-09-02T00:00:00.000Z") }
+                : null,
+            ),
+          ),
+      },
+    } as unknown as DomainDb;
+  }
+
+  it("omits tutor-policy in applicablePolicySlugs when tutorAccessRevoked is true while keeping tutee-policy", () => {
+    expect(
+      applicablePolicySlugs({
+        studentId: null,
+        tutorId: "tutor-1",
+        tuteeMember: false,
+        tutorAccessRevoked: true,
+      }),
+    ).toEqual([]);
+    expect(
+      applicablePolicySlugs({
+        studentId: "student-1",
+        tutorId: "tutor-1",
+        tuteeMember: true,
+        tutorAccessRevoked: true,
+      }),
+    ).toEqual(["tutee-policy"]);
+    expect(
+      applicablePolicySlugs({
+        studentId: null,
+        tutorId: "tutor-1",
+        tuteeMember: true,
+        tutorAccessRevoked: true,
+      }),
+    ).toEqual(["tutee-policy"]);
+    expect(
+      applicablePolicySlugs({
+        studentId: null,
+        tutorId: "tutor-1",
+        tuteeMember: false,
+        tutorAccessRevoked: false,
+      }),
+    ).toEqual(["tutor-policy"]);
+    expect(
+      applicablePolicySlugs({
+        studentId: "student-1",
+        tutorId: "tutor-1",
+        tuteeMember: true,
+        tutorAccessRevoked: null,
+      }),
+    ).toEqual(["tutee-policy", "tutor-policy"]);
+  });
+
+  it("returns null from studentPolicyStatus for a tutor-only revoked account even when a newer tutor-policy revision is published or missing", async () => {
+    const published = statusDb({
+      user: {
+        studentId: null,
+        tutorId: "tutor-revoked",
+        tutorAccessRevoked: true,
+        tuteeMember: false,
+      },
+      acceptedSlugs: [],
+    });
+    expect(await studentPolicyStatus(published, "user-revoked")).toBeNull();
+
+    const unpublished = statusDb({
+      user: {
+        studentId: null,
+        tutorId: "tutor-revoked",
+        tutorAccessRevoked: true,
+        tuteeMember: false,
+      },
+      docs: { "tutor-policy": [] },
+    });
+    expect(await studentPolicyStatus(unpublished, "user-revoked")).toBeNull();
+  });
+
+  it("prompts dual tutor+tutee accounts with revoked tutor access only for tutee-policy and never tutor-policy", async () => {
+    const tuteeCurrent = statusDb({
+      user: {
+        studentId: "student-1",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: true,
+        tuteeMember: true,
+      },
+      acceptedSlugs: ["tutee-policy"],
+    });
+    expect(await studentPolicyStatus(tuteeCurrent, "user-dual")).toBeNull();
+
+    const tuteePending = statusDb({
+      user: {
+        studentId: "student-1",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: true,
+        tuteeMember: true,
+      },
+      acceptedSlugs: [],
+    });
+    expect(await studentPolicyStatus(tuteePending, "user-dual")).toMatchObject({
+      state: "review",
+      slug: "tutee-policy",
+    });
+
+    const activeTutor = statusDb({
+      user: {
+        studentId: null,
+        tutorId: "tutor-1",
+        tutorAccessRevoked: false,
+        tuteeMember: false,
+      },
+      acceptedSlugs: [],
+    });
+    expect(await studentPolicyStatus(activeTutor, "user-active")).toMatchObject({
+      state: "review",
+      slug: "tutor-policy",
+    });
+  });
+
+  it("omits tutor-policy in student.acceptanceRecords for tutor-revoked accounts while preserving historical acceptance rows", async () => {
+    const adminId = "c000000000000000000009001";
+    const targetId = "c000000000000000000009002";
+    const historicalRows = [
+      {
+        id: "hist-1",
+        slug: "tutor-policy",
+        signature: "Former Tutor",
+        revision: "rev-old",
+        acceptedAt: new Date("2026-08-01T00:00:00.000Z"),
+        snapshot: [
+          {
+            locale: "en",
+            title: "Tutor Policy",
+            body: "Archived tutor rules",
+            version: "1",
+          },
+        ],
+      },
+    ];
+
+    const makeCaller = (targetUser: {
+      studentId: string | null;
+      tutorId: string | null;
+      tuteeMember: boolean;
+      tutorAccessRevoked: boolean;
+    }) => {
+      const userFindUnique = vi.fn().mockImplementation(
+        ({ where }: { where: { id: string } }) => {
+          if (where.id === adminId) {
+            return Promise.resolve({
+              id: adminId,
+              role: "ADMIN",
+              name: "Admin",
+              username: "admin",
+              email: "admin@example.test",
+              tutorId: null,
+              studentId: null,
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              historyAccessRevision: 1,
+              schoolDeparture: null,
+              crewStatus: null,
+              canTranslate: false,
+              tutorAccessRevoked: false,
+            });
+          }
+          return Promise.resolve(targetUser);
+        },
+      );
+      const dbMock: Record<string, unknown> = {
+        user: {
+          findUnique: userFindUnique,
+          findUniqueOrThrow: vi.fn().mockResolvedValue({ mergedIntoId: null }),
+        },
+        accountHistoryLink: { findMany: vi.fn().mockResolvedValue([]) },
+        retiredHistoryOwnership: { findMany: vi.fn().mockResolvedValue([]) },
+        policyAcceptance: {
+          findMany: vi.fn().mockResolvedValue(historicalRows),
+          findFirst: vi.fn().mockResolvedValue(null),
+        },
+        policyDocument: {
+          findMany: vi
+            .fn()
+            .mockImplementation(({ where }: { where: { slug: "tutee-policy" | "tutor-policy" } }) =>
+              Promise.resolve(publishedDocs[where.slug] ?? []),
+            ),
+        },
+      };
+      dbMock.$transaction = async <T>(fn: (tx: unknown) => Promise<T>) => fn(dbMock);
+      const session: Session = {
+        user: { id: adminId, name: "Admin", email: "admin@example.test" },
+        role: "ADMIN",
+        tutorId: null,
+        historyAccessRevision: 1,
+        expires: "2099-01-01T00:00:00.000Z",
+      };
+      return {
+        caller: createCaller({
+          db: dbMock as unknown as typeof database,
+          headers: new Headers(),
+          session,
+        }),
+        userFindUnique,
+      };
+    };
+
+    const tutorOnlyRevoked = makeCaller({
+      studentId: null,
+      tutorId: "tutor-1",
+      tuteeMember: false,
+      tutorAccessRevoked: true,
+    });
+    const tutorOnlyResult = await tutorOnlyRevoked.caller.student.acceptanceRecords({
+      userId: targetId,
+    });
+    expect(tutorOnlyResult.current).toEqual([]);
+    expect(tutorOnlyResult.rows).toHaveLength(1);
+    expect(tutorOnlyResult.rows[0]?.slug).toBe("tutor-policy");
+    expect(tutorOnlyRevoked.userFindUnique).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: targetId }) as unknown,
+        select: expect.objectContaining({ tutorAccessRevoked: true }) as unknown,
+      }),
+    );
+
+    const dualRevoked = makeCaller({
+      studentId: "student-1",
+      tutorId: "tutor-1",
+      tuteeMember: true,
+      tutorAccessRevoked: true,
+    });
+    const dualResult = await dualRevoked.caller.student.acceptanceRecords({
+      userId: targetId,
+    });
+    expect(dualResult.current.map((entry) => entry.slug)).toEqual(["tutee-policy"]);
+    expect(dualResult.rows).toHaveLength(1);
+
+    const activeTutor = makeCaller({
+      studentId: null,
+      tutorId: "tutor-1",
+      tuteeMember: false,
+      tutorAccessRevoked: false,
+    });
+    const activeResult = await activeTutor.caller.student.acceptanceRecords({
+      userId: targetId,
+    });
+    expect(activeResult.current.map((entry) => entry.slug)).toEqual([
+      "tutor-policy",
+      "tutee-policy",
+    ]);
   });
 });

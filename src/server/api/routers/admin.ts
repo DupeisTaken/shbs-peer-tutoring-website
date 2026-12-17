@@ -451,6 +451,7 @@ async function requeueTutorActiveTermTutees(
 
 const monthInput = z.string().regex(/^\d{4}-\d{2}$/);
 const cuid = z.string().min(1);
+const boundedTrimmed = (max: number) => z.string().max(max + 64).trim().max(max);
 const optionalReason = z.string().trim().min(1).max(1000).optional();
 
 /** Default policy language — always present, shown as the fallback when a translation is missing. */
@@ -3240,12 +3241,12 @@ export const adminRouter = createTRPCRouter({
     .input(
       z.object({
         ...optionalPersonNameFields,
-        englishName: z.string().trim(),
-        email: z.string().email().nullable().optional(),
-        phone: z.string().trim().nullable().optional(),
-        gradeLevel: z.string().trim().nullable().optional(),
+        englishName: boundedTrimmed(200),
+        email: z.string().max(254).email().nullable().optional(),
+        phone: boundedTrimmed(40).nullable().optional(),
+        gradeLevel: boundedTrimmed(40).nullable().optional(),
         academicallyGraduated: z.boolean().optional(),
-        notes: z.string().trim().nullable().optional(),
+        notes: boundedTrimmed(2000).nullable().optional(),
         status: z.enum(TUTEE_STATUS).default("ACTIVE"),
         firstChoiceId: cuid.nullable().optional(),
         secondChoiceId: cuid.nullable().optional(),
@@ -3334,13 +3335,13 @@ export const adminRouter = createTRPCRouter({
         preferredContact: z.string().trim().max(200).nullable().optional(),
         slotIds: z.array(cuid).max(200).optional(),
         ...optionalPersonNameFields,
-        englishName: z.string().trim(),
+        englishName: boundedTrimmed(200),
         alternativeNames: z.string().trim().max(200).nullable().optional(),
-        email: z.string().email().nullable().optional(),
-        phone: z.string().trim().nullable().optional(),
-        gradeLevel: z.string().trim().nullable().optional(),
+        email: z.string().max(254).email().nullable().optional(),
+        phone: boundedTrimmed(40).nullable().optional(),
+        gradeLevel: boundedTrimmed(40).nullable().optional(),
         academicallyGraduated: z.boolean().optional(),
-        notes: z.string().trim().nullable().optional(),
+        notes: boundedTrimmed(2000).nullable().optional(),
         status: z.enum(TUTEE_STATUS),
         firstChoiceId: cuid.nullable().optional(),
         secondChoiceId: cuid.nullable().optional(),
