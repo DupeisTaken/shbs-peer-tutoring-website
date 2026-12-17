@@ -404,6 +404,73 @@ async function requireManagementPassword(
     });
 }
 
+interface TutorActiveTermRequeueScope {
+  pairingIds: string[];
+  tuteeIds: string[];
+}
+
+/**
+ * Acquire scheduling and participant locks for detaching an inactive tutor's
+ * active-term tutees in canonical DAG order:
+ * `planned-room-schedule` -> `session-planning` -> `tutor:<id>` -> sorted `tutee:*`.
+ * Callers that also update `Tutor` (e.g. `setUserCanTutor`) must invoke this helper
+ * before taking a `"Tutor"` row write lock so they never invert into `session-planning`.
+ * Excludes superseded transferred pairings so historical transfer evidence is untouched.
+ */
+async function lockTutorActiveTermRequeue(
+  tx: TransactionDb,
+  tutorId: string,
+  options?: { prelockedTutor?: boolean },
+): Promise<TutorActiveTermRequeueScope> {
+  if (!options?.prelockedTutor) {
+    // lockSessionPlanning acquires planned-room-schedule -> session-planning in canonical order.
+    await lockSessionPlanning(tx);
+    await lockEntity(tx, `tutor:${tutorId}`);
+  }
+  const term = await tx.term.findFirst({
+    where: { active: true },
+    select: { id: true },
+  });
+  if (!term) return { pairingIds: [], tuteeIds: [] };
+  const superseded = await supersededPairingIds(tx);
+  const pairings = await tx.pairing.findMany({
+    where: {
+      tutorId,
+      termId: term.id,
+      ...(superseded.length ? { id: { notIn: superseded } } : {}),
+    },
+    select: { id: true, tutees: { select: { tuteeId: true } } },
+  });
+  const tuteeIds = [
+    ...new Set(pairings.flatMap((p) => p.tutees.map((t) => t.tuteeId))),
+  ].sort();
+  for (const tuteeId of tuteeIds) {
+    await lockEntity(tx, `tutee:${tuteeId}`);
+  }
+  return {
+    pairingIds: pairings.map((p) => p.id),
+    tuteeIds,
+  };
+}
+
+/** Execute active-term pairing detachment and stranded-tutee re-queueing for a pre-locked scope. */
+async function executeTutorActiveTermRequeue(
+  tx: TransactionDb,
+  scope: TutorActiveTermRequeueScope,
+): Promise<number> {
+  if (scope.tuteeIds.length === 0) return 0;
+  await tx.pairingTutee.deleteMany({
+    where: {
+      pairingId: { in: scope.pairingIds },
+      tuteeId: { in: scope.tuteeIds },
+    },
+  });
+  await releaseDisbandedPairingReservations(tx, scope.pairingIds);
+  // Only demote ACTIVE tutees with no remaining non-superseded active-term pairing
+  // served by an eligible active tutor, and return the exact demoted count.
+  return requeueStrandedActiveTermTutees(tx, scope.tuteeIds);
+}
+
 /**
  * Detach an inactive tutor's active-term tutees from their pairings and re-queue them (set PENDING)
  * for reassignment on /admin/requests. This is the single inverse used whenever a tutor stops
@@ -414,32 +481,11 @@ async function requireManagementPassword(
 async function requeueTutorActiveTermTutees(
   db: DomainDb,
   tutorId: string,
+  options?: { prelockedTutor?: boolean },
 ): Promise<number> {
   return inTransaction(db, async (tx) => {
-    const term = await tx.term.findFirst({
-      where: { active: true },
-      select: { id: true },
-    });
-    if (!term) return 0;
-    const pairings = await tx.pairing.findMany({
-      where: { tutorId, termId: term.id },
-      select: { id: true, tutees: { select: { tuteeId: true } } },
-    });
-    const tuteeIds = [
-      ...new Set(pairings.flatMap((p) => p.tutees.map((t) => t.tuteeId))),
-    ];
-    if (tuteeIds.length === 0) return 0;
-    const pairingIds = pairings.map((p) => p.id);
-    await tx.pairingTutee.deleteMany({
-      where: {
-        pairingId: { in: pairingIds },
-        tuteeId: { in: tuteeIds },
-      },
-    });
-    await releaseDisbandedPairingReservations(tx, pairingIds);
-    // Only demote ACTIVE tutees with no remaining non-superseded active-term pairing
-    // served by an eligible active tutor, and return the exact demoted count.
-    return requeueStrandedActiveTermTutees(tx, tuteeIds);
+    const scope = await lockTutorActiveTermRequeue(tx, tutorId, options);
+    return executeTutorActiveTermRequeue(tx, scope);
   });
 }
 
@@ -3606,17 +3652,27 @@ export const adminRouter = createTRPCRouter({
                 { management: true },
               );
             if (fields.status === "INACTIVE") {
+              const superseded = await supersededPairingIds(tx);
               const affected = await tx.pairingTutee.findMany({
-                where: { tuteeId: id, pairing: { term: { active: true } } },
+                where: {
+                  tuteeId: id,
+                  pairing: {
+                    ...(superseded.length ? { id: { notIn: superseded } } : {}),
+                    term: { active: true },
+                  },
+                },
                 select: { pairingId: true },
               });
-              await tx.pairingTutee.deleteMany({
-                where: { tuteeId: id, pairing: { term: { active: true } } },
-              });
-              await releaseDisbandedPairingReservations(
-                tx,
-                affected.map((row) => row.pairingId),
-              );
+              const affectedPairingIds = affected.map((row) => row.pairingId);
+              if (affectedPairingIds.length > 0) {
+                await tx.pairingTutee.deleteMany({
+                  where: { tuteeId: id, pairingId: { in: affectedPairingIds } },
+                });
+                await releaseDisbandedPairingReservations(
+                  tx,
+                  affectedPairingIds,
+                );
+              }
             }
             // Re-read after updateAccountProfile so returned updatedAt and audit reflect
             // the committed row rather than the pre-sync timestamp.
@@ -3751,9 +3807,14 @@ export const adminRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      // New pairings land in the active program period.
-      const period = await getActivePeriod(ctx.db);
       return inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: program:period -> username-namespace -> course-catalogue
+        // -> signup review lock (inside assertStudentRequestAssignable) -> tutee:<id>.
+        // Active period is resolved inside the transaction after program:period so a
+        // concurrent period rollover cannot pair into a stale term.
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await lockCatalogue(tx);
         await enforceAssignmentQualification(
           tx,
           ctx.session.user.id,
@@ -3766,6 +3827,8 @@ export const adminRouter = createTRPCRouter({
             a.subjectId ? [a.subjectId] : [],
           ),
         });
+        await lockEntity(tx, `tutee:${input.tuteeId}`);
+        const period = await getActivePeriod(tx);
         const tutee = await tx.tutee.findUnique({
           where: { id: input.tuteeId },
           select: {
@@ -3776,11 +3839,18 @@ export const adminRouter = createTRPCRouter({
           },
         });
         if (tutee?.status !== "PENDING") staleConflict();
+        await preserveHistoricalAcademics(tx, "TUTEE", input.tuteeId);
 
-        // Subjects this tutee already has a tutor for — re-assigns of the same subject are
-        // skipped so a partially-processed request can be finished without duplicating pairings.
+        // Subjects this tutee already has a current tutor for — re-assigns of the same
+        // subject are skipped so a partially-processed request can be finished without
+        // duplicating pairings, while superseded transferred pairings do not block reassignment.
+        const superseded = await supersededPairingIds(tx);
         const existing = await tx.pairingTutee.findMany({
-          where: { tuteeId: input.tuteeId, pairing: { termId: period.termId } },
+          where: {
+            tuteeId: input.tuteeId,
+            ...(superseded.length ? { pairingId: { notIn: superseded } } : {}),
+            pairing: { termId: period.termId },
+          },
           select: { pairing: { select: { subject: true } } },
         });
         const assignedSubjects = new Set(
@@ -3849,17 +3919,35 @@ export const adminRouter = createTRPCRouter({
         });
         if (flip.count === 0) staleConflict();
 
-        const account = await tx.user.findUnique({
-          where: { studentId: input.tuteeId },
+        // Notify live direct and retained profile owners (deduplicated), excluding
+        // suspended, merged, or recovery-voided accounts.
+        const retainedOwner =
+          typeof tx.studentProfileOwnership?.findUnique === "function"
+            ? await tx.studentProfileOwnership.findUnique({
+                where: { tuteeId: input.tuteeId },
+                select: { userId: true },
+              })
+            : null;
+        const recipientUsers = await tx.user.findMany({
+          where: {
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            OR: [
+              { studentId: input.tuteeId },
+              ...(retainedOwner ? [{ id: retainedOwner.userId }] : []),
+            ],
+          },
           select: { id: true },
         });
-        if (account)
+        const recipientIds = [...new Set(recipientUsers.map((u) => u.id))];
+        if (recipientIds.length > 0)
           await withRecoveryDeliverySource(
             tx,
             { entity: "Tutee", recordId: input.tuteeId },
             () =>
               notifyUsers(
-                [account.id],
+                recipientIds,
                 {
                   ...notificationInAppEvent(
                     "student_assignment_updated",
@@ -3925,27 +4013,34 @@ export const adminRouter = createTRPCRouter({
               data: { status: input.status },
             });
             if (updated.count === 0) staleConflict();
-            // Removing a tutee (→ INACTIVE) detaches them from their pairings so they drop off tutors'
-            // rosters/attendance immediately. Session history is kept. (Re-activating doesn't re-pair —
-            // a coordinator reassigns on /admin/requests, consistent with requeueTutorTutees.)
+            // Removing a tutee (→ INACTIVE) detaches them from current (non-superseded)
+            // active-term pairings so they drop off tutors' rosters/attendance immediately
+            // while preserving historical and superseded transfer evidence.
             if (input.status === "INACTIVE" && prev.status !== "INACTIVE") {
+              const superseded = await supersededPairingIds(tx);
               const affected = await tx.pairingTutee.findMany({
                 where: {
                   tuteeId: input.id,
-                  pairing: { term: { active: true } },
+                  pairing: {
+                    ...(superseded.length ? { id: { notIn: superseded } } : {}),
+                    term: { active: true },
+                  },
                 },
                 select: { pairingId: true },
               });
-              await tx.pairingTutee.deleteMany({
-                where: {
-                  tuteeId: input.id,
-                  pairing: { term: { active: true } },
-                },
-              });
-              await releaseDisbandedPairingReservations(
-                tx,
-                affected.map((row) => row.pairingId),
-              );
+              const affectedPairingIds = affected.map((row) => row.pairingId);
+              if (affectedPairingIds.length > 0) {
+                await tx.pairingTutee.deleteMany({
+                  where: {
+                    tuteeId: input.id,
+                    pairingId: { in: affectedPairingIds },
+                  },
+                });
+                await releaseDisbandedPairingReservations(
+                  tx,
+                  affectedPairingIds,
+                );
+              }
             }
             if (prev.status !== input.status) {
               const after = await tx.tutee.findUniqueOrThrow({
@@ -5576,6 +5671,7 @@ export const adminRouter = createTRPCRouter({
         const prev = await tx.tutorApplication.findUnique({
           where: { id: input.id },
           select: {
+            type: true,
             status: true,
             invalidatedAt: true,
             decidedAt: true,
@@ -5586,6 +5682,12 @@ export const adminRouter = createTRPCRouter({
           throw new TRPCError({
             code: "NOT_FOUND",
             message: "Application not found.",
+          });
+        if (prev.type !== "INITIAL")
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Qualification applications must be reviewed through the qualification workflow.",
           });
 
         assertRequestProcessable(prev);
@@ -5830,9 +5932,12 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ tutorId: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: program:period -> username-namespace -> actor FOR SHARE
+        // -> planned-room-schedule -> session-planning -> tutor:<id> -> sorted tutee:*.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
+        await lockSessionPlanning(tx);
         await lockEntity(tx, `tutor:${input.tutorId}`);
         const tutor = await tx.tutor.findUnique({
           where: { id: input.tutorId },
@@ -5851,7 +5956,9 @@ export const adminRouter = createTRPCRouter({
               "Only an inactive or opted-out tutor's tutees can be re-queued.",
           });
         }
-        const requeued = await requeueTutorActiveTermTutees(tx, input.tutorId);
+        const requeued = await requeueTutorActiveTermTutees(tx, input.tutorId, {
+          prelockedTutor: true,
+        });
         if (requeued > 0) {
           await recordAudit(
             {
@@ -5976,7 +6083,11 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ requestId: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: program:period -> username-namespace -> actor FOR SHARE -> tutee:<id>.
+        // Recheck actor authority before reading domain rows to prevent revoked-actor writes and existence oracles.
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const initial = await tx.tuteeRemovalRequest.findUniqueOrThrow({
           where: { id: input.requestId },
           select: { id: true, tuteeId: true },
@@ -6058,11 +6169,21 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ requestId: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Canonical order: program:period -> username-namespace -> actor FOR SHARE
+        // -> signup review lock (student-survey:<email> / legacy tutee:<id>) -> tutee:<id>.
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const initial = await tx.tuteeRemovalRequest.findUniqueOrThrow({
           where: { id: input.requestId },
           select: { id: true, tuteeId: true },
         });
+        const survey = await tx.studentSurvey.findUnique({
+          where: { tuteeId: initial.tuteeId },
+          select: { id: true, email: true },
+        });
+        if (survey) await lockStudentRequestReview(tx, survey);
+        else await lockLegacySignupReview(tx, initial.tuteeId);
         await lockEntity(tx, `tutee:${initial.tuteeId}`);
         const req = await tx.tuteeRemovalRequest.findUniqueOrThrow({
           where: { id: input.requestId },
@@ -6070,7 +6191,7 @@ export const adminRouter = createTRPCRouter({
             id: true,
             state: true,
             tuteeId: true,
-            tutee: { select: { englishName: true } },
+            tutee: { select: { englishName: true, status: true } },
           },
         });
         if (req.state !== "APPROVED") {
@@ -6079,17 +6200,13 @@ export const adminRouter = createTRPCRouter({
             message: "This removal isn't in effect.",
           });
         }
-        await requireParticipantSourceParticipation(tx, "TUTEE", req.tuteeId);
-        if (
-          (await executionParticipantId(tx, "TUTEE", req.tuteeId)) !==
-          req.tuteeId
-        ) {
+        if (req.tutee.status !== "INACTIVE") {
           throw new TRPCError({
             code: "CONFLICT",
-            message:
-              "This tutee profile was consolidated into another active profile. Review the current roster before assigning or reactivating it.",
+            message: "This tutee is not inactive and cannot be reinstated.",
           });
         }
+        await assertStudentRequestAssignable(tx, req.tuteeId);
         await preserveHistoricalAcademics(tx, "TUTEE", req.tuteeId);
         const transitioned = await tx.tuteeRemovalRequest.updateMany({
           where: { id: req.id, state: "APPROVED" },
@@ -6106,10 +6223,16 @@ export const adminRouter = createTRPCRouter({
             message: "This removal isn't in effect.",
           });
         }
-        await tx.tutee.update({
-          where: { id: req.tuteeId },
+        const reactivated = await tx.tutee.updateMany({
+          where: { id: req.tuteeId, status: "INACTIVE" },
           data: { status: "PENDING" },
         });
+        if (reactivated.count !== 1) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This tutee is not inactive and cannot be reinstated.",
+          });
+        }
         await recordAudit(
           {
             userId: ctx.session.user.id,
@@ -8656,6 +8779,12 @@ export const adminRouter = createTRPCRouter({
             message: "Viewer cannot be a Tutor.",
           });
         if (!input.canTutor) {
+          // Acquire scheduling/participant locks in canonical DAG order
+          // (planned-room-schedule -> session-planning -> tutor:<id> -> sorted tutee:*)
+          // BEFORE updating Tutor so we never invert Tutor UPDATE -> session-planning.
+          const requeueScope = user.tutorId
+            ? await lockTutorActiveTermRequeue(tx, user.tutorId)
+            : null;
           await tx.user.update({
             where: { id: user.id },
             data: { tutorAccessRevoked: true },
@@ -8664,13 +8793,13 @@ export const adminRouter = createTRPCRouter({
           // (username, class, history) and the toggle is cleanly reversible. Re-enabling
           // reactivates the same record. (Tutor-area access is denied while ARCHIVED — see the
           // gate in (tutor)/layout.tsx.)
-          if (user.tutorId) {
+          if (user.tutorId && requeueScope) {
             await tx.tutor.update({
               where: { id: user.tutorId },
               data: { status: "ARCHIVED" },
             });
             // Don't strand their tutees — re-queue them for reassignment (the chain's inverse).
-            await requeueTutorActiveTermTutees(tx, user.tutorId);
+            await executeTutorActiveTermRequeue(tx, requeueScope);
           }
           return { ok: true, linked: false };
         }
