@@ -1,12 +1,23 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
+import type { Prisma } from "../../../generated/prisma";
 import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { readPublicSignupTransition } from "./public-signup-transition";
 import { readNextRecruitment, saveNextRecruitment } from "./next-recruitment";
 import {
   cancelProgramRefresh,
+  processScheduledRefresh,
+  readPublicRefreshSchedule,
+  readRefreshSchedule,
   scheduleProgramRefresh,
 } from "./scheduled-refresh";
+import { databaseScope } from "~/server/db-scope";
+import {
+  inTransaction,
+  lockEntity,
+  type DomainDb,
+  type TransactionDb,
+} from "~/server/transactions";
 import { publicSignupView } from "~/lib/public-signup-transition";
 import type { RecruitmentAudience } from "~/lib/recruitment";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -412,4 +423,353 @@ it("still labels a same-target cancelled schedule as cancelled and fails closed 
     state: "needsReview",
     opensAt: null,
   });
+});
+
+function gate() {
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { ready, release };
+}
+
+function observeReadOnlySnapshot(baseDb: DomainDb) {
+  const observed: Array<{
+    isolationLevel?: Prisma.TransactionIsolationLevel;
+    pgIsolation: string;
+    pgReadOnly: string;
+  }> = [];
+  const wrapped = new Proxy(baseDb, {
+    get(target, key) {
+      if (key === "$transaction") {
+        return (
+          fn: (tx: TransactionDb) => Promise<unknown>,
+          options?: {
+            isolationLevel?: Prisma.TransactionIsolationLevel;
+            timeout?: number;
+            maxWait?: number;
+          },
+        ) =>
+          (target as typeof db).$transaction(async (tx) => {
+            const result = await fn(tx);
+            const [settings] = await tx.$queryRaw<
+              { iso: string; ro: string }[]
+            >`SELECT current_setting('transaction_isolation') AS iso, current_setting('transaction_read_only') AS ro`;
+            observed.push({
+              isolationLevel: options?.isolationLevel,
+              pgIsolation: settings!.iso,
+              pgReadOnly: settings!.ro,
+            });
+            return result;
+          }, options);
+      }
+      const value: unknown = Reflect.get(target, key);
+      const bound: unknown =
+        typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      return bound;
+    },
+  });
+  return { wrapped, observed };
+}
+
+it.each(["Q1", "Q3"] as const)(
+  "runs readPublicSignupTransition, readPublicRefreshSchedule, readRefreshSchedule, and readNextRecruitment lock-free in RepeatableRead READ ONLY snapshots for %s (#1321)",
+  async (quarter) => {
+    await db.term.update({ where: { id: "source" }, data: { quarter } });
+    await prepare(new Date("2090-11-01T02:00:00Z"), "tutee");
+    await prepare(new Date("2090-11-02T03:00:00Z"), "tutor");
+    const snapshot = await readNextRecruitment(db);
+    const scheduled = await scheduleProgramRefresh(
+      db,
+      {
+        confirm: "REFRESH",
+        expectedTermId: "source",
+        expectedPreparation: snapshot.refreshEvidence,
+        expectedScheduleVersion: 0,
+        executeAt: new Date("2090-11-01T01:00:00Z"),
+      },
+      head,
+    );
+
+    const expectedNextLabel = quarter === "Q1" ? "2026–27 Q2" : "2026–27 Q4";
+    const expectedDestQuarter = quarter === "Q1" ? "Q2" : "Q4";
+
+    const locksHeld = gate();
+    const releaseLocks = gate();
+    const holder = db
+      .$transaction(
+        async (tx) => {
+          // Hold every exclusive lock that program writers acquire so any read
+          // helper still taking advisory or row locks blocks or hits lock_timeout.
+          await lockEntity(tx, "program:period");
+          await lockEntity(tx, "program-timezone");
+          await tx.$queryRaw`SELECT "id" FROM "Term" WHERE "active" = true ORDER BY "id" FOR UPDATE`;
+          await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${head.id} FOR UPDATE`;
+          locksHeld.release();
+          await releaseLocks.ready;
+        },
+        { timeout: 10_000 },
+      )
+      .then(
+        () => ({ status: "fulfilled" as const }),
+        (reason: unknown) => {
+          locksHeld.release();
+          return { status: "rejected" as const, reason };
+        },
+      );
+
+    let holderResult: { status: "fulfilled" } | { status: "rejected"; reason: unknown };
+    try {
+      await locksHeld.ready;
+
+      // 1. Standalone calls must each open a RepeatableRead READ ONLY snapshot
+      //    and complete immediately while all 4 exclusive locks are held.
+      const { wrapped, observed } = observeReadOnlySnapshot(db);
+      const tutee = await readPublicSignupTransition(wrapped, "tutee");
+      const tutor = await readPublicSignupTransition(wrapped, "tutor");
+      const pubSchedule = await readPublicRefreshSchedule(wrapped, "source");
+      const adminSchedule = await readRefreshSchedule(wrapped);
+      const adminScheduleById = await readRefreshSchedule(wrapped, scheduled.id);
+      const nextSnapshot = await readNextRecruitment(wrapped);
+      const reviewCheck = await processScheduledRefresh(wrapped, scheduled.id, {
+        reviewOnly: true,
+      });
+
+      expect(tutee.next).toMatchObject({
+        label: expectedNextLabel,
+        opensAt: "2090-11-01T02:00:00.000Z",
+        preparationValid: true,
+        refresh: {
+          executeAt: "2090-11-01T01:00:00.000Z",
+          state: "SCHEDULED",
+          valid: true,
+        },
+      });
+      expect(tutor.next).toMatchObject({
+        label: expectedNextLabel,
+        opensAt: "2090-11-02T03:00:00.000Z",
+        preparationValid: true,
+        refresh: {
+          executeAt: "2090-11-01T01:00:00.000Z",
+          state: "SCHEDULED",
+          valid: true,
+        },
+      });
+      expect(pubSchedule).toMatchObject({
+        sourceTermId: "source",
+        destinationQuarter: expectedDestQuarter,
+        state: "SCHEDULED",
+        valid: true,
+      });
+      expect(adminSchedule).toMatchObject({
+        activeSourceTermId: "source",
+        schedule: { id: scheduled.id, state: "SCHEDULED", blockedReason: null },
+      });
+      expect(adminScheduleById).toMatchObject({
+        activeSourceTermId: "source",
+        schedule: { id: scheduled.id, state: "SCHEDULED", blockedReason: null },
+      });
+      expect(nextSnapshot.target.destinationQuarter).toBe(expectedDestQuarter);
+      expect(reviewCheck).toBeNull();
+
+      expect(observed).toHaveLength(7);
+      for (const entry of observed) {
+        expect(entry).toEqual({
+          isolationLevel: "RepeatableRead",
+          pgIsolation: "repeatable read",
+          pgReadOnly: "on",
+        });
+      }
+
+      // 2. Composed calls inside a caller-owned RepeatableRead READ ONLY
+      //    transaction with a tight lock_timeout must also complete without blocking.
+      await inTransaction(
+        db,
+        async (tx) => {
+          await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+          await tx.$executeRawUnsafe("SET LOCAL lock_timeout = '150ms'");
+          const composedTransition = await readPublicSignupTransition(tx, "tutee");
+          const composedPublic = await readPublicRefreshSchedule(tx, "source");
+          const composedAdmin = await readRefreshSchedule(tx);
+          const composedNext = await readNextRecruitment(tx);
+          expect(composedTransition.next?.refresh).toMatchObject({
+            state: "SCHEDULED",
+            valid: true,
+          });
+          expect(composedPublic).toMatchObject({ state: "SCHEDULED", valid: true });
+          expect(composedAdmin.schedule).toMatchObject({
+            id: scheduled.id,
+            state: "SCHEDULED",
+            blockedReason: null,
+          });
+          expect(composedNext.target.destinationQuarter).toBe(expectedDestQuarter);
+        },
+        { isolationLevel: "RepeatableRead" },
+      );
+    } finally {
+      releaseLocks.release();
+      holderResult = await holder;
+    }
+    expect(holderResult).toMatchObject({ status: "fulfilled" });
+  },
+);
+
+it("projects stale review drift, revoked Head authority, and missing schedules identically without locks or mutations (#1321)", async () => {
+  // Missing schedule
+  expect(await readPublicRefreshSchedule(db, "source")).toBeNull();
+  expect(await readRefreshSchedule(db)).toMatchObject({
+    schedule: null,
+    activeSourceTermId: "source",
+  });
+  expect((await readPublicSignupTransition(db)).next?.refresh).toBeNull();
+
+  await prepare(new Date("2090-11-01T02:00:00Z"), "tutee");
+  const snapshot = await readNextRecruitment(db);
+  const scheduled = await scheduleProgramRefresh(
+    db,
+    {
+      confirm: "REFRESH",
+      expectedTermId: "source",
+      expectedPreparation: snapshot.refreshEvidence,
+      expectedScheduleVersion: 0,
+      executeAt: new Date("2090-11-01T01:00:00Z"),
+    },
+    head,
+  );
+
+  // Revoke Head authority away and back (increments refreshAuthorityRevision)
+  await db.user.update({ where: { id: head.id }, data: { role: "ADMIN" } });
+  await db.user.update({ where: { id: head.id }, data: { role: "HEAD" } });
+
+  // Hold exclusive User + Term + advisory locks while verifying projection semantics
+  const locksHeld = gate();
+  const releaseLocks = gate();
+  const holder = db
+    .$transaction(
+      async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockEntity(tx, "program-timezone");
+        await tx.$queryRaw`SELECT "id" FROM "Term" WHERE "active" = true ORDER BY "id" FOR UPDATE`;
+        await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${head.id} FOR UPDATE`;
+        locksHeld.release();
+        await releaseLocks.ready;
+      },
+      { timeout: 10_000 },
+    )
+    .then(
+      () => ({ status: "fulfilled" as const }),
+      (reason: unknown) => {
+        locksHeld.release();
+        return { status: "rejected" as const, reason };
+      },
+    );
+
+  let holderResult: { status: "fulfilled" } | { status: "rejected"; reason: unknown };
+  try {
+    await locksHeld.ready;
+    expect(await readRefreshSchedule(db)).toMatchObject({
+      schedule: {
+        id: scheduled.id,
+        state: "BLOCKED",
+        blockedReason: "SCHEDULED_REFRESH_HEAD_CHANGED",
+      },
+    });
+    expect(await readPublicRefreshSchedule(db, "source")).toMatchObject({
+      state: "BLOCKED",
+      valid: false,
+    });
+    expect((await readPublicSignupTransition(db)).next?.refresh).toMatchObject({
+      state: "BLOCKED",
+      valid: false,
+    });
+  } finally {
+    releaseLocks.release();
+    holderResult = await holder;
+  }
+  expect(holderResult).toMatchObject({ status: "fulfilled" });
+
+  // Stored schedule must remain untouched by read-only projections
+  expect(
+    (
+      await db.scheduledProgramRefresh.findUniqueOrThrow({
+        where: { id: scheduled.id },
+      })
+    ).state,
+  ).toBe("SCHEDULED");
+
+  // Re-schedule with the current Head authority, then cause review drift
+  const freshSnapshot = await readNextRecruitment(db);
+  const renewed = await scheduleProgramRefresh(
+    db,
+    {
+      confirm: "REFRESH",
+      expectedTermId: "source",
+      expectedPreparation: freshSnapshot.refreshEvidence,
+      expectedScheduleVersion: scheduled.version,
+      executeAt: new Date("2090-11-01T01:00:00Z"),
+    },
+    head,
+  );
+  await prepare(new Date("2090-11-01T03:00:00Z"), "tutee");
+
+  expect(await readRefreshSchedule(db)).toMatchObject({
+    schedule: {
+      id: renewed.id,
+      state: "BLOCKED",
+      blockedReason: "SCHEDULED_REFRESH_REVIEW_CHANGED",
+    },
+  });
+  expect(await readPublicRefreshSchedule(db, "source")).toMatchObject({
+    state: "BLOCKED",
+    valid: false,
+  });
+  expect((await readPublicSignupTransition(db)).next?.refresh).toMatchObject({
+    state: "BLOCKED",
+    valid: false,
+  });
+  expect(
+    (
+      await db.scheduledProgramRefresh.findUniqueOrThrow({
+        where: { id: renewed.id },
+      })
+    ).state,
+  ).toBe("SCHEDULED");
+});
+
+it("skips SET TRANSACTION READ ONLY when composed inside a caller-owned read-write transaction or databaseScope (#1321)", async () => {
+  await inTransaction(
+    db,
+    async (tx) => {
+      await readPublicSignupTransition(tx);
+      await readPublicRefreshSchedule(tx, "source");
+      await readRefreshSchedule(tx);
+      await readNextRecruitment(tx);
+      // Caller-owned read-write transaction must remain writable after read helpers.
+      await tx.programSettings.upsert({
+        where: { id: "program" },
+        create: { id: "program", timeZone: "Asia/Shanghai" },
+        update: { timeZone: "Asia/Shanghai" },
+      });
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
+
+  await inTransaction(
+    db,
+    async (tx) => {
+      await databaseScope.run(tx, async () => {
+        await readPublicSignupTransition(db);
+        await readPublicRefreshSchedule(db, "source");
+        await readRefreshSchedule(db);
+        await readNextRecruitment(db);
+      });
+      await tx.programSettings.update({
+        where: { id: "program" },
+        data: { timeZone: "Asia/Shanghai" },
+      });
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 });

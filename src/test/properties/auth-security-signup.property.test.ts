@@ -4603,19 +4603,37 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
   it("#1264 readStudentSignupRestriction with publicCaller fails closed to null on any ineligible or stale-revision account without querying quarter blocks", async () => {
     await fc.assert(
       fc.asyncProperty(
-        fc.record({
-          missing: fc.boolean(),
-          verified: fc.boolean(),
-          mustChangePassword: fc.boolean(),
-          suspended: fc.boolean(),
-          merged: fc.boolean(),
-          recoveryVoided: fc.boolean(),
-          dbRevision: fc.integer({ min: 0, max: 5 }),
-          sessionRevision: fc.integer({ min: 0, max: 5 }),
-          role: fc.constantFrom("VIEWER", "STUDENT", "TUTOR", "ADMIN"),
-          blocked: fc.boolean(),
-        }),
+        fc.oneof(
+          fc.record({
+            missing: fc.constant(false),
+            verified: fc.constant(true),
+            mustChangePassword: fc.constant(false),
+            suspended: fc.constant(false),
+            merged: fc.constant(false),
+            recoveryVoided: fc.constant(false),
+            dbRevision: fc.integer({ min: 0, max: 5 }),
+            revisionDelta: fc.constant(0),
+            role: fc.constantFrom("VIEWER", "STUDENT", "TUTOR", "ADMIN"),
+            blocked: fc.boolean(),
+          }),
+          fc.record({
+            missing: fc.boolean(),
+            verified: fc.boolean(),
+            mustChangePassword: fc.boolean(),
+            suspended: fc.boolean(),
+            merged: fc.boolean(),
+            recoveryVoided: fc.boolean(),
+            dbRevision: fc.integer({ min: 0, max: 5 }),
+            revisionDelta: fc.integer({ min: -2, max: 2 }),
+            role: fc.constantFrom("VIEWER", "STUDENT", "TUTOR", "ADMIN"),
+            blocked: fc.boolean(),
+          }),
+        ),
         async (state) => {
+          const sessionRevision = Math.max(
+            0,
+            state.dbRevision + state.revisionDelta,
+          );
           const quarterBlockFindFirst = vi.fn(async () =>
             state.blocked ? { id: "block-1" } : null,
           );
@@ -4640,6 +4658,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
               };
           const tx = {
             user: { findUnique: vi.fn(async () => account) },
+            retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
             historyRowOwnership: { findMany: vi.fn(async () => []) },
             studentQuarterBlock: { findFirst: quarterBlockFindFirst },
           } as unknown as Parameters<typeof readStudentSignupRestriction>[0];
@@ -4650,7 +4669,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             "u-prop",
             {
               publicCaller: true,
-              expectedHistoryRevision: state.sessionRevision,
+              expectedHistoryRevision: sessionRevision,
             },
           );
 
@@ -4661,7 +4680,7 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
             !state.suspended &&
             !state.merged &&
             !state.recoveryVoided &&
-            state.dbRevision === state.sessionRevision;
+            state.dbRevision === sessionRevision;
 
           if (!eligible) {
             expect(result).toBeNull();

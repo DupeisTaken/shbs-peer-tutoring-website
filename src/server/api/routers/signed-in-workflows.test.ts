@@ -6,6 +6,9 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
+import { participantIdentity } from "~/server/recovery/adapters/shared";
+import { recoveryHash, recoveryJson } from "~/server/recovery/capture";
+import { studentSignupLocalAnswers } from "~/server/student-signup-answers";
 import { resetTestDatabase } from "~/test/db-reset";
 import { hashPasswordForTest } from "~/test/password-fixture";
 
@@ -540,6 +543,369 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
       expect(tutee.lastName).toBe(c.lastName);
       expect(tutee.preferredName).toBe(c.preferredName);
     }
+  });
+
+  async function seedRecoveryDraftFixture() {
+    const base = await seedTuteeIntakeFixture();
+    const { term, math, physics, slot, slot2, user, policy } = base;
+    const person = await db.person.create({
+      data: { primaryUserId: user.id },
+    });
+    const sourceTutee = await db.tutee.create({
+      data: {
+        englishName: user.name!,
+        email: user.email,
+        preferredContact: "Discord @jordan-old",
+        gradeLevel: "10",
+        firstChoiceId: math.id,
+        secondChoiceId: physics.id,
+        intakeTermId: term.id,
+        signupSource: "SELF_SERVICE",
+        status: "INACTIVE",
+        personId: person.id,
+        availabilities: { create: [{ slotId: slot.id }, { slotId: slot2.id }] },
+      },
+    });
+    await db.user.update({
+      where: { id: user.id },
+      data: {
+        role: "STUDENT",
+        studentId: sourceTutee.id,
+        tuteeMember: true,
+        personId: person.id,
+      },
+    });
+    await db.studentProfileOwnership.create({
+      data: { tuteeId: sourceTutee.id, userId: user.id },
+    });
+    const priorPayload = {
+      englishName: user.name!,
+      email: user.email,
+      preferredContact: "Discord @jordan-old",
+      gradeLevel: "10",
+      firstChoiceId: math.id,
+      secondChoiceId: physics.id,
+      slotIds: [slot.id, slot2.id],
+      signatureName: user.name!,
+      agreed: true,
+      policyRevision: policy.revision,
+    };
+    const sourceSurvey = await db.studentSurvey.create({
+      data: {
+        email: user.email,
+        intakeTermId: term.id,
+        tuteeId: sourceTutee.id,
+        payload: priorPayload,
+        policyRevision: policy.revision,
+        policySnapshot: [],
+        state: "RECALLED",
+        resolvedAt: new Date(Date.now() - 5_000),
+        confirmedAt: new Date(Date.now() - 10_000),
+        tokenHash: `recalled-${randomUUID()}`,
+        expiresAt: new Date(Date.now() + 86_400_000),
+      },
+    });
+    const identity = await participantIdentity(db, "TUTEE", sourceTutee.id);
+    const draft = await db.recoveryWorkflowDraft.create({
+      data: {
+        actionId: `recovery-action-${randomUUID()}`,
+        sourceSurveyId: sourceSurvey.id,
+        sourceTuteeId: sourceTutee.id,
+        ownerUserId: user.id,
+        ownerBindingHash: recoveryHash(identity.binding),
+        answers: recoveryJson(studentSignupLocalAnswers(priorPayload)),
+        createdAt: new Date(Date.now() - 2_000),
+      },
+    });
+    const session = makeSession(user.id, "STUDENT", user.name!, user.email);
+    const answers = {
+      expectedTermId: term.id,
+      preferredContact: "Discord @jordan-recovered",
+      gradeLevel: "10",
+      firstChoiceId: math.id,
+      secondChoiceId: physics.id,
+      slotIds: [slot.id, slot2.id],
+      signatureName: user.name!,
+      agreed: true as const,
+      policyRevision: policy.revision,
+    };
+    return {
+      ...base,
+      session,
+      sourceTutee,
+      sourceSurvey,
+      draft,
+      reference: { draftId: draft.id, expectedVersion: draft.version },
+      answers,
+    };
+  }
+
+  it("consumes a recoveryDraft atomically in tutee.submitSignedInSurvey and acknowledges it in retries and tutee.signedInSignupReceipt without isolation errors (#1284)", async () => {
+    const {
+      user,
+      sourceTutee,
+      sourceSurvey,
+      draft,
+      reference,
+      answers,
+      session,
+    } = await seedRecoveryDraftFixture();
+    const client = callerFor(session);
+    const clientKey = randomUUID();
+
+    // First submission with recoveryDraft runs through protectedProcedure -> runAuditedMutation
+    // -> Serializable submitSignedInStudentSignup -> post-commit RepeatableRead acknowledgement.
+    const receipt = await client.tutee.submitSignedInSurvey({
+      ...answers,
+      clientKey,
+      recoveryDraft: reference,
+    });
+    expect(receipt).toMatchObject({
+      ok: true,
+      confirmed: true,
+      recoveryDraftState: "CONSUMED",
+    });
+    expect(receipt.surveyId).not.toBe(sourceSurvey.id);
+
+    const updatedDraft = await db.recoveryWorkflowDraft.findUniqueOrThrow({
+      where: { id: draft.id },
+    });
+    expect(updatedDraft).toMatchObject({
+      state: "CONSUMED",
+      version: reference.expectedVersion + 1,
+      submittedSurveyId: receipt.surveyId,
+    });
+    expect(updatedDraft.consumedAt).toBeInstanceOf(Date);
+
+    // Atomic domain audit entry is recorded inside the write transaction.
+    const audit = await db.auditLog.findFirst({
+      where: {
+        userId: user.id,
+        operation: "tutee.submitSignedInSurvey",
+        entity: "StudentSurvey",
+        entityId: receipt.surveyId,
+      },
+    });
+    expect(audit).not.toBeNull();
+    expect(audit?.details).toMatchObject({
+      outcome: "APPLIED",
+      effects: { recoveryDraftId: draft.id },
+    });
+
+    // Idempotent retry with the same clientKey and recoveryDraft succeeds cleanly.
+    const retried = await client.tutee.submitSignedInSurvey({
+      ...answers,
+      clientKey,
+      recoveryDraft: reference,
+    });
+    expect(retried).toEqual(receipt);
+    expect(await db.studentSurvey.count()).toBe(2);
+
+    // signedInSignupReceipt with recoveryDraft returns the receipt with recoveryDraftState: "CONSUMED".
+    await expect(
+      client.tutee.signedInSignupReceipt({
+        clientKey,
+        answers: { ...answers, recoveryDraft: reference },
+      }),
+    ).resolves.toEqual(receipt);
+
+    // signedInSignupReceipt returns null for an unknown clientKey even when recoveryDraft is provided.
+    await expect(
+      client.tutee.signedInSignupReceipt({
+        clientKey: randomUUID(),
+        answers: { ...answers, recoveryDraft: reference },
+      }),
+    ).resolves.toBeNull();
+
+    // signedInSignupReceipt with a different unconsumed draft reports PENDING_REVIEW.
+    const currentIdentity = await participantIdentity(
+      db,
+      "TUTEE",
+      sourceTutee.id,
+    );
+    const otherDraft = await db.recoveryWorkflowDraft.create({
+      data: {
+        actionId: `recovery-other-${randomUUID()}`,
+        sourceSurveyId: sourceSurvey.id,
+        sourceTuteeId: sourceTutee.id,
+        ownerUserId: user.id,
+        ownerBindingHash: recoveryHash(currentIdentity.binding),
+        answers: recoveryJson(draft.answers),
+        createdAt: new Date(Date.now() - 1_000),
+      },
+    });
+    await expect(
+      client.tutee.signedInSignupReceipt({
+        clientKey,
+        answers: {
+          ...answers,
+          recoveryDraft: {
+            draftId: otherDraft.id,
+            expectedVersion: otherDraft.version,
+          },
+        },
+      }),
+    ).resolves.toMatchObject({
+      intentId: receipt.intentId,
+      surveyId: receipt.surveyId,
+      recoveryDraftState: "PENDING_REVIEW",
+    });
+
+    // If source ownership is later revoked, both retry and signedInSignupReceipt still disclose
+    // the committed signup receipt while downgrading recoveryDraftState to UNAVAILABLE.
+    await db.studentProfileOwnership.delete({
+      where: { tuteeId: sourceTutee.id },
+    });
+    await expect(
+      client.tutee.signedInSignupReceipt({
+        clientKey,
+        answers: { ...answers, recoveryDraft: reference },
+      }),
+    ).resolves.toMatchObject({
+      intentId: receipt.intentId,
+      surveyId: receipt.surveyId,
+      recoveryDraftState: "UNAVAILABLE",
+    });
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey,
+        recoveryDraft: reference,
+      }),
+    ).resolves.toMatchObject({
+      intentId: receipt.intentId,
+      surveyId: receipt.surveyId,
+      recoveryDraftState: "UNAVAILABLE",
+    });
+  });
+
+  it("rolls back tutee.submitSignedInSurvey atomically on stale, missing, foreign, consumed, or tampered recoveryDraft references (#1284)", async () => {
+    const { user, sourceTutee, draft, reference, answers, session } =
+      await seedRecoveryDraftFixture();
+    const client = callerFor(session);
+    const surveysBefore = await db.studentSurvey.count();
+
+    // Stale expectedVersion -> CONFLICT, full rollback, ATTEMPT logged.
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+        recoveryDraft: { ...reference, expectedVersion: 999 },
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await db.studentSurvey.count()).toBe(surveysBefore);
+    expect(await db.studentSignupIntent.count()).toBe(0);
+    expect(
+      (await db.recoveryWorkflowDraft.findUniqueOrThrow({ where: { id: draft.id } }))
+        .state,
+    ).toBe("PENDING_OWNER_REVIEW");
+    expect(
+      await db.auditLog.count({
+        where: {
+          userId: user.id,
+          operation: "tutee.submitSignedInSurvey",
+          kind: "ATTEMPT",
+        },
+      }),
+    ).toBeGreaterThanOrEqual(1);
+
+    // Nonexistent draftId -> NOT_FOUND, full rollback.
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+        recoveryDraft: { draftId: "missing-draft-id", expectedVersion: 1 },
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await db.studentSurvey.count()).toBe(surveysBefore);
+    expect(await db.studentSignupIntent.count()).toBe(0);
+
+    // Another user's draftId -> NOT_FOUND, full rollback.
+    const otherUser = await db.user.create({
+      data: {
+        id: "other-draft-owner",
+        name: "Other Owner",
+        email: "other.owner@example.test",
+        role: "STUDENT",
+        passwordHash: hashPasswordForTest("OtherPass123!"),
+        emailVerifiedAt: new Date(),
+        mustChangePassword: false,
+      },
+    });
+    const otherSession = makeSession(
+      otherUser.id,
+      "STUDENT",
+      otherUser.name!,
+      otherUser.email,
+    );
+    await expect(
+      callerFor(otherSession).tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+        recoveryDraft: reference,
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(await db.studentSurvey.count()).toBe(surveysBefore);
+    expect(await db.studentSignupIntent.count()).toBe(0);
+
+    // Already-CONSUMED draft submitted under a new clientKey -> CONFLICT, full rollback.
+    const consumedDraft = await db.recoveryWorkflowDraft.create({
+      data: {
+        actionId: `recovery-consumed-${randomUUID()}`,
+        sourceSurveyId: draft.sourceSurveyId,
+        sourceTuteeId: sourceTutee.id,
+        ownerUserId: user.id,
+        ownerBindingHash: draft.ownerBindingHash,
+        answers: recoveryJson(draft.answers),
+        state: "CONSUMED",
+        version: 2,
+        submittedSurveyId: `prior-adopted-survey-${randomUUID()}`,
+        consumedAt: new Date(Date.now() - 1_000),
+        createdAt: new Date(Date.now() - 2_000),
+      },
+    });
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+        recoveryDraft: { draftId: consumedDraft.id, expectedVersion: 1 },
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await db.studentSurvey.count()).toBe(surveysBefore);
+    expect(await db.studentSignupIntent.count()).toBe(0);
+
+    // Tampered source ownership before submission -> CONFLICT, full rollback.
+    await db.studentProfileOwnership.delete({
+      where: { tuteeId: sourceTutee.id },
+    });
+    await expect(
+      client.tutee.submitSignedInSurvey({
+        ...answers,
+        clientKey: randomUUID(),
+        recoveryDraft: reference,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await db.studentSurvey.count()).toBe(surveysBefore);
+    expect(await db.studentSignupIntent.count()).toBe(0);
+    expect(
+      (await db.recoveryWorkflowDraft.findUniqueOrThrow({ where: { id: draft.id } }))
+        .state,
+    ).toBe("PENDING_OWNER_REVIEW");
+  });
+
+  it("reads tutee.signupOptions cleanly in RepeatableRead READ ONLY for anonymous and signed-in callers (#1321)", async () => {
+    const { session, user } = await seedTuteeIntakeFixture();
+    const anonOptions = await callerFor(null).tutee.signupOptions();
+    expect(anonOptions.signedInAccount).toBeNull();
+    expect(anonOptions.recruitment.enabled).toBe(true);
+
+    const signedInOptions = await callerFor(session).tutee.signupOptions();
+    expect(signedInOptions.signedInAccount).toMatchObject({
+      ready: true,
+      needsOnboarding: false,
+      email: user.email,
+      hasOpenConfirmedRequest: false,
+    });
   });
 });
 

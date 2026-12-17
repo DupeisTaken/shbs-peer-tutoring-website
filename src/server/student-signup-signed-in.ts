@@ -114,7 +114,9 @@ export async function submitSignedInStudentSignup(
   const digest = signedInDigest(answersInput);
   await expireStudentRequests(db);
 
-  return inTransaction(db, async (tx) => {
+  return inTransaction(
+    db,
+    async (tx) => {
     // Canonical order: program:period -> username-namespace -> account-profile + User FOR UPDATE
     // -> policy:tutee-policy -> course-catalogue -> student-signup-intent / student-survey.
     await lockEntity(tx, "program:period");
@@ -329,6 +331,21 @@ export async function submitSignedInStudentSignup(
       });
     }
 
+    if (recoveryDraft) {
+      // Adopt the recovery draft BEFORE materializeStudent / User.studentId update /
+      // updateAccountProfile mutates the owner's active tutee pointer or shared Person
+      // revision, so exactOwner verifies the untouched pre-submission source binding.
+      // Any later failure in this Serializable transaction rolls back the adoption too.
+      const { consumeRecoveryWorkflowDraft } =
+        await import("./recovery/workflow-draft");
+      await consumeRecoveryWorkflowDraft(
+        tx,
+        { ...recoveryDraft, surveyId: row.id },
+        { id: user.id },
+        { prelockedProfile: true },
+      );
+    }
+
     const wasAlreadyMaterialized = Boolean(row.tuteeId);
     const student = await materializeStudent(tx, row);
     if (wasAlreadyMaterialized) {
@@ -448,16 +465,6 @@ export async function submitSignedInStudentSignup(
       },
     });
 
-    if (recoveryDraft) {
-      const { consumeRecoveryWorkflowDraft } =
-        await import("./recovery/workflow-draft");
-      await consumeRecoveryWorkflowDraft(
-        tx,
-        { ...recoveryDraft, surveyId: row.id },
-        { id: user.id },
-      );
-    }
-
     await recordAudit(
       {
         userId: user.id,
@@ -469,6 +476,9 @@ export async function submitSignedInStudentSignup(
         operation: "tutee.submitSignedInSurvey",
         before: { confirmed: false, currentVersion: priorVersion },
         after: { confirmed: true, currentVersion: nextVersion },
+        ...(recoveryDraft
+          ? { effects: { recoveryDraftId: recoveryDraft.draftId } }
+          : {}),
       },
       tx,
     );
@@ -479,5 +489,9 @@ export async function submitSignedInStudentSignup(
       intentId: intent.id,
       surveyId: row.id,
     };
-  });
+    },
+    recoveryDraft
+      ? { isolationLevel: "Serializable", retrySerialization: true }
+      : undefined,
+  );
 }
