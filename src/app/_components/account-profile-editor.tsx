@@ -347,6 +347,7 @@ function AccountProfileForm({
         <MembershipEditor
           userId={profile.userId}
           initial={membership}
+          profileVersion={profile.profileVersion}
           isHead={isHead}
           canApply={canApply}
         />

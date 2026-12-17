@@ -126,6 +126,8 @@ const sampleLevel = {
   name: "Honors",
   prefix: "H",
   rank: 1,
+  apScored: false,
+  active: true,
   subjectCount: 1,
   _count: { subjects: 1 },
 };

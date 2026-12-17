@@ -25,15 +25,26 @@ export function FeatureToggles() {
   const denied = useSessionAccessDenied(settings);
   const admission = useProgramWriteAdmission(!!settings.data?.canEdit && !settings.error && !denied);
   const admitted = useRef(false);
+  const reloadInFlight = useRef(false);
   const nextRecruitmentReadPending = useRef(false);
   const modeReadPending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [accepted, setAccepted] = useState(false);
+  const [conflictError, setConflictError] = useState<string | null>(null);
+  const [pinnedFeatures, setPinnedFeatures] = useState<
+    NonNullable<typeof settings.data>["features"] | null
+  >(null);
+  const mutationIsConflict =
+    !setPending.error?.data?.approvalId &&
+    setPending.error?.data?.code === "CONFLICT";
+  const hasConflict = conflictError !== null || mutationIsConflict;
 
   // A committed staged change must only be recovered with reads. Keep switches
   // locked while cached effective/pending values might still describe the old state.
   async function reload() {
+    if (reloadInFlight.current) return;
+    reloadInFlight.current = true;
     setBusy(true);
     try {
       // Every staged feature advances next-period refreshEvidence; QUARTER_SYSTEM also
@@ -72,36 +83,60 @@ export function FeatureToggles() {
       nextRecruitmentReadPending.current = false;
       modeReadPending.current = false;
       setRefreshFailed(false);
+      setConflictError(null);
+      setPinnedFeatures(null);
+      setPending.reset?.();
     } catch {
       setRefreshFailed(true);
     } finally {
+      reloadInFlight.current = false;
       setBusy(false);
     }
   }
-  async function stage(key: FeatureKey, enabled: boolean) {
+  async function stage(
+    key: FeatureKey,
+    enabled: boolean,
+    expectedRevision?: number,
+  ) {
     if (
       !admission.isAllowed() ||
       admitted.current ||
       busy ||
       setPending.isPending ||
       refreshFailed ||
+      hasConflict ||
       !!settings.error ||
       denied ||
       settings.data?.canEdit !== true
     )
       return;
+    const snapshot = settings.data.features;
     admitted.current = true;
     setBusy(true);
     setAccepted(false);
     try {
-      await setPending.mutateAsync({ key, enabled });
+      await setPending.mutateAsync({
+        key,
+        enabled,
+        ...(typeof expectedRevision === "number" ? { expectedRevision } : {}),
+      });
       setAccepted(true);
       nextRecruitmentReadPending.current = true;
       modeReadPending.current = key === "QUARTER_SYSTEM";
       await reload();
-    } catch {
+    } catch (error) {
       // Mutation errors (including queued approval) remain owned by the mutation.
       // In particular, a queued request never changes the effective switch.
+      // On optimistic-concurrency conflicts, pin the displayed snapshot and require
+      // an explicit read-only refresh rather than silently adopting a newer revision.
+      const failure = error as {
+        message?: string;
+        data?: { code?: string; approvalId?: string };
+      } | null;
+      if (!failure?.data?.approvalId && failure?.data?.code === "CONFLICT") {
+        setPinnedFeatures(snapshot);
+        setConflictError(failure.message ?? "CONFLICT");
+      }
     } finally {
       admitted.current = false;
       setBusy(false);
@@ -138,6 +173,8 @@ export function FeatureToggles() {
       />
     );
 
+  const features = hasConflict && pinnedFeatures ? pinnedFeatures : data.features;
+
   return (
     <section className="card space-y-3 p-5">
       <div>
@@ -161,8 +198,24 @@ export function FeatureToggles() {
               t("admin.program.features.readFailed"))}
         </InlineNotice>
       )}
+      {hasConflict && !refreshFailed && !settings.error && (
+        <InlineNotice
+          tone="error"
+          announcement="alert"
+          action={
+            <Button disabled={busy} onClick={() => void reload()}>
+              {t("admin.program.features.retryRefresh")}
+            </Button>
+          }
+        >
+          {localizeAccountError(
+            conflictError ?? setPending.error?.message ?? "CONFLICT",
+            locale,
+          )}
+        </InlineNotice>
+      )}
       <ul className="divide-y divide-slate-100">
-        {data.features.map((f) => {
+        {features.map((f) => {
           // `target` = the desired state (staged value if any, else the current effective value).
           const target = f.pending ?? f.enabled;
           return (
@@ -211,9 +264,10 @@ export function FeatureToggles() {
                     busy ||
                     setPending.isPending ||
                     refreshFailed ||
+                    hasConflict ||
                     !!settings.error
                   }
-                  onChange={(enabled) => void stage(f.key, enabled)}
+                  onChange={(enabled) => void stage(f.key, enabled, f.revision)}
                 />
               )}
             </li>
@@ -236,7 +290,7 @@ export function FeatureToggles() {
           </Link>
         </InlineNotice>
       )}
-      {setPending.error && !setPending.error.data?.approvalId && (
+      {setPending.error && !setPending.error.data?.approvalId && !hasConflict && (
         <p role="alert" className="mt-2 text-sm text-red-600">
           {localizeAccountError(setPending.error.message, locale)}
         </p>

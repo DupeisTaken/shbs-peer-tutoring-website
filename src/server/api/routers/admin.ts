@@ -6248,6 +6248,7 @@ export const adminRouter = createTRPCRouter({
   /** Crew members (anyone with a crewStatus) + their patrol tally. Crew hours are separate from
    *  tutoring. Crew-only logins (role CREW) can be hard-deleted; tutor-crew are managed via status. */
   crewRoster: viewerProcedure.query(async ({ ctx }) => {
+    const isViewer = ctx.portalAccess.maskManagementData;
     const scope = await getActiveSemesterPatrolScope(ctx.db);
     const [users, agg, retired] = await Promise.all([
       ctx.db.user.findMany({
@@ -6265,6 +6266,7 @@ export const adminRouter = createTRPCRouter({
           username: true,
           role: true,
           crewStatus: true,
+          profileVersion: true,
           tutor: { select: { englishName: true } },
         },
       }),
@@ -6319,6 +6321,8 @@ export const adminRouter = createTRPCRouter({
           status: u.crewStatus ?? "INACTIVE",
           patrols: byUser.get(u.id)?.count ?? 0,
           hours: byUser.get(u.id)?.hours ?? 0,
+          // Keep concurrency metadata off read-only observer responses (paired with management-read-models).
+          ...(isViewer ? {} : { profileVersion: u.profileVersion }),
         }))
         // Active first, then by patrol count.
         .sort(

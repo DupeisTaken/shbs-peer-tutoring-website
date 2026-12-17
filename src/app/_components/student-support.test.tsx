@@ -46,11 +46,24 @@ const state = vi.hoisted(() => ({
     updatedAt: Date;
   }> | null,
   feedbackMore: false,
-  saveError: null as { message: string; data?: { approvalId?: string } } | null,
+  saveError: null as {
+    message: string;
+    data?: { approvalId?: string; code?: string };
+  } | null,
+  saveMutate: vi.fn(),
+  saveReset: vi.fn(),
+  saveOpts: undefined as
+    | undefined
+    | {
+        onSuccess?: () => Promise<void> | void;
+        onError?: (error: unknown) => void;
+        onSettled?: () => void;
+      },
   decideError: null as {
     message: string;
     data?: { approvalId?: string };
   } | null,
+  decideReset: vi.fn(),
   decideOnSuccess: undefined as undefined | (() => Promise<void> | void),
   invalidateAppeals: vi.fn(),
   invalidateDisciplinaryCards: vi.fn(),
@@ -170,17 +183,22 @@ vi.mock("~/trpc/react", () => ({
         },
       },
       setFeedbackSettings: {
-        useMutation: () => ({
-          mutate: vi.fn(),
-          isPending: false,
-          error: state.saveError,
-        }),
+        useMutation: (options?: typeof state.saveOpts) => {
+          state.saveOpts = options;
+          return {
+            mutate: state.saveMutate,
+            reset: state.saveReset,
+            isPending: false,
+            error: state.saveError,
+          };
+        },
       },
       decideAppeal: {
         useMutation: (options?: { onSuccess?: () => Promise<void> | void }) => {
           state.decideOnSuccess = options?.onSuccess;
           return {
             mutate: vi.fn(),
+            reset: state.decideReset,
             isPending: false,
             error: state.decideError,
           };
@@ -252,7 +270,11 @@ beforeEach(() => {
   state.feedbackMore = false;
   state.feedbackUseQuery.mockReset();
   state.saveError = null;
+  state.saveMutate.mockReset();
+  state.saveReset.mockReset();
+  state.saveOpts = undefined;
   state.decideError = null;
+  state.decideReset.mockReset();
   state.decideOnSuccess = undefined;
   for (const spy of [
     state.invalidateAppeals,
@@ -814,4 +836,243 @@ it("offers read-only Retry when a post-appeal-decision refresh fails (#1117)", a
     expect(state.invalidateTutees).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
+});
+
+it("forwards expectedShare matching loaded boolean and blocks writes while loading or failed (#1282)", () => {
+  // Loading (undefined): checkbox disabled, never guesses default expectedShare.
+  state.settings.mockReturnValue({
+    data: undefined,
+    isSuccess: false,
+    error: null,
+    refetch: state.refetch,
+  });
+  const view = render(<StudentSupport />);
+  const toggle = () =>
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "shareFeedback" });
+  expect(toggle().disabled).toBe(true);
+  fireEvent.click(toggle());
+  expect(state.saveMutate).not.toHaveBeenCalled();
+
+  // Failed read with stale cached boolean: checkbox stays disabled, no write allowed.
+  state.settings.mockReturnValue({
+    data: true,
+    isSuccess: false,
+    error: new Error("Offline"),
+    refetch: state.refetch,
+  });
+  view.rerender(<StudentSupport />);
+  expect(toggle().disabled).toBe(true);
+  fireEvent.click(toggle());
+  expect(state.saveMutate).not.toHaveBeenCalled();
+
+  // Loaded false -> toggling sends { share: true, expectedShare: false }.
+  state.settings.mockReturnValue({
+    data: false,
+    isSuccess: true,
+    error: null,
+    refetch: state.refetch,
+  });
+  view.rerender(<StudentSupport />);
+  expect(toggle().disabled).toBe(false);
+  fireEvent.click(toggle());
+  expect(state.saveMutate).toHaveBeenCalledExactlyOnceWith({
+    share: true,
+    expectedShare: false,
+  });
+  state.saveOpts?.onSettled?.();
+  state.saveMutate.mockClear();
+
+  // Loaded true -> toggling sends { share: false, expectedShare: true }.
+  state.settings.mockReturnValue({
+    data: true,
+    isSuccess: true,
+    error: null,
+    refetch: state.refetch,
+  });
+  view.rerender(<StudentSupport />);
+  fireEvent.click(toggle());
+  expect(state.saveMutate).toHaveBeenCalledExactlyOnceWith({
+    share: false,
+    expectedShare: true,
+  });
+});
+
+it("handles setFeedbackSettings CONFLICT with read-only Refresh without silently clobbering or replaying (#1282)", async () => {
+  const conflictError = {
+    message: "The setting changed. Reload and try again.",
+    data: { code: "CONFLICT" },
+  };
+  let currentShare = false;
+  state.settings.mockImplementation(() => ({
+    data: currentShare,
+    isSuccess: true,
+    isFetching: false,
+    error: null,
+    refetch: state.refetch,
+  }));
+  state.saveMutate.mockImplementationOnce(() => {
+    state.saveError = conflictError;
+    state.saveOpts?.onError?.(conflictError);
+    state.saveOpts?.onSettled?.();
+  });
+  state.saveReset.mockImplementation(() => {
+    state.saveError = null;
+  });
+
+  const view = render(<StudentSupport />);
+  const toggle = () =>
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "shareFeedback" });
+  fireEvent.click(toggle());
+  view.rerender(<StudentSupport />);
+
+  expect(state.saveMutate).toHaveBeenCalledExactlyOnceWith({
+    share: true,
+    expectedShare: false,
+  });
+  // Conflict notice shows with Refresh button and checkbox stays locked until explicit refresh.
+  expect(screen.getByRole("alert").textContent).toContain("conflict");
+  expect(toggle().disabled).toBe(true);
+  expect(toggle().checked).toBe(false);
+
+  // Even if a background refetch changes setting.data while conflict is unresolved, checkbox stays locked.
+  currentShare = true;
+  view.rerender(<StudentSupport />);
+  expect(toggle().disabled).toBe(true);
+  expect(toggle().checked).toBe(false);
+
+  // Failed Reload keeps conflict visible and checkbox disabled without replaying save.
+  state.refetch.mockResolvedValueOnce({
+    data: undefined,
+    error: new Error("Refresh failed"),
+  });
+  fireEvent.click(screen.getByRole("button", { name: "reload" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("refreshFailed"),
+  );
+  expect(toggle().disabled).toBe(true);
+  expect(state.saveMutate).toHaveBeenCalledTimes(1);
+
+  // Successful Reload adopts fresh server value (true), clears conflict, and unlocks checkbox.
+  state.refetch.mockResolvedValueOnce({ data: true, error: null });
+  fireEvent.click(screen.getByRole("button", { name: "reload" }));
+  await waitFor(() => expect(state.saveReset).toHaveBeenCalledTimes(1));
+  view.rerender(<StudentSupport />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(toggle().disabled).toBe(false);
+  expect(toggle().checked).toBe(true);
+  expect(state.saveMutate).toHaveBeenCalledTimes(1);
+});
+
+it("offers read-only Retry when post-save feedbackSettings refresh fails without replaying setFeedbackSettings (#1282)", async () => {
+  state.settings.mockReturnValue({
+    data: false,
+    isSuccess: true,
+    isFetching: false,
+    error: null,
+    refetch: state.refetch,
+  });
+  state.refetch.mockResolvedValueOnce({
+    data: undefined,
+    error: new Error("Temporary outage"),
+  });
+  state.saveMutate.mockImplementationOnce(() => {
+    void state.saveOpts?.onSuccess?.();
+    state.saveOpts?.onSettled?.();
+  });
+
+  render(<StudentSupport />);
+  const toggle = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "shareFeedback",
+  });
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("refreshFailed"),
+  );
+  expect(toggle.disabled).toBe(true);
+  expect(state.saveMutate).toHaveBeenCalledTimes(1);
+
+  state.refetch.mockResolvedValueOnce({ data: true, error: null });
+  fireEvent.click(screen.getByRole("button", { name: "retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(state.saveMutate).toHaveBeenCalledTimes(1);
+});
+
+it("keeps saveConflict intact when dismissing a decideAppeal error toast, recovers via setting.error Retry, and shows coordinator queued notice (#1282)", async () => {
+  // 1. Coordinator queued approval forwards expectedShare and shows queued notice without conflict.
+  state.role = "COORDINATOR";
+  state.settings.mockReturnValue({
+    data: false,
+    isSuccess: true,
+    isFetching: false,
+    error: null,
+    refetch: state.refetch,
+  });
+  const queuedError = {
+    message: "Queued",
+    data: { approvalId: "share-req-1" },
+  };
+  state.saveMutate.mockImplementationOnce(() => {
+    state.saveError = queuedError;
+    state.saveOpts?.onError?.(queuedError);
+    state.saveOpts?.onSettled?.();
+  });
+  const view = render(<StudentSupport />);
+  fireEvent.click(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "requestChange" }),
+  );
+  view.rerender(<StudentSupport />);
+  expect(state.saveMutate).toHaveBeenCalledExactlyOnceWith({
+    share: true,
+    expectedShare: false,
+  });
+  expect(screen.getByRole("status").textContent).toBe("queuedBody");
+  expect(screen.queryByRole("button", { name: "reload" })).toBeNull();
+
+  // 2. Dismissing decide.error toast MUST NOT reset saveConflict.
+  state.role = "HEAD";
+  state.saveError = {
+    message: "The setting changed. Reload and try again.",
+    data: { code: "CONFLICT" },
+  };
+  state.decideError = { message: "Appeal write failed" };
+  state.decideReset.mockImplementation(() => {
+    state.decideError = null;
+  });
+  state.saveReset.mockImplementation(() => {
+    state.saveError = null;
+  });
+  view.rerender(<StudentSupport />);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Dismiss notification" }),
+  );
+  expect(state.decideReset).toHaveBeenCalledTimes(1);
+  expect(state.saveReset).not.toHaveBeenCalled();
+
+  // 3. While setting.error is visible on Feedback tab, only one role="alert" fires; on Appeals tab conflict promotes to alert.
+  let settingErr: Error | null = new Error("Offline");
+  state.settings.mockImplementation(() => ({
+    data: true,
+    isSuccess: !settingErr,
+    isFetching: false,
+    error: settingErr,
+    refetch: state.refetch,
+  }));
+  view.rerender(<StudentSupport />);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("tab", { name: "staffAppeals" }));
+  expect(screen.getByRole("alert").textContent).toContain("conflict");
+  fireEvent.click(screen.getByRole("tab", { name: "feedback" }));
+
+  // 4. Recovering via setting.error Retry button clears saveConflict and unlocks toggle.
+  state.refetch.mockImplementationOnce(async () => {
+    settingErr = null;
+    return { data: true, error: null };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "retry" }));
+  await waitFor(() => expect(state.saveReset).toHaveBeenCalledTimes(1));
+  view.rerender(<StudentSupport />);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", { name: "shareFeedback" })
+      .disabled,
+  ).toBe(false);
 });

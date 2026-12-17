@@ -7,11 +7,11 @@ import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 
 import { useTranslations, useFormatter } from "next-intl";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { Button } from "~/app/_components/ui/button";
 import {
   FieldError,
@@ -49,34 +49,255 @@ type Announcement = {
   _count: { acks: number };
 };
 
+type AnnouncementBaseline = {
+  title: string;
+  body: string;
+  pinned: boolean;
+  active: boolean;
+};
+
+function snapshotAnnouncement(a: Announcement): AnnouncementBaseline {
+  return {
+    title: a.title,
+    body: a.body,
+    pinned: a.pinned,
+    active: a.active,
+  };
+}
+
+function sameAnnouncementBaseline(
+  left: AnnouncementBaseline,
+  right: AnnouncementBaseline,
+) {
+  return (
+    left.title === right.title &&
+    left.body === right.body &&
+    left.pinned === right.pinned &&
+    left.active === right.active
+  );
+}
+
 function AnnouncementCard({
   a,
   onChanged,
+  onReload,
+  readError,
+  readRecoverySeq,
   readOnly,
   review,
 }: {
   a: Announcement;
-  onChanged: () => void;
+  onChanged: () => Promise<unknown>;
+  onReload: () => Promise<Announcement[] | null>;
+  readError: boolean;
+  readRecoverySeq: number;
   readOnly: boolean;
   review: ReturnType<typeof useActionReview>;
 }) {
   const t = useTranslations();
   const format = useFormatter();
   const utils = api.useUtils();
+  const [baseline, setBaseline] = useState<AnnouncementBaseline>(() =>
+    snapshotAnnouncement(a),
+  );
   const [title, setTitle] = useState(a.title);
   const [body, setBody] = useState(a.body);
+  const [stalePreSaveProp, setStalePreSaveProp] =
+    useState<AnnouncementBaseline | null>(null);
+  const [conflictKind, setConflictKind] = useState<
+    "CONFLICT" | "NOT_FOUND" | null
+  >(null);
+  const [synchronizing, setSynchronizing] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [reloadFailed, setReloadFailed] = useState(false);
+  const [seenRecoverySeq, setSeenRecoverySeq] = useState(readRecoverySeq);
+  const submittingRef = useRef(false);
+  const reloadAdmittedRef = useRef(false);
+  const recoveringRef = useRef(false);
+  const pendingUpdateRef = useRef<{
+    preSaveProp: AnnouncementBaseline;
+    baseline: AnnouncementBaseline;
+    patch: Partial<AnnouncementBaseline>;
+  } | null>(null);
   const fieldId = useId();
   const { formRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
+
+  const recover = async () => {
+    if (recoveringRef.current) return;
+    recoveringRef.current = true;
+    setSynchronizing(true);
+    try {
+      await onChanged();
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    } finally {
+      recoveringRef.current = false;
+      setSynchronizing(false);
+    }
+  };
+
   const update = api.admin.updateAnnouncement.useMutation({
-    onSuccess: () => {
-      resetValidation();
-      onChanged();
+    onSuccess: async (data, variables) => {
+      const pending = pendingUpdateRef.current;
+      pendingUpdateRef.current = null;
+      const savedTitle = variables?.title ?? pending?.patch.title;
+      const savedBody = variables?.body ?? pending?.patch.body;
+      const savedPinned = variables?.pinned ?? pending?.patch.pinned;
+      const savedActive = variables?.active ?? pending?.patch.active;
+      const base = pending?.baseline ?? baseline;
+      const nextBaseline: AnnouncementBaseline = {
+        title:
+          savedTitle !== undefined ? (data?.title ?? savedTitle) : base.title,
+        body: savedBody !== undefined ? (data?.body ?? savedBody) : base.body,
+        pinned:
+          savedPinned !== undefined
+            ? (data?.pinned ?? savedPinned)
+            : base.pinned,
+        active:
+          savedActive !== undefined
+            ? (data?.active ?? savedActive)
+            : base.active,
+      };
+      if (
+        pending?.preSaveProp &&
+        !sameAnnouncementBaseline(pending.preSaveProp, nextBaseline)
+      ) {
+        setStalePreSaveProp(pending.preSaveProp);
+      } else {
+        setStalePreSaveProp(null);
+      }
+      setBaseline(nextBaseline);
+      if (savedTitle !== undefined) setTitle(nextBaseline.title);
+      if (savedBody !== undefined) setBody(nextBaseline.body);
+      setConflictKind(null);
+      setReloadFailed(false);
+      if (savedTitle !== undefined || savedBody !== undefined) {
+        resetValidation();
+      }
+      try {
+        await recover();
+      } finally {
+        submittingRef.current = false;
+      }
+    },
+    onError: (err) => {
+      pendingUpdateRef.current = null;
+      submittingRef.current = false;
+      const code = err?.data?.code;
+      if (code === "CONFLICT" || code === "NOT_FOUND") {
+        setConflictKind(code);
+      }
+    },
+    onSettled: () => {
+      pendingUpdateRef.current = null;
+      submittingRef.current = false;
     },
   });
   const del = api.admin.deleteAnnouncement.useMutation();
 
-  const dirty = title !== a.title || body !== a.body;
+  const incoming = snapshotAnnouncement(a);
+  const dirty = title !== baseline.title || body !== baseline.body;
+  const approvalId = queuedApprovalId(update.error);
+  const errorCode = update.error?.data?.code;
+  const isConflictError = errorCode === "CONFLICT";
+  const isNotFoundError = errorCode === "NOT_FOUND";
+  const activeConflictKind = isNotFoundError
+    ? "NOT_FOUND"
+    : isConflictError
+      ? "CONFLICT"
+      : conflictKind;
+
+  if (seenRecoverySeq !== readRecoverySeq) {
+    setSeenRecoverySeq(readRecoverySeq);
+    if (reloadFailed) setReloadFailed(false);
+  }
+
+  if (
+    stalePreSaveProp !== null &&
+    !sameAnnouncementBaseline(incoming, stalePreSaveProp)
+  ) {
+    setStalePreSaveProp(null);
+  }
+  const isStalePreSaveProp =
+    stalePreSaveProp !== null &&
+    sameAnnouncementBaseline(incoming, stalePreSaveProp);
+
+  // When locally clean without an in-flight write, unresolved conflict, or
+  // pending refresh recovery, adopt incoming server updates into both the
+  // draft and captured baseline so external edits never mark untouched cards dirty.
+  if (
+    !dirty &&
+    !update.isPending &&
+    !activeConflictKind &&
+    !synchronizing &&
+    !refreshFailed &&
+    !reloading &&
+    !isStalePreSaveProp &&
+    !sameAnnouncementBaseline(incoming, baseline)
+  ) {
+    setBaseline(incoming);
+    setTitle(incoming.title);
+    setBody(incoming.body);
+  }
+
+  const busy =
+    update.isPending ||
+    synchronizing ||
+    refreshFailed ||
+    reloading ||
+    review.blocked(a.id);
+  const displayedPinned = readOnly ? a.pinned : baseline.pinned;
+  const displayedActive = readOnly ? a.active : baseline.active;
+  const displayedTitle = readOnly ? a.title : baseline.title;
+
+  const reloadCard = async () => {
+    if (
+      busy ||
+      submittingRef.current ||
+      reloadAdmittedRef.current ||
+      recoveringRef.current
+    ) {
+      return;
+    }
+    const preReloadProp = incoming;
+    reloadAdmittedRef.current = true;
+    setReloading(true);
+    setReloadFailed(false);
+    try {
+      const freshList = await onReload();
+      if (!freshList) {
+        setReloadFailed(true);
+        return;
+      }
+      const fresh = freshList.find((item) => item.id === a.id);
+      setConflictKind(null);
+      setReloadFailed(false);
+      resetValidation();
+      update.reset?.();
+      if (fresh) {
+        const freshSnap = snapshotAnnouncement(fresh);
+        setStalePreSaveProp(
+          sameAnnouncementBaseline(preReloadProp, freshSnap)
+            ? null
+            : preReloadProp,
+        );
+        setBaseline(freshSnap);
+        setTitle(freshSnap.title);
+        setBody(freshSnap.body);
+      } else {
+        setStalePreSaveProp(null);
+      }
+    } catch {
+      setReloadFailed(true);
+    } finally {
+      reloadAdmittedRef.current = false;
+      setReloading(false);
+    }
+  };
+
   const titleInvalid = attempted && !title.trim();
   const bodyInvalid = attempted && !body.trim();
   const titleErrorId = `${fieldId}-title-error`;
@@ -86,19 +307,37 @@ function AnnouncementCard({
     <form
       ref={formRef}
       noValidate
-      className={`card space-y-3 p-4 ${a.active ? "" : "bg-slate-50"}`}
+      className={`card space-y-3 p-4 ${displayedActive ? "" : "bg-slate-50"}`}
       onSubmit={(e) => {
         e.preventDefault();
-        if (readOnly || !dirty || update.isPending) return;
+        if (
+          readOnly ||
+          !dirty ||
+          busy ||
+          submittingRef.current ||
+          reloadAdmittedRef.current ||
+          recoveringRef.current
+        )
+          return;
         if (!title.trim() || !body.trim()) {
           markAttempted();
           return;
         }
+        const nextTitle = title.trim();
+        const nextBody = body.trim();
+        submittingRef.current = true;
+        setReloadFailed(false);
+        pendingUpdateRef.current = {
+          preSaveProp: incoming,
+          baseline,
+          patch: { title: nextTitle, body: nextBody },
+        };
         resetValidation();
         update.mutate({
           id: a.id,
-          title: title.trim(),
-          body: body.trim(),
+          title: nextTitle,
+          body: nextBody,
+          expectedAnnouncement: baseline,
         });
       }}
     >
@@ -121,6 +360,7 @@ function AnnouncementCard({
               <input
                 id={`${fieldId}-title`}
                 className="input col-span-3 row-start-2 w-full min-w-0 font-semibold lg:col-span-1"
+                disabled={busy}
                 aria-invalid={titleInvalid || undefined}
                 aria-describedby={titleInvalid ? titleErrorId : undefined}
                 value={title}
@@ -128,7 +368,7 @@ function AnnouncementCard({
               />
             </>
           )}
-          {a.pinned && (
+          {displayedPinned && (
             <span
               className={`badge-slate ${readOnly ? "" : "col-start-2 row-start-3 lg:row-start-2"}`}
             >
@@ -136,9 +376,9 @@ function AnnouncementCard({
             </span>
           )}
           <span
-            className={`${a.active ? "badge-green" : "badge-slate"} ${readOnly ? "" : "col-start-3 row-start-3 lg:row-start-2"}`}
+            className={`${displayedActive ? "badge-green" : "badge-slate"} ${readOnly ? "" : "col-start-3 row-start-3 lg:row-start-2"}`}
           >
-            {a.active
+            {displayedActive
               ? t("admin.announcements.badge.active")
               : t("admin.announcements.badge.inactive")}
           </span>
@@ -161,6 +401,7 @@ function AnnouncementCard({
               id={`${fieldId}-body`}
               className="textarea w-full"
               rows={3}
+              disabled={busy}
               aria-invalid={bodyInvalid || undefined}
               aria-describedby={bodyInvalid ? bodyErrorId : undefined}
               value={body}
@@ -178,7 +419,7 @@ function AnnouncementCard({
             <button
               type="submit"
               className="btn-primary btn-sm"
-              disabled={!dirty || update.isPending || review.blocked(a.id)}
+              disabled={!dirty || busy}
             >
               {t("admin.announcements.card.save")}
             </button>
@@ -187,10 +428,32 @@ function AnnouncementCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              disabled={update.isPending || review.blocked(a.id)}
-              onClick={() => update.mutate({ id: a.id, pinned: !a.pinned })}
+              disabled={busy}
+              onClick={() => {
+                if (
+                  readOnly ||
+                  busy ||
+                  submittingRef.current ||
+                  reloadAdmittedRef.current ||
+                  recoveringRef.current
+                )
+                  return;
+                const nextPinned = !baseline.pinned;
+                submittingRef.current = true;
+                setReloadFailed(false);
+                pendingUpdateRef.current = {
+                  preSaveProp: incoming,
+                  baseline,
+                  patch: { pinned: nextPinned },
+                };
+                update.mutate({
+                  id: a.id,
+                  pinned: nextPinned,
+                  expectedAnnouncement: baseline,
+                });
+              }}
             >
-              {a.pinned
+              {displayedPinned
                 ? t("admin.announcements.card.unpin")
                 : t("admin.announcements.card.pin")}
             </button>
@@ -199,10 +462,32 @@ function AnnouncementCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              disabled={update.isPending || review.blocked(a.id)}
-              onClick={() => update.mutate({ id: a.id, active: !a.active })}
+              disabled={busy}
+              onClick={() => {
+                if (
+                  readOnly ||
+                  busy ||
+                  submittingRef.current ||
+                  reloadAdmittedRef.current ||
+                  recoveringRef.current
+                )
+                  return;
+                const nextActive = !baseline.active;
+                submittingRef.current = true;
+                setReloadFailed(false);
+                pendingUpdateRef.current = {
+                  preSaveProp: incoming,
+                  baseline,
+                  patch: { active: nextActive },
+                };
+                update.mutate({
+                  id: a.id,
+                  active: nextActive,
+                  expectedAnnouncement: baseline,
+                });
+              }}
             >
-              {a.active
+              {displayedActive
                 ? t("admin.announcements.card.deactivate")
                 : t("admin.announcements.card.reactivate")}
             </button>
@@ -222,13 +507,21 @@ function AnnouncementCard({
           <button
             type="button"
             className="link-danger self-start text-sm sm:ms-auto sm:self-center"
-            disabled={review.blocked(a.id) || update.isPending}
-            onClick={() =>
+            disabled={busy}
+            onClick={() => {
+              if (
+                readOnly ||
+                busy ||
+                submittingRef.current ||
+                reloadAdmittedRef.current ||
+                recoveringRef.current
+              )
+                return;
               review.open({
                 key: a.id,
                 title: t("admin.announcements.card.confirmDelete"),
                 description: t("actionReview.announcementHelp"),
-                details: <p>{a.title}</p>,
+                details: <p>{displayedTitle}</p>,
                 confirmLabel: t("common.delete"),
                 commit: () => del.mutateAsync({ id: a.id }),
                 refresh: () =>
@@ -237,8 +530,8 @@ function AnnouncementCard({
                     () => invalidateIfPresent(utils.tutor?.myAnnouncements),
                   ]),
                 approvalId: queuedApprovalId,
-              })
-            }
+              });
+            }}
           >
             {t("admin.announcements.card.delete")}
           </button>
@@ -251,14 +544,65 @@ function AnnouncementCard({
             })
           : t("admin.announcements.recipients.legacy")}
       </p>
-      {queuedApprovalId(update.error) ? (
-        <QueuedApprovalNotice approvalId={queuedApprovalId(update.error)} />
+      {approvalId ? (
+        <QueuedApprovalNotice approvalId={approvalId} />
       ) : (
-        update.error && (
-          <p role="alert" className="text-sm text-red-700">
-            {update.error.message}
-          </p>
-        )
+        <>
+          {activeConflictKind && (
+            <InlineNotice
+              tone="error"
+              announcement={
+                update.error && !isConflictError && !isNotFoundError
+                  ? "status"
+                  : "alert"
+              }
+              action={
+                <Button
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => void reloadCard()}
+                >
+                  {t("profileCompletion.reload")}
+                </Button>
+              }
+            >
+              {t(
+                activeConflictKind === "NOT_FOUND"
+                  ? "errorRecovery.notFound"
+                  : "errorRecovery.conflict",
+              )}
+            </InlineNotice>
+          )}
+          {update.error && !isConflictError && !isNotFoundError && (
+            <p role="alert" className="text-sm text-red-700">
+              {update.error.message}
+            </p>
+          )}
+        </>
+      )}
+      {reloadFailed && !readError && (
+        <InlineNotice tone="warning" announcement="alert">
+          {t("managementRecovery.refreshFailed", {
+            section: t("admin.announcements.title"),
+          })}
+        </InlineNotice>
+      )}
+      {refreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              size="compact"
+              disabled={synchronizing}
+              onClick={() => void recover()}
+            >
+              {t("profileCompletion.retryRefresh")}
+            </Button>
+          }
+        >
+          {t("profileCompletion.refreshFailed")}
+        </InlineNotice>
       )}
     </form>
   );
@@ -333,6 +677,7 @@ export default function AnnouncementsPage() {
     }
   }, [candidatesHidden, queryClient]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [readRecoverySeq, setReadRecoverySeq] = useState(0);
   const [audience, setAudience] = useState(defaultAnnouncementAudience);
   const recipientCount = selectAnnouncementRecipients(
     candidatesHidden ? [] : (candidates.data ?? []),
@@ -345,6 +690,22 @@ export default function AnnouncementsPage() {
         ? [() => utils.tutor.myAnnouncements.invalidate()]
         : []),
     ]);
+  const refreshAnnouncements = () =>
+    settleRefreshes([
+      () => invalidateAndReport(utils.admin.announcements),
+      () => invalidateIfPresent(utils.tutor?.myAnnouncements),
+    ]);
+  const reloadAnnouncements = async (): Promise<Announcement[] | null> => {
+    try {
+      const result = await announcements.refetch();
+      if (result.isSuccess && Array.isArray(result.data)) {
+        return result.data;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -613,14 +974,26 @@ export default function AnnouncementsPage() {
             retryLabel={t("managementRecovery.retry", {
               section: t("admin.announcements.title"),
             })}
-            onRetry={() => void announcements.refetch()}
+            onRetry={() => {
+              void announcements
+                .refetch()
+                .then((result) => {
+                  if (result.isSuccess) {
+                    setReadRecoverySeq((seq) => seq + 1);
+                  }
+                })
+                .catch(() => undefined);
+            }}
           />
         )}
         {(announcementsHidden ? [] : (announcements.data ?? [])).map((a) => (
           <AnnouncementCard
             key={a.id}
             a={a}
-            onChanged={invalidate}
+            onChanged={refreshAnnouncements}
+            onReload={reloadAnnouncements}
+            readError={!!announcements.error}
+            readRecoverySeq={readRecoverySeq}
             readOnly={readOnly}
             review={review}
           />

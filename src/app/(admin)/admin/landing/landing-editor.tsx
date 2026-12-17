@@ -34,6 +34,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatHomeImageUploadError } from "~/lib/home-image-upload-error";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { TranslationIntentRecovery } from "~/app/_components/translation-intent-recovery";
 import { useTranslationIntent } from "~/app/_components/use-translation-intent";
@@ -109,6 +110,151 @@ async function synchronizeLandingText(
     throw new Error("Landing read authority is unavailable.");
   if (!Array.isArray(await read()))
     throw new Error("Landing text could not be refreshed.");
+}
+
+type MutationErrorLike = {
+  message: string;
+  data?: { code?: string | null; approvalId?: string | null } | null;
+} | null | undefined;
+
+function isStaleConflictError(error: MutationErrorLike): boolean {
+  return (
+    !!error &&
+    !error.data?.approvalId &&
+    (error.data?.code === "CONFLICT" || error.data?.code === "NOT_FOUND")
+  );
+}
+
+async function refreshFresh<T>(options: {
+  fetch?: () => Promise<T>;
+  refetch?: () => Promise<{ data?: T; error?: unknown }>;
+  invalidate?: () => Promise<unknown>;
+}): Promise<T | undefined> {
+  if (options.fetch) {
+    return await options.fetch();
+  }
+  if (options.refetch) {
+    const result = await options.refetch();
+    if (result?.error) {
+      const msg =
+        result.error instanceof Error
+          ? result.error.message
+          : typeof result.error === "object" &&
+              "message" in result.error &&
+              typeof result.error.message === "string"
+            ? result.error.message
+            : "Refresh failed.";
+      throw result.error instanceof Error ? result.error : new Error(msg);
+    }
+    return result?.data;
+  }
+  if (options.invalidate) {
+    await options.invalidate();
+  }
+  return undefined;
+}
+
+/** Shared mutation error, CONFLICT/NOT_FOUND reload, and post-save refresh recovery feedback. */
+function MutationFeedback({
+  error,
+  onReload,
+  reloadLabel,
+  reloading = false,
+  reloadError,
+  refreshError,
+  refreshing = false,
+  onRetryRefresh,
+  busy = false,
+}: {
+  error?: MutationErrorLike;
+  onReload?: () => void;
+  reloadLabel?: string;
+  reloading?: boolean;
+  reloadError?: string | null;
+  refreshError?: string | null;
+  refreshing?: boolean;
+  onRetryRefresh?: () => void;
+  busy?: boolean;
+}) {
+  const t = useTranslations();
+  const locale = useSafeLocale();
+  const approvalId = error?.data?.approvalId;
+  const isConflict = !approvalId && error?.data?.code === "CONFLICT";
+  const isNotFound = !approvalId && error?.data?.code === "NOT_FOUND";
+  const errorMessage = error
+    ? localizeAccountErrorOrFallback(
+        error.message,
+        locale,
+        isNotFound
+          ? t("errorRecovery.notFound")
+          : isConflict
+            ? t("errorRecovery.conflict")
+            : t("errorRecovery.generic"),
+      )
+    : null;
+  return (
+    <>
+      {approvalId && (
+        <InlineNotice tone="warning" announcement="status">
+          {t("approvals.queuedBody")}
+        </InlineNotice>
+      )}
+      {(isConflict || isNotFound) && errorMessage && (
+        <InlineNotice
+          tone="error"
+          announcement={reloadError ? "status" : "alert"}
+          action={
+            onReload ? (
+              <Button
+                variant="secondary"
+                size="compact"
+                disabled={reloading || busy}
+                onClick={onReload}
+              >
+                {reloadLabel ?? t("profileCompletion.reload")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {errorMessage}
+        </InlineNotice>
+      )}
+      {errorMessage && !approvalId && !isConflict && !isNotFound && (
+        <p role="alert" className="text-sm text-red-600">
+          {errorMessage}
+        </p>
+      )}
+      {reloadError && (
+        <p role="alert" className="text-sm text-red-600">
+          {localizeAccountErrorOrFallback(
+            reloadError,
+            locale,
+            t("uiPatterns.loadFailed"),
+          )}
+        </p>
+      )}
+      {refreshError && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            onRetryRefresh ? (
+              <Button
+                variant="secondary"
+                size="compact"
+                disabled={refreshing}
+                onClick={onRetryRefresh}
+              >
+                {t("profileCompletion.retryRefresh")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {t("profileCompletion.refreshFailed")}
+        </InlineNotice>
+      )}
+    </>
+  );
 }
 
 type ImageInfo = {
@@ -504,7 +650,14 @@ export default function LandingAdminPage({
                         images={imageList}
                         loading={images.isLoading}
                         readOnly={readOnly}
-                        onChanged={() => images.refetch()}
+                        onChanged={async () => {
+                          await refreshFresh({
+                            refetch:
+                              typeof images.refetch === "function"
+                                ? () => images.refetch({ throwOnError: true })
+                                : undefined,
+                          });
+                        }}
                       />
                     </div>
                   )}
@@ -982,9 +1135,18 @@ function NewsManager({
   const denied = useSessionAccessDenied(news);
   useLandingScene("news", { ready: !!news.data, denied, scope: "" });
   const utils = api.useUtils();
-  const refresh = () => {
-    void utils.home.news.invalidate();
-  };
+  const refresh = () =>
+    refreshFresh({
+      fetch:
+        typeof utils.home.news.fetch === "function"
+          ? () => utils.home.news.fetch(undefined, { staleTime: 0 })
+          : undefined,
+      refetch:
+        typeof news.refetch === "function"
+          ? () => news.refetch({ throwOnError: true })
+          : undefined,
+      invalidate: () => invalidateAndReport(utils.home.news),
+    });
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -1002,7 +1164,7 @@ function NewsManager({
       setTitle("");
       setBody("");
       resetCreateValidation();
-      refresh();
+      void refresh().catch(() => undefined);
     },
   });
 
@@ -1108,17 +1270,109 @@ function NewsPostCard({
   post: NewsPostRow;
   images: ImageInfo[];
   readOnly: boolean;
-  onChanged: () => void;
+  onChanged: () => Promise<unknown>;
 }) {
   const t = useTranslations();
   const timeZone = useTimeZone();
   const review = useLandingReview();
   const utils = api.useUtils();
-  const update = api.home.updateNews.useMutation({ onSuccess: onChanged });
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const submitLock = useRef(false);
+  const syncLock = useRef(false);
+  const reloadLock = useRef(false);
+  const [syncing, setSyncing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const syncNews = async () => {
+    if (!activeRef.current || syncLock.current || reloadLock.current) return;
+    syncLock.current = true;
+    setSyncing(true);
+    setRefreshError(null);
+    try {
+      await onChanged();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      syncLock.current = false;
+      if (activeRef.current) setSyncing(false);
+    }
+  };
+  const update = api.home.updateNews.useMutation({
+    onSuccess: async () => {
+      await syncNews();
+    },
+    onSettled: () => {
+      submitLock.current = false;
+    },
+  });
   const del = api.home.deleteNews.useMutation();
   const owner = useLandingIntent();
   const saveTr = api.home.setNewsTranslation.useMutation({ retry: false });
   const removeTr = api.home.removeNewsTranslation.useMutation();
+  const updateBusy =
+    update.isPending ||
+    syncing ||
+    !!refreshError ||
+    reloading ||
+    isStaleConflictError(update.error);
+  const runUpdate = (patch: {
+    status?: "DRAFT" | "PUBLISHED" | "ARCHIVED";
+    pinned?: boolean;
+    publishedAt?: string | null;
+  }) => {
+    if (
+      readOnly ||
+      updateBusy ||
+      submitLock.current ||
+      syncLock.current ||
+      reloadLock.current
+    )
+      return;
+    submitLock.current = true;
+    setReloadError(null);
+    update.mutate({
+      id: post.id,
+      ...patch,
+      expectedUpdatedAt: post.updatedAt,
+    });
+  };
+  const reloadNews = async () => {
+    if (
+      reloading ||
+      update.isPending ||
+      submitLock.current ||
+      syncLock.current ||
+      reloadLock.current
+    )
+      return;
+    reloadLock.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      await onChanged();
+      if (!activeRef.current) return;
+      update.reset?.();
+      setRefreshError(null);
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reloadLock.current = false;
+      if (activeRef.current) setReloading(false);
+    }
+  };
 
   const en = post.translations.find((tr) => tr.locale === "en");
   const heading =
@@ -1158,10 +1412,8 @@ function NewsPostCard({
               <button
                 type="button"
                 className="btn-primary btn-sm"
-                disabled={update.isPending}
-                onClick={() =>
-                  update.mutate({ id: post.id, status: "PUBLISHED" })
-                }
+                disabled={updateBusy}
+                onClick={() => runUpdate({ status: "PUBLISHED" })}
               >
                 {t("admin.landing.news.actions.publish")}
               </button>
@@ -1170,8 +1422,8 @@ function NewsPostCard({
               <button
                 type="button"
                 className="btn-secondary btn-sm"
-                disabled={update.isPending}
-                onClick={() => update.mutate({ id: post.id, status: "DRAFT" })}
+                disabled={updateBusy}
+                onClick={() => runUpdate({ status: "DRAFT" })}
               >
                 {t("admin.landing.news.actions.unpublish")}
               </button>
@@ -1179,10 +1431,8 @@ function NewsPostCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              disabled={update.isPending}
-              onClick={() =>
-                update.mutate({ id: post.id, pinned: !post.pinned })
-              }
+              disabled={updateBusy}
+              onClick={() => runUpdate({ pinned: !post.pinned })}
             >
               {post.pinned
                 ? t("admin.landing.news.actions.unpin")
@@ -1192,10 +1442,8 @@ function NewsPostCard({
               <button
                 type="button"
                 className="btn-secondary btn-sm"
-                disabled={update.isPending}
-                onClick={() =>
-                  update.mutate({ id: post.id, status: "ARCHIVED" })
-                }
+                disabled={updateBusy}
+                onClick={() => runUpdate({ status: "ARCHIVED" })}
               >
                 {t("admin.landing.news.actions.archive")}
               </button>
@@ -1203,8 +1451,8 @@ function NewsPostCard({
               <button
                 type="button"
                 className="btn-secondary btn-sm"
-                disabled={update.isPending}
-                onClick={() => update.mutate({ id: post.id, status: "DRAFT" })}
+                disabled={updateBusy}
+                onClick={() => runUpdate({ status: "DRAFT" })}
               >
                 {t("admin.landing.news.actions.restore")}
               </button>
@@ -1232,15 +1480,17 @@ function NewsPostCard({
         )}
       </div>
 
-      {update.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
-          {t("approvals.queuedBody")}
-        </InlineNotice>
-      )}
-      {update.error && !update.error.data?.approvalId && (
-        <p role="alert" className="text-sm text-red-600">
-          {update.error.message}
-        </p>
+      {!readOnly && (
+        <MutationFeedback
+          error={update.error}
+          onReload={() => void reloadNews()}
+          reloading={reloading}
+          reloadError={reloadError}
+          refreshError={refreshError}
+          refreshing={syncing}
+          onRetryRefresh={() => void syncNews()}
+          busy={update.isPending}
+        />
       )}
       {!readOnly && (
         <label className="flex items-center gap-2 text-sm">
@@ -1249,12 +1499,9 @@ function NewsPostCard({
             type="date"
             className="input field-auto"
             value={dateValue}
-            disabled={update.isPending}
+            disabled={updateBusy}
             onChange={(e) =>
-              update.mutate({
-                id: post.id,
-                publishedAt: e.target.value || null,
-              })
+              runUpdate({ publishedAt: e.target.value || null })
             }
           />
         </label>
@@ -1649,7 +1896,7 @@ function ImageLibrary({
   images: ImageInfo[];
   loading: boolean;
   readOnly: boolean;
-  onChanged: () => void;
+  onChanged: () => Promise<unknown>;
 }) {
   const t = useTranslations();
   const locale = useSafeLocale();
@@ -1664,11 +1911,85 @@ function ImageLibrary({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const del = api.home.deleteImage.useMutation();
-  const editAlt = api.home.setImageAlt.useMutation({ onSuccess: onChanged });
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const editAltLock = useRef(false);
+  const altRefreshLock = useRef(false);
+  const [altRefreshing, setAltRefreshing] = useState(false);
+  const [altRefreshError, setAltRefreshError] = useState<string | null>(null);
+  const [altRefreshSeq, setAltRefreshSeq] = useState(0);
+  const refreshAfterAlt = useCallback(async () => {
+    if (!activeRef.current || altRefreshLock.current) return;
+    altRefreshLock.current = true;
+    setAltRefreshing(true);
+    setAltRefreshError(null);
+    try {
+      await onChanged();
+      if (!activeRef.current) return;
+      setAltRefreshSeq((seq) => seq + 1);
+    } catch (err) {
+      if (!activeRef.current) return;
+      setAltRefreshError(
+        err instanceof Error ? err.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      altRefreshLock.current = false;
+      if (activeRef.current) setAltRefreshing(false);
+    }
+  }, [onChanged, t]);
+  const editAlt = api.home.setImageAlt.useMutation({
+    onSuccess: async () => {
+      await refreshAfterAlt();
+    },
+    onSettled: () => {
+      editAltLock.current = false;
+    },
+  });
   const { mutate: saveAlt } = editAlt;
+  const handleReloadAlt = useCallback(async () => {
+    if (editAltLock.current || altRefreshLock.current) return false;
+    altRefreshLock.current = true;
+    try {
+      await onChanged();
+      return true;
+    } finally {
+      altRefreshLock.current = false;
+    }
+  }, [onChanged]);
   const handleSaveAlt = useCallback(
-    (id: string, nextAlt: string, onSuccess: () => void) => {
-      saveAlt({ id, alt: nextAlt }, { onSuccess });
+    (
+      id: string,
+      nextAlt: string,
+      expectedAlt: string | null,
+      callbacks: {
+        onSuccess: () => void;
+        onError: (err: MutationErrorLike) => void;
+      },
+    ): boolean => {
+      if (editAltLock.current || altRefreshLock.current) return false;
+      editAltLock.current = true;
+      saveAlt(
+        { id, alt: nextAlt, expectedAlt },
+        {
+          onSuccess: () => {
+            editAltLock.current = false;
+            callbacks.onSuccess();
+          },
+          onError: (err) => {
+            editAltLock.current = false;
+            callbacks.onError(err);
+          },
+          onSettled: () => {
+            editAltLock.current = false;
+          },
+        },
+      );
+      return true;
     },
     [saveAlt],
   );
@@ -1700,7 +2021,7 @@ function ImageLibrary({
       }
       if (fileRef.current) fileRef.current.value = "";
       setAlt("");
-      onChanged();
+      void onChanged().catch(() => undefined);
     } catch (e) {
       setError(
         formatHomeImageUploadError(
@@ -1797,8 +2118,10 @@ function ImageLibrary({
               <ImageAltField
                 key={img.id}
                 img={img}
-                saving={editAlt.isPending}
+                saving={editAlt.isPending || altRefreshing || !!altRefreshError}
+                refreshSeq={altRefreshSeq}
                 onSave={handleSaveAlt}
+                onReload={handleReloadAlt}
               />
             )}
             <p className="muted text-[11px]">
@@ -1853,15 +2176,23 @@ function ImageLibrary({
           </div>
         ))}
       </div>
-      {editAlt.error?.data?.approvalId && (
-        <InlineNotice tone="warning" announcement="status">
-          {t("approvals.queuedBody")}
+      {altRefreshError && (
+        <InlineNotice
+          tone="warning"
+          announcement="alert"
+          action={
+            <Button
+              variant="secondary"
+              size="compact"
+              disabled={altRefreshing}
+              onClick={() => void refreshAfterAlt()}
+            >
+              {t("profileCompletion.retryRefresh")}
+            </Button>
+          }
+        >
+          {t("profileCompletion.refreshFailed")}
         </InlineNotice>
-      )}
-      {editAlt.error && !editAlt.error.data?.approvalId && (
-        <p role="alert" className="text-sm text-red-600">
-          {editAlt.error?.message}
-        </p>
       )}
     </div>
   );
@@ -1870,35 +2201,116 @@ function ImageLibrary({
 function ImageAltField({
   img,
   saving,
+  refreshSeq,
   onSave,
+  onReload,
 }: {
   img: ImageInfo;
   saving: boolean;
-  onSave: (id: string, alt: string, onSuccess: () => void) => void;
+  refreshSeq: number;
+  onSave: (
+    id: string,
+    alt: string,
+    expectedAlt: string | null,
+    callbacks: {
+      onSuccess: () => void;
+      onError: (err: MutationErrorLike) => void;
+    },
+  ) => boolean;
+  onReload: () => Promise<boolean>;
 }) {
   const t = useTranslations();
   const altInputId = useId();
-  const serverAlt = img.alt ?? "";
-  const [draft, setDraft] = useState<string | null>(null);
-  const [savedAlt, setSavedAlt] = useState<string | null>(null);
+  const serverAlt = img.alt ?? null;
+  // `undefined` follows live `serverAlt`; `string | null` holds our committed value until refetch arrives.
+  const [savedAlt, setSavedAlt] = useState<string | null | undefined>(
+    undefined,
+  );
+  // Single state object keeps dirty draft + pinned pre-edit CAS baseline atomically paired.
+  const [editState, setEditState] = useState<{
+    draft: string;
+    expectedAlt: string | null;
+  } | null>(null);
   const [prevServerAlt, setPrevServerAlt] = useState(serverAlt);
-  if (prevServerAlt !== serverAlt) {
+  const [prevRefreshSeq, setPrevRefreshSeq] = useState(refreshSeq);
+  const [cardError, setCardError] = useState<MutationErrorLike>(null);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const reloadLock = useRef(false);
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+
+  if (prevServerAlt !== serverAlt || prevRefreshSeq !== refreshSeq) {
     setPrevServerAlt(serverAlt);
-    if (savedAlt !== null) setSavedAlt(null);
+    setPrevRefreshSeq(refreshSeq);
+    // Clearing savedAlt when a post-save refresh completes handles A -> B -> A round-trips cleanly.
+    if (savedAlt !== undefined) setSavedAlt(undefined);
   }
-  const baseline = savedAlt ?? serverAlt;
-  const value = draft ?? baseline;
+  const baselineAlt = savedAlt !== undefined ? savedAlt : serverAlt;
+  const baselineText = baselineAlt ?? "";
+  const value = editState !== null ? editState.draft : baselineText;
+  const isConflict =
+    (cardError?.data?.code === "CONFLICT" ||
+      cardError?.data?.code === "NOT_FOUND") &&
+    !cardError.data.approvalId;
+
+  const handleReload = async () => {
+    if (reloading || saving || reloadLock.current) return;
+    reloadLock.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      const reloaded = await onReload();
+      if (!activeRef.current || !reloaded) return;
+      setEditState(null);
+      setSavedAlt(undefined);
+      setCardError(null);
+    } catch (err) {
+      if (!activeRef.current) return;
+      setReloadError(
+        err instanceof Error ? err.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reloadLock.current = false;
+      if (activeRef.current) setReloading(false);
+    }
+  };
 
   return (
     <form
-      className="space-y-1"
+      className="space-y-1.5"
       onSubmit={(e) => {
         e.preventDefault();
+        if (saving || reloading || reloadLock.current) return;
         const submitted = value;
-        onSave(img.id, submitted, () => {
-          setSavedAlt(submitted);
-          setDraft((current) => (current === submitted ? null : current));
+        const expectedAlt =
+          editState !== null ? editState.expectedAlt : baselineAlt;
+        const admitted = onSave(img.id, submitted, expectedAlt, {
+          onSuccess: () => {
+            if (!activeRef.current) return;
+            const committedAlt = submitted.trim() || null;
+            setCardError(null);
+            setReloadError(null);
+            setSavedAlt(committedAlt);
+            setEditState((current) =>
+              current === null || current.draft === submitted
+                ? null
+                : { draft: current.draft, expectedAlt: committedAlt },
+            );
+          },
+          onError: (err) => {
+            if (!activeRef.current) return;
+            setCardError(err);
+          },
         });
+        if (!admitted) return;
+        setEditState((current) => current ?? { draft: submitted, expectedAlt });
+        setReloadError(null);
       }}
     >
       <label htmlFor={altInputId} className="label text-xs">
@@ -1910,16 +2322,33 @@ function ImageAltField({
           className="input min-w-0 flex-1"
           name="alt"
           value={value}
+          disabled={reloading}
           onChange={(e) => {
             const next = e.target.value;
-            setDraft(next === baseline ? null : next);
+            if (next === baselineText && !isConflict) {
+              setEditState(null);
+            } else {
+              setEditState((current) => ({
+                draft: next,
+                expectedAlt:
+                  current !== null ? current.expectedAlt : baselineAlt,
+              }));
+            }
           }}
           maxLength={300}
         />
-        <button className="btn-secondary btn-sm" disabled={saving}>
+        <button className="btn-secondary btn-sm" disabled={saving || reloading}>
           {t("common.save")}
         </button>
       </div>
+      <MutationFeedback
+        error={cardError}
+        onReload={() => void handleReload()}
+        reloadLabel={t("academics.reload")}
+        reloading={reloading}
+        reloadError={reloadError}
+        busy={saving}
+      />
     </form>
   );
 }
@@ -1953,9 +2382,25 @@ function SectionsManager({
   const denied = useSessionAccessDenied(sections);
   useLandingScene("sections", { ready: !!sections.data, denied, scope: "" });
   const utils = api.useUtils();
-  const refresh = () => {
-    void utils.home.sections.invalidate();
-  };
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const refresh = () =>
+    refreshFresh({
+      fetch:
+        typeof utils.home.sections.fetch === "function"
+          ? () => utils.home.sections.fetch(undefined, { staleTime: 0 })
+          : undefined,
+      refetch:
+        typeof sections.refetch === "function"
+          ? () => sections.refetch({ throwOnError: true })
+          : undefined,
+      invalidate: () => invalidateAndReport(utils.home.sections),
+    });
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -1973,21 +2418,105 @@ function SectionsManager({
       setTitle("");
       setBody("");
       resetCreateValidation();
-      refresh();
+      void refresh().catch(() => undefined);
     },
   });
-  const reorder = api.home.reorderSections.useMutation({ onSuccess: refresh });
+  const reorderLock = useRef(false);
+  const reorderSyncLock = useRef(false);
+  const reorderReloadLock = useRef(false);
+  const [reorderSyncing, setReorderSyncing] = useState(false);
+  const [reorderRefreshError, setReorderRefreshError] = useState<string | null>(
+    null,
+  );
+  const [reorderReloading, setReorderReloading] = useState(false);
+  const [reorderReloadError, setReorderReloadError] = useState<string | null>(
+    null,
+  );
+  const syncSections = async () => {
+    if (
+      !activeRef.current ||
+      reorderSyncLock.current ||
+      reorderReloadLock.current
+    )
+      return;
+    reorderSyncLock.current = true;
+    setReorderSyncing(true);
+    setReorderRefreshError(null);
+    try {
+      await refresh();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReorderRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reorderSyncLock.current = false;
+      if (activeRef.current) setReorderSyncing(false);
+    }
+  };
+  const reorder = api.home.reorderSections.useMutation({
+    onSuccess: async () => {
+      await syncSections();
+    },
+    onSettled: () => {
+      reorderLock.current = false;
+    },
+  });
+  const reloadSectionsOrder = async () => {
+    if (
+      reorderReloading ||
+      reorder.isPending ||
+      reorderLock.current ||
+      reorderSyncLock.current ||
+      reorderReloadLock.current
+    )
+      return;
+    reorderReloadLock.current = true;
+    setReorderReloading(true);
+    setReorderReloadError(null);
+    try {
+      await refresh();
+      if (!activeRef.current) return;
+      reorder.reset?.();
+      setReorderRefreshError(null);
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReorderReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reorderReloadLock.current = false;
+      if (activeRef.current) setReorderReloading(false);
+    }
+  };
 
   const list = (sections.data ?? []) as SectionRow[];
+  const reorderBusy =
+    reorder.isPending ||
+    reorderSyncing ||
+    !!reorderRefreshError ||
+    reorderReloading ||
+    isStaleConflictError(reorder.error);
   const move = (id: string, dir: "up" | "down") => {
-    const ids = list.map((s) => s.id);
+    if (
+      readOnly ||
+      reorderBusy ||
+      reorderLock.current ||
+      reorderSyncLock.current ||
+      reorderReloadLock.current
+    )
+      return;
+    const expectedIds = list.map((s) => s.id);
+    const ids = [...expectedIds];
     const i = ids.indexOf(id);
     const j = dir === "up" ? i - 1 : i + 1;
-    if (j < 0 || j >= ids.length) return;
+    if (i < 0 || j < 0 || j >= ids.length) return;
     const swap = ids[i]!;
     ids[i] = ids[j]!;
     ids[j] = swap;
-    reorder.mutate({ ids });
+    reorderLock.current = true;
+    setReorderReloadError(null);
+    reorder.mutate({ ids, expectedIds });
   };
 
   if (denied) return <p role="alert">{t("uiPatterns.loadFailed")}</p>;
@@ -2066,6 +2595,18 @@ function SectionsManager({
         </section>
       )}
 
+      {!readOnly && (
+        <MutationFeedback
+          error={reorder.error}
+          onReload={() => void reloadSectionsOrder()}
+          reloading={reorderReloading}
+          reloadError={reorderReloadError}
+          refreshError={reorderRefreshError}
+          refreshing={reorderSyncing}
+          onRetryRefresh={() => void syncSections()}
+          busy={reorder.isPending}
+        />
+      )}
       {sections.isLoading && (
         <p className="muted text-sm">{t("admin.landing.loading")}</p>
       )}
@@ -2079,23 +2620,34 @@ function SectionsManager({
           images={images}
           readOnly={readOnly}
           readSlug={async (id) => {
-            const result = await sections.refetch({ throwOnError: true });
-            const slug = result.data?.find((record) => record.id === id)?.slug;
-            if (result.error || typeof slug !== "string") {
+            const data = await refreshFresh({
+              fetch:
+                typeof utils.home.sections.fetch === "function"
+                  ? () => utils.home.sections.fetch(undefined, { staleTime: 0 })
+                  : undefined,
+              refetch:
+                typeof sections.refetch === "function"
+                  ? () => sections.refetch({ throwOnError: true })
+                  : undefined,
+            });
+            const record = data?.find((item) => item.id === id);
+            if (!record || typeof record.slug !== "string") {
               throw new Error("The saved page address could not be read.");
             }
-            return slug;
+            return { slug: record.slug, updatedAt: record.updatedAt };
           }}
           onChanged={refresh}
           onMove={move}
           canUp={i > 0}
           canDown={i < list.length - 1}
-          moving={reorder.isPending}
+          moving={reorderBusy}
         />
       ))}
     </div>
   );
 }
+
+type SlugRecord = { slug: string; updatedAt: Date };
 
 function SectionCard({
   section,
@@ -2111,8 +2663,8 @@ function SectionCard({
   section: SectionRow;
   images: ImageInfo[];
   readOnly: boolean;
-  readSlug: (id: string) => Promise<string>;
-  onChanged: () => void;
+  readSlug: (id: string) => Promise<SlugRecord>;
+  onChanged: () => Promise<unknown>;
   onMove: (id: string, dir: "up" | "down") => void;
   canUp: boolean;
   canDown: boolean;
@@ -2121,11 +2673,103 @@ function SectionCard({
   const t = useTranslations();
   const review = useLandingReview();
   const utils = api.useUtils();
-  const update = api.home.updateSection.useMutation({ onSuccess: onChanged });
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const submitLock = useRef(false);
+  const syncLock = useRef(false);
+  const reloadLock = useRef(false);
+  const [syncing, setSyncing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const syncSection = async () => {
+    if (!activeRef.current || syncLock.current || reloadLock.current) return;
+    syncLock.current = true;
+    setSyncing(true);
+    setRefreshError(null);
+    try {
+      await onChanged();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      syncLock.current = false;
+      if (activeRef.current) setSyncing(false);
+    }
+  };
+  const update = api.home.updateSection.useMutation({
+    onSuccess: async () => {
+      await syncSection();
+    },
+    onSettled: () => {
+      submitLock.current = false;
+    },
+  });
   const del = api.home.deleteSection.useMutation();
   const owner = useLandingIntent();
   const saveTr = api.home.setSectionTranslation.useMutation({ retry: false });
   const removeTr = api.home.removeSectionTranslation.useMutation();
+  const updateBusy =
+    update.isPending ||
+    syncing ||
+    !!refreshError ||
+    reloading ||
+    isStaleConflictError(update.error);
+  const runUpdate = (patch: {
+    published?: boolean;
+    openByDefault?: boolean;
+    mode?: "INLINE" | "PAGE";
+  }) => {
+    if (
+      readOnly ||
+      updateBusy ||
+      submitLock.current ||
+      syncLock.current ||
+      reloadLock.current
+    )
+      return;
+    submitLock.current = true;
+    setReloadError(null);
+    update.mutate({
+      id: section.id,
+      ...patch,
+      expectedUpdatedAt: section.updatedAt,
+    });
+  };
+  const reloadSection = async () => {
+    if (
+      reloading ||
+      update.isPending ||
+      submitLock.current ||
+      syncLock.current ||
+      reloadLock.current
+    )
+      return;
+    reloadLock.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      await onChanged();
+      if (!activeRef.current) return;
+      update.reset?.();
+      setRefreshError(null);
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reloadLock.current = false;
+      if (activeRef.current) setReloading(false);
+    }
+  };
 
   const en = section.translations.find((tr) => tr.locale === "en");
   const heading =
@@ -2167,10 +2811,8 @@ function SectionCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              disabled={update.isPending}
-              onClick={() =>
-                update.mutate({ id: section.id, published: !section.published })
-              }
+              disabled={updateBusy}
+              onClick={() => runUpdate({ published: !section.published })}
             >
               {section.published
                 ? t("admin.landing.sections.actions.hide")
@@ -2181,11 +2823,9 @@ function SectionCard({
                 <input
                   type="checkbox"
                   checked={section.openByDefault}
+                  disabled={updateBusy}
                   onChange={(e) =>
-                    update.mutate({
-                      id: section.id,
-                      openByDefault: e.target.checked,
-                    })
+                    runUpdate({ openByDefault: e.target.checked })
                   }
                 />
                 {t("admin.landing.sections.actions.expanded")}
@@ -2215,42 +2855,46 @@ function SectionCard({
       </div>
 
       {!readOnly && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
-          <label className="flex items-center gap-2">
-            <span className="muted">
-              {t("admin.landing.sections.mode.label")}
-            </span>
-            <select
-              className="select field-auto"
-              value={section.mode}
-              onChange={(e) =>
-                update.mutate({
-                  id: section.id,
-                  mode: e.target.value as "INLINE" | "PAGE",
-                })
-              }
-            >
-              <option value="INLINE">
-                {t("admin.landing.sections.mode.inline")}
-              </option>
-              <option value="PAGE">
-                {t("admin.landing.sections.mode.page")}
-              </option>
-            </select>
-          </label>
-          {section.mode === "PAGE" && (
-            <SlugField key={section.id} section={section} readSlug={readSlug} />
-          )}
-          {update.error?.data?.approvalId && (
-            <InlineNotice tone="warning" announcement="status">
-              {t("approvals.queuedBody")}
-            </InlineNotice>
-          )}
-          {update.error && !update.error.data?.approvalId && (
-            <span role="alert" className="text-red-600">
-              {update.error.message}
-            </span>
-          )}
+        <div className="space-y-2 border-t border-slate-100 pt-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              <span className="muted">
+                {t("admin.landing.sections.mode.label")}
+              </span>
+              <select
+                className="select field-auto"
+                value={section.mode}
+                disabled={updateBusy}
+                onChange={(e) =>
+                  runUpdate({ mode: e.target.value as "INLINE" | "PAGE" })
+                }
+              >
+                <option value="INLINE">
+                  {t("admin.landing.sections.mode.inline")}
+                </option>
+                <option value="PAGE">
+                  {t("admin.landing.sections.mode.page")}
+                </option>
+              </select>
+            </label>
+            {section.mode === "PAGE" && (
+              <SlugField
+                key={section.id}
+                section={section}
+                readSlug={readSlug}
+              />
+            )}
+          </div>
+          <MutationFeedback
+            error={update.error}
+            onReload={() => void reloadSection()}
+            reloading={reloading}
+            reloadError={reloadError}
+            refreshError={refreshError}
+            refreshing={syncing}
+            onRetryRefresh={() => void syncSection()}
+            busy={update.isPending}
+          />
         </div>
       )}
 
@@ -2291,29 +2935,57 @@ function SectionCard({
 }
 
 /** An accepted slug can be collision-suffixed by the server. Only its owned fresh
- * read acknowledges that submission; an intervening edit keeps its own revision. */
+ * read acknowledges that submission; an intervening edit keeps its own revision and
+ * pins its captured updatedAt baseline across background refreshes and conflicts. */
 function useSlugDraft(
   saved: string,
-  write: (slug: string) => Promise<unknown>,
-  read: () => Promise<string>,
+  savedUpdatedAt: Date,
+  write: (slug: string, expectedUpdatedAt: Date) => Promise<unknown>,
+  read: () => Promise<SlugRecord>,
+  onResetError?: () => void,
 ) {
   const [draft, setDraft] = useState<{
     value: string;
     revision: number;
+    expectedUpdatedAt: Date;
     acknowledged?: boolean;
   } | null>(null);
+  const savedUpdatedAtRef = useRef(savedUpdatedAt);
+  useLayoutEffect(() => {
+    savedUpdatedAtRef.current = savedUpdatedAt;
+  }, [savedUpdatedAt]);
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
   const revision = useRef(0);
   const acknowledged = useRef<number | null>(null);
   const admitted = useRef(false);
-  const accepted = useRef<{ revision: number } | null>(null);
+  const accepted = useRef<{ revision: number; slug: string } | null>(null);
   const reading = useRef(false);
+  const reloadingRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
-  if (draft?.acknowledged && draft.value === saved) setDraft(null);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  if (
+    draft?.acknowledged &&
+    draft.value === saved &&
+    savedUpdatedAt.getTime() >= draft.expectedUpdatedAt.getTime()
+  ) {
+    setDraft(null);
+  }
   const value = draft?.value ?? saved;
   const change = (next: string) => {
     const nextRevision = ++revision.current;
-    setDraft({ value: next, revision: nextRevision });
+    setDraft((current) => ({
+      value: next,
+      revision: nextRevision,
+      expectedUpdatedAt: current?.expectedUpdatedAt ?? savedUpdatedAtRef.current,
+    }));
   };
   const refresh = async () => {
     const receipt = accepted.current;
@@ -2322,13 +2994,32 @@ function useSlugDraft(
     setBusy(true);
     try {
       const canonical = await read();
+      if (!activeRef.current) return;
       if (revision.current === receipt.revision)
         acknowledged.current = receipt.revision;
-      setDraft((current) =>
-        current?.revision === receipt.revision
-          ? { value: canonical, revision: receipt.revision, acknowledged: true }
-          : current,
-      );
+      const matchesOwnSave =
+        canonical.slug === receipt.slug ||
+        canonical.slug.startsWith(`${receipt.slug}-`);
+      setDraft((current) => {
+        if (!current) return null;
+        if (current.revision === receipt.revision) {
+          return {
+            value: canonical.slug,
+            revision: receipt.revision,
+            expectedUpdatedAt: canonical.updatedAt,
+            acknowledged: true,
+          };
+        }
+        // Only adopt the canonical post-save timestamp onto an intervening edit
+        // if the server reflects our own save (exact or collision-suffixed);
+        // otherwise keep the older baseline so the next blur detects CONFLICT.
+        return matchesOwnSave
+          ? {
+              ...current,
+              expectedUpdatedAt: canonical.updatedAt,
+            }
+          : current;
+      });
       accepted.current = null;
       admitted.current = false;
       setNeedsRefresh(false);
@@ -2336,17 +3027,47 @@ function useSlugDraft(
       // The write already succeeded. Reblur and Retry may only recover its read.
     } finally {
       reading.current = false;
-      setBusy(false);
+      if (activeRef.current) setBusy(false);
+    }
+  };
+  const reload = async () => {
+    if (admitted.current || reading.current || reloadingRef.current) return;
+    reloadingRef.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      await read();
+      if (!activeRef.current) return;
+      acknowledged.current = null;
+      setDraft(null);
+      setNeedsRefresh(false);
+      onResetError?.();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReloadError(error instanceof Error ? error.message : "");
+    } finally {
+      reloadingRef.current = false;
+      if (activeRef.current) setReloading(false);
     }
   };
   const commit = async () => {
-    if (admitted.current || acknowledged.current === revision.current) return;
+    if (
+      admitted.current ||
+      reloadingRef.current ||
+      acknowledged.current === revision.current
+    )
+      return;
     const clean = value
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
     const submittedRevision = ++revision.current;
-    setDraft({ value: clean, revision: submittedRevision });
+    const expectedAt = draft?.expectedUpdatedAt ?? savedUpdatedAtRef.current;
+    setDraft({
+      value: clean,
+      revision: submittedRevision,
+      expectedUpdatedAt: expectedAt,
+    });
     if (clean === saved) {
       setDraft(null);
       return;
@@ -2354,18 +3075,29 @@ function useSlugDraft(
     if (!clean) return;
     admitted.current = true;
     setBusy(true);
+    setReloadError(null);
     try {
-      await write(clean);
+      await write(clean, expectedAt);
     } catch {
       admitted.current = false;
-      setBusy(false);
+      if (activeRef.current) setBusy(false);
       return;
     }
-    accepted.current = { revision: submittedRevision };
-    setNeedsRefresh(true);
+    accepted.current = { revision: submittedRevision, slug: clean };
+    if (activeRef.current) setNeedsRefresh(true);
     await refresh();
   };
-  return { value, change, commit, refresh, busy, needsRefresh };
+  return {
+    value,
+    change,
+    commit,
+    refresh,
+    reload,
+    busy,
+    needsRefresh,
+    reloading,
+    reloadError,
+  };
 }
 
 /** Slug editor for a PAGE-mode section (sanitizes on blur; links to the live detail page). */
@@ -2374,19 +3106,28 @@ function SlugField({
   readSlug,
 }: {
   section: SectionRow;
-  readSlug: (id: string) => Promise<string>;
+  readSlug: (id: string) => Promise<SlugRecord>;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const inputId = useId();
   const guidanceId = useId();
   const recoveryId = useId();
+  const reloadBtnRef = useRef<HTMLButtonElement>(null);
   const update = api.home.updateSection.useMutation();
   const slug = useSlugDraft(
     section.slug ?? "",
-    (value) => update.mutateAsync({ id: section.id, slug: value }),
+    section.updatedAt,
+    (value, expectedUpdatedAt) =>
+      update.mutateAsync({ id: section.id, slug: value, expectedUpdatedAt }),
     () => readSlug(section.id),
+    () => update.reset?.(),
   );
   const showRecovery = slug.needsRefresh && !slug.busy;
+  const isConflict =
+    update.error?.data?.code === "CONFLICT" && !update.error.data.approvalId;
+  const isNotFound =
+    update.error?.data?.code === "NOT_FOUND" && !update.error.data.approvalId;
 
   return (
     <span className="flex flex-wrap items-center gap-1.5">
@@ -2398,12 +3139,17 @@ function SlugField({
         id={inputId}
         className="input field-auto min-w-32"
         value={slug.value}
+        disabled={slug.reloading}
         placeholder={t("admin.landing.sections.slug.placeholder")}
         onChange={(e) => slug.change(e.target.value)}
         aria-describedby={
           showRecovery ? `${guidanceId} ${recoveryId}` : guidanceId
         }
-        onBlur={() => void slug.commit()}
+        onBlur={(e) => {
+          if (reloadBtnRef.current && e.relatedTarget === reloadBtnRef.current)
+            return;
+          void slug.commit();
+        }}
       />
       <span id={guidanceId} className="muted text-xs">
         {t("saveBoundary.blur")}
@@ -2437,8 +3183,42 @@ function SlugField({
         </span>
       )}
       {update.error && !update.error.data?.approvalId && (
+        <span
+          role={slug.reloadError !== null ? "status" : "alert"}
+          className="flex flex-wrap items-center gap-2 text-red-600"
+        >
+          <span>
+            {localizeAccountErrorOrFallback(
+              update.error.message,
+              locale,
+              isNotFound
+                ? t("errorRecovery.notFound")
+                : isConflict
+                  ? t("errorRecovery.conflict")
+                  : t("errorRecovery.generic"),
+            )}
+          </span>
+          {(isConflict || isNotFound) && (
+            <button
+              ref={reloadBtnRef}
+              type="button"
+              className="btn-secondary control-compact"
+              disabled={slug.reloading || slug.busy}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void slug.reload()}
+            >
+              {t("academics.reload")}
+            </button>
+          )}
+        </span>
+      )}
+      {slug.reloadError !== null && (
         <span role="alert" className="text-red-600">
-          {update.error.message}
+          {localizeAccountErrorOrFallback(
+            slug.reloadError,
+            locale,
+            t("uiPatterns.loadFailed"),
+          )}
         </span>
       )}
     </span>
@@ -2599,10 +3379,33 @@ function LayoutEditorSession({
   const layout = api.home.layout.useQuery({ owner });
   const denied = useSessionAccessDenied(layout, languages);
   const utils = api.useUtils();
-  const save = api.home.setLayout.useMutation({
-    onSuccess: () => utils.home.layout.invalidate({ owner }),
-  });
+  const save = api.home.setLayout.useMutation();
   const saveLock = useRef(false);
+  const refreshLock = useRef(false);
+  const reloadLock = useRef(false);
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const pendingSubmittedRef = useRef<Block[] | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const saveConflictRef = useRef(false);
+  const needsRefreshRef = useRef(false);
+  useLayoutEffect(() => {
+    saveConflictRef.current =
+      !!save.error &&
+      !save.error.data?.approvalId &&
+      (save.error.data?.code === "CONFLICT" ||
+        save.error.data?.code === "NOT_FOUND");
+    needsRefreshRef.current = needsRefresh;
+  }, [save.error, needsRefresh]);
   const [locale, setLocale] = useSessionViewState({
     id: "landing.layout.locale.v1",
     scope: owner,
@@ -2617,25 +3420,47 @@ function LayoutEditorSession({
     owner === "landing",
   );
 
-  // Untouched content follows the read. The first edit captures its own baseline;
-  // background refreshes cannot replace that draft or redefine dirty state.
-  const savedBlocks = useMemo(() => layout.data ?? [], [layout.data]);
-  const savedBlocksRef = useRef(savedBlocks);
+  // Untouched content follows the read. The first edit captures both its baseline blocks
+  // and its exact expectedUpdatedAt (including null when unconfigured); background refreshes
+  // cannot replace that draft, redefine dirty state, or overwrite the pinned timestamp.
+  const savedBlocks = useMemo(
+    () => layout.data?.blocks ?? [],
+    [layout.data?.blocks],
+  );
+  const savedUpdatedAt = layout.data?.updatedAt ?? null;
+  const savedRef = useRef<{ blocks: Block[]; updatedAt: Date | null }>({
+    blocks: savedBlocks,
+    updatedAt: savedUpdatedAt,
+  });
   useLayoutEffect(() => {
-    savedBlocksRef.current = savedBlocks;
-  }, [savedBlocks]);
+    savedRef.current = { blocks: savedBlocks, updatedAt: savedUpdatedAt };
+  }, [savedBlocks, savedUpdatedAt]);
   const [draft, setDraft] = useState<{
     blocks: Block[];
     baseline: Block[];
+    expectedUpdatedAt: Date | null;
   } | null>(null);
-  const blocks = draft?.blocks ?? layout.data;
+  const blocks = draft?.blocks ?? layout.data?.blocks;
   const setBlocks = useCallback(
     (updater: (prev: Block[]) => Block[]) => {
       setDraft((current) => {
-        const prev = current?.blocks ?? savedBlocksRef.current;
-        const baseline = current?.baseline ?? savedBlocksRef.current;
+        const prev = current?.blocks ?? savedRef.current.blocks;
+        const baseline = current?.baseline ?? savedRef.current.blocks;
+        const expectedUpdatedAt =
+          current !== null
+            ? current.expectedUpdatedAt
+            : savedRef.current.updatedAt;
         const next = updater(prev);
-        return next === prev ? current : { blocks: next, baseline };
+        if (next === prev) return current;
+        if (
+          jsonValuesEqual(next, baseline) &&
+          jsonValuesEqual(next, savedRef.current.blocks) &&
+          !saveConflictRef.current &&
+          !needsRefreshRef.current
+        ) {
+          return null;
+        }
+        return { blocks: next, baseline, expectedUpdatedAt };
       });
     },
     [setDraft],
@@ -2695,20 +3520,136 @@ function LayoutEditorSession({
     return <p className="muted text-sm">{t("admin.landing.loading")}</p>;
   }
 
-  // Both save locations share a same-tick guard and the exact submitted snapshot.
+  const fetchFreshLayout = () =>
+    refreshFresh({
+      fetch:
+        typeof utils.home.layout.fetch === "function"
+          ? () => utils.home.layout.fetch({ owner }, { staleTime: 0 })
+          : undefined,
+      refetch:
+        typeof layout.refetch === "function"
+          ? () => layout.refetch({ throwOnError: true })
+          : undefined,
+      invalidate: () => utils.home.layout.invalidate({ owner }),
+    });
+
+  const refreshLayoutAfterSave = async (submitted: Block[]) => {
+    if (!activeRef.current || refreshLock.current || reloadLock.current) return;
+    refreshLock.current = true;
+    pendingSubmittedRef.current = submitted;
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      const fresh = await fetchFreshLayout();
+      if (!activeRef.current) return;
+      setNeedsRefresh(false);
+      pendingSubmittedRef.current = null;
+      if (fresh) {
+        setDraft((current) => {
+          if (!current) return null;
+          if (jsonValuesEqual(current.blocks, submitted)) {
+            return null;
+          }
+          // Only adopt the refreshed timestamp onto an intervening edit if the server
+          // matches what we just saved; otherwise preserve the older token so Save flags CONFLICT.
+          return jsonValuesEqual(fresh.blocks, submitted)
+            ? {
+                blocks: current.blocks,
+                baseline: submitted,
+                expectedUpdatedAt: fresh.updatedAt,
+              }
+            : current;
+        });
+      } else {
+        setDraft((current) =>
+          current && jsonValuesEqual(current.blocks, submitted)
+            ? null
+            : current,
+        );
+      }
+    } catch (error) {
+      if (!activeRef.current) return;
+      setNeedsRefresh(true);
+      setRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      refreshLock.current = false;
+      saveLock.current = false;
+      if (activeRef.current) setRefreshing(false);
+    }
+  };
+
+  const reloadLayout = async () => {
+    if (
+      reloading ||
+      save.isPending ||
+      saveLock.current ||
+      refreshing ||
+      refreshLock.current ||
+      reloadLock.current
+    )
+      return;
+    reloadLock.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      await fetchFreshLayout();
+      if (!activeRef.current) return;
+      setDraft(null);
+      setNeedsRefresh(false);
+      setRefreshError(null);
+      pendingSubmittedRef.current = null;
+      save.reset?.();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reloadLock.current = false;
+      if (activeRef.current) setReloading(false);
+    }
+  };
+
+  const saveDisabled =
+    !dirty || save.isPending || refreshing || needsRefresh || reloading;
+
+  // Both save locations share a same-tick guard and the exact submitted snapshot + CAS token.
   const saveLayout = () => {
-    if (readOnly || !dirty || save.isPending || saveLock.current) return;
+    if (
+      readOnly ||
+      saveDisabled ||
+      !draft ||
+      saveLock.current ||
+      refreshLock.current ||
+      reloadLock.current
+    )
+      return;
     saveLock.current = true;
-    const submitted = blocks;
+    setReloadError(null);
+    const submitted = draft.blocks;
+    const submittedExpectedUpdatedAt = draft.expectedUpdatedAt;
+    let succeeded = false;
     save.mutate(
-      { owner, blocks: submitted },
       {
-        onSuccess: () =>
+        owner,
+        blocks: submitted,
+        expectedUpdatedAt: submittedExpectedUpdatedAt,
+      },
+      {
+        onSuccess: () => {
+          succeeded = true;
+          if (!activeRef.current) return;
           setDraft((current) =>
             current ? { ...current, baseline: submitted } : current,
-          ),
+          );
+          void refreshLayoutAfterSave(submitted);
+        },
         onSettled: () => {
-          saveLock.current = false;
+          if (!succeeded) {
+            saveLock.current = false;
+          }
         },
       },
     );
@@ -2763,20 +3704,10 @@ function LayoutEditorSession({
                   {t("admin.landing.layout.unsaved")}
                 </span>
               )}
-              {save.error?.data?.approvalId && (
-                <InlineNotice tone="warning" announcement="status">
-                  {t("approvals.queuedBody")}
-                </InlineNotice>
-              )}
-              {save.error && !save.error.data?.approvalId && (
-                <span role="alert" className="text-xs text-red-600">
-                  {save.error.message}
-                </span>
-              )}
               <button
                 type="button"
                 className="btn-primary btn-sm"
-                disabled={!dirty || save.isPending}
+                disabled={saveDisabled}
                 onClick={saveLayout}
               >
                 {t("admin.landing.layout.save")}
@@ -2785,6 +3716,21 @@ function LayoutEditorSession({
           )}
         </div>
       </div>
+      {!readOnly && (
+        <MutationFeedback
+          error={save.error}
+          onReload={() => void reloadLayout()}
+          reloadLabel={t("academics.reload")}
+          reloading={reloading}
+          reloadError={reloadError}
+          refreshError={needsRefresh ? refreshError : null}
+          refreshing={refreshing}
+          onRetryRefresh={() =>
+            void refreshLayoutAfterSave(pendingSubmittedRef.current ?? blocks)
+          }
+          busy={save.isPending}
+        />
+      )}
 
       <div className="space-y-3">
         {blocks.map((block, i) => (
@@ -2850,7 +3796,7 @@ function LayoutEditorSession({
       )}
       {!readOnly && (
         <FormActions>
-          <Button disabled={!dirty || save.isPending} onClick={saveLayout}>
+          <Button disabled={saveDisabled} onClick={saveLayout}>
             {t("admin.landing.layout.save")}
           </Button>
         </FormActions>
@@ -3454,10 +4400,47 @@ function PagesManager({
   const denied = useSessionAccessDenied(pages, aboutMode);
   useLandingScene("pages", { ready: !!pages.data, denied, scope: "" });
   const utils = api.useUtils();
-  const refresh = () => {
-    void utils.home.pages.invalidate();
-    void utils.home.aboutMode.invalidate();
-  };
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const refreshPagesOnly = () =>
+    refreshFresh({
+      fetch:
+        typeof utils.home.pages.fetch === "function"
+          ? () => utils.home.pages.fetch(undefined, { staleTime: 0 })
+          : undefined,
+      refetch:
+        typeof pages.refetch === "function"
+          ? () => pages.refetch({ throwOnError: true })
+          : undefined,
+      invalidate: () => invalidateAndReport(utils.home.pages),
+    });
+  const refreshAboutOnly = () =>
+    refreshFresh({
+      fetch:
+        typeof utils.home.aboutMode.fetch === "function"
+          ? () => utils.home.aboutMode.fetch(undefined, { staleTime: 0 })
+          : undefined,
+      refetch:
+        typeof aboutMode.refetch === "function"
+          ? () => aboutMode.refetch({ throwOnError: true })
+          : undefined,
+      invalidate: () => invalidateAndReport(utils.home.aboutMode),
+    });
+  const refresh = () =>
+    settleRefreshes([
+      async () => {
+        await refreshPagesOnly();
+      },
+      async () => {
+        await refreshAboutOnly();
+      },
+    ]);
+
   const [title, setTitle] = useState("");
   const validationText = useTranslations("formValidation");
   const {
@@ -3470,28 +4453,202 @@ function PagesManager({
     onSuccess: () => {
       setTitle("");
       resetCreateValidation();
-      refresh();
+      void refresh().catch(() => undefined);
     },
   });
+  const aboutLock = useRef(false);
+  const aboutSyncLock = useRef(false);
+  const aboutReloadLock = useRef(false);
+  const aboutRetryLock = useRef(false);
+  const [aboutSyncing, setAboutSyncing] = useState(false);
+  const [aboutRefreshError, setAboutRefreshError] = useState<string | null>(
+    null,
+  );
+  const [aboutReloading, setAboutReloading] = useState(false);
+  const [aboutReloadError, setAboutReloadError] = useState<string | null>(null);
+  const [aboutRetrying, setAboutRetrying] = useState(false);
+  const syncAbout = async () => {
+    if (
+      !activeRef.current ||
+      aboutSyncLock.current ||
+      aboutReloadLock.current
+    )
+      return;
+    aboutSyncLock.current = true;
+    setAboutSyncing(true);
+    setAboutRefreshError(null);
+    try {
+      await refresh();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setAboutRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      aboutSyncLock.current = false;
+      if (activeRef.current) setAboutSyncing(false);
+    }
+  };
   const setAboutMode = api.home.setAboutMode.useMutation({
-    onSuccess: refresh,
+    onSuccess: async () => {
+      await syncAbout();
+    },
+    onSettled: () => {
+      aboutLock.current = false;
+    },
   });
-  const reorder = api.home.reorderPages.useMutation({ onSuccess: refresh });
+  const reloadAbout = async () => {
+    if (
+      aboutReloading ||
+      setAboutMode.isPending ||
+      aboutLock.current ||
+      aboutSyncLock.current ||
+      aboutReloadLock.current
+    )
+      return;
+    aboutReloadLock.current = true;
+    setAboutReloading(true);
+    setAboutReloadError(null);
+    try {
+      await refresh();
+      if (!activeRef.current) return;
+      setAboutMode.reset?.();
+      setAboutRefreshError(null);
+    } catch (error) {
+      if (!activeRef.current) return;
+      setAboutReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      aboutReloadLock.current = false;
+      if (activeRef.current) setAboutReloading(false);
+    }
+  };
+  const retryAboutLoad = async () => {
+    if (aboutRetrying || aboutRetryLock.current) return;
+    aboutRetryLock.current = true;
+    setAboutRetrying(true);
+    try {
+      await refreshAboutOnly();
+    } catch {
+      // Query error state remains visible on retry failure.
+    } finally {
+      aboutRetryLock.current = false;
+      if (activeRef.current) setAboutRetrying(false);
+    }
+  };
+
+  const reorderLock = useRef(false);
+  const reorderSyncLock = useRef(false);
+  const reorderReloadLock = useRef(false);
+  const [reorderSyncing, setReorderSyncing] = useState(false);
+  const [reorderRefreshError, setReorderRefreshError] = useState<string | null>(
+    null,
+  );
+  const [reorderReloading, setReorderReloading] = useState(false);
+  const [reorderReloadError, setReorderReloadError] = useState<string | null>(
+    null,
+  );
+  const syncPages = async () => {
+    if (
+      !activeRef.current ||
+      reorderSyncLock.current ||
+      reorderReloadLock.current
+    )
+      return;
+    reorderSyncLock.current = true;
+    setReorderSyncing(true);
+    setReorderRefreshError(null);
+    try {
+      await refresh();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReorderRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reorderSyncLock.current = false;
+      if (activeRef.current) setReorderSyncing(false);
+    }
+  };
+  const reorder = api.home.reorderPages.useMutation({
+    onSuccess: async () => {
+      await syncPages();
+    },
+    onSettled: () => {
+      reorderLock.current = false;
+    },
+  });
+  const reloadPagesOrder = async () => {
+    if (
+      reorderReloading ||
+      reorder.isPending ||
+      reorderLock.current ||
+      reorderSyncLock.current ||
+      reorderReloadLock.current
+    )
+      return;
+    reorderReloadLock.current = true;
+    setReorderReloading(true);
+    setReorderReloadError(null);
+    try {
+      await refresh();
+      if (!activeRef.current) return;
+      reorder.reset?.();
+      setReorderRefreshError(null);
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReorderReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reorderReloadLock.current = false;
+      if (activeRef.current) setReorderReloading(false);
+    }
+  };
 
   const list = pages.data ?? [];
+  const aboutReady =
+    aboutMode.data !== undefined && !aboutMode.error && !aboutMode.isLoading;
   const useCustomAbout = aboutMode.data?.useCustom ?? false;
   const customAboutPage = aboutMode.data?.customPage ?? null;
   const customAboutActive = useCustomAbout && !!customAboutPage?.published;
-  const customAboutHidden = useCustomAbout && !!customAboutPage && !customAboutPage.published;
+  const customAboutHidden =
+    useCustomAbout && !!customAboutPage && !customAboutPage.published;
+  const aboutConflict = isStaleConflictError(setAboutMode.error);
+  const aboutDisabled =
+    !aboutReady ||
+    setAboutMode.isPending ||
+    aboutSyncing ||
+    !!aboutRefreshError ||
+    aboutReloading ||
+    aboutConflict;
+  const reorderBusy =
+    reorder.isPending ||
+    reorderSyncing ||
+    !!reorderRefreshError ||
+    reorderReloading ||
+    isStaleConflictError(reorder.error);
   const move = (id: string, dir: "up" | "down") => {
-    const ids = list.map((p) => p.id);
+    if (
+      readOnly ||
+      reorderBusy ||
+      reorderLock.current ||
+      reorderSyncLock.current ||
+      reorderReloadLock.current
+    )
+      return;
+    const expectedIds = list.map((p) => p.id);
+    const ids = [...expectedIds];
     const i = ids.indexOf(id);
     const j = dir === "up" ? i - 1 : i + 1;
-    if (j < 0 || j >= ids.length) return;
+    if (i < 0 || j < 0 || j >= ids.length) return;
     const swap = ids[i]!;
     ids[i] = ids[j]!;
     ids[j] = swap;
-    reorder.mutate({ ids });
+    reorderLock.current = true;
+    setReorderReloadError(null);
+    reorder.mutate({ ids, expectedIds });
   };
 
   if (denied) return <p role="alert">{t("uiPatterns.loadFailed")}</p>;
@@ -3556,11 +4713,24 @@ function PagesManager({
                 id={aboutToggleId}
                 type="checkbox"
                 checked={useCustomAbout}
-                disabled={setAboutMode.isPending || aboutMode.isLoading}
+                disabled={aboutDisabled}
                 aria-describedby={aboutHelpId}
-                onChange={(e) =>
-                  setAboutMode.mutate({ useCustom: e.target.checked })
-                }
+                onChange={(e) => {
+                  if (
+                    aboutDisabled ||
+                    aboutMode.data === undefined ||
+                    aboutLock.current ||
+                    aboutSyncLock.current ||
+                    aboutReloadLock.current
+                  )
+                    return;
+                  aboutLock.current = true;
+                  setAboutReloadError(null);
+                  setAboutMode.mutate({
+                    useCustom: e.target.checked,
+                    expectedUseCustom: aboutMode.data.useCustom,
+                  });
+                }}
               />
               <span>
                 {customAboutPage
@@ -3570,20 +4740,40 @@ function PagesManager({
             </label>
           </div>
         )}
+        {aboutMode.error && (
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              <Button
+                variant="secondary"
+                size="compact"
+                disabled={aboutRetrying}
+                onClick={() => void retryAboutLoad()}
+              >
+                {t("uiPatterns.retry")}
+              </Button>
+            }
+          >
+            {t("uiPatterns.loadFailed")}
+          </InlineNotice>
+        )}
         {customAboutHidden && (
           <InlineNotice tone="warning" announcement="status">
             {t("admin.landing.pages.about.hiddenFallbackNote")}
           </InlineNotice>
         )}
-        {setAboutMode.error?.data?.approvalId && (
-          <InlineNotice tone="warning" announcement="status">
-            {t("approvals.queuedBody")}
-          </InlineNotice>
-        )}
-        {setAboutMode.error && !setAboutMode.error.data?.approvalId && (
-          <p role="alert" className="text-sm text-red-600">
-            {setAboutMode.error.message}
-          </p>
+        {!readOnly && (
+          <MutationFeedback
+            error={setAboutMode.error}
+            onReload={() => void reloadAbout()}
+            reloading={aboutReloading}
+            reloadError={aboutReloadError}
+            refreshError={aboutRefreshError}
+            refreshing={aboutSyncing}
+            onRetryRefresh={() => void syncAbout()}
+            busy={setAboutMode.isPending}
+          />
         )}
       </section>
 
@@ -3649,6 +4839,18 @@ function PagesManager({
         </section>
       )}
 
+      {!readOnly && (
+        <MutationFeedback
+          error={reorder.error}
+          onReload={() => void reloadPagesOrder()}
+          reloading={reorderReloading}
+          reloadError={reorderReloadError}
+          refreshError={reorderRefreshError}
+          refreshing={reorderSyncing}
+          onRetryRefresh={() => void syncPages()}
+          busy={reorder.isPending}
+        />
+      )}
       {pages.isLoading && (
         <p className="muted text-sm">{t("admin.landing.loading")}</p>
       )}
@@ -3663,18 +4865,26 @@ function PagesManager({
           images={images}
           readOnly={readOnly}
           readSlug={async (id) => {
-            const result = await pages.refetch({ throwOnError: true });
-            const slug = result.data?.find((record) => record.id === id)?.slug;
-            if (result.error || typeof slug !== "string") {
+            const data = await refreshPagesOnly();
+            const record = data?.find((item) => item.id === id);
+            if (
+              p.slug === ABOUT_PAGE_SLUG ||
+              record?.slug === ABOUT_PAGE_SLUG
+            ) {
+              await invalidateAndReport(utils.home.aboutMode).catch(
+                () => undefined,
+              );
+            }
+            if (!record || typeof record.slug !== "string") {
               throw new Error("The saved page address could not be read.");
             }
-            return slug;
+            return { slug: record.slug, updatedAt: record.updatedAt };
           }}
           onChanged={refresh}
           onMove={move}
           canUp={i > 0}
           canDown={i < list.length - 1}
-          moving={reorder.isPending}
+          moving={reorderBusy}
         />
       ))}
     </div>
@@ -3697,8 +4907,8 @@ function PageCard({
   aboutCustomActive: boolean;
   images: ImageInfo[];
   readOnly: boolean;
-  readSlug: (id: string) => Promise<string>;
-  onChanged: () => void;
+  readSlug: (id: string) => Promise<SlugRecord>;
+  onChanged: () => Promise<unknown>;
   onMove: (id: string, dir: "up" | "down") => void;
   canUp: boolean;
   canDown: boolean;
@@ -3711,10 +4921,98 @@ function PageCard({
   const [locale, setLocale] = useState("en");
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
-  const update = api.home.updatePage.useMutation({ onSuccess: onChanged });
+  const activeRef = useRef(true);
+  useEffect(() => {
+    activeRef.current = true;
+    return () => {
+      activeRef.current = false;
+    };
+  }, []);
+  const submitLock = useRef(false);
+  const syncLock = useRef(false);
+  const reloadLock = useRef(false);
+  const [syncing, setSyncing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [reloading, setReloading] = useState(false);
+  const [reloadError, setReloadError] = useState<string | null>(null);
+  const syncPage = async () => {
+    if (!activeRef.current || syncLock.current || reloadLock.current) return;
+    syncLock.current = true;
+    setSyncing(true);
+    setRefreshError(null);
+    try {
+      await onChanged();
+    } catch (error) {
+      if (!activeRef.current) return;
+      setRefreshError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      syncLock.current = false;
+      if (activeRef.current) setSyncing(false);
+    }
+  };
+  const update = api.home.updatePage.useMutation({
+    onSuccess: async () => {
+      await syncPage();
+    },
+    onSettled: () => {
+      submitLock.current = false;
+    },
+  });
   const del = api.home.deletePage.useMutation();
   const owner = useLandingIntent();
   const setTitle = api.home.setPageTitle.useMutation({ retry: false });
+  const updateBusy =
+    update.isPending ||
+    syncing ||
+    !!refreshError ||
+    reloading ||
+    isStaleConflictError(update.error);
+  const runUpdate = (patch: { published?: boolean; showInNav?: boolean }) => {
+    if (
+      readOnly ||
+      updateBusy ||
+      submitLock.current ||
+      syncLock.current ||
+      reloadLock.current
+    )
+      return;
+    submitLock.current = true;
+    setReloadError(null);
+    update.mutate({
+      id: page.id,
+      ...patch,
+      expectedUpdatedAt: page.updatedAt,
+    });
+  };
+  const reloadPage = async () => {
+    if (
+      reloading ||
+      update.isPending ||
+      submitLock.current ||
+      syncLock.current ||
+      reloadLock.current
+    )
+      return;
+    reloadLock.current = true;
+    setReloading(true);
+    setReloadError(null);
+    try {
+      await onChanged();
+      if (!activeRef.current) return;
+      update.reset?.();
+      setRefreshError(null);
+    } catch (error) {
+      if (!activeRef.current) return;
+      setReloadError(
+        error instanceof Error ? error.message : t("uiPatterns.loadFailed"),
+      );
+    } finally {
+      reloadLock.current = false;
+      if (activeRef.current) setReloading(false);
+    }
+  };
 
   const heading =
     page.title.en ??
@@ -3784,10 +5082,8 @@ function PageCard({
             <button
               type="button"
               className="btn-secondary btn-sm"
-              disabled={update.isPending}
-              onClick={() =>
-                update.mutate({ id: page.id, published: !page.published })
-              }
+              disabled={updateBusy}
+              onClick={() => runUpdate({ published: !page.published })}
             >
               {page.published
                 ? t("admin.landing.sections.actions.hide")
@@ -3823,54 +5119,55 @@ function PageCard({
       </div>
 
       {!readOnly && (
-        <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3 text-xs">
-          <label className="flex items-center gap-2">
-            <span className="muted">{t("common.language")}</span>
-            <select
-              className="select field-auto"
-              value={locale}
-              onChange={(e) => setLocale(e.target.value)}
-            >
-              {(languages.data ?? []).map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <PageTitleField
-            page={page}
-            locale={locale}
-            setTitle={setTitle}
-            onSaved={() =>
-              synchronizeLandingText(
-                owner,
-                () => invalidateAndReport(utils.home.pages),
-                () => utils.home.pages.fetch(),
-              )
-            }
-          />
-          <PageSlugField key={page.id} page={page} readSlug={readSlug} />
-          <label className="flex min-h-11 items-center gap-1.5 lg:min-h-10">
-            <input
-              type="checkbox"
-              checked={page.showInNav}
-              onChange={(e) =>
-                update.mutate({ id: page.id, showInNav: e.target.checked })
+        <div className="space-y-2 border-t border-slate-100 pt-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2">
+              <span className="muted">{t("common.language")}</span>
+              <select
+                className="select field-auto"
+                value={locale}
+                onChange={(e) => setLocale(e.target.value)}
+              >
+                {(languages.data ?? []).map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <PageTitleField
+              page={page}
+              locale={locale}
+              setTitle={setTitle}
+              onSaved={() =>
+                synchronizeLandingText(
+                  owner,
+                  () => invalidateAndReport(utils.home.pages),
+                  () => utils.home.pages.fetch(),
+                )
               }
             />
-            {t("admin.landing.pages.showInNav")}
-          </label>
-          {update.error?.data?.approvalId && (
-            <InlineNotice tone="warning" announcement="status">
-              {t("approvals.queuedBody")}
-            </InlineNotice>
-          )}
-          {update.error && !update.error.data?.approvalId && (
-            <span role="alert" className="text-red-600">
-              {update.error.message}
-            </span>
-          )}
+            <PageSlugField key={page.id} page={page} readSlug={readSlug} />
+            <label className="flex min-h-11 items-center gap-1.5 lg:min-h-10">
+              <input
+                type="checkbox"
+                checked={page.showInNav}
+                disabled={updateBusy}
+                onChange={(e) => runUpdate({ showInNav: e.target.checked })}
+              />
+              {t("admin.landing.pages.showInNav")}
+            </label>
+          </div>
+          <MutationFeedback
+            error={update.error}
+            onReload={() => void reloadPage()}
+            reloading={reloading}
+            reloadError={reloadError}
+            refreshError={refreshError}
+            refreshing={syncing}
+            onRetryRefresh={() => void syncPage()}
+            busy={update.isPending}
+          />
         </div>
       )}
 
@@ -4012,19 +5309,28 @@ function PageSlugField({
   readSlug,
 }: {
   page: PageRow;
-  readSlug: (id: string) => Promise<string>;
+  readSlug: (id: string) => Promise<SlugRecord>;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const inputId = useId();
   const guidanceId = useId();
   const recoveryId = useId();
+  const reloadBtnRef = useRef<HTMLButtonElement>(null);
   const update = api.home.updatePage.useMutation();
   const slug = useSlugDraft(
     page.slug,
-    (value) => update.mutateAsync({ id: page.id, slug: value }),
+    page.updatedAt,
+    (value, expectedUpdatedAt) =>
+      update.mutateAsync({ id: page.id, slug: value, expectedUpdatedAt }),
     () => readSlug(page.id),
+    () => update.reset?.(),
   );
   const showRecovery = slug.needsRefresh && !slug.busy;
+  const isConflict =
+    update.error?.data?.code === "CONFLICT" && !update.error.data.approvalId;
+  const isNotFound =
+    update.error?.data?.code === "NOT_FOUND" && !update.error.data.approvalId;
 
   return (
     <span className="flex flex-wrap items-center gap-1.5">
@@ -4036,11 +5342,16 @@ function PageSlugField({
         id={inputId}
         className="input field-auto min-w-28"
         value={slug.value}
+        disabled={slug.reloading}
         onChange={(e) => slug.change(e.target.value)}
         aria-describedby={
           showRecovery ? `${guidanceId} ${recoveryId}` : guidanceId
         }
-        onBlur={() => void slug.commit()}
+        onBlur={(e) => {
+          if (reloadBtnRef.current && e.relatedTarget === reloadBtnRef.current)
+            return;
+          void slug.commit();
+        }}
       />
       <span id={guidanceId} className="sr-only">
         {t("saveBoundary.blur")}
@@ -4063,8 +5374,42 @@ function PageSlugField({
         </span>
       )}
       {update.error && !update.error.data?.approvalId && (
+        <span
+          role={slug.reloadError !== null ? "status" : "alert"}
+          className="flex flex-wrap items-center gap-2 text-red-600"
+        >
+          <span>
+            {localizeAccountErrorOrFallback(
+              update.error.message,
+              locale,
+              isNotFound
+                ? t("errorRecovery.notFound")
+                : isConflict
+                  ? t("errorRecovery.conflict")
+                  : t("errorRecovery.generic"),
+            )}
+          </span>
+          {(isConflict || isNotFound) && (
+            <button
+              ref={reloadBtnRef}
+              type="button"
+              className="btn-secondary control-compact"
+              disabled={slug.reloading || slug.busy}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => void slug.reload()}
+            >
+              {t("academics.reload")}
+            </button>
+          )}
+        </span>
+      )}
+      {slug.reloadError !== null && (
         <span role="alert" className="text-red-600">
-          {update.error.message}
+          {localizeAccountErrorOrFallback(
+            slug.reloadError,
+            locale,
+            t("uiPatterns.loadFailed"),
+          )}
         </span>
       )}
     </span>

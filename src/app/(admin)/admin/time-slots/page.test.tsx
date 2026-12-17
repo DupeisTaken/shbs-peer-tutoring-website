@@ -216,6 +216,13 @@ it.each(["en", "zh"] as const)(
       endMin: 1000,
       active: true,
       preserveHistory: true,
+      expectedSlot: {
+        label: "Synthetic slot",
+        dayOfWeek: 1,
+        startMin: 930,
+        endMin: 990,
+        active: true,
+      },
     });
   },
 );
@@ -437,6 +444,13 @@ it("preserves an existing 24:00 end when editing its label", () => {
       label: "Midnight ending",
       startMin: 930,
       endMin: 1440,
+      expectedSlot: {
+        label: "Synthetic slot",
+        dayOfWeek: 1,
+        startMin: 930,
+        endMin: 1440,
+        active: true,
+      },
     }),
   );
 });
