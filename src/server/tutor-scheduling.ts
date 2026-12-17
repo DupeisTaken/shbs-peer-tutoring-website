@@ -682,3 +682,81 @@ export async function assertPairingGroupsRemainEligible(
       });
   }
 }
+
+export type PairingGroupMemberTransition =
+  | { action: "keep"; primaryPairingId: string }
+  | { action: "reassign"; primaryPairingId: string }
+  | { action: "dissolve"; detachPairingIds: string[] };
+
+/**
+ * Pure primary re-election / dissolution resolver after a member is detached or
+ * deleted from a PairingGroup:
+ * - Fewer than 2 remaining live members cannot form a valid combined group
+ *   (`pairingGroupEligibility` requires 2..6), so the group dissolves and any
+ *   lone remaining member detaches to standalone.
+ * - With 2+ remaining live members, preserve `currentPrimaryPairingId` if it is
+ *   still a live member; otherwise deterministically elect the lexicographically
+ *   lowest remaining live member ID (matching `roomUnitMembers` tie-breaking).
+ */
+export function resolvePairingGroupPrimaryAfterRemoval(
+  currentPrimaryPairingId: string,
+  remainingLiveMemberIds: readonly string[],
+): PairingGroupMemberTransition {
+  const uniqueSorted = [...new Set(remainingLiveMemberIds)].sort((a, b) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  if (uniqueSorted.length < 2) {
+    return { action: "dissolve", detachPairingIds: uniqueSorted };
+  }
+  if (uniqueSorted.includes(currentPrimaryPairingId)) {
+    return { action: "keep", primaryPairingId: currentPrimaryPairingId };
+  }
+  return { action: "reassign", primaryPairingId: uniqueSorted[0]! };
+}
+
+/**
+ * Atomically reconcile a PairingGroup's `primaryPairingId` (or dissolve an
+ * under-sized remnant) after one of its members is detached or deleted.
+ * Caller holds `lockPlannedRoomSchedule(db)` (or `lockSessionPlanning(db)`).
+ */
+export async function reconcilePairingGroupAfterMemberRemoval(
+  db: TransactionDb,
+  groupId: string | null | undefined,
+): Promise<PairingGroupMemberTransition | null> {
+  if (!groupId) return null;
+  const group = await db.pairingGroup.findUnique({
+    where: { id: groupId },
+    select: { id: true, primaryPairingId: true },
+  });
+  if (!group) return null;
+  const superseded = await supersededPairingIds(db);
+  const remaining = await db.pairing.findMany({
+    where: {
+      groupId,
+      ...(superseded.length ? { id: { notIn: superseded } } : {}),
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  const transition = resolvePairingGroupPrimaryAfterRemoval(
+    group.primaryPairingId,
+    remaining.map((row) => row.id),
+  );
+  if (transition.action === "dissolve") {
+    if (transition.detachPairingIds.length > 0) {
+      await db.pairing.updateMany({
+        where: { id: { in: transition.detachPairingIds }, groupId },
+        data: { groupId: null, roomVersion: { increment: 1 } },
+      });
+    }
+    await db.pairingGroup.deleteMany({
+      where: { id: groupId, pairings: { none: {} } },
+    });
+  } else if (transition.action === "reassign") {
+    await db.pairingGroup.update({
+      where: { id: groupId },
+      data: { primaryPairingId: transition.primaryPairingId },
+    });
+  }
+  return transition;
+}

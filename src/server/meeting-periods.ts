@@ -1,7 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Prisma, PrismaClient } from "../../generated/prisma";
-import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import { resolveTermForMeetingDate } from "~/lib/meeting-quarter";
 import {
   getPeriodDisplay,
@@ -11,6 +10,8 @@ import {
 } from "~/lib/period";
 import { getActivePeriodOrNull } from "./period";
 import { getFeatures } from "./program/features";
+import { getProgramTimeZone } from "./program/time-zone-reader";
+import type { DomainDb } from "./transactions";
 
 type Db = Pick<PrismaClient, "term" | "tutorMeeting" | "programFeature">;
 const recordedPeriodKey = z.string().regex(/^\d{2}-\d{2}:(Q[1-4]|S[12])$/);
@@ -197,15 +198,20 @@ export async function adminMeetingPeriods(db: Db) {
 
 /** Auto-sort a newly created meeting into its matching program quarter by date. */
 export async function resolveMeetingTermId(
-  db: Pick<PrismaClient, "term">,
+  db: DomainDb,
   date: Date,
-  timeZone = DEFAULT_TIME_ZONE,
+  timeZone?: string,
 ): Promise<string> {
-  const terms = await db.term.findMany({
-    select: MEETING_TERM_SELECT,
-    orderBy: [{ schoolYear: "asc" }, { quarter: "asc" }],
+  const [terms, resolvedTimeZone] = await Promise.all([
+    db.term.findMany({
+      select: MEETING_TERM_SELECT,
+      orderBy: [{ schoolYear: "asc" }, { quarter: "asc" }],
+    }),
+    timeZone ? Promise.resolve(timeZone) : getProgramTimeZone(db),
+  ]);
+  const matched = resolveTermForMeetingDate(date, terms, {
+    timeZone: resolvedTimeZone,
   });
-  const matched = resolveTermForMeetingDate(date, terms, { timeZone });
   if (!matched) {
     throw new TRPCError({
       code: "PRECONDITION_FAILED",
