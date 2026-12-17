@@ -2,26 +2,39 @@
 import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { isNoActualSession } from "~/lib/attendance-submission";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
+import { FieldRequirement } from "./field-requirement";
 import { useDialogPending } from "./ui/modal";
 import {
   ReviewCountdown,
   ReviewDelayLabel,
   useReviewDelay,
 } from "./use-review-delay";
+import ratingStyles from "./attendance-ratings.module.css";
+
+const LIKERT_VALUES = [1, 2, 3, 4, 5] as const;
 
 const ratings = [
   "ratingPreparedness",
-  "ratingParticipation",
   "ratingUnderstanding",
+  "ratingParticipation",
   "ratingBehavior",
   "ratingProgress",
 ] as const;
-const clock = (minutes: number) =>
-  `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+const clock = (minutes: number) => {
+  const normalized = minutes % 1440;
+  return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`;
+};
 const minutes = (value: string) => {
-  const [h, m] = value.split(":").map(Number);
-  return h! * 60 + m!;
+  const parts = value.split(":").map(Number);
+  if (
+    parts.length !== 2 ||
+    !Number.isFinite(parts[0]) ||
+    !Number.isFinite(parts[1])
+  )
+    return 0;
+  return parts[0]! * 60 + parts[1]!;
 };
 
 /** A merged block is corrected as one unit. Server derives totals and reconciles consequences. */
@@ -38,7 +51,7 @@ export function AttendanceCorrection({ id }: { id: string }) {
     { enabled: open },
   );
   const rooms = api.admin.rooms.useQuery(undefined, { enabled: open });
-  // The uncontrolled fields and expected version belong to this one draft.
+  // The draft fields and expected version belong to this one editing session.
   // Background refreshes cannot replace either; reopening/reload is deliberate.
   const [snapshot, setSnapshot] = useState<typeof records.data>();
   const [draftRevision, setDraftRevision] = useState(0);
@@ -83,7 +96,7 @@ export function AttendanceCorrection({ id }: { id: string }) {
       className="text-left"
     >
       <summary
-        className="link cursor-pointer"
+        className="cursor-pointer text-sm font-medium text-slate-700 hover:text-slate-900"
         aria-disabled={busy}
         onClick={(event) => {
           if (busy) event.preventDefault();
@@ -172,15 +185,94 @@ function AttendanceCorrectionForm({
   const attendanceText = useTranslations("tutor.attendance");
   const common = useTranslations();
   const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  const [tutorStatus, setTutorStatus] = useState(primary.tutorStatus);
+  const [tutorAbsentReason, setTutorAbsentReason] = useState(
+    primary.tutorAbsentReason ?? "",
+  );
+  const [tuteeStatuses, setTuteeStatuses] = useState<
+    Record<string, AttendanceSnapshot["tutees"][number]["status"]>
+  >(() =>
+    Object.fromEntries(
+      students.map((student) => [student.tuteeId, student.status]),
+    ),
+  );
+  const [tuteeReasons, setTuteeReasons] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      students.map((student) => [student.tuteeId, student.absenceReason ?? ""]),
+    ),
+  );
+  const [online, setOnline] = useState(primary.online);
+  const [actualRoomId, setActualRoomId] = useState(primary.actualRoomId ?? "");
+  const [ratingValues, setRatingValues] = useState<
+    Record<(typeof ratings)[number], string>
+  >(() => ({
+    ratingPreparedness:
+      primary.ratingPreparedness == null
+        ? ""
+        : String(primary.ratingPreparedness),
+    ratingParticipation:
+      primary.ratingParticipation == null
+        ? ""
+        : String(primary.ratingParticipation),
+    ratingUnderstanding:
+      primary.ratingUnderstanding == null
+        ? ""
+        : String(primary.ratingUnderstanding),
+    ratingBehavior:
+      primary.ratingBehavior == null ? "" : String(primary.ratingBehavior),
+    ratingProgress:
+      primary.ratingProgress == null ? "" : String(primary.ratingProgress),
+  }));
+  const plannedWindow = [
+    primary.planningCohort,
+    primary.timeSlot,
+    primary.pairing,
+  ].find((window) => window != null && window.endMin > window.startMin);
+  const fallbackStartMin =
+    primary.startMin === 0 && primary.endMin === 0 && plannedWindow
+      ? plannedWindow.startMin
+      : primary.startMin;
+  const fallbackEndMin =
+    primary.startMin === 0 && primary.endMin === 0 && plannedWindow
+      ? plannedWindow.endMin
+      : primary.endMin;
+  const [startTime, setStartTime] = useState(() => clock(fallbackStartMin));
+  const [endTime, setEndTime] = useState(() => clock(fallbackEndMin));
+
+  const tutorAbsent = tutorStatus === "TUTOR_ABSENT";
+  const anyTuteePresent =
+    !tutorAbsent &&
+    students.some(
+      (student) => (tuteeStatuses[student.tuteeId] ?? student.status) === "PRESENT",
+    );
+  const noActualSession = isNoActualSession({
+    tutorStatus,
+    tuteeStatuses: students.map(
+      (student) => tuteeStatuses[student.tuteeId] ?? student.status,
+    ),
+  });
+
   return (
     <form
-      className="warning-surface mt-3 max-w-3xl rounded-lg border p-4"
+      className="warning-surface mt-3 rounded-lg border bg-white p-4 sm:p-5"
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || reloading || closeRequested || !delay.ready()) return;
         const data = new FormData(e.currentTarget);
         const value = (key: string) =>
           typeof data.get(key) === "string" ? (data.get(key) as string) : "";
+        const submittedStartMin = noActualSession ? 0 : minutes(startTime);
+        const submittedEndMin = noActualSession
+          ? 0
+          : endTime === "00:00" &&
+              (submittedStartMin > 0 ||
+                (primary.startMin === 0 && primary.endMin === 1440))
+            ? 1440
+            : minutes(endTime);
+        const parseRating = (key: (typeof ratings)[number]) =>
+          noActualSession || !ratingValues[key]
+            ? null
+            : Number(ratingValues[key]);
         onSubmit({
           id: primary.id,
           expectedUpdatedAt: primary.updatedAt,
@@ -189,204 +281,373 @@ function AttendanceCorrectionForm({
             value("date") === primary.date.toISOString().slice(0, 10)
               ? primary.date
               : new Date(value("date")),
-          startMin: minutes(value("start")),
-          endMin: minutes(value("end")),
-          tutorStatus: value("status") as typeof primary.tutorStatus,
-          tutorAbsentReason: value("absence") || null,
+          startMin: submittedStartMin,
+          endMin: submittedEndMin,
+          tutorStatus,
+          tutorAbsentReason: tutorAbsent ? tutorAbsentReason.trim() || null : null,
           comments: value("comments") || null,
-          online: data.has("online"),
-          actualRoomId: value("room") || null,
-          ratingPreparedness: value(ratings[0])
-            ? Number(value(ratings[0]))
-            : null,
-          ratingParticipation: value(ratings[1])
-            ? Number(value(ratings[1]))
-            : null,
-          ratingUnderstanding: value(ratings[2])
-            ? Number(value(ratings[2]))
-            : null,
-          ratingBehavior: value(ratings[3]) ? Number(value(ratings[3])) : null,
-          ratingProgress: value(ratings[4]) ? Number(value(ratings[4])) : null,
-          tutees: students.map((s) => ({
-            tuteeId: s.tuteeId,
-            status: value(`status-${s.tuteeId}`) as typeof s.status,
-            absenceReason: value(`absence-${s.tuteeId}`) || null,
-          })),
+          online: noActualSession ? false : online,
+          actualRoomId: noActualSession || online ? null : actualRoomId || null,
+          ratingPreparedness: parseRating("ratingPreparedness"),
+          ratingParticipation: parseRating("ratingParticipation"),
+          ratingUnderstanding: parseRating("ratingUnderstanding"),
+          ratingBehavior: parseRating("ratingBehavior"),
+          ratingProgress: parseRating("ratingProgress"),
+          tutees: students.map((s) => {
+            const st = tuteeStatuses[s.tuteeId] ?? s.status;
+            return {
+              tuteeId: s.tuteeId,
+              status: tutorAbsent ? "PRESENT" : st,
+              absenceReason:
+                !tutorAbsent && st === "EXCUSED_ABSENT"
+                  ? (tuteeReasons[s.tuteeId] ?? "").trim() || null
+                  : null,
+            };
+          }),
         });
       }}
     >
-      <fieldset
-        disabled={busy || reloading}
-        className="grid min-w-0 gap-4 sm:grid-cols-2"
-      >
-        <p className="muted text-sm sm:col-span-2">{t("attendanceHelp")}</p>
-        <label className="block">
-          <span className="label">{t("date")}</span>
-          <input
-            className="input"
-            name="date"
-            type="date"
-            required
-            defaultValue={primary.date.toISOString().slice(0, 10)}
-          />
-        </label>
-        <div className="grid grid-cols-2 gap-2">
-          {(["start", "end"] as const).map((key) => (
-            <label key={key}>
-              <span className="label">{t(key)}</span>
-              <input
-                className="input"
-                type="time"
-                name={key}
-                required
-                defaultValue={clock(
-                  key === "start" ? primary.startMin : primary.endMin,
-                )}
-              />
-            </label>
-          ))}
+      <fieldset disabled={busy || reloading} className="min-w-0 space-y-5">
+        <p className="muted text-sm">{t("attendanceHelp")}</p>
+
+        {/* Session date, tutor status & per-tutee attendance */}
+        <div className="space-y-4 border-t border-slate-200 pt-4">
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="label">{t("date")}</span>
+                <input
+                  className="input"
+                  name="date"
+                  type="date"
+                  required
+                  defaultValue={primary.date.toISOString().slice(0, 10)}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="label">{t("tutorStatus")}</span>
+                <select
+                  className="select"
+                  name="status"
+                  value={tutorStatus}
+                  onChange={(e) =>
+                    setTutorStatus(e.target.value as typeof primary.tutorStatus)
+                  }
+                >
+                  {["PRESENT", "RESCHEDULED", "EXTRA", "TUTOR_ABSENT"].map(
+                    (s) => (
+                      <option key={s} value={s}>
+                        {attendanceText(`tutorStatusOpt.${s}`)}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </div>
+            {tutorAbsent && (
+              <div className="space-y-1">
+                <div className="flex items-baseline gap-1">
+                  <label
+                    htmlFor={`correction-tutor-absence-${primary.id}`}
+                    className="label mb-0"
+                  >
+                    {t("absence")}
+                  </label>
+                  <FieldRequirement state="required" />
+                </div>
+                <input
+                  id={`correction-tutor-absence-${primary.id}`}
+                  className="input"
+                  name="absence"
+                  required
+                  value={tutorAbsentReason}
+                  onChange={(e) => setTutorAbsentReason(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Per-tutee attendance: compact rows with native selects + inline excused reason */}
+          {!tutorAbsent && students.length > 0 && (
+            <fieldset className="min-w-0 space-y-2">
+              <legend className="label">
+                {attendanceText("tuteeAttendance")}
+              </legend>
+              <div className="space-y-2.5">
+                {students.map((s) => {
+                  const status = tuteeStatuses[s.tuteeId] ?? s.status;
+                  return (
+                    <div
+                      key={s.tuteeId}
+                      className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5"
+                    >
+                      <div className="flex max-w-full flex-wrap items-center gap-2.5 sm:shrink-0">
+                        <span className="min-w-0 text-sm font-medium wrap-anywhere text-slate-800 sm:w-32">
+                          {s.tutee.englishName}
+                        </span>
+                        <select
+                          aria-label={`${s.tutee.englishName} ${t("studentStatus")}`}
+                          className="select sm:field-auto min-w-0 sm:min-w-40"
+                          name={`status-${s.tuteeId}`}
+                          value={status}
+                          onChange={(e) =>
+                            setTuteeStatuses((current) => ({
+                              ...current,
+                              [s.tuteeId]: e.target.value as typeof s.status,
+                            }))
+                          }
+                        >
+                          {["PRESENT", "EXCUSED_ABSENT", "UNEXCUSED_ABSENT"].map(
+                            (opt) => (
+                              <option key={opt} value={opt}>
+                                {attendanceText(`tuteeStatusOpt.${opt}`)}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </div>
+                      {status === "EXCUSED_ABSENT" && (
+                        <div className="flex min-w-0 flex-col gap-1 sm:min-w-52 sm:flex-1 sm:flex-row sm:items-center sm:gap-2">
+                          <div className="relative flex shrink-0 items-baseline gap-1 sm:whitespace-nowrap">
+                            <label
+                              htmlFor={`correction-tutee-absence-${primary.id}-${s.tuteeId}`}
+                              className="label mb-0 text-xs text-slate-600"
+                            >
+                              <span className="sr-only">
+                                {s.tutee.englishName}{" "}
+                              </span>
+                              {t("absence")}
+                            </label>
+                            <span className="sm:sr-only">
+                              <FieldRequirement state="required" />
+                            </span>
+                          </div>
+                          <input
+                            id={`correction-tutee-absence-${primary.id}-${s.tuteeId}`}
+                            className="input min-w-0 flex-1"
+                            name={`absence-${s.tuteeId}`}
+                            required
+                            value={tuteeReasons[s.tuteeId] ?? ""}
+                            onChange={(e) =>
+                              setTuteeReasons((current) => ({
+                                ...current,
+                                [s.tuteeId]: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+          )}
         </div>
-        <label className="block">
-          <span className="label">{t("tutorStatus")}</span>
-          <select
-            className="select"
-            name="status"
-            defaultValue={primary.tutorStatus}
-          >
-            {["PRESENT", "RESCHEDULED", "EXTRA", "TUTOR_ABSENT"].map((s) => (
-              <option key={s} value={s}>
-                {attendanceText(`tutorStatusOpt.${s}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block">
-          <span className="label">{t("absence")}</span>
-          <input
-            className="input"
-            name="absence"
-            defaultValue={primary.tutorAbsentReason ?? ""}
-          />
-        </label>
-        <label className="flex min-h-11 items-center gap-2 self-start lg:min-h-10">
-          <input
-            type="checkbox"
-            name="online"
-            defaultChecked={primary.online}
-          />
-          {t("online")}
-        </label>
-        <label className="block">
-          <span className="label">{t("room")}</span>
-          <select
-            className="select"
-            name="room"
-            defaultValue={primary.actualRoomId ?? ""}
-          >
-            <option value="">{t("none")}</option>
-            {rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {students.map((s) => (
-          <fieldset
-            key={s.tuteeId}
-            className="space-y-2 border-t border-slate-200 pt-2"
-          >
-            <legend className="font-medium">{s.tutee.englishName}</legend>
-            <label className="block">
-              <span className="label">{t("studentStatus")}</span>
-              <select
-                className="select"
-                name={`status-${s.tuteeId}`}
-                defaultValue={s.status}
-              >
-                {["PRESENT", "EXCUSED_ABSENT", "UNEXCUSED_ABSENT"].map(
-                  (status) => (
-                    <option key={status} value={status}>
-                      {attendanceText(`tuteeStatusOpt.${status}`)}
+
+        {/* Actual time & room (auto-hidden when no actual session occurred) */}
+        {!noActualSession && (
+          <div className="space-y-4 border-t border-slate-200 pt-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="label">{t("start")}</span>
+                <input
+                  className="input"
+                  type="time"
+                  name="start"
+                  required
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="label">{t("end")}</span>
+                <input
+                  className="input"
+                  type="time"
+                  name="end"
+                  required
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="space-y-1">
+              <label className="label" htmlFor={`correction-room-${primary.id}`}>
+                {t("room")}
+              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <select
+                  id={`correction-room-${primary.id}`}
+                  className="select field-auto min-w-48"
+                  name="room"
+                  disabled={online}
+                  value={actualRoomId}
+                  onChange={(e) => setActualRoomId(e.target.value)}
+                >
+                  <option value="">{t("none")}</option>
+                  {rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
                     </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label className="block">
-              <span className="label">{t("absence")}</span>
-              <input
-                className="input"
-                name={`absence-${s.tuteeId}`}
-                defaultValue={s.absenceReason ?? ""}
-              />
-            </label>
-          </fieldset>
-        ))}
-        <div className="grid grid-cols-2 gap-2">
-          {ratings.map((key) => (
-            <label key={key}>
-              <span className="label">{t(key)}</span>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                max={5}
-                name={key}
-                defaultValue={primary[key] ?? ""}
-              />
-            </label>
-          ))}
+                  ))}
+                </select>
+                <label className="flex min-h-11 items-center gap-2 text-sm text-slate-700 lg:min-h-10">
+                  <input
+                    type="checkbox"
+                    name="online"
+                    checked={online}
+                    onChange={(e) => setOnline(e.target.checked)}
+                    className="accent-accent-600"
+                  />
+                  <span>{t("online")}</span>
+                </label>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Ratings: Willingness-to-Tutor quiet rows + recessed choice trays (without circles) */}
+        {!noActualSession && (
+          <div className="border-t border-slate-200 pt-4">
+            <fieldset className="min-w-0">
+              <legend className={ratingStyles.header}>
+                <span className={ratingStyles.headerRow}>
+                  <span className={ratingStyles.headerTitle}>
+                    <span>{attendanceText("ratings")}</span>{" "}
+                    <FieldRequirement
+                      state={anyTuteePresent ? "required" : "optional"}
+                    />
+                  </span>
+                  <span className={ratingStyles.scaleLegend}>
+                    {LIKERT_VALUES.map((value) => (
+                      <span key={value} className={ratingStyles.scaleItem}>
+                        {value} · {attendanceText(`likert.${value}`)}
+                      </span>
+                    ))}
+                  </span>
+                </span>
+              </legend>
+              <div className={ratingStyles.list}>
+                {ratings.map((key) => {
+                  const labelId = `correction-rating-${primary.id}-${key}-label`;
+                  const question = attendanceText(`rating.${key}`);
+                  return (
+                    <div
+                      key={key}
+                      role="radiogroup"
+                      aria-labelledby={labelId}
+                      className={ratingStyles.row}
+                    >
+                      <p id={labelId} className={ratingStyles.rowLabel}>
+                        {question}
+                      </p>
+                      <div className={ratingStyles.choices}>
+                        {LIKERT_VALUES.map((value) => (
+                          <label
+                            key={value}
+                            title={attendanceText(`likert.${value}`)}
+                            className={ratingStyles.choice}
+                          >
+                            <input
+                              type="radio"
+                              name={`${primary.id}-${key}`}
+                              value={value}
+                              required={anyTuteePresent}
+                              checked={ratingValues[key] === String(value)}
+                              aria-label={`${question}: ${value} · ${attendanceText(`likert.${value}`)}`}
+                              onChange={() =>
+                                setRatingValues((current) => ({
+                                  ...current,
+                                  [key]: String(value),
+                                }))
+                              }
+                              className="sr-only"
+                            />
+                            {value}
+                          </label>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </div>
+        )}
+
+        {/* Comments & correction reason */}
+        <div className="space-y-4 border-t border-slate-200 pt-4">
+          <label className="block space-y-1">
+            <span className="label">{t("comments")}</span>
+            <textarea
+              className="textarea"
+              rows={2}
+              name="comments"
+              defaultValue={primary.comments ?? ""}
+            />
+          </label>
+          <div className="space-y-1">
+            <div className="flex items-baseline gap-1">
+              <label
+                htmlFor={`correction-reason-${primary.id}`}
+                className="label mb-0"
+              >
+                {t("reason")}
+              </label>
+              <FieldRequirement state="required" />
+            </div>
+            <textarea
+              id={`correction-reason-${primary.id}`}
+              className="textarea"
+              rows={2}
+              name="reason"
+              required
+            />
+          </div>
         </div>
-        <label className="block">
-          <span className="label">{t("comments")}</span>
-          <textarea
-            className="input"
-            name="comments"
-            defaultValue={primary.comments ?? ""}
-          />
-        </label>
-        <label className="block">
-          <span className="label">{t("reason")}</span>
-          <textarea className="input" name="reason" required />
-        </label>
-        <p className="muted text-sm">{common("approvals.reversalHelp")}</p>
-        <div className="sm:col-span-2">
+
+        {/* Action bar */}
+        <div className="space-y-3 border-t border-slate-200 pt-4">
+          <p className="muted text-xs">{common("approvals.reversalHelp")}</p>
           <ReviewCountdown
             id={delay.descriptionId}
             remaining={delay.remaining}
           />
-          <button
-            className="btn-danger"
-            disabled={busy || roomsLoading || delay.remaining > 0}
-            aria-describedby={
-              delay.remaining > 0 ? delay.descriptionId : undefined
-            }
-          >
-            <ReviewDelayLabel remaining={delay.remaining}>
-              {t("save")}
-            </ReviewDelayLabel>
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              className="btn-danger"
+              disabled={busy || roomsLoading || delay.remaining > 0}
+              aria-describedby={
+                delay.remaining > 0 ? delay.descriptionId : undefined
+              }
+            >
+              <ReviewDelayLabel remaining={delay.remaining}>
+                {t("save")}
+              </ReviewDelayLabel>
+            </button>
+            {saveError?.data?.code === "CONFLICT" &&
+              !saveError.data.approvalId && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => void onReload()}
+                >
+                  {common("academics.reload")}
+                </button>
+              )}
+          </div>
+          {saveError &&
+            (saveError.data?.approvalId ? (
+              <p role="status" className="text-sm text-amber-800">
+                {common("approvals.queuedBody")}
+              </p>
+            ) : (
+              <p role="alert" className="text-sm text-red-600">
+                {saveError.message}
+              </p>
+            ))}
         </div>
-        {saveError &&
-          (saveError.data?.approvalId ? (
-            <p role="status" className="text-sm text-amber-800">
-              {common("approvals.queuedBody")}
-            </p>
-          ) : (
-            <p role="alert" className="text-sm text-red-600">
-              {saveError.message}
-            </p>
-          ))}
-        {saveError?.data?.code === "CONFLICT" && !saveError.data.approvalId && (
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={() => void onReload()}
-          >
-            {common("academics.reload")}
-          </button>
-        )}
       </fieldset>
     </form>
   );

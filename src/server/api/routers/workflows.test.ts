@@ -1290,6 +1290,8 @@ it("attendance correction reverses automatic removal, restores current pairing a
   ).toBe("INACTIVE");
   const input = await correction(created.id);
   input.tutees[0]!.status = "PRESENT";
+  input.startMin = 930;
+  input.endMin = 990;
   await caller().corrections.correctAttendance(input);
   expect(
     (await db.session.findUniqueOrThrow({ where: { id: created.id } })).shCount,

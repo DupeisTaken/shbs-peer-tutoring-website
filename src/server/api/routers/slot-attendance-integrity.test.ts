@@ -808,3 +808,198 @@ it.each(["slot", "attendance", "patrol"] as const)(
     }
   },
 );
+
+it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without colliding with held sessions, and preserves 1x planned credit for unexcused no-shows", async () => {
+  await db.term.createMany({
+    data: [
+      {
+        id: "integrity-term-2",
+        schoolYear: "26-27",
+        quarter: "Q2",
+        name: "Integrity term 2",
+        active: false,
+      },
+      {
+        id: "integrity-term-3",
+        schoolYear: "26-27",
+        quarter: "Q3",
+        name: "Integrity term 3",
+        active: false,
+      },
+      {
+        id: "integrity-term-4",
+        schoolYear: "26-27",
+        quarter: "Q4",
+        name: "Integrity term 4",
+        active: false,
+      },
+    ],
+  });
+  await db.pairing.createMany({
+    data: [
+      {
+        scheduleConfirmed: true,
+        id: "pairing-excused",
+        tutorId,
+        termId: "integrity-term-2",
+        subject: "Chemistry",
+        timeSlotId: slotId,
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 960,
+      },
+      {
+        scheduleConfirmed: true,
+        id: "pairing-unexcused",
+        tutorId,
+        termId: "integrity-term-3",
+        subject: "Physics",
+        timeSlotId: slotId,
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 960,
+      },
+      {
+        scheduleConfirmed: true,
+        id: "pairing-held",
+        tutorId,
+        termId: "integrity-term-4",
+        subject: "Biology",
+        timeSlotId: slotId,
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 960,
+      },
+    ],
+  });
+  await db.pairingTutee.createMany({
+    data: [
+      { pairingId: "pairing-excused", tuteeId },
+      { pairingId: "pairing-unexcused", tuteeId },
+      { pairingId: "pairing-held", tuteeId },
+    ],
+  });
+
+  const tutorCaller = caller("TUTOR");
+  // 1. Tutor absent -> 00:00–00:00, 0 hours, no warning flag.
+  const tutorAbsent = await tutorCaller.tutor.submitAttendance({
+    pairingId,
+    date,
+    tutorStatus: "TUTOR_ABSENT",
+    tutorAbsentReason: "Medical appointment",
+    tutees: [{ tuteeId, status: "PRESENT" }],
+    comments: "Tutor absent",
+  });
+  expect(tutorAbsent.shCount).toBe(0);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: tutorAbsent.id } }),
+  ).toMatchObject({
+    startMin: 0,
+    endMin: 0,
+    durationMin: 0,
+    shFactor: 0,
+    shCount: 0,
+  });
+
+  // 2. All tutees excused absent on the same day/slot -> 00:00–00:00, 0 hours, no overlap warning.
+  const excusedWarnings = await tutorCaller.tutor.checkAttendanceWarnings({
+    pairingId: "pairing-excused",
+    date,
+    tutorStatus: "PRESENT",
+    tuteeStatuses: ["EXCUSED_ABSENT"],
+    startMin: 0,
+    endMin: 0,
+    tuteeIds: [tuteeId],
+  });
+  expect(excusedWarnings.warnings).toEqual([]);
+  const excused = await tutorCaller.tutor.submitAttendance({
+    pairingId: "pairing-excused",
+    date,
+    tutorStatus: "PRESENT",
+    tutees: [
+      { tuteeId, status: "EXCUSED_ABSENT", absenceReason: "Illness" },
+    ],
+    comments: "All excused",
+  });
+  expect(excused.shCount).toBe(0);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: excused.id } }),
+  ).toMatchObject({
+    startMin: 0,
+    endMin: 0,
+    durationMin: 0,
+    shFactor: 0,
+    shCount: 0,
+  });
+
+  // 3. All tutees unexcused absent on the same day/slot -> 00:00–00:00, 1x baseline credit from planned 60-min slot (1.0 h), no overlap warning.
+  const unexcused = await tutorCaller.tutor.submitAttendance({
+    pairingId: "pairing-unexcused",
+    date,
+    tutorStatus: "PRESENT",
+    tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+    comments: "Student no-show",
+  });
+  expect(unexcused.shCount).toBe(1);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: unexcused.id } }),
+  ).toMatchObject({
+    startMin: 0,
+    endMin: 0,
+    durationMin: 0,
+    shFactor: 1,
+    shCount: 1,
+  });
+
+  // 4. Held session at 15:00–16:00 on the exact same day does NOT collide with any of the 00:00–00:00 records.
+  const heldWarnings = await tutorCaller.tutor.checkAttendanceWarnings({
+    pairingId: "pairing-held",
+    date,
+    tutorStatus: "PRESENT",
+    tuteeStatuses: ["PRESENT"],
+    startMin: 900,
+    endMin: 960,
+    tuteeIds: [tuteeId],
+  });
+  expect(heldWarnings.warnings).toEqual([]);
+  const held = await tutorCaller.tutor.submitAttendance({
+    pairingId: "pairing-held",
+    date,
+    tutorStatus: "PRESENT",
+    startMin: 900,
+    endMin: 960,
+    tutees: [{ tuteeId, status: "PRESENT" }],
+    ratingPreparedness: 4,
+    ratingParticipation: 4,
+    ratingUnderstanding: 4,
+    ratingBehavior: 4,
+    ratingProgress: 4,
+    comments: "Held cleanly in the freed slot",
+  });
+  expect(held.shCount).toBe(2);
+  expect(await db.sessionFlag.count()).toBe(0);
+
+  // 5. Updating the linked TimeSlot from 60 min (900..960) to 90 min (900..990):
+  //    - Held session moves to 900..990 (shCount = 3) without colliding with the 00:00–00:00 blocks.
+  //    - Non-held blocks keep startMin=0, endMin=0, durationMin=0.
+  //    - Unexcused no-show refreshes its 1x baseline credit from 1.0 h to 1.5 h; 0-factor blocks stay 0.
+  await editSlot(900, 990);
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: held.id } }),
+  ).toMatchObject({ startMin: 900, endMin: 990, durationMin: 90, shCount: 3 });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: tutorAbsent.id } }),
+  ).toMatchObject({ startMin: 0, endMin: 0, durationMin: 0, shCount: 0 });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: excused.id } }),
+  ).toMatchObject({ startMin: 0, endMin: 0, durationMin: 0, shCount: 0 });
+  expect(
+    await db.session.findUniqueOrThrow({ where: { id: unexcused.id } }),
+  ).toMatchObject({
+    startMin: 0,
+    endMin: 0,
+    durationMin: 0,
+    shFactor: 1,
+    shCount: 1.5,
+  });
+});

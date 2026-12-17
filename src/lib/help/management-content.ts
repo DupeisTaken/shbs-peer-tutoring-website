@@ -1524,8 +1524,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Open the correction", "打开修正"),
         t(
-          "Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together.",
-          "选择授权修正操作，填写修正后的实际值及清楚原因。一起审阅原始和拟修改证据。",
+          "Choose the authorized correction action and enter corrected actual values with a clear reason. Review the original and proposed evidence together. When corrected to tutor absent or all tutees absent, time, room and rating fields hide automatically and save as 00:00–00:00 so non-held records do not overlap other sessions.",
+          "选择授权修正操作，填写修正后的实际值及清楚原因。一起审阅原始和拟修改证据。修正为辅导伙伴缺席或全部学习伙伴缺席时，时间、教室与评分字段会自动隐藏并按 00:00–00:00 保存，避免与其他课次时间冲突。",
         ),
       ],
       [

@@ -754,8 +754,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "开放时间与提交预期：考勤于计划上课当日项目时区 00:00 开放提交。项目要求在 24 小时内完成记录（系统不设自动迟交扣分）。",
           ),
           t(
-            "Pre-Submission Review Warnings & PENDING Flags: Five conditions trigger a review warning — overlapping sessions, duration over 135 minutes, missing room, stale record version, or schedule time drift. On any submission of at least 5 minutes, triggering a review warning creates a PENDING Attendance Flag that temporarily holds service hours at 0 until staff dismiss or resolve it.",
-            "提交前审核警告与待处理标记：五类情况会触发审核警告 — 时段重叠、单次超过 135 分钟、缺少教室、数据版本过期或时间明显偏移。对于时长至少 5 分钟的提交，触发警告会生成待处理（PENDING）考勤标记并将该次服务时数暂计为 0，等待工作人员核查。",
+            "Pre-Submission Review Warnings & PENDING Flags: Five conditions trigger a review warning — overlapping sessions, duration over 135 minutes, missing room, stale record version, or schedule time drift. On any held submission of at least 5 minutes (or a non-held 00:00–00:00 submission with non-time warnings), triggering a review warning creates a PENDING Attendance Flag that temporarily holds service hours at 0 until staff dismiss or resolve it.",
+            "提交前审核警告与待处理标记：五类情况会触发审核警告 — 时段重叠、单次超过 135 分钟、缺少教室、数据版本过期或时间明显偏移。对于时长至少 5 分钟的实际授课（或命中非时间类警告的 00:00–00:00 未实际授课记录），触发警告会生成待处理（PENDING）考勤标记并将该次服务时数暂计为 0，等待工作人员核查。",
           ),
           t(
             "Automatic Restoration on Dismissal: When staff review and dismiss a PENDING Attendance Flag, your computed service hours restore automatically — you do not need to re-submit.",
@@ -847,19 +847,25 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         },
         {
           scenario: t("Tutee unexcused absent", "学习伙伴无故缺席"),
-          duration: t("45 min", "45 分钟"),
+          duration: t("00:00–00:00 (45 min planned)", "00:00–00:00（计划 45 分钟）"),
           presentTutees: t("0 (UA)", "0（无故缺席）"),
           roundedDuration: t("1.0 h", "1.0 h"),
           serviceHours: t("1.0 h", "1.0 h"),
-          reason: t("Tutor showed up: 1x baseline = 1.0 x (1 + 0).", "辅导伙伴按时出席：计 1x 基础时长 1.0 x (1 + 0)。"),
+          reason: t(
+            "Tutor showed up: stored as 00:00–00:00 without colliding with other sessions; 1x baseline from planned duration = 1.0 x (1 + 0).",
+            "辅导伙伴按时出席：时间记为 00:00–00:00 避免冲突，按计划时长计 1x 基础服务时数 1.0 x (1 + 0)。",
+          ),
         },
         {
           scenario: t("All excused / tutor absent", "全员请假或辅导伙伴缺席"),
-          duration: t("45 min", "45 分钟"),
+          duration: t("00:00–00:00", "00:00–00:00"),
           presentTutees: t("0 (EA/TA)", "0（请假/缺席）"),
           roundedDuration: t("—", "—"),
           serviceHours: t("0.0 h", "0.0 h"),
-          reason: t("No tutoring credit when all excused or tutor absent.", "全部学习伙伴请假或辅导伙伴缺席均计 0 h。"),
+          reason: t(
+            "No actual session occurred: stored as 00:00–00:00 with 0 h credit.",
+            "未实际开展辅导：时间记为 00:00–00:00，计 0 h。",
+          ),
         },
       ],
       bucketsHeading: t("Separate Hour Buckets & School Reports", "其他独立时数分类与学校月报"),

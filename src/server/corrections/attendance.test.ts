@@ -98,6 +98,9 @@ type SessionFixture = {
   }[];
   cards: CardFixture[];
   flags: { id: string }[];
+  planningCohort?: { startMin: number; endMin: number } | null;
+  timeSlot?: { startMin: number; endMin: number } | null;
+  pairing?: { startMin: number; endMin: number } | null;
 };
 
 function makeSessionFixture(
@@ -569,5 +572,141 @@ describe("correctAttendance (#1040)", () => {
     expect(harness2.tx.disciplinaryCard.updateMany).not.toHaveBeenCalled();
     expect(harness2.tx.disciplinaryCard.create).not.toHaveBeenCalled();
     expect(reconsiderSessionFlagMock).not.toHaveBeenCalled();
+  });
+
+  it("allows 00:00–00:00 on non-held corrections, skips overlap checks, preserves 1x planned credit on unexcused no-show, and rejects 00:00–00:00 when held", async () => {
+    const heldSession = makeSessionFixture({
+      startMin: 900,
+      endMin: 945,
+      tutorStatus: "PRESENT",
+      pairing: { startMin: 900, endMin: 945 },
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([heldSession]);
+    // Simulate another session on the same day; 00:00–00:00 must skip overlap checks completely.
+    tx.session.findFirst.mockResolvedValue({ id: "other-sess" } as never);
+
+    await correctAttendance(
+      db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Student was a no-show",
+        date: baseDate,
+        startMin: 0,
+        endMin: 0,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: "No-show",
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "UNEXCUSED_ABSENT",
+            absenceReason: null,
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+    expect(tx.session.findFirst).not.toHaveBeenCalled();
+    const updateArg = (
+      tx.session.update.mock.calls[0] as unknown[] | undefined
+    )?.[0] as
+      | {
+          data: {
+            startMin: number;
+            endMin: number;
+            durationMin: number;
+            shFactor: number;
+            shCount: number;
+          };
+        }
+      | undefined;
+    expect(updateArg?.data).toMatchObject({
+      startMin: 0,
+      endMin: 0,
+      durationMin: 0,
+      shFactor: 1,
+      shCount: 1,
+    });
+
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Invalid zero window for held session",
+          date: baseDate,
+          startMin: 0,
+          endMin: 0,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: "Held",
+          online: false,
+          actualRoomId: "room-1",
+          ratingPreparedness: 4,
+          ratingParticipation: 4,
+          ratingUnderstanding: 4,
+          ratingBehavior: 4,
+          ratingProgress: 4,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "PRESENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1" },
+      ),
+    ).rejects.toThrow("End time must be after start time.");
+
+    // Correcting an EXCUSED_ABSENT tutee session to TUTOR_ABSENT with null tutee absenceReason is accepted.
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Tutor was absent",
+          date: baseDate,
+          startMin: 0,
+          endMin: 0,
+          tutorStatus: "TUTOR_ABSENT",
+          tutorAbsentReason: "Sick",
+          comments: null,
+          online: false,
+          actualRoomId: null,
+          ratingPreparedness: null,
+          ratingParticipation: null,
+          ratingUnderstanding: null,
+          ratingBehavior: null,
+          ratingProgress: null,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "EXCUSED_ABSENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1" },
+      ),
+    ).resolves.toBeDefined();
   });
 });

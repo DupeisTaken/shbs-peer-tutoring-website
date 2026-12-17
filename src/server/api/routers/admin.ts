@@ -264,7 +264,10 @@ import {
   reconcileManagementReviewNotifications,
 } from "~/server/notifications/create";
 import { standingFromCounts } from "~/lib/discipline";
-import { autoAbsenceCardTuteeIds } from "~/lib/attendance-submission";
+import {
+  autoAbsenceCardTuteeIds,
+  resolvePlannedSessionDurationMin,
+} from "~/lib/attendance-submission";
 import { resolveMergedSurvivorId, syncSessionFlag } from "~/server/crew/flags";
 import {
   finalizeDueOptOuts,
@@ -6774,7 +6777,11 @@ export const adminRouter = createTRPCRouter({
                 quarter: true,
                 month: true,
                 date: true,
-                pairing: { select: { subject: true } },
+                pairing: {
+                  select: { subject: true, startMin: true, endMin: true },
+                },
+                timeSlot: { select: { startMin: true, endMin: true } },
+                planningCohort: { select: { startMin: true, endMin: true } },
               },
             },
           },
@@ -6834,6 +6841,11 @@ export const adminRouter = createTRPCRouter({
             startMin: flag.session.startMin,
             endMin: flag.session.endMin,
             date: flag.session.date,
+            plannedDurationMin: resolvePlannedSessionDurationMin({
+              planningCohort: flag.session.planningCohort,
+              timeSlot: flag.session.timeSlot,
+              pairing: flag.session.pairing,
+            }),
           });
           await tx.session.update({
             where: { id: primaryId },

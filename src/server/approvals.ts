@@ -1,4 +1,5 @@
 import { enforceAssignmentQualification } from "./assignment-qualification";
+import { shCount } from "~/lib/service-hours";
 import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { discretionarySignupChange } from "./student-signup-management";
@@ -139,7 +140,14 @@ async function slotAttendance(client: TransactionDb, slotId: string) {
         where: {
           OR: [{ id: { in: blockIds } }, { mergeGroupId: { in: blockIds } }],
         },
-        select: { id: true, tutorId: true, startMin: true, endMin: true },
+        select: {
+          id: true,
+          tutorId: true,
+          startMin: true,
+          endMin: true,
+          shFactor: true,
+          shCount: true,
+        },
         orderBy: { id: "asc" },
       })
     : [];
@@ -401,14 +409,27 @@ export async function proposalAuthority(
       : null;
   if (slot?.active === false && input.active === true)
     restoresArchivedRecord = true;
+  const nextSlotDuration =
+    typeof input.startMin === "number" && typeof input.endMin === "number"
+      ? input.endMin - input.startMin
+      : null;
   const changesRecordedSlotAttendance =
     input.preserveHistory !== true &&
     !!slot &&
     (slot.startMin !== input.startMin || slot.endMin !== input.endMin) &&
-    (await slotAttendance(client, String(input.id))).some(
-      (session) =>
-        session.startMin !== input.startMin || session.endMin !== input.endMin,
-    );
+    (await slotAttendance(client, String(input.id))).some((session) => {
+      if (session.startMin === 0 && session.endMin === 0) {
+        return (
+          nextSlotDuration !== null &&
+          nextSlotDuration > 0 &&
+          session.shFactor > 0 &&
+          shCount(nextSlotDuration, session.shFactor) !== session.shCount
+        );
+      }
+      return (
+        session.startMin !== input.startMin || session.endMin !== input.endMin
+      );
+    });
   const code =
     operation === "admin.revokeRegistrationCode" && typeof input.id === "string"
       ? await client.registrationCode.findUnique({

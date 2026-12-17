@@ -68,6 +68,7 @@ export function patrolOverlapsSessionWindow(
   timeZone: string,
 ): boolean {
   if (
+    session.endMin <= session.startMin ||
     session.online ||
     !session.actualRoomId ||
     session.actualRoomId !== observation.roomId

@@ -109,6 +109,11 @@ export function cleanServiceHoursSum(value: number): number {
 /**
  * Convenience helper used by the attendance mutation: derives every stored field from the
  * raw submission inputs (the tutor's status + each tutee's attendance).
+ *
+ * When no actual session took place (stored as `00:00–00:00`, i.e. `startMin === 0` and
+ * `endMin === 0` so non-held records never collide with other sessions on the same day)
+ * yet the tutor still earns baseline credit (`factor > 0`, e.g. unexcused tutee no-show),
+ * `plannedDurationMin` supplies the scheduled duration for the 1× service-hour formula.
  */
 export function computeSessionHours(args: {
   tutorStatus: SessionTutorStatus;
@@ -116,13 +121,23 @@ export function computeSessionHours(args: {
   startMin: number;
   endMin: number;
   date: Date;
+  plannedDurationMin?: number | null;
 }): ComputedHours {
   const durationMin = args.endMin - args.startMin;
   const factor = sessionFactor(args.tutorStatus, args.tuteeStatuses);
+  const creditDurationMin =
+    args.startMin === 0 &&
+    args.endMin === 0 &&
+    factor === 1 &&
+    typeof args.plannedDurationMin === "number" &&
+    Number.isFinite(args.plannedDurationMin) &&
+    args.plannedDurationMin > 0
+      ? args.plannedDurationMin
+      : durationMin;
   return {
     durationMin,
     shFactor: factor,
-    shCount: shCount(durationMin, factor),
+    shCount: shCount(creditDurationMin, factor),
     month: monthKey(args.date),
   };
 }

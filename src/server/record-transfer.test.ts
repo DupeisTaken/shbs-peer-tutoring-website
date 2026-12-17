@@ -2041,6 +2041,26 @@ describe("Issue #1159: historical lifecycle guards across all 15+ child and refe
       /inactive tutee/i,
     ],
     [
+      "Session with 00:00–00:00 window and held shFactor >= 2",
+      file("Session", [
+        {
+          id: "invalid-zero-held",
+          date: pastTs,
+          startMin: 0,
+          endMin: 0,
+          durationMin: 0,
+          shCount: 2,
+          shFactor: 2,
+          month: "2024-09",
+          schoolYear: "24-25",
+          quarter: "Q1",
+          pairingId: "past-pair",
+          tutorId: "past-tutor",
+        },
+      ]),
+      /Times must satisfy 0 <= startMin < endMin <= 1440/i,
+    ],
+    [
       "Session sharing mergeGroupId with an active-term session",
       file("Session", [
         {

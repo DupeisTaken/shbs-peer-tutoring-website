@@ -118,41 +118,59 @@ export async function propagateSlotAttendance(
         });
       return { id, primary, members };
     });
-  const changed = blocks.filter((block) =>
+  const durationMin = window.endMin - window.startMin;
+  const isZeroNoSessionBlock = (block: (typeof blocks)[number]) =>
+    block.members.every(
+      (session) => session.startMin === 0 && session.endMin === 0,
+    );
+  const timedBlocks = blocks.filter((block) => !isZeroNoSessionBlock(block));
+  const changedTimed = timedBlocks.filter((block) =>
     block.members.some(
       (session) =>
         session.startMin !== window.startMin ||
         session.endMin !== window.endMin,
     ),
   );
+  // Non-held 00:00–00:00 blocks keep their zero window so they never collide with
+  // other sessions, while unexcused no-show blocks (shFactor > 0) still refresh
+  // their 1× baseline credit when the linked catalog slot duration changes.
+  const changedZeroCredit = blocks.filter(
+    (block) =>
+      isZeroNoSessionBlock(block) &&
+      block.primary.shFactor > 0 &&
+      shCount(durationMin, block.primary.shFactor) !== block.primary.shCount,
+  );
+  const changed = [...changedTimed, ...changedZeroCredit];
   if (!changed.length) return nativeSessions.length;
   const affectedIds = nativeSessions.map((session) => session.id);
   const days = [
     ...new Map(
-      blocks.map(({ primary }) => [
+      timedBlocks.map(({ primary }) => [
         `${primary.tutorId}:${primary.date.toISOString().slice(0, 10)}`,
         { tutorId: primary.tutorId, date: primary.date },
       ]),
     ).values(),
   ];
-  const otherSessions = await tx.session.findMany({
-    where: { id: { notIn: affectedIds }, OR: days },
-    select: {
-      id: true,
-      tutorId: true,
-      date: true,
-      startMin: true,
-      endMin: true,
-    },
-  });
-  // Validate the final state, including collisions between two blocks affected by the same
+  const otherSessions = days.length
+    ? await tx.session.findMany({
+        where: { id: { notIn: affectedIds }, OR: days },
+        select: {
+          id: true,
+          tutorId: true,
+          date: true,
+          startMin: true,
+          endMin: true,
+        },
+      })
+    : [];
+  // Validate the final state, including collisions between two timed blocks affected by the same
   // slot edit. Internal merged siblings share time legitimately and are compared as one block.
-  for (const block of changed) {
+  for (const block of changedTimed) {
     const sameDay = (row: { tutorId: string; date: Date }) =>
       row.tutorId === block.primary.tutorId &&
       row.date.getTime() === block.primary.date.getTime();
     if (
-      blocks.some((other) => other.id !== block.id && sameDay(other.primary)) ||
+      timedBlocks.some((other) => other.id !== block.id && sameDay(other.primary)) ||
       otherSessions.some(
         (other) =>
           sameDay(other) &&
@@ -168,21 +186,31 @@ export async function propagateSlotAttendance(
   }
 
   // The source locks also keep the old decision/deduction snapshot stable while
-  // recording which native flag evidence is being reconsidered.
+  // recording which native flag evidence is being reconsidered (only timed blocks
+  // whose clock window changed need flag reconsideration; 00:00–00:00 credit-only
+  // refreshes keep their window and attendance evidence untouched).
   const changedIds = changed.flatMap((block) =>
     block.members.map((session) => session.id),
   );
-  const flags = await tx.sessionFlag.findMany({
-    where: { sessionId: { in: changedIds } },
-  });
-  const adjustments = await tx.serviceHourAdjustment.findMany({
-    where: { id: { in: flags.map((flag) => `flag:${flag.id}`) } },
-  });
-  const durationMin = window.endMin - window.startMin;
-  await tx.session.updateMany({
-    where: { id: { in: changedIds } },
-    data: { ...window, durationMin },
-  });
+  const changedTimedIds = changedTimed.flatMap((block) =>
+    block.members.map((session) => session.id),
+  );
+  const flags = changedTimedIds.length
+    ? await tx.sessionFlag.findMany({
+        where: { sessionId: { in: changedTimedIds } },
+      })
+    : [];
+  const adjustments = flags.length
+    ? await tx.serviceHourAdjustment.findMany({
+        where: { id: { in: flags.map((flag) => `flag:${flag.id}`) } },
+      })
+    : [];
+  if (changedTimedIds.length) {
+    await tx.session.updateMany({
+      where: { id: { in: changedTimedIds } },
+      data: { ...window, durationMin },
+    });
+  }
   const primaryCredits = new Map<number, string[]>();
   for (const block of changed) {
     const credit = shCount(durationMin, block.primary.shFactor);
@@ -205,7 +233,7 @@ export async function propagateSlotAttendance(
       data: { shFactor: 0, shCount: 0 },
     });
   const flaggedIds = new Set(flags.map((flag) => flag.sessionId));
-  for (const block of changed) {
+  for (const block of changedTimed) {
     // Roomless/online records cannot gain discrepancy evidence; legacy flags still need clearing.
     if (
       flaggedIds.has(block.id) ||
@@ -235,6 +263,9 @@ export async function propagateSlotAttendance(
             durationMin,
             blockIds: changed.map((block) => block.id),
             sessionIds: changedIds,
+            timedBlockIds: changedTimed.map((block) => block.id),
+            timedSessionIds: changedTimedIds,
+            creditOnlyBlockIds: changedZeroCredit.map((block) => block.id),
           },
         }),
       ) as Prisma.InputJsonValue,
@@ -244,7 +275,30 @@ export async function propagateSlotAttendance(
     tx,
     "attendance_history_updated",
   );
-  if (heads.length)
+  if (heads.length) {
+    const enParts: string[] = [];
+    const zhParts: string[] = [];
+    if (changedTimed.length) {
+      const oldWindows = notificationList(
+        changedTimed.map(
+          ({ primary }) => `${clock(primary.startMin)}–${clock(primary.endMin)}`,
+        ),
+      );
+      enParts.push(
+        `${changedTimed.length} historical teaching block(s) changed from ${oldWindows} to ${clock(window.startMin)}–${clock(window.endMin)}. Attendance flags and linked deductions were reconsidered.`,
+      );
+      zhParts.push(
+        `${changedTimed.length} 个历史教学时段由 ${oldWindows} 改为 ${clock(window.startMin)}–${clock(window.endMin)}，考勤标记及关联扣分已重新核算。`,
+      );
+    }
+    if (changedZeroCredit.length) {
+      enParts.push(
+        `${changedZeroCredit.length} non-held unexcused-absence block(s) kept 00:00–00:00 and recalculated baseline service hours for the ${durationMin}-minute slot.`,
+      );
+      zhParts.push(
+        `${changedZeroCredit.length} 个未实际授课的无故缺席记录保持 00:00–00:00，并按 ${durationMin} 分钟时段重新计算了基础服务时数。`,
+      );
+    }
     await tx.notification.createMany({
       data: heads.map(({ id }) => ({
         userId: id,
@@ -255,14 +309,15 @@ export async function propagateSlotAttendance(
             count: changed.length,
           },
           {
-            en: `${changed.length} historical teaching block(s) changed from ${notificationList(changed.map(({ primary }) => `${clock(primary.startMin)}–${clock(primary.endMin)}`))} to ${clock(window.startMin)}–${clock(window.endMin)}. Attendance flags and linked deductions were reconsidered.`,
-            zh: `${changed.length} 个历史教学时段由 ${notificationList(changed.map(({ primary }) => `${clock(primary.startMin)}–${clock(primary.endMin)}`))} 改为 ${clock(window.startMin)}–${clock(window.endMin)}，考勤标记及关联扣分已重新核算。`,
+            en: enParts.join(" "),
+            zh: zhParts.join(""),
           },
         ),
-        body: `${changed.length} teaching block(s) were updated. Changed attendance flags and linked deductions were reconsidered.`,
+        body: enParts.join(" "),
         link: "/admin/audit",
       })),
     });
+  }
   return nativeSessions.length;
 }
 import { notificationInAppEvent } from "~/lib/notification-details";
