@@ -43,6 +43,7 @@ import {
   validatePanel,
 } from "~/server/interviews";
 import { planParticipantUserLocks } from "~/server/corrections/card";
+import { planAttendanceSubmissionDisciplineLocks } from "~/server/discipline/attendance-lock-plan";
 import {
   withIsolationScope,
   type TransactionDb,
@@ -4253,6 +4254,127 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1305 planAttendanceSubmissionDisciplineLocks is permutation-invariant, gates cleanly, and prevents User lock upgrades and multi-tutee lock inversions", () => {
+    const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+    );
+    const tuteeStatusArb = fc.constantFrom<TuteeAttendanceStatus>(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    fc.assert(
+      fc.property(
+        safeIdArb(2, 10),
+        fc.boolean(),
+        tutorStatusArb,
+        fc.array(
+          fc.record({
+            tuteeId: safeIdArb(2, 10),
+            status: tuteeStatusArb,
+          }),
+          { maxLength: 8 },
+        ),
+        fc.array(
+          fc.tuple(safeIdArb(2, 10), safeIdArb(2, 10)),
+          { maxLength: 8 },
+        ),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        fc.array(safeIdArb(2, 10), { maxLength: 8 }),
+        (
+          actorUserId,
+          disciplineEnabled,
+          tutorStatus,
+          tutees,
+          consolidationPairs,
+          activePairingCoTuteeIds,
+          ownerUserIds,
+        ) => {
+          const executionMap = new Map(consolidationPairs);
+          const plan = planAttendanceSubmissionDisciplineLocks({
+            actorUserId,
+            disciplineEnabled,
+            tutorStatus,
+            tutees,
+            executionIdByRawTuteeId: executionMap,
+            activePairingCoTuteeIds,
+            ownerUserIds,
+          });
+          const reversed = planAttendanceSubmissionDisciplineLocks({
+            actorUserId,
+            disciplineEnabled,
+            tutorStatus,
+            tutees: [...tutees].reverse(),
+            executionIdByRawTuteeId: executionMap,
+            activePairingCoTuteeIds: [...activePairingCoTuteeIds].reverse(),
+            ownerUserIds: [...ownerUserIds].reverse(),
+          });
+          expect(plan).toEqual(reversed);
+
+          const hasUnexcused =
+            disciplineEnabled &&
+            tutorStatus !== "TUTOR_ABSENT" &&
+            tutees.some((row) => row.status === "UNEXCUSED_ABSENT");
+
+          expect(plan.needsDisciplinePrelock).toBe(hasUnexcused);
+          if (!hasUnexcused) {
+            expect(plan.candidateAutoRedTuteeIds).toEqual([]);
+            expect(plan.syncExecutionTuteeIds).toEqual([]);
+            expect(plan.scopeTuteeIds).toEqual([]);
+            expect(plan.profileLockUserIds).toEqual([]);
+            expect(plan.userRowLocks).toEqual([
+              { userId: actorUserId, mode: "SHARE" },
+            ]);
+            return;
+          }
+
+          // Every lock set is strictly sorted and deduplicated
+          expect(plan.candidateAutoRedTuteeIds).toEqual(
+            [...new Set(plan.candidateAutoRedTuteeIds)].sort(),
+          );
+          expect(plan.syncExecutionTuteeIds).toEqual(
+            [...new Set(plan.syncExecutionTuteeIds)].sort(),
+          );
+          expect(plan.scopeTuteeIds).toEqual(
+            [...new Set(plan.scopeTuteeIds)].sort(),
+          );
+          expect(plan.profileLockUserIds).toEqual(
+            [...new Set(plan.profileLockUserIds)].sort(),
+          );
+          const rowIds = plan.userRowLocks.map((r) => r.userId);
+          expect(rowIds).toEqual([...new Set(rowIds)].sort());
+
+          // Scope covers every raw candidate, consolidated execution tutee, and active-pairing co-tutee
+          const scopeSet = new Set(plan.scopeTuteeIds);
+          for (const id of plan.candidateAutoRedTuteeIds) {
+            expect(scopeSet.has(id)).toBe(true);
+            expect(scopeSet.has(executionMap.get(id) ?? id)).toBe(true);
+          }
+          for (const id of plan.syncExecutionTuteeIds) {
+            expect(scopeSet.has(id)).toBe(true);
+          }
+          for (const id of activePairingCoTuteeIds) {
+            expect(scopeSet.has(id)).toBe(true);
+          }
+
+          // Actor locked once; FOR UPDATE dominates FOR SHARE when actor owns a target pairing
+          const ownerSet = new Set(ownerUserIds);
+          const actorLock = plan.userRowLocks.find(
+            (r) => r.userId === actorUserId,
+          );
+          expect(actorLock).toEqual({
+            userId: actorUserId,
+            mode: ownerSet.has(actorUserId) ? "UPDATE" : "SHARE",
+          });
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });
