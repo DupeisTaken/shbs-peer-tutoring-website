@@ -16,7 +16,17 @@ type Subject = {
   active: boolean;
 };
 type Level = { id: string; name: string };
-type Batch = { ids: string[]; active?: boolean; levelId?: string | null };
+export type ExpectedSubject = {
+  id: string;
+  levelId: string | null;
+  active: boolean;
+};
+type Batch = {
+  ids: string[];
+  expectedSubjects: ExpectedSubject[];
+  active?: boolean;
+  levelId?: string | null;
+};
 
 /** Filters are a view only. Keep selections visible in the summary, and intersect
  * them with current rows at submission so a batch never touches hidden courses. */
@@ -29,6 +39,7 @@ export function CourseCatalogueTable({
   viewReady = true,
   viewEnabled = true,
   ownsPageScroll = false,
+  reloadVersion = 0,
 }: {
   subjects: Subject[];
   levels: Level[];
@@ -39,6 +50,8 @@ export function CourseCatalogueTable({
   viewReady?: boolean;
   viewEnabled?: boolean;
   ownsPageScroll?: boolean;
+  /** Increment only after an explicit parent reload succeeds to refresh pinned selection baselines. */
+  reloadVersion?: number;
 }) {
   const t = useTranslations("courseCatalogue");
   const table = useTranslations("tablePatterns");
@@ -67,7 +80,30 @@ export function CourseCatalogueTable({
     ready: viewReady,
     enabled: ownsPageScroll && viewEnabled,
   });
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Pin each selected subject's baseline { id, levelId, active } at selection time so
+  // background refetches cannot silently replace the CAS token before explicit reload.
+  const [selected, setSelected] = useState<Map<string, ExpectedSubject>>(
+    () => new Map(),
+  );
+  const [syncedReloadVersion, setSyncedReloadVersion] = useState(reloadVersion);
+  if (reloadVersion !== syncedReloadVersion) {
+    setSyncedReloadVersion(reloadVersion);
+    if (selected.size > 0) {
+      const byId = new Map(subjects.map((subject) => [subject.id, subject]));
+      const next = new Map<string, ExpectedSubject>();
+      for (const id of selected.keys()) {
+        const latest = byId.get(id);
+        if (latest) {
+          next.set(id, {
+            id: latest.id,
+            levelId: latest.levelId,
+            active: latest.active,
+          });
+        }
+      }
+      setSelected(next);
+    }
+  }
   const [batchStatus, setBatchStatus] = useState("keep");
   const [batchLevel, setBatchLevel] = useState("keep");
   const query = search.trim().toLocaleLowerCase();
@@ -83,9 +119,8 @@ export function CourseCatalogueTable({
   const selectedIds = subjects
     .filter((s) => selected.has(s.id))
     .map((s) => s.id);
-  const visibleSelected = visible
-    .filter((s) => selected.has(s.id))
-    .map((s) => s.id);
+  const visibleSelectedSubjects = visible.filter((s) => selected.has(s.id));
+  const visibleSelected = visibleSelectedSubjects.map((s) => s.id);
   const allVisibleSelected =
     visible.length > 0 && visibleSelected.length === visible.length;
   const filtered = !!search || level !== "all" || status !== "all";
@@ -176,10 +211,19 @@ export function CourseCatalogueTable({
                 onChange={(e) => {
                   const checked = e.target.checked;
                   setSelected((current) => {
-                    const next = new Set(current);
+                    const next = new Map(current);
                     for (const s of visible) {
-                      if (checked) next.add(s.id);
-                      else next.delete(s.id);
+                      if (checked) {
+                        if (!next.has(s.id)) {
+                          next.set(s.id, {
+                            id: s.id,
+                            levelId: s.levelId,
+                            active: s.active,
+                          });
+                        }
+                      } else {
+                        next.delete(s.id);
+                      }
                     }
                     return next;
                   });
@@ -197,7 +241,7 @@ export function CourseCatalogueTable({
               type="button"
               className="btn-secondary min-h-11 lg:min-h-10"
               disabled={!selectedIds.length || pending}
-              onClick={() => setSelected(new Set())}
+              onClick={() => setSelected(new Map())}
             >
               {t("clearSelection")}
             </button>
@@ -209,14 +253,23 @@ export function CourseCatalogueTable({
                 e.preventDefault();
                 if (
                   pending ||
-                  !visibleSelected.length ||
+                  !visibleSelectedSubjects.length ||
                   (batchStatus === "keep" && batchLevel === "keep")
                 )
                   return;
-                const ids = visibleSelected;
+                const ids = visibleSelectedSubjects.map((s) => s.id);
+                const expectedSubjects = visibleSelectedSubjects.map(
+                  (s) =>
+                    selected.get(s.id) ?? {
+                      id: s.id,
+                      levelId: s.levelId,
+                      active: s.active,
+                    },
+                );
                 try {
                   await onApply({
                     ids,
+                    expectedSubjects,
                     ...(batchStatus !== "keep"
                       ? { active: batchStatus === "active" }
                       : {}),
@@ -224,10 +277,11 @@ export function CourseCatalogueTable({
                       ? { levelId: batchLevel === "none" ? null : batchLevel }
                       : {}),
                   });
-                  setSelected(
-                    (current) =>
-                      new Set([...current].filter((id) => !ids.includes(id))),
-                  );
+                  setSelected((current) => {
+                    const next = new Map(current);
+                    for (const id of ids) next.delete(id);
+                    return next;
+                  });
                 } catch {
                   /* The page displays mutation errors; retain selections for retry. */
                 }
@@ -309,9 +363,16 @@ export function CourseCatalogueTable({
                       onChange={(event) => {
                         const checked = event.target.checked;
                         setSelected((current) => {
-                          const next = new Set(current);
-                          if (checked) next.add(subject.id);
-                          else next.delete(subject.id);
+                          const next = new Map(current);
+                          if (checked) {
+                            next.set(subject.id, {
+                              id: subject.id,
+                              levelId: subject.levelId,
+                              active: subject.active,
+                            });
+                          } else {
+                            next.delete(subject.id);
+                          }
                           return next;
                         });
                       }}

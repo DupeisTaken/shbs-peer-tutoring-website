@@ -19,9 +19,11 @@ import {
   type ReviewedAction,
 } from "~/app/_components/ui/action-review";
 import { Button } from "~/app/_components/ui/button";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
+import { localizeAccountError } from "~/lib/account-error-message";
 import {
   SummaryTable,
   TableAction,
@@ -41,6 +43,7 @@ import { REFERENCE_STALE_TIME } from "~/lib/query";
  */
 export default function CrewPage() {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const nameFor = (name: string | null | undefined, username?: string | null) =>
     participantNameLabel(name, username, t("participantNames.unnamed"));
   const readOnly = useReadOnly();
@@ -50,6 +53,9 @@ export default function CrewPage() {
 
   const [reviewActive, setReviewActive] = useState(false);
   const [denied, setDenied] = useState(false);
+  const [conflictRefreshing, setConflictRefreshing] = useState(false);
+  const [conflictRefreshFailed, setConflictRefreshFailed] = useState(false);
+  const conflictRefreshInFlight = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
     name: string;
@@ -137,7 +143,11 @@ export default function CrewPage() {
         : []),
     ]);
 
-  const busy = review.busy || setStatus.isPending || deleteRecoveryBlocked;
+  const busy =
+    review.busy ||
+    setStatus.isPending ||
+    deleteRecoveryBlocked ||
+    conflictRefreshing;
 
   useSessionPageScroll({
     id: "crew-v1",
@@ -146,8 +156,30 @@ export default function CrewPage() {
   });
 
   const title = t("admin.crew.rosterHeading");
+  const refreshConflict = async () => {
+    if (conflictRefreshInFlight.current) return;
+    conflictRefreshInFlight.current = true;
+    setConflictRefreshing(true);
+    try {
+      await refreshReviewed();
+      setConflictRefreshFailed(false);
+      setStatus.reset?.();
+    } catch {
+      setConflictRefreshFailed(true);
+    } finally {
+      conflictRefreshInFlight.current = false;
+      setConflictRefreshing(false);
+    }
+  };
   const retry = () => {
-    void roster.refetch();
+    if (
+      !rosterDenied &&
+      (conflictRefreshFailed || setStatus.error?.data?.code === "CONFLICT")
+    ) {
+      void refreshConflict();
+      return;
+    }
+    void Promise.resolve(roster.refetch()).catch(() => undefined);
   };
 
   return (
@@ -189,6 +221,33 @@ export default function CrewPage() {
               onRetry={retry}
             />
           )}
+          {!readOnly &&
+            !rosterDenied &&
+            !review.alertActive &&
+            !(conflictRefreshFailed && !!roster.error) &&
+            setStatus.error &&
+            !queuedApprovalId(setStatus.error) &&
+            setStatus.error.data?.code === "CONFLICT" && (
+              <div className="mt-3">
+                <InlineNotice
+                  tone={conflictRefreshFailed ? "warning" : "error"}
+                  announcement="alert"
+                  action={
+                    <Button
+                      size="compact"
+                      disabled={busy || roster.isFetching}
+                      onClick={() => void refreshConflict()}
+                    >
+                      {t("actionReview.retry")}
+                    </Button>
+                  }
+                >
+                  {conflictRefreshFailed
+                    ? t("managementRecovery.refreshFailed", { section: title })
+                    : localizeAccountError(setStatus.error.message, locale)}
+                </InlineNotice>
+              </div>
+            )}
         </div>
         {!rosterDenied && roster.data !== undefined && (
           <SummaryTable sortable label={title}>
@@ -282,7 +341,11 @@ export default function CrewPage() {
                               !!roster.error ||
                               review.blocked(u.id + ":membership")
                             }
-                            onClick={() =>
+                            onClick={() => {
+                              const expectedProfileVersion = u.profileVersion;
+                              const expectedStatus = u.status;
+                              setConflictRefreshFailed(false);
+                              setStatus.reset?.();
                               openReview({
                                 key: u.id + ":membership",
                                 title: t("actionReview.crewEnableTitle", {
@@ -300,6 +363,11 @@ export default function CrewPage() {
                                   setStatus.mutateAsync({
                                     userId: u.id,
                                     status: "ACTIVE",
+                                    ...(typeof expectedProfileVersion ===
+                                    "number"
+                                      ? { expectedProfileVersion }
+                                      : {}),
+                                    expectedStatus,
                                   }),
                                 refresh: refreshReviewed,
                                 approvalId: queuedApprovalId,
@@ -307,8 +375,8 @@ export default function CrewPage() {
                                   <AcademicError message={message} />
                                 ),
                                 repeatAfterRefresh: true,
-                              })
-                            }
+                              });
+                            }}
                           >
                             {t("admin.crew.enable")}
                           </TableAction>
@@ -320,7 +388,11 @@ export default function CrewPage() {
                               !!roster.error ||
                               review.blocked(u.id + ":membership")
                             }
-                            onClick={() =>
+                            onClick={() => {
+                              const expectedProfileVersion = u.profileVersion;
+                              const expectedStatus = u.status;
+                              setConflictRefreshFailed(false);
+                              setStatus.reset?.();
                               openReview({
                                 key: u.id + ":membership",
                                 title: t("actionReview.crewDisableTitle", {
@@ -338,6 +410,11 @@ export default function CrewPage() {
                                   setStatus.mutateAsync({
                                     userId: u.id,
                                     status: "INACTIVE",
+                                    ...(typeof expectedProfileVersion ===
+                                    "number"
+                                      ? { expectedProfileVersion }
+                                      : {}),
+                                    expectedStatus,
                                   }),
                                 refresh: refreshReviewed,
                                 approvalId: queuedApprovalId,
@@ -345,8 +422,8 @@ export default function CrewPage() {
                                   <AcademicError message={message} />
                                 ),
                                 repeatAfterRefresh: true,
-                              })
-                            }
+                              });
+                            }}
                           >
                             {t("admin.crew.softRemove")}
                           </TableAction>

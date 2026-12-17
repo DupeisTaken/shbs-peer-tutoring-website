@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
         key: "AUTO_ASSIGN_ROOMS",
         enabled: true,
         pending: null as boolean | null,
+        revision: 2,
       },
     ],
   },
@@ -28,9 +29,10 @@ const state = vi.hoisted(() => ({
   loading: false,
   mutationError: null as null | {
     message: string;
-    data?: { approvalId?: string };
+    data?: { code?: string; approvalId?: string };
   },
   mutateAsync: vi.fn(),
+  resetMutation: vi.fn(),
   refetch: vi.fn(),
   nextRecruitmentInvalidate: vi.fn(),
   currentPeriodInvalidate: vi.fn(),
@@ -54,6 +56,7 @@ vi.mock("~/trpc/react", () => ({
         useMutation: () => ({
           mutateAsync: state.mutateAsync,
           error: state.mutationError,
+          reset: state.resetMutation,
         }),
       },
     },
@@ -68,12 +71,17 @@ beforeEach(() => {
   state.data = {
     canEdit: true,
     canApply: true,
-    features: [{ key: "AUTO_ASSIGN_ROOMS", enabled: true, pending: null }],
+    features: [
+      { key: "AUTO_ASSIGN_ROOMS", enabled: true, pending: null, revision: 2 },
+    ],
   };
   state.error = null;
   state.loading = false;
   state.mutationError = null;
   state.mutateAsync.mockReset().mockResolvedValue({});
+  state.resetMutation.mockReset().mockImplementation(() => {
+    state.mutationError = null;
+  });
   state.refetch.mockReset().mockResolvedValue({ isSuccess: true });
   state.nextRecruitmentInvalidate.mockReset().mockResolvedValue(undefined);
   state.currentPeriodInvalidate.mockReset().mockResolvedValue(undefined);
@@ -92,7 +100,12 @@ for (const [locale, catalog] of [
   ])(
     `${locale}: shows room automation $enabled with pending $pending without descriptive text or writes`,
     ({ enabled, pending, selected }) => {
-      state.data.features[0] = { key: "AUTO_ASSIGN_ROOMS", enabled, pending };
+      state.data.features[0] = {
+        key: "AUTO_ASSIGN_ROOMS",
+        enabled,
+        pending,
+        revision: 2,
+      };
       render(
         <NextIntlClientProvider locale={locale} messages={catalog}>
           <FeatureToggles />
@@ -134,6 +147,7 @@ it("keeps effective On distinct from pending Off and lets Head cancel the pendin
     expect(state.mutateAsync).toHaveBeenCalledWith({
       key: "AUTO_ASSIGN_ROOMS",
       enabled: true,
+      expectedRevision: 2,
     }),
   );
 });
@@ -171,7 +185,11 @@ it("refreshes both next-period identities after a mode save and retries failed d
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>("switch").disabled).toBe(false));
   expect(state.nextRecruitmentInvalidate).toHaveBeenCalledTimes(2);
   expect(state.currentPeriodInvalidate).toHaveBeenCalledTimes(2);
-  expect(state.mutateAsync).toHaveBeenCalledExactlyOnceWith({ key: "QUARTER_SYSTEM", enabled: false });
+  expect(state.mutateAsync).toHaveBeenCalledExactlyOnceWith({
+    key: "QUARTER_SYSTEM",
+    enabled: false,
+    expectedRevision: 2,
+  });
 });
 
 it("blocks same-tick duplicate submits until mutation and refresh finish", async () => {
@@ -264,4 +282,112 @@ it("does not render a feature state while the initial authorized query is loadin
   render(<FeatureToggles />, { wrapper });
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.getByText(messages.admin.program.loading)).toBeTruthy();
+});
+
+it("forwards expectedRevision: 0 for features without a persisted row (#1273)", async () => {
+  state.data.features[0] = {
+    key: "AUTO_ASSIGN_ROOMS",
+    enabled: true,
+    pending: null,
+    revision: 0,
+  };
+  render(<FeatureToggles />, { wrapper });
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() =>
+    expect(state.mutateAsync).toHaveBeenCalledWith({
+      key: "AUTO_ASSIGN_ROOMS",
+      enabled: false,
+      expectedRevision: 0,
+    }),
+  );
+});
+
+it("pins state and requires explicit read-only refresh on CONFLICT before unlocking toggles (#1273)", async () => {
+  const conflict = Object.assign(
+    new Error("This changed since you loaded it — refresh and try again."),
+    { data: { code: "CONFLICT" } },
+  );
+  state.mutateAsync.mockRejectedValueOnce(conflict);
+  const view = render(<FeatureToggles />, { wrapper });
+
+  const toggle = () => screen.getByRole<HTMLButtonElement>("switch");
+  fireEvent.click(toggle());
+
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "This changed since you loaded it",
+    ),
+  );
+  expect(toggle().disabled).toBe(true);
+  expect(state.refetch).not.toHaveBeenCalled();
+
+  // A background refetch updating server state MUST NOT silently adopt the new
+  // revision or unlock switches while the conflict remains unresolved.
+  state.data = {
+    canEdit: true,
+    canApply: true,
+    features: [
+      { key: "AUTO_ASSIGN_ROOMS", enabled: true, pending: false, revision: 5 },
+    ],
+  };
+  view.rerender(<FeatureToggles />);
+  expect(toggle().disabled).toBe(true);
+  expect(toggle().getAttribute("aria-checked")).toBe("true");
+
+  // Failed explicit refresh keeps the conflict lock and does not replay the write.
+  state.refetch.mockResolvedValueOnce({ isSuccess: false });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.program.features.retryRefresh,
+    }),
+  );
+  await waitFor(() => expect(state.refetch).toHaveBeenCalledTimes(1));
+  expect(toggle().disabled).toBe(true);
+  expect(state.mutateAsync).toHaveBeenCalledTimes(1);
+
+  // Successful explicit refresh adopts the fresh server revision and unlocks switches.
+  state.refetch.mockResolvedValueOnce({ isSuccess: true });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: messages.admin.program.features.retryRefresh,
+    }),
+  );
+  await waitFor(() => expect(toggle().disabled).toBe(false));
+  expect(toggle().getAttribute("aria-checked")).toBe("false");
+  expect(state.mutateAsync).toHaveBeenCalledTimes(1);
+  expect(state.resetMutation).toHaveBeenCalledTimes(1);
+
+  // Subsequent deliberate toggle sends the freshly loaded revision 5.
+  fireEvent.click(toggle());
+  await waitFor(() =>
+    expect(state.mutateAsync).toHaveBeenLastCalledWith({
+      key: "AUTO_ASSIGN_ROOMS",
+      enabled: true,
+      expectedRevision: 5,
+    }),
+  );
+});
+
+it("conceals conflicted switches immediately if authorization is denied (#1273)", async () => {
+  const conflict = Object.assign(
+    new Error("This changed since you loaded it — refresh and try again."),
+    { data: { code: "CONFLICT" } },
+  );
+  state.mutateAsync.mockRejectedValueOnce(conflict);
+  const view = render(<FeatureToggles />, { wrapper });
+  fireEvent.click(screen.getByRole("switch"));
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>("switch").disabled).toBe(true),
+  );
+  state.error = { message: "Denied", data: { code: "FORBIDDEN" } };
+  view.rerender(<FeatureToggles />);
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(
+    screen.getByText(
+      messages.managementRecovery.denied.replace(
+        "{section}",
+        messages.admin.program.features.heading,
+      ),
+    ),
+  ).toBeTruthy();
 });

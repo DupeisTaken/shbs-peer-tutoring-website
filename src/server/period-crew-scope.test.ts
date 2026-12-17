@@ -64,6 +64,62 @@ function mockDb(activeTerm: {
               suspendedAt: null,
               mergedIntoId: null,
               recoveryVoidedAt: null,
+              schoolDeparture: null,
+              sessionVersion: 0,
+              historyAccessRevision: 0,
+            });
+          }
+          if (where.id === "coord-1") {
+            return Promise.resolve({
+              id: "coord-1",
+              role: "COORDINATOR",
+              tutorId: null,
+              tutorAccessRevoked: false,
+              crewStatus: null,
+              canTranslate: false,
+              tuteeMember: false,
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              schoolDeparture: null,
+              sessionVersion: 0,
+              historyAccessRevision: 0,
+            });
+          }
+          if (where.id === "viewer-1") {
+            return Promise.resolve({
+              id: "viewer-1",
+              role: "VIEWER",
+              tutorId: null,
+              tutorAccessRevoked: false,
+              crewStatus: null,
+              canTranslate: false,
+              tuteeMember: false,
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              schoolDeparture: null,
+              sessionVersion: 0,
+              historyAccessRevision: 0,
+            });
+          }
+          if (where.id === "departed-observer-1") {
+            return Promise.resolve({
+              id: "departed-observer-1",
+              role: "TUTOR",
+              tutorId: "tutor-departed",
+              tutorAccessRevoked: false,
+              crewStatus: null,
+              canTranslate: false,
+              tuteeMember: false,
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+              schoolDeparture: {
+                reason: "GRADUATED",
+                observerRevoked: false,
+                tutorDerived: true,
+              },
               sessionVersion: 0,
               historyAccessRevision: 0,
             });
@@ -79,6 +135,7 @@ function mockDb(activeTerm: {
             suspendedAt: null,
             mergedIntoId: null,
             recoveryVoidedAt: null,
+            schoolDeparture: null,
             sessionVersion: 0,
             historyAccessRevision: 0,
           });
@@ -97,6 +154,7 @@ function mockDb(activeTerm: {
                   username: "crew1",
                   role: "TUTOR",
                   crewStatus: "ACTIVE",
+                  profileVersion: 6,
                   tutor: { englishName: "Crew One" },
                 },
               ]);
@@ -270,5 +328,42 @@ describe("crew semester service-hour scoping", () => {
     });
     expect(patrolAggregate).not.toHaveBeenCalled();
     expect(patrolGroupBy).not.toHaveBeenCalled();
+  });
+
+  it("exposes profileVersion on admin.crewRoster to non-observer staff and masks it from VIEWER and departed observers (#1274)", async () => {
+    const { db } = mockDb(
+      { id: "t-q2", schoolYear: "26-27", quarter: "Q2", name: "26-27 Q2" },
+      [{ id: "t-q1" }, { id: "t-q2" }],
+    );
+
+    for (const [id, role] of [
+      ["head-1", "HEAD"],
+      ["coord-1", "COORDINATOR"],
+    ] as const) {
+      const roster = await callerFor(db, id, role).admin.crewRoster();
+      expect(roster).toHaveLength(1);
+      expect(roster[0]).toEqual(
+        expect.objectContaining({
+          id: "crew-1",
+          status: "ACTIVE",
+          profileVersion: 6,
+        }),
+      );
+    }
+
+    for (const [id, role] of [
+      ["viewer-1", "VIEWER"],
+      ["departed-observer-1", "TUTOR"],
+    ] as const) {
+      const roster = await callerFor(db, id, role).admin.crewRoster();
+      expect(roster).toHaveLength(1);
+      expect(roster[0]).toEqual(
+        expect.objectContaining({
+          id: "crew-1",
+          status: "ACTIVE",
+        }),
+      );
+      expect("profileVersion" in roster[0]!).toBe(false);
+    }
   });
 });
