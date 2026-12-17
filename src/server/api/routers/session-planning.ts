@@ -32,6 +32,11 @@ import {
   readSchedulePollFingerprint,
   schedulePollFingerprintInput,
 } from "~/server/session-planning/poll-fingerprint";
+import {
+  excuseTuteeSession,
+  cancelTuteeSessionExcuse,
+  reviewTuteeSessionExcuse,
+} from "~/server/session-planning/tutee-excuse";
 
 const versioned = z.object({
   expectedVersion: z.number().int().positive(),
@@ -240,6 +245,36 @@ export const sessionPlanningRouter = createTRPCRouter({
     .input(versioned.extend({ cohortId: z.string().min(1) }))
     .mutation(({ ctx, input }) =>
       applyNewSessionSchedule(
+        ctx.db,
+        { id: ctx.session.user.id, tutorId: ctx.session.tutorId },
+        input,
+      ),
+    ),
+  excuseTuteeSession: protectedProcedure
+    .input(
+      z.object({
+        cohortId: z.string().min(1),
+        reason: z.string().trim().min(1).max(500),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      excuseTuteeSession(ctx.db, { id: ctx.session.user.id }, input),
+    ),
+  cancelTuteeSessionExcuse: protectedProcedure
+    .input(z.object({ cohortId: z.string().min(1) }))
+    .mutation(({ ctx, input }) =>
+      cancelTuteeSessionExcuse(ctx.db, { id: ctx.session.user.id }, input),
+    ),
+  reviewTuteeSessionExcuse: activeTutorProcedure
+    .input(
+      z.object({
+        excuseId: z.string().min(1),
+        decision: z.enum(["APPROVE", "REJECT"]),
+        note: z.string().trim().max(500).optional(),
+      }),
+    )
+    .mutation(({ ctx, input }) =>
+      reviewTuteeSessionExcuse(
         ctx.db,
         { id: ctx.session.user.id, tutorId: ctx.session.tutorId },
         input,

@@ -374,11 +374,36 @@ it("rejects non-increasing start/end times client-side including 00:00-00:00", a
   );
 });
 
-it("strips previously selected ratings and blank excused-absence state when switching to TUTOR_ABSENT", async () => {
+it("strips previously selected ratings and excused-absence state when switching to TUTOR_ABSENT", async () => {
   render(
     <QueryClientProvider client={client}>
-      <AttendanceForm occurrence={attendanceOccurrence} open onClose={vi.fn()} />
+      <AttendanceForm
+        occurrence={{
+          ...attendanceOccurrence,
+          tutees: [
+            {
+              id: "remaining",
+              name: "Remaining Learner",
+              excuse: {
+                id: "ex-1",
+                status: "EXCUSED",
+                isLate: false,
+                reason: "Family trip",
+                submittedAt: new Date("2026-10-24T07:00:00Z"),
+                reviewedAt: null,
+                reviewNote: null,
+              },
+            },
+          ],
+        }}
+        open
+        onClose={vi.fn()}
+      />
     </QueryClientProvider>,
+  );
+  fireEvent.change(
+    screen.getByLabelText("Remaining Learner tutor.attendance.tuteeAttendance"),
+    { target: { value: "PRESENT" } },
   );
   fill();
   fireEvent.change(

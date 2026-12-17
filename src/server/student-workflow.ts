@@ -83,8 +83,8 @@ import {
   hasEnoughTuteeAvailabilitySlots,
 } from "~/lib/student-signup";
 import { recordDomainAudit } from "./audit/evidence";
+import { getProgramTimingSettings } from "./program/timing-settings";
 import {
-  SUBJECT_DROP_COOLDOWN_DAYS,
   canReopenSubjectDrop,
   canRequestSubjectDrop,
   computeSubjectDropReopenEligibleAt,
@@ -1916,7 +1916,12 @@ export async function resolveStudentReview(
                 "This is the tutee's only remaining subject. Decline this drop request and review whole-period withdrawal instead.",
               );
             const now = new Date();
-            const reopenEligibleAt = computeSubjectDropReopenEligibleAt(now);
+            const timing = await getProgramTimingSettings(tx);
+            const dropCooldownDays = timing.subjectDropCooldownDays;
+            const reopenEligibleAt = computeSubjectDropReopenEligibleAt(
+              now,
+              dropCooldownDays,
+            );
             await tx.studentRequestReview.update({
               where: { id },
               data: {
@@ -1970,8 +1975,8 @@ export async function resolveStudentReview(
               row,
               "student_subject_drop_approved",
               {
-                en: `${name} dropped ${pairing.subject} (Tutor ${pairing.tutor.englishName}). Other subjects remain active. Reopening is available after ${SUBJECT_DROP_COOLDOWN_DAYS} days and resets matching priority.`,
-                zh: `${name} 已退出 ${pairing.subject}（辅导伙伴 ${pairing.tutor.englishName}），其他科目继续有效。${SUBJECT_DROP_COOLDOWN_DAYS} 天冷却期后可重新开启，并将重置匹配优先级。`,
+                en: `${name} dropped ${pairing.subject} (Tutor ${pairing.tutor.englishName}). Other subjects remain active. Reopening is available after ${dropCooldownDays} days and resets matching priority.`,
+                zh: `${name} 已退出 ${pairing.subject}（辅导伙伴 ${pairing.tutor.englishName}），其他科目继续有效。${dropCooldownDays} 天冷却期后可重新开启，并将重置匹配优先级。`,
               },
               member.pairingId,
               { entity: "StudentRequestReview", recordId: id },
@@ -2204,7 +2209,7 @@ export async function studentRequestRows(
       });
       if (!term) return [];
       const owned = userId ? await ownedStudentIds(tx, userId) : null;
-      const [rows, subjects, profiles, slots, signupSettingsBundle] =
+      const [rows, subjects, profiles, slots, signupSettingsBundle, timing] =
         await Promise.all([
           tx.studentSurvey.findMany({
             where: {
@@ -2232,7 +2237,11 @@ export async function studentRequestRows(
             orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
           }),
           getSignupSettingsBundle(tx),
+          getProgramTimingSettings(tx),
         ]);
+      const timingMeta: { subjectDropCooldownDays?: number } = {
+        subjectDropCooldownDays: timing.subjectDropCooldownDays,
+      };
       const reviewPairingIds = [
         ...new Set(
           rows.flatMap((row) =>
@@ -2392,6 +2401,7 @@ export async function studentRequestRows(
             .filter(
               (p): p is (typeof currentPairings)[number] => p !== undefined,
             ),
+          ...timingMeta,
           reviews: row.reviews.map((r) => {
             const assignment = r.pairingId
               ? (reviewPairingById.get(r.pairingId) ?? null)

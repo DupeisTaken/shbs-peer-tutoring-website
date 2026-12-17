@@ -45,6 +45,7 @@ export const approvalSummaryContexts: Record<string, readonly string[]> = {
   "program.setNotificationLocks": [],
   "program.setSecondaryEmailBinding": [],
   "program.setTimeZone": [],
+  "program.setTimingSettings": [],
   "schoolHours.save": [],
   "program.setSignupWindow": ["recruitmentAudience", "periodName", "timeZone"],
   "program.prepareNextRecruitment": ["audience"],

@@ -1696,7 +1696,7 @@ function ReviewCard({
   row,
   review,
 }: {
-  row: Pick<Row, "name">;
+  row: Pick<Row, "name" | "subjectDropCooldownDays">;
   review: Omit<
     Row["reviews"][number],
     "subjectId" | "subjectName" | "reopenEligibleAt" | "reopenedAt"
@@ -1824,7 +1824,9 @@ function ReviewCard({
                 ? t("approveAbortConsequences")
                 : review.kind === "SUBJECT_DROP"
                   ? t("approveSubjectDropConsequences", {
-                      days: SUBJECT_DROP_COOLDOWN_DAYS,
+                      days:
+                        row.subjectDropCooldownDays ??
+                        SUBJECT_DROP_COOLDOWN_DAYS,
                     })
                   : t("approveScheduleConsequences")
           }`}

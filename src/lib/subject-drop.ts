@@ -16,8 +16,11 @@ export type SubjectDropReviewLike = {
 };
 
 /** Compute the earliest timestamp a dropped subject may be reopened by the tutee. */
-export function computeSubjectDropReopenEligibleAt(approvedAt: Date): Date {
-  return new Date(approvedAt.getTime() + SUBJECT_DROP_COOLDOWN_MS);
+export function computeSubjectDropReopenEligibleAt(
+  approvedAt: Date,
+  cooldownDays: number = SUBJECT_DROP_COOLDOWN_DAYS,
+): Date {
+  return new Date(approvedAt.getTime() + cooldownDays * 24 * 60 * 60 * 1000);
 }
 
 /** True while an approved single-subject drop is actively locking that subject choice. */

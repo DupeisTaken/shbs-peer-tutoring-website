@@ -5,7 +5,6 @@ import type { Prisma } from "../../../../generated/prisma";
 import { isInterviewChairRole } from "~/lib/interview-chair";
 import { isOpenInterview } from "~/lib/interview-order";
 import {
-  MEETING_EXCUSE_CUTOFF_MS,
   canExcusePersonalMeeting,
   personalScheduleWindow,
   personalScheduleReadInput,
@@ -19,6 +18,8 @@ import {
 import { selfMeetingExcuseIds } from "~/server/meeting-excuse";
 import { assertFeatureEnabled, getFeatures } from "~/server/program/features";
 import { getProgramTimeZone } from "~/server/program/time-zone";
+import { getProgramTimingSettings } from "~/server/program/timing-settings";
+import { meetingExcuseCutoffMs } from "~/lib/program-timing";
 
 /** Independent reads keep one unavailable source from hiding the other sources.
  * Summaries deliberately omit the evidence/private fields owned by detail views. */
@@ -340,6 +341,9 @@ export const personalScheduleRouter = createTRPCRouter({
           select: { id: true, status: true, excusedAt: true },
         },
       } as const;
+      const timing = await getProgramTimingSettings(ctx.db);
+      const cutoffMinutes = timing.meetingExcuseCutoffMinutes;
+      const cutoffMs = meetingExcuseCutoffMs(cutoffMinutes);
       const [meetings, actionable] = await Promise.all([
         ctx.db.tutorMeeting.findMany({
           where: {
@@ -366,7 +370,7 @@ export const personalScheduleRouter = createTRPCRouter({
           ? ctx.db.tutorMeeting.findMany({
               where: {
                 date: {
-                  gte: new Date(now.getTime() + MEETING_EXCUSE_CUTOFF_MS),
+                  gte: new Date(now.getTime() + cutoffMs),
                   lt: endsBefore,
                 },
                 attendances: { none: { tutorId: ctx.session.tutorId } },
@@ -391,6 +395,7 @@ export const personalScheduleRouter = createTRPCRouter({
       );
       return {
         serverNow: now,
+        excuseCutoffMinutes: cutoffMinutes,
         window,
         appointments: events.items.map(({ attendances, ...meeting }) => {
           const own = attendances[0];
@@ -401,7 +406,8 @@ export const personalScheduleRouter = createTRPCRouter({
             excused,
             upcoming: meeting.date >= now,
             canExcuse:
-              (!own || excused) && canExcusePersonalMeeting(meeting.date, now),
+              (!own || excused) &&
+              canExcusePersonalMeeting(meeting.date, now, cutoffMinutes),
             startsAt: meeting.date,
             sortAt: meeting.date,
           };
@@ -452,9 +458,10 @@ export const personalScheduleRouter = createTRPCRouter({
           message: "Meeting not found.",
         });
       const own = meeting.attendances[0];
-      const selfExcuses = own
-        ? await selfMeetingExcuseIds(ctx.db, [own])
-        : new Set<string>();
+      const [selfExcuses, timing] = await Promise.all([
+        own ? selfMeetingExcuseIds(ctx.db, [own]) : Promise.resolve(new Set<string>()),
+        getProgramTimingSettings(ctx.db),
+      ]);
       const excused = !!own && selfExcuses.has(own.id);
       return {
         id: meeting.id,
@@ -464,8 +471,14 @@ export const personalScheduleRouter = createTRPCRouter({
         reason: own?.reason ?? null,
         excused,
         upcoming: meeting.date >= now,
+        excuseCutoffMinutes: timing.meetingExcuseCutoffMinutes,
         canExcuse:
-          (!own || excused) && canExcusePersonalMeeting(meeting.date, now),
+          (!own || excused) &&
+          canExcusePersonalMeeting(
+            meeting.date,
+            now,
+            timing.meetingExcuseCutoffMinutes,
+          ),
         serverNow: now,
       };
     }),

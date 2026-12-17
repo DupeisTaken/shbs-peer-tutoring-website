@@ -40,6 +40,9 @@ const state = vi.hoisted(() => ({
   formalize: vi.fn(),
   retryNotice: vi.fn(),
   refreshSchedule: vi.fn(),
+  excuseTuteeSession: vi.fn(),
+  cancelTuteeSessionExcuse: vi.fn(),
+  reviewTuteeSessionExcuse: vi.fn(),
   previewLocation: vi.fn(),
   invalidatePairings: vi.fn(),
   invalidateGroups: vi.fn(),
@@ -89,6 +92,15 @@ vi.mock("~/trpc/react", () => ({
       formalizeSplit: { useMutation: () => ({ mutateAsync: state.formalize }) },
       retryNotice: { useMutation: () => ({ mutateAsync: state.retryNotice }) },
       refreshSchedule: { useMutation: () => ({ mutateAsync: state.refreshSchedule }) },
+      excuseTuteeSession: {
+        useMutation: () => ({ mutateAsync: state.excuseTuteeSession }),
+      },
+      cancelTuteeSessionExcuse: {
+        useMutation: () => ({ mutateAsync: state.cancelTuteeSessionExcuse }),
+      },
+      reviewTuteeSessionExcuse: {
+        useMutation: () => ({ mutateAsync: state.reviewTuteeSessionExcuse }),
+      },
     },
   },
 }));
@@ -195,6 +207,7 @@ const sample = (): Agenda => ({
   windowStart: "2026-10-26",
   windowEnd: "2026-11-08",
   canTutorWrite: true,
+  tuteeExcuseCutoffHours: 24,
   rooms: [{ id: "room", name: "A101" }],
   schoolCalendarDays: [],
   tutoringPauses: [],
@@ -230,6 +243,9 @@ beforeEach(() => {
     state.formalize,
     state.retryNotice,
     state.refreshSchedule,
+    state.excuseTuteeSession,
+    state.cancelTuteeSessionExcuse,
+    state.reviewTuteeSessionExcuse,
   ])
     fn.mockReset().mockResolvedValue({ id: "saved" });
   state.invalidatePairings.mockReset().mockResolvedValue(undefined);
@@ -329,7 +345,7 @@ it.each(["en", "zh"] as const)(
   async (locale) => {
     const cohort = futureExtra();
     cohort.rescheduled = true;
-    cohort.tutees.push({ id: "other-tutee", name: "Another Tutee" });
+    cohort.tutees.push({ id: "other-tutee", name: "Another Tutee", excuse: null });
     show("tutor", locale);
     const text = locale === "en" ? en.sessionPlanning : zh.sessionPlanning;
     fireEvent.click(screen.getByRole("button", { name: text.cancelExtra }));
@@ -401,7 +417,7 @@ it.each(["regular", "started", "permission", "pending", "tutee"] as const)(
 
 it("keeps a rejected cancellation draft, admits one pending submit and recovers accepted writes with reads only", async () => {
   const cohort = futureExtra();
-  cohort.tutees.push({ id: "other-tutee", name: "Another Tutee" });
+  cohort.tutees.push({ id: "other-tutee", name: "Another Tutee", excuse: null });
   show();
   fireEvent.click(screen.getByRole("button", { name: messages.cancelExtra }));
   const dialog = within(screen.getByRole("dialog"));
@@ -907,7 +923,7 @@ it("conceals retained personal data after authoritative access loss", () => {
 
 it("reviews only the selected learner and never sends when allocation fails", async () => {
   state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
-  state.data!.cohorts[0]!.tutees.push({ id: "second", name: "Second Learner" });
+  state.data!.cohorts[0]!.tutees.push({ id: "second", name: "Second Learner", excuse: null });
   show();
   fireEvent.click(screen.getByRole("button", { name: messages.addExtra }));
   const dialog = within(screen.getByRole("dialog"));
@@ -1769,7 +1785,7 @@ it("keeps a mixed cohort attendance roster separate from the paused exception au
   state.data!.windowStart = "2099-01-01";
   state.data!.windowEnd = "2099-01-14";
   state.data!.cohorts = [{ ...attendanceOccurrence, date: "2099-01-01", canArrangeException: true,
-    tutees: [{ id: "remaining", name: "Remaining Learner" }],
+    tutees: [{ id: "remaining", name: "Remaining Learner", excuse: null }],
     pausedTutees: [{ id: "paused", name: "Paused Learner" }],
     startsAt: new Date("2099-01-01T07:00:00Z"), endsAt: new Date("2099-01-01T07:45:00Z") }];
   show();

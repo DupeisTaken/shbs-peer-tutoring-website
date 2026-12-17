@@ -233,6 +233,7 @@ export type StudentSessionBlockRow<
 > = {
   tuteeId?: string;
   status: TStatus;
+  absenceReason?: string | null;
   session: TSession;
 };
 
@@ -249,6 +250,7 @@ export type ConsolidatedStudentSessionBlock<
   blockKey: string;
   sessionIds: string[];
   status: TStatus;
+  absenceReason?: string | null;
   session: Omit<TSession, "mergeGroupId"> & {
     pairing: TSession["pairing"] & { subject: string };
   };
@@ -314,6 +316,9 @@ export function consolidateStudentSessionBlocks<
       blockKey,
       sessionIds,
       status: primary.status,
+      ...(primary.absenceReason !== undefined
+        ? { absenceReason: primary.absenceReason }
+        : {}),
       session: {
         ...sessionRest,
         pairing: {

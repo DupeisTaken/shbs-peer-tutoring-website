@@ -28,16 +28,16 @@ import {
   ParticipantName,
   participantNameLabel,
 } from "~/app/_components/participant-name";
+import {
+  allowedTutorAttendanceStatuses,
+  defaultTutorAttendanceStatus,
+  isEffectiveTuteeExcuse,
+} from "~/lib/tutee-excuse";
 import type { AgendaCohort } from "~/app/_components/session-agenda";
 
 const TUTOR_STATUS_VALUES = ["PRESENT", "TUTOR_ABSENT"] as const;
 const LIKERT_VALUES = [1, 2, 3, 4, 5] as const;
-const TUTEE_STATUS_VALUES = [
-  "PRESENT",
-  "EXCUSED_ABSENT",
-  "UNEXCUSED_ABSENT",
-] as const;
-type TuteeStatus = (typeof TUTEE_STATUS_VALUES)[number];
+type TuteeStatus = "PRESENT" | "EXCUSED_ABSENT" | "UNEXCUSED_ABSENT";
 const RATING_FIELDS = [
   "ratingPreparedness",
   "ratingParticipation",
@@ -203,7 +203,17 @@ export function AttendanceForm({
     onBusyChange?.(busy);
     return () => onBusyChange?.(false);
   }, [busy, onBusyChange]);
-  const [tuteeState, setTuteeState] = useState<Record<string, TuteeEntry>>({});
+  const [tuteeState, setTuteeState] = useState<Record<string, TuteeEntry>>(() =>
+    Object.fromEntries(
+      snapshot.tutees.map((learner) => [
+        learner.id,
+        {
+          status: defaultTutorAttendanceStatus(learner.excuse?.status),
+          reason: learner.excuse?.reason ?? "",
+        },
+      ]),
+    ),
+  );
   const [cards, setCards] = useState<Record<string, CardEntry>>({});
   const [online, setOnline] = useState(snapshot.online);
   const [actualRoomId, setActualRoomId] = useState(snapshot.roomId ?? "");
@@ -281,6 +291,7 @@ export function AttendanceForm({
   const selectedPairing = { id: snapshot.primaryPairingId };
   const unionTutees = snapshot.tutees.map((learner) => ({
     tuteeId: learner.id,
+    excuse: learner.excuse ?? null,
     tutee: {
       englishName: learner.name,
       user: null as { username: string | null } | null,
@@ -290,7 +301,8 @@ export function AttendanceForm({
     held &&
     unionTutees.some(
       (learner) =>
-        (tuteeState[learner.tuteeId]?.status ?? "PRESENT") === "PRESENT",
+        (tuteeState[learner.tuteeId]?.status ??
+          defaultTutorAttendanceStatus(learner.excuse?.status)) === "PRESENT",
     );
   const ratingsByField: Record<(typeof RATING_FIELDS)[number], unknown> = {
     ratingPreparedness,
@@ -310,18 +322,6 @@ export function AttendanceForm({
     return eMin <= sMin;
   })();
   const endTimeInvalid = endTimeMissing || endTimeInvalidRange;
-  const missingExcusedTuteeIds = new Set(
-    held
-      ? unionTutees
-          .filter((learner) => {
-            const entry = tuteeState[learner.tuteeId];
-            return (
-              entry?.status === "EXCUSED_ABSENT" && !entry.reason.trim()
-            );
-          })
-          .map((learner) => learner.tuteeId)
-      : [],
-  );
   const missingRatingFields = new Set(
     anyTuteePresent
       ? RATING_FIELDS.filter((field) => !ratingsByField[field])
@@ -383,15 +383,15 @@ export function AttendanceForm({
         };
       }
       const entry = tuteeState[learner.tuteeId] ?? {
-        status: "PRESENT" as TuteeStatus,
-        reason: "",
+        status: defaultTutorAttendanceStatus(learner.excuse?.status),
+        reason: learner.excuse?.reason ?? "",
       };
       return {
         tuteeId: learner.tuteeId,
         status: entry.status,
         absenceReason:
           entry.status === "EXCUSED_ABSENT"
-            ? entry.reason.trim() || undefined
+            ? (learner.excuse?.reason ?? (entry.reason.trim() || undefined))
             : undefined,
       };
     });
@@ -770,8 +770,16 @@ export function AttendanceForm({
               <div className="mt-1 space-y-2">
                 {unionTutees.map((t2) => {
                   const entry = tuteeState[t2.tuteeId];
-                  const status = entry?.status ?? "PRESENT";
+                  const status =
+                    entry?.status ??
+                    defaultTutorAttendanceStatus(t2.excuse?.status);
+                  const allowed = allowedTutorAttendanceStatuses(
+                    t2.excuse?.status,
+                  );
                   const standing = standingByTutee.get(t2.tuteeId);
+                  const hasActiveExcuse =
+                    isEffectiveTuteeExcuse(t2.excuse?.status) ||
+                    t2.excuse?.status === "PENDING_TUTOR";
                   return (
                     <div
                       key={t2.tuteeId}
@@ -818,61 +826,34 @@ export function AttendanceForm({
                           })
                         }
                       >
-                        {TUTEE_STATUS_VALUES.map((s) => (
+                        {allowed.map((s) => (
                           <option key={s} value={s}>
-                            {t(`tutor.attendance.tuteeStatusOpt.${s}`)}
+                            {t2.excuse?.status === "PENDING_TUTOR" &&
+                            s === "EXCUSED_ABSENT"
+                              ? t("tutor.attendance.approveLateExcuseOption")
+                              : t2.excuse?.status === "PENDING_TUTOR" &&
+                                  s === "UNEXCUSED_ABSENT"
+                                ? t("tutor.attendance.rejectLateExcuseOption")
+                                : t(`tutor.attendance.tuteeStatusOpt.${s}`)}
                           </option>
                         ))}
                       </select>
-                      {status === "EXCUSED_ABSENT" && (
-                        <div className="min-w-0 basis-full space-y-1">
-                          <label
-                            htmlFor={`attendance-excused-${t2.tuteeId}-reason`}
-                            className="label"
-                          >
-                            <span className="sr-only">
-                              {participantNameLabel(
-                                t2.tutee.englishName,
-                                t2.tutee.user?.username,
-                                t("participantNames.unnamed"),
-                              )}{" "}
-                            </span>
-                            {t("tutor.attendance.reasonRequired")}{" "}
-                            <FieldRequirement state="required" />
-                          </label>
-                          <input
-                            id={`attendance-excused-${t2.tuteeId}-reason`}
-                            className="input w-full min-w-0"
-                            aria-invalid={
-                              attempted &&
-                              missingExcusedTuteeIds.has(t2.tuteeId)
-                                ? true
-                                : undefined
-                            }
-                            aria-describedby={
-                              attempted &&
-                              missingExcusedTuteeIds.has(t2.tuteeId)
-                                ? `attendance-excused-${t2.tuteeId}-error`
-                                : undefined
-                            }
-                            value={entry?.reason ?? ""}
-                            onChange={(e) =>
-                              setTutee(t2.tuteeId, { reason: e.target.value })
-                            }
-                          />
-                          <FieldError
-                            id={`attendance-excused-${t2.tuteeId}-error`}
-                          >
-                            {attempted &&
-                            missingExcusedTuteeIds.has(t2.tuteeId)
-                              ? validationText("enterReason")
-                              : null}
-                          </FieldError>
+                      {hasActiveExcuse && t2.excuse && (
+                        <div className="min-w-0 basis-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                          <p className="font-medium text-slate-900">
+                            {t2.excuse.status === "PENDING_TUTOR"
+                              ? t("tutor.attendance.lateExcusePendingSummary")
+                              : t("tutor.attendance.selfExcusedSummary")}
+                          </p>
+                          <p className="mt-0.5 break-words">{t2.excuse.reason}</p>
                         </div>
                       )}
                     </div>
                   );
                 })}
+                <p className="muted text-xs">
+                  {t("tutor.attendance.selfExcuseHelp")}
+                </p>
               </div>
             </fieldset>
           )}

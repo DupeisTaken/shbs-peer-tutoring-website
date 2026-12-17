@@ -3870,6 +3870,7 @@ export const managementArticles: HelpArticle[] = [
       "src/app/_components/next-recruitment-settings.tsx",
       "src/app/_components/program-public-qr-links.tsx",
       "src/app/_components/program-time-zone-settings.tsx",
+      "src/app/_components/program-timing-settings.tsx",
     ],
     covers: [
       "current recruitment windows",
@@ -3877,6 +3878,7 @@ export const managementArticles: HelpArticle[] = [
       "next-period Tutor/Tutee preparation",
       "explicit clear opening",
       "program timezone",
+      "program deadlines and time intervals",
       "signup preview",
       "public signup QR",
     ],

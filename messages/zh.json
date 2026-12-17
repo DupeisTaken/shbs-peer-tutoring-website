@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "当前安排",
     "useNewSlotNext": "新时段",
     "useNewSlotHelp": "此操作会将本次辅导移至你的新常规时段，并通知学习伙伴。",
-    "useNewSlotConfirm": "确认改用新时段"
+    "useNewSlotConfirm": "确认改用新时段",
+    "excuseAbsence": "自助请假",
+    "editExcuse": "修改请假",
+    "cancelExcuse": "取消请假",
+    "submitExcuse": "提交请假",
+    "excuseReasonLabel": "请假原因",
+    "excuseReasonRequired": "请填写请假原因。",
+    "excuseOnTimeHelp": "提前至少 {hours} 小时提交将立即记为请假并通知辅导伙伴。",
+    "excuseLateHelp": "距辅导开始不足 {hours} 小时，此次逾期请假将发送给辅导伙伴审核；若未获批准，考勤中可能记为无故缺席。",
+    "tuteeExcuseActiveTitle": "已请假",
+    "tuteeExcusePendingTitle": "逾期请假待辅导伙伴审核",
+    "tuteeExcuseDeclinedTitle": "逾期请假未获批准",
+    "tuteeExcuseTutorNote": "辅导伙伴备注：{note}",
+    "approveExcuse": "批准请假",
+    "rejectExcuse": "拒绝请假",
+    "approveExcuseTitle": "批准逾期请假",
+    "rejectExcuseTitle": "拒绝逾期请假",
+    "approveExcuseHelp": "批准后，该学习伙伴本次缺席将记为请假并收到通知。",
+    "rejectExcuseHelp": "拒绝后，若该学习伙伴未到场，你可以在考勤中将其记为无故缺席。",
+    "excuseReviewNoteLabel": "备注"
   },
   "nextRecruitment": {
     "savedForTarget": "已为 {name} 保存开放时间。",
@@ -2790,7 +2809,12 @@
       "roomUsed": "使用的教室",
       "roomUnset": "分配的教室",
       "online": "线上进行",
-      "roomHelp": "请选择你实际使用的教室，以便与巡查记录对应。若本次不在教室进行，请选择“线上进行”。"
+      "roomHelp": "请选择你实际使用的教室，以便与巡查记录对应。若本次不在教室进行，请选择“线上进行”。",
+      "approveLateExcuseOption": "请假（批准逾期请假）",
+      "rejectLateExcuseOption": "无故缺席（拒绝逾期请假）",
+      "lateExcusePendingSummary": "学习伙伴提交了逾期请假（待你决定）",
+      "selfExcusedSummary": "学习伙伴已自助提交请假",
+      "selfExcuseHelp": "请假由学习伙伴在日程中自助提交；未提交请假的学习伙伴此处仅可选择“出勤”或“无故缺席”。"
     },
     "pairings": {
       "loading": "加载中…",
@@ -3681,7 +3705,16 @@
     "pagination": "分页",
     "page": "第 {page} 页",
     "calendarDestination": "在项目设置中管理学校日历",
-    "interviewFilters": "筛选面试"
+    "interviewFilters": "筛选面试",
+    "excuseReasonValue": "原因：{reason}",
+    "selfExcusedSessions": "自助请假记录",
+    "selfExcuseReviewNote": "辅导伙伴备注：{note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "已请假",
+      "APPROVED": "已批准",
+      "PENDING_TUTOR": "待辅导伙伴审核",
+      "REJECTED": "未获批准"
+    }
   },
   "survey": {
     "intro": "请提交辅导申请、验证邮箱并完成账号确认。较早提交的申请将优先安排。",
@@ -4434,7 +4467,8 @@
         "admin_batchCreateRoomUnavailabilities": "批量设置多间教室不可用时段",
         "admin_batchDeleteRoomUnavailabilities": "批量移除多间教室不可用时段",
         "admin_batchUpdateRoomUnavailabilities": "批量修改多间教室不可用时段",
-        "program_setSignupContactOptions": "更改学习伙伴报名联系方式与示例"
+        "program_setSignupContactOptions": "更改学习伙伴报名联系方式与示例",
+        "program_setTimingSettings": "更改项目截止时间与时间间隔"
       },
       "decisionRequestHelp": "“批准并执行”会按上方提案生效；“驳回”则不作任何更改。请填写简短说明。",
       "confirmPassword": "确认你的账号密码",
@@ -4710,7 +4744,8 @@
         "SchoolHoursSchedule": "学校报告计划",
         "SchoolHoursReport": "个人学校服务时数报告",
         "ProgramCalendarPolicyRevision": "辅导日期规则修订记录",
-        "RoomAllowedSlot": "教室可用时间段"
+        "RoomAllowedSlot": "教室可用时间段",
+        "SessionTuteeExcuse": "学习伙伴辅导请假"
       },
       "fields": {
         "importedAt": "导入时间",
@@ -5113,7 +5148,23 @@
         "allowedSlotIds": "可用时间段",
         "priorityAt": "匹配优先级时间",
         "reopenEligibleAt": "可重新开启时间",
-        "reopenedAt": "重新开启时间"
+        "reopenedAt": "重新开启时间",
+        "tuteeSessionExcuseCutoffHours": "学习伙伴辅导请假提前截止时间（小时）",
+        "meetingExcuseCutoffMinutes": "辅导伙伴会议请假提前截止时间（分钟）",
+        "sessionResponseWindowHours": "调课与加课方案回复期限（小时）",
+        "cardAppealWindowSchoolDays": "纪律卡片申诉期限（上课日）",
+        "subjectDropCooldownDays": "单科退出冷却期（天）",
+        "optOutCooldownDays": "退出申请冷却期（天）",
+        "signupVerificationWindowDays": "已匹配学习伙伴验证期限（天）",
+        "tuteeConsecutiveExcuseAlertThreshold": "连续请假无考勤提醒阈值",
+        "timingIntervalsVersion": "时间间隔设置版本",
+        "tuteeExcuses": "学习伙伴请假记录",
+        "sessionExcuses": "辅导请假记录",
+        "submittedById": "提交人",
+        "isLate": "逾期提交",
+        "submittedAt": "提交时间",
+        "cancelledAt": "取消时间",
+        "adminAlertedAt": "管理员提醒时间"
       },
       "enums": {
         "Role": {
@@ -5348,6 +5399,13 @@
           "CANCELLED": "已取消",
           "BLOCKED": "需要重新审核",
           "FAILED": "执行失败"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "已请假",
+          "PENDING_TUTOR": "待辅导伙伴审核",
+          "APPROVED": "已批准",
+          "REJECTED": "未获批准",
+          "CANCELLED": "已取消"
         }
       },
       "outcomes": {
@@ -7469,6 +7527,36 @@
       "title": "已退科目重新开放匹配",
       "body": "一位学习伙伴在冷却期后重新开启了已退出科目，排队优先级已重置。",
       "action": "查看匹配申请"
+    },
+    "tutee_session_excused": {
+      "title": "学习伙伴已请假",
+      "body": "有学习伙伴对即将开始的辅导提交了自助请假。请打开日程查看详情。",
+      "action": "查看辅导"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "逾期请假待审核",
+      "body": "有学习伙伴提交了逾期请假申请。请在日程中审核，或在填写考勤时决定。",
+      "action": "审核请假"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "学习伙伴已取消请假",
+      "body": "有学习伙伴取消了之前对即将开始辅导的请假。",
+      "action": "查看辅导"
+    },
+    "tutee_excuse_approved": {
+      "title": "请假已获批准",
+      "body": "辅导伙伴已批准你的逾期请假申请。",
+      "action": "查看日程"
+    },
+    "tutee_excuse_rejected": {
+      "title": "请假未获批准",
+      "body": "辅导伙伴未批准你的逾期请假申请。",
+      "action": "查看日程"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "连续请假无考勤提醒",
+      "body": "有学习伙伴已达到连续请假且无考勤记录的提醒阈值。",
+      "action": "查看学习伙伴名单"
     }
   },
   "requestAppeal": {
@@ -8470,7 +8558,7 @@
     "upcoming": "近期",
     "inProgress": "进行中",
     "completed": "已完成",
-    "excused": "缺席已获准",
+    "excused": "已请假",
     "voteRecorded": "已投票",
     "awaitingDecision": "等待决定",
     "awaitingAttendance": "等待记录考勤",
@@ -8478,7 +8566,11 @@
     "rescheduled": "已改期",
     "unavailable": "需要核对安排",
     "attendanceNeeded": "请记录考勤以完成本次辅导。",
-    "voteNeeded": "本次面试仍需你投票。"
+    "voteNeeded": "本次面试仍需你投票。",
+    "allExcused": "全体学习伙伴已请假",
+    "excusePending": "逾期请假待审核",
+    "excuseDeclined": "请假未获批准",
+    "excuseReviewNeeded": "请假待审核"
   },
   "unifiedSchedule": {
     "agenda": "我的日程",
@@ -9440,5 +9532,56 @@
     },
     "cleanStanding": "暂无有效纪律卡或退出记录。",
     "adminLinksLabel": "在管理后台中打开"
+  },
+  "programTiming": {
+    "title": "截止时间与时间间隔",
+    "help": "配置请假提前截止时间、回复期限、冷却期和考勤提醒阈值。",
+    "loading": "正在加载时间间隔设置…",
+    "save": "保存更改",
+    "saving": "正在保存…",
+    "saved": "时间间隔设置已保存。",
+    "readOnly": "仅管理人员可修改时间间隔设置。",
+    "rangeError": "请输入 {min} 到 {max} {unit} 之间的整数。",
+    "units": {
+      "hours": "小时",
+      "minutes": "分钟",
+      "schoolDays": "个上课日",
+      "days": "天",
+      "sessions": "次连续辅导"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "学习伙伴辅导请假提前截止时间",
+        "help": "学习伙伴无需辅导伙伴批准即可自助请假的提前小时数（填 0 表示辅导开始前随时可自助请假）。"
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "辅导伙伴会议请假提前截止时间",
+        "help": "辅导伙伴提交或取消会议自助请假的提前分钟数。"
+      },
+      "sessionResponseWindowHours": {
+        "label": "调课与加课方案回复期限",
+        "help": "调课、加课或取消方案通知送达后的回复小时数。"
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "纪律卡片申诉期限",
+        "help": "纪律卡片开出后学习伙伴可提交申诉的上课日数。"
+      },
+      "subjectDropCooldownDays": {
+        "label": "单科退出冷却期",
+        "help": "单科退出获批后学习伙伴可重新开启该科目的等待天数。"
+      },
+      "optOutCooldownDays": {
+        "label": "退出申请冷却期",
+        "help": "辅导伙伴或巡查成员退出申请可供管理员批准前的等待天数。"
+      },
+      "signupVerificationWindowDays": {
+        "label": "已匹配学习伙伴验证期限",
+        "help": "首次分配辅导伙伴后学习伙伴完成邮箱验证的天数。"
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "连续请假无考勤提醒阈值",
+        "help": "当学习伙伴连续请假且无考勤记录达到此次数时向管理员发送提醒。"
+      }
+    }
   }
 }

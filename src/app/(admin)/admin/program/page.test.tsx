@@ -40,6 +40,9 @@ vi.mock("~/app/_components/program-email-settings", () => ({
 vi.mock("~/app/_components/program-time-zone-settings", () => ({
   ProgramTimeZoneSettings: access.privateChild,
 }));
+vi.mock("~/app/_components/program-timing-settings", () => ({
+  ProgramTimingSettings: access.privateChild,
+}));
 vi.mock("~/app/_components/recruitment-settings", () => ({
   RecruitmentSettings: () => null,
 }));

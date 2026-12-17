@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { MEETING_EXCUSE_CUTOFF_MS } from "~/lib/personal-schedule";
 import { programDateKey } from "~/lib/program-time";
 import type { DomainDb } from "~/server/transactions";
 
@@ -34,12 +33,18 @@ type FingerprintRow = {
   hasTutorId: boolean;
   hasTuteePolicy: boolean;
   timeZone: string;
+  meetingExcuseCutoffMinutes: number;
+  tuteeSessionExcuseCutoffHours: number;
   // Agenda bucket aggregates
   cohortCount: bigint;
   cohortMaxUpdatedAt: Date | null;
   cohortVersionSum: bigint;
   cohortEndedScheduledCount: bigint;
   cohortStartedScheduledCount: bigint;
+  cohortPastTuteeExcuseCutoffCount: bigint;
+  excuseCount: bigint;
+  excuseMaxUpdatedAt: Date | null;
+  excuseVersionSum: bigint;
   participantCount: bigint;
   participantMaxUpdatedAt: Date | null;
   participantVersionSum: bigint;
@@ -147,7 +152,6 @@ export async function readSchedulePollFingerprint(
   const includeRecurring = isTutorRole && input.includeRecurringSchedule === true;
   const includeInterviews = isTutorRole && input.includeInterviews === true;
   const includeMeetings = isTutorRole && input.includeMeetings === true;
-  const meetingCutoffAt = new Date(now.getTime() + MEETING_EXCUSE_CUTOFF_MS);
   const expectedHistoryRevision = actor.historyAccessRevision ?? 0;
   const expectedSessionVersion = checkSessionVersion ? actor.sessionVersion! : 0;
 
@@ -220,6 +224,11 @@ export async function readSchedulePollFingerprint(
       WHERE ${!isTutorRole}
         AND COALESCE(spe."tuteeId", spp."tuteeId") IN (SELECT id FROM current_students)
     ),
+    timing_cfg AS MATERIALIZED (
+      SELECT
+        COALESCE((SELECT ps."meetingExcuseCutoffMinutes" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 45) AS "meetingExcuseCutoffMinutes",
+        COALESCE((SELECT ps."tuteeSessionExcuseCutoffHours" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 24) AS "tuteeSessionExcuseCutoffHours"
+    ),
     cohort_agg AS (
       SELECT
         COUNT(*)::bigint AS "cohortCount",
@@ -230,8 +239,28 @@ export async function readSchedulePollFingerprint(
         )::bigint AS "cohortEndedScheduledCount",
         COUNT(*) FILTER (
           WHERE c."startsAt" <= ${now} AND c.status = 'SCHEDULED'
-        )::bigint AS "cohortStartedScheduledCount"
+        )::bigint AS "cohortStartedScheduledCount",
+        COUNT(*) FILTER (
+          WHERE c.status = 'SCHEDULED'
+            AND (
+              (tc."tuteeSessionExcuseCutoffHours" <= 0 AND c."startsAt" <= ${now})
+              OR (
+                tc."tuteeSessionExcuseCutoffHours" > 0
+                AND c."startsAt" < (${now}::timestamp + make_interval(hours => tc."tuteeSessionExcuseCutoffHours"))
+              )
+            )
+        )::bigint AS "cohortPastTuteeExcuseCutoffCount"
       FROM "SessionPlanCohort" c
+      CROSS JOIN timing_cfg tc
+      WHERE c."planId" IN (SELECT id FROM visible_plans)
+    ),
+    excuse_agg AS (
+      SELECT
+        COUNT(*)::bigint AS "excuseCount",
+        MAX(e."updatedAt") AS "excuseMaxUpdatedAt",
+        COALESCE(SUM(e.version), 0)::bigint AS "excuseVersionSum"
+      FROM "SessionTuteeExcuse" e
+      JOIN "SessionPlanCohort" c ON c.id = e."cohortId"
       WHERE c."planId" IN (SELECT id FROM visible_plans)
     ),
     participant_agg AS (
@@ -447,7 +476,9 @@ export async function readSchedulePollFingerprint(
           SELECT COUNT(*) FILTER (WHERE m.date >= ${now})::bigint FROM "TutorMeeting" m
         ) ELSE 0::bigint END AS "meetingUpcomingCount",
         CASE WHEN ${includeMeetings} THEN (
-          SELECT COUNT(*) FILTER (WHERE m.date >= ${meetingCutoffAt})::bigint FROM "TutorMeeting" m
+          SELECT COUNT(*) FILTER (
+            WHERE m.date >= (${now}::timestamp + make_interval(mins => (SELECT tc."meetingExcuseCutoffMinutes" FROM timing_cfg tc)))
+          )::bigint FROM "TutorMeeting" m
         ) ELSE 0::bigint END AS "meetingExcusableCount",
         CASE WHEN ${includeMeetings} THEN (
           SELECT COALESCE(SUM(hashtext(m.id || ':' || m.title)::bigint), 0)::bigint FROM "TutorMeeting" m
@@ -497,11 +528,17 @@ export async function readSchedulePollFingerprint(
           AND pa.slug = 'tutee-policy'
       ) AS "hasTuteePolicy",
       COALESCE((SELECT ps."timeZone" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 'Asia/Shanghai') AS "timeZone",
+      tc."meetingExcuseCutoffMinutes",
+      tc."tuteeSessionExcuseCutoffHours",
       ca."cohortCount",
       ca."cohortMaxUpdatedAt",
       ca."cohortVersionSum",
       ca."cohortEndedScheduledCount",
       ca."cohortStartedScheduledCount",
+      ca."cohortPastTuteeExcuseCutoffCount",
+      exa."excuseCount",
+      exa."excuseMaxUpdatedAt",
+      exa."excuseVersionSum",
       pa."participantCount",
       pa."participantMaxUpdatedAt",
       pa."participantVersionSum",
@@ -565,7 +602,9 @@ export async function readSchedulePollFingerprint(
       ma."meetingAttendanceHashSum"
     FROM (SELECT 1) seed
     LEFT JOIN actor a ON true
+    CROSS JOIN timing_cfg tc
     CROSS JOIN cohort_agg ca
+    CROSS JOIN excuse_agg exa
     CROSS JOIN participant_agg pa
     CROSS JOIN session_agg sa
     CROSS JOIN request_agg ra
@@ -625,6 +664,7 @@ export async function readSchedulePollFingerprint(
   const agenda = digest([
     todayKey,
     row.timeZone,
+    row.tuteeSessionExcuseCutoffHours,
     row.tutorStatus,
     row.tutorRevoked,
     row.tuteeMember,
@@ -633,6 +673,10 @@ export async function readSchedulePollFingerprint(
     row.cohortVersionSum,
     row.cohortEndedScheduledCount,
     row.cohortStartedScheduledCount,
+    row.cohortPastTuteeExcuseCutoffCount,
+    row.excuseCount,
+    row.excuseMaxUpdatedAt,
+    row.excuseVersionSum,
     row.participantCount,
     row.participantMaxUpdatedAt,
     row.participantVersionSum,
@@ -691,6 +735,7 @@ export async function readSchedulePollFingerprint(
   if (activeTutor && includeMeetings) {
     result.meetings = digest([
       todayKey,
+      row.meetingExcuseCutoffMinutes,
       row.meetingsFeatureEnabled,
       row.meetingCount,
       row.meetingMaxDate,

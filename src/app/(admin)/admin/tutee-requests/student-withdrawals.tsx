@@ -91,6 +91,7 @@ export function StudentWithdrawals({
     name: string;
     kind: string;
     subject?: string | null;
+    subjectDropCooldownDays?: number;
     approve: boolean;
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -136,13 +137,18 @@ export function StudentWithdrawals({
         .map((review) => ({
           ...review,
           name: row.name,
+          subjectDropCooldownDays: row.subjectDropCooldownDays,
           subjectLabel:
             review.subjectName ?? review.assignment?.subject ?? null,
         })),
     ),
     ...(legacy.data ?? [])
       .filter((r) => r.kind === "STUDENT_ABORT")
-      .map((review) => ({ ...review, subjectLabel: null as string | null })),
+      .map((review) => ({
+        ...review,
+        subjectDropCooldownDays: undefined as number | undefined,
+        subjectLabel: null as string | null,
+      })),
   ].sort((a, b) => +new Date(b.createdAt) - +new Date(a.createdAt));
   const pending = reviews.filter((r) => r.state === "PENDING");
   const completed = reviews.filter((r) => r.state !== "PENDING");
@@ -243,6 +249,7 @@ export function StudentWithdrawals({
                         name: review.name,
                         kind: review.kind,
                         subject: review.subjectLabel,
+                        subjectDropCooldownDays: review.subjectDropCooldownDays,
                         approve: true,
                       })
                     }
@@ -317,7 +324,9 @@ export function StudentWithdrawals({
               ? workflow("denyConsequences")
               : decision.kind === "SUBJECT_DROP"
                 ? workflow("approveSubjectDropConsequences", {
-                    days: SUBJECT_DROP_COOLDOWN_DAYS,
+                    days:
+                      decision.subjectDropCooldownDays ??
+                      SUBJECT_DROP_COOLDOWN_DAYS,
                   })
                 : workflow("approveAbortConsequences")
           }`}

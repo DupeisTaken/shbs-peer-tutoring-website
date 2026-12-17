@@ -106,6 +106,9 @@ vi.mock("~/app/_components/program-email-settings", () => ({
 vi.mock("~/app/_components/program-time-zone-settings", () => ({
   ProgramTimeZoneSettings: () => null,
 }));
+vi.mock("~/app/_components/program-timing-settings", () => ({
+  ProgramTimingSettings: () => null,
+}));
 vi.mock("~/app/_components/program-public-qr-links", () => ({
   ProgramPublicQrLinks: () => null,
 }));

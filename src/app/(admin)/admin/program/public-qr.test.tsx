@@ -48,6 +48,9 @@ vi.mock("~/app/_components/program-email-settings", () => ({
 vi.mock("~/app/_components/program-time-zone-settings", () => ({
   ProgramTimeZoneSettings: state.privateChild,
 }));
+vi.mock("~/app/_components/program-timing-settings", () => ({
+  ProgramTimingSettings: state.privateChild,
+}));
 vi.mock("~/app/_components/program-calendar", () => ({
   ProgramCalendarSettings: state.privateChild,
 }));

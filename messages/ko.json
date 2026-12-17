@@ -205,7 +205,26 @@
     "useNewSlotCurrent": "현재 세션",
     "useNewSlotNext": "새 시간대",
     "useNewSlotHelp": "이 세션을 새 정기 시간대로 이동하고 학습 파트너에게 알립니다.",
-    "useNewSlotConfirm": "새 시간대로 이동"
+    "useNewSlotConfirm": "새 시간대로 이동",
+    "excuseAbsence": "사유 결석 신청",
+    "editExcuse": "사유 결석 수정",
+    "cancelExcuse": "사유 결석 취소",
+    "submitExcuse": "사유 결석 제출",
+    "excuseReasonLabel": "결석 사유",
+    "excuseReasonRequired": "결석 사유를 입력하세요.",
+    "excuseOnTimeHelp": "세션 시작 최소 {hours}시간 전에 제출하면 즉시 사유 결석으로 처리되며 튜터에게 알림이 전송됩니다.",
+    "excuseLateHelp": "세션 시작까지 {hours}시간 미만 남았습니다. 마감 후 결석 신청은 튜터 승인이 필요하며 거절 시 무단 결석으로 기록될 수 있습니다.",
+    "tuteeExcuseActiveTitle": "사유 결석 처리됨",
+    "tuteeExcusePendingTitle": "마감 후 결석 신청 (튜터 승인 대기)",
+    "tuteeExcuseDeclinedTitle": "마감 후 결석 신청 거절됨",
+    "tuteeExcuseTutorNote": "튜터 메모: {note}",
+    "approveExcuse": "결석 승인",
+    "rejectExcuse": "결석 거절",
+    "approveExcuseTitle": "마감 후 결석 승인",
+    "rejectExcuseTitle": "마감 후 결석 거절",
+    "approveExcuseHelp": "승인하면 출석 기록에 사유 결석으로 반영되며 튜티에게 알림이 전송됩니다.",
+    "rejectExcuseHelp": "거절하면 튜티가 불참할 경우 출석 양식에 무단 결석으로 기록할 수 있습니다.",
+    "excuseReviewNoteLabel": "메모"
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -2798,7 +2817,12 @@
       "roomUsed": "사용한 교실",
       "roomUnset": "배정된 교실",
       "online": "온라인 진행",
-      "roomHelp": "순찰 기록과 맞도록 실제로 사용한 교실을 선택하세요. 교실에서 진행하지 않았다면 ‘온라인 진행’을 선택하세요."
+      "roomHelp": "순찰 기록과 맞도록 실제로 사용한 교실을 선택하세요. 교실에서 진행하지 않았다면 ‘온라인 진행’을 선택하세요.",
+      "approveLateExcuseOption": "사유 결석 (마감 후 신청 승인)",
+      "rejectLateExcuseOption": "무단 결석 (마감 후 신청 거절)",
+      "lateExcusePendingSummary": "튜티가 마감 후 결석 신청을 제출함 (결정 대기)",
+      "selfExcusedSummary": "튜티가 사유 결석을 제출함",
+      "selfExcuseHelp": "사유 결석은 튜티가 일정에서 직접 제출합니다. 제출된 사유 결석이 없으면 여기에서는 출석 또는 무단 결석만 선택할 수 있습니다."
     },
     "pairings": {
       "loading": "불러오는 중…",
@@ -3681,7 +3705,16 @@
     "pagination": "페이지 탐색",
     "page": "{page}페이지",
     "calendarDestination": "프로그램 설정의 학사 일정",
-    "interviewFilters": "면접 필터"
+    "interviewFilters": "면접 필터",
+    "excuseReasonValue": "사유: {reason}",
+    "selfExcusedSessions": "사유 결석 기록",
+    "selfExcuseReviewNote": "튜터 메모: {note}",
+    "selfExcuseStatus": {
+      "EXCUSED": "사유 결석",
+      "APPROVED": "승인됨",
+      "PENDING_TUTOR": "튜터 검토 대기",
+      "REJECTED": "거절됨"
+    }
   },
   "survey": {
     "intro": "튜터링 신청을 제출하고 이메일 인증 후 계정 확인을 완료하세요. 먼저 제출한 신청이 우선됩니다.",
@@ -4434,7 +4467,8 @@
         "admin_batchCreateRoomUnavailabilities": "여러 교실에 사용 불가 시간대 일괄 설정",
         "admin_batchDeleteRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 삭제",
         "admin_batchUpdateRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 수정",
-        "program_setSignupContactOptions": "신청 연락 방법 및 예시 변경"
+        "program_setSignupContactOptions": "신청 연락 방법 및 예시 변경",
+        "program_setTimingSettings": "프로그램 마감 기한 및 시간 간격 변경"
       },
       "decisionRequestHelp": "'승인 및 적용'은 원래 신청을 거부하는 작업을 포함하여 제안된 작업을 실행합니다. '피드백과 함께 거부'는 이 제안을 거부하고 변경하지 않습니다. 어느 쪽이든 결정 사유를 메모에 작성하세요.",
       "confirmPassword": "계정 비밀번호 확인",
@@ -4710,7 +4744,8 @@
         "SchoolHoursSchedule": "학교 보고 일정",
         "SchoolHoursReport": "학교 제출용 개인 봉사시간 보고서",
         "ProgramCalendarPolicyRevision": "튜터링 날짜 정책 변경 기록",
-        "RoomAllowedSlot": "강의실 사용 가능 시간대"
+        "RoomAllowedSlot": "강의실 사용 가능 시간대",
+        "SessionTuteeExcuse": "튜티 세션 사유 결석"
       },
       "fields": {
         "importedAt": "가져온 시각",
@@ -5113,7 +5148,23 @@
         "allowedSlotIds": "사용 가능한 시간대",
         "priorityAt": "매칭 우선순위 시각",
         "reopenEligibleAt": "다시 열기 가능 시각",
-        "reopenedAt": "다시 열린 시각"
+        "reopenedAt": "다시 열린 시각",
+        "tuteeSessionExcuseCutoffHours": "튜티 세션 사유 결석 마감 (시간)",
+        "meetingExcuseCutoffMinutes": "회의 사유 결석 마감 (분)",
+        "sessionResponseWindowHours": "일정 제안 응답 기한 (시간)",
+        "cardAppealWindowSchoolDays": "카드 이의 제기 기한 (등교일)",
+        "subjectDropCooldownDays": "단일 과목 철회 대기 기간 (일)",
+        "optOutCooldownDays": "활동 중단 대기 기간 (일)",
+        "signupVerificationWindowDays": "튜티 인증 기한 (일)",
+        "tuteeConsecutiveExcuseAlertThreshold": "연속 사유 결석 알림 기준",
+        "timingIntervalsVersion": "시간 간격 버전",
+        "tuteeExcuses": "튜티 사유 결석",
+        "sessionExcuses": "세션 사유 결석",
+        "submittedById": "제출자",
+        "isLate": "마감 후 제출",
+        "submittedAt": "제출 시각",
+        "cancelledAt": "취소 시각",
+        "adminAlertedAt": "관리자 알림 시각"
       },
       "enums": {
         "Role": {
@@ -5348,6 +5399,13 @@
           "CANCELLED": "취소됨",
           "BLOCKED": "재검토 필요",
           "FAILED": "실행 실패"
+        },
+        "SessionTuteeExcuseStatus": {
+          "EXCUSED": "사유 결석",
+          "PENDING_TUTOR": "튜터 검토 대기",
+          "APPROVED": "승인됨",
+          "REJECTED": "거절됨",
+          "CANCELLED": "취소됨"
         }
       },
       "outcomes": {
@@ -7469,6 +7527,36 @@
       "title": "포기한 과목 다시 열림",
       "body": "학생이 대기 기간 후 이전에 포기했던 과목을 다시 열었습니다. 대기열 우선순위가 초기화되었습니다.",
       "action": "매칭 요청 확인"
+    },
+    "tutee_session_excused": {
+      "title": "튜티 사유 결석",
+      "body": "튜티가 예정된 세션에 사유 결석을 신청했습니다. 일정에서 자세한 내용을 확인하세요.",
+      "action": "세션 보기"
+    },
+    "tutee_late_excuse_requested": {
+      "title": "마감 후 결석 검토 필요",
+      "body": "튜티가 마감 후 결석 신청을 제출했습니다. 일정 또는 출석 기록에서 검토하세요.",
+      "action": "결석 검토"
+    },
+    "tutee_excuse_cancelled": {
+      "title": "튜티 사유 결석 취소",
+      "body": "튜티가 예정된 세션의 이전 사유 결석 신청을 취소했습니다.",
+      "action": "세션 보기"
+    },
+    "tutee_excuse_approved": {
+      "title": "사유 결석 승인됨",
+      "body": "튜터가 마감 후 결석 신청을 승인했습니다.",
+      "action": "일정 보기"
+    },
+    "tutee_excuse_rejected": {
+      "title": "사유 결석 거절됨",
+      "body": "튜터가 마감 후 결석 신청을 거절했습니다.",
+      "action": "일정 보기"
+    },
+    "tutee_consecutive_excused_absences": {
+      "title": "연속 사유 결석 알림",
+      "body": "튜티가 세션 기록 없이 연속 사유 결석 알림 기준에 도달했습니다.",
+      "action": "튜티 명단 확인"
     }
   },
   "requestAppeal": {
@@ -8470,7 +8558,7 @@
     "upcoming": "예정",
     "inProgress": "진행 중",
     "completed": "완료",
-    "excused": "사유가 인정된 결석",
+    "excused": "사유 결석",
     "voteRecorded": "투표 기록됨",
     "awaitingDecision": "결정 대기",
     "awaitingAttendance": "출석 기록 대기",
@@ -8478,7 +8566,11 @@
     "rescheduled": "일정 변경됨",
     "unavailable": "일정 검토 필요",
     "attendanceNeeded": "출석을 기록하여 이 수업을 완료하세요.",
-    "voteNeeded": "이 면접에 대한 투표가 아직 필요합니다."
+    "voteNeeded": "이 면접에 대한 투표가 아직 필요합니다.",
+    "allExcused": "모든 튜티 사유 결석",
+    "excusePending": "결석 승인 대기",
+    "excuseDeclined": "결석 거절됨",
+    "excuseReviewNeeded": "결석 검토 필요"
   },
   "unifiedSchedule": {
     "agenda": "내 일정",
@@ -9440,5 +9532,56 @@
     },
     "cleanStanding": "유효한 징계 카드나 탈퇴 기록이 없습니다.",
     "adminLinksLabel": "관리 페이지에서 열기"
+  },
+  "programTiming": {
+    "title": "마감 기한 및 시간 간격",
+    "help": "사전 통보 마감 시간, 응답 기한, 대기 기간 및 출석 알림 기준을 설정합니다.",
+    "loading": "시간 간격을 불러오는 중…",
+    "save": "변경 사항 저장",
+    "saving": "저장 중…",
+    "saved": "시간 간격 설정이 저장되었습니다.",
+    "readOnly": "관리자만 시간 간격 설정을 변경할 수 있습니다.",
+    "rangeError": "{min}에서 {max} {unit} 사이의 정수를 입력하세요.",
+    "units": {
+      "hours": "시간",
+      "minutes": "분",
+      "schoolDays": "등교일",
+      "days": "일",
+      "sessions": "회 연속"
+    },
+    "fields": {
+      "tuteeSessionExcuseCutoffHours": {
+        "label": "튜티 세션 사유 결석 마감",
+        "help": "튜티가 튜터 승인 없이 스스로 사유 결석을 제출할 수 있는 시작 전 시간(0은 시작 전 언제나 허용)."
+      },
+      "meetingExcuseCutoffMinutes": {
+        "label": "튜터 회의 사유 결석 마감",
+        "help": "튜터가 회의 사유 결석을 제출하거나 취소할 수 있는 시작 전 분 수."
+      },
+      "sessionResponseWindowHours": {
+        "label": "일정 변경 제안 응답 기한",
+        "help": "일정 변경, 추가 세션 또는 취소 제안 알림 발송 후 응답할 수 있는 시간."
+      },
+      "cardAppealWindowSchoolDays": {
+        "label": "경고 카드 이의 제기 기한",
+        "help": "경고 카드 발급 후 튜티가 이의를 제기할 수 있는 등교일 수."
+      },
+      "subjectDropCooldownDays": {
+        "label": "단일 과목 철회 대기 기간",
+        "help": "단일 과목 철회 승인 후 해당 과목을 다시 열 수 있을 때까지의 일수."
+      },
+      "optOutCooldownDays": {
+        "label": "활동 중단 대기 기간",
+        "help": "튜터 또는 순찰대 활동 중단 요청이 관리자 승인을 받을 수 있게 되는 일수."
+      },
+      "signupVerificationWindowDays": {
+        "label": "배정된 튜티 인증 기한",
+        "help": "첫 튜터 배정 후 튜티가 이메일 인증을 완료해야 하는 일수."
+      },
+      "tuteeConsecutiveExcuseAlertThreshold": {
+        "label": "연속 사유 결석 알림 기준",
+        "help": "세션 기록 없이 연속 사유 결석이 이 횟수에 도달하면 관리자에게 알립니다."
+      }
+    }
   }
 }

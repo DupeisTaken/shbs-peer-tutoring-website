@@ -173,6 +173,7 @@ const IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "program.setNotificationLocks",
   "program.setSecondaryEmailBinding",
   "program.setTimeZone",
+  "program.setTimingSettings",
   "program.setSignupWindow",
   "program.setFeaturePending",
   // School delivery owns namespace/account before schedule admission.
@@ -1516,6 +1517,8 @@ export const approvalRouter = createTRPCRouter({
                         initial.operation === "program.setSecondaryEmailBinding"
                       )
                         await lockEntity(tx, "secondary-email-binding-setting");
+                      if (initial.operation === "program.setTimingSettings")
+                        await lockEntity(tx, "program:timing-settings");
                       // Translation review race tests hold translation:destinations before updating
                       // reviewer/requester User rows; match N -> D -> account-profile -> User lock order.
                       if (initial.operation === "translationReview.decide")

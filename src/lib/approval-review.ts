@@ -264,6 +264,7 @@ const comparable = new Set([
   "admin.setUserRole",
   "admin.setUserCanTranslate",
   "program.setTimeZone",
+  "program.setTimingSettings",
   "program.setProfilePolicy",
   "i18n.setLanguageEnabled",
   "admin.setMemberships",
