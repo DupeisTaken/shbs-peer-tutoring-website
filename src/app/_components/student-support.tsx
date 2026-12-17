@@ -34,11 +34,21 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const [appealsViewDenied, setAppealsViewDenied] = useState(false);
   const [decideRefreshFailed, setDecideRefreshFailed] = useState(false);
   const [retryingDecideRefresh, setRetryingDecideRefresh] = useState(false);
+  const [saveRefreshFailed, setSaveRefreshFailed] = useState(false);
+  const [reloadingSetting, setReloadingSetting] = useState(false);
+  const [conflictBaselineShare, setConflictBaselineShare] = useState<
+    boolean | null
+  >(null);
+  const settingReloadInFlight = useRef(false);
+  const saveAdmitted = useRef(false);
+  const pendingExpectedShare = useRef<boolean | null>(null);
   const programFormat = useFormatter();
   const t = useTranslations("workflows");
   const interventions = useTranslations("admin.interventions");
   const recovery = useTranslations("participantRecovery");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
+  const profileCompletion = useTranslations("profileCompletion");
   const me = api.account.me.useQuery();
   const accountDenied =
     me.error?.data?.code === "FORBIDDEN" ||
@@ -142,9 +152,74 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
       !accountDenied &&
       (staff && panel === "appeals" ? !nextAppealsDenied : canReadFeedback),
   });
+  const refreshSharingSetting = async (fromSaveSuccess = false) => {
+    if (
+      settingReloadInFlight.current ||
+      (!fromSaveSuccess && saveAdmitted.current)
+    )
+      return;
+    settingReloadInFlight.current = true;
+    setReloadingSetting(true);
+    try {
+      const result = await setting.refetch?.();
+      if (result?.error || typeof result?.data !== "boolean") {
+        setSaveRefreshFailed(true);
+        return;
+      }
+      setSaveRefreshFailed(false);
+      setConflictBaselineShare(null);
+      save.reset?.();
+    } catch {
+      setSaveRefreshFailed(true);
+    } finally {
+      settingReloadInFlight.current = false;
+      setReloadingSetting(false);
+    }
+  };
   const save = api.student.setFeedbackSettings.useMutation({
-    onSuccess: () => setting.refetch(),
+    onSuccess: async () => {
+      pendingExpectedShare.current = null;
+      setConflictBaselineShare(null);
+      try {
+        await refreshSharingSetting(true);
+      } finally {
+        saveAdmitted.current = false;
+      }
+    },
+    onError: (error) => {
+      const attempted = pendingExpectedShare.current;
+      pendingExpectedShare.current = null;
+      saveAdmitted.current = false;
+      if (
+        !error?.data?.approvalId &&
+        error?.data?.code === "CONFLICT" &&
+        typeof attempted === "boolean"
+      ) {
+        setConflictBaselineShare(attempted);
+      }
+    },
+    onSettled: () => {
+      saveAdmitted.current = false;
+    },
   });
+  const saveConflict =
+    !save.error?.data?.approvalId && save.error?.data?.code === "CONFLICT";
+  const settingReady =
+    setting.isSuccess && !setting.error && typeof setting.data === "boolean";
+  const displayedShare =
+    saveConflict && typeof conflictBaselineShare === "boolean"
+      ? conflictBaselineShare
+      : settingReady
+        ? setting.data
+        : false;
+  const canToggleSharing =
+    !save.isPending &&
+    !reloadingSetting &&
+    !saveRefreshFailed &&
+    !saveConflict &&
+    settingReady &&
+    !me.error &&
+    ["HEAD", "ADMIN", "COORDINATOR"].includes(me.data?.role ?? "");
   const decideRefreshInFlight = useRef(false);
   const refreshAfterAppealDecision = async () => {
     if (decideRefreshInFlight.current) return;
@@ -229,23 +304,23 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                   <label className="flex min-h-11 items-center gap-3 lg:min-h-10">
                     <input
                       type="checkbox"
-                      checked={setting.data ?? false}
-                      disabled={
-                        save.isPending ||
-                        !setting.isSuccess ||
-                        !!me.error ||
-                        !["HEAD", "ADMIN", "COORDINATOR"].includes(
-                          me.data?.role ?? "",
-                        )
-                      }
+                      checked={displayedShare}
+                      disabled={!canToggleSharing}
                       onChange={(e) => {
                         if (
-                          !me.error &&
-                          ["HEAD", "ADMIN", "COORDINATOR"].includes(
-                            me.data?.role ?? "",
-                          )
+                          !canToggleSharing ||
+                          saveAdmitted.current ||
+                          settingReloadInFlight.current ||
+                          typeof setting.data !== "boolean"
                         )
-                          save.mutate({ share: e.target.checked });
+                          return;
+                        const expectedShare = setting.data;
+                        saveAdmitted.current = true;
+                        pendingExpectedShare.current = expectedShare;
+                        save.mutate({
+                          share: e.target.checked,
+                          expectedShare,
+                        });
                       }}
                     />
                     {me.data?.role === "COORDINATOR"
@@ -291,8 +366,12 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
                 action={
                   <Button
                     size="compact"
-                    disabled={setting.isFetching}
-                    onClick={() => void setting.refetch()}
+                    disabled={setting.isFetching || reloadingSetting}
+                    onClick={() =>
+                      void (saveConflict || saveRefreshFailed
+                        ? refreshSharingSetting()
+                        : setting.refetch())
+                    }
                   >
                     {recovery("retry")}
                   </Button>
@@ -468,6 +547,51 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
           {approvals("queuedBody")}
         </InlineNotice>
       )}
+      {saveConflict && (
+        <InlineNotice
+          tone="warning"
+          announcement={
+            setting.error && (!staff || panel === "feedback")
+              ? "status"
+              : "alert"
+          }
+          action={
+            <Button
+              size="compact"
+              disabled={reloadingSetting || setting.isFetching}
+              onClick={() => void refreshSharingSetting()}
+            >
+              {profileCompletion("reload")}
+            </Button>
+          }
+        >
+          <p>{errorRecovery("conflict")}</p>
+          {saveRefreshFailed && (
+            <p className="mt-1 text-sm">{recovery("refreshFailed")}</p>
+          )}
+        </InlineNotice>
+      )}
+      {!saveConflict && saveRefreshFailed && (
+        <InlineNotice
+          tone="warning"
+          announcement={
+            setting.error && (!staff || panel === "feedback")
+              ? "status"
+              : "alert"
+          }
+          action={
+            <Button
+              size="compact"
+              disabled={reloadingSetting || setting.isFetching}
+              onClick={() => void refreshSharingSetting()}
+            >
+              {recovery("retry")}
+            </Button>
+          }
+        >
+          {recovery("refreshFailed")}
+        </InlineNotice>
+      )}
       {decideRefreshFailed && (
         <InlineNotice
           tone="warning"
@@ -516,19 +640,25 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
             {query.error?.message}
           </InlineNotice>
         ))}
-      {((save.error?.data?.approvalId ? null : save.error) ??
+      {((save.error?.data?.approvalId || saveConflict ? null : save.error) ??
         (decide.error?.data?.approvalId ? null : decide.error)) && (
         <StatusToast
           tone="error"
           announcement="alert"
           onDismiss={() => {
-            save.reset?.();
-            decide.reset?.();
+            if (save.error && !save.error.data?.approvalId && !saveConflict) {
+              save.reset?.();
+            }
+            if (decide.error && !decide.error.data?.approvalId) {
+              decide.reset?.();
+            }
           }}
         >
           {
             (
-              (save.error?.data?.approvalId ? null : save.error) ??
+              (save.error?.data?.approvalId || saveConflict
+                ? null
+                : save.error) ??
               (decide.error?.data?.approvalId ? null : decide.error)
             )?.message
           }

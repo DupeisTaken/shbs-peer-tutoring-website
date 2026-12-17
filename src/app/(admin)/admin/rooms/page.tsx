@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { formatWeekday, hmToMin, minToHm } from "~/lib/time";
@@ -9,7 +9,7 @@ import { REFERENCE_STALE_TIME } from "~/lib/query";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
-import { ChoiceButton } from "~/app/_components/ui/button";
+import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import {
   FieldError,
   useFormValidation,
@@ -18,7 +18,7 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { RoomOrderEditor } from "~/app/_components/room-order-editor";
 import { PatrolOrderSection } from "~/app/_components/patrol-order-section";
-import { StatePanel } from "~/app/_components/ui/patterns";
+import { InlineNotice, StatePanel } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import {
   useSessionAccessDenied,
@@ -81,7 +81,7 @@ type BulkDraft = {
 type Feedback = { message: string; error?: boolean; requestId?: string } | null;
 type WriteError = {
   message: string;
-  data?: { approvalId?: string | null } | null;
+  data?: { approvalId?: string | null; code?: string | null } | null;
 };
 
 const EMPTY: Draft = { dayOfWeek: 1, start: "12:00", end: "13:00", reason: "" };
@@ -694,26 +694,33 @@ function SharedBlockedPeriodsCard({
  * feedback only: it never changes the list of live blocked periods. */
 function RoomCard({
   room,
+  roomsVersion,
   slots,
   sharedCounts,
   readOnly,
   coordinator,
   onChanged,
   onDeleted,
+  onReloadRooms,
   review,
   orderControls,
 }: {
   room: Room;
+  roomsVersion: number;
   slots: CatalogSlot[];
   sharedCounts: ReadonlyMap<string, number>;
   readOnly: boolean;
   coordinator: boolean;
   onChanged: () => Promise<unknown>;
   onDeleted: () => Promise<unknown>;
+  onReloadRooms: () => Promise<Room[]>;
   review: ReturnType<typeof useActionReview>;
   orderControls?: ReactNode;
 }) {
   const t = useTranslations("admin.rooms");
+  const recovery = useTranslations("managementRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
+  const academics = useTranslations("academics");
   const format = useFormatter();
   const locale = useLocale();
   const regionId = useId();
@@ -726,7 +733,25 @@ function RoomCard({
   const [availDraft, setAvailDraft] = useState<AvailabilityDraft | null>(null);
   const [removing, setRemoving] = useState<Block | null>(null);
   const [feedback, setFeedback] = useState<Feedback>(null);
+  const [preSaveSync, setPreSaveSync] = useState<{
+    propName: string;
+    version: number;
+  } | null>(null);
+  const [nameBaseline, setNameBaseline] = useState(room.name);
   const [name, setName] = useState(room.name);
+  const [renameConflict, setRenameConflict] = useState(false);
+  const [renameRefreshing, setRenameRefreshing] = useState(false);
+  const [reloadingName, setReloadingName] = useState(false);
+  const [renameReloadFailedVersion, setRenameReloadFailedVersion] = useState<
+    number | null
+  >(null);
+  const pendingRenameRef = useRef<{
+    committed: string;
+    fromProp: string;
+    fromVersion: number;
+  } | null>(null);
+  const renameAdmittedRef = useRef(false);
+  const reloadNameInFlightRef = useRef(false);
 
   const savedRestrict = room.restrictToAllowedSlots ?? false;
   const savedAllowedIds = (room.allowedSlots ?? []).map((entry) => entry.slotId);
@@ -795,7 +820,42 @@ function RoomCard({
     onSuccess,
     onError,
   });
-  const rename = api.admin.updateRoom.useMutation({ onSuccess, onError });
+  const rename = api.admin.updateRoom.useMutation({
+    onSuccess: async () => {
+      const pending = pendingRenameRef.current;
+      pendingRenameRef.current = null;
+      setRenameConflict(false);
+      setRenameReloadFailedVersion(null);
+      if (pending !== null) {
+        setPreSaveSync({
+          propName: pending.fromProp,
+          version: pending.fromVersion,
+        });
+        setNameBaseline(pending.committed);
+        setName(pending.committed);
+      }
+      setFeedback({ message: t("saved") });
+      setRenameRefreshing(true);
+      try {
+        await onChanged();
+      } catch {
+        // Refresh errors surface via the parent rooms query alert without replaying the rename.
+      } finally {
+        renameAdmittedRef.current = false;
+        setRenameRefreshing(false);
+      }
+    },
+    onError: (error: WriteError) => {
+      pendingRenameRef.current = null;
+      renameAdmittedRef.current = false;
+      if (!error.data?.approvalId && error.data?.code === "CONFLICT") {
+        setRenameConflict(true);
+        setRenameReloadFailedVersion(null);
+        return;
+      }
+      onError(error);
+    },
+  });
   const deleteRoom = api.admin.deleteRoom.useMutation();
   const busy =
     updateAvailability.isPending ||
@@ -804,6 +864,77 @@ function RoomCard({
     remove.isPending ||
     rename.isPending ||
     deleteRoom.isPending;
+
+  const nameDirty = name !== nameBaseline;
+  if (
+    preSaveSync !== null &&
+    (room.name !== preSaveSync.propName || roomsVersion !== preSaveSync.version)
+  ) {
+    setPreSaveSync(null);
+  }
+  const waitingForPostSaveProp =
+    preSaveSync !== null &&
+    room.name === preSaveSync.propName &&
+    roomsVersion === preSaveSync.version;
+  if (
+    !waitingForPostSaveProp &&
+    !nameDirty &&
+    !renameConflict &&
+    !rename.isPending &&
+    !renameRefreshing &&
+    room.name !== nameBaseline
+  ) {
+    setNameBaseline(room.name);
+    setName(room.name);
+  }
+
+  if (
+    renameReloadFailedVersion !== null &&
+    roomsVersion !== renameReloadFailedVersion
+  ) {
+    setRenameReloadFailedVersion(null);
+  }
+  const renameReloadFailed =
+    renameReloadFailedVersion !== null &&
+    roomsVersion === renameReloadFailedVersion;
+
+  const reloadRoomName = async () => {
+    if (
+      busy ||
+      renameRefreshing ||
+      reloadingName ||
+      review.blocked(room.id) ||
+      renameAdmittedRef.current ||
+      reloadNameInFlightRef.current
+    )
+      return;
+    const preReloadPropName = room.name;
+    const preReloadVersion = roomsVersion;
+    reloadNameInFlightRef.current = true;
+    setReloadingName(true);
+    setRenameReloadFailedVersion(null);
+    try {
+      const latestRooms = await onReloadRooms();
+      const latest = latestRooms.find((entry) => entry.id === room.id);
+      if (latest) {
+        setPreSaveSync(
+          latest.name === preReloadPropName
+            ? null
+            : { propName: preReloadPropName, version: preReloadVersion },
+        );
+        setNameBaseline(latest.name);
+        setName(latest.name);
+      }
+      setRenameConflict(false);
+      setFeedback(null);
+      rename.reset?.();
+    } catch {
+      setRenameReloadFailedVersion(preReloadVersion);
+    } finally {
+      reloadNameInFlightRef.current = false;
+      setReloadingName(false);
+    }
+  };
 
   const begin = (block?: Block) => {
     setRemoving(null);
@@ -1518,10 +1649,31 @@ function RoomCard({
                 className="mt-3 flex flex-wrap items-end gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!busy && name.trim()) {
-                    setFeedback(null);
-                    rename.mutate({ id: room.id, name: name.trim() });
-                  }
+                  const trimmed = name.trim();
+                  if (
+                    busy ||
+                    renameRefreshing ||
+                    reloadingName ||
+                    review.blocked(room.id) ||
+                    renameAdmittedRef.current ||
+                    reloadNameInFlightRef.current ||
+                    !trimmed ||
+                    trimmed === nameBaseline
+                  )
+                    return;
+                  setFeedback(null);
+                  setRenameReloadFailedVersion(null);
+                  renameAdmittedRef.current = true;
+                  pendingRenameRef.current = {
+                    committed: trimmed,
+                    fromProp: room.name,
+                    fromVersion: roomsVersion,
+                  };
+                  rename.mutate({
+                    id: room.id,
+                    name: trimmed,
+                    expectedName: nameBaseline,
+                  });
                 }}
               >
                 <label className="min-w-0 flex-1 text-sm font-medium">
@@ -1529,13 +1681,26 @@ function RoomCard({
                   <input
                     className={`input mt-1 ${control}`}
                     value={name}
+                    disabled={
+                      busy ||
+                      renameRefreshing ||
+                      reloadingName ||
+                      review.blocked(room.id)
+                    }
                     onChange={(event) => setName(event.target.value)}
                     required
                   />
                 </label>
                 <button
                   className={`btn-secondary ${control}`}
-                  disabled={busy || !name.trim() || name.trim() === room.name}
+                  disabled={
+                    busy ||
+                    renameRefreshing ||
+                    reloadingName ||
+                    review.blocked(room.id) ||
+                    !name.trim() ||
+                    name.trim() === nameBaseline
+                  }
                 >
                   {coordinator ? t("requestRename") : t("renameRoom")}
                 </button>
@@ -1564,6 +1729,35 @@ function RoomCard({
                   {coordinator ? t("requestDeleteRoom") : t("deleteRoom")}
                 </button>
               </form>
+              {renameConflict && (
+                <div className="mt-3 space-y-2">
+                  <InlineNotice
+                    tone="warning"
+                    announcement={feedback?.error ? "status" : "alert"}
+                    action={
+                      <Button
+                        size="compact"
+                        disabled={
+                          busy ||
+                          renameRefreshing ||
+                          reloadingName ||
+                          review.blocked(room.id)
+                        }
+                        onClick={() => void reloadRoomName()}
+                      >
+                        {academics("reload")}
+                      </Button>
+                    }
+                  >
+                    {errorRecovery("conflict")}
+                  </InlineNotice>
+                  {renameReloadFailed && (
+                    <p role="alert" className="text-sm text-red-600">
+                      {recovery("refreshFailed", { section: t("title") })}
+                    </p>
+                  )}
+                </div>
+              )}
             </details>
           )}
         </div>
@@ -1647,10 +1841,22 @@ export default function RoomsPage() {
       />
     );
 
+  const reloadRooms = async (): Promise<Room[]> => {
+    const result = await rooms.refetch();
+    if (!result?.isSuccess || !result.data) {
+      throw new Error(
+        result?.error?.message ??
+          recovery("loadFailed", { section: t("title") }),
+      );
+    }
+    return result.data;
+  };
+
   const renderRoom = (room: Room, orderControls?: ReactNode) => (
     <RoomCard
       key={room.id}
       room={room}
+      roomsVersion={rooms.dataUpdatedAt ?? 0}
       slots={timeSlots.data ?? []}
       sharedCounts={sharedCounts}
       readOnly={readOnly}
@@ -1658,6 +1864,7 @@ export default function RoomsPage() {
       review={review}
       orderControls={orderControls}
       onChanged={invalidate}
+      onReloadRooms={reloadRooms}
       onDeleted={() =>
         settleRefreshes([
           () => invalidateAndReport(utils.admin.rooms),

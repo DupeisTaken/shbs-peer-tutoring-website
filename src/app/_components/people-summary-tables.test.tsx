@@ -550,6 +550,7 @@ describe("people summary tables", () => {
       expect(state.reinstate).toHaveBeenCalledWith({
         userId: "viewer",
         reason: "Suspension appeal verified",
+        expectedProfileVersion: 1,
       }),
     );
     await within(reinstateDialog).findByText(en.actionReview.applied);
@@ -825,6 +826,7 @@ describe("people summary tables", () => {
       expect(state.crewStatus).toHaveBeenCalledWith({
         userId: "crew",
         status: "INACTIVE",
+        expectedStatus: "ACTIVE",
       }),
     );
     await waitFor(() =>

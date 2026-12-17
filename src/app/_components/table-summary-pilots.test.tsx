@@ -384,6 +384,13 @@ it("edits a complete time-slot draft in a dialog and keeps the summary unchanged
     startMin: 930,
     endMin: 960,
     active: false,
+    expectedSlot: {
+      label: "Monday block",
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 960,
+      active: true,
+    },
   });
 });
 
