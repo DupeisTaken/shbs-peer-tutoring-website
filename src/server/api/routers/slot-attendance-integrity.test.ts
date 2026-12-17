@@ -810,13 +810,38 @@ it.each(["slot", "attendance", "patrol"] as const)(
 );
 
 it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without colliding with held sessions, and preserves 1x planned credit for unexcused no-shows", async () => {
+  await db.term.createMany({
+    data: [
+      {
+        id: "integrity-term-2",
+        schoolYear: "26-27",
+        quarter: "Q2",
+        name: "Integrity term 2",
+        active: false,
+      },
+      {
+        id: "integrity-term-3",
+        schoolYear: "26-27",
+        quarter: "Q3",
+        name: "Integrity term 3",
+        active: false,
+      },
+      {
+        id: "integrity-term-4",
+        schoolYear: "26-27",
+        quarter: "Q4",
+        name: "Integrity term 4",
+        active: false,
+      },
+    ],
+  });
   await db.pairing.createMany({
     data: [
       {
         scheduleConfirmed: true,
         id: "pairing-excused",
         tutorId,
-        termId: "integrity-term",
+        termId: "integrity-term-2",
         subject: "Chemistry",
         timeSlotId: slotId,
         dayOfWeek: 1,
@@ -827,7 +852,7 @@ it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without
         scheduleConfirmed: true,
         id: "pairing-unexcused",
         tutorId,
-        termId: "integrity-term",
+        termId: "integrity-term-3",
         subject: "Physics",
         timeSlotId: slotId,
         dayOfWeek: 1,
@@ -838,7 +863,7 @@ it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without
         scheduleConfirmed: true,
         id: "pairing-held",
         tutorId,
-        termId: "integrity-term",
+        termId: "integrity-term-4",
         subject: "Biology",
         timeSlotId: slotId,
         dayOfWeek: 1,

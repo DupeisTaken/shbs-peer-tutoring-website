@@ -678,29 +678,43 @@ export const tutorRouter = createTRPCRouter({
         if (!exists) addWarning("room_missing");
       }
 
-      if (!noActualSession) {
-        const dayStart = new Date(`${dateKey}T00:00:00Z`);
-        const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-        const overlapping = await ctx.db.session.findFirst({
-          where: {
-            tutorId,
-            date: { gte: dayStart, lt: dayEnd },
-            startMin: { lt: endMin },
-            endMin: { gt: startMin },
-          },
-          select: {
-            id: true,
-            startMin: true,
-            endMin: true,
-            pairing: { select: { subject: true } },
-          },
-        });
-        if (overlapping) {
-          addWarning(
-            "overlapping_attendance",
-            `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`,
-          );
-        }
+      const dayStart = new Date(`${dateKey}T00:00:00Z`);
+      const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      const overlapping = await ctx.db.session.findFirst({
+        where: noActualSession
+          ? {
+              tutorId,
+              date: { gte: dayStart, lt: dayEnd },
+              pairingId: { in: allPairingIds },
+              // Distinct dated cohorts on the same pairing/day do not collide,
+              // while legacy unlinked (null cohort) records still match symmetrically.
+              ...(plannedContext
+                ? {
+                    OR: [
+                      { planningCohortId: null },
+                      { planningCohortId: plannedContext.cohortId },
+                    ],
+                  }
+                : {}),
+            }
+          : {
+              tutorId,
+              date: { gte: dayStart, lt: dayEnd },
+              startMin: { lt: endMin },
+              endMin: { gt: startMin },
+            },
+        select: {
+          id: true,
+          startMin: true,
+          endMin: true,
+          pairing: { select: { subject: true } },
+        },
+      });
+      if (overlapping) {
+        addWarning(
+          "overlapping_attendance",
+          `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`,
+        );
       }
 
       return { warnings: result };
@@ -1262,27 +1276,41 @@ export const tutorRouter = createTRPCRouter({
             }
           }
           let overlapDetail: string | null = null;
-          if (!noActualSession) {
-            const dayStart = new Date(`${dateKey}T00:00:00Z`);
-            const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-            const overlapping = await tx.session.findFirst({
-              where: {
-                tutorId,
-                date: { gte: dayStart, lt: dayEnd },
-                startMin: { lt: endMin },
-                endMin: { gt: startMin },
-              },
-              select: {
-                id: true,
-                startMin: true,
-                endMin: true,
-                pairing: { select: { subject: true } },
-              },
-            });
-            if (overlapping) {
-              warnings.add("overlapping_attendance");
-              overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
-            }
+          const dayStart = new Date(`${dateKey}T00:00:00Z`);
+          const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+          const overlapping = await tx.session.findFirst({
+            where: noActualSession
+              ? {
+                  tutorId,
+                  date: { gte: dayStart, lt: dayEnd },
+                  pairingId: { in: ordered.map((member) => member.id) },
+                  // Distinct dated cohorts on the same pairing/day do not collide,
+                  // while legacy unlinked (null cohort) records still match symmetrically.
+                  ...(plannedContext
+                    ? {
+                        OR: [
+                          { planningCohortId: null },
+                          { planningCohortId: plannedContext.cohortId },
+                        ],
+                      }
+                    : {}),
+                }
+              : {
+                  tutorId,
+                  date: { gte: dayStart, lt: dayEnd },
+                  startMin: { lt: endMin },
+                  endMin: { gt: startMin },
+                },
+            select: {
+              id: true,
+              startMin: true,
+              endMin: true,
+              pairing: { select: { subject: true } },
+            },
+          });
+          if (overlapping) {
+            warnings.add("overlapping_attendance");
+            overlapDetail = `${overlapping.pairing.subject} (${minToHm(overlapping.startMin)}–${minToHm(overlapping.endMin)})`;
           }
           // For sessions >= 5 minutes (or non-held 00:00–00:00 records with non-time
           // warnings such as missing room or schedule drift), auto-null service hours and
