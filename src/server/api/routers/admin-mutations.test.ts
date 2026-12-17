@@ -6,6 +6,9 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { db } from "~/server/db";
+import { lockPlannedRoomSchedule } from "~/server/room-bookings";
+import { lockSessionPlanning } from "~/server/session-planning";
+import { lockEntity } from "~/server/transactions";
 import { resetTestDatabase } from "~/test/db-reset";
 
 function makeSession(
@@ -1217,5 +1220,221 @@ describe("admin management queries & viewer masking", () => {
       preferredContact: null,
       message: null,
     });
+  });
+
+  it("requeueTutorTutees and setUserCanTutor(canTutor: false) serialize cleanly with room/session-planning/tutee locks without deadlock and preserve superseded pairings (#1325, #1330)", async () => {
+    const activeTerm = await db.term.create({
+      data: {
+        schoolYear: "26-27",
+        quarter: "Q1",
+        name: "26-27 Q1",
+        active: true,
+      },
+    });
+    const [tutorA, tutorB, tutee1, tutee2, tuteeSuperseded] = await Promise.all([
+      db.tutor.create({
+        data: { englishName: "Tutor A", status: "OPTED_OUT" },
+      }),
+      db.tutor.create({
+        data: { englishName: "Tutor B", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Learner 1", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Learner 2", status: "ACTIVE" },
+      }),
+      db.tutee.create({
+        data: { englishName: "Superseded Learner", status: "ACTIVE" },
+      }),
+    ]);
+    const linkedStaff = await db.user.create({
+      data: {
+        id: "staff-with-tutor",
+        name: "Staff Tutor",
+        email: "staff-tutor@example.test",
+        role: "ADMIN",
+        tutorId: tutorB.id,
+        emailVerifiedAt: new Date(),
+      },
+    });
+
+    const [currentA, supersededA, successorA, currentB] = await Promise.all([
+      db.pairing.create({
+        data: {
+          tutorId: tutorA.id,
+          termId: activeTerm.id,
+          subject: "Calculus",
+          dayOfWeek: 1,
+          startMin: 900,
+          endMin: 960,
+          scheduleConfirmed: true,
+          tutees: { create: [{ tuteeId: tutee1.id }] },
+        },
+      }),
+      db.pairing.create({
+        data: {
+          tutorId: tutorA.id,
+          termId: activeTerm.id,
+          subject: "Physics",
+          dayOfWeek: 2,
+          startMin: 900,
+          endMin: 960,
+          scheduleConfirmed: true,
+          tutees: { create: [{ tuteeId: tuteeSuperseded.id }] },
+        },
+      }),
+      db.pairing.create({
+        data: {
+          tutorId: tutorB.id,
+          termId: activeTerm.id,
+          subject: "Physics",
+          dayOfWeek: 4,
+          startMin: 900,
+          endMin: 960,
+          scheduleConfirmed: true,
+          tutees: { create: [{ tuteeId: tuteeSuperseded.id }] },
+        },
+      }),
+      db.pairing.create({
+        data: {
+          tutorId: tutorB.id,
+          termId: activeTerm.id,
+          subject: "Chemistry",
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 960,
+          scheduleConfirmed: true,
+          tutees: { create: [{ tuteeId: tutee2.id }] },
+        },
+      }),
+    ]);
+    await db.pairingExecutionSuccessor.create({
+      data: {
+        sourcePairingId: supersededA.id,
+        targetPairingId: successorA.id,
+        receiptId: "synthetic-transfer-1330",
+        effectiveAt: new Date("2026-09-01T00:00:00Z"),
+      },
+    });
+
+    // 1. Barrier-serialized race for requeueTutorTutees against planned-room-schedule:
+    // proves requeueTutorTutees blocks on planned-room-schedule rather than bypassing it.
+    const requeueOrder: string[] = [];
+    let roomLockHeld!: () => void;
+    let releaseRoomLock!: () => void;
+    const roomLockReady = new Promise<void>((r) => {
+      roomLockHeld = r;
+    });
+    const roomLockDone = new Promise<void>((r) => {
+      releaseRoomLock = r;
+    });
+
+    const roomBarrier = db.$transaction(async (tx) => {
+      await lockPlannedRoomSchedule(tx);
+      roomLockHeld();
+      await roomLockDone;
+      await lockSessionPlanning(tx);
+      await lockEntity(tx, `tutee:${tutee1.id}`);
+      requeueOrder.push("barrier-committed");
+      return true;
+    });
+
+    await roomLockReady;
+    let requeueSettled = false;
+    const requeuePromise = callerFor(adminSession)
+      .admin.requeueTutorTutees({ tutorId: tutorA.id })
+      .then((res) => {
+        requeueSettled = true;
+        requeueOrder.push("requeue-completed");
+        return res;
+      });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(requeueSettled).toBe(false);
+    releaseRoomLock();
+
+    const [roomWriterOk, requeueResult] = await Promise.all([
+      roomBarrier,
+      requeuePromise,
+    ]);
+    expect(roomWriterOk).toBe(true);
+    expect(requeueOrder).toEqual(["barrier-committed", "requeue-completed"]);
+    expect(requeueResult).toEqual({ ok: true, requeued: 1 });
+    expect(
+      await db.pairingTutee.count({ where: { pairingId: currentA.id } }),
+    ).toBe(0);
+    // Superseded active-term pairing on tutorA was preserved intact.
+    expect(
+      await db.pairingTutee.count({ where: { pairingId: supersededA.id } }),
+    ).toBe(1);
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: tutee1.id } })).status,
+    ).toBe("PENDING");
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: tuteeSuperseded.id } }))
+        .status,
+    ).toBe("ACTIVE");
+
+    // 2. Barrier-serialized race for setUserCanTutor(canTutor: false) against
+    // session-planning -> Tutor FOR SHARE (the exact transferredPlanIsCurrent AB-BA
+    // deadlock vector) + tutor:<id> + sorted tutee:* locks.
+    const disableOrder: string[] = [];
+    let plannerLockHeld!: () => void;
+    let releasePlannerLock!: () => void;
+    const plannerLockReady = new Promise<void>((r) => {
+      plannerLockHeld = r;
+    });
+    const plannerLockDone = new Promise<void>((r) => {
+      releasePlannerLock = r;
+    });
+    const sortedTutees = [tutee2.id, tuteeSuperseded.id].sort();
+
+    const plannerBarrier = db.$transaction(async (tx) => {
+      await lockSessionPlanning(tx);
+      plannerLockHeld();
+      await plannerLockDone;
+      // Exact AB-BA deadlock probe: if setUserCanTutor had taken UPDATE "Tutor"
+      // before lockSessionPlanning, this FOR SHARE would deadlock immediately.
+      await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${tutorB.id} FOR SHARE`;
+      await lockEntity(tx, `tutor:${tutorB.id}`);
+      for (const id of sortedTutees) {
+        await lockEntity(tx, `tutee:${id}`);
+      }
+      disableOrder.push("planner-committed");
+      return true;
+    });
+
+    await plannerLockReady;
+    let disableSettled = false;
+    const disablePromise = callerFor(adminSession)
+      .admin.setUserCanTutor({
+        userId: linkedStaff.id,
+        canTutor: false,
+      })
+      .then((res) => {
+        disableSettled = true;
+        disableOrder.push("disable-completed");
+        return res;
+      });
+    await new Promise((r) => setTimeout(r, 60));
+    expect(disableSettled).toBe(false);
+    releasePlannerLock();
+
+    const [plannerWriterOk, disableResult] = await Promise.all([
+      plannerBarrier,
+      disablePromise,
+    ]);
+    expect(plannerWriterOk).toBe(true);
+    expect(disableOrder).toEqual(["planner-committed", "disable-completed"]);
+    expect(disableResult).toEqual({ ok: true, linked: false });
+    expect(
+      await db.pairingTutee.count({ where: { pairingId: currentB.id } }),
+    ).toBe(0);
+    expect(
+      (await db.tutor.findUniqueOrThrow({ where: { id: tutorB.id } })).status,
+    ).toBe("ARCHIVED");
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: tutee2.id } })).status,
+    ).toBe("PENDING");
   });
 });
