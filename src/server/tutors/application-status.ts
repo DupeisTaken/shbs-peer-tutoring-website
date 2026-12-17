@@ -18,6 +18,7 @@ import { assertMutableProgramRecords } from "~/server/imported-records";
 import {
   releaseDisbandedPairingReservations,
   requeueStrandedActiveTermTutees,
+  supersededPairingIds,
 } from "~/server/participant-execution";
 
 /** Reconcile an application's grant and its inverse in the same transaction as its status. */
@@ -117,17 +118,24 @@ export async function reconcileApplicationPrelocked(
         where: { id: tutorId },
         data: { status: "ARCHIVED" },
       });
+      const superseded = await supersededPairingIds(tx);
       const links = await tx.pairingTutee.findMany({
-        where: { pairing: { tutorId, term: { active: true } } },
+        where: {
+          pairing: {
+            tutorId,
+            ...(superseded.length ? { id: { notIn: superseded } } : {}),
+            term: { active: true },
+          },
+        },
         select: { pairingId: true, tuteeId: true },
       });
-      await tx.pairingTutee.deleteMany({
-        where: { pairing: { tutorId, term: { active: true } } },
-      });
-      await releaseDisbandedPairingReservations(
-        tx,
-        links.map((l) => l.pairingId),
-      );
+      const affectedPairingIds = [...new Set(links.map((l) => l.pairingId))];
+      if (affectedPairingIds.length > 0) {
+        await tx.pairingTutee.deleteMany({
+          where: { pairingId: { in: affectedPairingIds } },
+        });
+        await releaseDisbandedPairingReservations(tx, affectedPairingIds);
+      }
       // Releasing one tutor is not evidence that an independently assigned
       // student stopped participating. Only requeue requests with no eligible survivor.
       await requeueStrandedActiveTermTutees(

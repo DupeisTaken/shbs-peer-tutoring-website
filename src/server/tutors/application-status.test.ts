@@ -20,6 +20,7 @@ vi.mock("~/server/transactions", () => ({
 
 describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
   it("releases disbanded pairing reservations and applies the canonical surviving-active-pairing predicate", async () => {
+    const pairingTuteeDeleteMany = vi.fn(async () => ({ count: 2 }));
     const pairingUpdateMany = vi.fn(async () => ({ count: 1 }));
     const pairingGroupDeleteMany = vi.fn(async () => ({ count: 0 }));
     const tuteeUpdateMany = vi.fn(async () => ({ count: 1 }));
@@ -46,11 +47,19 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
         update: vi.fn(async () => ({ id: "tutor-1", status: "ARCHIVED" })),
       },
       pairingTutee: {
-        findMany: vi.fn(async () => [
-          { pairingId: "pairing-1", tuteeId: "tutee-1" },
-          { pairingId: "pairing-1", tuteeId: "tutee-2" },
-        ]),
-        deleteMany: vi.fn(async () => ({ count: 2 })),
+        findMany: vi.fn(
+          async (args?: {
+            where?: { pairing?: { id?: { notIn?: string[] } } };
+          }) => {
+            const excluded = new Set(args?.where?.pairing?.id?.notIn ?? []);
+            return [
+              { pairingId: "pairing-1", tuteeId: "tutee-1" },
+              { pairingId: "pairing-1", tuteeId: "tutee-2" },
+              { pairingId: "superseded-pairing", tuteeId: "tutee-superseded" },
+            ].filter((row) => !excluded.has(row.pairingId));
+          },
+        ),
+        deleteMany: pairingTuteeDeleteMany,
       },
       pairingExecutionSuccessor: {
         findMany: vi.fn(async () => [{ sourcePairingId: "superseded-pairing" }]),
@@ -78,6 +87,11 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     } as unknown as DomainDb;
 
     await reconcileApplicationPrelocked(tx, "app-1", []);
+
+    // Superseded transferred pairings must be excluded from active-term detachment (#1325).
+    expect(pairingTuteeDeleteMany).toHaveBeenCalledWith({
+      where: { pairingId: { in: ["pairing-1"] } },
+    });
 
     // Disbanded pairing reservations must be released.
     expect(pairingUpdateMany).toHaveBeenCalledWith({
@@ -129,9 +143,10 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     });
   });
 
-  it("short-circuits reservation release and tutee requeue when the tutor has no active-term links", async () => {
+  it("short-circuits reservation release and tutee requeue when the tutor has no non-superseded active-term links (#1325)", async () => {
     const pairingUpdateMany = vi.fn();
     const tuteeUpdateMany = vi.fn();
+    const deleteMany = vi.fn();
     const tx = {
       tutorApplication: {
         findUniqueOrThrow: vi.fn(async () => ({
@@ -150,9 +165,21 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
       },
       importedRecordProvenance: { findMany: vi.fn(async () => []) },
       tutor: { update: vi.fn(async () => ({ id: "tutor-2" })) },
+      pairingExecutionSuccessor: {
+        findMany: vi.fn(async () => [{ sourcePairingId: "superseded-only" }]),
+      },
       pairingTutee: {
-        findMany: vi.fn(async () => []),
-        deleteMany: vi.fn(async () => ({ count: 0 })),
+        findMany: vi.fn(
+          async (args?: {
+            where?: { pairing?: { id?: { notIn?: string[] } } };
+          }) => {
+            const excluded = new Set(args?.where?.pairing?.id?.notIn ?? []);
+            return [{ pairingId: "superseded-only", tuteeId: "tutee-old" }].filter(
+              (row) => !excluded.has(row.pairingId),
+            );
+          },
+        ),
+        deleteMany,
       },
       pairing: { updateMany: pairingUpdateMany },
       tutee: { updateMany: tuteeUpdateMany },
@@ -160,6 +187,7 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
 
     await reconcileApplicationPrelocked(tx, "app-2", []);
 
+    expect(deleteMany).not.toHaveBeenCalled();
     expect(pairingUpdateMany).not.toHaveBeenCalled();
     expect(tuteeUpdateMany).not.toHaveBeenCalled();
   });
@@ -187,6 +215,7 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
         findMany: vi.fn(async () => [{ recordId: "imported-app" }]),
       },
       tutor: { update: tutorUpdate },
+      pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
       pairingTutee: {
         findMany: vi.fn(async () => []),
         deleteMany: vi.fn(async () => ({ count: 0 })),
