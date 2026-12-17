@@ -976,6 +976,7 @@ it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without
   const excused = await tutorCaller.tutor.submitAttendance({
     pairingId: "pairing-excused",
     cohortId: "cohort-excused",
+    expectedCohortVersion: 1,
     date,
     tutorStatus: "PRESENT",
     tutees: [
