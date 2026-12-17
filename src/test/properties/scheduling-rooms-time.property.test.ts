@@ -45,7 +45,7 @@ import {
   countConsecutiveExcusesWithoutSession,
   defaultTutorAttendanceStatus,
   isEffectiveTuteeExcuse,
-  tuteeExcuseCutoffAt,
+  tuteeExcuseCutoffDateKey,
   type TuteeAttendanceTimelineEvent,
   type TuteeExcuseStatus,
 } from "~/lib/tutee-excuse";
@@ -93,6 +93,7 @@ import {
   programDateTimeInput,
   programDayEnd,
   programDayStart,
+  programWallClock,
 } from "~/lib/program-time";
 import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
 import {
@@ -4954,26 +4955,67 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
       fc.property(
         fc.integer({ min: 1_700_000_000_000, max: 1_900_000_000_000 }),
         fc.integer({
-          min: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffHours.min,
-          max: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffHours.max,
+          min: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffDays.min,
+          max: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffDays.max,
         }),
-        fc.integer({ min: -7 * 86_400_000, max: 7 * 86_400_000 }),
+        fc.boolean(),
+        fc.integer({
+          min: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffMinutes.min,
+          max: PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffMinutes.max,
+        }),
+        fc.integer({ min: -10 * 86_400_000, max: 10 * 86_400_000 }),
+        fc.constantFrom(
+          "Asia/Shanghai",
+          "UTC",
+          "Asia/Kolkata",
+          "America/New_York",
+        ),
         statusArb,
-        (startsAtMs, cutoffHours, deltaMs, excuseStatus) => {
+        (
+          startsAtMs,
+          cutoffDays,
+          cutoffTimeEnabled,
+          cutoffMinutes,
+          deltaMs,
+          timeZone,
+          excuseStatus,
+        ) => {
           const startsAt = new Date(startsAtMs);
-          const cutoffAt = tuteeExcuseCutoffAt(startsAt, cutoffHours);
-          const now = new Date(cutoffAt.getTime() + deltaMs);
+          const sessionDate = programDateKey(startsAt, timeZone);
+          const cutoffDate = tuteeExcuseCutoffDateKey(sessionDate, cutoffDays);
+          const now = new Date(startsAtMs + deltaMs);
+          const policy = {
+            cutoffDays,
+            cutoffTimeEnabled,
+            cutoffMinutes,
+            timeZone,
+            sessionDate,
+          };
 
-          const onTime = canSelfExcuseBeforeCutoff(startsAt, now, cutoffHours);
+          const onTime = canSelfExcuseBeforeCutoff(startsAt, now, policy);
           const classified = classifyTuteeExcuseSubmission(
             startsAt,
             now,
-            cutoffHours,
+            policy,
           );
-          if (cutoffHours === 0) {
+          if (cutoffDays === 0) {
             expect(onTime).toBe(now.getTime() < startsAt.getTime());
           } else {
-            expect(onTime).toBe(deltaMs <= 0);
+            const wall = programWallClock(now, timeZone);
+            if (wall.dateKey < cutoffDate) {
+              expect(onTime).toBe(true);
+            } else if (wall.dateKey > cutoffDate) {
+              expect(onTime).toBe(false);
+            } else if (!cutoffTimeEnabled) {
+              expect(onTime).toBe(true);
+            } else {
+              const expectedOnTime =
+                wall.minuteOfDay < cutoffMinutes ||
+                (wall.minuteOfDay === cutoffMinutes &&
+                  wall.second === 0 &&
+                  wall.millisecond === 0);
+              expect(onTime).toBe(expectedOnTime);
+            }
           }
           expect(classified).toEqual(
             onTime
@@ -5093,7 +5135,13 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
     expect(
       programTimingSettingsSchema.safeParse({
         ...DEFAULT_PROGRAM_TIMING_SETTINGS,
-        tuteeSessionExcuseCutoffHours: -1,
+        tuteeSessionExcuseCutoffDays: -1,
+      }).success,
+    ).toBe(false);
+    expect(
+      programTimingSettingsSchema.safeParse({
+        ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+        tuteeSessionExcuseCutoffMinutes: 1440,
       }).success,
     ).toBe(false);
   });

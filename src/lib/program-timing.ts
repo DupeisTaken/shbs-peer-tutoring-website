@@ -5,7 +5,9 @@ import { z } from "zod";
  * Defaults preserve the program's established rules when unconfigured.
  */
 export const DEFAULT_PROGRAM_TIMING_SETTINGS = {
-  tuteeSessionExcuseCutoffHours: 24,
+  tuteeSessionExcuseCutoffDays: 1,
+  tuteeSessionExcuseCutoffTimeEnabled: true,
+  tuteeSessionExcuseCutoffMinutes: 22 * 60,
   meetingExcuseCutoffMinutes: 45,
   sessionResponseWindowHours: 24,
   cardAppealWindowSchoolDays: 5,
@@ -16,7 +18,8 @@ export const DEFAULT_PROGRAM_TIMING_SETTINGS = {
 } as const;
 
 export const PROGRAM_TIMING_BOUNDS = {
-  tuteeSessionExcuseCutoffHours: { min: 0, max: 168 },
+  tuteeSessionExcuseCutoffDays: { min: 0, max: 7 },
+  tuteeSessionExcuseCutoffMinutes: { min: 0, max: 1439 },
   meetingExcuseCutoffMinutes: { min: 0, max: 1440 },
   sessionResponseWindowHours: { min: 1, max: 168 },
   cardAppealWindowSchoolDays: { min: 1, max: 30 },
@@ -27,7 +30,9 @@ export const PROGRAM_TIMING_BOUNDS = {
 } as const;
 
 export type ProgramTimingSettings = {
-  tuteeSessionExcuseCutoffHours: number;
+  tuteeSessionExcuseCutoffDays: number;
+  tuteeSessionExcuseCutoffTimeEnabled: boolean;
+  tuteeSessionExcuseCutoffMinutes: number;
   meetingExcuseCutoffMinutes: number;
   sessionResponseWindowHours: number;
   cardAppealWindowSchoolDays: number;
@@ -43,11 +48,17 @@ export type VersionedProgramTimingSettings = ProgramTimingSettings & {
 
 export const programTimingSettingsSchema = z
   .object({
-    tuteeSessionExcuseCutoffHours: z
+    tuteeSessionExcuseCutoffDays: z
       .number()
       .int()
-      .min(PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffHours.min)
-      .max(PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffHours.max),
+      .min(PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffDays.min)
+      .max(PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffDays.max),
+    tuteeSessionExcuseCutoffTimeEnabled: z.boolean(),
+    tuteeSessionExcuseCutoffMinutes: z
+      .number()
+      .int()
+      .min(PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffMinutes.min)
+      .max(PROGRAM_TIMING_BOUNDS.tuteeSessionExcuseCutoffMinutes.max),
     meetingExcuseCutoffMinutes: z
       .number()
       .int()
@@ -98,10 +109,13 @@ export type SetProgramTimingSettingsInput = z.infer<
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 
-export function tuteeSessionExcuseCutoffMs(
-  cutoffHours: number = DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours,
-): number {
-  return cutoffHours * HOUR_MS;
+const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+/** Parse a 24-hour "HH:MM" wall-clock time string into minutes from midnight (0..1439). */
+export function parseCutoffTimeInput(value: string): number | null {
+  const match = HHMM_RE.exec(value.trim());
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
 }
 
 export function meetingExcuseCutoffMs(

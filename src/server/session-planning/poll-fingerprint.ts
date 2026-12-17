@@ -34,7 +34,9 @@ type FingerprintRow = {
   hasTuteePolicy: boolean;
   timeZone: string;
   meetingExcuseCutoffMinutes: number;
-  tuteeSessionExcuseCutoffHours: number;
+  tuteeSessionExcuseCutoffDays: number;
+  tuteeSessionExcuseCutoffTimeEnabled: boolean;
+  tuteeSessionExcuseCutoffMinutes: number;
   // Agenda bucket aggregates
   cohortCount: bigint;
   cohortMaxUpdatedAt: Date | null;
@@ -227,7 +229,9 @@ export async function readSchedulePollFingerprint(
     timing_cfg AS MATERIALIZED (
       SELECT
         COALESCE((SELECT ps."meetingExcuseCutoffMinutes" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 45) AS "meetingExcuseCutoffMinutes",
-        COALESCE((SELECT ps."tuteeSessionExcuseCutoffHours" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 24) AS "tuteeSessionExcuseCutoffHours"
+        COALESCE((SELECT ps."tuteeSessionExcuseCutoffDays" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 1) AS "tuteeSessionExcuseCutoffDays",
+        COALESCE((SELECT ps."tuteeSessionExcuseCutoffTimeEnabled" FROM "ProgramSettings" ps WHERE ps.id = 'program'), true) AS "tuteeSessionExcuseCutoffTimeEnabled",
+        COALESCE((SELECT ps."tuteeSessionExcuseCutoffMinutes" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 1320) AS "tuteeSessionExcuseCutoffMinutes"
     ),
     cohort_agg AS (
       SELECT
@@ -243,14 +247,24 @@ export async function readSchedulePollFingerprint(
         COUNT(*) FILTER (
           WHERE c.status = 'SCHEDULED'
             AND (
-              (tc."tuteeSessionExcuseCutoffHours" <= 0 AND c."startsAt" <= ${now})
+              (tc."tuteeSessionExcuseCutoffDays" <= 0 AND c."startsAt" <= ${now})
               OR (
-                tc."tuteeSessionExcuseCutoffHours" > 0
-                AND c."startsAt" < (${now}::timestamp + make_interval(hours => tc."tuteeSessionExcuseCutoffHours"))
+                tc."tuteeSessionExcuseCutoffDays" > 0
+                AND NOT tc."tuteeSessionExcuseCutoffTimeEnabled"
+                AND (${now}::timestamptz AT TIME ZONE sp."timeZone")::date
+                    > (c.date::date - tc."tuteeSessionExcuseCutoffDays")
+              )
+              OR (
+                tc."tuteeSessionExcuseCutoffDays" > 0
+                AND tc."tuteeSessionExcuseCutoffTimeEnabled"
+                AND (${now}::timestamptz AT TIME ZONE sp."timeZone")
+                    > ((c.date::date - tc."tuteeSessionExcuseCutoffDays")::timestamp
+                       + make_interval(mins => tc."tuteeSessionExcuseCutoffMinutes"))
               )
             )
         )::bigint AS "cohortPastTuteeExcuseCutoffCount"
       FROM "SessionPlanCohort" c
+      JOIN "SessionPlan" sp ON sp.id = c."planId"
       CROSS JOIN timing_cfg tc
       WHERE c."planId" IN (SELECT id FROM visible_plans)
     ),
@@ -529,7 +543,9 @@ export async function readSchedulePollFingerprint(
       ) AS "hasTuteePolicy",
       COALESCE((SELECT ps."timeZone" FROM "ProgramSettings" ps WHERE ps.id = 'program'), 'Asia/Shanghai') AS "timeZone",
       tc."meetingExcuseCutoffMinutes",
-      tc."tuteeSessionExcuseCutoffHours",
+      tc."tuteeSessionExcuseCutoffDays",
+      tc."tuteeSessionExcuseCutoffTimeEnabled",
+      tc."tuteeSessionExcuseCutoffMinutes",
       ca."cohortCount",
       ca."cohortMaxUpdatedAt",
       ca."cohortVersionSum",
@@ -664,7 +680,9 @@ export async function readSchedulePollFingerprint(
   const agenda = digest([
     todayKey,
     row.timeZone,
-    row.tuteeSessionExcuseCutoffHours,
+    row.tuteeSessionExcuseCutoffDays,
+    row.tuteeSessionExcuseCutoffTimeEnabled,
+    row.tuteeSessionExcuseCutoffMinutes,
     row.tutorStatus,
     row.tutorRevoked,
     row.tuteeMember,

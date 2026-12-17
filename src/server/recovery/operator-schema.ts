@@ -557,6 +557,11 @@ const TUTEE_SELF_EXCUSE_ENUMS = [
   "SessionTuteeExcuseStatus|PENDING_TUTOR",
   "SessionTuteeExcuseStatus|REJECTED",
 ] as const;
+const TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS = [
+  "ProgramSettings|tuteeSessionExcuseCutoffDays|int4",
+  "ProgramSettings|tuteeSessionExcuseCutoffMinutes|int4",
+  "ProgramSettings|tuteeSessionExcuseCutoffTimeEnabled|bool",
+] as const;
 
 function addCount(map: Map<string, number>, key: string) {
   map.set(key, (map.get(key) ?? 0) + 1);
@@ -647,6 +652,12 @@ export function assertReviewedRecoverySchema(
     TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS.every((col) => counts.get(col) === 1)
   ) {
     for (const col of TUTEE_SELF_EXCUSE_AND_TIMING_COLUMNS) counts.delete(col);
+  }
+  // Calendar-day + time-of-day tutee excuse cutoff settings are reviewed together as an additive bundle.
+  if (
+    TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS.every((col) => counts.get(col) === 1)
+  ) {
+    for (const col of TUTEE_EXCUSE_DAY_CUTOFF_COLUMNS) counts.delete(col);
   }
   // Both additive policy columns are reviewed together. Older complete backups
   // remain readable; a partial upgrade is never silently accepted.

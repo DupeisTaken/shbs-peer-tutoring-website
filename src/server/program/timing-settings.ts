@@ -30,7 +30,10 @@ export async function saveProgramTimingSettings(
       });
     }
     const nextValues = {
-      tuteeSessionExcuseCutoffHours: input.tuteeSessionExcuseCutoffHours,
+      tuteeSessionExcuseCutoffDays: input.tuteeSessionExcuseCutoffDays,
+      tuteeSessionExcuseCutoffTimeEnabled:
+        input.tuteeSessionExcuseCutoffTimeEnabled,
+      tuteeSessionExcuseCutoffMinutes: input.tuteeSessionExcuseCutoffMinutes,
       meetingExcuseCutoffMinutes: input.meetingExcuseCutoffMinutes,
       sessionResponseWindowHours: input.sessionResponseWindowHours,
       cardAppealWindowSchoolDays: input.cardAppealWindowSchoolDays,
@@ -62,7 +65,11 @@ export async function saveProgramTimingSettings(
         entityId: "program",
         operation: "program.setTimingSettings",
         before: {
-          tuteeSessionExcuseCutoffHours: current.tuteeSessionExcuseCutoffHours,
+          tuteeSessionExcuseCutoffDays: current.tuteeSessionExcuseCutoffDays,
+          tuteeSessionExcuseCutoffTimeEnabled:
+            current.tuteeSessionExcuseCutoffTimeEnabled,
+          tuteeSessionExcuseCutoffMinutes:
+            current.tuteeSessionExcuseCutoffMinutes,
           meetingExcuseCutoffMinutes: current.meetingExcuseCutoffMinutes,
           sessionResponseWindowHours: current.sessionResponseWindowHours,
           cardAppealWindowSchoolDays: current.cardAppealWindowSchoolDays,

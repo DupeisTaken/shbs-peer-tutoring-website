@@ -212,8 +212,16 @@
     "submitExcuse": "欠席連絡を送信",
     "excuseReasonLabel": "欠席理由",
     "excuseReasonRequired": "欠席理由を入力してください。",
-    "excuseOnTimeHelp": "開始の {hours} 時間前までに提出すると即座に公欠となり、チューターへ通知されます。",
-    "excuseLateHelp": "開始まで {hours} 時間未満です。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
+    "excuseOnTimeBeforeStartHelp": "開始前に提出すると即座に公欠となり、チューターへ通知されます。",
+    "excuseLateAfterStartHelp": "このセッションはすでに開始しています。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
+    "excuseOnTimeDayBeforeAtTimeHelp": "セッション前日の {time} までに提出すると即座に公欠となり、チューターへ通知されます。",
+    "excuseLateDayBeforeAtTimeHelp": "前日 {time} の締切を過ぎています。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
+    "excuseOnTimeBeforeDayHelp": "セッション当日より前に提出すると即座に公欠となり、チューターへ通知されます。",
+    "excuseLateBeforeDayHelp": "当日の欠席連絡にはチューターの承認が必要です。却下された場合は無断欠席となる場合があります。",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "セッションの少なくとも {days} 日前の {time} までに提出すると即座に公欠となり、チューターへ通知されます。",
+    "excuseLateDaysBeforeAtTimeHelp": "締切（セッションの {days} 日前 {time}）を過ぎています。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
+    "excuseOnTimeDaysBeforeHelp": "セッションの少なくとも {days} 日前までに提出すると即座に公欠となり、チューターへ通知されます。",
+    "excuseLateDaysBeforeHelp": "締切（セッションの {days} 日前）を過ぎています。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
     "tuteeExcuseActiveTitle": "公欠届提出済み",
     "tuteeExcusePendingTitle": "締切後の欠席連絡（チューター確認待ち）",
     "tuteeExcuseDeclinedTitle": "締切後の欠席連絡が却下されました",
@@ -5151,6 +5159,9 @@
         "reopenEligibleAt": "再開可能になる日時",
         "reopenedAt": "再開日時",
         "tuteeSessionExcuseCutoffHours": "受講者欠席連絡締切（時間）",
+        "tuteeSessionExcuseCutoffDays": "受講者欠席連絡締切（日数）",
+        "tuteeSessionExcuseCutoffTimeEnabled": "受講者欠席連絡の締切時刻を有効化",
+        "tuteeSessionExcuseCutoffMinutes": "受講者欠席連絡の締切時刻（日内分）",
         "meetingExcuseCutoffMinutes": "会議欠席連絡締切（分）",
         "sessionResponseWindowHours": "予定提案回答期限（時間）",
         "cardAppealWindowSchoolDays": "カード異議申立期限（登校日）",
@@ -9543,6 +9554,7 @@
     "saved": "時間間隔の設定を保存しました。",
     "readOnly": "時間間隔の設定は管理者のみ変更できます。",
     "rangeError": "{min} から {max} {unit} までの整数を入力してください。",
+    "timeError": "有効な24時間形式の時刻（HH:MM）を入力してください。",
     "units": {
       "hours": "時間",
       "minutes": "分",
@@ -9551,9 +9563,16 @@
       "sessions": "回連続"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
-        "label": "受講者の欠席連絡締切",
-        "help": "受講者がチューターの承認なしで欠席連絡できる開始前の時間数（0は開始前いつでも可）。"
+      "tuteeSessionExcuseCutoffDays": {
+        "label": "受講者欠席連絡締切日数",
+        "help": "チューターの承認なしで欠席連絡できるセッション前の日数（1＝前日、0＝開始前いつでも可）。"
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "受講者欠席連絡の締切時刻",
+        "toggleLabel": "締切日に具体的な時刻を設定する",
+        "helpEnabled": "事前欠席連絡はプログラムのタイムゾーンで締切日のこの時刻までに提出する必要があります。",
+        "helpDisabled": "時刻指定なし — 締切日の 23:59 まで事前欠席連絡を受け付けます。",
+        "helpZeroDays": "締切日数がセッションの1日以上前に設定されている場合に適用されます。"
       },
       "meetingExcuseCutoffMinutes": {
         "label": "チューター会議の欠席連絡締切",
