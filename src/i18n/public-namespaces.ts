@@ -140,10 +140,66 @@ const SIGNED_IN_REQUEST_CONTACT_KEYS = [
   "missingPhoneHint",
 ] as const;
 
+const ACCOUNT_REVIEW_NOTIFICATION_LOCK_KEYS = [
+  "reload",
+  "loadFailed",
+] as const;
+
+const ACCOUNT_REVIEW_PROGRAM_KEYS = [
+  "features",
+  "effectTutees",
+  "effectPairings",
+  "effectReactivate",
+  "effectHoursReset",
+  "effectHoursKeep",
+] as const;
+
+const ACCOUNT_REVIEW_ROOM_KEYS = [
+  "noReason",
+  "reviewUnavailable",
+  "reviewSummary",
+  "reviewRoom",
+  "reviewRoomUnavailable",
+  "reviewRemove",
+  "reviewCurrent",
+  "reviewProposed",
+] as const;
+
+const ACCOUNT_REVIEW_ANNOUNCEMENT_RECIPIENT_KEYS = [
+  "button",
+  "include",
+  "exclude",
+  "mode",
+  "grades",
+  "statuses",
+  "subjects",
+  "assignment",
+  "all",
+  "filtered",
+  "specific",
+  "any",
+  "with",
+  "without",
+] as const;
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+}
+
+function pickKeys(
+  record: Record<string, unknown> | null,
+  keys: readonly string[],
+): AbstractIntlMessages | null {
+  if (!record) return null;
+  const picked: AbstractIntlMessages = {};
+  for (const key of keys) {
+    if (Object.hasOwn(record, key)) {
+      picked[key] = record[key] as AbstractIntlMessages[string];
+    }
+  }
+  return Object.keys(picked).length > 0 ? picked : null;
 }
 
 /** Return a shallow subset of top-level message namespaces for client serialization. */
@@ -178,64 +234,43 @@ export function pickSignedInClientMessages(
   }
 
   // Retain tiny `approvals` keys used by `ApprovalNotice` and `AcademicPanel`.
-  const approvals = asRecord(messages.approvals);
-  if (approvals) {
-    const slimApprovals: AbstractIntlMessages = {};
-    for (const key of SIGNED_IN_APPROVALS_KEYS) {
-      if (Object.hasOwn(approvals, key)) {
-        slimApprovals[key] = approvals[key] as AbstractIntlMessages[string];
-      }
-    }
-    if (Object.keys(slimApprovals).length > 0) {
-      picked.approvals = slimApprovals;
-    }
+  const slimApprovals = pickKeys(
+    asRecord(messages.approvals),
+    SIGNED_IN_APPROVALS_KEYS,
+  );
+  if (slimApprovals) {
+    picked.approvals = slimApprovals;
   }
 
   // Retain tiny `admin` leaves referenced on non-admin signed-in surfaces.
   const admin = asRecord(messages.admin);
   if (admin) {
     const slimAdmin: AbstractIntlMessages = {};
-    const users = asRecord(admin.users);
-    if (users && Object.hasOwn(users, "roles")) {
-      slimAdmin.users = { roles: users.roles as AbstractIntlMessages[string] };
+    const users = pickKeys(asRecord(admin.users), ["roles"]);
+    if (users) {
+      slimAdmin.users = users;
     }
-    const cards = asRecord(admin.cards);
-    if (cards && Object.hasOwn(cards, "reviewStatus")) {
-      slimAdmin.cards = {
-        reviewStatus: cards.reviewStatus as AbstractIntlMessages[string],
-      };
+    const cards = pickKeys(asRecord(admin.cards), ["reviewStatus"]);
+    if (cards) {
+      slimAdmin.cards = cards;
     }
-    const adjustments = asRecord(admin.adjustments);
-    if (adjustments && Object.hasOwn(adjustments, "typeLabel")) {
-      slimAdmin.adjustments = {
-        typeLabel: adjustments.typeLabel as AbstractIntlMessages[string],
-      };
+    const adjustments = pickKeys(asRecord(admin.adjustments), ["typeLabel"]);
+    if (adjustments) {
+      slimAdmin.adjustments = adjustments;
     }
-    const interventions = asRecord(admin.interventions);
-    if (interventions) {
-      const slimInterventions: AbstractIntlMessages = {};
-      for (const key of SIGNED_IN_INTERVENTION_KEYS) {
-        if (Object.hasOwn(interventions, key)) {
-          slimInterventions[key] = interventions[
-            key
-          ] as AbstractIntlMessages[string];
-        }
-      }
-      if (Object.keys(slimInterventions).length > 0) {
-        slimAdmin.interventions = slimInterventions;
-      }
+    const slimInterventions = pickKeys(
+      asRecord(admin.interventions),
+      SIGNED_IN_INTERVENTION_KEYS,
+    );
+    if (slimInterventions) {
+      slimAdmin.interventions = slimInterventions;
     }
-    const requests = asRecord(admin.requests);
-    if (requests) {
-      const slimRequests: AbstractIntlMessages = {};
-      for (const key of SIGNED_IN_REQUEST_CONTACT_KEYS) {
-        if (Object.hasOwn(requests, key)) {
-          slimRequests[key] = requests[key] as AbstractIntlMessages[string];
-        }
-      }
-      if (Object.keys(slimRequests).length > 0) {
-        slimAdmin.requests = slimRequests;
-      }
+    const slimRequests = pickKeys(
+      asRecord(admin.requests),
+      SIGNED_IN_REQUEST_CONTACT_KEYS,
+    );
+    if (slimRequests) {
+      slimAdmin.requests = slimRequests;
     }
     if (Object.keys(slimAdmin).length > 0) {
       picked.admin = slimAdmin;
@@ -243,12 +278,11 @@ export function pickSignedInClientMessages(
   }
 
   // Retain tiny `auditEventDetails.notRecorded` leaf used by `SessionRecordDetails`.
-  const auditEventDetails = asRecord(messages.auditEventDetails);
-  if (auditEventDetails && Object.hasOwn(auditEventDetails, "notRecorded")) {
-    picked.auditEventDetails = {
-      notRecorded:
-        auditEventDetails.notRecorded as AbstractIntlMessages[string],
-    };
+  const auditEventDetails = pickKeys(asRecord(messages.auditEventDetails), [
+    "notRecorded",
+  ]);
+  if (auditEventDetails) {
+    picked.auditEventDetails = auditEventDetails;
   }
 
   return picked;
@@ -261,7 +295,10 @@ export function pickAdminClientMessages(
   return pickClientMessages(messages, ADMIN_ONLY_CLIENT_MESSAGE_NAMESPACES);
 }
 
-/** Incremental review-detail namespaces merged by `/my-account` and un-enrolled `/student`. */
+/**
+ * Incremental review-detail and notification-lock recovery namespaces merged by
+ * `/my-account` and un-enrolled `/student` on top of `pickSignedInClientMessages`.
+ */
 export function pickAccountReviewClientMessages(
   messages: AbstractIntlMessages,
 ): AbstractIntlMessages {
@@ -269,14 +306,42 @@ export function pickAccountReviewClientMessages(
     messages,
     ACCOUNT_REVIEW_CLIENT_MESSAGE_NAMESPACES,
   );
+  // Retain recovery labels used by `EmailPreferences` inside `AccountSettings`.
+  const notificationLocks = pickKeys(
+    asRecord(messages.notificationLocks),
+    ACCOUNT_REVIEW_NOTIFICATION_LOCK_KEYS,
+  );
+  if (notificationLocks) {
+    picked.notificationLocks = notificationLocks;
+  }
+
+  // Retain review-only `admin` leaves used by `ApprovalReviewDetails`,
+  // `ProgramRefreshEffects`, `NextRecruitmentReview`, and `RoomBlockReview`.
   const admin = asRecord(messages.admin);
-  const program = asRecord(admin?.program);
-  if (program && Object.hasOwn(program, "features")) {
-    picked.admin = {
-      program: {
-        features: program.features as AbstractIntlMessages[string],
-      },
-    };
+  if (admin) {
+    const slimAdmin: AbstractIntlMessages = {};
+    const program = pickKeys(
+      asRecord(admin.program),
+      ACCOUNT_REVIEW_PROGRAM_KEYS,
+    );
+    if (program) {
+      slimAdmin.program = program;
+    }
+    const rooms = pickKeys(asRecord(admin.rooms), ACCOUNT_REVIEW_ROOM_KEYS);
+    if (rooms) {
+      slimAdmin.rooms = rooms;
+    }
+    const announcements = asRecord(admin.announcements);
+    const recipients = pickKeys(
+      asRecord(announcements?.recipients),
+      ACCOUNT_REVIEW_ANNOUNCEMENT_RECIPIENT_KEYS,
+    );
+    if (recipients) {
+      slimAdmin.announcements = { recipients };
+    }
+    if (Object.keys(slimAdmin).length > 0) {
+      picked.admin = slimAdmin;
+    }
   }
   return picked;
 }
