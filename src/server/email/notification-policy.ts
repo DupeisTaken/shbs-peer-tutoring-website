@@ -5,10 +5,11 @@ export { eligibleReviewRecipient, reviewNotificationEvents } from "~/lib/notific
 import { reviewNotificationEvents } from "~/lib/notification-categories";
 
 /** Tutor-only interview notices carry applicant details and must not be delivered
- * once a recipient's tutor access has been revoked. */
+ * once a recipient is no longer an active participating tutor. */
 export const tutorInterviewEmailEvents = [
   "interview_scheduled",
   "interview_panel_assigned",
+  "interview_votes_ready",
 ] as const;
 
 export function isTutorInterviewEvent(
@@ -18,6 +19,35 @@ export function isTutorInterviewEvent(
     typeof event === "string" &&
     (tutorInterviewEmailEvents as readonly string[]).includes(event)
   );
+}
+
+export type TutorInterviewNoticeRecipient = {
+  role: string;
+  suspendedAt?: Date | null;
+  mergedIntoId?: string | null;
+  recoveryVoidedAt?: Date | null;
+  tutorAccessRevoked: boolean;
+  schoolDeparture?: { reason: string | null } | null;
+  tutor?: { status: string } | null;
+};
+
+/** Tutor-only interview notices require a live, participating account linked to
+ * an ACTIVE tutor record (never VIEWER, departed, revoked, or inactive). */
+export function canReceiveTutorInterviewNotice(
+  account: TutorInterviewNoticeRecipient | null | undefined,
+): boolean {
+  if (!account) return false;
+  if (
+    account.suspendedAt != null ||
+    Boolean(account.mergedIntoId) ||
+    account.recoveryVoidedAt != null
+  )
+    return false;
+  if (account.role === "VIEWER") return false;
+  if (account.schoolDeparture?.reason != null) return false;
+  if (account.tutorAccessRevoked === true) return false;
+  if (account.tutor?.status !== "ACTIVE") return false;
+  return true;
 }
 
 /** Explicitly approved factual snapshots only. Private text/account changes stay generic. */

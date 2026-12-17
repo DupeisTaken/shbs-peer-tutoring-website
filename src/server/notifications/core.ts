@@ -108,10 +108,13 @@ export async function notifyTutors(tutorIds: readonly string[], data: Notificati
   const users = await client.user.findMany({
     where: {
       tutorId: { in: ids },
+      role: { not: "VIEWER" },
       tutorAccessRevoked: false,
       suspendedAt: null,
       mergedIntoId: null,
       recoveryVoidedAt: null,
+      tutor: { status: "ACTIVE" },
+      OR: [{ schoolDeparture: null }, { schoolDeparture: { reason: null } }],
     },
     select: { id: true },
   });

@@ -43,17 +43,23 @@ function fixture() {
           (
             args?: unknown,
           ) => Promise<{
+            role: string;
             mergedIntoId: string | null;
             recoveryVoidedAt: Date | null;
             suspendedAt: Date | null;
-            tutorAccessRevoked?: boolean;
+            tutorAccessRevoked: boolean;
+            schoolDeparture: { reason: string | null } | null;
+            tutor: { status: string } | null;
           } | null>
         >()
         .mockResolvedValue({
+          role: "TUTOR",
           mergedIntoId: null,
           recoveryVoidedAt: null,
           suspendedAt: null,
           tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: { status: "ACTIVE" },
         }),
     },
     historyRowOwnership: {
@@ -156,21 +162,33 @@ it.each([
   if (mode === "lost-notification") tx.notification.count.mockResolvedValue(0);
   if (mode === "retired")
     tx.user.findUnique.mockResolvedValue({
+      role: "TUTOR",
       mergedIntoId: "survivor",
       recoveryVoidedAt: null,
       suspendedAt: null,
+      tutorAccessRevoked: false,
+      schoolDeparture: null,
+      tutor: { status: "ACTIVE" },
     });
   if (mode === "voided")
     tx.user.findUnique.mockResolvedValue({
+      role: "TUTOR",
       mergedIntoId: null,
       recoveryVoidedAt: new Date(),
       suspendedAt: null,
+      tutorAccessRevoked: false,
+      schoolDeparture: null,
+      tutor: { status: "ACTIVE" },
     });
   if (mode === "suspended")
     tx.user.findUnique.mockResolvedValue({
+      role: "TUTOR",
       mergedIntoId: null,
       recoveryVoidedAt: null,
       suspendedAt: new Date(),
+      tutorAccessRevoked: false,
+      schoolDeparture: null,
+      tutor: { status: "ACTIVE" },
     });
   expect(await admitIdentityNotice(db, row.id, lease, null)).toBeNull();
   expect(tx.emailDelivery.update).not.toHaveBeenCalled();
@@ -265,32 +283,174 @@ it.each(["CANCELLED", "CANCELLED_RECOVERY"])(
   },
 );
 
-it.each(["interview_scheduled", "interview_panel_assigned"] as const)(
-  "withholds %s email admission when tutorAccessRevoked is true (#1016)",
+it.each([
+  "interview_scheduled",
+  "interview_panel_assigned",
+  "interview_votes_ready",
+] as const)(
+  "withholds %s email admission for revoked, VIEWER, departed, and inactive accounts while admitting active panelists and ordinary mail (#1016, #1312)",
   async (event) => {
-    const { db, tx, row, lease } = fixture();
-    row.event = event;
-    tx.user.findUnique.mockResolvedValue({
-      mergedIntoId: null,
-      recoveryVoidedAt: null,
-      suspendedAt: null,
-      tutorAccessRevoked: true,
-    });
-    expect(await admitIdentityNotice(db, row.id, lease, null)).toBeNull();
-    expect(tx.emailDelivery.update).not.toHaveBeenCalled();
-    expect(row.status).toBe("CANCELLED");
+    const blockedProfiles = [
+      {
+        label: "tutorAccessRevoked",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: true,
+          schoolDeparture: null,
+          tutor: { status: "ACTIVE" },
+        },
+      },
+      {
+        label: "VIEWER",
+        account: {
+          role: "VIEWER",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: { status: "ACTIVE" },
+        },
+      },
+      {
+        label: "GRADUATED departure",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: { reason: "GRADUATED" },
+          tutor: { status: "ACTIVE" },
+        },
+      },
+      {
+        label: "TRANSFERRED departure",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: { reason: "TRANSFERRED" },
+          tutor: { status: "ACTIVE" },
+        },
+      },
+      {
+        label: "OPTED_OUT tutor",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: { status: "OPTED_OUT" },
+        },
+      },
+      {
+        label: "ARCHIVED tutor",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: { status: "ARCHIVED" },
+        },
+      },
+      {
+        label: "GRADUATED tutor",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: { status: "GRADUATED" },
+        },
+      },
+      {
+        label: "TRANSFERRED tutor",
+        account: {
+          role: "TUTOR",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: { status: "TRANSFERRED" },
+        },
+      },
+      {
+        label: "unlinked tutor",
+        account: {
+          role: "ADMIN",
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          suspendedAt: null,
+          tutorAccessRevoked: false,
+          schoolDeparture: null,
+          tutor: null,
+        },
+      },
+    ];
 
-    // Non-interview account mail remains admissible even when tutor access is revoked.
-    const ordinary = fixture();
-    ordinary.row.event = "program_update";
-    ordinary.tx.user.findUnique.mockResolvedValue({
-      mergedIntoId: null,
-      recoveryVoidedAt: null,
-      suspendedAt: null,
-      tutorAccessRevoked: true,
-    });
-    expect(
-      await admitIdentityNotice(ordinary.db, ordinary.row.id, ordinary.lease, null),
-    ).toBeTruthy();
+    for (const { account } of blockedProfiles) {
+      const { db, tx, row, lease } = fixture();
+      row.event = event;
+      tx.user.findUnique.mockResolvedValue(account);
+      expect(await admitIdentityNotice(db, row.id, lease, null)).toBeNull();
+      expect(tx.user.findUnique).toHaveBeenCalledWith({
+        where: { id: "reader" },
+        select: {
+          role: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          suspendedAt: true,
+          tutorAccessRevoked: true,
+          schoolDeparture: { select: { reason: true } },
+          tutor: { select: { status: true } },
+        },
+      });
+      expect(tx.emailDelivery.update).not.toHaveBeenCalled();
+      expect(row.status).toBe("CANCELLED");
+
+      // Non-interview account mail remains admissible for the same recipient state.
+      const ordinary = fixture();
+      ordinary.row.event = "school_departure_updated";
+      ordinary.tx.user.findUnique.mockResolvedValue(account);
+      expect(
+        await admitIdentityNotice(
+          ordinary.db,
+          ordinary.row.id,
+          ordinary.lease,
+          null,
+        ),
+      ).toBeTruthy();
+    }
+
+    // Active participating tutor (including returned from prior departure) is admitted.
+    for (const schoolDeparture of [null, { reason: null }]) {
+      const active = fixture();
+      active.row.event = event;
+      active.tx.user.findUnique.mockResolvedValue({
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture,
+        tutor: { status: "ACTIVE" },
+      });
+      expect(
+        await admitIdentityNotice(active.db, active.row.id, active.lease, null),
+      ).toBeTruthy();
+    }
   },
 );
