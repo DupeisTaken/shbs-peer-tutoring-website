@@ -305,6 +305,7 @@ import {
   policyBodySchema,
   policySlugSchema,
 } from "~/server/policy-acceptance";
+import { requireTranslationLocale } from "~/server/translation-destination";
 import {
   allocateRoom,
   allocationData,
@@ -8810,11 +8811,12 @@ export const adminRouter = createTRPCRouter({
         await lockUsernameNamespace(tx);
         const actor = await activeManagementActor(tx, ctx.session.user.id);
         await lockPolicy(tx, input.slug);
+        const locale = await requireTranslationLocale(tx, input.locale);
         const version = input.version?.trim() ? input.version.trim() : null;
         // Snapshot the outgoing version into the archive before overwriting it (only when it
         // actually changes), so admins can review earlier copies.
         const existing = await tx.policyDocument.findUnique({
-          where: { slug_locale: { slug: input.slug, locale: input.locale } },
+          where: { slug_locale: { slug: input.slug, locale } },
           select: { title: true, body: true, version: true, updatedAt: true },
         });
         if (input.expectedUpdatedAt !== undefined) {
@@ -8833,7 +8835,7 @@ export const adminRouter = createTRPCRouter({
           await tx.policyArchive.create({
             data: {
               slug: input.slug,
-              locale: input.locale,
+              locale,
               title: existing.title,
               body: existing.body,
               version: existing.version,
@@ -8842,7 +8844,7 @@ export const adminRouter = createTRPCRouter({
           });
         }
         return tx.policyDocument.upsert({
-          where: { slug_locale: { slug: input.slug, locale: input.locale } },
+          where: { slug_locale: { slug: input.slug, locale } },
           update: {
             title: input.title,
             version,
@@ -8851,7 +8853,7 @@ export const adminRouter = createTRPCRouter({
           },
           create: {
             slug: input.slug,
-            locale: input.locale,
+            locale,
             title: input.title,
             version,
             body: input.body,

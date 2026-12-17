@@ -3,8 +3,7 @@ import type { AbstractIntlMessages } from "next-intl";
 import { db } from "~/server/db";
 import { listLanguages } from "~/server/i18n/languages";
 import {
-  getCachedMessageOverrides,
-  setCachedMessageOverrides,
+  readCachedMessageOverrides,
   type MessageOverrideRow,
 } from "~/server/i18n/message-overrides-cache";
 import {
@@ -311,15 +310,13 @@ export function buildFallbackBundleScript(
 async function readLocaleOverrides(
   locale: string,
 ): Promise<readonly MessageOverrideRow[]> {
-  const cached = getCachedMessageOverrides(locale);
-  if (cached) return cached;
   try {
-    const rows = await db.messageOverride.findMany({
-      where: { locale },
-      select: { key: true, value: true },
-    });
-    setCachedMessageOverrides(locale, rows);
-    return rows;
+    return await readCachedMessageOverrides(locale, () =>
+      db.messageOverride.findMany({
+        where: { locale },
+        select: { key: true, value: true },
+      }),
+    );
   } catch {
     return [];
   }

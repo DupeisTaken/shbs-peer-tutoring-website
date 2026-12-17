@@ -1,8 +1,17 @@
-import { withTranslationWrite } from "~/server/translation-destination";
+import {
+  requireTranslationLocale,
+  withTranslationWrite,
+} from "~/server/translation-destination";
 import { inTransaction, lockEntity } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
-import { slugify, uniquePageSlug } from "~/server/home/slugs";
+import {
+  isReservedPageSlug,
+  reservedPageSlugMessage,
+  slugify,
+  uniquePageSlug,
+} from "~/server/home/slugs";
+import { POLICY_SLUGS, lockPolicy } from "~/server/policy-acceptance";
 import { proposeTranslation } from "~/server/translation-drafts";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -13,6 +22,8 @@ import {
   adminProcedure as baseAdminProcedure,
 } from "~/server/api/trpc";
 import {
+  approvalScope,
+  databaseScope,
   deferUntilCommit,
   translationPublicationScope,
 } from "~/server/db-scope";
@@ -96,6 +107,121 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** Owner of a block layout: the landing page, or a custom page by id. */
 const ownerInput = z.string().regex(/^(landing|page:[a-z0-9]+)$/);
 
+const HOME_IMAGE_FIELD_KEYS = new Set(
+  HOME_FIELDS.filter((field) => field.kind === "image").map(
+    (field) => field.key,
+  ),
+);
+const DRAFT_BASELINE_KEYS = new Set(["_destinationBaseline"]);
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Matches `/api/images/<imageId>` (including URL-encoded variants and JSON-escaped slashes)
+ * with a trailing ID boundary so `img-1` never false-matches `img-10` or `img-1_copy`.
+ */
+export function textReferencesImageUrl(text: string, imageId: string): boolean {
+  if (!imageId || !text) return false;
+  const variants = new Set([imageId, encodeURIComponent(imageId)]);
+  const idPattern = [...variants].map(escapeRegExp).join("|");
+  const pattern = new RegExp(
+    `(?:\\\\?/)api(?:\\\\?/)images(?:\\\\?/)(?:${idPattern})(?![A-Za-z0-9_-])`,
+  );
+  return pattern.test(text);
+}
+
+/** Checks whether a HomeContent (key, value) entry references `imageId`. */
+export function homeContentReferencesImage(
+  key: string,
+  value: string,
+  imageId: string,
+): boolean {
+  if (HOME_IMAGE_FIELD_KEYS.has(key) && value.trim() === imageId) {
+    return true;
+  }
+  return textReferencesImageUrl(value, imageId);
+}
+
+/** Recursively scans JSON blocks or payloads for `imageId` fields or `/api/images/<id>` URLs. */
+export function jsonReferencesImage(
+  value: unknown,
+  imageId: string,
+  options: { skipKeys?: ReadonlySet<string> } = {},
+): boolean {
+  if (typeof value === "string") {
+    return textReferencesImageUrl(value, imageId);
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => jsonReferencesImage(item, imageId, options));
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (record.imageId === imageId) return true;
+    for (const [k, v] of Object.entries(record)) {
+      if (options.skipKeys?.has(k)) continue;
+      if (jsonReferencesImage(v, imageId, options)) return true;
+    }
+  }
+  return false;
+}
+
+/** Checks whether a pending TranslationDraft payload references `imageId`. */
+export function translationDraftReferencesImage(
+  operation: string,
+  payload: unknown,
+  imageId: string,
+): boolean {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return false;
+  }
+  const record = payload as Record<string, unknown>;
+  if (
+    operation === "home.setContent" &&
+    typeof record.key === "string" &&
+    typeof record.value === "string" &&
+    homeContentReferencesImage(record.key, record.value, imageId)
+  ) {
+    return true;
+  }
+  return jsonReferencesImage(record, imageId, {
+    skipKeys: DRAFT_BASELINE_KEYS,
+  });
+}
+
+/** Checks whether a pending ApprovalRequest payload references `imageId`. */
+export function approvalRequestReferencesImage(
+  operation: string,
+  payload: unknown,
+  imageId: string,
+): boolean {
+  if (operation === "home.deleteImage") return false;
+  const raw =
+    payload &&
+    typeof payload === "object" &&
+    !Array.isArray(payload) &&
+    "json" in payload
+      ? payload.json
+      : payload;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return false;
+  }
+  const record = raw as Record<string, unknown>;
+  if (
+    operation === "home.setContent" &&
+    typeof record.key === "string" &&
+    typeof record.value === "string" &&
+    homeContentReferencesImage(record.key, record.value, imageId)
+  ) {
+    return true;
+  }
+  if (operation === "home.setImageAlt" && record.id === imageId) {
+    return true;
+  }
+  return jsonReferencesImage(record, imageId);
+}
+
 /**
  * Editor API for the public landing page (/admin/landing). Gated by `translatorProcedure`
  * (elevated staff or a `canTranslate` user). Public rendering does NOT go through here — the
@@ -144,22 +270,23 @@ export const homeRouter = createTRPCRouter({
         intent,
         business: input,
         work: async (tx, actorSession) => {
-          const draftId = await proposeTranslation(
-            tx,
-            actorSession,
-            "home.setContent",
-            input,
-          );
-          if (draftId) return { result: { ok: true, cleared: false }, draftId };
+          const targetLocale = await requireTranslationLocale(tx, input.locale);
           if (!isHomeFieldKey(input.key)) {
             throw new TRPCError({
               code: "BAD_REQUEST",
               message: "Unknown content key.",
             });
           }
-          const locale = storageLocale(input.key, input.locale);
+          const draftId = await proposeTranslation(
+            tx,
+            actorSession,
+            "home.setContent",
+            { ...input, locale: targetLocale },
+          );
+          if (draftId) return { result: { ok: true, cleared: false }, draftId };
+          const locale = storageLocale(input.key, targetLocale);
           const value = input.value;
-          const def = landingDefault(input.locale, input.key);
+          const def = landingDefault(targetLocale, input.key);
           if (!value.trim() || value === def) {
             await tx.homeContent.deleteMany({
               where: { key: input.key, locale },
@@ -213,18 +340,20 @@ export const homeRouter = createTRPCRouter({
         body: z.string().max(20_000),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const post = await ctx.db.newsPost.create({
-        data: {
-          createdByName: ctx.session.user.name,
-          translations: {
-            create: { locale: "en", title: input.title, body: input.body },
+    .mutation(({ ctx, input }) =>
+      withTranslationWrite(ctx.db, async (tx) => {
+        const post = await tx.newsPost.create({
+          data: {
+            createdByName: ctx.session.user.name,
+            translations: {
+              create: { locale: "en", title: input.title, body: input.body },
+            },
           },
-        },
-        select: { id: true },
-      });
-      return post;
-    }),
+          select: { id: true },
+        });
+        return post;
+      }),
+    ),
 
   /** Update lifecycle / ordering / date. Publishing stamps the date if not already set. */
   updateNews: adminProcedure
@@ -297,21 +426,22 @@ export const homeRouter = createTRPCRouter({
         intent,
         business: input,
         work: async (tx, actorSession) => {
+          const locale = await requireTranslationLocale(tx, input.locale);
           const draftId = await proposeTranslation(
             tx,
             actorSession,
             "home.setNewsTranslation",
-            input,
+            { ...input, locale },
           );
           if (draftId) return { result: { ok: true }, draftId };
           await tx.newsTranslation.upsert({
             where: {
-              postId_locale: { postId: input.postId, locale: input.locale },
+              postId_locale: { postId: input.postId, locale },
             },
             update: { title: input.title, body: input.body },
             create: {
               postId: input.postId,
-              locale: input.locale,
+              locale,
               title: input.title,
               body: input.body,
             },
@@ -400,32 +530,143 @@ export const homeRouter = createTRPCRouter({
   deleteImage: adminProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const url = `/api/images/${input.id}`;
-      // Draft and archived content still owns its images; deleting one would break later restore.
-      const [fixed, news, sections, policies, layouts] = await Promise.all([
-        ctx.db.homeContent.count({ where: { value: { contains: input.id } } }),
-        ctx.db.newsTranslation.count({ where: { body: { contains: url } } }),
-        ctx.db.landingSectionTranslation.count({
-          where: { body: { contains: url } },
-        }),
-        ctx.db.policyDocument.count({ where: { body: { contains: url } } }),
-        ctx.db.pageLayout.findMany({ select: { blocks: true } }),
-      ]);
-      if (
-        fixed ||
-        news ||
-        sections ||
-        policies ||
-        layouts.some((row) => JSON.stringify(row.blocks).includes(input.id))
-      ) {
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "This image is used by website content. Replace its references before deleting it.",
+      const currentApprovalId = approvalScope.getStore();
+      await inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: username-namespace -> translation:destinations -> home:images
+        // -> sorted policy:<slug> locks. Serializes against concurrent CMS, policy, translation,
+        // and approval-queue writes without deadlocking against approval replay or policy consent.
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, "translation:destinations");
+        await lockEntity(tx, "home:images");
+        for (const slug of POLICY_SLUGS) {
+          await lockPolicy(tx, slug);
+        }
+
+        const existing = await tx.homeImage.findUnique({
+          where: { id: input.id },
+          select: { id: true },
         });
+        if (!existing) {
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Image not found.",
+          });
+        }
+
+        const encodedId = encodeURIComponent(input.id);
+        const valueWhere =
+          encodedId === input.id
+            ? { value: { contains: input.id } }
+            : {
+                OR: [
+                  { value: { contains: input.id } },
+                  { value: { contains: encodedId } },
+                ],
+              };
+        const bodyWhere =
+          encodedId === input.id
+            ? { body: { contains: input.id } }
+            : {
+                OR: [
+                  { body: { contains: input.id } },
+                  { body: { contains: encodedId } },
+                ],
+              };
+
+        // Draft/archived CMS content, live policies, pending translation drafts, and pending
+        // approval requests still own their images; deleting one would break restore or approval.
+        const [
+          fixedRows,
+          newsRows,
+          sectionRows,
+          policyRows,
+          layouts,
+          pendingDrafts,
+          pendingApprovals,
+        ] = await Promise.all([
+          tx.homeContent.findMany({
+            where: valueWhere,
+            select: { key: true, value: true },
+          }),
+          tx.newsTranslation.findMany({
+            where: bodyWhere,
+            select: { body: true },
+          }),
+          tx.landingSectionTranslation.findMany({
+            where: bodyWhere,
+            select: { body: true },
+          }),
+          tx.policyDocument.findMany({
+            where: bodyWhere,
+            select: { body: true },
+          }),
+          tx.pageLayout.findMany({ select: { blocks: true } }),
+          tx.translationDraft.findMany({
+            where: { state: "PENDING" },
+            select: { operation: true, payload: true },
+          }),
+          tx.approvalRequest.findMany({
+            where: {
+              state: "PENDING",
+              operation: { not: "home.deleteImage" },
+              ...(currentApprovalId ? { id: { not: currentApprovalId } } : {}),
+            },
+            select: { operation: true, payload: true },
+          }),
+        ]);
+
+        if (
+          fixedRows.some((row) =>
+            homeContentReferencesImage(row.key, row.value, input.id),
+          ) ||
+          newsRows.some((row) => textReferencesImageUrl(row.body, input.id)) ||
+          sectionRows.some((row) =>
+            textReferencesImageUrl(row.body, input.id),
+          ) ||
+          policyRows.some((row) =>
+            textReferencesImageUrl(row.body, input.id),
+          ) ||
+          layouts.some((row) => jsonReferencesImage(row.blocks, input.id))
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This image is used by website content. Replace its references before deleting it.",
+          });
+        }
+
+        if (
+          pendingDrafts.some((draft) =>
+            translationDraftReferencesImage(
+              draft.operation,
+              draft.payload,
+              input.id,
+            ),
+          ) ||
+          pendingApprovals.some((request) =>
+            approvalRequestReferencesImage(
+              request.operation,
+              request.payload,
+              input.id,
+            ),
+          )
+        ) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message:
+              "This image is referenced by a pending translation draft or approval request. Resolve those pending changes before deleting it.",
+          });
+        }
+
+        await tx.homeImage.delete({ where: { id: input.id } });
+      });
+
+      const deferred = deferUntilCommit(async () => {
+        invalidateHomeImageCache(input.id);
+      });
+      if (!deferred && "$transaction" in ctx.db && !databaseScope.getStore()) {
+        invalidateHomeImageCache(input.id);
       }
-      await ctx.db.homeImage.delete({ where: { id: input.id } });
-      invalidateHomeImageCache(input.id);
       return { ok: true };
     }),
 
@@ -458,22 +699,24 @@ export const homeRouter = createTRPCRouter({
         body: z.string().max(20_000),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const max = await ctx.db.landingSection.aggregate({
-        _max: { sortOrder: true },
-      });
-      const section = await ctx.db.landingSection.create({
-        data: {
-          sortOrder: (max._max.sortOrder ?? 0) + 1,
-          createdByName: ctx.session.user.name,
-          translations: {
-            create: { locale: "en", title: input.title, body: input.body },
+    .mutation(({ ctx, input }) =>
+      withTranslationWrite(ctx.db, async (tx) => {
+        const max = await tx.landingSection.aggregate({
+          _max: { sortOrder: true },
+        });
+        const section = await tx.landingSection.create({
+          data: {
+            sortOrder: (max._max.sortOrder ?? 0) + 1,
+            createdByName: ctx.session.user.name,
+            translations: {
+              create: { locale: "en", title: input.title, body: input.body },
+            },
           },
-        },
-        select: { id: true },
-      });
-      return section;
-    }),
+          select: { id: true },
+        });
+        return section;
+      }),
+    ),
 
   /** Toggle visibility / expanded-by-default / inline-vs-page mode (+ its detail-page slug). */
   updateSection: adminProcedure
@@ -536,8 +779,15 @@ export const homeRouter = createTRPCRouter({
         const goingToPage = (input.mode ?? current.mode) === "PAGE";
         // An explicit slug wins; otherwise a PAGE section without one gets a slug derived from its title.
         let desiredSlug: string | undefined;
-        if (input.slug) desiredSlug = input.slug;
-        else if (goingToPage && !current.slug) {
+        if (input.slug) {
+          if (isReservedPageSlug(input.slug)) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: reservedPageSlugMessage(input.slug),
+            });
+          }
+          desiredSlug = input.slug;
+        } else if (goingToPage && !current.slug) {
           const enTitle =
             current.translations.find((tr) => tr.locale === "en")?.title ??
             current.translations[0]?.title ??
@@ -605,24 +855,25 @@ export const homeRouter = createTRPCRouter({
         intent,
         business: input,
         work: async (tx, actorSession) => {
+          const locale = await requireTranslationLocale(tx, input.locale);
           const draftId = await proposeTranslation(
             tx,
             actorSession,
             "home.setSectionTranslation",
-            input,
+            { ...input, locale },
           );
           if (draftId) return { result: { ok: true }, draftId };
           await tx.landingSectionTranslation.upsert({
             where: {
               sectionId_locale: {
                 sectionId: input.sectionId,
-                locale: input.locale,
+                locale,
               },
             },
             update: { title: input.title, body: input.body },
             create: {
               sectionId: input.sectionId,
-              locale: input.locale,
+              locale,
               title: input.title,
               body: input.body,
             },
@@ -737,6 +988,7 @@ export const homeRouter = createTRPCRouter({
     .input(z.object({ title: z.string().trim().min(1).max(200) }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
         // The namespace is shared by custom pages and PAGE-mode landing sections.
         await lockEntity(tx, "home:page-slugs");
         const slug = await uniquePageSlug(
@@ -805,10 +1057,19 @@ export const homeRouter = createTRPCRouter({
             message: "This custom page changed. Reload before saving.",
           });
         }
-        if (input.slug)
+        if (input.slug) {
+          const allowAboutSlug = current.slug === ABOUT_PAGE_SLUG;
+          if (isReservedPageSlug(input.slug, { allowAboutSlug })) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: reservedPageSlugMessage(input.slug),
+            });
+          }
           data.slug = await uniquePageSlug(tx, input.slug, {
             pageId: input.id,
+            allowAboutSlug,
           });
+        }
         await tx.customPage.update({ where: { id: input.id }, data });
         if (
           current.slug === ABOUT_PAGE_SLUG &&
@@ -835,11 +1096,12 @@ export const homeRouter = createTRPCRouter({
         intent,
         business: input,
         work: async (tx, actorSession) => {
+          const locale = await requireTranslationLocale(tx, input.locale);
           const draftId = await proposeTranslation(
             tx,
             actorSession,
             "home.setPageTitle",
-            input,
+            { ...input, locale },
           );
           if (draftId) return { result: { ok: true }, draftId };
           const page = await tx.customPage.findUnique({
@@ -848,8 +1110,8 @@ export const homeRouter = createTRPCRouter({
           });
           if (!page) throw new TRPCError({ code: "NOT_FOUND" });
           const title = { ...(page.title as Record<string, string>) };
-          if (input.value.trim()) title[input.locale] = input.value.trim();
-          else delete title[input.locale];
+          if (input.value.trim()) title[locale] = input.value.trim();
+          else delete title[locale];
           await tx.customPage.update({
             where: { id: input.id },
             data: { title },
