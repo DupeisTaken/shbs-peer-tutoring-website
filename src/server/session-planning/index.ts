@@ -4930,6 +4930,7 @@ function projectAgendaCohort(
       planId: row.planId,
       version: row.version,
       date: row.date,
+      ...(row.plan.timeZone ? { timeZone: row.plan.timeZone } : {}),
       startMin: row.startMin,
       endMin: row.endMin,
       startsAt: row.startsAt,
@@ -5589,11 +5590,19 @@ export async function readSessionAgenda(
     return {
       ...backlogPage,
       timeZone: publication.timeZone,
-      ...(agendaSettings.tuteeSessionExcuseCutoffHours !==
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours
+      ...(agendaSettings.tuteeSessionExcuseCutoffDays !==
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays ||
+      agendaSettings.tuteeSessionExcuseCutoffTimeEnabled !==
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffTimeEnabled ||
+      agendaSettings.tuteeSessionExcuseCutoffMinutes !==
+        DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffMinutes
         ? {
-            tuteeExcuseCutoffHours:
-              agendaSettings.tuteeSessionExcuseCutoffHours,
+            tuteeExcuseCutoff: {
+              cutoffDays: agendaSettings.tuteeSessionExcuseCutoffDays,
+              cutoffTimeEnabled:
+                agendaSettings.tuteeSessionExcuseCutoffTimeEnabled,
+              cutoffMinutes: agendaSettings.tuteeSessionExcuseCutoffMinutes,
+            },
           }
         : {}),
       windowStart: publication.start,

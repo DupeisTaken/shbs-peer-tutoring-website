@@ -358,7 +358,6 @@ beforeEach(() => {
     windowStart: date,
     windowEnd: date,
     canTutorWrite: false,
-    tuteeExcuseCutoffHours: 24,
     tutoringPauses: [],
     rooms: [],
     schoolCalendarDays: [],

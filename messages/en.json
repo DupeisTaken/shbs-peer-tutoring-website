@@ -212,8 +212,16 @@
     "submitExcuse": "Submit Excuse",
     "excuseReasonLabel": "Reason for Absence",
     "excuseReasonRequired": "Enter a reason for your absence.",
-    "excuseOnTimeHelp": "Submitting at least {hours} hours before the session excuses your absence immediately and notifies your tutor.",
-    "excuseLateHelp": "This session starts within {hours} hours. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
+    "excuseOnTimeBeforeStartHelp": "Submitting before the session starts excuses your absence immediately and notifies your tutor.",
+    "excuseLateAfterStartHelp": "This session has already started. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
+    "excuseOnTimeDayBeforeAtTimeHelp": "Submitting by {time} the day before the session excuses your absence immediately and notifies your tutor.",
+    "excuseLateDayBeforeAtTimeHelp": "The {time} day-before cutoff has passed. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
+    "excuseOnTimeBeforeDayHelp": "Submitting before the day of the session excuses your absence immediately and notifies your tutor.",
+    "excuseLateBeforeDayHelp": "Same-day excuses require tutor approval. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
+    "excuseOnTimeDaysBeforeAtTimeHelp": "Submitting by {time} at least {days} days before the session excuses your absence immediately and notifies your tutor.",
+    "excuseLateDaysBeforeAtTimeHelp": "The advance cutoff ({time}, {days} days before the session) has passed. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
+    "excuseOnTimeDaysBeforeHelp": "Submitting at least {days} days before the session excuses your absence immediately and notifies your tutor.",
+    "excuseLateDaysBeforeHelp": "The advance cutoff ({days} days before the session) has passed. Your late excuse will be sent to your tutor to approve, or they may decline it and mark an unexcused absence.",
     "tuteeExcuseActiveTitle": "Excused Absence",
     "tuteeExcusePendingTitle": "Late Excuse Awaiting Tutor Approval",
     "tuteeExcuseDeclinedTitle": "Late Excuse Declined",
@@ -5151,6 +5159,9 @@
         "reopenEligibleAt": "Reopen eligibility time",
         "reopenedAt": "Reopened time",
         "tuteeSessionExcuseCutoffHours": "Tutee session excuse cutoff (hours)",
+        "tuteeSessionExcuseCutoffDays": "Tutee session excuse cutoff (days)",
+        "tuteeSessionExcuseCutoffTimeEnabled": "Tutee session excuse cutoff time enabled",
+        "tuteeSessionExcuseCutoffMinutes": "Tutee session excuse cutoff time (minute of day)",
         "meetingExcuseCutoffMinutes": "Tutor meeting excuse cutoff (minutes)",
         "sessionResponseWindowHours": "Schedule proposal response window (hours)",
         "cardAppealWindowSchoolDays": "Card appeal window (school days)",
@@ -9543,6 +9554,7 @@
     "saved": "Time interval settings saved.",
     "readOnly": "Only staff can change time interval settings.",
     "rangeError": "Enter a whole number between {min} and {max} {unit}.",
+    "timeError": "Enter a valid 24-hour time (HH:MM).",
     "units": {
       "hours": "hours",
       "minutes": "minutes",
@@ -9551,9 +9563,16 @@
       "sessions": "consecutive sessions"
     },
     "fields": {
-      "tuteeSessionExcuseCutoffHours": {
+      "tuteeSessionExcuseCutoffDays": {
         "label": "Tutee Session Excuse Cutoff",
-        "help": "Hours before a dated session when a tutee can self-excuse without tutor approval (0 allows any time before start)."
+        "help": "Calendar days before a dated session when a tutee can self-excuse without tutor approval (1 means the day before; 0 allows any time before start)."
+      },
+      "tuteeSessionExcuseCutoffTime": {
+        "label": "Tutee Session Excuse Cutoff Time",
+        "toggleLabel": "Use a specific cutoff time on the cutoff day",
+        "helpEnabled": "Advance excuses must be submitted by this time on the cutoff day in the program time zone.",
+        "helpDisabled": "No specific cutoff time — advance excuses are accepted until 23:59 on the cutoff day.",
+        "helpZeroDays": "Applies when the excuse cutoff is at least 1 day before the session."
       },
       "meetingExcuseCutoffMinutes": {
         "label": "Tutor Meeting Excuse Cutoff",
