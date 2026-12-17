@@ -33,13 +33,15 @@ import {
   schedulePollFingerprintInput,
 } from "~/server/session-planning/poll-fingerprint";
 
+const MAX_SPLIT_CHILD_OFFERS = 100;
+const entityId = z.string().min(1).max(128);
 const versioned = z.object({
   expectedVersion: z.number().int().positive(),
   clientKey: z.string().uuid(),
 });
-const requestInput = versioned.extend({ requestId: z.string().min(1) });
+const requestInput = versioned.extend({ requestId: entityId });
 const timeInput = planningTimeInput.extend({
-  cohortId: z.string().min(1),
+  cohortId: entityId,
   ...versioned.shape,
 });
 export const sessionPlanningRouter = createTRPCRouter({
@@ -225,7 +227,13 @@ export const sessionPlanningRouter = createTRPCRouter({
   formalizeSplit: activeTutorProcedure
     .input(
       requestInput.extend({
-        childOffers: z.record(z.string().min(1), planningTimeInput).optional(),
+        childOffers: z
+          .record(entityId, planningTimeInput)
+          .refine(
+            (rec) => Object.keys(rec).length <= MAX_SPLIT_CHILD_OFFERS,
+            `At most ${MAX_SPLIT_CHILD_OFFERS} child offers may be provided.`,
+          )
+          .optional(),
         cancel: z.boolean().optional(),
       }),
     )

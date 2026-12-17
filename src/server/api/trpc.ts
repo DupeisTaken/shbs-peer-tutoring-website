@@ -579,9 +579,14 @@ export const protectedProcedure = t.procedure
         "tutor.setInterviewTime",
         "tutor.recallTuteeRemoval",
         "studentWorkflow.editAvailability",
+        "studentWorkflow.editSignup",
         "studentWorkflow.appealOwnedSignup",
+        "studentWorkflow.recall",
         "studentWorkflow.applyAbort",
         "studentWorkflow.applyLegacyWithdrawal",
+        "studentWorkflow.applySubjectDrop",
+        "studentWorkflow.reopenDroppedSubject",
+        "studentWorkflow.joinContinuation",
         "crew.requestOptOut",
         "crew.recallOptOut",
         "crew.requestReentry",
@@ -610,6 +615,8 @@ export const protectedProcedure = t.procedure
       "studentWorkflow.recall",
       "studentWorkflow.applyAbort",
       "studentWorkflow.abortReceipt",
+      "studentWorkflow.applySubjectDrop",
+      "studentWorkflow.reopenDroppedSubject",
     ]);
     if (tuteeOperations.has(path)) {
       if (account.role === "VIEWER" || (!account.tuteeMember && !access.departed))
@@ -961,6 +968,8 @@ export const protectedProcedure = t.procedure
         path === "studentWorkflow.editAvailability" ||
         path === "studentWorkflow.recall" ||
         path === "studentWorkflow.applyAbort" ||
+        path === "studentWorkflow.applySubjectDrop" ||
+        path === "studentWorkflow.reopenDroppedSubject" ||
         (path === "studentWorkflow.rejectSchedule" &&
           !!account.tutorId &&
           !account.tutorAccessRevoked) ||

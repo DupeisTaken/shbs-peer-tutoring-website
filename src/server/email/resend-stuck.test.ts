@@ -6,16 +6,13 @@ const available = vi.hoisted(() => vi.fn());
 vi.mock("./sender", () => ({ isEmailDeliveryAvailable: available }));
 import { db } from "~/server/db";
 import { subscribeNotifyChannel } from "~/server/realtime/notify-bus";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { resendStuckEmails } from "./resend-stuck";
 
 const uid = "email-resend-synthetic";
 const actor = { id: uid, name: "Synthetic operator" };
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  await db.emailDelivery.deleteMany();
-  await db.auditLog.deleteMany({ where: { userId: uid } });
-  await db.user.deleteMany({ where: { id: uid } });
+  await resetTestDatabase(db);
   await db.user.create({
     data: { id: uid, role: "ADMIN", email: "retry@example.test" },
   });
@@ -28,10 +25,7 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   try {
-    assertIsolatedTestDatabase(process.env.DATABASE_URL);
-    await db.emailDelivery.deleteMany();
-    await db.user.deleteMany({ where: { id: uid } });
-    await db.auditLog.deleteMany({ where: { userId: uid } });
+    await resetTestDatabase(db);
   } finally {
     await db.$disconnect();
   }
