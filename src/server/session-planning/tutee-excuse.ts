@@ -1,36 +1,52 @@
 import { TRPCError } from "@trpc/server";
 import {
   classifyTuteeExcuseSubmission,
-  countConsecutiveExcusesWithoutSession,
+  countEffectiveExcusedAbsenceKeys,
   isActiveTuteeExcuse,
   isEffectiveTuteeExcuse,
-  type TuteeAttendanceTimelineEvent,
+  planExcuseAutoRedCard,
+  selectAutoExcuseCardsToInvalidateOnRevocation,
+  type TuteeExcuseCountRecord,
 } from "~/lib/tutee-excuse";
+import {
+  REDS_FOR_REMOVAL,
+  standingFromCounts,
+  type DisciplineStanding,
+} from "~/lib/discipline";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { notificationInstant } from "~/lib/notification-facts";
+import type { PolicySlug } from "~/lib/policy-evidence";
 import {
-  notifyAdmins,
   notifyTutors,
   notifyUsers,
 } from "~/server/notifications/create";
-import { requirePolicy } from "~/server/policy-acceptance";
+import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
+import { getFeatures } from "~/server/program/features";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { requireSchoolParticipation } from "~/server/school-departure";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { ownedStudentIds } from "~/server/student-ownership";
 import {
-  executionAssignments,
   executionParticipantId,
   executionPlanTutorId,
   executionSourceIds,
+  executionSourceIdsBatch,
 } from "~/server/participant-execution";
+import { resolveAndLockTuteeProfiles } from "~/server/corrections/card";
+import { syncPunishmentRemoval } from "~/server/discipline/removal";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
+import {
+  lockLegacySignupReview,
+  lockStudentRequestReview,
+} from "~/server/request-review";
 import {
   inTransaction,
+  lockEntity,
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
-import { lockPlanningEntry } from "./index";
 import { notificationTuteeRecipients } from "./notification-recipients";
 import {
   readSessionRefreshSchedules,
@@ -47,29 +63,7 @@ async function resolveParticipantExecutionTuteeId(
     where: { participantId: participant.id },
     select: { tuteeId: true },
   });
-  if (pinned) return pinned.tuteeId;
-  return executionParticipantId(tx, "TUTEE", participant.tuteeId);
-}
-
-async function resolvePlanPairingKeys(
-  tx: TransactionDb,
-  planId: string,
-  assignments: readonly { pairingId: string }[],
-): Promise<string[]> {
-  const keys = new Set<string>(assignments.map((a) => a.pairingId));
-  const exec = await tx.sessionPlanExecution.findUnique({
-    where: { planId },
-    select: { assignments: true },
-  });
-  if (exec) {
-    const parsed = executionAssignments.safeParse(exec.assignments);
-    if (parsed.success) {
-      for (const mapping of parsed.data) {
-        keys.add(mapping.targetPairingId);
-      }
-    }
-  }
-  return [...keys];
+  return executionParticipantId(tx, "TUTEE", pinned?.tuteeId ?? participant.tuteeId);
 }
 
 async function assertLiveActorAccount(tx: TransactionDb, actorId: string) {
@@ -91,26 +85,332 @@ async function assertLiveActorAccount(tx: TransactionDb, actorId: string) {
 }
 
 /**
- * Check whether a tutee has reached the configured consecutive self-excuse threshold
- * without a recorded session (either across their active-term timeline or within any
- * target pairing). If reached and not yet alerted for this excuse, stamps `adminAlertedAt`
- * and notifies admins.
+ * Discover active-term pairing co-tutees for a set of tutee IDs so every `student-survey:*`
+ * and `tutee:*` lock is acquired in ascending order before `syncPunishmentRemoval` /
+ * `tuteeCheckpointAdapter.lock` inspects shared active pairings.
  */
-export async function checkAndAlertConsecutiveTuteeExcuses(
+async function activePairingCoTuteeIds(
+  tx: TransactionDb,
+  tuteeIds: readonly string[],
+): Promise<string[]> {
+  if (tuteeIds.length === 0 || typeof tx.pairingTutee?.findMany !== "function") {
+    return [];
+  }
+  const ownMemberships = await tx.pairingTutee.findMany({
+    where: {
+      tuteeId: { in: [...new Set(tuteeIds)] },
+      pairing: { term: { active: true } },
+    },
+    select: { pairingId: true },
+  });
+  const pairingIds = [...new Set(ownMemberships.map((m) => m.pairingId))];
+  if (pairingIds.length === 0) return [];
+  const coMembers = await tx.pairingTutee.findMany({
+    where: { pairingId: { in: pairingIds } },
+    select: { tuteeId: true },
+  });
+  return [...new Set(coMembers.map((m) => m.tuteeId))].sort();
+}
+
+/**
+ * Canonical lock order for excuse mutations that may auto-issue or auto-invalidate
+ * disciplinary cards and trigger `syncPunishmentRemoval(..., { prelockedProfiles: true })`:
+ * program:period -> username-namespace -> resolve candidates (including pinned executions) ->
+ * account-profile:* -> User FOR UPDATE/SHARE -> policy -> course-catalogue ->
+ * planned-room-schedule -> session-planning -> sorted student-survey:* / tutee:* (incl. co-tutees).
+ */
+async function lockExcuseMutationEntry(
+  tx: TransactionDb,
+  actorId: string,
+  resolveCandidateTuteeIds: () => Promise<readonly string[]>,
+  policySlug: PolicySlug,
+) {
+  await lockEntity(tx, "program:period");
+  await lockUsernameNamespace(tx);
+  const candidateTuteeIds = await resolveCandidateTuteeIds();
+  const profilePlan = await resolveAndLockTuteeProfiles(
+    tx,
+    actorId,
+    candidateTuteeIds,
+  );
+  await lockPolicy(tx, policySlug);
+  await lockCorrectionAssignments(tx);
+  const coTuteeIds = await activePairingCoTuteeIds(tx, profilePlan.tuteeIds);
+  const scopeTuteeIds = [
+    ...new Set([...profilePlan.tuteeIds, ...coTuteeIds]),
+  ].sort();
+  for (const tuteeId of scopeTuteeIds) {
+    if (typeof tx.studentSurvey?.findUnique === "function") {
+      const survey = await tx.studentSurvey.findUnique({
+        where: { tuteeId },
+        select: { id: true, email: true },
+      });
+      if (survey) await lockStudentRequestReview(tx, survey);
+      else await lockLegacySignupReview(tx, tuteeId);
+    }
+    await lockEntity(tx, `tutee:${tuteeId}`);
+  }
+  return profilePlan;
+}
+
+/** Collect owned tutee IDs plus any scheduled/pinned participant IDs on `cohortId`. */
+async function resolveCohortTuteeCandidates(
+  tx: TransactionDb,
+  actorId: string,
+  cohortId: string,
+): Promise<string[]> {
+  const owned = await ownedStudentIds(tx, actorId);
+  const candidates = new Set<string>(owned);
+  if (typeof tx.sessionPlanParticipant?.findMany === "function") {
+    const participants = await tx.sessionPlanParticipant.findMany({
+      where: { cohortId, status: "SCHEDULED" },
+      select: { id: true, tuteeId: true },
+    });
+    for (const participant of participants) {
+      const execId = await resolveParticipantExecutionTuteeId(tx, participant);
+      if (candidates.has(participant.tuteeId) || candidates.has(execId)) {
+        candidates.add(participant.tuteeId);
+        candidates.add(execId);
+      }
+    }
+  }
+  return [...candidates].sort();
+}
+
+/**
+ * Count all-time effective excused absences across the given consolidated/owned tutee IDs,
+ * deduplicating merged multi-subject blocks and letting recorded PRESENT / UNEXCUSED_ABSENT /
+ * TUTOR_ABSENT rows override any self-excuse on the same cohort.
+ */
+export async function countTuteeEffectiveExcusedAbsences(
+  tx: TransactionDb,
+  tuteeIds: readonly string[],
+  options?: { excludeCohortId?: string },
+): Promise<number> {
+  const uniqueIds = [...new Set(tuteeIds)];
+  if (uniqueIds.length === 0) return 0;
+
+  const [excuses, sessions] = await Promise.all([
+    typeof tx.sessionTuteeExcuse?.findMany === "function"
+      ? tx.sessionTuteeExcuse.findMany({
+          where: {
+            tuteeId: { in: uniqueIds },
+            status: { in: ["EXCUSED", "APPROVED"] },
+            ...(options?.excludeCohortId
+              ? { cohortId: { not: options.excludeCohortId } }
+              : {}),
+            cohort: {
+              status: { not: "CANCELLED" },
+              refreshSuppressed: false,
+              sourceInvalidated: false,
+              participants: {
+                some: {
+                  tuteeId: { in: uniqueIds },
+                  status: "SCHEDULED",
+                },
+              },
+            },
+          },
+          select: {
+            cohortId: true,
+          },
+        })
+      : Promise.resolve([]),
+    typeof tx.sessionTutee?.findMany === "function"
+      ? tx.sessionTutee.findMany({
+          where: {
+            tuteeId: { in: uniqueIds },
+            ...(options?.excludeCohortId
+              ? {
+                  session: {
+                    OR: [
+                      { planningCohortId: null },
+                      { planningCohortId: { not: options.excludeCohortId } },
+                    ],
+                  },
+                }
+              : {}),
+          },
+          select: {
+            status: true,
+            session: {
+              select: {
+                id: true,
+                mergeGroupId: true,
+                planningCohortId: true,
+                tutorStatus: true,
+              },
+            },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const records: TuteeExcuseCountRecord[] = [];
+  for (const row of excuses) {
+    records.push({
+      key: `cohort:${row.cohortId}`,
+      kind: "EXCUSED",
+    });
+  }
+  for (const row of sessions) {
+    const key = row.session.planningCohortId
+      ? `cohort:${row.session.planningCohortId}`
+      : `block:${row.session.mergeGroupId ?? row.session.id}`;
+    if (
+      row.session.tutorStatus === "TUTOR_ABSENT" ||
+      row.status !== "EXCUSED_ABSENT"
+    ) {
+      records.push({ key, kind: "OVERRIDDEN" });
+    } else {
+      records.push({ key, kind: "EXCUSED" });
+    }
+  }
+
+  return countEffectiveExcusedAbsenceKeys(records).size;
+}
+
+/**
+ * Evaluate whether a newly effective tutee self-excuse crossed a configured multiple
+ * of excused absences (default 3) and, if so, auto-issue 1 VALID RED DisciplinaryCard
+ * linked to `excuseId`, notify the tutee, and optionally run `syncPunishmentRemoval`.
+ */
+export async function maybeAwardExcuseRedCard(
   tx: TransactionDb,
   params: {
     excuseId: string;
+    cohortId: string;
     tuteeId: string;
-    tuteeName: string;
-    termId: string;
     subjectLabel: string;
-    targetPairingKeys?: readonly string[];
-    targetPairingKey?: string | null;
     now: Date;
+    /** Set true when caller runs `syncPunishmentRemoval` later in the same transaction. */
+    deferRemovalSync?: boolean;
+  },
+): Promise<{
+  redCardAwarded: boolean;
+  removedByDiscipline: boolean;
+  totalExcusedCount: number;
+  canonicalTuteeId: string;
+}> {
+  const [features, timing] = await Promise.all([
+    getFeatures(tx),
+    getProgramTimingSettings(tx),
+  ]);
+  const threshold = timing.tuteeExcusedAbsencesPerRedCard;
+  const canonicalTuteeId = await executionParticipantId(
+    tx,
+    "TUTEE",
+    params.tuteeId,
+  );
+  const tuteeIds = await executionSourceIds(tx, "TUTEE", canonicalTuteeId);
+
+  const previousExcusedCount = await countTuteeEffectiveExcusedAbsences(
+    tx,
+    tuteeIds,
+    { excludeCohortId: params.cohortId },
+  );
+
+  // An existing card for this excuse counts as already awarded unless it was
+  // system-invalidated (reviewedById === null) when a prior excuse was cancelled.
+  const existingForExcuse =
+    typeof tx.disciplinaryCard?.findFirst === "function"
+      ? await tx.disciplinaryCard.findFirst({
+          where: {
+            excuseId: params.excuseId,
+            OR: [
+              { reviewStatus: { not: "INVALID" } },
+              { reviewedById: { not: null } },
+            ],
+          },
+          select: { id: true },
+        })
+      : null;
+
+  const plan = planExcuseAutoRedCard({
+    previousExcusedCount,
+    threshold,
+    disciplineEnabled: features.DISCIPLINE,
+    alreadyEffective: false,
+    alreadyAwardedForExcuse: Boolean(existingForExcuse),
+  });
+
+  if (!plan.shouldAwardRedCard) {
+    return {
+      redCardAwarded: false,
+      removedByDiscipline: false,
+      totalExcusedCount: plan.nextExcusedCount,
+      canonicalTuteeId,
+    };
+  }
+
+  await tx.disciplinaryCard.create({
+    data: {
+      tuteeId: canonicalTuteeId,
+      color: "RED",
+      source: "AUTO",
+      reviewStatus: "VALID",
+      reason: `Reached ${plan.nextExcusedCount} excused absences (auto-issued red card per ${threshold} excused absences).`,
+      excuseId: params.excuseId,
+      sessionId: null,
+      issuedByTutorId: null,
+    },
+  });
+
+  const recipients = await notificationTuteeRecipients(tx, [
+    ...new Set([params.tuteeId, canonicalTuteeId]),
+  ]);
+  const recipientUserIds = [...new Set(recipients.map((r) => r.user.id))];
+  if (recipientUserIds.length > 0) {
+    await notifyUsers(
+      recipientUserIds,
+      {
+        ...notificationInAppEvent("tutee_excuse_red_card", undefined, {
+          en: `A red card was automatically issued because you reached ${plan.nextExcusedCount} excused absences (1 red card per ${threshold} excused absences; ${params.subjectLabel}). You may appeal this card in your Tutee portal.`,
+          zh: `由于你已累计请假缺席 ${plan.nextExcusedCount} 次（每 ${threshold} 次请假自动记 1 张红牌；${params.subjectLabel}），系统已自动发放 1 张红牌。如有特殊情况，可在学习伙伴页面提出申诉。`,
+        }),
+        title: "Automatic red card issued",
+        body: `You received an automatic red card after reaching ${plan.nextExcusedCount} excused absences.`,
+        link: "/student?view=support",
+      },
+      tx,
+    );
+  }
+
+  let removedByDiscipline = false;
+  if (!params.deferRemovalSync) {
+    const synced = await syncPunishmentRemoval(tx, canonicalTuteeId, {
+      prelockedProfiles: true,
+    });
+    removedByDiscipline = synced.removed;
+  }
+
+  return {
+    redCardAwarded: true,
+    removedByDiscipline,
+    totalExcusedCount: plan.nextExcusedCount,
+    canonicalTuteeId,
+  };
+}
+
+/**
+ * System-invalidate excess `VALID` auto-issued excuse red cards when an effective excuse
+ * is cancelled before the session starts or overridden by `PRESENT` / `TUTOR_ABSENT`.
+ * Only system-invalidates (`reviewedById: null`) so staff/appeal decisions remain distinct.
+ */
+export async function reconcileExcuseAutoRedCardOnRevocation(
+  tx: TransactionDb,
+  params: {
+    tuteeId: string;
+    revokedExcuseId?: string | null;
+    reason: string;
+    now: Date;
+    excludeCohortId?: string;
   },
 ): Promise<number> {
+  if (typeof tx.disciplinaryCard?.findMany !== "function") return 0;
   const timing = await getProgramTimingSettings(tx);
-  const threshold = timing.tuteeConsecutiveExcuseAlertThreshold;
+  const threshold = timing.tuteeExcusedAbsencesPerRedCard;
+  if (threshold <= 0 && !params.revokedExcuseId) return 0;
 
   const canonicalTuteeId = await executionParticipantId(
     tx,
@@ -119,150 +419,253 @@ export async function checkAndAlertConsecutiveTuteeExcuses(
   );
   const tuteeIds = await executionSourceIds(tx, "TUTEE", canonicalTuteeId);
 
-  const [excuses, sessions] = await Promise.all([
-    tx.sessionTuteeExcuse.findMany({
+  const [remainingExcusedCount, validAutoCards] = await Promise.all([
+    countTuteeEffectiveExcusedAbsences(tx, tuteeIds, {
+      excludeCohortId: params.excludeCohortId,
+    }),
+    tx.disciplinaryCard.findMany({
       where: {
         tuteeId: { in: tuteeIds },
-        status: { in: ["EXCUSED", "APPROVED"] },
-        cohort: {
-          plan: { termId: params.termId },
-          status: { not: "CANCELLED" },
-          refreshSuppressed: false,
-          sourceInvalidated: false,
-          participants: {
-            some: {
-              tuteeId: { in: tuteeIds },
-              status: "SCHEDULED",
-            },
-          },
-        },
+        source: "AUTO",
+        color: "RED",
+        reviewStatus: "VALID",
+        excuseId: { not: null },
       },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       select: {
         id: true,
-        cohortId: true,
-        adminAlertedAt: true,
-        cohort: {
-          select: {
-            planId: true,
-            startsAt: true,
-            plan: {
-              select: {
-                assignments: { select: { pairingId: true } },
-              },
-            },
-          },
-        },
-      },
-    }),
-    tx.sessionTutee.findMany({
-      where: {
-        tuteeId: { in: tuteeIds },
-        session: {
-          tutorStatus: { not: "TUTOR_ABSENT" },
-          pairing: { termId: params.termId },
-        },
-      },
-      select: {
-        status: true,
-        session: {
-          select: {
-            id: true,
-            mergeGroupId: true,
-            planningCohortId: true,
-            pairingId: true,
-            date: true,
-          },
-        },
+        excuseId: true,
+        createdAt: true,
       },
     }),
   ]);
 
-  const planIds = [...new Set(excuses.map((e) => e.cohort.planId))];
-  const planExecutions = planIds.length
-    ? await tx.sessionPlanExecution.findMany({
-        where: { planId: { in: planIds } },
-        select: { planId: true, assignments: true },
-      })
-    : [];
-  const execTargetsByPlan = new Map<string, string[]>();
-  for (const exec of planExecutions) {
-    const parsed = executionAssignments.safeParse(exec.assignments);
-    if (parsed.success) {
-      execTargetsByPlan.set(
-        exec.planId,
-        parsed.data.map((m) => m.targetPairingId),
-      );
-    }
-  }
+  const idsToInvalidate = selectAutoExcuseCardsToInvalidateOnRevocation({
+    remainingExcusedCount,
+    threshold,
+    validAutoExcuseCards: validAutoCards
+      .filter((c): c is { id: string; excuseId: string; createdAt: Date } =>
+        Boolean(c.excuseId),
+      ),
+    revokedExcuseId: params.revokedExcuseId,
+  });
 
-  const timeline: TuteeAttendanceTimelineEvent[] = [];
-  for (const row of excuses) {
-    const pairingKeys = [
-      ...new Set([
-        ...row.cohort.plan.assignments.map((a) => a.pairingId),
-        ...(execTargetsByPlan.get(row.cohort.planId) ?? []),
-      ]),
-    ];
-    timeline.push({
-      key: `cohort:${row.cohortId}`,
-      at: row.cohort.startsAt,
-      pairingKeys,
-      kind: "EXCUSED_NO_RECORD",
-    });
-  }
-  for (const row of sessions) {
-    const key = row.session.planningCohortId
-      ? `cohort:${row.session.planningCohortId}`
-      : `block:${row.session.mergeGroupId ?? row.session.id}`;
-    timeline.push({
-      key,
-      at: row.session.date,
-      pairingKeys: [row.session.pairingId],
-      kind:
-        row.status === "EXCUSED_ABSENT"
-          ? "EXCUSED_NO_RECORD"
-          : "SESSION_RECORD",
-    });
-  }
+  if (idsToInvalidate.length === 0) return 0;
 
-  const targetKeys = [
-    ...(params.targetPairingKeys ?? []),
-    ...(params.targetPairingKey ? [params.targetPairingKey] : []),
-  ];
-  const streak = countConsecutiveExcusesWithoutSession(timeline, targetKeys);
-  const currentExcuse = excuses.find((e) => e.id === params.excuseId);
-  if (streak >= threshold && currentExcuse && !currentExcuse.adminAlertedAt) {
-    const stamped = await tx.sessionTuteeExcuse.updateMany({
-      where: { id: params.excuseId, adminAlertedAt: null },
-      data: { adminAlertedAt: params.now },
-    });
-    if (stamped.count === 1) {
-      await notifyAdmins(
-        {
-          ...notificationInAppEvent(
-            "tutee_consecutive_excused_absences",
-            undefined,
-            {
-              en: `${params.tuteeName} has ${streak} consecutive excused absences without a recorded session (${params.subjectLabel}).`,
-              zh: `${params.tuteeName} 已连续 ${streak} 次请假且没有考勤记录（${params.subjectLabel}），请关注。`,
-            },
-          ),
-          title: "Consecutive excused absences",
-          body: `${params.tuteeName} has ${streak} consecutive excused absences without a session record.`,
-          link: "/admin/tutees",
-        },
-        undefined,
-        tx,
-      );
-    }
-  }
-  return streak;
+  const updated = await tx.disciplinaryCard.updateMany({
+    where: {
+      id: { in: idsToInvalidate },
+      reviewStatus: "VALID",
+    },
+    data: {
+      reviewStatus: "INVALID",
+      reviewNote: params.reason,
+      reviewedAt: params.now,
+      reviewedById: null,
+    },
+  });
+  return updated.count;
+}
+
+export type TuteeExcuseSummary = {
+  pastExcusedCount: number;
+  excusedAbsencesPerRedCard: number;
+  disciplineEnabled: boolean;
+  alreadyEffectiveOnCohort: boolean;
+  willAwardRedCard: boolean;
+  willTriggerRemoval: boolean;
+  excusesUntilNextRedCard: number | null;
+  standing: DisciplineStanding;
+  recentCards: {
+    id: string;
+    color: "YELLOW" | "RED";
+    source: "TUTOR" | "AUTO";
+    reviewStatus: "PENDING" | "VALID" | "INVALID";
+    reason: string | null;
+    createdAt: Date;
+  }[];
+};
+
+/**
+ * Read the signed-in tutee's total past excused absence count, disciplinary standing,
+ * recent punishment record, and whether excusing `cohortId` will cross the automatic
+ * red-card threshold.
+ */
+export async function readTuteeExcuseSummary(
+  db: DomainDb,
+  actor: Actor,
+  input?: { cohortId?: string },
+): Promise<TuteeExcuseSummary> {
+  return inTransaction(
+    db,
+    async (tx) => {
+      const account = await assertLiveActorAccount(tx, actor.id);
+      if (!account.tuteeMember) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Only active tutees can view absence excuse standing.",
+        });
+      }
+      const owned = await ownedStudentIds(tx, actor.id);
+      const ownedSet = new Set(owned);
+
+      let scopedTuteeIds: string[] = [];
+      let alreadyEffectiveOnCohort = false;
+      let existingExcuseId: string | null = null;
+
+      if (input?.cohortId) {
+        const cohort = await tx.sessionPlanCohort.findUnique({
+          where: { id: input.cohortId },
+          include: {
+            participants: { select: { id: true, tuteeId: true, status: true } },
+            tuteeExcuses: { select: { id: true, tuteeId: true, status: true } },
+          },
+        });
+        if (cohort) {
+          for (const participant of cohort.participants) {
+            if (participant.status !== "SCHEDULED") continue;
+            const resolvedId = await resolveParticipantExecutionTuteeId(
+              tx,
+              participant,
+            );
+            if (ownedSet.has(participant.tuteeId) || ownedSet.has(resolvedId)) {
+              const existingExcuse = cohort.tuteeExcuses.find(
+                (e) => e.tuteeId === participant.tuteeId,
+              );
+              alreadyEffectiveOnCohort = isEffectiveTuteeExcuse(
+                existingExcuse?.status,
+              );
+              existingExcuseId = existingExcuse?.id ?? null;
+              const canonicalId = await executionParticipantId(
+                tx,
+                "TUTEE",
+                resolvedId,
+              );
+              scopedTuteeIds = await executionSourceIds(
+                tx,
+                "TUTEE",
+                canonicalId,
+              );
+              break;
+            }
+          }
+        }
+      }
+
+      if (scopedTuteeIds.length === 0 && owned.length > 0) {
+        const sourceMap = await executionSourceIdsBatch(tx, "TUTEE", owned);
+        scopedTuteeIds = [
+          ...new Set([...owned, ...[...sourceMap.values()].flat()]),
+        ];
+      }
+
+      const [
+        features,
+        timing,
+        pastExcusedCount,
+        cardGroups,
+        recentCards,
+        existingForExcuse,
+      ] = await Promise.all([
+        getFeatures(tx),
+        getProgramTimingSettings(tx),
+        countTuteeEffectiveExcusedAbsences(tx, scopedTuteeIds, {
+          excludeCohortId: input?.cohortId,
+        }),
+        scopedTuteeIds.length
+          ? tx.disciplinaryCard.groupBy({
+              by: ["color", "reviewStatus"],
+              where: {
+                tuteeId: { in: scopedTuteeIds },
+                reviewStatus: { in: ["VALID", "PENDING"] },
+              },
+              _count: { _all: true },
+            })
+          : Promise.resolve([]),
+        scopedTuteeIds.length
+          ? tx.disciplinaryCard.findMany({
+              where: {
+                tuteeId: { in: scopedTuteeIds },
+                reviewStatus: { in: ["VALID", "PENDING"] },
+              },
+              orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+              take: 10,
+              select: {
+                id: true,
+                color: true,
+                source: true,
+                reviewStatus: true,
+                reason: true,
+                createdAt: true,
+              },
+            })
+          : Promise.resolve([]),
+        existingExcuseId && typeof tx.disciplinaryCard?.findFirst === "function"
+          ? tx.disciplinaryCard.findFirst({
+              where: {
+                excuseId: existingExcuseId,
+                OR: [
+                  { reviewStatus: { not: "INVALID" } },
+                  { reviewedById: { not: null } },
+                ],
+              },
+              select: { id: true },
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const counts = {
+        validYellow: 0,
+        validRed: 0,
+        pendingYellow: 0,
+        pendingRed: 0,
+      };
+      for (const row of cardGroups) {
+        if (row.reviewStatus === "VALID") {
+          if (row.color === "YELLOW") counts.validYellow += row._count._all;
+          else counts.validRed += row._count._all;
+        } else if (row.reviewStatus === "PENDING") {
+          if (row.color === "YELLOW") counts.pendingYellow += row._count._all;
+          else counts.pendingRed += row._count._all;
+        }
+      }
+      const standing = standingFromCounts(counts);
+
+      const threshold = timing.tuteeExcusedAbsencesPerRedCard;
+      const plan = planExcuseAutoRedCard({
+        previousExcusedCount: pastExcusedCount,
+        threshold,
+        disciplineEnabled: features.DISCIPLINE,
+        alreadyEffective: alreadyEffectiveOnCohort,
+        alreadyAwardedForExcuse: Boolean(existingForExcuse),
+      });
+
+      const willAwardRedCard = plan.shouldAwardRedCard;
+      const willTriggerRemoval =
+        willAwardRedCard && standing.effectiveReds + 1 >= REDS_FOR_REMOVAL;
+
+      return {
+        pastExcusedCount,
+        excusedAbsencesPerRedCard: threshold,
+        disciplineEnabled: features.DISCIPLINE,
+        alreadyEffectiveOnCohort,
+        willAwardRedCard,
+        willTriggerRemoval,
+        excusesUntilNextRedCard: plan.excusesUntilNextRedCard,
+        standing,
+        recentCards,
+      };
+    },
+    { isolationLevel: "RepeatableRead" },
+  );
 }
 
 /**
  * Tutee self-excuses an absence from a dated session cohort.
  * - On or before the configured advance cutoff (default 24h): immediately EXCUSED.
  * - After the cutoff (while attendance is still unrecorded): PENDING_TUTOR for tutor review.
+ * - Reaching a multiple of `tuteeExcusedAbsencesPerRedCard` (default 3) automatically awards
+ *   a VALID RED DisciplinaryCard and runs `syncPunishmentRemoval`.
  */
 export async function excuseTuteeSession(
   db: DomainDb,
@@ -279,7 +682,12 @@ export async function excuseTuteeSession(
   }
 
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id], { policies: ["tutee-policy"] });
+    await lockExcuseMutationEntry(
+      tx,
+      actor.id,
+      () => resolveCohortTuteeCandidates(tx, actor.id, input.cohortId),
+      "tutee-policy",
+    );
     const account = await assertLiveActorAccount(tx, actor.id);
     if (!account.tuteeMember) {
       throw new TRPCError({
@@ -382,14 +790,19 @@ export async function excuseTuteeSession(
       });
     }
 
-    // Editing a reason on an already-effective excuse (advance EXCUSED or
-    // tutor APPROVED) preserves its status even if the cutoff has since passed.
-    const keepEffective = existing && isEffectiveTuteeExcuse(existing.status);
-    const nextStatus = keepEffective
-      ? existing.status
+    // Editing a reason on an already-active excuse (EXCUSED, APPROVED, or PENDING_TUTOR)
+    // preserves its existing status so cutoff changes never silently reclassify an edit.
+    const keepActiveStatus = Boolean(
+      existing && isActiveTuteeExcuse(existing.status),
+    );
+    const keepEffective = Boolean(
+      existing && isEffectiveTuteeExcuse(existing.status),
+    );
+    const nextStatus = keepActiveStatus
+      ? existing!.status
       : classification.status;
-    const nextIsLate = keepEffective
-      ? existing.isLate
+    const nextIsLate = keepActiveStatus
+      ? existing!.isLate
       : classification.isLate;
     const clearStaleReview = existing?.status === "CANCELLED";
 
@@ -471,21 +884,18 @@ export async function excuseTuteeSession(
       );
     }
 
-    if (isEffectiveTuteeExcuse(nextStatus)) {
-      const targetPairingKeys = await resolvePlanPairingKeys(
-        tx,
-        cohort.planId,
-        cohort.plan.assignments,
-      );
-      await checkAndAlertConsecutiveTuteeExcuses(tx, {
+    let redCardAwarded = false;
+    let removedByDiscipline = false;
+    if (!keepEffective && isEffectiveTuteeExcuse(nextStatus)) {
+      const cardOutcome = await maybeAwardExcuseRedCard(tx, {
         excuseId: saved.id,
+        cohortId: cohort.id,
         tuteeId: execTuteeId,
-        tuteeName,
-        termId: cohort.plan.termId,
         subjectLabel: subjects,
-        targetPairingKeys,
         now,
       });
+      redCardAwarded = cardOutcome.redCardAwarded;
+      removedByDiscipline = cardOutcome.removedByDiscipline;
     }
 
     return {
@@ -494,13 +904,16 @@ export async function excuseTuteeSession(
       isLate: saved.isLate,
       reason: saved.reason,
       submittedAt: saved.submittedAt,
+      redCardAwarded,
+      removedByDiscipline,
     };
   });
 }
 
 /**
  * Tutee withdraws an active self-excuse before the session starts and before
- * attendance is recorded.
+ * attendance is recorded. If the cancelled excuse had triggered an automatic
+ * red card (or pushes effective excuses below the threshold), system-invalidates it.
  */
 export async function cancelTuteeSessionExcuse(
   db: DomainDb,
@@ -509,7 +922,12 @@ export async function cancelTuteeSessionExcuse(
   now = new Date(),
 ) {
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id], { policies: ["tutee-policy"] });
+    await lockExcuseMutationEntry(
+      tx,
+      actor.id,
+      () => resolveCohortTuteeCandidates(tx, actor.id, input.cohortId),
+      "tutee-policy",
+    );
     const account = await assertLiveActorAccount(tx, actor.id);
     if (!account.tuteeMember) {
       throw new TRPCError({
@@ -615,6 +1033,7 @@ export async function cancelTuteeSessionExcuse(
       });
     }
 
+    const wasEffective = isEffectiveTuteeExcuse(existing.status);
     await tx.sessionTuteeExcuse.update({
       where: { id: existing.id },
       data: {
@@ -627,6 +1046,15 @@ export async function cancelTuteeSessionExcuse(
       where: { id: cohort.id },
       data: { version: { increment: 1 } },
     });
+
+    if (wasEffective) {
+      await reconcileExcuseAutoRedCardOnRevocation(tx, {
+        tuteeId: execTuteeId,
+        revokedExcuseId: existing.id,
+        reason: "Excuse cancelled before session.",
+        now,
+      });
+    }
 
     const subjects =
       [...new Set(cohort.plan.assignments.map((a) => a.subject))].join(" + ") ||
@@ -660,7 +1088,8 @@ export async function cancelTuteeSessionExcuse(
 
 /**
  * Tutor approves or rejects a tutee's late absence excuse (`PENDING_TUTOR`).
- * Rejecting clears the excuse so the tutor can record UNEXCUSED_ABSENT in attendance.
+ * Approving evaluates the auto red-card threshold; rejecting clears the excuse so
+ * the tutor can record UNEXCUSED_ABSENT in attendance.
  */
 export async function reviewTuteeSessionExcuse(
   db: DomainDb,
@@ -681,7 +1110,32 @@ export async function reviewTuteeSessionExcuse(
   const note = input.note?.trim() ? input.note.trim() : null;
 
   return inTransaction(db, async (tx) => {
-    await lockPlanningEntry(tx, [actor.id], { policies: ["tutor-policy"] });
+    await lockExcuseMutationEntry(
+      tx,
+      actor.id,
+      async () => {
+        const preExcuse = await tx.sessionTuteeExcuse.findUnique({
+          where: { id: input.excuseId },
+          select: { cohortId: true, tuteeId: true },
+        });
+        if (!preExcuse) return [];
+        const ids = new Set<string>([preExcuse.tuteeId]);
+        if (typeof tx.sessionPlanParticipant?.findFirst === "function") {
+          const participant = await tx.sessionPlanParticipant.findFirst({
+            where: {
+              cohortId: preExcuse.cohortId,
+              tuteeId: preExcuse.tuteeId,
+            },
+            select: { id: true, tuteeId: true },
+          });
+          if (participant) {
+            ids.add(await resolveParticipantExecutionTuteeId(tx, participant));
+          }
+        }
+        return [...ids].sort();
+      },
+      "tutor-policy",
+    );
     const account = await assertLiveActorAccount(tx, actor.id);
 
     const excuse = await tx.sessionTuteeExcuse.findUnique({
@@ -782,11 +1236,19 @@ export async function reviewTuteeSessionExcuse(
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(excuse.cohort.startsAt, timeZone, "en");
     const whenZh = notificationInstant(excuse.cohort.startsAt, timeZone, "zh");
-    const execTuteeId = await executionParticipantId(
-      tx,
-      "TUTEE",
-      excuse.tuteeId,
-    );
+    const matchedReviewParticipant =
+      typeof tx.sessionPlanParticipant?.findFirst === "function"
+        ? await tx.sessionPlanParticipant.findFirst({
+            where: {
+              cohortId: excuse.cohortId,
+              tuteeId: excuse.tuteeId,
+            },
+            select: { id: true, tuteeId: true },
+          })
+        : null;
+    const execTuteeId = matchedReviewParticipant
+      ? await resolveParticipantExecutionTuteeId(tx, matchedReviewParticipant)
+      : await executionParticipantId(tx, "TUTEE", excuse.tuteeId);
     const recipients = await notificationTuteeRecipients(tx, [
       ...new Set([excuse.tuteeId, execTuteeId]),
     ]);
@@ -824,21 +1286,18 @@ export async function reviewTuteeSessionExcuse(
       );
     }
 
+    let redCardAwarded = false;
+    let removedByDiscipline = false;
     if (nextStatus === "APPROVED") {
-      const targetPairingKeys = await resolvePlanPairingKeys(
-        tx,
-        excuse.cohort.planId,
-        excuse.cohort.plan.assignments,
-      );
-      await checkAndAlertConsecutiveTuteeExcuses(tx, {
+      const cardOutcome = await maybeAwardExcuseRedCard(tx, {
         excuseId: updated.id,
+        cohortId: excuse.cohortId,
         tuteeId: execTuteeId,
-        tuteeName: excuse.tutee.englishName,
-        termId: excuse.cohort.plan.termId,
         subjectLabel: subjects,
-        targetPairingKeys,
         now,
       });
+      redCardAwarded = cardOutcome.redCardAwarded;
+      removedByDiscipline = cardOutcome.removedByDiscipline;
     }
 
     return {
@@ -846,6 +1305,8 @@ export async function reviewTuteeSessionExcuse(
       status: updated.status,
       reviewedAt: updated.reviewedAt,
       reviewNote: updated.reviewNote,
+      redCardAwarded,
+      removedByDiscipline,
     };
   });
 }

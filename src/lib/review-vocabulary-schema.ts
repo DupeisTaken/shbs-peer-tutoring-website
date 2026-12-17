@@ -1472,6 +1472,7 @@ export const reviewSchema = {
       reviewedById: "User",
       issuedByTutorId: "Tutor",
       sessionId: "Session",
+      excuseId: "SessionTuteeExcuse",
     },
     enums: {
       color: "CardColor",
@@ -1494,6 +1495,8 @@ export const reviewSchema = {
       "issuedByTutor",
       "sessionId",
       "session",
+      "excuseId",
+      "excuse",
       "createdAt",
       "updatedAt",
     ],
@@ -2292,6 +2295,7 @@ export const reviewSchema = {
       "optOutCooldownDays",
       "signupVerificationWindowDays",
       "tuteeConsecutiveExcuseAlertThreshold",
+      "tuteeExcusedAbsencesPerRedCard",
       "timingIntervalsVersion",
       "updatedAt",
     ],
@@ -2657,6 +2661,7 @@ export const reviewSchema = {
       "adminAlertedAt",
       "version",
       "updatedAt",
+      "disciplinaryCards",
     ],
   },
   SessionPlanContinuationMember: {
@@ -3426,6 +3431,7 @@ export const reviewFieldKeys = [
   "optOutCooldownDays",
   "signupVerificationWindowDays",
   "tuteeConsecutiveExcuseAlertThreshold",
+  "tuteeExcusedAbsencesPerRedCard",
   "timingIntervalsVersion",
   "tuteeExcuses",
   "sessionExcuses",
@@ -3434,4 +3440,7 @@ export const reviewFieldKeys = [
   "submittedAt",
   "cancelledAt",
   "adminAlertedAt",
+  "excuseId",
+  "excuse",
+  "disciplinaryCards",
 ] as const;

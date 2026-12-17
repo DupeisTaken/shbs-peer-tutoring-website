@@ -13,7 +13,7 @@ const TIMING_SELECT = {
   subjectDropCooldownDays: true,
   optOutCooldownDays: true,
   signupVerificationWindowDays: true,
-  tuteeConsecutiveExcuseAlertThreshold: true,
+  tuteeExcusedAbsencesPerRedCard: true,
   timingIntervalsVersion: true,
 } as const;
 
@@ -86,9 +86,9 @@ export async function getProgramTimingSettings(
     signupVerificationWindowDays:
       row?.signupVerificationWindowDays ??
       DEFAULT_PROGRAM_TIMING_SETTINGS.signupVerificationWindowDays,
-    tuteeConsecutiveExcuseAlertThreshold:
-      row?.tuteeConsecutiveExcuseAlertThreshold ??
-      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeConsecutiveExcuseAlertThreshold,
+    tuteeExcusedAbsencesPerRedCard:
+      row?.tuteeExcusedAbsencesPerRedCard ??
+      DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeExcusedAbsencesPerRedCard,
     version: row?.timingIntervalsVersion ?? 0,
   };
 }

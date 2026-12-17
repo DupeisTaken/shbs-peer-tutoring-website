@@ -1,6 +1,6 @@
 # SHBS Peer Tutoring Tutee Policy
 
-**Revision:** 2026.12.03 | **Status:** Draft for school review
+**Revision:** 2026.12.17 | **Status:** Draft for school review
 
 This policy establishes expectations for tutees in the SHBS Peer Tutoring Program, respecting everyone's time and effort. It retains the structure of the April 2025 policy and incorporates the program website. “Tutee” means a student receiving peer tutoring.
 
@@ -36,7 +36,7 @@ Keep passwords and verification links private. Change login email through verifi
 
 ### 1. Notification
 
-Notify your tutor at least 24 hours before an absence where possible. In an emergency, communicate as soon as possible and explain the circumstances. Respond to session arrangements promptly. A response delayed beyond 24 hours may lead to a reasoned yellow-card request under Section III; it does not itself create an automatic card.
+Submit an absence excuse directly on the dated session card in **My Tutors & Schedule** with a written reason; excuses may be submitted (or an active excuse's reason edited) until attendance is recorded, though a declined excuse cannot be resubmitted. Excuses submitted at or before the program's advance cutoff (default **24 hours** before the session; configurable in program settings) are approved automatically as excused. Excuses submitted inside that cutoff—or after the session starts—remain pending until your tutor approves or declines them (on the schedule or while recording attendance). Before submitting an excuse, the website shows your total past excused absences and current disciplinary card record—including whether the excuse would trigger an automatic red card or removal—and offers the option to **Negotiate Reschedule** (available before session start) or **Continue to Excuse**. You may cancel your own pending or approved excuse before the session starts. In an emergency, communicate as soon as possible and explain the circumstances. Respond to session arrangements promptly; a response delayed beyond 24 hours may lead to a reasoned yellow-card request under Section III, and does not itself create an automatic card.
 
 ### 2. Tardiness
 
@@ -44,11 +44,11 @@ Arriving 15 minutes or more late without notice is normally recorded as unexcuse
 
 ### 3. Rescheduling and record accuracy
 
-Arrange changes in advance and prioritize agreed rescheduling over simply missing a session. A message proposing a change does not confirm a new slot. Dated room assignments are non-binding—room occupancy does not block suggestions, offers or agreements, and if no classroom is free, the editor warns participants and lets them proceed using another available classroom or space. Multiple non-overlapping extra-session proposals may be queued concurrently for the same pairing, and scheduling outside 06:00–22:00 prompts for confirmation without blocking. Tutors record actual attendance, including reasons for excused absences. Management corrections require reasons and audit evidence and may affect cards and assignments.
+Arrange changes in advance and prioritize agreed rescheduling over simply missing a session. A message proposing a change does not confirm a new slot. Dated room assignments are non-binding—room occupancy does not block suggestions, offers or agreements, and if no classroom is free, the editor warns participants and lets them proceed using another available classroom or space. Multiple non-overlapping extra-session proposals may be queued concurrently for the same pairing, and scheduling outside 06:00–22:00 prompts for confirmation without blocking. Tutees submit excused absences with written reasons through the website; tutors record actual attendance and decide any pending late excuses (tutors cannot enter a manual excused absence without a tutee excuse, though they may mark a pre-excused tutee present if the tutee attends). Management corrections require reasons and audit evidence and may affect cards and assignments.
 
 ### 4. Attendance penalties
 
-With discipline enabled, each recorded unexcused absence automatically creates one valid red card. Excused absences must be recorded accurately; the website does not automatically issue a red card for every three excused absences. Card thresholds and appeals are set out below.
+With discipline enabled, each recorded unexcused absence automatically creates one valid red card. In addition, when the excused-absence red-card threshold is enabled in program settings (default: **every 3 excused absences**; setting the threshold to 0 disables automatic excuse cards), reaching each configured multiple of excused absences automatically creates one valid red card and notifies you. An on-time advance excuse counts immediately; a late excuse counts once your tutor approves it. Cancelling an excuse before the session starts, being marked present, or having the session recorded as tutor-absent automatically revokes any excess auto-issued excuse red card. Automatic excuse red cards count toward disciplinary thresholds and may be appealed like other cards. Card thresholds and appeals are set out below.
 
 ## III. Disciplinary Measures (Card System)
 
@@ -60,7 +60,7 @@ Every **3 valid yellow cards count as 1 effective red card**. At **2 effective r
 
 ### 2. Appeals and corrections
 
-Review cards in **Support**. You may appeal each card once, by the end of the fifth school day after its recorded issue date in the program timezone. Weekdays count unless management has marked a holiday or make-up school day. Explain the issue and relevant facts. A pending appeal does not suspend the card or its consequences.
+Review cards in **Support**. You may appeal each card once, by the end of the configured appeal window after its recorded issue date in the program timezone (default: fifth school day). Weekdays count unless management has marked a holiday or make-up school day. Explain the issue and relevant facts. A pending appeal does not suspend the card or its consequences.
 
 An upheld appeal invalidates the card and recalculates standing. A correction may restore eligible assignments removed by that disciplinary action if no later independent status change prevents it. Restoration of every former assignment is not guaranteed. Contact management if the window has closed, a record is inaccurate or reassignment is needed.
 
@@ -78,13 +78,13 @@ Matching considers subject preferences, qualified tutor availability and capacit
 
 Open the emailed confirmation link, review the request and complete confirmation; opening the link alone is insufficient. Set a password if creating an account. Existing accounts keep their role and password. Each link lasts 24 hours. Successful resending replaces the earlier link without changing priority; a failed resend leaves the usable link intact.
 
-Staff may assign a tutor before confirmation. The first assignment starts a fixed seven-day verification deadline. Reassignment and resending do not extend it. An unverified request closes permanently at the deadline and its assignments are removed. A later eligible application receives a new timestamp.
+Staff may assign a tutor before confirmation. The first assignment starts a fixed verification deadline (default: seven days, configurable in program settings). Reassignment and resending do not extend it. An unverified request closes permanently at the deadline and its assignments are removed. A later eligible application receives a new timestamp.
 
 ### 3. Confirming and changing arrangements
 
 After confirmation, sign in and choose **Enter Tutee Page**. Use **My Tutors & Schedule** for assignments and **Requests** for applications. On an open request in the active period (even after signup closes), you may use **Edit signup answers** to update availability, unassigned subjects and request-local contact, grade or name details without changing original priority, current assignments, verified request email or signed policy evidence; assigned subjects stay locked to owners and can be changed directly only by ADMIN or HEAD as a last-resort override. Agree the actual schedule promptly. Any account role may also have a linked tutee profile; access is limited to explicitly owned records.
 
-When an open request has at least one other active subject, you may request to drop a single assigned subject through **Drop Subject…** with a reason; sessions continue until management approves. Approval ends only that pairing, keeps your other subject active and locks the dropped subject choice for a 14-day cooldown. After 14 days, you may **Reopen…** that subject or change it in **Edit signup answers**; either action returns the slot to matching and resets your matching priority to that time while preserving original submission evidence. If only one active subject remains, use whole-period withdrawal instead.
+When an open request has at least one other active subject, you may request to drop a single assigned subject through **Drop Subject…** with a reason; sessions continue until management approves. Approval ends only that pairing, keeps your other subject active and locks the dropped subject choice for the configured cooldown period (default: 14 days). After the cooldown, you may **Reopen…** that subject or change it in **Edit signup answers**; either action returns the slot to matching and resets your matching priority to that time while preserving original submission evidence. If only one active subject remains, use whole-period withdrawal instead.
 
 If no workable time can be agreed, the tutor may request schedule review. The assignment continues pending review. Approval removes only the affected assignment and returns the request for matching without resetting priority or verification deadline. A pending coordinator proposal has not changed participation until ADMIN or HEAD approves it.
 
@@ -94,7 +94,7 @@ An unassigned survey request can be recalled after confirming the consequences. 
 
 After assignment, use **Requests → Participation → Request withdrawal…**, give a reason and confirm. Account-linked staff-entered enrollments also support this request. Tutoring continues during review and if the request is denied. Approval ends all your tutoring in the current program period and blocks another signup for that period, including after a verified email change. Future intakes remain separate.
 
-If your enrollment instead offers tutor-relayed opt-out, ask your tutor to relay your request. It has a seven-day recall window and is processed automatically afterward unless recalled or cancelled. If the period refreshes or its originating assignment is removed first, the outdated relay is cancelled. This differs from withdrawal awaiting staff approval; check the route and effective time shown. Request reviews use action-specific confirmation delays: two seconds for recall and schedule-conflict proposals, and three seconds for withdrawal, single-subject drop or reopen requests and consequential approvals.
+If your enrollment instead offers tutor-relayed opt-out, ask your tutor to relay your request. It has a recall window (default: seven days, configurable in program settings) and is processed automatically afterward unless recalled or cancelled. If the period refreshes or its originating assignment is removed first, the outdated relay is cancelled. This differs from withdrawal awaiting staff approval; check the route and effective time shown. Request reviews use action-specific confirmation delays: two seconds for recall and schedule-conflict proposals, and three seconds for withdrawal, single-subject drop or reopen requests and consequential approvals.
 
 ### 5. Policy acceptance and continued access
 
@@ -104,4 +104,4 @@ Acceptance records the exact revision, text, signature and time without changing
 
 By explicitly accepting the school's published version, tutees agree to these responsibilities and procedures. Contact management with questions before accepting.
 
-**The Peer Tutoring Team** | **Revision:** 2026.12.03 | **Draft for school review**
+**The Peer Tutoring Team** | **Revision:** 2026.12.17 | **Draft for school review**

@@ -212,8 +212,8 @@
     "submitExcuse": "欠席連絡を送信",
     "excuseReasonLabel": "欠席理由",
     "excuseReasonRequired": "欠席理由を入力してください。",
-    "excuseOnTimeHelp": "開始の {hours} 時間前までに提出すると即座に公欠となり、チューターへ通知されます。",
-    "excuseLateHelp": "開始まで {hours} 時間未満です。締切後の欠席連絡はチューターの承認が必要となり、却下された場合は無断欠席となる場合があります。",
+    "excuseOnTimeHelp": "開始の {hours} 時間以上前に提出された公欠届は即時に承認され、チューターへ通知されます。",
+    "excuseLateHelp": "開始まで {hours} 時間未満のため、チューターがこの直前申請を承認するか、無断欠席として却下するか判断します。",
     "tuteeExcuseActiveTitle": "公欠届提出済み",
     "tuteeExcusePendingTitle": "締切後の欠席連絡（チューター確認待ち）",
     "tuteeExcuseDeclinedTitle": "締切後の欠席連絡が却下されました",
@@ -224,7 +224,35 @@
     "rejectExcuseTitle": "締切後の欠席連絡を却下",
     "approveExcuseHelp": "承認すると出席記録で公欠として扱われ、受講者へ通知されます。",
     "rejectExcuseHelp": "却下すると、欠席した場合に出席フォームで無断欠席として記録できます。",
-    "excuseReviewNoteLabel": "メモ"
+    "excuseReviewNoteLabel": "メモ",
+    "negotiateReschedule": "日程変更を相談",
+    "continueToExcuse": "欠席連絡を続ける",
+    "excuseSummaryLoading": "欠席・処分記録を読み込んでいます…",
+    "excuseSummaryLoadFailed": "欠席・処分記録を読み込めませんでした。もう一度お試しください。",
+    "excusePastCountLabel": "過去の公欠回数",
+    "excusePastCountHelp": "記録されている公欠の合計回数です。",
+    "punishmentRecordLabel": "処分記録",
+    "punishmentRecordCounts": "レッド {red} 枚、イエロー {yellow} 枚",
+    "punishmentEffectiveReds": "参加解除まで有効レッドカード {effective} / {limit} 枚",
+    "punishmentPendingCounts": "審査待ち：レッド {red} 枚、イエロー {yellow} 枚",
+    "punishmentHistoryHeading": "懲戒カード履歴",
+    "punishmentRecordEmpty": "記録されている懲戒カードはありません。",
+    "excuseCardStatusValid": "有効",
+    "excuseCardStatusPending": "審査待ち",
+    "excuseWillAwardRedNow": "この公欠届によりレッドカードが 1 枚発行されます（公欠 {threshold} 回ごとに 1 枚）。可能であれば日程変更をご相談ください。",
+    "excuseWillAwardRedIfApproved": "チューターがこの直前申請を承認すると、レッドカードが 1 枚発行されます（公欠 {threshold} 回ごとに 1 枚）。",
+    "excuseWillRemoveNow": "この公欠届によりレッドカードが 1 枚発行され（公欠 {threshold} 回ごとに 1 枚）、有効レッドカードが 2 枚に達するため参加が解除されます。",
+    "excuseWillRemoveIfApproved": "チューターがこの直前申請を承認すると、レッドカードが 1 枚発行され（公欠 {threshold} 回ごとに 1 枚）、有効レッドカードが 2 枚に達するため参加が解除されます。",
+    "excuseRescheduleSuggestion": "別の日時に変更できますか？可能であればチューターと日程変更をご相談ください。",
+    "excuseRescheduleUnavailable": "日程変更の相談はセッション開始前のみ可能です。",
+    "excuseSavedWithRedCard": "公欠として登録しました。公欠回数の上限に達したため、レッドカードが 1 枚自動発行されました。",
+    "excuseSavedWithRemoval": "公欠として登録しました。レッドカードが自動発行され、有効レッドカードが 2 枚に達したため参加が解除されました。",
+    "excuseBack": "戻る",
+    "excuseUntilNextRed": "次のレッドカードまであと {count} 回の公欠です。",
+    "excuseWillAwardRedIfApprovedReschedule": "チューターがこの直前申請を承認すると、レッドカードが 1 枚発行されます（公欠 {threshold} 回ごとに 1 枚）。可能であれば日程変更をご相談ください。",
+    "excuseAfterMoreWillAwardRed": "今回の公欠後、あと {count} 回の公欠でレッドカードが発行されます。可能であれば日程変更をご相談ください。",
+    "excuseAfterMoreWillAwardRedIfApproved": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。可能であれば日程変更をご相談ください。",
+    "excuseAfterMoreWillAwardRedAfterStart": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。"
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -5164,7 +5192,11 @@
         "isLate": "締切後提出",
         "submittedAt": "提出日時",
         "cancelledAt": "取消日時",
-        "adminAlertedAt": "管理者通知日時"
+        "adminAlertedAt": "管理者通知日時",
+        "tuteeExcusedAbsencesPerRedCard": "自動レッドカード発行までの公欠回数",
+        "excuseId": "関連する欠席連絡",
+        "excuse": "欠席連絡",
+        "disciplinaryCards": "処分カード"
       },
       "enums": {
         "Role": {
@@ -7553,10 +7585,10 @@
       "body": "チューターが締切後の欠席連絡を却下しました。",
       "action": "スケジュールを見る"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "連続公欠アラート",
-      "body": "受講者がセッション記録なしで連続公欠のしきい値に達しました。",
-      "action": "受講者一覧を確認"
+    "tutee_excuse_red_card": {
+      "title": "レッドカード自動発行のお知らせ",
+      "body": "公欠回数が上限に達したため、レッドカードが 1 枚自動発行されました。",
+      "action": "処分記録を確認"
     }
   },
   "requestAppeal": {
@@ -9535,7 +9567,7 @@
   },
   "programTiming": {
     "title": "締切と時間間隔",
-    "help": "事前連絡の締切、回答期限、待機期間、および出席アラートのしきい値を設定します。",
+    "help": "事前連絡の締切、回答期限、待機期間、および自動懲戒のしきい値を設定します。",
     "loading": "時間間隔を読み込み中…",
     "save": "変更を保存",
     "saving": "保存中…",
@@ -9547,7 +9579,7 @@
       "minutes": "分",
       "schoolDays": "登校日",
       "days": "日",
-      "sessions": "回連続"
+      "sessions": "公欠"
     },
     "fields": {
       "tuteeSessionExcuseCutoffHours": {
@@ -9578,9 +9610,9 @@
         "label": "割当済み受講者の確認期限",
         "help": "初回チューター割当後にメール確認を完了するまでの日数。"
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "連続公欠アラートしきい値",
-        "help": "セッション記録なしで連続公欠がこの回数に達した場合に管理者へ通知します。"
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "レッドカード自動発行の公欠回数",
+        "help": "公欠が N 回に達するごとに有効なレッドカードを 1 枚自動発行します（0 で無効）。"
       }
     }
   }

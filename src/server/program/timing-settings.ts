@@ -37,8 +37,7 @@ export async function saveProgramTimingSettings(
       subjectDropCooldownDays: input.subjectDropCooldownDays,
       optOutCooldownDays: input.optOutCooldownDays,
       signupVerificationWindowDays: input.signupVerificationWindowDays,
-      tuteeConsecutiveExcuseAlertThreshold:
-        input.tuteeConsecutiveExcuseAlertThreshold,
+      tuteeExcusedAbsencesPerRedCard: input.tuteeExcusedAbsencesPerRedCard,
     };
     const nextVersion = current.version + 1;
     await tx.programSettings.upsert({
@@ -69,8 +68,8 @@ export async function saveProgramTimingSettings(
           subjectDropCooldownDays: current.subjectDropCooldownDays,
           optOutCooldownDays: current.optOutCooldownDays,
           signupVerificationWindowDays: current.signupVerificationWindowDays,
-          tuteeConsecutiveExcuseAlertThreshold:
-            current.tuteeConsecutiveExcuseAlertThreshold,
+          tuteeExcusedAbsencesPerRedCard:
+            current.tuteeExcusedAbsencesPerRedCard,
         },
         after: nextValues,
       },

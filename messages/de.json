@@ -212,8 +212,8 @@
     "submitExcuse": "Entschuldigung absenden",
     "excuseReasonLabel": "Grund der Abwesenheit",
     "excuseReasonRequired": "Bitte geben Sie einen Grund für Ihre Abwesenheit an.",
-    "excuseOnTimeHelp": "Bei Einreichung mindestens {hours} Stunden vor Beginn wird Ihre Abwesenheit sofort entschuldigt und Ihr Tutor benachrichtigt.",
-    "excuseLateHelp": "Diese Sitzung beginnt in weniger als {hours} Stunden. Ihre verspätete Entschuldigung wird zur Prüfung an Ihren Tutor gesendet.",
+    "excuseOnTimeHelp": "Entschuldigungen mindestens {hours} Stunden vor Beginn werden sofort genehmigt und benachrichtigen Ihren Tutor.",
+    "excuseLateHelp": "Da diese Sitzung in weniger als {hours} Stunden beginnt, prüft Ihr Tutor diese verspätete Entschuldigung oder lehnt sie als unentschuldigte Fehlzeit ab.",
     "tuteeExcuseActiveTitle": "Entschuldigt abwesend",
     "tuteeExcusePendingTitle": "Verspätete Entschuldigung wartet auf Prüfung",
     "tuteeExcuseDeclinedTitle": "Verspätete Entschuldigung abgelehnt",
@@ -224,7 +224,35 @@
     "rejectExcuseTitle": "Verspätete Entschuldigung ablehnen",
     "approveExcuseHelp": "Bei Genehmigung wird diese Abwesenheit als entschuldigt vermerkt und der Lernende benachrichtigt.",
     "rejectExcuseHelp": "Bei Ablehnung können Sie die Abwesenheit in der Anwesenheit als unentschuldigt erfassen.",
-    "excuseReviewNoteLabel": "Notiz"
+    "excuseReviewNoteLabel": "Notiz",
+    "negotiateReschedule": "Terminverschiebung vorschlagen",
+    "continueToExcuse": "Weiter zur Entschuldigung",
+    "excuseSummaryLoading": "Abwesenheits- und Disziplinarverlauf wird geladen…",
+    "excuseSummaryLoadFailed": "Ihr Abwesenheits- und Disziplinarverlauf konnte nicht geladen werden. Bitte versuchen Sie es erneut.",
+    "excusePastCountLabel": "Bisherige Entschuldigungen",
+    "excusePastCountHelp": "Gesamtanzahl entschuldigter Fehlzeiten in Ihrer Akte.",
+    "punishmentRecordLabel": "Disziplinarverlauf",
+    "punishmentRecordCounts": "{red} rot, {yellow} gelb",
+    "punishmentEffectiveReds": "{effective} von {limit} effektiven roten Karten bis zum Ausschluss",
+    "punishmentPendingCounts": "In Prüfung: {red} rot, {yellow} gelb",
+    "punishmentHistoryHeading": "Disziplinarkarten",
+    "punishmentRecordEmpty": "Keine Disziplinarkarten vorhanden.",
+    "excuseCardStatusValid": "Gültig",
+    "excuseCardStatusPending": "In Prüfung",
+    "excuseWillAwardRedNow": "Diese Entschuldigung erteilt eine rote Karte (1 je {threshold} entschuldigte Fehlzeiten). Verschieben Sie die Sitzung, wenn möglich.",
+    "excuseWillAwardRedIfApproved": "Wenn Ihr Tutor diese verspätete Entschuldigung genehmigt, erhalten Sie eine rote Karte (1 je {threshold} entschuldigte Fehlzeiten).",
+    "excuseWillRemoveNow": "Diese Entschuldigung erteilt eine rote Karte (1 je {threshold} entschuldigte Fehlzeiten), womit Sie 2 effektive rote Karten erreichen und Ihre aktive Teilnahme beendet wird.",
+    "excuseWillRemoveIfApproved": "Wenn Ihr Tutor diese verspätete Entschuldigung genehmigt, erhalten Sie eine rote Karte (1 je {threshold} entschuldigte Fehlzeiten) und erreichen 2 effektive rote Karten, wodurch Ihre aktive Teilnahme beendet wird.",
+    "excuseRescheduleSuggestion": "Können Sie zu einer anderen Zeit? Verschieben Sie die Sitzung mit Ihrem Tutor, wenn möglich.",
+    "excuseRescheduleUnavailable": "Eine Verlegung ist nur vor Beginn der Sitzung möglich.",
+    "excuseSavedWithRedCard": "Abwesenheit entschuldigt. Wegen Erreichens der Grenze wurde automatisch 1 rote Karte erteilt.",
+    "excuseSavedWithRemoval": "Abwesenheit entschuldigt. Es wurde automatisch 1 rote Karte erteilt und Ihre aktive Teilnahme bei 2 effektiven roten Karten beendet.",
+    "excuseBack": "Zurück",
+    "excuseUntilNextRed": "Noch {count, plural, one {# Fehlzeit} other {# Fehlzeiten}} bis zur nächsten roten Karte.",
+    "excuseWillAwardRedIfApprovedReschedule": "Wenn Ihr Tutor diese verspätete Entschuldigung genehmigt, erhalten Sie eine rote Karte (1 je {threshold} entschuldigte Fehlzeiten). Verschieben Sie die Sitzung, wenn möglich.",
+    "excuseAfterMoreWillAwardRed": "Nach dieser Entschuldigung {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte. Verschieben Sie die Sitzung, wenn möglich.",
+    "excuseAfterMoreWillAwardRedIfApproved": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte. Verschieben Sie die Sitzung, wenn möglich.",
+    "excuseAfterMoreWillAwardRedAfterStart": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte."
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -5164,7 +5192,11 @@
         "isLate": "Nach Frist eingereicht",
         "submittedAt": "Eingereicht am",
         "cancelledAt": "Storniert am",
-        "adminAlertedAt": "Admin-Warnzeitpunkt"
+        "adminAlertedAt": "Admin-Warnzeitpunkt",
+        "tuteeExcusedAbsencesPerRedCard": "Entschuldigte Fehlzeiten pro automatischer Roter Karte",
+        "excuseId": "Verknüpfte Entschuldigung",
+        "excuse": "Abwesenheitsentschuldigung",
+        "disciplinaryCards": "Disziplinarkarten"
       },
       "enums": {
         "Role": {
@@ -7553,10 +7585,10 @@
       "body": "Ihr Tutor hat Ihre verspätete Entschuldigung abgelehnt.",
       "action": "Zeitplan ansehen"
     },
-    "tutee_consecutive_excused_absences": {
-      "title": "Warnung: Aufeinanderfolgende Entschuldigungen",
-      "body": "Ein Lernender hat den Schwellenwert aufeinanderfolgender Entschuldigungen ohne Sitzungsprotokoll erreicht.",
-      "action": "Lernendenliste prüfen"
+    "tutee_excuse_red_card": {
+      "title": "Automatische Rote Karte ausgestellt",
+      "body": "Für das Erreichen der Grenze entschuldigter Fehlzeiten wurde automatisch eine Rote Karte ausgestellt.",
+      "action": "Disziplinarstand ansehen"
     }
   },
   "requestAppeal": {
@@ -9535,7 +9567,7 @@
   },
   "programTiming": {
     "title": "Fristen & Zeitintervalle",
-    "help": "Vorlauffristen, Antwortfenster, Sperrfristen und Schwellenwerte für Abwesenheitswarnungen konfigurieren.",
+    "help": "Konfigurieren Sie Fristen für Vorankündigungen, Antwortfenster, Sperrfristen und automatische Disziplinarschwellen.",
     "loading": "Zeitintervalle werden geladen…",
     "save": "Änderungen speichern",
     "saving": "Wird gespeichert…",
@@ -9547,7 +9579,7 @@
       "minutes": "Minuten",
       "schoolDays": "Schultage",
       "days": "Tage",
-      "sessions": "aufeinanderfolgende Sitzungen"
+      "sessions": "entschuldigte Fehlzeiten"
     },
     "fields": {
       "tuteeSessionExcuseCutoffHours": {
@@ -9578,9 +9610,9 @@
         "label": "Bestätigungsfrist für zugewiesene Lernende",
         "help": "Tage nach der ersten Zuweisung zum Abschließen der E-Mail-Bestätigung."
       },
-      "tuteeConsecutiveExcuseAlertThreshold": {
-        "label": "Warnung bei aufeinanderfolgenden Entschuldigungen",
-        "help": "Benachrichtigt Admins, wenn Lernende diese Anzahl entschuldigter Fehlzeiten ohne Sitzungsprotokoll erreichen."
+      "tuteeExcusedAbsencesPerRedCard": {
+        "label": "Entschuldigte Fehlzeiten pro Roter Karte",
+        "help": "Stellt automatisch alle N entschuldigten Fehlzeiten 1 gültige Rote Karte aus (0 zum Deaktivieren)."
       }
     }
   }

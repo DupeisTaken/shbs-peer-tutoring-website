@@ -54,6 +54,11 @@ import {
   isActiveTuteeExcuse,
   isEffectiveTuteeExcuse,
 } from "~/lib/tutee-excuse";
+import { REDS_FOR_REMOVAL } from "~/lib/discipline";
+import {
+  DisciplineCardIndicator,
+  DisciplineSlots,
+} from "./discipline-slots";
 import { FieldRequirement } from "./field-requirement";
 import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
 import { focusVisibleContext } from "./focus-visible-context";
@@ -236,6 +241,9 @@ export function SessionAgenda({
   >(null);
   const [receiptSeq, setReceiptSeq] = useState(0);
   const [cancellationReceipt, setCancellationReceipt] = useState(false);
+  const [excuseCardNotice, setExcuseCardNotice] = useState<
+    "redCard" | "removed" | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
   const [working, setWorking] = useState(false);
@@ -252,9 +260,23 @@ export function SessionAgenda({
   } | null>(null);
   const [excuseEditor, setExcuseEditor] = useState<{
     cohort: AgendaCohort;
+    step: "summary" | "form";
     reason: string;
     attempted: boolean;
   } | null>(null);
+  const excuseSummary = api.sessionPlanning.tuteeExcuseSummary.useQuery(
+    { cohortId: excuseEditor?.cohort.id },
+    {
+      enabled:
+        role === "tutee" &&
+        excuseEditor !== null &&
+        !isActiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status) &&
+        !denied,
+      staleTime: 0,
+    },
+  );
+  const excuseStep = excuseEditor?.step ?? null;
+  const excuseSummaryFocusRef = useRef<HTMLDivElement>(null);
   const [excuseReview, setExcuseReview] = useState<{
     cohort: AgendaCohort;
     tuteeName: string;
@@ -266,6 +288,14 @@ export function SessionAgenda({
   const excuseReasonId = useId();
   const excuseReasonErrorId = useId();
   const excuseNoteId = useId();
+  useEffect(() => {
+    if (!excuseStep) return;
+    if (excuseStep === "form") {
+      document.getElementById(excuseReasonId)?.focus();
+    } else {
+      excuseSummaryFocusRef.current?.focus();
+    }
+  }, [excuseStep, excuseReasonId]);
   const [savedRefreshTarget, setSavedRefreshTarget] = useState<
     "agenda" | "applied"
   >("agenda");
@@ -452,12 +482,19 @@ export function SessionAgenda({
             role === "tutee" && utils?.student?.me
               ? invalidateAndReport(utils.student.me)
               : Promise.resolve(),
+          () =>
+            role === "tutee" && utils?.sessionPlanning?.tuteeExcuseSummary
+              ? invalidateAndReport(utils.sessionPlanning.tuteeExcuseSummary)
+              : Promise.resolve(),
         ]);
       } else {
         await settleRefreshes([
           () => agenda.refetch({ throwOnError: true }).then(() => undefined),
           ...(role === "tutee" && utils?.student?.me
             ? [() => invalidateAndReport(utils.student.me)]
+            : []),
+          ...(role === "tutee" && utils?.sessionPlanning?.tuteeExcuseSummary
+            ? [() => invalidateAndReport(utils.sessionPlanning.tuteeExcuseSummary)]
             : []),
         ]);
       }
@@ -532,8 +569,9 @@ export function SessionAgenda({
     setWorking(true);
     setError(null);
     setReceipt(null);
+    setExcuseCardNotice(null);
     try {
-      await action();
+      const outcome = await action();
       // Clear the accepted editor before recovery. A refresh failure cannot replay it.
       setEditor(null);
       setDecisionReview(null);
@@ -541,10 +579,27 @@ export function SessionAgenda({
       setExcuseEditor(null);
       setExcuseReview(null);
       setCancellationReceipt(cancellationRequest);
-      setSavedRefreshTarget(refreshTarget);
+      let effectiveRefreshTarget = refreshTarget;
+      if (
+        outcome &&
+        typeof outcome === "object" &&
+        "redCardAwarded" in outcome &&
+        outcome.redCardAwarded === true
+      ) {
+        const removed =
+          "removedByDiscipline" in outcome &&
+          outcome.removedByDiscipline === true;
+        if (role === "tutee") {
+          setExcuseCardNotice(removed ? "removed" : "redCard");
+        }
+        if (removed) {
+          effectiveRefreshTarget = "applied";
+        }
+      }
+      setSavedRefreshTarget(effectiveRefreshTarget);
       setReceipt("saved");
       setReceiptSeq((value) => value + 1);
-      await refreshAccepted(refreshTarget);
+      await refreshAccepted(effectiveRefreshTarget);
       return true;
     } catch (failure) {
       setErrorSeq((value) => value + 1);
@@ -853,6 +908,88 @@ export function SessionAgenda({
       </time>
     );
   };
+  const excuseCutoffHours =
+    data.tuteeExcuseCutoffHours ??
+    DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours;
+  const excuseEditingExisting = Boolean(
+    excuseEditor && isActiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status),
+  );
+  const excuseOnTime = Boolean(
+    excuseEditor &&
+      (excuseEditingExisting
+        ? isEffectiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status)
+        : canSelfExcuseBeforeCutoff(
+            excuseEditor.cohort.startsAt,
+            now,
+            excuseCutoffHours,
+          )),
+  );
+  const excuseSummaryData = excuseSummary.data;
+  const excuseWillAwardRedCard = Boolean(
+    !excuseEditingExisting && excuseSummaryData?.willAwardRedCard,
+  );
+  const excuseWillTriggerRemoval = Boolean(
+    !excuseEditingExisting && excuseSummaryData?.willTriggerRemoval,
+  );
+  const excuseSessionStarted = Boolean(
+    excuseEditor && excuseEditor.cohort.startsAt <= now,
+  );
+  const excuseCanNegotiateReschedule = Boolean(
+    excuseEditor &&
+      !excuseSessionStarted &&
+      !excuseEditor.cohort.unavailable &&
+      (excuseEditor.cohort.status === "SCHEDULED" ||
+        excuseEditor.cohort.canArrangeException),
+  );
+  const excuseThreshold = excuseSummaryData?.excusedAbsencesPerRedCard ?? 0;
+  const excuseRemainingBefore =
+    excuseSummaryData?.disciplineEnabled && excuseThreshold > 0
+      ? (excuseSummaryData.excusesUntilNextRedCard ?? excuseThreshold)
+      : null;
+  const excuseRemainingAfter =
+    excuseRemainingBefore !== null
+      ? Math.max(0, excuseRemainingBefore - 1)
+      : null;
+  function closeExcuseModal() {
+    if (!working) {
+      setExcuseEditor(null);
+      setError(null);
+    }
+  }
+  function startExcuseRescheduleNegotiation() {
+    if (!excuseEditor || blocked) return;
+    const target = excuseEditor.cohort;
+    setExcuseEditor(null);
+    setError(null);
+    openEditor({
+      mode: "suggest",
+      cohort: target.tutoringPaused
+        ? {
+            ...target,
+            tutees: (target.pausedTutees ?? []).map((p) => ({
+              ...p,
+              excuse: null,
+            })),
+          }
+        : target,
+      pausedOnly: target.tutoringPaused,
+    });
+  }
+  function submitExcuseForm() {
+    if (!excuseEditor) return;
+    const trimmed = excuseEditor.reason.trim();
+    if (!trimmed) {
+      setExcuseEditor((prev) => (prev ? { ...prev, attempted: true } : null));
+      document.getElementById(excuseReasonId)?.focus();
+      return;
+    }
+    void commit(() =>
+      excuseTuteeSession.mutateAsync({
+        cohortId: excuseEditor.cohort.id,
+        reason: trimmed,
+      }),
+    );
+  }
   return (
     <>
       {overview}
@@ -955,15 +1092,24 @@ export function SessionAgenda({
         {(receipt === "saved" || receipt === "refreshed") && (
           <StatusToast
             key={`agenda-receipt-${receiptSeq}`}
-            tone="success"
-            announcement="status"
-            onDismiss={() => setReceipt(null)}
+            tone={
+              excuseCardNotice === "removed"
+                ? "error"
+                : excuseCardNotice === "redCard"
+                  ? "warning"
+                  : "success"
+            }
+            announcement={excuseCardNotice ? "alert" : "status"}
+            onDismiss={() => {
+              setReceipt(null);
+              setExcuseCardNotice(null);
+            }}
           >
-            {t(
-              cancellationReceipt
-                ? "cancellationRequested"
-                : receipt,
-            )}
+            {excuseCardNotice === "removed"
+              ? t("excuseSavedWithRemoval")
+              : excuseCardNotice === "redCard"
+                ? t("excuseSavedWithRedCard")
+                : t(cancellationReceipt ? "cancellationRequested" : receipt)}
           </StatusToast>
         )}
         {(receipt === "savedRefreshFailed" ||
@@ -991,7 +1137,12 @@ export function SessionAgenda({
             )}
           </InlineNotice>
         )}
-        {error && !editor && !decisionReview && !newScheduleReview && (
+        {error &&
+          !editor &&
+          !decisionReview &&
+          !newScheduleReview &&
+          !excuseEditor &&
+          !excuseReview && (
           <StatusToast
             key={`agenda-error-${errorSeq}`}
             tone="error"
@@ -1413,6 +1564,11 @@ export function SessionAgenda({
                                       setError(null);
                                       setExcuseEditor({
                                         cohort,
+                                        step: isActiveTuteeExcuse(
+                                          cohort.myExcuse?.status,
+                                        )
+                                          ? "form"
+                                          : "summary",
                                         reason: cohort.myExcuse?.reason ?? "",
                                         attempted: false,
                                       });
@@ -2150,118 +2306,362 @@ export function SessionAgenda({
         {excuseEditor && (
           <Modal
             title={
-              isActiveTuteeExcuse(excuseEditor.cohort.myExcuse?.status)
-                ? t("editExcuse")
-                : t("excuseAbsence")
+              excuseEditingExisting ? t("editExcuse") : t("excuseAbsence")
             }
+            wide
+            tone={excuseWillAwardRedCard ? "warning" : "default"}
             busy={working}
-            onClose={() => {
-              if (!working) {
-                setExcuseEditor(null);
-                setError(null);
-              }
-            }}
+            onClose={closeExcuseModal}
             footer={
-              <>
-                <Button
-                  disabled={working}
-                  onClick={() => {
-                    setExcuseEditor(null);
-                    setError(null);
-                  }}
-                >
-                  {t("cancel")}
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={blocked}
-                  onClick={() => {
-                    const trimmed = excuseEditor.reason.trim();
-                    if (!trimmed) {
+              excuseEditor.step === "summary" ? (
+                <>
+                  <Button disabled={working} onClick={closeExcuseModal}>
+                    {t("cancel")}
+                  </Button>
+                  <Button
+                    variant={
+                      excuseWillTriggerRemoval
+                        ? "danger"
+                        : excuseCanNegotiateReschedule
+                          ? "secondary"
+                          : "primary"
+                    }
+                    disabled={
+                      blocked ||
+                      !excuseSummaryData ||
+                      excuseSummary.isFetching ||
+                      !!excuseSummary.error
+                    }
+                    onClick={() =>
                       setExcuseEditor((prev) =>
-                        prev ? { ...prev, attempted: true } : null,
-                      );
-                      return;
-                    }
-                    void commit(() =>
-                      excuseTuteeSession.mutateAsync({
-                        cohortId: excuseEditor.cohort.id,
-                        reason: trimmed,
-                      }),
-                    );
-                  }}
-                >
-                  {t("submitExcuse")}
-                </Button>
-              </>
-            }
-          >
-            <div className="space-y-3">
-              <p className="font-medium text-slate-900">
-                {cohortLabel(excuseEditor.cohort, t("scheduleUnavailable"))} ·{" "}
-                {excuseEditor.cohort.tutorName}
-              </p>
-              <p className="muted text-sm">
-                {timeText(
-                  excuseEditor.cohort.startsAt,
-                  excuseEditor.cohort.endsAt,
-                )}
-              </p>
-              {(() => {
-                const cutoffHours =
-                  data.tuteeExcuseCutoffHours ??
-                  DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffHours;
-                const onTime =
-                  isEffectiveTuteeExcuse(
-                    excuseEditor.cohort.myExcuse?.status,
-                  ) ||
-                  canSelfExcuseBeforeCutoff(
-                    excuseEditor.cohort.startsAt,
-                    now,
-                    cutoffHours,
-                  );
-                return (
-                  <InlineNotice tone={onTime ? "info" : "warning"}>
-                    {onTime
-                      ? t("excuseOnTimeHelp", { hours: cutoffHours })
-                      : t("excuseLateHelp", { hours: cutoffHours })}
-                  </InlineNotice>
-                );
-              })()}
-              <div>
-                <label className="block space-y-1" htmlFor={excuseReasonId}>
-                  <span className="label">{t("excuseReasonLabel")}</span>
-                  <textarea
-                    id={excuseReasonId}
-                    data-dialog-autofocus
-                    disabled={working}
-                    className="textarea"
-                    rows={3}
-                    maxLength={500}
-                    aria-invalid={
-                      excuseEditor.attempted && !excuseEditor.reason.trim()
-                        ? true
-                        : undefined
-                    }
-                    aria-describedby={
-                      excuseEditor.attempted && !excuseEditor.reason.trim()
-                        ? excuseReasonErrorId
-                        : undefined
-                    }
-                    value={excuseEditor.reason}
-                    onChange={(event) =>
-                      setExcuseEditor((prev) =>
-                        prev ? { ...prev, reason: event.target.value } : null,
+                        prev ? { ...prev, step: "form" } : null,
                       )
                     }
-                  />
-                </label>
-                <FieldError id={excuseReasonErrorId}>
-                  {excuseEditor.attempted && !excuseEditor.reason.trim()
-                    ? t("excuseReasonRequired")
-                    : null}
-                </FieldError>
+                  >
+                    {t("continueToExcuse")}
+                  </Button>
+                  {excuseCanNegotiateReschedule && (
+                    <Button
+                      variant="primary"
+                      disabled={blocked}
+                      onClick={startExcuseRescheduleNegotiation}
+                    >
+                      {t("negotiateReschedule")}
+                    </Button>
+                  )}
+                </>
+              ) : (
+                <>
+                  {!excuseEditingExisting && (
+                    <Button
+                      disabled={working}
+                      onClick={() =>
+                        setExcuseEditor((prev) =>
+                          prev ? { ...prev, step: "summary" } : null,
+                        )
+                      }
+                    >
+                      {t("excuseBack")}
+                    </Button>
+                  )}
+                  <Button disabled={working} onClick={closeExcuseModal}>
+                    {t("cancel")}
+                  </Button>
+                  <Button
+                    variant={excuseWillTriggerRemoval ? "danger" : "primary"}
+                    disabled={blocked}
+                    onClick={submitExcuseForm}
+                  >
+                    {t("submitExcuse")}
+                  </Button>
+                </>
+              )
+            }
+          >
+            <div
+              ref={excuseSummaryFocusRef}
+              tabIndex={-1}
+              className="space-y-4 outline-none"
+            >
+              <div>
+                <p className="font-medium text-slate-900">
+                  {cohortLabel(excuseEditor.cohort, t("scheduleUnavailable"))}{" "}
+                  · {excuseEditor.cohort.tutorName}
+                </p>
+                <p className="muted text-sm">
+                  {timeText(
+                    excuseEditor.cohort.startsAt,
+                    excuseEditor.cohort.endsAt,
+                  )}
+                </p>
               </div>
+
+              {excuseEditor.step === "summary" ? (
+                <>
+                  {!excuseSummaryData && !excuseSummary.error && (
+                    <StatePanel
+                      kind="loading"
+                      title={t("excuseSummaryLoading")}
+                    />
+                  )}
+                  {excuseSummary.error && (
+                    <InlineNotice
+                      tone="error"
+                      announcement="alert"
+                      action={
+                        <Button
+                          size="compact"
+                          disabled={excuseSummary.isFetching}
+                          onClick={() => void excuseSummary.refetch()}
+                        >
+                          {t("retry")}
+                        </Button>
+                      }
+                    >
+                      {t("excuseSummaryLoadFailed")}
+                    </InlineNotice>
+                  )}
+                  {excuseSummaryData && (
+                    <div className="space-y-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-3.5">
+                          <p className="text-sm font-medium text-slate-700">
+                            {t("excusePastCountLabel")}
+                          </p>
+                          <p className="mt-1 text-2xl font-semibold tabular-nums text-slate-900">
+                            {excuseSummaryData.pastExcusedCount}
+                          </p>
+                          <p
+                            className={`mt-1 text-xs ${
+                              excuseWillAwardRedCard
+                                ? "font-medium text-red-700"
+                                : "text-slate-600"
+                            }`}
+                          >
+                            {excuseRemainingBefore !== null
+                              ? t("excuseUntilNextRed", {
+                                  count: excuseRemainingBefore,
+                                })
+                              : t("excusePastCountHelp")}
+                          </p>
+                        </div>
+
+                        <div className="rounded-lg border border-slate-200/80 bg-slate-50 p-3.5">
+                          <p className="text-sm font-medium text-slate-700">
+                            {t("punishmentRecordLabel")}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <DisciplineSlots
+                              validRed={excuseSummaryData.standing.validRed}
+                              validYellow={
+                                excuseSummaryData.standing.validYellow
+                              }
+                              size="sm"
+                            />
+                            <span className="text-sm font-medium tabular-nums text-slate-900">
+                              {t("punishmentRecordCounts", {
+                                red: excuseSummaryData.standing.validRed,
+                                yellow: excuseSummaryData.standing.validYellow,
+                              })}
+                            </span>
+                          </div>
+                          {excuseSummaryData.disciplineEnabled && (
+                            <p className="mt-1.5 text-xs text-slate-600 tabular-nums">
+                              {t("punishmentEffectiveReds", {
+                                effective:
+                                  excuseSummaryData.standing.effectiveReds,
+                                limit: REDS_FOR_REMOVAL,
+                              })}
+                            </p>
+                          )}
+                          {excuseSummaryData.standing.pendingRed +
+                            excuseSummaryData.standing.pendingYellow >
+                            0 && (
+                            <p className="mt-0.5 text-xs text-amber-800 tabular-nums">
+                              {t("punishmentPendingCounts", {
+                                red: excuseSummaryData.standing.pendingRed,
+                                yellow:
+                                  excuseSummaryData.standing.pendingYellow,
+                              })}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      {excuseSummaryData.recentCards.length > 0 ? (
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-medium text-slate-700">
+                            {t("punishmentHistoryHeading")}
+                          </p>
+                          <ul className="max-h-40 divide-y divide-slate-200/70 overflow-y-auto rounded-lg border border-slate-200/80 bg-white">
+                            {excuseSummaryData.recentCards.map((card) => (
+                              <li
+                                key={card.id}
+                                className="space-y-0.5 px-3 py-2 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="font-medium text-slate-900">
+                                    <DisciplineCardIndicator
+                                      color={card.color}
+                                    />{" "}
+                                    ·{" "}
+                                    {card.reviewStatus === "PENDING"
+                                      ? t("excuseCardStatusPending")
+                                      : t("excuseCardStatusValid")}
+                                  </span>
+                                  <time
+                                    className="text-slate-600 tabular-nums"
+                                    dateTime={card.createdAt.toISOString()}
+                                  >
+                                    {format.dateTime(card.createdAt, {
+                                      dateStyle: "medium",
+                                      timeZone: data.timeZone,
+                                    })}
+                                  </time>
+                                </div>
+                                {card.reason && (
+                                  <p className="break-words text-slate-700">
+                                    {card.reason}
+                                  </p>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-slate-600">
+                          {t("punishmentRecordEmpty")}
+                        </p>
+                      )}
+
+                      {excuseWillTriggerRemoval ? (
+                        <InlineNotice tone="error" announcement="alert">
+                          {excuseOnTime
+                            ? t("excuseWillRemoveNow", {
+                                threshold: excuseThreshold,
+                              })
+                            : t("excuseWillRemoveIfApproved", {
+                                threshold: excuseThreshold,
+                              })}
+                        </InlineNotice>
+                      ) : excuseWillAwardRedCard ? (
+                        <InlineNotice tone="warning" announcement="alert">
+                          {excuseOnTime
+                            ? t("excuseWillAwardRedNow", {
+                                threshold: excuseThreshold,
+                              })
+                            : excuseCanNegotiateReschedule
+                              ? t("excuseWillAwardRedIfApprovedReschedule", {
+                                  threshold: excuseThreshold,
+                                })
+                              : t("excuseWillAwardRedIfApproved", {
+                                  threshold: excuseThreshold,
+                                })}
+                        </InlineNotice>
+                      ) : excuseRemainingAfter !== null &&
+                        excuseRemainingAfter > 0 ? (
+                        <InlineNotice tone="info">
+                          {excuseOnTime
+                            ? t("excuseAfterMoreWillAwardRed", {
+                                count: excuseRemainingAfter,
+                              })
+                            : excuseCanNegotiateReschedule
+                              ? t("excuseAfterMoreWillAwardRedIfApproved", {
+                                  count: excuseRemainingAfter,
+                                })
+                              : t("excuseAfterMoreWillAwardRedAfterStart", {
+                                  count: excuseRemainingAfter,
+                                })}
+                        </InlineNotice>
+                      ) : excuseCanNegotiateReschedule ? (
+                        <InlineNotice tone="info">
+                          {t("excuseRescheduleSuggestion")}
+                        </InlineNotice>
+                      ) : null}
+
+                      {excuseSessionStarted && (
+                        <p className="muted text-xs">
+                          {t("excuseRescheduleUnavailable")}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {excuseWillAwardRedCard && excuseSummaryData && (
+                    <InlineNotice
+                      tone={excuseWillTriggerRemoval ? "error" : "warning"}
+                      announcement="alert"
+                    >
+                      {excuseWillTriggerRemoval
+                        ? excuseOnTime
+                          ? t("excuseWillRemoveNow", {
+                              threshold: excuseThreshold,
+                            })
+                          : t("excuseWillRemoveIfApproved", {
+                              threshold: excuseThreshold,
+                            })
+                        : excuseOnTime
+                          ? t("excuseWillAwardRedNow", {
+                              threshold: excuseThreshold,
+                            })
+                          : excuseCanNegotiateReschedule
+                            ? t("excuseWillAwardRedIfApprovedReschedule", {
+                                threshold: excuseThreshold,
+                              })
+                            : t("excuseWillAwardRedIfApproved", {
+                                threshold: excuseThreshold,
+                              })}
+                    </InlineNotice>
+                  )}
+                  <InlineNotice tone={excuseOnTime ? "info" : "warning"}>
+                    {excuseOnTime
+                      ? t("excuseOnTimeHelp", { hours: excuseCutoffHours })
+                      : t("excuseLateHelp", { hours: excuseCutoffHours })}
+                  </InlineNotice>
+                  <div>
+                    <label
+                      className="block space-y-1"
+                      htmlFor={excuseReasonId}
+                    >
+                      <span className="label">{t("excuseReasonLabel")}</span>
+                      <textarea
+                        id={excuseReasonId}
+                        data-dialog-autofocus
+                        disabled={working}
+                        className="textarea"
+                        rows={3}
+                        maxLength={500}
+                        aria-invalid={
+                          excuseEditor.attempted && !excuseEditor.reason.trim()
+                            ? true
+                            : undefined
+                        }
+                        aria-describedby={
+                          excuseEditor.attempted && !excuseEditor.reason.trim()
+                            ? excuseReasonErrorId
+                            : undefined
+                        }
+                        value={excuseEditor.reason}
+                        onChange={(event) =>
+                          setExcuseEditor((prev) =>
+                            prev
+                              ? { ...prev, reason: event.target.value }
+                              : null,
+                          )
+                        }
+                      />
+                    </label>
+                    <FieldError id={excuseReasonErrorId}>
+                      {excuseEditor.attempted && !excuseEditor.reason.trim()
+                        ? t("excuseReasonRequired")
+                        : null}
+                    </FieldError>
+                  </div>
+                </>
+              )}
+
               {error && (
                 <StatusToast
                   key={`excuse-error-${errorSeq}`}

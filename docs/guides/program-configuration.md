@@ -120,8 +120,8 @@ and mutations without erasing historical records. See
 | Switch | Default | Effect when applied |
 | --- | --- | --- |
 | Crew patrols (`CREW`) | On | Enables Crew navigation, patrol workflows and procedures (Attendance Flags remain enabled for attendance submission warnings) |
-| Discipline cards (`DISCIPLINE`) | On | Enables disciplinary cards, automatic unexcused-absence red cards and appeals |
-| Tutor meetings (`MEETINGS`) | On | Enables meeting scheduling, attendance and 45-minute advance excuses |
+| Discipline cards (`DISCIPLINE`) | On | Enables disciplinary cards, automatic unexcused-absence and excused-absence-threshold red cards (default every 3 excused absences), and appeals |
+| Tutor meetings (`MEETINGS`) | On | Enables meeting scheduling, attendance and advance excuses (configurable cutoff, default 45 minutes) |
 | Interviews & voting (`INTERVIEWS`) | On | Enables panel interviews, voting and completion/hour awards |
 | Service hours (`SERVICE_HOURS`) | On | Enables service-hour views, adjustments and school reports |
 | Quarter system (`QUARTER_SYSTEM`) | On | On uses Q1–Q4; Off uses S1/S2 |
@@ -134,6 +134,7 @@ and mutations without erasing historical records. See
 | Control | Scope & authority |
 | --- | --- |
 | Program timezone | Admin/Head apply supported IANA zone; Coordinator proposes; initial/cached read failures keep the section heading with read-only Retry without overwriting drafts ([details](#program-time-zone)) |
+| Deadlines & time intervals | **Configuration → Program Settings → Recruitment and Refresh** (`ProgramTimingSettings`): configurable tutee advance excuse cutoff (default 24h), excused absences per automatic red card (default 3; 0 disables), tutor meeting excuse cutoff (default 45 min), schedule proposal response window (default 24h), card appeal window (default 5 school days), single-subject drop cooldown (default 14 days), opt-out cooldown (default 7 days), and signup verification window (default 7 days); Admin/Head apply directly, Coordinators propose |
 | Recruitment windows | Independent active-period Tutor and Tutee windows ([details](#tutor-and-tutee-recruitment-windows)) |
 | Signup forms & tutee contact options | **Configuration → Signup Forms** (`/admin/signup-forms`): per-form **Required / Optional / Hidden** fields for **Tutee signup** and **Tutor signup**, plus **Contact Methods and Samples** on the **Tutee signup** tab (customize **Phone Sample** and **Default Contact Sample** placeholders, edit built-in methods or add custom **Selectable Contact Methods** (1–12 total) with optional per-method **Sample Placeholder** and **Requires phone number** rules, reorder/remove methods, or **Restore Defaults**; Admin/Head apply directly, Coordinators propose via **Management Actions**; governs new submissions immediately without altering existing submissions) |
 | Names and grades | Offered grades, **Use preferred names**, **Show names in another language**, and per-account-type Required/Optional/Hidden name rules ([name fields](user-guide.md#names-and-academic-details), [reference](../reference/name-fields.md)) |
@@ -540,12 +541,12 @@ Under **Configuration → Program Settings → Recruitment and Refresh**:
   - **Add holiday:** Inclusive closure range (up to 366 days, including weekends)
     with an internal **Staff note** (never sent to participants). Consecutive
     closed dates sharing a note group into one editable/resettable range. Affects
-    five-school-day appeal deadlines and suppresses ordinary recurring plans.
+    card appeal deadlines (default five school days, configurable) and suppresses ordinary recurring plans.
   - **Add tutoring pause or notice:** Inclusive range on open school days with a
     participant-visible **Reason** (one notice per start date; change start by
     removing and recreating). Defaults to **Pause regular tutoring** (suppresses
-    future ordinary lessons and clears pending 24-hour automatic-acceptance
-    deadlines, while keeping already-confirmed extras/reschedules and allowing
+    future ordinary lessons and clears pending automatic-acceptance
+    deadlines (default 24 hours, configurable), while keeping already-confirmed extras/reschedules and allowing
     explicitly agreed exceptions via **Arrange exception**); **Notice only** is
     informational. Always inspect **Review impact** (participant commitment count)
     before saving, editing or removing a pause. Overlapping pauses are independent.

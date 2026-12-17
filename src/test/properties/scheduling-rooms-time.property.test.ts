@@ -42,11 +42,13 @@ import {
   areAllCohortTuteesExcused,
   canSelfExcuseBeforeCutoff,
   classifyTuteeExcuseSubmission,
-  countConsecutiveExcusesWithoutSession,
+  countEffectiveExcusedAbsenceKeys,
   defaultTutorAttendanceStatus,
   isEffectiveTuteeExcuse,
+  planExcuseAutoRedCard,
+  selectAutoExcuseCardsToInvalidateOnRevocation,
   tuteeExcuseCutoffAt,
-  type TuteeAttendanceTimelineEvent,
+  type TuteeExcuseCountRecord,
   type TuteeExcuseStatus,
 } from "~/lib/tutee-excuse";
 import {
@@ -5022,58 +5024,93 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
       { numRuns: PROP_RUNS.standard },
     );
 
-    // Consecutive self-excuse streak resets on any SESSION_RECORD and deduplicates per cohort key
-    // with SESSION_RECORD taking precedence over EXCUSED_NO_RECORD.
+    // Effective excused absence counting is permutation-invariant, deduplicates repeated keys,
+    // and lets OVERRIDDEN (PRESENT / UNEXCUSED_ABSENT / TUTOR_ABSENT) strictly dominate EXCUSED.
     fc.assert(
       fc.property(
         fc.array(
           fc.record({
-            offset: fc.integer({ min: 1, max: 30 }),
-            kind: fc.constantFrom<"EXCUSED_NO_RECORD" | "SESSION_RECORD">(
-              "EXCUSED_NO_RECORD",
-              "SESSION_RECORD",
-            ),
-            pairingKey: fc.constantFrom("pair-a", "pair-b"),
+            key: fc.constantFrom("cohort:1", "cohort:2", "cohort:3", "cohort:4", "block:a"),
+            kind: fc.constantFrom<"EXCUSED" | "OVERRIDDEN">("EXCUSED", "OVERRIDDEN"),
           }),
-          { minLength: 0, maxLength: 12 },
+          { minLength: 0, maxLength: 16 },
         ),
         (items) => {
-          const base = Date.UTC(2026, 9, 1, 15, 0, 0);
-          const events: TuteeAttendanceTimelineEvent[] = items.map(
-            (item, idx) => ({
-              key: `cohort-${idx}`,
-              at: new Date(base + item.offset * 86_400_000 + idx),
-              pairingKey: item.pairingKey,
-              kind: item.kind,
-            }),
-          );
-          const streak = countConsecutiveExcusesWithoutSession(
-            events,
-            "pair-a",
-          );
-          expect(streak).toBeGreaterThanOrEqual(0);
-          expect(streak).toBeLessThanOrEqual(events.length);
+          const records: TuteeExcuseCountRecord[] = items;
+          const forward = countEffectiveExcusedAbsenceKeys(records);
+          const reversed = countEffectiveExcusedAbsenceKeys([...records].reverse());
+          expect([...forward].sort()).toEqual([...reversed].sort());
+          for (const item of records) {
+            if (item.kind === "OVERRIDDEN") {
+              expect(forward.has(item.key)).toBe(false);
+            }
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
 
-          // Adding a newer SESSION_RECORD for every pairing resets the streak to 0.
-          const afterSession = countConsecutiveExcusesWithoutSession(
-            [
-              ...events,
-              {
-                key: "latest-session-a",
-                at: new Date(base + 40 * 86_400_000),
-                pairingKey: "pair-a",
-                kind: "SESSION_RECORD",
-              },
-              {
-                key: "latest-session-b",
-                at: new Date(base + 41 * 86_400_000),
-                pairingKey: "pair-b",
-                kind: "SESSION_RECORD",
-              },
-            ],
-            "pair-a",
+    // Auto red card awards strictly on multiples of threshold and never when disabled or already effective.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 50 }),
+        fc.integer({ min: 0, max: 20 }),
+        fc.boolean(),
+        fc.boolean(),
+        (prev, threshold, disciplineEnabled, alreadyEffective) => {
+          const plan = planExcuseAutoRedCard({
+            previousExcusedCount: prev,
+            threshold,
+            disciplineEnabled,
+            alreadyEffective,
+          });
+          if (!disciplineEnabled || threshold <= 0 || alreadyEffective) {
+            expect(plan.shouldAwardRedCard).toBe(false);
+          } else {
+            expect(plan.shouldAwardRedCard).toBe(
+              Math.floor((prev + 1) / threshold) > Math.floor(prev / threshold),
+            );
+            expect(plan.excusesUntilNextRedCard).toBe(
+              threshold - (prev % threshold),
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Revocation caps remaining valid cards at floor(rem / threshold), invalidates the linked card
+    // when stepping back across a milestone, and prevents the 3+4-cancel-3 bypass exploit.
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 20 }),
+        fc.integer({ min: 1, max: 10 }),
+        fc.integer({ min: 0, max: 6 }),
+        (remaining, threshold, cardCount) => {
+          const cards = Array.from({ length: cardCount }, (_, idx) => ({
+            id: `card-${idx}`,
+            excuseId: `ex-${idx}`,
+            createdAt: new Date(Date.UTC(2026, 9, idx + 1)),
+          }));
+          const revoked = selectAutoExcuseCardsToInvalidateOnRevocation({
+            remainingExcusedCount: remaining,
+            threshold,
+            validAutoExcuseCards: cards,
+            revokedExcuseId: cardCount > 0 ? "ex-0" : null,
+          });
+          const revokedSet = new Set(revoked);
+          const uncrossed =
+            Math.floor(remaining / threshold) <
+            Math.floor((remaining + 1) / threshold);
+          if (cardCount > 0 && uncrossed) {
+            expect(revokedSet.has("card-0")).toBe(true);
+          }
+          if (!uncrossed && cardCount <= Math.floor(remaining / threshold)) {
+            expect(revokedSet.size).toBe(0);
+          }
+          expect(cardCount - revokedSet.size).toBeLessThanOrEqual(
+            Math.floor(remaining / threshold),
           );
-          expect(afterSession).toBe(0);
         },
       ),
       { numRuns: PROP_RUNS.standard },
@@ -5087,7 +5124,13 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
     expect(
       programTimingSettingsSchema.safeParse({
         ...DEFAULT_PROGRAM_TIMING_SETTINGS,
-        tuteeConsecutiveExcuseAlertThreshold: 1,
+        tuteeExcusedAbsencesPerRedCard: -1,
+      }).success,
+    ).toBe(false);
+    expect(
+      programTimingSettingsSchema.safeParse({
+        ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+        tuteeExcusedAbsencesPerRedCard: 21,
       }).success,
     ).toBe(false);
     expect(

@@ -12,7 +12,7 @@ export const DEFAULT_PROGRAM_TIMING_SETTINGS = {
   subjectDropCooldownDays: 14,
   optOutCooldownDays: 7,
   signupVerificationWindowDays: 7,
-  tuteeConsecutiveExcuseAlertThreshold: 4,
+  tuteeExcusedAbsencesPerRedCard: 3,
 } as const;
 
 export const PROGRAM_TIMING_BOUNDS = {
@@ -23,7 +23,7 @@ export const PROGRAM_TIMING_BOUNDS = {
   subjectDropCooldownDays: { min: 0, max: 90 },
   optOutCooldownDays: { min: 0, max: 90 },
   signupVerificationWindowDays: { min: 1, max: 30 },
-  tuteeConsecutiveExcuseAlertThreshold: { min: 2, max: 20 },
+  tuteeExcusedAbsencesPerRedCard: { min: 0, max: 20 },
 } as const;
 
 export type ProgramTimingSettings = {
@@ -34,7 +34,7 @@ export type ProgramTimingSettings = {
   subjectDropCooldownDays: number;
   optOutCooldownDays: number;
   signupVerificationWindowDays: number;
-  tuteeConsecutiveExcuseAlertThreshold: number;
+  tuteeExcusedAbsencesPerRedCard: number;
 };
 
 export type VersionedProgramTimingSettings = ProgramTimingSettings & {
@@ -78,11 +78,11 @@ export const programTimingSettingsSchema = z
       .int()
       .min(PROGRAM_TIMING_BOUNDS.signupVerificationWindowDays.min)
       .max(PROGRAM_TIMING_BOUNDS.signupVerificationWindowDays.max),
-    tuteeConsecutiveExcuseAlertThreshold: z
+    tuteeExcusedAbsencesPerRedCard: z
       .number()
       .int()
-      .min(PROGRAM_TIMING_BOUNDS.tuteeConsecutiveExcuseAlertThreshold.min)
-      .max(PROGRAM_TIMING_BOUNDS.tuteeConsecutiveExcuseAlertThreshold.max),
+      .min(PROGRAM_TIMING_BOUNDS.tuteeExcusedAbsencesPerRedCard.min)
+      .max(PROGRAM_TIMING_BOUNDS.tuteeExcusedAbsencesPerRedCard.max),
   })
   .strict();
 

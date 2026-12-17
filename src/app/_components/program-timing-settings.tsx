@@ -31,7 +31,7 @@ const TIMING_FIELDS: readonly {
   { key: "subjectDropCooldownDays", unitKey: "days" },
   { key: "optOutCooldownDays", unitKey: "days" },
   { key: "signupVerificationWindowDays", unitKey: "days" },
-  { key: "tuteeConsecutiveExcuseAlertThreshold", unitKey: "sessions" },
+  { key: "tuteeExcusedAbsencesPerRedCard", unitKey: "sessions" },
 ];
 
 export function ProgramTimingSettings() {
@@ -128,8 +128,8 @@ function toDraft(values: TimingValues): Record<TimingFieldKey, string> {
     subjectDropCooldownDays: String(values.subjectDropCooldownDays),
     optOutCooldownDays: String(values.optOutCooldownDays),
     signupVerificationWindowDays: String(values.signupVerificationWindowDays),
-    tuteeConsecutiveExcuseAlertThreshold: String(
-      values.tuteeConsecutiveExcuseAlertThreshold,
+    tuteeExcusedAbsencesPerRedCard: String(
+      values.tuteeExcusedAbsencesPerRedCard,
     ),
   };
 }
@@ -257,8 +257,8 @@ function TimingSettingsEditor({
             subjectDropCooldownDays: parsed.subjectDropCooldownDays!,
             optOutCooldownDays: parsed.optOutCooldownDays!,
             signupVerificationWindowDays: parsed.signupVerificationWindowDays!,
-            tuteeConsecutiveExcuseAlertThreshold:
-              parsed.tuteeConsecutiveExcuseAlertThreshold!,
+            tuteeExcusedAbsencesPerRedCard:
+              parsed.tuteeExcusedAbsencesPerRedCard!,
             expectedVersion: savedValues.version,
           });
         }}

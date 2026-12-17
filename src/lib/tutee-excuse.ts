@@ -116,87 +116,172 @@ export function defaultTutorAttendanceStatus(
   return "PRESENT";
 }
 
-export type TuteeAttendanceTimelineEvent = {
-  /** Stable occurrence key (cohortId or session block key) for deduplication. */
+export type TuteeExcuseCountRecord = {
+  /** Stable occurrence key (`cohort:<cohortId>` or `block:<mergeGroupId ?? sessionId>`). */
   key: string;
-  /** Chronological timestamp (session/cohort start time). */
-  at: Date;
-  /** Optional single pairing/subject group key for per-subject streak detection. */
-  pairingKey?: string | null;
-  /** Optional list of pairing keys (for multi-pairing / merged sessions). */
-  pairingKeys?: readonly string[];
-  /** EXCUSED_NO_RECORD = effective self-excuse without a recorded session;
-   *  SESSION_RECORD = any recorded session row (PRESENT / UNEXCUSED_ABSENT / etc.). */
-  kind: "EXCUSED_NO_RECORD" | "SESSION_RECORD";
+  /**
+   * - `EXCUSED`: effective self-excuse (`EXCUSED`/`APPROVED`) or recorded `EXCUSED_ABSENT`
+   *   when the tutor was not absent.
+   * - `OVERRIDDEN`: recorded `PRESENT`, `UNEXCUSED_ABSENT`, or `TUTOR_ABSENT` on the same
+   *   cohort/block — overrides any self-excuse so the occurrence is not counted as excused.
+   */
+  kind: "EXCUSED" | "OVERRIDDEN";
 };
 
 /**
- * Count trailing consecutive self-excused absences without a recorded session.
- * Evaluates both the tutee's overall active-term timeline and (when `targetPairingKey`
- * or `targetPairingKeys` is provided) the streak within each target pairing/subject,
- * returning the maximum so missing 4 sessions in a row in one subject OR across all
- * subjects triggers the alert.
+ * Deduplicate effective excused-absence occurrences across self-excuses and recorded
+ * attendance blocks. Merged multi-subject blocks collapse to one occurrence, and any
+ * recorded `PRESENT`, `UNEXCUSED_ABSENT`, or `TUTOR_ABSENT` session on the same key
+ * wins over an earlier self-excuse.
  */
-export function countConsecutiveExcusesWithoutSession(
-  events: readonly TuteeAttendanceTimelineEvent[],
-  targetPairingKeys?: string | readonly string[] | null,
-): number {
-  const deduped = new Map<
-    string,
-    {
-      key: string;
-      at: Date;
-      pairingKeys: Set<string>;
-      kind: "EXCUSED_NO_RECORD" | "SESSION_RECORD";
-    }
-  >();
-  for (const event of events) {
-    const keys = new Set<string>();
-    if (event.pairingKey) keys.add(event.pairingKey);
-    if (event.pairingKeys) {
-      for (const k of event.pairingKeys) if (k) keys.add(k);
-    }
-    const existing = deduped.get(event.key);
-    if (!existing) {
-      deduped.set(event.key, {
-        key: event.key,
-        at: event.at,
-        pairingKeys: keys,
-        kind: event.kind,
-      });
-    } else {
-      for (const k of keys) existing.pairingKeys.add(k);
-      // A recorded session always wins over an unrecorded excuse for the same cohort.
-      if (event.kind === "SESSION_RECORD") {
-        existing.kind = "SESSION_RECORD";
-        existing.at = event.at;
-      }
+export function countEffectiveExcusedAbsenceKeys(
+  records: readonly TuteeExcuseCountRecord[],
+): Set<string> {
+  const overridden = new Set<string>();
+  const excused = new Set<string>();
+  for (const record of records) {
+    if (record.kind === "OVERRIDDEN") {
+      overridden.add(record.key);
+      excused.delete(record.key);
+    } else if (!overridden.has(record.key)) {
+      excused.add(record.key);
     }
   }
-  const ordered = [...deduped.values()].sort(
-    (a, b) => a.at.getTime() - b.at.getTime() || a.key.localeCompare(b.key),
-  );
-  const trailingStreak = (
-    list: readonly { kind: "EXCUSED_NO_RECORD" | "SESSION_RECORD" }[],
-  ) => {
-    let count = 0;
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i]!.kind === "EXCUSED_NO_RECORD") count += 1;
-      else break;
-    }
-    return count;
+  return excused;
+}
+
+export interface ExcuseAutoRedCardPlan {
+  /** Total effective excused absences once this excuse takes effect. */
+  nextExcusedCount: number;
+  /** True iff this newly effective excuse crosses a multiple of `threshold` and should award 1 RED card. */
+  shouldAwardRedCard: boolean;
+  /**
+   * Remaining excused absences (starting from `previousExcusedCount`, inclusive of this one)
+   * until the next automatic red card — e.g. `1` means THIS excuse awards a red card.
+   * Null when discipline or auto red-card issuance is disabled (`threshold <= 0`).
+   */
+  excusesUntilNextRedCard: number | null;
+}
+
+/**
+ * Pure policy planner for auto-awarding 1 RED card per `threshold` excused absences (default 3).
+ *
+ * Only crossing a multiple of `threshold` (`floor(next / threshold) > floor(prev / threshold)`)
+ * awards a card, so legacy pre-feature excused absences never trigger surprise retroactive
+ * multi-card bursts, and editing an already-effective excuse never double-awards.
+ */
+export function planExcuseAutoRedCard(params: {
+  previousExcusedCount: number;
+  threshold: number;
+  disciplineEnabled: boolean;
+  alreadyEffective?: boolean;
+  alreadyAwardedForExcuse?: boolean;
+}): ExcuseAutoRedCardPlan {
+  const prev = Math.max(0, Math.floor(params.previousExcusedCount));
+  const next = params.alreadyEffective ? prev : prev + 1;
+  const threshold = Math.floor(params.threshold);
+
+  if (!params.disciplineEnabled || threshold <= 0) {
+    return {
+      nextExcusedCount: next,
+      shouldAwardRedCard: false,
+      excusesUntilNextRedCard: null,
+    };
+  }
+
+  const remainder = prev % threshold;
+  const excusesUntilNextRedCard = threshold - remainder;
+  const crossedMilestone =
+    !params.alreadyEffective &&
+    Math.floor(next / threshold) > Math.floor(prev / threshold);
+
+  return {
+    nextExcusedCount: next,
+    shouldAwardRedCard: crossedMilestone && !params.alreadyAwardedForExcuse,
+    excusesUntilNextRedCard,
   };
-  let best = trailingStreak(ordered);
-  const targets =
-    typeof targetPairingKeys === "string"
-      ? [targetPairingKeys]
-      : (targetPairingKeys ?? []);
-  for (const target of targets) {
-    if (!target) continue;
-    const scoped = trailingStreak(
-      ordered.filter((item) => item.pairingKeys.has(target)),
-    );
-    if (scoped > best) best = scoped;
+}
+
+/**
+ * Pure planner for system-invalidating auto-issued excuse red cards when an effective
+ * excuse is cancelled before the session or overridden by `PRESENT` / `TUTOR_ABSENT`.
+ *
+ * Prevents both:
+ * - Stuck cards when an admin later disables auto-cards (`threshold <= 0`) or when a
+ *   tutee with legacy absences cancels the exact excuse that crossed a milestone.
+ * - Bypass exploits where a tutee submits excuse #3 (card) + excuse #4, then cancels
+ *   excuse #3 while keeping 3 remaining excuses: since remaining count still meets the
+ *   milestone (`floor(3/3) === floor(4/3)` and `valid <= maxAllowed`), the card stays valid.
+ */
+export function selectAutoExcuseCardsToInvalidateOnRevocation(params: {
+  remainingExcusedCount: number;
+  threshold: number;
+  validAutoExcuseCards: readonly {
+    id: string;
+    excuseId: string;
+    createdAt: Date;
+  }[];
+  revokedExcuseId?: string | null;
+}): string[] {
+  if (params.validAutoExcuseCards.length === 0) return [];
+
+  const threshold = Math.floor(params.threshold);
+  const remaining = Math.max(0, Math.floor(params.remainingExcusedCount));
+
+  // If auto red cards were disabled later (threshold <= 0), still revoke any card
+  // directly linked to this cancelled/attended excuse so it isn't permanently stuck.
+  if (threshold <= 0) {
+    if (!params.revokedExcuseId) return [];
+    return params.validAutoExcuseCards
+      .filter((card) => card.excuseId === params.revokedExcuseId)
+      .map((card) => card.id);
   }
-  return best;
+
+  const maxAllowed = Math.floor(remaining / threshold);
+  const uncrossedMilestone =
+    Math.floor(remaining / threshold) < Math.floor((remaining + 1) / threshold);
+  const directMatches = params.revokedExcuseId
+    ? params.validAutoExcuseCards.filter(
+        (card) => card.excuseId === params.revokedExcuseId,
+      )
+    : [];
+
+  const excessOverCap = Math.max(
+    0,
+    params.validAutoExcuseCards.length - maxAllowed,
+  );
+  // How many cards to revoke:
+  // - At least `excessOverCap` so remaining valid cards never exceed `floor(remaining / threshold)`.
+  // - If we stepped backwards across a milestone (e.g., 6 -> 5 with legacy absences) and a card
+  //   is directly linked to the revoked excuse, revoke that linked card even if excessOverCap === 0.
+  const targetRevokeCount =
+    excessOverCap > 0
+      ? excessOverCap
+      : uncrossedMilestone && directMatches.length > 0
+        ? directMatches.length
+        : 0;
+
+  if (targetRevokeCount === 0) return [];
+
+  const toInvalidate = new Set<string>();
+  for (const card of directMatches) {
+    if (toInvalidate.size >= targetRevokeCount) break;
+    toInvalidate.add(card.id);
+  }
+
+  if (toInvalidate.size < targetRevokeCount) {
+    const remainingCards = params.validAutoExcuseCards
+      .filter((card) => !toInvalidate.has(card.id))
+      .sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() ||
+          b.id.localeCompare(a.id),
+      );
+    for (const card of remainingCards) {
+      if (toInvalidate.size >= targetRevokeCount) break;
+      toInvalidate.add(card.id);
+    }
+  }
+
+  return [...toInvalidate];
 }
