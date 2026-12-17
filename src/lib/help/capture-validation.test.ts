@@ -5,7 +5,9 @@ import type { HelpScreenshot } from "./screenshots";
 import { validateScreenshotState } from "./screenshots";
 import {
   directionsSha256,
+  findMissingAuthoredScreenshots,
   jpegDimensions,
+  parseHelpCaptureLocales,
   validateCaptureReceipt,
   validateStepCaptureCoverage,
 } from "../../../scripts/help-capture-validation";
@@ -165,6 +167,52 @@ describe("exact full-step capture coverage", () => {
         [{ ...frame(), locale: "zh", file: "review-change-step-1.zh.jpg" }],
       ),
     ).toThrow("0/1");
+  });
+
+  it("supports locale-scoped validation for zh, en, and en,zh while rejecting unsupported or duplicate locales", () => {
+    const enFrame = frame();
+    const zhFrame = {
+      ...frame(),
+      locale: "zh" as const,
+      file: "review-change-step-1.zh.jpg",
+    };
+
+    expect(parseHelpCaptureLocales("zh")).toEqual(["zh"]);
+    expect(parseHelpCaptureLocales("en")).toEqual(["en"]);
+    expect(parseHelpCaptureLocales("en,zh")).toEqual(["en", "zh"]);
+    expect(parseHelpCaptureLocales("zh,en")).toEqual(["zh", "en"]);
+    expect(() => parseHelpCaptureLocales("fr")).toThrow("Unsupported");
+    expect(() => parseHelpCaptureLocales("en,en")).toThrow("Duplicate");
+
+    expect(
+      validateStepCaptureCoverage([article], [zhFrame], { locales: ["zh"] }),
+    ).toEqual({ steps: 1, illustrated: 1, missing: [] });
+    expect(() =>
+      validateStepCaptureCoverage([article], [enFrame], { locales: ["zh"] }),
+    ).toThrow("[zh]");
+
+    expect(
+      validateStepCaptureCoverage([article], [enFrame], { locales: ["en"] }),
+    ).toEqual({ steps: 1, illustrated: 1, missing: [] });
+    expect(() =>
+      validateStepCaptureCoverage([article], [zhFrame], { locales: ["en"] }),
+    ).toThrow("[en]");
+
+    expect(
+      validateStepCaptureCoverage([article], [enFrame, zhFrame], {
+        locales: ["en", "zh"],
+      }),
+    ).toEqual({ steps: 1, illustrated: 1, missing: [] });
+    expect(() =>
+      validateStepCaptureCoverage([article], [enFrame], {
+        locales: ["en", "zh"],
+      }),
+    ).toThrow("[zh]");
+    expect(
+      findMissingAuthoredScreenshots([article], [zhFrame], {
+        locales: ["en", "zh"],
+      }),
+    ).toEqual(["review-change-step-1:en (authored: review-change-step-1)"]);
   });
 
   it("accepts zero-callout captures while rejecting presentation crops, invalid callouts, and incomplete source/state", () => {
@@ -525,6 +573,6 @@ it("uses decoded capture metadata and maintained screenshot viewer labels in the
   expect(corpus).toContain("Open full screenshot");
   expect(corpus).toContain("Account Setup & Program Conventions");
   expect(corpus).toContain("账号设置与项目规范指南");
-  expect(corpus).toContain("ProfileCompletionGate");
+  expect(corpus).toContain("Complete Required Information");
   expect(corpus).toContain("辅导服务时数");
 });

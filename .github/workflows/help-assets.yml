@@ -42,7 +42,7 @@ on:
   workflow_dispatch:
     inputs:
       locales:
-        description: "Comma-separated locales to render (en,zh)"
+        description: "Comma-separated supported locales to render: en, zh, or en,zh (en,zh required for publish_release or export_markdown)"
         required: false
         default: "en,zh"
         type: string
@@ -75,7 +75,7 @@ on:
         default: false
         type: boolean
       publish_release:
-        description: "Publish baked bundle and PDFs to rolling release help-assets-latest (main only)"
+        description: "Publish baked bundle and PDFs to rolling release help-assets-latest (main only; requires en,zh)"
         required: false
         default: true
         type: boolean
@@ -131,8 +131,21 @@ jobs:
         env:
           INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
           INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
+          WILL_PUBLISH_RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true) }}
+          INPUT_EXPORT_MARKDOWN: ${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown == true }}
         run: |
-          [[ "$INPUT_LOCALES" =~ ^[a-z]{2}(,[a-z]{2})*$ ]]
+          if [[ ! "$INPUT_LOCALES" =~ ^(en|zh|en,zh|zh,en)$ ]]; then
+            echo "Unsupported or malformed locales input: '$INPUT_LOCALES' (expected en, zh, or en,zh)." >&2
+            exit 1
+          fi
+          if [[ "$WILL_PUBLISH_RELEASE" == "true" && "$INPUT_LOCALES" != "en,zh" && "$INPUT_LOCALES" != "zh,en" ]]; then
+            echo "Publishing help-assets-latest requires both en and zh locales (got '$INPUT_LOCALES'); set publish_release=false for partial-locale runs." >&2
+            exit 1
+          fi
+          if [[ "$INPUT_EXPORT_MARKDOWN" == "true" && "$INPUT_LOCALES" != "en,zh" && "$INPUT_LOCALES" != "zh,en" ]]; then
+            echo "Exporting illustrated Markdown requires both en and zh locales (got '$INPUT_LOCALES')." >&2
+            exit 1
+          fi
           [[ "$INPUT_CROP_MODE" == "focused" || "$INPUT_CROP_MODE" == "full-viewport" ]]
           [[ "$HELP_IMAGE_MAX_KB" =~ ^[1-9][0-9]{0,3}$ ]]
           [[ "$HELP_IMAGE_QUALITY" =~ ^[1-9][0-9]?$ ]] && (( HELP_IMAGE_QUALITY >= 50 && HELP_IMAGE_QUALITY <= 98 ))
@@ -198,8 +211,10 @@ jobs:
             exit 1
           fi
       - name: Verify baked screenshot manifest, asset checksums and catalogue bindings
+        env:
+          INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
         run: |
-          npx tsx scripts/check-help-captures.ts --require-captures
+          npx tsx scripts/check-help-captures.ts --require-captures --locales="$INPUT_LOCALES"
           npx vitest run src/lib/help/catalogue.test.ts --maxWorkers=1
       - name: Export illustrated Markdown and annotated WebPs (optional)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown }}
@@ -252,7 +267,7 @@ jobs:
     # Isolate release writes and image-rebuild dispatch strictly to publish; build,
     # Playwright, and server execution stay read-only in `bake`.
     needs: bake
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true)
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.publish_release == true && (inputs.locales == '' || inputs.locales == 'en,zh' || inputs.locales == 'zh,en')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

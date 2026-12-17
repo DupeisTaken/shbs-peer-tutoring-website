@@ -35,7 +35,7 @@ Open: `/admin/requests`
 
 ### Walkthrough
 
-1. **Confirm ordinary paths cannot resolve it** Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment is enough. Only if an extraordinary override is needed, open the student's request and choose Edit signup answers, then compare current answers with the retained original signature and policy revision.
+1. **Confirm ordinary paths cannot resolve it** Check first whether the student can self-edit details, availability or unassigned choices on /student, whether a tutor schedule-conflict review or reviewed withdrawal applies, or whether targeted Release assignment beside the assigned subject is enough. Open Details to inspect submission info, contact details (including any missing-phone warning) and the availability grid. Only if an extraordinary override is needed, open Actions → Edit signup answers (also available from the Details dialog footer), then compare current answers with the retained original signature and policy revision.
 
 2. **Edit only the necessary answers** Update only the required fields in Edit signup answers and check which subjects are already assigned. Changing or removing an assigned subject is high-consequence: saving will automatically release that subject's current assignment.
 
@@ -49,7 +49,7 @@ Only the reviewed answers and affected current assignments change; unrelated ass
 
 ### How it works
 
-Management Edit signup answers is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.
+Management Actions → Edit signup answers (also linked from the Details dialog) is a last-resort override, not a routine day-to-day tool—following the general rule that all direct Admin/Head interventions outside program settings and manual assignments are a last resort. It requires Admin or Head authority to apply (Coordinators can only submit proposals for Admin/Head review) and a 5-second timed consequence review. Changes do not rewrite shared account identity, original priority, original policy signatures, completed lessons or attendance, and any release of an assigned choice must be reviewed explicitly as a high-consequence action.
 
 ### Troubleshooting
 
