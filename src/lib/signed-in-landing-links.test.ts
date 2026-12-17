@@ -208,6 +208,69 @@ describe("resolveSignedInLandingLinks", () => {
       label: labels.enterTutor,
     });
   });
+
+  it("maps /crew to /patrol for opted-out non-departed Crew members and suppresses /patrol for departed, inactive, or Viewer accounts (#1301)", () => {
+    for (const role of [
+      "STUDENT",
+      "TUTOR",
+      "COORDINATOR",
+      "ADMIN",
+      "HEAD",
+      "CREW",
+    ]) {
+      const optedOut = resolveSignedInLandingLinks({
+        account: { role, crewStatus: "OPTED_OUT" },
+        crewEnabled: true,
+        labels,
+      });
+      expect(optedOut.byPath["/crew"], `${role} OPTED_OUT`).toEqual({
+        href: "/patrol",
+        label: labels.enterCrew,
+      });
+    }
+
+    // Departed role=CREW accounts (whether INACTIVE, OPTED_OUT, ACTIVE, or null) never keep stale /patrol links.
+    for (const crewStatus of ["INACTIVE", "OPTED_OUT", "ACTIVE", null]) {
+      const departedCrew = resolveSignedInLandingLinks({
+        account: {
+          role: "CREW",
+          crewStatus,
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: false,
+            tutorDerived: false,
+          },
+        },
+        crewEnabled: true,
+        labels,
+      });
+      expect(
+        departedCrew.byPath["/crew"],
+        `departed CREW (${String(crewStatus)})`,
+      ).toBeUndefined();
+      expect(departedCrew.departed).toBe(true);
+    }
+
+    // Non-departed INACTIVE or null crewStatus on role=CREW matches dual-role accounts (no /patrol link).
+    for (const crewStatus of ["INACTIVE", null]) {
+      const inactiveCrew = resolveSignedInLandingLinks({
+        account: { role: "CREW", crewStatus },
+        crewEnabled: true,
+        labels,
+      });
+      expect(inactiveCrew.byPath["/crew"]).toBeUndefined();
+    }
+
+    // VIEWER accounts never receive /patrol even with synthetic crewStatus.
+    for (const crewStatus of ["ACTIVE", "OPTED_OUT"]) {
+      const viewer = resolveSignedInLandingLinks({
+        account: { role: "VIEWER", crewStatus },
+        crewEnabled: true,
+        labels,
+      });
+      expect(viewer.byPath["/crew"]).toBeUndefined();
+    }
+  });
 });
 
 describe("resolveLandingHeroCtas", () => {
@@ -460,6 +523,59 @@ describe("resolveLandingHeroCtas", () => {
         viewerSignupEnabled: true,
         expectedPrimaryHref: "/tutee",
         expectedSecondaryHrefs: ["/tutor", "/crew"],
+      },
+      {
+        name: "Opted-out dual-role Tutor + Crew gets /patrol for reentry instead of /crew",
+        account: {
+          role: "TUTOR",
+          tutorId: "t-1",
+          tutor: { status: "ACTIVE" },
+          crewStatus: "OPTED_OUT",
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/dashboard",
+        expectedSecondaryHrefs: ["/patrol", "/tutee"],
+      },
+      {
+        name: "Opted-out standalone Crew gets /patrol primary CTA for reentry",
+        account: { role: "CREW", crewStatus: "OPTED_OUT" },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/patrol",
+        expectedSecondaryHrefs: ["/tutee", "/tutor"],
+      },
+      {
+        name: "Departed role=CREW with INACTIVE status omits stale /patrol link",
+        account: {
+          role: "CREW",
+          crewStatus: "INACTIVE",
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: false,
+            tutorDerived: false,
+          },
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/admin",
+        expectedSecondaryHrefs: ["/student"],
+      },
+      {
+        name: "Departed role=CREW with OPTED_OUT status omits stale /patrol link",
+        account: {
+          role: "CREW",
+          crewStatus: "OPTED_OUT",
+          schoolDeparture: {
+            reason: "TRANSFERRED",
+            observerRevoked: true,
+            tutorDerived: false,
+          },
+        },
+        crewEnabled: true,
+        viewerSignupEnabled: true,
+        expectedPrimaryHref: "/student",
+        expectedSecondaryHrefs: [],
       },
     ];
 

@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { signedInSurveyAnswersInput } from "~/lib/student-signup";
-import { signedInCrewApplicationInput } from "~/server/crew/signup";
+import {
+  getSignedInCrewStatus,
+  signedInCrewApplicationInput,
+} from "~/server/crew/signup";
 import {
   canonicalAccountDisplayName,
   resolveSignedInAccountPrefills,
@@ -44,6 +47,7 @@ const baseUser = {
   profileVersion: 1,
   sessionVersion: 1,
   tutor: null,
+  schoolDeparture: null,
   academicProfile: { gradeLevel: 10, status: "REPORTED" },
   emails: [{ email: "Alias@Example.Test" }],
 };
@@ -148,6 +152,23 @@ describe("canonicalAccountDisplayName and signedInWorkspaceHref", () => {
         tuteeMember: false,
       }),
     ).toBe("/patrol");
+    expect(
+      signedInWorkspaceHref({
+        role: "CREW",
+        tutorId: null,
+        crewStatus: "OPTED_OUT",
+        tuteeMember: false,
+      }),
+    ).toBe("/patrol");
+    expect(
+      signedInWorkspaceHref({
+        role: "CREW",
+        tutorId: null,
+        crewStatus: "OPTED_OUT",
+        tuteeMember: false,
+        schoolDeparture: { reason: "GRADUATED" },
+      }),
+    ).toBe("/");
     expect(
       signedInWorkspaceHref({
         role: "STUDENT",
@@ -293,5 +314,94 @@ describe("signedInAccountIdentityFields and resolveSignedInAccountPrefills", () 
       [],
     );
     expect(allBlank.preferredContact).toBeNull();
+  });
+});
+
+describe("getSignedInCrewStatus departure and participation gating (#1301)", () => {
+  function makeCrewStatusDb(user: unknown) {
+    return {
+      programFeature: {
+        findMany: vi.fn().mockResolvedValue([{ key: "CREW", enabled: true }]),
+      },
+      user: {
+        findUnique: vi.fn().mockResolvedValue(user),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      crewApplication: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      tutee: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      studentProfileOwnership: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      tutorApplication: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      tutorAvailability: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+    } as unknown as Parameters<typeof getSignedInCrewStatus>[0];
+  }
+
+  it("selects schoolDeparture and reports departed=true, canParticipate=false for departed OPTED_OUT and ACTIVE accounts", async () => {
+    for (const crewStatus of ["OPTED_OUT", "ACTIVE"] as const) {
+      const db = makeCrewStatusDb({
+        ...baseUser,
+        role: "CREW",
+        crewStatus,
+        schoolDeparture: {
+          reason: "GRADUATED",
+          observerRevoked: false,
+          tutorDerived: false,
+        },
+      });
+      const status = await getSignedInCrewStatus(db, "u1");
+      expect(status).toMatchObject({
+        ready: true,
+        crewStatus,
+        departed: true,
+        canParticipate: false,
+      });
+      const findUniqueCall = (
+        db.user.findUnique as ReturnType<typeof vi.fn>
+      ).mock.calls[0]?.[0] as { select?: Record<string, unknown> };
+      expect(findUniqueCall?.select).toHaveProperty("schoolDeparture");
+    }
+  });
+
+  it("reports departed=false, canParticipate=true for non-departed OPTED_OUT Crew and canParticipate=false for VIEWER", async () => {
+    const optedOut = await getSignedInCrewStatus(
+      makeCrewStatusDb({
+        ...baseUser,
+        role: "TUTOR",
+        crewStatus: "OPTED_OUT",
+        schoolDeparture: null,
+      }),
+      "u1",
+    );
+    expect(optedOut).toMatchObject({
+      ready: true,
+      crewStatus: "OPTED_OUT",
+      departed: false,
+      canParticipate: true,
+    });
+
+    const viewer = await getSignedInCrewStatus(
+      makeCrewStatusDb({
+        ...baseUser,
+        role: "VIEWER",
+        crewStatus: "OPTED_OUT",
+        schoolDeparture: null,
+      }),
+      "u1",
+    );
+    expect(viewer).toMatchObject({
+      ready: true,
+      crewStatus: "OPTED_OUT",
+      departed: false,
+      canParticipate: false,
+    });
   });
 });

@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { Prisma, type CrewSignupVerification } from "../../../generated/prisma";
 import { optionalPersonNameFields, fullPersonName } from "~/lib/person-name";
+import { portalAccess } from "~/lib/portal-access";
 import {
   configuredNewNames,
   configuredLegacyIntakeName,
@@ -770,6 +771,7 @@ export async function getSignedInCrewStatus(client: DomainDb, userId: string) {
       };
     }
     const { user, verifiedEmails } = resolved;
+    const access = portalAccess(user);
     const application = await tx.crewApplication.findFirst({
       where: {
         OR: verifiedEmails.map((address) => ({
@@ -830,6 +832,8 @@ export async function getSignedInCrewStatus(client: DomainDb, userId: string) {
       ...signedInAccountIdentityFields(user),
       role: user.role,
       crewStatus: user.crewStatus,
+      departed: access.departed,
+      canParticipate: access.canParticipate,
       gradeLevel:
         user.academicProfile?.status === "REPORTED" &&
         user.academicProfile.gradeLevel != null
