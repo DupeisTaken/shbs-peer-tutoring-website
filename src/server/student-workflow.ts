@@ -30,6 +30,7 @@ import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
 import { isOverdueUnconfirmedSurvey } from "./live-unconfirmed-survey";
 import { synchronizeStudentSignupAnswers } from "./student-signup-revisions";
 import { lockCatalogue } from "./qualifications";
+import { isActiveCourseSubject } from "./course-choices";
 import {
   withRecoveryDeliverySource,
   type RecoveryDeliverySource,
@@ -397,9 +398,12 @@ export async function assignStudentRequest(
       fail(
         "This subject was dropped by the tutee and is locked until reopened.",
       );
-    const subject = await tx.subject.findUnique({ where: { id: subjectId } });
+    const subject = await tx.subject.findUnique({
+      where: { id: subjectId },
+      include: { level: true },
+    });
     const tutor = await tx.tutor.findUnique({ where: { id: tutorId } });
-    if (!subject?.active || tutor?.status !== "ACTIVE")
+    if (!isActiveCourseSubject(subject) || tutor?.status !== "ACTIVE")
       fail("Choose an active subject and tutor.");
     const source = await materializeStudent(tx, row);
     await requireStudentSchoolParticipation(tx, source.id);
@@ -1225,9 +1229,14 @@ export async function reopenDroppedSubject(
           fail("This subject is no longer on your current signup request.");
         const subject = await tx.subject.findUnique({
           where: { id: review.subjectId },
-          select: { id: true, name: true, active: true },
+          select: {
+            id: true,
+            name: true,
+            active: true,
+            level: { select: { active: true } },
+          },
         });
-        if (!subject?.active)
+        if (!isActiveCourseSubject(subject))
           fail("This subject is no longer active in the current program.");
         const assignments = await studentRequestExecutionAssignments(tx, row);
         const currentPairings = assignments.length

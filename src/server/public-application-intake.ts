@@ -92,6 +92,7 @@ export async function acceptPublicApplication(
             email: { equals: email, mode: "insensitive" },
             type: "INITIAL",
             status: { in: ["PENDING", "INTERVIEW"] },
+            invalidatedAt: null,
           },
           select: { id: true },
         })

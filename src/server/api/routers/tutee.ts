@@ -10,7 +10,10 @@ import { readPublicSignupTransition } from "~/server/program/public-signup-trans
 import { readStudentSignupRestriction } from "~/server/student-intake-restriction";
 import { inTransaction } from "~/server/transactions";
 import { getSignupSettingsBundle } from "~/server/program/signup-fields";
-import { courseChoices } from "~/server/course-choices";
+import {
+  ACTIVE_COURSE_SUBJECT_WHERE,
+  courseChoices,
+} from "~/server/course-choices";
 import { issueSurveyAccountInvitation } from "~/server/auth/account-invitations";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -345,7 +348,7 @@ export const tuteeRouter = createTRPCRouter({
   signupOptions: publicProcedure.query(async ({ ctx }) =>
     withSignupAdmission(ctx.db, ctx.headers, "read", undefined, async () => {
       const [subjects, slots, settingsBundle] = await Promise.all([
-        courseChoices(ctx.db, { active: true }),
+        courseChoices(ctx.db, ACTIVE_COURSE_SUBJECT_WHERE),
         ctx.db.timeSlot.findMany({
           where: { active: true },
           orderBy: [{ dayOfWeek: "asc" }, { startMin: "asc" }],
@@ -367,6 +370,11 @@ export const tuteeRouter = createTRPCRouter({
               tx,
               transition.current?.termId ?? null,
               ctx.session.user.id,
+              {
+                publicCaller: true,
+                expectedHistoryRevision:
+                  ctx.session.historyAccessRevision ?? 0,
+              },
             )
           : null;
         const resolvedAccount = ctx.session?.user

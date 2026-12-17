@@ -6,8 +6,10 @@ import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import {
   approveQualification,
+  assertQualifiedByName,
   eligibleSubjectIds,
 } from "~/server/qualifications";
+import { changeSchoolDeparture } from "~/server/school-departure";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { reconcileApplication } from "~/server/tutors/application-status";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
@@ -738,7 +740,7 @@ it("keeps direct review available without interviews but rolls back approval of 
     data: { active: false },
   });
   await expect(decide(second.id)).rejects.toMatchObject({
-    code: "BAD_REQUEST",
+    code: "PRECONDITION_FAILED",
   });
   await db.subjectLevel.update({ where: { id: "ap" }, data: { active: true } });
   await db.subject.update({
@@ -954,4 +956,198 @@ it("serializes recall against approval so only one terminal outcome wins", async
   expect(
     (await eligibleSubjectIds(db, "applicant-tutor")).includes("history-ap"),
   ).toBe(after.status === "ACCEPTED");
+});
+
+it.each([
+  ["suspended", async () => db.user.update({ where: { id: "applicant" }, data: { suspendedAt: new Date() } })],
+  ["revoked", async () => db.user.update({ where: { id: "applicant" }, data: { tutorAccessRevoked: true } })],
+  ["inactive (OPTED_OUT)", async () => db.tutor.update({ where: { id: "applicant-tutor" }, data: { status: "OPTED_OUT" } })],
+  ["inactive (PENDING)", async () => db.tutor.update({ where: { id: "applicant-tutor" }, data: { status: "PENDING" } })],
+  ["inactive (ARCHIVED)", async () => db.tutor.update({ where: { id: "applicant-tutor" }, data: { status: "ARCHIVED" } })],
+  ["departed (GRADUATED)", async () => db.schoolDeparture.create({ data: { userId: "applicant", reason: "GRADUATED", revision: 1, source: "HEAD" } })],
+  ["departed (TRANSFERRED)", async () => db.schoolDeparture.create({ data: { userId: "applicant", reason: "TRANSFERRED", revision: 1, source: "HEAD" } })],
+  ["retired (mergedIntoId)", async () => db.user.update({ where: { id: "applicant" }, data: { mergedIntoId: "other" } })],
+  ["recovery-voided", async () => db.user.update({ where: { id: "applicant" }, data: { recoveryVoidedAt: new Date() } })],
+  ["VIEWER role", async () => db.user.update({ where: { id: "applicant" }, data: { role: "VIEWER", tutorAccessRevoked: true } })],
+  ["unlinked user", async () => db.user.update({ where: { id: "applicant" }, data: { tutorId: null } })],
+  [
+    "source-account restriction via HistoryRowOwnership",
+    async () => {
+      await db.user.create({
+        data: {
+          id: "restricted-source",
+          role: "TUTOR",
+          email: "restricted-source@example.test",
+          suspendedAt: new Date(),
+          emailVerifiedAt: new Date(),
+        },
+      });
+      await db.historyRowOwnership.create({
+        data: {
+          entity: "Tutor",
+          recordId: "applicant-tutor",
+          readerUserId: "applicant",
+          sourceUserIds: ["restricted-source"],
+          receiptId: "synthetic-qual-source-restriction",
+        },
+      });
+    },
+  ],
+] as const)(
+  "rejects approving a pending qualification request when the applicant tutor is %s (#1276)",
+  async (_label, mutate) => {
+    const { id } = await request("history-ap", "applicant");
+    await mutate();
+    await expect(decide(id, true, "admin")).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    expect(
+      (await db.tutorApplication.findUniqueOrThrow({ where: { id } })).status,
+    ).toBe("PENDING");
+    expect(await eligibleSubjectIds(db, "applicant-tutor")).toEqual([
+      "science-standard",
+    ]);
+    expect(
+      await db.tutorQualification.count({
+        where: { tutorId: "applicant-tutor", subjectId: "history-ap" },
+      }),
+    ).toBe(0);
+  },
+);
+
+it("blocks approval of an interview qualification request after applicant suspension while still allowing rejection (#1276)", async () => {
+  const { id } = await request("history-ap", "applicant");
+  await panel(id);
+  for (const voter of ["admin", "panel-a", "panel-b"]) {
+    await caller(voter).tutor.castInterviewVote({
+      applicationId: id,
+      accept: true,
+      comment: "Strong interview",
+    });
+  }
+  await db.user.update({
+    where: { id: "applicant" },
+    data: { suspendedAt: new Date() },
+  });
+  await expect(decide(id, true, "admin")).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+  expect(
+    (await db.tutorApplication.findUniqueOrThrow({ where: { id } })).status,
+  ).toBe("INTERVIEW");
+  expect(
+    await db.serviceHourAdjustment.count({ where: { reason: { contains: id } } }),
+  ).toBe(0);
+  expect(await eligibleSubjectIds(db, "applicant-tutor")).toEqual([
+    "science-standard",
+  ]);
+  // Panel can still reject an open interview request for a suspended applicant.
+  for (const voter of ["admin", "panel-a", "panel-b"]) {
+    await caller(voter).tutor.castInterviewVote({
+      applicationId: id,
+      accept: false,
+      comment: "Closing after suspension",
+    });
+  }
+  await decide(id, false, "admin");
+  expect(
+    (await db.tutorApplication.findUniqueOrThrow({ where: { id } })).status,
+  ).toBe("REJECTED");
+  expect(await eligibleSubjectIds(db, "applicant-tutor")).toEqual([
+    "science-standard",
+  ]);
+});
+
+it("blocks approving a pending qualification request after changeSchoolDeparture marks the applicant departed (#1276)", async () => {
+  const { id } = await request("history-ap", "applicant");
+  const beforeDeparture = await db.tutorApplication.findUniqueOrThrow({
+    where: { id },
+  });
+  await changeSchoolDeparture(
+    db,
+    {
+      userId: "applicant",
+      action: "TRANSFERRED",
+      expectedRevision: 0,
+      explanation: "Departed before qualification decision",
+    },
+    "head",
+  );
+  const afterDeparture = await db.tutorApplication.findUniqueOrThrow({
+    where: { id },
+  });
+  expect(afterDeparture.status).toBe("REJECTED");
+  await expect(
+    caller("admin").qualificationApplication.decide({
+      id,
+      accept: true,
+      comment: "Late approval attempt",
+      expectedUpdatedAt: beforeDeparture.updatedAt,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await eligibleSubjectIds(db, "applicant-tutor")).toEqual([
+    "science-standard",
+  ]);
+});
+
+it("enforces tutor eligibility in approveQualification while permitting active unlinked roster tutors (#1276)", async () => {
+  const unlinked = await db.tutor.create({
+    data: {
+      id: "unlinked-active-tutor",
+      englishName: "Unlinked Active Tutor",
+      status: "ACTIVE",
+    },
+  });
+  await expect(
+    db.$transaction((tx) =>
+      approveQualification(tx, unlinked.id, "history-ap", "head"),
+    ),
+  ).resolves.toMatchObject({ status: "APPROVED" });
+
+  await db.tutor.update({
+    where: { id: unlinked.id },
+    data: { status: "OPTED_OUT" },
+  });
+  await expect(
+    db.$transaction((tx) =>
+      approveQualification(tx, unlinked.id, "science-standard", "head"),
+    ),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+  await db.user.update({
+    where: { id: "applicant" },
+    data: { tutorAccessRevoked: true },
+  });
+  await expect(
+    db.$transaction((tx) =>
+      approveQualification(tx, "applicant-tutor", "history-ap", "head"),
+    ),
+  ).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
+it("rejects subjects with deactivated SubjectLevel in assertQualifiedByName (#1287)", async () => {
+  await db.$transaction((tx) =>
+    approveQualification(tx, "applicant-tutor", "history-ap", "head"),
+  );
+  await expect(
+    db.$transaction((tx) =>
+      assertQualifiedByName(tx, "applicant-tutor", "History ap"),
+    ),
+  ).resolves.toBeUndefined();
+
+  await db.subjectLevel.update({
+    where: { id: "ap" },
+    data: { active: false },
+  });
+  await expect(
+    db.$transaction((tx) =>
+      assertQualifiedByName(tx, "applicant-tutor", "History ap"),
+    ),
+  ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  // Active-level inherited subject remains valid.
+  await expect(
+    db.$transaction((tx) =>
+      assertQualifiedByName(tx, "applicant-tutor", "History standard"),
+    ),
+  ).resolves.toBeUndefined();
 });

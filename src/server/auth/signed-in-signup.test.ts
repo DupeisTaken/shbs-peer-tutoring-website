@@ -277,7 +277,7 @@ describe("signedInAccountIdentityFields and resolveSignedInAccountPrefills", () 
 
     const fromCrew = await resolveSignedInAccountPrefills(
       db,
-      baseUser as unknown as SignedInSignupUser,
+      { ...baseUser, tutorId: "tutor-1" } as unknown as SignedInSignupUser,
       ["student@example.test"],
       [],
     );
@@ -288,10 +288,51 @@ describe("signedInAccountIdentityFields and resolveSignedInAccountPrefills", () 
     ).mockResolvedValueOnce({ preferredContact: "   " });
     const allBlank = await resolveSignedInAccountPrefills(
       db,
-      baseUser as unknown as SignedInSignupUser,
+      { ...baseUser, tutorId: "tutor-1" } as unknown as SignedInSignupUser,
       ["student@example.test"],
       [],
     );
     expect(allBlank.preferredContact).toBeNull();
+  });
+
+  it("never queries unverified public TutorApplication rows by email alone and scopes tutor prefill to proven tutorId ownership (#1265)", async () => {
+    const tutorAppFindFirst = vi.fn().mockResolvedValue({
+      preferredContact: "Spoofed public contact",
+    });
+    const db = {
+      tutee: { findMany: vi.fn().mockResolvedValue([]) },
+      tutorApplication: { findFirst: tutorAppFindFirst },
+      crewApplication: { findFirst: vi.fn().mockResolvedValue(null) },
+      tutorAvailability: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof resolveSignedInAccountPrefills>[0];
+
+    const withoutTutor = await resolveSignedInAccountPrefills(
+      db,
+      { ...baseUser, tutorId: null } as unknown as SignedInSignupUser,
+      ["student@example.test"],
+      [],
+    );
+    expect(withoutTutor.preferredContact).toBeNull();
+    expect(tutorAppFindFirst).not.toHaveBeenCalled();
+
+    const withTutor = await resolveSignedInAccountPrefills(
+      db,
+      { ...baseUser, tutorId: "tutor-42" } as unknown as SignedInSignupUser,
+      ["student@example.test"],
+      [],
+    );
+    expect(withTutor.preferredContact).toBe("Spoofed public contact");
+    expect(tutorAppFindFirst).toHaveBeenCalledWith({
+      where: {
+        OR: [
+          { requestedTutorId: "tutor-42" },
+          { promotedTutorId: "tutor-42", status: "ACCEPTED" },
+        ],
+        invalidatedAt: null,
+        preferredContact: { not: null },
+      },
+      orderBy: { createdAt: "desc" },
+      select: { preferredContact: true },
+    });
   });
 });
