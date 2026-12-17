@@ -34,8 +34,12 @@ export default async function LocalizationLayout({
   if (!session?.user) redirect("/signin");
 
   const me = await getRequestUser(session.user.id);
-  if (!me) redirect("/signin");
+  if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
   if (me.suspendedAt) redirect("/suspended");
+  // First-login gate: confirm contact email and replace any required temporary password
+  // before entering the localization workspace (matching AdminLayout, TutorLayout, and TuteeLayout).
+  if (me.mustChangePassword === true || me.emailVerifiedAt === null)
+    redirect("/onboarding/email");
   const access = translationAccess(me);
   // Losing editor access must not strand this account's metadata-only receipts.
   // The private page never mounts in this branch; GET/Stop retain their own live

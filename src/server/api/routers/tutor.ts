@@ -75,7 +75,12 @@ import {
   updateAccountProfile,
 } from "~/server/account-profile";
 import { requestMembership, recallMembership } from "~/server/membership";
-import { approvalScope } from "~/server/db-scope";
+import {
+  afterCommitDatabase,
+  approvalScope,
+  databaseScope,
+  deferUntilCommit,
+} from "~/server/db-scope";
 import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
 import { validateInterviewDecision } from "~/server/interviews";
 import { reconcileMeetingHours } from "~/server/meeting-hours";
@@ -92,7 +97,7 @@ import { z } from "zod";
 import { roomReference } from "~/lib/room-reference";
 import { announcementVisibility } from "~/lib/announcement-recipients";
 import { createHash } from "node:crypto";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import { inTransaction, lockEntity, safeErrorMeta } from "~/server/transactions";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule";
 
 import {
@@ -213,6 +218,54 @@ const monthInput = z
   .regex(/^\d{4}-\d{2}$/)
   .optional();
 
+/**
+ * Project one `tutor.myInterviews` row with least-privilege privacy masking:
+ * - Active participating tutors (`tutor.status === "ACTIVE" && portalAccess.canParticipate`)
+ *   keep active interview details on valid records; applicant contact email is still masked
+ *   on invalidated or closed (`ACCEPTED`/`REJECTED`/`RECALLED`) historical records, and
+ *   invalidated records mask private applicant academic/qualification/commentary fields.
+ * - Inactive (`OPTED_OUT`, `GRADUATED`, `TRANSFERRED`, `ARCHIVED`, `PENDING`) or departed
+ *   callers receive `canChair: false` and masked applicant `email`, `subjectIntents[].grade`,
+ *   `qualificationReason`, other panelists' `votes[].comment`, and `decisionComment`, while
+ *   retaining read-only historical summaries and their own authored vote.
+ */
+export function projectTutorInterviewPrivacy<
+  TSubjectIntent extends { grade: string | null },
+  TVote extends { tutorId: string; comment: string | null },
+>(params: {
+  activeTutor: boolean;
+  myTutorId: string;
+  role: string;
+  isHead: boolean;
+  isInvalid: boolean;
+  status: string;
+  email: string;
+  qualificationReason: string | null;
+  decisionComment: string | null;
+  subjectIntents: readonly TSubjectIntent[];
+  votes: readonly TVote[];
+}) {
+  const isOpen = params.status === "PENDING" || params.status === "INTERVIEW";
+  const canViewContact = params.activeTutor && !params.isInvalid && isOpen;
+  const canViewDetails = params.activeTutor && !params.isInvalid;
+  return {
+    canChair:
+      params.activeTutor && params.isHead && isInterviewChairRole(params.role),
+    email: canViewContact ? params.email : null,
+    qualificationReason: canViewDetails ? params.qualificationReason : null,
+    decisionComment: canViewDetails ? params.decisionComment : null,
+    subjectIntents: canViewDetails
+      ? [...params.subjectIntents]
+      : params.subjectIntents.map((intent) => ({ ...intent, grade: null })),
+    votes: canViewDetails
+      ? [...params.votes]
+      : params.votes.map((vote) => ({
+          ...vote,
+          comment: vote.tutorId === params.myTutorId ? vote.comment : null,
+        })),
+  };
+}
+
 /** Re-verify live active-tutor participation after acquiring Tier 3–4 account locks. */
 async function assertLiveActiveTutor(
   tx: Parameters<typeof requirePolicy>[0],
@@ -312,10 +365,23 @@ export const tutorRouter = createTRPCRouter({
    * Drives the meter in the attendance form and the punishment-history section.
    */
   myTuteeDiscipline: tutorProcedure.query(async ({ ctx }) => {
+    if (!ctx.portalAccess.canParticipate) return [];
+    const callerTutor = await ctx.db.tutor.findUnique({
+      where: { id: ctx.session.tutorId },
+      select: { status: true },
+    });
+    if (callerTutor?.status !== "ACTIVE") return [];
+    const superseded = await supersededPairingIds(ctx.db);
     const pairings = await ctx.db.pairing.findMany({
-      where: { id: { notIn: await supersededPairingIds(ctx.db) }, tutorId: ctx.session.tutorId, term: { active: true } },
+      where: {
+        id: { notIn: superseded },
+        tutorId: ctx.session.tutorId,
+        term: { active: true },
+        ...activePairingRosterWhere(superseded),
+      },
       select: {
         tutees: {
+          where: { tutee: { status: { not: "INACTIVE" } } },
           select: {
             tuteeId: true,
             tutee: {
@@ -2052,107 +2118,134 @@ export const tutorRouter = createTRPCRouter({
   myInterviews: tutorProcedure.query(async ({ ctx }) => {
     await assertFeatureEnabled(ctx.db, "INTERVIEWS");
     const myTutorId = ctx.session.tutorId;
-    const assignments = await ctx.db.interviewAssignment.findMany({
-      where: { tutorId: myTutorId },
-      orderBy: { application: { createdAt: "desc" } },
-      select: {
-        isHead: true,
-        application: {
-          select: {
-            id: true,
-            name: true,
-            type: true,
-            qualificationReason: true,
-            invalidatedAt: true,
-            email: true,
-            status: true,
-            updatedAt: true,
-            interviewAt: true,
-            interviewCompletedAt: true,
-            interviewDurationMin: true,
-            decisionComment: true,
-            decidedAt: true,
-            decidedByTutor: { select: { englishName: true } },
-            subjectIntents: {
-              select: {
-                subjectId: true,
-                taken: true,
-                grade: true,
-                subject: {
-                  select: {
-                    id: true,
-                    name: true,
-                    active: true,
-                    level: { select: { name: true, active: true } },
+    const [callerTutor, assignments] = await Promise.all([
+      ctx.db.tutor.findUnique({
+        where: { id: myTutorId },
+        select: { status: true },
+      }),
+      ctx.db.interviewAssignment.findMany({
+        where: { tutorId: myTutorId },
+        orderBy: { application: { createdAt: "desc" } },
+        select: {
+          isHead: true,
+          application: {
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              qualificationReason: true,
+              invalidatedAt: true,
+              email: true,
+              status: true,
+              updatedAt: true,
+              interviewAt: true,
+              interviewCompletedAt: true,
+              interviewDurationMin: true,
+              decisionComment: true,
+              decidedAt: true,
+              decidedByTutor: { select: { englishName: true } },
+              subjectIntents: {
+                select: {
+                  subjectId: true,
+                  taken: true,
+                  grade: true,
+                  subject: {
+                    select: {
+                      id: true,
+                      name: true,
+                      active: true,
+                      level: { select: { name: true, active: true } },
+                    },
                   },
                 },
               },
-            },
-            interviewers: {
-              select: {
-                tutorId: true,
-                attended: true,
-                isHead: true,
-                tutor: { select: { englishName: true } },
+              interviewers: {
+                select: {
+                  tutorId: true,
+                  attended: true,
+                  isHead: true,
+                  tutor: { select: { englishName: true } },
+                },
               },
-            },
-            votes: {
-              select: {
-                tutorId: true,
-                accept: true,
-                comment: true,
-                tutor: { select: { englishName: true } },
+              votes: {
+                select: {
+                  tutorId: true,
+                  accept: true,
+                  comment: true,
+                  tutor: { select: { englishName: true } },
+                },
               },
             },
           },
         },
-      },
-    });
-    const credits = await ctx.db.serviceHourAdjustment.findMany({
-      where: {
-        tutorId: myTutorId,
-        id: {
-          in: assignments.map((a) =>
-            interviewHoursId(a.application.id, myTutorId),
-          ),
-        },
-        type: "EXTRA",
-        reason: INTERVIEW_HOURS_REASON,
-      },
-      select: { id: true, amount: true },
-    });
-    const pendingDecisions = await ctx.db.approvalRequest.findMany({
-      where: {
-        state: "PENDING",
-        operation: "tutor.decideInterview",
-        OR: assignments.map((a) => ({
-          payload: {
-            path: ["json", "applicationId"],
-            equals: a.application.id,
-          },
-        })),
-      },
-      select: { payload: true },
-    });
+      }),
+    ]);
+    const activeTutor =
+      callerTutor?.status === "ACTIVE" && ctx.portalAccess.canParticipate;
+    const [credits, pendingDecisions] = assignments.length
+      ? await Promise.all([
+          ctx.db.serviceHourAdjustment.findMany({
+            where: {
+              tutorId: myTutorId,
+              id: {
+                in: assignments.map((a) =>
+                  interviewHoursId(a.application.id, myTutorId),
+                ),
+              },
+              type: "EXTRA",
+              reason: INTERVIEW_HOURS_REASON,
+            },
+            select: { id: true, amount: true },
+          }),
+          ctx.db.approvalRequest.findMany({
+            where: {
+              state: "PENDING",
+              operation: "tutor.decideInterview",
+              OR: assignments.map((a) => ({
+                payload: {
+                  path: ["json", "applicationId"],
+                  equals: a.application.id,
+                },
+              })),
+            },
+            select: { payload: true },
+          }),
+        ])
+      : [[], []];
     return assignments.map((a) => {
       const { invalidatedAt, ...application } = a.application;
+      const isInvalid = !!invalidatedAt;
+      const privacy = projectTutorInterviewPrivacy({
+        activeTutor,
+        myTutorId,
+        role: ctx.session.role,
+        isHead: a.isHead,
+        isInvalid,
+        status: application.status,
+        email: application.email,
+        qualificationReason: application.qualificationReason,
+        decisionComment: application.decisionComment,
+        subjectIntents: application.subjectIntents,
+        votes: application.votes,
+      });
       const myVote =
-        a.application.votes.find((v) => v.tutorId === myTutorId) ?? null;
-      const accepts = a.application.votes.filter((v) => v.accept).length;
-      const rejects = a.application.votes.length - accepts;
+        privacy.votes.find((v) => v.tutorId === myTutorId) ?? null;
+      const accepts = privacy.votes.filter((v) => v.accept).length;
+      const rejects = privacy.votes.length - accepts;
       return {
         isHead: a.isHead,
-        // Keep historical chair assignment distinct from current authority after
-        // a role change or when reading a panel created under the former policy.
-        canChair: a.isHead && isInterviewChairRole(ctx.session.role),
         ...application,
+        // Keep historical chair assignment distinct from current active authority
+        // and mask private applicant PII / third-party panel notes for inactive,
+        // departed, invalidated, or closed records.
+        ...privacy,
         panel: application.interviewers.map((person) => ({
           tutorId: person.tutorId,
           name: person.tutor.englishName,
           isHead: person.isHead,
           attended: person.attended,
         })),
-        isInvalid: !!invalidatedAt,
+        isInvalid,
         myAwardedHours:
           credits.find(
             (row) => row.id === interviewHoursId(application.id, myTutorId),
@@ -2200,11 +2293,14 @@ export const tutorRouter = createTRPCRouter({
           }
         | undefined;
       const updated = await inTransaction(ctx.db, async (tx) => {
-        // Canonical order: username-namespace -> User FOR SHARE -> policy:tutor-policy
-        // -> application-review. Holding username-namespace also serializes Notification
-        // inserts with account deletion; panel replacement uses this same lock, so recheck
-        // current chair authority and policy consent only after acquiring it.
+        // Canonical order: username-namespace -> email-notifications-setting -> User FOR SHARE
+        // -> policy:tutor-policy -> application-review. Holding username-namespace serializes
+        // Notification inserts with account deletion; email-notifications-setting serializes
+        // ProgramSettings.emailNotificationsEnabled reads with program.setEmailNotifications;
+        // panel replacement uses the same namespace/application locks, so recheck current chair
+        // authority and policy consent only after acquiring them.
         await lockUsernameNamespace(tx);
+        await lockEntity(tx, "email-notifications-setting");
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         await lockPolicy(tx, "tutor-policy");
         await lockApplicationReview(tx, input.applicationId);
@@ -2351,7 +2447,12 @@ export const tutorRouter = createTRPCRouter({
               );
             } else if (application.type === "INITIAL") {
               const email = application.email.trim().toLowerCase();
+              const programSettings = await tx.programSettings.findUnique({
+                where: { id: "program" },
+                select: { emailNotificationsEnabled: true },
+              });
               if (
+                programSettings?.emailNotificationsEnabled &&
                 z.string().email().safeParse(email).success &&
                 isEmailDeliveryAvailable("PROGRAM")
               ) {
@@ -2368,22 +2469,47 @@ export const tutorRouter = createTRPCRouter({
         }
         return saved;
       });
-      // Send applicant interview notice post-commit best-effort so transient SMTP failures
-      // never roll back the saved schedule.
+      // Schedule best-effort applicant interview notice via afterCommitScope so SMTP
+      // runs strictly after commit inside this try/catch rather than being bypassed
+      // by emailSender.send's internal deferUntilCommit or triggering onFailure.
       if (candidateEmail) {
-        try {
-          await emailSender.send({
-            category: "PROGRAM",
-            to: candidateEmail.to,
-            ...interviewScheduledEmailCopy({
-              startsAt: candidateEmail.startsAt,
-              timeZone: candidateEmail.timeZone,
-              rescheduled: candidateEmail.rescheduled,
-              locale: candidateEmail.locale,
-            }),
-          });
-        } catch {
-          /* Best-effort candidate email; schedule update already committed. */
+        const deliveryDb = afterCommitDatabase(ctx.db);
+        const mail = {
+          category: "PROGRAM" as const,
+          to: candidateEmail.to,
+          ...interviewScheduledEmailCopy({
+            startsAt: candidateEmail.startsAt,
+            timeZone: candidateEmail.timeZone,
+            rescheduled: candidateEmail.rescheduled,
+            locale: candidateEmail.locale,
+          }),
+        };
+        const deliverCandidateEmail = async () => {
+          try {
+            const liveSettings = await deliveryDb.programSettings.findUnique({
+              where: { id: "program" },
+              select: { emailNotificationsEnabled: true },
+            });
+            if (
+              !liveSettings?.emailNotificationsEnabled ||
+              !isEmailDeliveryAvailable("PROGRAM")
+            ) {
+              return;
+            }
+            await emailSender.send(mail);
+          } catch (error) {
+            /* Best-effort candidate email; schedule update already committed. */
+            console.error(
+              "[tutor.setInterviewTime] applicant interview email failed",
+              safeErrorMeta(error),
+            );
+          }
+        };
+        if (
+          !deferUntilCommit(deliverCandidateEmail) &&
+          !databaseScope.getStore()
+        ) {
+          await deliverCandidateEmail();
         }
       }
       return updated;
@@ -3094,13 +3220,17 @@ export const tutorRouter = createTRPCRouter({
     ),
 
   /** Recall (cancel) the caller's own pending opt-out while it's still in the recall window. */
-  recallTuteeRemoval: tutorProcedure
+  recallTuteeRemoval: activeTutorProcedure
     .input(z.object({ requestId: z.string().cuid("Select a valid request.") }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        // Take the period fence before the participant, matching finalization
-        // and recovery. The winner holds it through its pending-state write.
+        // Canonical lock order: period -> username-namespace -> User FOR SHARE -> tutee:*.
+        // Matches requestTuteeRemoval, finalization, and recovery. The winner holds the
+        // period and participant fences through its pending-state write.
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        await assertLiveActiveTutor(tx, ctx.session.user.id, ctx.session.tutorId);
         const request = await tx.tuteeRemovalRequest.findFirst({
           where: {
             id: input.requestId,

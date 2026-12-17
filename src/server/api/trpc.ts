@@ -577,6 +577,7 @@ export const protectedProcedure = t.procedure
         "tutor.requestReentry",
         "tutor.setAvailability",
         "tutor.setInterviewTime",
+        "tutor.recallTuteeRemoval",
         "studentWorkflow.editAvailability",
         "studentWorkflow.appealOwnedSignup",
         "studentWorkflow.applyAbort",
