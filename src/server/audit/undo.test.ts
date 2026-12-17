@@ -87,6 +87,7 @@ interface FixtureOptions {
   };
   validCards?: Array<{ color: "YELLOW" | "RED"; count: number }>;
   activePairings?: Array<{ pairingId: string }>;
+  supersededPairingIds?: string[];
   courseGroupExists?: boolean;
   subjectLevelExists?: boolean;
   existingUserIds?: string[];
@@ -349,8 +350,24 @@ function createFixture(opts: FixtureOptions = {}) {
         return { count: 1 };
       }),
     },
+    pairingExecutionSuccessor: {
+      findMany: vi.fn(async () =>
+        (opts.supersededPairingIds ?? []).map((sourcePairingId) => ({
+          sourcePairingId,
+        })),
+      ),
+    },
     pairingTutee: {
-      findMany: vi.fn(async () => opts.activePairings ?? []),
+      findMany: vi.fn(
+        async (args?: {
+          where?: { pairing?: { id?: { notIn?: string[] } } };
+        }) => {
+          const excluded = new Set(args?.where?.pairing?.id?.notIn ?? []);
+          return (opts.activePairings ?? []).filter(
+            (row) => !excluded.has(row.pairingId),
+          );
+        },
+      ),
       deleteMany: vi.fn(async (args: unknown) => {
         deletedPairingTutees.push(args);
         return { count: (opts.activePairings ?? []).length };
@@ -750,7 +767,12 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
     const active = createFixture({
       tutee: { id: "tutee-1", status: "ACTIVE", updatedAt: t0 },
       tuteeOwners: { "tutee-1": ["user-2", "user-1"] },
-      activePairings: [{ pairingId: "p-1" }, { pairingId: "p-2" }],
+      activePairings: [
+        { pairingId: "p-1" },
+        { pairingId: "p-2" },
+        { pairingId: "p-superseded" },
+      ],
+      supersededPairingIds: ["p-superseded"],
     });
     await expect(applyUndo(inactivate, active.db)).resolves.toBe(true);
     expect(active.lockLog).toEqual([
@@ -768,11 +790,31 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
       "lock:tutee:tutee-1",
       "lock:tutee:tutee-1",
     ]);
-    expect(active.deletedPairingTutees).toHaveLength(1);
+    // Only non-superseded active pairings are detached and released (#1325).
+    expect(active.deletedPairingTutees).toEqual([
+      {
+        where: {
+          tuteeId: "tutee-1",
+          pairingId: { in: ["p-1", "p-2"] },
+        },
+      },
+    ]);
     expect(mocks.releaseDisbandedPairingReservations).toHaveBeenCalledWith(
       active.tx,
       ["p-1", "p-2"],
     );
+
+    // When only superseded active-term pairings exist, neither deleteMany nor reservation release runs (#1325).
+    mocks.releaseDisbandedPairingReservations.mockClear();
+    const supersededOnly = createFixture({
+      tutee: { id: "tutee-1", status: "ACTIVE", updatedAt: t0 },
+      tuteeOwners: { "tutee-1": ["user-1"] },
+      activePairings: [{ pairingId: "p-superseded" }],
+      supersededPairingIds: ["p-superseded"],
+    });
+    await expect(applyUndo(inactivate, supersededOnly.db)).resolves.toBe(true);
+    expect(supersededOnly.deletedPairingTutees).toHaveLength(0);
+    expect(mocks.releaseDisbandedPairingReservations).not.toHaveBeenCalled();
   });
 
   it("executeUndoAudit acquires canonical fences BEFORE audit:<id>, re-checks undoneAt inside lock, and preserves TRPC/serialization/deadlock errors", async () => {

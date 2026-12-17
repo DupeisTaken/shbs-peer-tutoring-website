@@ -680,7 +680,8 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
       ]);
     }
 
-    // requeueTutorTutees preserves multi-tutor tutees via canonical predicate and returns exact demoted count (1 of 2)
+    // requeueTutorTutees preserves multi-tutor tutees via canonical predicate, excludes superseded pairings (#1325),
+    // acquires canonical locks (#1330), and returns exact demoted count (1 of 2)
     {
       events.length = 0;
       const { tx, raw } = makeAdminTx({ demotedCount: 1 });
@@ -691,12 +692,25 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
       });
       const res = await caller.admin.requeueTutorTutees({ tutorId: "tutor-1" });
       expect(res).toEqual({ ok: true, requeued: 1 });
-      expect(events.slice(0, 4)).toEqual([
+      expect(events).toEqual([
         "entity:program:period",
         "username-namespace",
         "user:user-m-actor:SHARE",
+        "entity:planned-room-schedule",
+        "entity:session-planning",
         "entity:tutor:tutor-1",
+        "entity:tutee:tutee-multi",
+        "entity:tutee:tutee-solo",
       ]);
+      expect(raw.pairing.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            tutorId: "tutor-1",
+            termId: "term-1",
+            id: { notIn: ["superseded-1"] },
+          },
+        }),
+      );
       const updateCall = raw.tutee.updateMany.mock.calls[0]?.[0] as
         | {
             where?: {
@@ -711,7 +725,7 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
             data?: { status?: string };
           }
         | undefined;
-      expect(updateCall?.where?.id).toEqual({ in: ["tutee-solo", "tutee-multi"] });
+      expect(updateCall?.where?.id).toEqual({ in: ["tutee-multi", "tutee-solo"] });
       expect(updateCall?.where?.status).toBe("ACTIVE");
       expect(updateCall?.where?.pairings?.none?.pairing?.id).toEqual({
         notIn: ["superseded-1"],
@@ -721,6 +735,66 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
       });
       expect(updateCall?.data).toEqual({ status: "PENDING" });
     }
+  });
+
+  it("setUserCanTutor(canTutor: false) with linked tutorId acquires scheduling, tutor, and sorted tutee locks strictly before User/Tutor row updates (#1330)", async () => {
+    events.length = 0;
+    const { tx, raw } = makeAdminTx({
+      target: {
+        id: "user-a-target",
+        role: "ADMIN",
+        tutorId: "tutor-linked",
+        suspendedAt: null,
+      },
+    });
+    raw.user.update.mockImplementation(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
+      events.push(`write:user.update:${where.id}`);
+      return { id: where.id, ...data };
+    });
+    raw.tutor.update.mockImplementation(async () => {
+      events.push("write:tutor.update:tutor-linked");
+      return { id: "tutor-linked", status: "ARCHIVED" };
+    });
+
+    const caller = createCaller({
+      db: tx,
+      headers: new Headers(),
+      session: adminSession("user-z-actor"),
+    });
+    const res = await caller.admin.setUserCanTutor({
+      userId: "user-a-target",
+      canTutor: false,
+    });
+    expect(res).toEqual({ ok: true, linked: false });
+    expect(events).toEqual([
+      "entity:program:period",
+      "username-namespace",
+      "entity:account-profile:user-a-target",
+      "user:user-a-target:UPDATE",
+      "user:user-z-actor:SHARE",
+      "entity:planned-room-schedule",
+      "entity:session-planning",
+      "entity:tutor:tutor-linked",
+      "entity:tutee:tutee-multi",
+      "entity:tutee:tutee-solo",
+      "write:user.update:user-a-target",
+      "write:tutor.update:tutor-linked",
+    ]);
+    expect(raw.pairing.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          tutorId: "tutor-linked",
+          termId: "term-1",
+          id: { notIn: ["superseded-1"] },
+        },
+      }),
+    );
+    expect(raw.pairingTutee.deleteMany).toHaveBeenCalledWith({
+      where: {
+        pairingId: { in: ["pairing-1"] },
+        tuteeId: { in: ["tutee-multi", "tutee-solo"] },
+      },
+    });
   });
 
   it.each([
