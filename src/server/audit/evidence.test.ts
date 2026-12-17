@@ -1017,4 +1017,103 @@ describe("transactional mutation evidence", () => {
       },
     ]);
   });
+
+  it("lets tutee.submitSignedInSurvey and tutee.signedInSignupReceipt own Serializable/RepeatableRead boundaries while keeping other tutee.* mutations wrapped (#1284)", async () => {
+    const f = fixture();
+    const seenIsolations: Array<string | undefined> = [];
+    const origTx = f.base.$transaction.bind(f.base);
+    (f.base as unknown as { $transaction: unknown }).$transaction = async (
+      work: (tx: PrismaClient) => Promise<unknown>,
+      options?: { isolationLevel?: string },
+    ) => {
+      seenIsolations.push(options?.isolationLevel);
+      return origTx(work as never);
+    };
+
+    // submitSignedInSurvey owns a Serializable write tx followed by a RepeatableRead receipt lookup.
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "tutee.submitSignedInSurvey",
+      async (db) => {
+        await inTransaction(
+          db,
+          async (tx) => {
+            await inTransaction(tx, async () => undefined, {
+              isolationLevel: "Serializable",
+            });
+            await tx.auditLog.create({
+              data: {
+                userId: actor.id,
+                action: "Submitted signed-in tutoring request",
+                entity: "StudentSurvey",
+                entityId: "survey-1",
+              },
+            });
+          },
+          { isolationLevel: "Serializable" },
+        );
+        await inTransaction(db, async () => undefined, {
+          isolationLevel: "RepeatableRead",
+        });
+        return { ok: true };
+      },
+    );
+
+    // signedInSignupReceipt owns a ReadCommitted intent lookup followed by a RepeatableRead draft read.
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "tutee.signedInSignupReceipt",
+      async (db) => {
+        await inTransaction(db, async () => undefined);
+        await inTransaction(db, async () => undefined, {
+          isolationLevel: "RepeatableRead",
+        });
+        return { ok: true };
+      },
+    );
+
+    expect(seenIsolations).toEqual([
+      "Serializable",
+      "RepeatableRead",
+      undefined,
+      "RepeatableRead",
+    ]);
+    // Explicit domain audit is enriched; signedInSignupReceipt does not emit a spurious NO_CHANGE audit.
+    expect(f.state.audits).toHaveLength(1);
+    expect(f.state.audits[0]).toMatchObject({
+      operation: "tutee.submitSignedInSurvey",
+      details: { evidenceVersion: 1, actorRole: "HEAD", outcome: "APPLIED" },
+    });
+
+    // Other tutee.* mutations remain wrapped by runAuditedMutation with automatic change capture.
+    const beforeOther = f.state.audits.length;
+    await runAuditedMutation(
+      f.shared,
+      actor,
+      "tutee.otherProtectedMutation",
+      async (tx) => {
+        await tx.tutee.update({
+          where: { id: "student" },
+          data: { status: "INACTIVE" },
+        });
+        return { ok: true };
+      },
+    );
+    expect(f.state.audits).toHaveLength(beforeOther + 1);
+    expect(f.state.audits.at(-1)).toMatchObject({
+      operation: "tutee.otherProtectedMutation",
+      details: {
+        outcome: "APPLIED",
+        changes: [
+          {
+            entity: "Tutee",
+            before: [{ status: "ACTIVE" }],
+            after: [{ status: "INACTIVE" }],
+          },
+        ],
+      },
+    });
+  });
 });

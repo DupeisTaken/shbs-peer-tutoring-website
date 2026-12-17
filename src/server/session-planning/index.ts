@@ -165,6 +165,56 @@ function assignmentRoster(plan: Plan, assignment: Plan["assignments"][number]) {
   ];
 }
 
+/** Expected live roster for one pairing on a published plan, combining original
+ * publication tutees, supplemental continuation members, and later continuation
+ * joins while excluding any member explicitly released on this plan. */
+export function expectedAssignmentRoster(input: {
+  pairingId: string;
+  originalTuteeIds: readonly string[];
+  continuationMembers: readonly {
+    pairingId: string;
+    tuteeId: string;
+    releasedAt: Date | null;
+  }[];
+  laterContinuations: readonly {
+    targetPairingId: string | null;
+    tuteeId: string;
+  }[];
+  addition?: { pairingId: string; tuteeId: string };
+}): string[] {
+  const released = new Set(
+    input.continuationMembers
+      .filter(
+        (member) =>
+          member.pairingId === input.pairingId && member.releasedAt !== null,
+      )
+      .map((member) => member.tuteeId),
+  );
+  return [
+    ...new Set([
+      ...input.originalTuteeIds.filter((id) => !released.has(id)),
+      ...input.continuationMembers
+        .filter(
+          (member) =>
+            member.pairingId === input.pairingId &&
+            !released.has(member.tuteeId),
+        )
+        .map((member) => member.tuteeId),
+      ...input.laterContinuations
+        .filter(
+          (member) =>
+            member.targetPairingId === input.pairingId &&
+            !released.has(member.tuteeId),
+        )
+        .map((member) => member.tuteeId),
+      ...(input.addition?.pairingId === input.pairingId &&
+      !released.has(input.addition.tuteeId)
+        ? [input.addition.tuteeId]
+        : []),
+    ]),
+  ].sort();
+}
+
 const INVALIDATED_SCHEDULE_FINGERPRINT = "invalidated";
 
 function regularPublicationRevision(generationKey: string, baseKey: string) {
@@ -678,23 +728,13 @@ async function assignmentSourceMatches(
     const before = plan.assignments.find(
       (item) => item.pairingId === row.id,
     )!;
-    const released = new Set(
-      plan.continuationMembers
-        .filter(
-          (member) =>
-            member.pairingId === row.id && member.releasedAt !== null,
-        )
-        .map((member) => member.tuteeId),
-    );
-    const expected = [
-      ...new Set([
-        ...assignmentRoster(plan, before).filter((id) => !released.has(id)),
-        ...laterContinuations
-          .filter((member) => member.targetPairingId === row.id)
-          .map((member) => member.tuteeId),
-        ...(addition?.pairingId === row.id ? [addition.tuteeId] : []),
-      ]),
-    ].sort();
+    const expected = expectedAssignmentRoster({
+      pairingId: row.id,
+      originalTuteeIds: ids(before.tuteeIds),
+      continuationMembers: plan.continuationMembers,
+      laterContinuations,
+      addition,
+    });
     return (
       row.tutorId === plan.tutorId &&
       row.termId === plan.termId &&

@@ -13,6 +13,7 @@ import { TRPCError } from "@trpc/server";
 import { readRecoveryWorkflowDraft } from "~/server/recovery/workflow-draft";
 import Link from "next/link";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { databaseScope } from "~/server/db-scope";
 import { inTransaction } from "~/server/transactions";
 import { readStudentSignupRestriction } from "~/server/student-intake-restriction";
 
@@ -64,21 +65,29 @@ export default async function SignupPage({
   }
 
   const headerTitle = t("components.workspaceTitles.signupForms");
+  const ownsTransitionTx = "$transaction" in db && !databaseScope.getStore();
   const [{ transition, restriction }, signedInHeader] = await Promise.all([
-    inTransaction(db, async (tx) => {
-      const transition = await readPublicSignupTransition(tx);
-      // Keep the active intake and account restriction in the transition's period
-      // barrier. An already consumed exact recovery receipt remains recoverable.
-      const restriction =
-        session?.user.id && !draftConsumed
-          ? await readStudentSignupRestriction(
-              tx,
-              transition.current?.termId ?? null,
-              session.user.id,
-            )
-          : null;
-      return { transition, restriction };
-    }),
+    inTransaction(
+      db,
+      async (tx) => {
+        if (ownsTransitionTx) {
+          await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        }
+        const transition = await readPublicSignupTransition(tx);
+        // Keep the active intake and account restriction in the same RepeatableRead
+        // read-only snapshot. An already consumed exact recovery receipt remains recoverable.
+        const restriction =
+          session?.user.id && !draftConsumed
+            ? await readStudentSignupRestriction(
+                tx,
+                transition.current?.termId ?? null,
+                session.user.id,
+              )
+            : null;
+        return { transition, restriction };
+      },
+      { isolationLevel: "RepeatableRead" },
+    ),
     session?.user
       ? getSignedInWorkspaceHeader({
           href: "/",

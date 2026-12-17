@@ -20,6 +20,7 @@ import {
   executionParticipantId,
   executionSourceIds,
   releaseDisbandedPairingReservations,
+  supersededPairingIds,
 } from "~/server/participant-execution";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import { lockUsernameNamespace } from "~/server/auth/username";
@@ -609,23 +610,27 @@ export async function applyUndo(
         });
         if (updated.count === 0) staleConflict();
         if (undo.payload.status === "INACTIVE" && prev.status !== "INACTIVE") {
+          const superseded = await supersededPairingIds(tx);
           const affected = await tx.pairingTutee.findMany({
             where: {
               tuteeId: undo.payload.id,
-              pairing: { term: { active: true } },
+              pairing: {
+                ...(superseded.length ? { id: { notIn: superseded } } : {}),
+                term: { active: true },
+              },
             },
             select: { pairingId: true },
           });
-          await tx.pairingTutee.deleteMany({
-            where: {
-              tuteeId: undo.payload.id,
-              pairing: { term: { active: true } },
-            },
-          });
-          await releaseDisbandedPairingReservations(
-            tx,
-            affected.map((row) => row.pairingId),
-          );
+          const affectedPairingIds = affected.map((row) => row.pairingId);
+          if (affectedPairingIds.length > 0) {
+            await tx.pairingTutee.deleteMany({
+              where: {
+                tuteeId: undo.payload.id,
+                pairingId: { in: affectedPairingIds },
+              },
+            });
+            await releaseDisbandedPairingReservations(tx, affectedPairingIds);
+          }
         }
         return true;
       }

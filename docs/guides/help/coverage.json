@@ -2600,7 +2600,11 @@
     "audience": "staff",
     "route": "/admin/requests",
     "sources": [
+      "src/app/(admin)/admin/requests/page.tsx",
       "src/app/(admin)/admin/requests/student-request-board.tsx",
+      "src/app/(admin)/admin/requests/request-queue-filter.tsx",
+      "src/app/_components/request-contact-dialog.tsx",
+      "src/app/_components/request-account-dialog.tsx",
       "src/server/api/routers/student-workflow.ts",
       "src/server/tutor-workload.ts"
     ],
@@ -2609,6 +2613,13 @@
       "Assigned",
       "Needs review",
       "Closed",
+      "Request filter",
+      "Signup Details dialog",
+      "missing-phone warning",
+      "availability timetable",
+      "Actions menu",
+      "View account",
+      "Resend setup link",
       "request provenance",
       "Select tutor",
       "qualification warning",
@@ -2662,6 +2673,8 @@
     "sources": [
       "src/app/_components/request-invalidity-controls.tsx",
       "src/app/_components/request-invalidity.tsx",
+      "src/app/(admin)/admin/requests/student-request-board.tsx",
+      "src/app/(admin)/admin/requests/request-queue-filter.tsx",
       "src/app/(admin)/admin/requests/request-email-status.ts"
     ],
     "covers": [
@@ -2718,6 +2731,8 @@
     "audience": "admin",
     "route": "/admin/requests",
     "sources": [
+      "src/app/(admin)/admin/requests/student-request-board.tsx",
+      "src/app/_components/request-contact-dialog.tsx",
       "src/app/_components/student-signup-editor.tsx",
       "src/server/api/routers/student-workflow.ts"
     ],
@@ -2725,6 +2740,8 @@
       "staff signup answer revision",
       "assigned choice release",
       "headUnassign",
+      "Actions menu",
+      "Details dialog shortcut",
       "original versus revised answers"
     ],
     "screenshots": [
@@ -5429,12 +5446,18 @@
     "route": "/admin/signup-forms",
     "sources": [
       "src/app/(admin)/admin/signup-forms/page.tsx",
+      "src/app/_components/signup-contact-settings.tsx",
+      "src/lib/signup-contact-config.ts",
       "src/app/_components/program-name-settings.tsx",
       "src/app/_components/program-profile-settings.tsx"
     ],
     "covers": [
       "signup field Required/Optional/Hidden",
       "form-specific requirements",
+      "tutee contact methods",
+      "custom contact channels",
+      "per-method phone requirement",
+      "phone and contact samples",
       "name fields and Latin policy",
       "name display",
       "grade/reference-year confirmation",

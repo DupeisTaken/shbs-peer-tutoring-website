@@ -12,14 +12,21 @@ import {
 } from "~/server/imported-records";
 import { recordDomainAudit } from "~/server/audit/evidence";
 
+export const MAX_INTERVIEW_PANEL_SIZE = 8;
+export const INTERVIEW_ID_MAX_LENGTH = 128;
+const interviewEntityId = z.string().min(1).max(INTERVIEW_ID_MAX_LENGTH);
+
 export const interviewServiceInput = z.object({
   durationMin: z.number().int().min(1).max(480),
   completedAt: z.coerce.date(),
-  attendedTutorIds: z.array(z.string()).min(1),
+  attendedTutorIds: z
+    .array(interviewEntityId)
+    .min(1)
+    .max(MAX_INTERVIEW_PANEL_SIZE),
 });
 export type InterviewService = z.infer<typeof interviewServiceInput>;
 export const interviewCompletionInput = interviewServiceInput.extend({
-  applicationId: z.string(),
+  applicationId: interviewEntityId,
   reason: z.string().trim().min(1).max(1000),
   expectedUpdatedAt: z.coerce.date().optional(),
 });
@@ -589,7 +596,7 @@ const sourceCredit = z.object({
 const originalParticipants = z
   .array(z.string())
   .min(1)
-  .max(8)
+  .max(MAX_INTERVIEW_PANEL_SIZE)
   .refine((ids) => new Set(ids).size === ids.length);
 const sourceRevisionInput = z
   .number()

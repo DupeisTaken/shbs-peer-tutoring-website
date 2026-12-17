@@ -955,3 +955,104 @@ it("serializes recall against approval so only one terminal outcome wins", async
     (await eligibleSubjectIds(db, "applicant-tutor")).includes("history-ap"),
   ).toBe(after.status === "ACCEPTED");
 });
+
+it("blocks admin.setApplicationStatus for ADDITIONAL_SUBJECT and HIGHER_LEVEL under both INTERVIEWS enabled and disabled while preserving INITIAL behavior (#1319)", async () => {
+  // 1. ADDITIONAL_SUBJECT
+  const additional = await request("history-ap");
+  const additionalRow = await db.tutorApplication.findUniqueOrThrow({
+    where: { id: additional.id },
+  });
+  expect(additionalRow.type).toBe("ADDITIONAL_SUBJECT");
+
+  // 2. HIGHER_LEVEL (grant history-standard first so history-ap classifies as HIGHER_LEVEL)
+  await db.$transaction((tx) =>
+    approveQualification(tx, "other-tutor", "history-standard", "head"),
+  );
+  const higher = await request("history-ap", "other");
+  const higherRow = await db.tutorApplication.findUniqueOrThrow({
+    where: { id: higher.id },
+  });
+  expect(higherRow.type).toBe("HIGHER_LEVEL");
+
+  for (const interviewsEnabled of [true, false]) {
+    await db.programFeature.upsert({
+      where: { key: "INTERVIEWS" },
+      create: { key: "INTERVIEWS", enabled: interviewsEnabled },
+      update: { enabled: interviewsEnabled },
+    });
+    for (const app of [additionalRow, higherRow]) {
+      for (const status of ["ACCEPTED", "REJECTED"] as const) {
+        await expect(
+          caller("admin").admin.setApplicationStatus({
+            id: app.id,
+            status,
+            expectedUpdatedAt: app.updatedAt,
+          }),
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+      const unchanged = await db.tutorApplication.findUniqueOrThrow({
+        where: { id: app.id },
+      });
+      expect(unchanged.status).toBe("PENDING");
+      expect(unchanged.promotedTutorId).toBeNull();
+      expect(unchanged.qualificationSnapshot).toBeNull();
+    }
+  }
+  expect(await eligibleSubjectIds(db, "applicant-tutor")).toEqual([
+    "science-standard",
+  ]);
+  expect(await eligibleSubjectIds(db, "other-tutor")).toEqual([
+    "history-standard",
+  ]);
+
+  // 3. INITIAL applications still work: screening rejection with INTERVIEWS=true,
+  // and direct acceptance with INTERVIEWS=false.
+  await db.programFeature.upsert({
+    where: { key: "INTERVIEWS" },
+    create: { key: "INTERVIEWS", enabled: true },
+    update: { enabled: true },
+  });
+  const initReject = await db.tutorApplication.create({
+    data: {
+      type: "INITIAL",
+      name: "Initial Reject Applicant",
+      email: "init-reject@example.test",
+      status: "PENDING",
+    },
+  });
+  await expect(
+    caller("admin").admin.setApplicationStatus({
+      id: initReject.id,
+      status: "REJECTED",
+      expectedUpdatedAt: initReject.updatedAt,
+    }),
+  ).resolves.toEqual({ ok: true });
+  expect(
+    (await db.tutorApplication.findUniqueOrThrow({ where: { id: initReject.id } }))
+      .status,
+  ).toBe("REJECTED");
+
+  await db.programFeature.update({
+    where: { key: "INTERVIEWS" },
+    data: { enabled: false },
+  });
+  const initAccept = await db.tutorApplication.create({
+    data: {
+      type: "INITIAL",
+      name: "Initial Accept Applicant",
+      email: "init-accept@example.test",
+      status: "PENDING",
+    },
+  });
+  await expect(
+    caller("admin").admin.setApplicationStatus({
+      id: initAccept.id,
+      status: "ACCEPTED",
+      expectedUpdatedAt: initAccept.updatedAt,
+    }),
+  ).resolves.toEqual({ ok: true });
+  expect(
+    (await db.tutorApplication.findUniqueOrThrow({ where: { id: initAccept.id } }))
+      .status,
+  ).toBe("ACCEPTED");
+});

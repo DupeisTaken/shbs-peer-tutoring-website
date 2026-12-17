@@ -36,23 +36,85 @@ async function owner(tx: TransactionDb, userId: string) {
     });
   return user;
 }
+function isHealthyOwnerPerson(
+  person:
+    | {
+        mergedIntoId: string | null;
+        primaryUserId: string | null;
+        resolutionState: string;
+      }
+    | null
+    | undefined,
+  userId: string,
+) {
+  return (
+    !person ||
+    (person.mergedIntoId === null &&
+      person.resolutionState !== "REVIEW_REQUIRED" &&
+      (person.primaryUserId == null || person.primaryUserId === userId))
+  );
+}
+
 async function exactOwner(
   tx: TransactionDb,
   sourceTuteeId: string,
   userId: string,
   bindingHash: string,
+  consumedSubmittedSurveyId?: string | null,
 ) {
   const identity = await participantIdentity(tx, "TUTEE", sourceTuteeId);
-  if (
-    identity.ownerIds.length !== 1 ||
-    identity.ownerIds[0] !== userId ||
-    recoveryHash(identity.binding) !== bindingHash
-  )
+  if (identity.ownerIds.length !== 1 || identity.ownerIds[0] !== userId)
     throw new TRPCError({
       code: "CONFLICT",
       message:
         "Draft source ownership or grouping changed. Management must review a new draft.",
     });
+  if (recoveryHash(identity.binding) === bindingHash) return;
+  // Once a draft is CONSUMED and its adopted survey has confirmed and materialized
+  // a new Tutee (for example via signed-in intake or completed email confirmation),
+  // User.studentId legitimately advances to the new Tutee and syncAccountPerson bumps
+  // the shared Person revision while retained ownership of sourceTuteeId stays intact.
+  // Accept that exact post-confirmation state for CONSUMED receipts only; pending drafts,
+  // revoked retained ownership, unhealthy/reassigned Person groups, and cross-group splits
+  // continue to fail closed with CONFLICT.
+  if (
+    consumedSubmittedSurveyId &&
+    identity.binding.retained?.userId === userId &&
+    isHealthyOwnerPerson(identity.binding.person, userId)
+  ) {
+    const submitted = await tx.studentSurvey.findUnique({
+      where: { id: consumedSubmittedSurveyId },
+      select: { confirmedAt: true, tuteeId: true },
+    });
+    if (
+      submitted?.confirmedAt &&
+      submitted.tuteeId &&
+      submitted.tuteeId !== sourceTuteeId
+    ) {
+      const adopted = await participantIdentity(
+        tx,
+        "TUTEE",
+        submitted.tuteeId,
+      );
+      const samePersonGroup =
+        !identity.binding.source.personId ||
+        !adopted.binding.source.personId ||
+        identity.binding.source.personId === adopted.binding.source.personId;
+      if (
+        adopted.ownerIds.length === 1 &&
+        adopted.ownerIds[0] === userId &&
+        isHealthyOwnerPerson(adopted.binding.person, userId) &&
+        samePersonGroup
+      ) {
+        return;
+      }
+    }
+  }
+  throw new TRPCError({
+    code: "CONFLICT",
+    message:
+      "Draft source ownership or grouping changed. Management must review a new draft.",
+  });
 }
 
 /** Trusted checkpoint compensation creates a review draft, never a new signed
@@ -140,7 +202,13 @@ export async function readRecoveryWorkflowDraft(
       });
       if (draft?.ownerUserId !== actor.id)
         throw new TRPCError({ code: "NOT_FOUND" });
-      await exactOwner(tx, draft.sourceTuteeId, actor.id, draft.ownerBindingHash);
+      await exactOwner(
+        tx,
+        draft.sourceTuteeId,
+        actor.id,
+        draft.ownerBindingHash,
+        draft.state === "CONSUMED" ? draft.submittedSurveyId : null,
+      );
       if (draft.state === "CONSUMED")
         return {
           draftId: draft.id,
@@ -217,7 +285,13 @@ export async function consumeRecoveryWorkflowDraft(
       });
       if (draft?.ownerUserId !== actor.id)
         throw new TRPCError({ code: "NOT_FOUND" });
-      await exactOwner(tx, draft.sourceTuteeId, actor.id, draft.ownerBindingHash);
+      await exactOwner(
+        tx,
+        draft.sourceTuteeId,
+        actor.id,
+        draft.ownerBindingHash,
+        draft.state === "CONSUMED" ? draft.submittedSurveyId : null,
+      );
       if (draft.state === "CONSUMED") {
         if (
           draft.submittedSurveyId !== parsed.surveyId ||
