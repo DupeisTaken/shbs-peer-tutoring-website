@@ -106,7 +106,9 @@ export function resolveSignedInLandingLinks({
       Boolean(account.studentId) ||
       access.departed);
   const canCrew =
-    crewEnabled && (account.crewStatus === "ACTIVE" || account.role === "CREW");
+    crewEnabled &&
+    access.canParticipate &&
+    (account.crewStatus === "ACTIVE" || account.crewStatus === "OPTED_OUT");
   const translationRights = translationAccess(account);
   const canTranslate = translationRights.enter;
 

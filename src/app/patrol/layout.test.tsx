@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   userFindUnique: vi.fn(),
   getFeatures: vi.fn(),
   avatarProps: null as Record<string, unknown> | null,
+  switcherItems: [] as { id: string; href: string }[],
   childRender: vi.fn(),
 }));
 
@@ -32,9 +33,16 @@ vi.mock("~/trpc/react", () => ({
   TRPCReactProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("~/app/_components/workspace-header", () => ({
-  WorkspaceHeader: ({ account }: { account?: ReactNode }) => (
-    <header data-testid="workspace-header">{account}</header>
-  ),
+  WorkspaceHeader: ({
+    account,
+    switcherItems = [],
+  }: {
+    account?: ReactNode;
+    switcherItems?: { id: string; href: string }[];
+  }) => {
+    mocks.switcherItems = switcherItems;
+    return <header data-testid="workspace-header">{account}</header>;
+  },
 }));
 vi.mock("~/app/_components/user-avatar", () => ({
   UserAvatar: (props: Record<string, unknown>) => {
@@ -75,6 +83,7 @@ describe("PatrolLayout SSR access gates", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.avatarProps = null;
+    mocks.switcherItems = [];
     mocks.auth.mockResolvedValue({
       user: { id: "user-1", name: "Stale Name", email: "stale@example.test" },
       role: "CREW",
@@ -200,6 +209,59 @@ describe("PatrolLayout SSR access gates", () => {
     },
   );
 
+  it("redirects departed Crew, departed dual-role, VIEWER with synthetic crewStatus, and crewStatus=null CREW accounts away from /patrol (#1301)", async () => {
+    for (const crewStatus of ["INACTIVE", "OPTED_OUT", "ACTIVE"] as const) {
+      mocks.userFindUnique.mockResolvedValue({
+        ...activeCrewAccount(),
+        role: "CREW",
+        crewStatus,
+        schoolDeparture: {
+          reason: "GRADUATED",
+          observerRevoked: false,
+          tutorDerived: false,
+        },
+      });
+      await expect(
+        PatrolLayout({ children: <PatrolChild /> }),
+      ).rejects.toThrow("REDIRECT:/");
+    }
+
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      role: "TUTOR",
+      crewStatus: "OPTED_OUT",
+      schoolDeparture: {
+        reason: "TRANSFERRED",
+        observerRevoked: false,
+        tutorDerived: true,
+      },
+    });
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      role: "VIEWER",
+      crewStatus: "ACTIVE",
+      schoolDeparture: null,
+    });
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+
+    mocks.userFindUnique.mockResolvedValue({
+      ...activeCrewAccount(),
+      role: "CREW",
+      crewStatus: null,
+      schoolDeparture: null,
+    });
+    await expect(
+      PatrolLayout({ children: <PatrolChild /> }),
+    ).rejects.toThrow("REDIRECT:/");
+    expect(mocks.childRender).not.toHaveBeenCalled();
+  });
+
   it("renders children for an active verified crew account using live DB identity", async () => {
     const html = renderToStaticMarkup(
       await PatrolLayout({ children: <PatrolChild /> }),
@@ -214,19 +276,25 @@ describe("PatrolLayout SSR access gates", () => {
     });
   });
 
-  it("renders children for opted-out crew members so the page can show reentry notice", async () => {
-    mocks.userFindUnique.mockResolvedValue({
-      ...activeCrewAccount(),
-      role: "TUTOR",
-      crewStatus: "OPTED_OUT",
-    });
+  it.each(["STUDENT", "TUTOR", "CREW"] as const)(
+    "renders children for non-departed opted-out %s crew members for reentry without duplicating the current crew switcher link (#1301)",
+    async (role) => {
+      mocks.userFindUnique.mockResolvedValue({
+        ...activeCrewAccount(),
+        role,
+        crewStatus: "OPTED_OUT",
+      });
 
-    const html = renderToStaticMarkup(
-      await PatrolLayout({ children: <PatrolChild /> }),
-    );
-    expect(html).toContain("Patrol workspace body");
-    expect(mocks.avatarProps).toMatchObject({ role: "TUTOR" });
-  });
+      const html = renderToStaticMarkup(
+        await PatrolLayout({ children: <PatrolChild /> }),
+      );
+      expect(html).toContain("Patrol workspace body");
+      expect(mocks.avatarProps).toMatchObject({ role });
+      expect(mocks.switcherItems.some((item) => item.id === "crew")).toBe(
+        false,
+      );
+    },
+  );
 
   it.each(["HEAD", "ADMIN", "COORDINATOR"] as const)(
     "renders children for live %s overseeing the crew without crewStatus",

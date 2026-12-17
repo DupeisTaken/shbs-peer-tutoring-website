@@ -129,7 +129,30 @@ function SignedInCrewSignup() {
     return <OnboardingRequiredNotice />;
   }
 
+  if (account.departed) {
+    return (
+      <InlineNotice
+        tone="warning"
+        announcement="status"
+        action={
+          <Link href="/my-account" className="btn-secondary">
+            {signedInCopy("openAccountSettings")}
+          </Link>
+        }
+      >
+        <p>{signedInCopy("crewDeparted")}</p>
+      </InlineNotice>
+    );
+  }
+
   if (account.crewStatus === "ACTIVE") {
+    if (account.canParticipate === false) {
+      return (
+        <InlineNotice tone="warning" announcement="status">
+          <p>{signedInCopy("crewSuspended")}</p>
+        </InlineNotice>
+      );
+    }
     return (
       <InlineNotice
         tone="success"
@@ -146,12 +169,19 @@ function SignedInCrewSignup() {
   }
 
   if (account.crewStatus === "OPTED_OUT") {
+    if (account.canParticipate === false) {
+      return (
+        <InlineNotice tone="warning" announcement="status">
+          <p>{signedInCopy("crewSuspended")}</p>
+        </InlineNotice>
+      );
+    }
     return (
       <InlineNotice
         announcement="status"
         action={
-          <Link href="/my-account" className="btn-primary">
-            {signedInCopy("openAccountSettings")}
+          <Link href="/patrol" className="btn-primary">
+            {signedInCopy("openPatrol")}
           </Link>
         }
       >

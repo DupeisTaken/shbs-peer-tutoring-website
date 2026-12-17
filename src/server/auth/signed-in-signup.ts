@@ -29,6 +29,13 @@ const signedInAccountSelect = {
   profileVersion: true,
   sessionVersion: true,
   tutor: { select: { status: true } },
+  schoolDeparture: {
+    select: {
+      reason: true,
+      observerRevoked: true,
+      tutorDerived: true,
+    },
+  },
   academicProfile: { select: { gradeLevel: true, status: true } },
   emails: {
     where: { verifiedAt: { not: null } },
@@ -254,6 +261,7 @@ export function signedInWorkspaceHref(account: {
   tutorId: string | null;
   crewStatus: string | null;
   tuteeMember: boolean;
+  schoolDeparture?: { reason: string | null } | null;
 }): string {
   if (
     account.role === "HEAD" ||
@@ -264,7 +272,12 @@ export function signedInWorkspaceHref(account: {
     return "/admin";
   }
   if (account.tutorId) return "/dashboard";
-  if (account.crewStatus === "ACTIVE") return "/patrol";
+  if (
+    !account.schoolDeparture?.reason &&
+    (account.crewStatus === "ACTIVE" || account.crewStatus === "OPTED_OUT")
+  ) {
+    return "/patrol";
+  }
   if (account.tuteeMember) return "/student";
   return "/";
 }
