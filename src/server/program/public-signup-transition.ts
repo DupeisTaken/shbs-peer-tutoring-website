@@ -4,19 +4,19 @@ import {
   resolvePublicTransitionSchedule,
   type PublicSignupTransition,
 } from "~/lib/public-signup-transition";
-import { inTransaction, type DomainDb } from "~/server/transactions";
-import { lockNextRecruitment, readNextRecruitment } from "./next-recruitment";
+import type { DomainDb } from "~/server/transactions";
+import { inReadOnlySnapshot, readNextRecruitment } from "./next-recruitment";
 import { readPublicRefreshSchedule } from "./scheduled-refresh";
 import { getProgramTimeZone } from "./time-zone";
 
-/** Read the active window and future announcement under the same period barrier.
+/** Read the active window and future announcement in a single lock-free RepeatableRead
+ * read-only snapshot so public traffic never blocks or serializes program writers.
  * This allowlist deliberately excludes Head identity, approvals and refresh evidence. */
 export async function readPublicSignupTransition(
   db: DomainDb,
   audience: RecruitmentAudience = "tutee",
 ): Promise<PublicSignupTransition> {
-  return inTransaction(db, async (tx) => {
-    await lockNextRecruitment(tx);
+  return inReadOnlySnapshot(db, async (tx) => {
     const term = await tx.term.findFirst({
       where: { active: true },
       orderBy: { createdAt: "desc" },

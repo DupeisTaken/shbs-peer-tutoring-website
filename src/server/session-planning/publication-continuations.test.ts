@@ -1,5 +1,8 @@
 import { expect, it, vi } from "vitest";
+import { expectedAssignmentRoster } from "./index";
 import { readContinuationPairingIds } from "./publication-continuations";
+import { releaseStudentRequestExecution } from "../student-request-execution";
+import type { TransactionDb } from "../transactions";
 
 function fixture(members: readonly string[] = []) {
   const membership = new Set(members);
@@ -80,4 +83,121 @@ it("rereads membership on every call and returns independently owned sets", asyn
   expect(first).toEqual(new Set(["first", "caller-only"]));
   expect(second).not.toBe(first);
   expect(findMany).toHaveBeenCalledTimes(2);
+});
+
+it("excludes a released later-continuation tutee while preserving peer tutees in expectedAssignmentRoster", () => {
+  const releasedAt = new Date("2026-11-01T00:00:00Z");
+  expect(
+    expectedAssignmentRoster({
+      pairingId: "pairing-1",
+      originalTuteeIds: ["peer-a"],
+      continuationMembers: [
+        { pairingId: "pairing-1", tuteeId: "continued-b", releasedAt },
+        { pairingId: "pairing-1", tuteeId: "continued-c", releasedAt: null },
+        { pairingId: "other-pairing", tuteeId: "peer-a", releasedAt },
+      ],
+      laterContinuations: [
+        { targetPairingId: "pairing-1", tuteeId: "continued-b" },
+        { targetPairingId: "pairing-1", tuteeId: "continued-d" },
+        { targetPairingId: "other-pairing", tuteeId: "outsider" },
+      ],
+    }),
+  ).toEqual(["continued-c", "continued-d", "peer-a"]);
+});
+
+it("excludes a released original tutee while keeping unreleased peers and pending additions", () => {
+  const releasedAt = new Date("2026-11-01T00:00:00Z");
+  expect(
+    expectedAssignmentRoster({
+      pairingId: "pairing-1",
+      originalTuteeIds: ["peer-a", "dropped-orig"],
+      continuationMembers: [
+        { pairingId: "pairing-1", tuteeId: "dropped-orig", releasedAt },
+      ],
+      laterContinuations: [
+        { targetPairingId: "pairing-1", tuteeId: "dropped-orig" },
+      ],
+      addition: { pairingId: "pairing-1", tuteeId: "joining-e" },
+    }),
+  ).toEqual(["joining-e", "peer-a"]);
+  // A tombstoned released member on the same plan is never revived by addition
+  // (parity with transferredPlanIsCurrent; re-joins mint a new plan revision).
+  expect(
+    expectedAssignmentRoster({
+      pairingId: "pairing-1",
+      originalTuteeIds: ["peer-a"],
+      continuationMembers: [
+        { pairingId: "pairing-1", tuteeId: "dropped-orig", releasedAt },
+      ],
+      laterContinuations: [],
+      addition: { pairingId: "pairing-1", tuteeId: "dropped-orig" },
+    }),
+  ).toEqual(["peer-a"]);
+});
+
+it("releaseStudentRequestExecution atomically transitions affected ASSIGNED StudentContinuationAssignment rows to RELEASED (#1294)", async () => {
+  const now = new Date("2026-11-02T10:00:00Z");
+  const updateManyContinuation = vi.fn(async () => ({ count: 1 }));
+  const txMock = {
+    $executeRaw: vi.fn(async () => 1),
+    participantConsolidation: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+    },
+    studentRequestExecutionAssignment: {
+      findMany: vi.fn(async () => []),
+      count: vi.fn(async () => 0),
+      updateMany: vi.fn(async () => ({ count: 0 })),
+    },
+    pairingExecutionSuccessor: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async ({ where }: { where?: { targetPairingId?: { in?: string[] } } }) => {
+        if (where?.targetPairingId?.in?.includes("pairing-new")) {
+          return [{ sourcePairingId: "pairing-old" }];
+        }
+        return [];
+      }),
+    },
+    studentContinuationAssignment: {
+      updateMany: updateManyContinuation,
+    },
+    pairingTutee: {
+      findMany: vi.fn(async () => []),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
+      count: vi.fn(async () => 0),
+    },
+    term: { findMany: vi.fn(async () => [{ id: "term-q2" }]) },
+    studentSurvey: {
+      count: vi.fn(async () => 0),
+      findUnique: vi.fn(async () => null),
+    },
+    tutee: { updateMany: vi.fn(async () => ({ count: 0 })) },
+  };
+  const tx = txMock as unknown as TransactionDb;
+  const row = { id: "survey-1", tuteeId: "tutee-1", intakeTermId: "term-q2" };
+
+  // Single-pairing release resolves predecessor targetPairingIds via pairingEvidenceIds
+  await releaseStudentRequestExecution(tx, row, {
+    pairingId: "pairing-new",
+    now,
+    unassignedStatus: "PENDING",
+  });
+  expect(updateManyContinuation).toHaveBeenNthCalledWith(1, {
+    where: {
+      surveyId: "survey-1",
+      status: "ASSIGNED",
+      targetPairingId: { in: ["pairing-new", "pairing-old"] },
+    },
+    data: { status: "RELEASED", reason: "RELEASED", releasedAt: now },
+  });
+
+  // Full request release (no pairingId) releases all ASSIGNED continuations for the survey
+  await releaseStudentRequestExecution(tx, row, { now });
+  expect(updateManyContinuation).toHaveBeenNthCalledWith(2, {
+    where: {
+      surveyId: "survey-1",
+      status: "ASSIGNED",
+    },
+    data: { status: "RELEASED", reason: "RELEASED", releasedAt: now },
+  });
 });

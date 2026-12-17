@@ -96,6 +96,7 @@ import {
   baselineCalendarWeekday,
   timetableWeekdayMatchesPlan,
 } from "~/server/session-planning/room-occupancy";
+import { expectedAssignmentRoster } from "~/server/session-planning";
 import {
   findParticipantScheduleConflict,
   scheduleParticipantKeys,
@@ -4913,5 +4914,110 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
       ),
       { numRuns: PROP_RUNS.standard },
     );
+  });
+
+  describe("expectedAssignmentRoster continuation release invariants (#1294)", () => {
+    const idArb = fc.constantFrom("t1", "t2", "t3", "t4", "t5", "t6");
+    const pairingArb = fc.constantFrom("p-target", "p-other");
+    const releasedAt = new Date("2026-11-01T00:00:00Z");
+
+    it("never includes a released continuation member even when present in laterContinuations, originalTuteeIds, or addition", () => {
+      fc.assert(
+        fc.property(
+          fc.array(idArb, { maxLength: 8 }),
+          fc.array(
+            fc.record({
+              pairingId: pairingArb,
+              tuteeId: idArb,
+              released: fc.boolean(),
+            }),
+            { maxLength: 10 },
+          ),
+          fc.array(
+            fc.record({
+              targetPairingId: fc.option(pairingArb, { nil: null }),
+              tuteeId: idArb,
+            }),
+            { maxLength: 10 },
+          ),
+          fc.option(
+            fc.record({ pairingId: pairingArb, tuteeId: idArb }),
+            { nil: undefined },
+          ),
+          (originalTuteeIds, memberSpecs, laterContinuations, addition) => {
+            const continuationMembers = memberSpecs.map((spec) => ({
+              pairingId: spec.pairingId,
+              tuteeId: spec.tuteeId,
+              releasedAt: spec.released ? releasedAt : null,
+            }));
+            const result = expectedAssignmentRoster({
+              pairingId: "p-target",
+              originalTuteeIds,
+              continuationMembers,
+              laterContinuations,
+              addition,
+            });
+            const releasedOnTarget = new Set(
+              continuationMembers
+                .filter(
+                  (m) => m.pairingId === "p-target" && m.releasedAt !== null,
+                )
+                .map((m) => m.tuteeId),
+            );
+            for (const id of releasedOnTarget) {
+              expect(result).not.toContain(id);
+            }
+            // Sorted and deduplicated
+            expect(result).toEqual([...new Set(result)].sort());
+          },
+        ),
+        { numRuns: PROP_RUNS.standard },
+      );
+    });
+
+    it("releasing one continued tutee from a multi-tutee pairing removes only that tutee and preserves all unreleased peers", () => {
+      fc.assert(
+        fc.property(
+          fc.uniqueArray(idArb, { minLength: 2, maxLength: 6 }),
+          fc.nat(),
+          (roster, dropIndexRaw) => {
+            const dropIdx = dropIndexRaw % roster.length;
+            const dropped = roster[dropIdx]!;
+            const peers = roster.filter((id) => id !== dropped);
+            const originalTuteeIds = peers.slice(0, Math.max(1, peers.length - 1));
+            const otherLater = peers.slice(originalTuteeIds.length);
+            const baseLater = [
+              { targetPairingId: "p-target", tuteeId: dropped },
+              ...otherLater.map((tuteeId) => ({
+                targetPairingId: "p-target",
+                tuteeId,
+              })),
+            ];
+
+            const beforeDrop = expectedAssignmentRoster({
+              pairingId: "p-target",
+              originalTuteeIds,
+              continuationMembers: [
+                { pairingId: "p-target", tuteeId: dropped, releasedAt: null },
+              ],
+              laterContinuations: baseLater,
+            });
+            expect(beforeDrop).toEqual([...roster].sort());
+
+            const afterDrop = expectedAssignmentRoster({
+              pairingId: "p-target",
+              originalTuteeIds,
+              continuationMembers: [
+                { pairingId: "p-target", tuteeId: dropped, releasedAt },
+              ],
+              // Even if a stale ASSIGNED row still lingered in laterContinuations:
+              laterContinuations: baseLater,
+            });
+            expect(afterDrop).toEqual([...peers].sort());
+          },
+        ),
+        { numRuns: PROP_RUNS.standard },
+      );
+    });
   });
 });
