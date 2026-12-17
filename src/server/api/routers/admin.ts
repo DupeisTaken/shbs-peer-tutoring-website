@@ -66,7 +66,10 @@ import {
   deleteAccountInput,
   previewDeleteAccount,
 } from "~/server/delete-account";
-import { assertNoPublishedTuteeDeletion } from "~/server/session-planning/deletion-guards";
+import {
+  assertNoPublishedPairingDeletion,
+  assertNoPublishedTuteeDeletion,
+} from "~/server/session-planning/deletion-guards";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { programDateKey } from "~/lib/program-time";
 import { getProgramTimeZone } from "~/server/program/time-zone";
@@ -173,6 +176,7 @@ import {
   assertStudentRequestAssignable,
   stampStudentAssignment,
 } from "~/server/student-request-state";
+import { lockStudentRequestExecution } from "~/server/student-request-execution";
 import { validatePanel } from "~/server/interviews";
 import { reconcileMeetingHours } from "~/server/meeting-hours";
 import { assertMutableProgramRecords } from "~/server/imported-records";
@@ -313,7 +317,10 @@ import {
   assertRoomVersion,
   notifyRoomShortage,
 } from "~/server/room-allocation";
-import { assertPairingGroupsRemainEligible } from "~/server/tutor-scheduling";
+import {
+  assertPairingGroupsRemainEligible,
+  reconcilePairingGroupAfterMemberRemoval,
+} from "~/server/tutor-scheduling";
 import { pairingCreationReceipt } from "~/server/pairing-creation";
 import {
   assertRoomAvailabilityChangeAllowed,
@@ -1558,6 +1565,9 @@ export const adminRouter = createTRPCRouter({
             tutees: { create: tuteeIds.map((tuteeId) => ({ tuteeId })) },
           },
         });
+        if (current.groupId && pairing.groupId !== current.groupId) {
+          await reconcilePairingGroupAfterMemberRemoval(tx, current.groupId);
+        }
         for (const tuteeId of tuteeIds)
           await stampStudentAssignment(tx, tuteeId);
         await recordAudit(
@@ -1698,10 +1708,13 @@ export const adminRouter = createTRPCRouter({
           "admin.deletePairing",
           input,
         );
+        await lockSessionPlanning(tx);
         await assertPairingGroupsRemainEligible(tx, {
           pairingIds: [input.id],
           removePairingIds: [input.id],
         });
+        const { staleRequestAssignments } =
+          await assertNoPublishedPairingDeletion(tx, input.id);
         const sessions = await tx.session.count({
           where: { pairingId: input.id },
         });
@@ -1711,8 +1724,24 @@ export const adminRouter = createTRPCRouter({
             message: "Cannot delete a pairing that has attendance submissions.",
           });
         }
+        if (staleRequestAssignments.length > 0) {
+          await lockStudentRequestExecution(
+            tx,
+            staleRequestAssignments.flatMap((row) => [
+              row.tuteeId,
+              row.sourceTuteeId,
+            ]),
+          );
+          await tx.studentRequestExecutionAssignment.updateMany({
+            where: { pairingId: input.id, releasedAt: null },
+            data: { releasedAt: new Date(), revision: { increment: 1 } },
+          });
+        }
         await tx.pairingTutee.deleteMany({ where: { pairingId: input.id } });
         const deleted = await tx.pairing.delete({ where: { id: input.id } });
+        if (deleted.groupId) {
+          await reconcilePairingGroupAfterMemberRemoval(tx, deleted.groupId);
+        }
         await recordAudit(
           {
             userId: ctx.session.user.id,
@@ -4628,21 +4657,40 @@ export const adminRouter = createTRPCRouter({
       inTransaction(ctx.db, async (tx) => {
         // Serialize catalog membership with room reorder drafts before reservation checks.
         await lockProgramRooms(tx);
-        // Do not race an allocator or erase retained actual attendance location evidence.
-        await lockPlannedRoomSchedule(tx);
-        // Attendance writers acquire this row's FK key-share lock without the
+        // Do not race an allocator, dated-session planner, or retained attendance/patrol evidence.
+        await lockSessionPlanning(tx);
+        // Attendance and patrol writers acquire this row's FK key-share lock without the
         // planned-room advisory lock. Wait for them before counting references;
-        // otherwise ON DELETE SET NULL could erase a concurrently committed room.
+        // otherwise ON DELETE SET NULL could erase a concurrently committed room
+        // or a patrol observation FK constraint could fail with P2003.
         await tx.$queryRaw`SELECT id FROM "Room" WHERE id = ${input.id} FOR UPDATE`;
-        const [used, actual] = await Promise.all([
+        const [
+          used,
+          actual,
+          patrolObservations,
+          plannedCohorts,
+          planningOffers,
+          planningSuggestions,
+        ] = await Promise.all([
           tx.pairing.count({ where: { roomId: input.id } }),
           tx.session.count({ where: { actualRoomId: input.id } }),
+          tx.patrolObservation.count({ where: { roomId: input.id } }),
+          tx.sessionPlanCohort.count({ where: { roomId: input.id } }),
+          tx.sessionPlanningOffer.count({ where: { roomId: input.id } }),
+          tx.sessionPlanningSuggestion.count({ where: { roomId: input.id } }),
         ]);
-        if (used > 0 || actual > 0) {
+        if (
+          used > 0 ||
+          actual > 0 ||
+          patrolObservations > 0 ||
+          plannedCohorts > 0 ||
+          planningOffers > 0 ||
+          planningSuggestions > 0
+        ) {
           throw new TRPCError({
             code: "BAD_REQUEST",
             message:
-              "Room is in use by a pairing or retained attendance record.",
+              "Room is in use by a pairing, dated session plan, patrol observation, or retained attendance record.",
           });
         }
         return tx.room.delete({ where: { id: input.id } });
@@ -4904,13 +4952,19 @@ export const adminRouter = createTRPCRouter({
         termId: cuid.optional(),
       }),
     )
-    .mutation(async ({ ctx, input }) => {
-      await assertFeatureEnabled(ctx.db, "MEETINGS");
-      return inTransaction(ctx.db, async (tx) => {
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await assertFeatureEnabled(tx, "MEETINGS");
         const resolvedTermId =
-          input.termId ?? (await resolveMeetingTermId(tx, input.date));
+          input.termId ??
+          (await resolveMeetingTermId(
+            tx,
+            input.date,
+            await getProgramTimeZone(tx),
+          ));
         return tx.tutorMeeting.create({
           data: {
             title: input.title,
@@ -4928,15 +4982,16 @@ export const adminRouter = createTRPCRouter({
             },
           },
         });
-      });
-    }),
+      }),
+    ),
 
   deleteMeeting: adminProcedure
     .input(z.object({ id: cuid, reason: optionalReason }))
-    .mutation(async ({ ctx, input }) => {
-      await assertFeatureEnabled(ctx.db, "MEETINGS");
-      return inTransaction(ctx.db, async (tx) => {
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await assertFeatureEnabled(tx, "MEETINGS");
         await lockEntity(tx, `meeting-record:${input.id}`);
         const participants = await tx.meetingAttendance.findMany({
@@ -4975,8 +5030,8 @@ export const adminRouter = createTRPCRouter({
           tx,
         );
         return removed;
-      });
-    }),
+      }),
+    ),
 
   recordMeetingAttendance: adminProcedure
     .input(
@@ -4991,6 +5046,8 @@ export const adminRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       await inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await assertFeatureEnabled(tx, "MEETINGS");
         await lockEntity(tx, `meeting-record:${input.meetingId}`);
         const tutorIds = [
@@ -5131,8 +5188,10 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await assertFeatureEnabled(tx, "SERVICE_HOURS");
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        await assertFeatureEnabled(tx, "SERVICE_HOURS");
         // Stamp the active program period so the adjustment counts toward the right semester.
         const period = await getActivePeriod(tx);
         const trimmedReason =
@@ -5167,7 +5226,7 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await assertFeatureEnabled(tx, "SERVICE_HOURS");
+        await lockEntity(tx, "program:period");
         const row = await lockAdjustmentDeletion(tx, input.id, async () => {
           // Freeze the applying reviewer after the namespace wait, before any
           // private source read. Approval replay uses that reviewer's context.
@@ -5178,6 +5237,7 @@ export const adminRouter = createTRPCRouter({
               message:
                 "Your current management authority changed. Reload before deleting an adjustment.",
             });
+          await assertFeatureEnabled(tx, "SERVICE_HOURS");
         });
         const deleted = await tx.serviceHourAdjustment.delete({
           where: { id: row.id },

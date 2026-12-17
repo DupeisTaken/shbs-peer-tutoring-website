@@ -2,6 +2,7 @@ import {
   activePairingRosterWhere,
   assertOperationalPairing,
   executionAssignments,
+  executionParticipantId,
   executionSourceIdsBatch,
   supersededPairingIds,
 } from "~/server/participant-execution";
@@ -62,6 +63,8 @@ import { programRoomOrder } from "~/server/room-order";
 import {
   assertRequestProcessable,
   lockApplicationReview,
+  lockLegacySignupReview,
+  lockStudentRequestReview,
 } from "~/server/request-invalidity";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { MAX_CODE_ATTEMPTS } from "~/server/auth/registration";
@@ -142,6 +145,8 @@ import {
   finalizeDueOptOuts,
   syncPunishmentRemoval,
 } from "~/server/discipline/removal";
+import { planAttendanceSubmissionDisciplineLocks } from "~/server/discipline/attendance-lock-plan";
+import { resolveAndLockTuteeProfiles } from "~/server/corrections/card";
 import { standingFromCounts } from "~/lib/discipline";
 import { syncSessionFlag } from "~/server/crew/flags";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
@@ -301,6 +306,44 @@ async function assertLiveActiveTutor(
       message: "This action requires an active tutor account.",
     });
   }
+}
+
+/** Collect all active-term co-tutee IDs linked to any of the candidate tutees so
+ * multi-tutee `syncPunishmentRemoval` iterations never acquire `student-survey:*`
+ * or `tutee:*` after an earlier iteration holds `Tutee FOR UPDATE`. */
+async function activePairingCoTuteeIds(
+  tx: Parameters<typeof requirePolicy>[0],
+  tuteeIds: readonly string[],
+): Promise<string[]> {
+  const uniqueIds = [...new Set(tuteeIds)].sort();
+  if (uniqueIds.length === 0) return [];
+  if (
+    typeof tx.term?.findFirst !== "function" ||
+    typeof tx.pairing?.findMany !== "function"
+  ) {
+    return [];
+  }
+  const term = await tx.term.findFirst({
+    where: { active: true },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  if (!term) return [];
+  const pairings = await tx.pairing.findMany({
+    where: {
+      termId: term.id,
+      tutees: { some: { tuteeId: { in: uniqueIds } } },
+    },
+    select: {
+      tutees: { select: { tuteeId: true }, orderBy: { tuteeId: "asc" } },
+    },
+    orderBy: { id: "asc" },
+  });
+  return [
+    ...new Set(
+      pairings.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
+    ),
+  ].sort();
 }
 
 export const tutorRouter = createTRPCRouter({
@@ -922,9 +965,6 @@ export const tutorRouter = createTRPCRouter({
           message: "Attendance cannot be submitted for a future school date.",
         });
       }
-      // Discipline side-effects (auto-issued absence cards + tutor card requests + punishment
-      // removal) only fire when the DISCIPLINE module is on; attendance + hours always record.
-      const features = await getFeatures(ctx.db);
       // Dated attendance derives its subject set from the immutable lesson snapshot.
       // A split cohort can contain only part of a recurring pairing's roster.
       const executedPlanIds = input.cohortId ? (await ctx.db.sessionPlanExecution.findMany({ where: { tutorId }, select: { planId: true } })).map((row) => row.planId) : [];
@@ -1076,14 +1116,54 @@ export const tutorRouter = createTRPCRouter({
       return ctx.db.$transaction(
         async (tx) => {
           await lockAttendanceSchedule(tx);
-          // Match canonical lock order: period -> username-namespace -> User FOR SHARE
-          // -> policy:tutor-policy -> attendance -> planned-room-schedule -> session-planning.
+          // Match canonical lock order: attendance-schedule -> program:period ->
+          // username-namespace -> sorted account-profile:* -> sorted User rows
+          // (FOR UPDATE dominates FOR SHARE) -> policy:tutor-policy ->
+          // [course-catalogue when discipline auto-red may fire] ->
+          // planned-room-schedule -> session-planning -> attendance-day:* ->
+          // attendance:* -> sorted student-request-review/tutee:* -> Tutee FOR UPDATE.
           await lockEntity(tx, "program:period");
+          // Read effective features inside the transaction after program:period so we
+          // bypass the 30s root-client cache and fence against concurrent program refresh.
+          const features = await getFeatures(tx);
           await lockUsernameNamespace(tx);
-          await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+          const initialDisciplinePlan =
+            planAttendanceSubmissionDisciplineLocks({
+              actorUserId: ctx.session.user.id,
+              disciplineEnabled: features.DISCIPLINE,
+              tutorStatus: input.tutorStatus,
+              tutees: tuteeRows,
+            });
+          const executionByRawTuteeId = new Map<string, string>();
+          let prelockedTuteeIds: string[] = [];
+          if (initialDisciplinePlan.needsDisciplinePrelock) {
+            if (
+              typeof tx.participantConsolidation?.findUnique === "function"
+            ) {
+              for (const rawId of initialDisciplinePlan.candidateAutoRedTuteeIds) {
+                executionByRawTuteeId.set(
+                  rawId,
+                  await executionParticipantId(tx, "TUTEE", rawId),
+                );
+              }
+            }
+            const prelocked = await resolveAndLockTuteeProfiles(
+              tx,
+              ctx.session.user.id,
+              initialDisciplinePlan.candidateAutoRedTuteeIds,
+            );
+            prelockedTuteeIds = prelocked.tuteeIds;
+          } else {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+          }
           await assertLiveActiveTutor(tx, ctx.session.user.id, tutorId);
           await lockPolicy(tx, "tutor-policy");
           await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
+          if (initialDisciplinePlan.needsDisciplinePrelock) {
+            await lockCatalogue(tx);
+          }
+          await lockPlannedRoomSchedule(tx);
+          await lockSessionPlanning(tx);
           // Pairing subsets and slightly changed times must not buy a second credit for the
           // same teaching time. Serialize all of this tutor's submissions for the school date.
           const dateKey = input.date.toISOString().slice(0, 10);
@@ -1129,10 +1209,34 @@ export const tutorRouter = createTRPCRouter({
               shCount: previous.shCount,
             };
           }
-          // Preserve immutable receipt replay above, then re-read the selected
-          // assignments under the same fence as roster/group/schedule writers.
-          await lockPlannedRoomSchedule(tx);
-          await lockSessionPlanning(tx);
+          // Pre-lock sorted student-request-review and tutee:* fences for every candidate
+          // auto-red tutee (raw, consolidated execution, and active-pairing co-tutees) so
+          // multi-tutee syncPunishmentRemoval never acquires them after holding Tutee FOR UPDATE.
+          if (prelockedTuteeIds.length > 0) {
+            const coTuteeIds = await activePairingCoTuteeIds(
+              tx,
+              prelockedTuteeIds,
+            );
+            const scopePlan = planAttendanceSubmissionDisciplineLocks({
+              actorUserId: ctx.session.user.id,
+              disciplineEnabled: features.DISCIPLINE,
+              tutorStatus: input.tutorStatus,
+              tutees: tuteeRows,
+              executionIdByRawTuteeId: executionByRawTuteeId,
+              activePairingCoTuteeIds: coTuteeIds,
+            });
+            for (const tuteeId of scopePlan.scopeTuteeIds) {
+              if (typeof tx.studentSurvey?.findUnique === "function") {
+                const survey = await tx.studentSurvey.findUnique({
+                  where: { tuteeId },
+                  select: { id: true, email: true },
+                });
+                if (survey) await lockStudentRequestReview(tx, survey);
+                else await lockLegacySignupReview(tx, tuteeId);
+              }
+              await lockEntity(tx, `tutee:${tuteeId}`);
+            }
+          }
           if (!input.cohortId) {
             const superseded = await supersededPairingIds(tx, allPairingIds);
             if (superseded.length > 0) {
@@ -1469,7 +1573,7 @@ export const tutorRouter = createTRPCRouter({
             tutees: tuteeRows,
             overlappingReviewHold:
               triggerReview && warnings.has("overlapping_attendance"),
-          });
+          }).sort();
           const cardRows: {
             tuteeId: string;
             color: "YELLOW" | "RED";
@@ -1539,9 +1643,16 @@ export const tutorRouter = createTRPCRouter({
           // threshold — reconcile their punishment-removal request. (Tutor-requested cards stay
           // PENDING, so they don't count until reviewed.)
           // syncPunishmentRemoval removes immediately and notifies the tutor + admins itself.
-          if (features.DISCIPLINE) {
-            for (const tuteeId of autoRed) {
-              await syncPunishmentRemoval(tx, tuteeId);
+          if (features.DISCIPLINE && autoRed.length > 0) {
+            const syncTuteeIds = [
+              ...new Set(
+                autoRed.map((id) => executionByRawTuteeId.get(id) ?? id),
+              ),
+            ].sort();
+            for (const tuteeId of syncTuteeIds) {
+              await syncPunishmentRemoval(tx, tuteeId, {
+                prelockedProfiles: true,
+              });
             }
           }
 
