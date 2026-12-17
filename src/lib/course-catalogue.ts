@@ -53,6 +53,13 @@ export function courseName(baseName: string, prefix: string) {
   return [prefix.trim(), baseName.trim()].filter(Boolean).join(" ");
 }
 
+/** A catalogue offering is selectable/assignable only when both the subject and any configured level are active. */
+export function isActiveCourseSubject<
+  T extends { active: boolean; level: { active: boolean } | null },
+>(subject: T | null | undefined): subject is T {
+  return Boolean(subject?.active && subject.level?.active !== false);
+}
+
 type Offering = {
   id: string;
   groupId: string | null;

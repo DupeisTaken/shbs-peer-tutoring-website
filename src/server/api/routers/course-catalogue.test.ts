@@ -10,6 +10,18 @@ import {
 } from "~/server/qualifications";
 import { ApprovalQueued } from "~/server/approvals";
 import { qualificationOptions } from "~/server/qualification-applications";
+import {
+  ACTIVE_COURSE_SUBJECT_WHERE,
+  courseChoices,
+} from "~/server/course-choices";
+import { validateChoices } from "~/server/student-signup-validation";
+import {
+  assignStudentRequest,
+  prepareStudentAction,
+  reopenDroppedSubject,
+} from "~/server/student-workflow";
+import { currentPolicy } from "~/server/policy-acceptance";
+import { surveyInput } from "~/server/student-survey";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const caller = (role: Session["role"] = "HEAD") =>
@@ -680,4 +692,252 @@ it("retains legacy CSV imports as separate groups and skips existing display nam
     created: 0,
     received: 2,
   });
+});
+
+it("hides deactivated-level variants from pickers and blocks new signups, assignments, and dropped-subject reopens (#1287)", async () => {
+  const { standard, honors, ap } = await calculus();
+  const apChem = await db.subject.create({
+    data: {
+      id: "ap-chem",
+      name: "AP Chemistry",
+      baseName: "Chemistry",
+      levelId: "ap",
+      active: true,
+    },
+  });
+  const unlevelled = await db.subject.create({
+    data: {
+      id: "unlevelled-bio",
+      name: "Biology",
+      baseName: "Biology",
+      levelId: null,
+      active: true,
+    },
+  });
+  const term = await db.term.create({
+    data: {
+      id: "term-1287",
+      name: "2026-27 Q1",
+      schoolYear: "26-27",
+      quarter: "Q1",
+      active: true,
+    },
+  });
+  await db.timeSlot.createMany({
+    data: [
+      {
+        id: "slot-1287-a",
+        label: "Monday 15:30",
+        dayOfWeek: 1,
+        startMin: 930,
+        endMin: 990,
+        active: true,
+      },
+      {
+        id: "slot-1287-b",
+        label: "Tuesday 15:30",
+        dayOfWeek: 2,
+        startMin: 930,
+        endMin: 990,
+        active: true,
+      },
+    ],
+  });
+  await db.policyDocument.create({
+    data: {
+      slug: "tutee-policy",
+      locale: "en",
+      title: "Tutee policy",
+      body: "Policy text.",
+    },
+  });
+  const policy = await currentPolicy(db, "tutee-policy");
+
+  // Approve tutor for AP Calculus AB before the AP level is deactivated.
+  await caller().interviewManagement.qualify({
+    tutorId: "tutor",
+    subjectId: ap.id,
+    qualified: true,
+  });
+
+  // Create a student request that originally chose AP Calculus AB + Honors Calculus.
+  const payload = surveyInput.parse({
+    englishName: "Alex Student",
+    email: "alex1287@example.test",
+    preferredContact: "WeChat: alex1287",
+    gradeLevel: "10",
+    firstChoiceId: ap.id,
+    secondChoiceId: honors.id,
+    slotIds: ["slot-1287-a", "slot-1287-b"],
+    signatureName: "Alex Student",
+    agreed: true,
+    policyRevision: policy.revision,
+  });
+  const tutee = await db.tutee.create({
+    data: {
+      id: "tutee-1287",
+      englishName: payload.englishName,
+      email: payload.email,
+      preferredContact: payload.preferredContact,
+      firstChoiceId: ap.id,
+      secondChoiceId: honors.id,
+      intakeTermId: term.id,
+      signupSource: "SELF_SERVICE",
+      availabilities: {
+        create: [{ slotId: "slot-1287-a" }, { slotId: "slot-1287-b" }],
+      },
+    },
+  });
+  const studentUser = await db.user.create({
+    data: {
+      id: "student-1287",
+      email: payload.email,
+      name: payload.englishName,
+      username: "alex1287",
+      role: "STUDENT",
+      emailVerifiedAt: new Date(),
+      studentId: tutee.id,
+      tuteeMember: true,
+      passwordHash: "synthetic",
+    },
+  });
+  await db.studentProfileOwnership.create({
+    data: { tuteeId: tutee.id, userId: studentUser.id },
+  });
+  await db.policyAcceptance.create({
+    data: {
+      userId: studentUser.id,
+      slug: "tutee-policy",
+      revision: policy.revision,
+      snapshot: policy.documents,
+      signature: payload.signatureName,
+    },
+  });
+  const survey = await db.studentSurvey.create({
+    data: {
+      id: "survey-1287",
+      email: payload.email,
+      intakeTermId: term.id,
+      tuteeId: tutee.id,
+      confirmedAt: new Date(),
+      state: "OPEN",
+      payload,
+      policyRevision: policy.revision,
+      policySnapshot: policy.documents,
+      tokenHash: "token-1287",
+      expiresAt: new Date(Date.now() + 86_400_000),
+    },
+  });
+  const dropReview = await db.studentRequestReview.create({
+    data: {
+      id: "drop-1287",
+      surveyId: survey.id,
+      kind: "SUBJECT_DROP",
+      subjectId: ap.id,
+      requestedByUserId: studentUser.id,
+      reason: "Schedule load",
+      state: "APPROVED",
+      resolvedAt: new Date(Date.now() - 15 * 86_400_000),
+      resolvedByUserId: "catalogue-HEAD",
+      reopenEligibleAt: new Date(Date.now() - 60_000),
+      reopenedAt: null,
+    },
+  });
+
+  // Deactivate the AP SubjectLevel while leaving child Subject.active === true.
+  await caller().admin.updateSubjectLevel({ id: "ap", active: false });
+
+  // Active pickers exclude AP variants while keeping active-level and unlevelled subjects.
+  const expectedActive = [unlevelled.name, standard.name, honors.name];
+  expect(
+    (await courseChoices(db, ACTIVE_COURSE_SUBJECT_WHERE)).map((s) => s.name),
+  ).toEqual(expectedActive);
+  expect(
+    (await caller().application.options()).subjects.map((s) => s.name),
+  ).toEqual(expectedActive);
+  expect(
+    (await caller().tutee.signupOptions()).subjects.map((s) => s.name),
+  ).toEqual(expectedActive);
+  expect(
+    (await qualificationOptions(db, "future")).map((s) => s.name),
+  ).toEqual(expectedActive);
+  // Staff management list retains all variants regardless of level status.
+  expect((await caller().admin.subjects()).map((s) => s.name)).toContain(
+    ap.name,
+  );
+
+  // validateChoices rejects newly chosen deactivated-level variants but preserves retained choices.
+  expect(
+    await db.$transaction((tx) => validateChoices(tx, payload)),
+  ).toBe(false);
+  expect(
+    await db.$transaction((tx) => validateChoices(tx, payload, [ap.id])),
+  ).toBe(true);
+  expect(
+    await db.$transaction((tx) =>
+      validateChoices(
+        tx,
+        { ...payload, secondChoiceId: apChem.id },
+        [ap.id],
+      ),
+    ),
+  ).toBe(false);
+
+  // reopenDroppedSubject rejects reopening the deactivated-level subject even after cooldown.
+  const reopenTicket = await prepareStudentAction(
+    db,
+    studentUser.id,
+    "SUBJECT_REOPEN",
+    `${survey.id}:${dropReview.id}`,
+  );
+  await db.studentActionConfirmation.update({
+    where: { id: reopenTicket.id },
+    data: { readyAt: new Date(Date.now() - 60_000) },
+  });
+  await expect(
+    reopenDroppedSubject(
+      db,
+      studentUser.id,
+      survey.id,
+      dropReview.id,
+      reopenTicket.id,
+    ),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "This subject is no longer active in the current program.",
+  });
+
+  // assignStudentRequest rejects assigning a deactivated-level variant.
+  await db.studentRequestReview.delete({ where: { id: dropReview.id } });
+  const assignTicket = await prepareStudentAction(
+    db,
+    "catalogue-HEAD",
+    "ASSIGN",
+    survey.id,
+  );
+  await db.studentActionConfirmation.update({
+    where: { id: assignTicket.id },
+    data: { readyAt: new Date(Date.now() - 60_000) },
+  });
+  await expect(
+    assignStudentRequest(
+      db,
+      survey.id,
+      "catalogue-HEAD",
+      assignTicket.id,
+      ap.id,
+      "tutor",
+    ),
+  ).rejects.toMatchObject({
+    code: "BAD_REQUEST",
+  });
+
+  // Re-activating the level restores it to pickers and validation.
+  await caller().admin.updateSubjectLevel({ id: "ap", active: true });
+  expect(
+    (await caller().tutee.signupOptions()).subjects.map((s) => s.name),
+  ).toContain(ap.name);
+  expect(
+    await db.$transaction((tx) => validateChoices(tx, payload)),
+  ).toBe(true);
 });

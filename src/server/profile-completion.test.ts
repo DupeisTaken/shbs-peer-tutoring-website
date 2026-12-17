@@ -11,6 +11,7 @@ import {
   completeRequiredAccountProfile,
   getProfileCompletionStatus,
 } from "./profile-completion";
+import { saveWorkloadPreference } from "./tutor-workload";
 import type { DomainDb } from "./transactions";
 import { resetTestDatabase } from "~/test/db-reset";
 
@@ -491,6 +492,149 @@ it("lets unsplit legacyName accounts satisfy another required name field without
   expect(saved.firstName).toBeNull();
   expect(saved.alternativeNames).toBe("陈爱丽");
 });
+
+it.each([
+  ["SUSPENDED", "historyOverride"],
+  ["VOIDED", "historyOverride"],
+  ["SCHOOL_DEPARTURE", "historyOverride"],
+  ["SUSPENDED", "combineReceipt"],
+  ["VOIDED", "combineReceipt"],
+  ["SCHOOL_DEPARTURE", "combineReceipt"],
+] as const)(
+  "blocks account.completeRequiredProfile from saving preferredSessions when tutor has a %s source account via %s and rolls back sibling fields (#1278)",
+  async (restriction, provenance) => {
+    const sourceUserId = `source-pc-${restriction.toLowerCase()}-${provenance}`;
+    await db.user.create({
+      data: {
+        id: sourceUserId,
+        email: `${sourceUserId}@example.test`,
+        emailVerifiedAt: new Date(),
+        role: "TUTOR",
+        ...(restriction === "SUSPENDED"
+          ? { suspendedAt: new Date("2026-02-01T00:00:00Z") }
+          : restriction === "VOIDED"
+            ? { recoveryVoidedAt: new Date("2026-02-01T00:00:00Z") }
+            : {}),
+      },
+    });
+    if (restriction === "SCHOOL_DEPARTURE") {
+      await db.schoolDeparture.create({
+        data: {
+          userId: sourceUserId,
+          reason: "TRANSFERRED",
+          source: "synthetic-test",
+        },
+      });
+    }
+
+    await db.tutor.create({
+      data: {
+        id: "tutor-source-blocked",
+        englishName: "Source Restricted Tutor",
+        status: "ACTIVE",
+        preferredAssignedBlocks: null,
+        workloadPreferenceVersion: 0,
+        availabilities: { create: [{ slotId: "slot-mon-a" }] },
+      },
+    });
+    await db.user.create({
+      data: {
+        id: "user-source-blocked",
+        email: "source-blocked@example.test",
+        emailVerifiedAt: new Date(),
+        role: "TUTOR",
+        tutorId: "tutor-source-blocked",
+        username: null,
+        firstName: "Blocked",
+        lastName: "Tutor",
+        name: "Blocked Tutor",
+        academicProfile: {
+          create: {
+            status: "REPORTED",
+            gradeLevel: 11,
+            schoolYear: "26-27",
+            confirmedAt: new Date(),
+            reconfirmRequired: false,
+          },
+        },
+      },
+    });
+
+    if (provenance === "historyOverride") {
+      await db.historyRowOwnership.create({
+        data: {
+          entity: "Tutor",
+          recordId: "tutor-source-blocked",
+          readerUserId: "user-source-blocked",
+          sourceUserIds: [sourceUserId],
+          receiptId: `receipt-${sourceUserId}`,
+        },
+      });
+    } else {
+      const person = await db.person.create({ data: {} });
+      await db.personCombineReceipt.create({
+        data: {
+          id: `receipt-${sourceUserId}`,
+          actorId: sourceUserId,
+          inputHash: "b".repeat(64),
+          personId: person.id,
+          outcome: "GROUPED",
+          retiredUserIds: [sourceUserId],
+          ownershipTransfers: [
+            {
+              entity: "Tutor",
+              recordId: "tutor-source-blocked",
+              sourceUserId,
+              readerUserId: "user-source-blocked",
+            },
+          ],
+        },
+      });
+    }
+
+    const freshUser = await db.user.findUniqueOrThrow({
+      where: { id: "user-source-blocked" },
+      select: { historyAccessRevision: true },
+    });
+    const api = createCaller({
+      db,
+      headers: new Headers(),
+      session: {
+        user: { id: "user-source-blocked" },
+        role: "TUTOR",
+        tutorId: "tutor-source-blocked",
+        historyAccessRevision: freshUser.historyAccessRevision,
+        expires: "2099-01-01",
+      },
+    });
+    const initial = await api.account.profileCompletion();
+    expect(initial?.missing).toEqual(["username", "preferredSessions"]);
+
+    await expect(
+      api.account.completeRequiredProfile({
+        expectedProfileVersion: initial!.profileVersion,
+        expectedWorkloadVersion: 0,
+        username: "blockedhandle",
+        preferredSessions: 2,
+      }),
+    ).rejects.toMatchObject({
+      code: "FORBIDDEN",
+      message:
+        "Resolve this participation source's original account suspension or school departure through its owning workflow before activating or assigning it.",
+    });
+
+    // Entire transaction rolled back: neither preferredAssignedBlocks nor sibling username changed.
+    const unchangedTutor = await db.tutor.findUniqueOrThrow({
+      where: { id: "tutor-source-blocked" },
+    });
+    expect(unchangedTutor.preferredAssignedBlocks).toBeNull();
+    expect(unchangedTutor.workloadPreferenceVersion).toBe(0);
+    const unchangedUser = await db.user.findUniqueOrThrow({
+      where: { id: "user-source-blocked" },
+    });
+    expect(unchangedUser.username).toBeNull();
+  },
+);
 });
 
 describe("profile completion lock order, post-lock tutorId read, recoveryVoidedAt, and fail-closed post-check", () => {
@@ -649,7 +793,9 @@ describe("profile completion lock order, post-lock tutorId read, recoveryVoidedA
         findUnique: vi.fn(async () => null),
       },
       historyRowOwnership: {
-        findUnique: vi.fn(async () => null),
+        findUnique: vi.fn<
+          () => Promise<{ sourceUserIds: string[]; revision: number } | null>
+        >(async () => null),
       },
       tutorProfileOwnership: {
         findUnique: vi.fn(async () => null),
@@ -935,4 +1081,70 @@ describe("profile completion lock order, post-lock tutorId read, recoveryVoidedA
     expect(emptyFirstStatus!.legacyName).toBeNull();
     expect(emptyFirstStatus!.missing).toEqual(["name"]);
   });
+
+  it.each(["SUSPENDED", "VOIDED", "SCHOOL_DEPARTURE"] as const)(
+    "blocks saveWorkloadPreference and completeRequiredAccountProfile when a tutor source account has %s restriction (#1278)",
+    async (restriction) => {
+      const user = baseUser({
+        tutor: {
+          id: "tutor-1",
+          status: "ACTIVE",
+          username: "achen28",
+          preferredAssignedBlocks: null,
+          workloadPreferenceVersion: 0,
+          availabilities: [{ slotId: "slot-mon-a" }],
+        },
+      });
+      const { db: mockDb, tx } = makeMockDb({ user });
+      tx.historyRowOwnership.findUnique.mockResolvedValue({
+        sourceUserIds: ["source-restricted"],
+        revision: 1,
+      });
+      tx.user.findMany.mockResolvedValue([
+        {
+          id: "user-1",
+          suspendedAt: null,
+          recoveryVoidedAt: null,
+          schoolDeparture: null,
+        },
+        {
+          id: "source-restricted",
+          suspendedAt: restriction === "SUSPENDED" ? new Date() : null,
+          recoveryVoidedAt: restriction === "VOIDED" ? new Date() : null,
+          schoolDeparture:
+            restriction === "SCHOOL_DEPARTURE"
+              ? { reason: "GRADUATED", observerRevoked: false, tutorDerived: false }
+              : null,
+        },
+      ]);
+
+      await expect(
+        saveWorkloadPreference(mockDb, "user-1", "tutor-1", {
+          preferredMaximum: 2,
+          expectedVersion: 0,
+        }),
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message:
+          "Resolve this participation source's original account suspension or school departure through its owning workflow before activating or assigning it.",
+      });
+
+      await expect(
+        completeRequiredAccountProfile(mockDb, "user-1", {
+          expectedProfileVersion: 2,
+          expectedWorkloadVersion: 0,
+          preferredSessions: 2,
+        }),
+      ).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message:
+          "Resolve this participation source's original account suspension or school departure through its owning workflow before activating or assigning it.",
+      });
+
+      const tutorUpdates = tx.$executeRaw.mock.calls.filter(([strings]) =>
+        strings.join("?").includes('UPDATE "Tutor"'),
+      );
+      expect(tutorUpdates).toEqual([]);
+    },
+  );
 });

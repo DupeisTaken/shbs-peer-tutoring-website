@@ -11,7 +11,10 @@ import { recruitmentStatus } from "~/lib/recruitment";
 import { getRecruitment } from "~/server/program/recruitment";
 import { readPublicSignupTransition } from "~/server/program/public-signup-transition";
 import { lockCatalogue } from "~/server/qualifications";
-import { courseChoices } from "~/server/course-choices";
+import {
+  ACTIVE_COURSE_SUBJECT_WHERE,
+  courseChoices,
+} from "~/server/course-choices";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
@@ -77,6 +80,7 @@ async function findPendingInitialTutorApplication(
       })),
       type: "INITIAL",
       status: { in: ["PENDING", "INTERVIEW"] },
+      invalidatedAt: null,
     },
     select: { id: true },
   });
@@ -148,7 +152,7 @@ async function validateTutorApplicationAnswers(
   // Serialize catalogue edits with validating and storing stable subject IDs.
   await lockCatalogue(tx);
   const valid = await tx.subject.findMany({
-    where: { id: { in: subjectIds }, active: true },
+    where: { id: { in: subjectIds }, ...ACTIVE_COURSE_SUBJECT_WHERE },
     select: { id: true, level: { select: { apScored: true } } },
   });
   if (valid.length !== subjectIds.length) {
@@ -188,7 +192,7 @@ export const applicationRouter = createTRPCRouter({
     const [settings, subjects, transition, resolvedAccount] = await Promise.all(
       [
         getSignupSettings(ctx.db),
-        courseChoices(ctx.db, { active: true }),
+        courseChoices(ctx.db, ACTIVE_COURSE_SUBJECT_WHERE),
         readPublicSignupTransition(ctx.db, "tutor"),
         ctx.session?.user.id
           ? resolveSignedInSignupAccount(ctx.db, ctx.session.user.id)

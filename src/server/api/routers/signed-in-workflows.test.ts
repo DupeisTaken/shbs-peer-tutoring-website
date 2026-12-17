@@ -18,11 +18,13 @@ function makeSession(
   name: string,
   email: string,
   tutorId: string | null = null,
+  historyAccessRevision?: number,
 ): Session {
   return {
     user: { id, name, email },
     role,
     tutorId,
+    ...(historyAccessRevision !== undefined ? { historyAccessRevision } : {}),
     expires: "2099-01-01T00:00:00.000Z",
   };
 }
@@ -290,6 +292,257 @@ describe("signed-in tutee intake (tutee.submitSignedInSurvey & tutee.signedInSig
         where: { id: receipt.surveyId },
       }),
     ).toMatchObject({ state: "OPEN" });
+  });
+
+  it("fails closed to null signupRestriction in tutee.signupOptions for ineligible, stale, or missing sessions (#1264)", async () => {
+    const { term } = await seedTuteeIntakeFixture();
+    const eligible = await db.user.create({
+      data: {
+        id: "eligible-blocked-student",
+        name: "Eligible Blocked",
+        email: "eligible-blocked@example.test",
+        role: "STUDENT",
+        passwordHash: hashPasswordForTest("Pass1234!"),
+        emailVerifiedAt: new Date(),
+        mustChangePassword: false,
+        historyAccessRevision: 2,
+      },
+    });
+    const mergeTarget = await db.user.create({
+      data: {
+        id: "merge-target-1264",
+        name: "Merge Target",
+        email: "merge-target-1264@example.test",
+        role: "STUDENT",
+        passwordHash: hashPasswordForTest("Pass1234!"),
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const ineligibleCases = [
+      {
+        label: "unverified",
+        id: "ineligible-unverified",
+        data: { emailVerifiedAt: null },
+        sessionRev: 0,
+      },
+      {
+        label: "mustChangePassword",
+        id: "ineligible-must-change",
+        data: { mustChangePassword: true },
+        sessionRev: 0,
+      },
+      {
+        label: "suspended",
+        id: "ineligible-suspended",
+        data: { suspendedAt: new Date() },
+        sessionRev: 0,
+      },
+      {
+        label: "merged",
+        id: "ineligible-merged",
+        data: { mergedIntoId: mergeTarget.id },
+        sessionRev: 0,
+      },
+      {
+        label: "recoveryVoided",
+        id: "ineligible-voided",
+        data: { recoveryVoidedAt: new Date() },
+        sessionRev: 0,
+      },
+      {
+        label: "staleHistoryRevision",
+        id: "ineligible-stale-rev",
+        data: { historyAccessRevision: 3 },
+        sessionRev: 2,
+      },
+    ] as const;
+
+    await db.studentQuarterBlock.create({
+      data: {
+        intakeTermId: term.id,
+        userId: eligible.id,
+        email: eligible.email,
+        legacyTuteeId: "legacy-block-eligible",
+      },
+    });
+
+    // Eligible user with matching historyAccessRevision receives the restriction.
+    const allowed = await callerFor(
+      makeSession(
+        eligible.id,
+        "STUDENT",
+        eligible.name!,
+        eligible.email,
+        null,
+        2,
+      ),
+    ).tutee.signupOptions();
+    expect(allowed.signupRestriction).toEqual({
+      blocked: true,
+      canOpenWorkspace: true,
+    });
+
+    // Stale revision on the same eligible user degrades to null.
+    const staleEligible = await callerFor(
+      makeSession(
+        eligible.id,
+        "STUDENT",
+        eligible.name!,
+        eligible.email,
+        null,
+        1,
+      ),
+    ).tutee.signupOptions();
+    expect(staleEligible.signupRestriction).toBeNull();
+
+    // Missing/deleted user session degrades cleanly to null without throwing UNAUTHORIZED.
+    const missing = await callerFor(
+      makeSession(
+        "deleted-user-1264",
+        "STUDENT",
+        "Ghost",
+        "ghost@example.test",
+        null,
+        0,
+      ),
+    ).tutee.signupOptions();
+    expect(missing.signupRestriction).toBeNull();
+
+    for (const c of ineligibleCases) {
+      const email = `${c.id}@example.test`;
+      await db.user.create({
+        data: {
+          id: c.id,
+          name: c.label,
+          email,
+          role: "STUDENT",
+          passwordHash: hashPasswordForTest("Pass1234!"),
+          emailVerifiedAt: new Date(),
+          mustChangePassword: false,
+          ...c.data,
+        },
+      });
+      await db.studentQuarterBlock.create({
+        data: {
+          intakeTermId: term.id,
+          userId: c.id,
+          email,
+          legacyTuteeId: `legacy-block-${c.id}`,
+        },
+      });
+      const res = await callerFor(
+        makeSession(c.id, "STUDENT", c.label, email, null, c.sessionRev),
+      ).tutee.signupOptions();
+      expect(res.signupRestriction, c.label).toBeNull();
+    }
+  });
+
+  it("allows verified accounts with legacy unsplit names (under strict/hidden settings) and grandfathered non-Latin names to submit tutee.submitSignedInSurvey (#1293)", async () => {
+    const { term, math, slot, policy } = await seedTuteeIntakeFixture();
+
+    await db.programSettings.upsert({
+      where: { id: "program" },
+      create: {
+        id: "program",
+        nameFields: {
+          STUDENT: {
+            firstName: "required",
+            lastName: "required",
+            preferredName: "required",
+            alternativeNames: "required",
+          },
+        },
+      },
+      update: {
+        nameFields: {
+          STUDENT: {
+            firstName: "required",
+            lastName: "required",
+            preferredName: "required",
+            alternativeNames: "required",
+          },
+        },
+      },
+    });
+
+    const cases = [
+      {
+        id: "legacy-unsplit-1293",
+        email: "legacy-unsplit@example.test",
+        name: "Jordan Legacy",
+        expectedDisplayName: "Jordan Legacy",
+        firstName: null,
+        lastName: null,
+        preferredName: null,
+        alternativeNames: null,
+        legacyName: "Jordan Legacy",
+      },
+      {
+        id: "nonlatin-unsplit-1293",
+        email: "nonlatin-unsplit@example.test",
+        name: "王小明",
+        expectedDisplayName: "王小明",
+        firstName: null,
+        lastName: null,
+        preferredName: null,
+        alternativeNames: null,
+        legacyName: "王小明",
+      },
+      {
+        id: "nonlatin-split-1293",
+        email: "nonlatin-split@example.test",
+        name: "小明 王",
+        expectedDisplayName: "明明 王",
+        firstName: "小明",
+        lastName: "王",
+        preferredName: "明明",
+        alternativeNames: null,
+        legacyName: null,
+      },
+    ] as const;
+
+    for (const c of cases) {
+      await db.user.create({
+        data: {
+          id: c.id,
+          email: c.email,
+          name: c.name,
+          firstName: c.firstName,
+          lastName: c.lastName,
+          preferredName: c.preferredName,
+          alternativeNames: c.alternativeNames,
+          legacyName: c.legacyName,
+          role: "VIEWER",
+          passwordHash: hashPasswordForTest("ReadyPass123!"),
+          emailVerifiedAt: new Date(),
+          mustChangePassword: false,
+        },
+      });
+      const res = await callerFor(
+        makeSession(c.id, "VIEWER", c.name, c.email),
+      ).tutee.submitSignedInSurvey({
+        expectedTermId: term.id,
+        preferredContact: "Discord",
+        gradeLevel: "10",
+        firstChoiceId: math.id,
+        slotIds: [slot.id],
+        signatureName: c.name,
+        agreed: true,
+        policyRevision: policy.revision,
+        clientKey: randomUUID(),
+      });
+      expect(res.ok).toBe(true);
+      const updated = await db.user.findUniqueOrThrow({ where: { id: c.id } });
+      expect(updated.role).toBe("STUDENT");
+      expect(updated.studentId).toBeTruthy();
+      const tutee = await db.tutee.findUniqueOrThrow({
+        where: { id: updated.studentId! },
+      });
+      expect(tutee.englishName).toBe(c.expectedDisplayName);
+      expect(tutee.firstName).toBe(c.firstName);
+      expect(tutee.lastName).toBe(c.lastName);
+      expect(tutee.preferredName).toBe(c.preferredName);
+    }
   });
 
   async function seedRecoveryDraftFixture() {
@@ -1120,5 +1373,168 @@ describe("signed-in tutor application (application.submitSignedIn)", () => {
         subjects: [{ subjectId: apCalc.id }],
       }),
     ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+  });
+
+  it("does not populate preferredContact from unauthenticated public TutorApplication rows matched only by email (#1265)", async () => {
+    const { applicantUser, apCalc, policy, session } =
+      await seedTutorAppFixture();
+
+    // Unauthenticated third party submits a public tutor application with applicantUser's email.
+    await callerFor(null).application.submit({
+      name: "Spoofer",
+      email: applicantUser.email,
+      preferredContact: "ATTACKER_CONTACT_INJECTION",
+      agreed: true,
+      policyRevision: policy.revision,
+      subjects: [{ subjectId: apCalc.id }],
+    });
+
+    const client = callerFor(session);
+    const [tuteeOpts, appOpts] = await Promise.all([
+      client.tutee.signupOptions(),
+      client.application.options(),
+    ]);
+    expect(tuteeOpts.signedInAccount).toMatchObject({
+      ready: true,
+      preferredContact: null,
+    });
+    expect(appOpts.signedInAccount).toMatchObject({
+      ready: true,
+      preferredContact: null,
+    });
+
+    // Even for a linked tutor, invalidated or email-only rows do not prefill, while a valid promoted/requested row does.
+    const tutor = await db.tutor.create({
+      data: {
+        englishName: "Linked Tutor",
+        email: "linked-prefill@example.test",
+        status: "ACTIVE",
+      },
+    });
+    const tutorUser = await db.user.create({
+      data: {
+        id: "linked-prefill-user",
+        name: "Linked Tutor",
+        email: "linked-prefill@example.test",
+        role: "TUTOR",
+        tutorId: tutor.id,
+        passwordHash: hashPasswordForTest("Pass1234!"),
+        emailVerifiedAt: new Date(),
+      },
+    });
+    await db.tutorApplication.createMany({
+      data: [
+        {
+          name: "Accepted Owned App",
+          email: tutorUser.email,
+          type: "INITIAL",
+          status: "ACCEPTED",
+          promotedTutorId: tutor.id,
+          preferredContact: "Legit Tutor Contact",
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+        },
+        {
+          name: "Invalidated Newer App",
+          email: tutorUser.email,
+          type: "INITIAL",
+          status: "ACCEPTED",
+          promotedTutorId: tutor.id,
+          invalidatedAt: new Date(),
+          preferredContact: "Invalidated Contact",
+          createdAt: new Date("2026-02-01T00:00:00Z"),
+        },
+        {
+          name: "Unverified Public Spoof",
+          email: tutorUser.email,
+          type: "INITIAL",
+          status: "PENDING",
+          preferredContact: "Spoofed Public Contact",
+          createdAt: new Date("2026-03-01T00:00:00Z"),
+        },
+      ],
+    });
+    const tutorClient = callerFor(
+      makeSession(
+        tutorUser.id,
+        "TUTOR",
+        tutorUser.name!,
+        tutorUser.email,
+        tutor.id,
+      ),
+    );
+    expect((await tutorClient.tutee.signupOptions()).signedInAccount).toMatchObject({
+      ready: true,
+      preferredContact: "Legit Tutor Contact",
+    });
+    expect((await tutorClient.application.options()).signedInAccount).toMatchObject({
+      ready: true,
+      preferredContact: "Legit Tutor Contact",
+    });
+  });
+
+  it("hides subjects whose SubjectLevel is inactive from pickers and rejects them in application.submit and application.submitSignedIn (#1287)", async () => {
+    const { apCalc, geometry, policy, session } = await seedTutorAppFixture();
+    const retiredLevel = await db.subjectLevel.create({
+      data: { name: "Honors Retired", prefix: "Honors", rank: 3, active: false },
+    });
+    const [retiredVariant, unlevelled] = await Promise.all([
+      db.subject.create({
+        data: {
+          name: "Honors Biology",
+          levelId: retiredLevel.id,
+          active: true,
+        },
+      }),
+      db.subject.create({
+        data: {
+          name: "Study Skills",
+          levelId: null,
+          active: true,
+        },
+      }),
+    ]);
+
+    const [tuteeOpts, appOpts] = await Promise.all([
+      callerFor(null).tutee.signupOptions(),
+      callerFor(null).application.options(),
+    ]);
+    const tuteeSubjectIds = tuteeOpts.subjects.map((s) => s.id);
+    const appSubjectIds = appOpts.subjects.map((s) => s.id);
+
+    expect(tuteeSubjectIds).toContain(apCalc.id);
+    expect(tuteeSubjectIds).toContain(geometry.id);
+    expect(tuteeSubjectIds).toContain(unlevelled.id);
+    expect(tuteeSubjectIds).not.toContain(retiredVariant.id);
+
+    expect(appSubjectIds).toContain(apCalc.id);
+    expect(appSubjectIds).toContain(geometry.id);
+    expect(appSubjectIds).toContain(unlevelled.id);
+    expect(appSubjectIds).not.toContain(retiredVariant.id);
+
+    await expect(
+      callerFor(null).application.submit({
+        name: "Public Applicant",
+        email: "retired-level-public@example.test",
+        preferredContact: "Email",
+        agreed: true,
+        policyRevision: policy.revision,
+        subjects: [{ subjectId: retiredVariant.id }],
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Invalid subject selection.",
+    });
+
+    await expect(
+      callerFor(session).application.submitSignedIn({
+        agreed: true,
+        policyRevision: policy.revision,
+        preferredContact: "Email",
+        subjects: [{ subjectId: retiredVariant.id }],
+      }),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Invalid subject selection.",
+    });
   });
 });

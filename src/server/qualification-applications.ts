@@ -2,13 +2,15 @@ import { TRPCError } from "@trpc/server";
 import { notificationInAppEvent } from "~/lib/notification-details";
 import { notificationList } from "~/lib/notification-facts";
 import type { TransactionDb } from "~/server/transactions";
+import { isAssignableTutor } from "~/lib/assignment-qualification";
+import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import {
   approveQualification,
   eligibleSubjectIds,
   lockCatalogue,
 } from "~/server/qualifications";
 import { courseChoices } from "~/server/course-choices";
-import { subjectOrderBy } from "~/lib/course-catalogue";
+import { isActiveCourseSubject, subjectOrderBy } from "~/lib/course-catalogue";
 import { validateInterviewDecision } from "~/server/interviews";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { staleConflict } from "~/server/concurrency";
@@ -91,10 +93,30 @@ export async function decideQualificationApplication(
   },
 ) {
   assertQualificationReviewer(actor.role);
-  // Match role/account changes' namespace -> User FOR SHARE -> application-review lock order,
-  // then re-read the actor account; a stale session cannot keep decision authority.
+  // Match role/account changes' namespace -> sorted User FOR SHARE -> course-catalogue
+  // (for approvals) -> application-review lock order, then re-read both the actor and
+  // applicant account; a stale session or concurrently revoked/departed applicant cannot be approved.
   await lockUsernameNamespace(tx);
-  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+  const preApp = await tx.tutorApplication.findUnique({
+    where: { id: input.id },
+    select: { requestedTutorId: true },
+  });
+  const preApplicantUser = preApp?.requestedTutorId
+    ? await tx.user.findUnique({
+        where: { tutorId: preApp.requestedTutorId },
+        select: { id: true },
+      })
+    : null;
+  const userShareIds = [
+    ...new Set([
+      actor.id,
+      ...(preApplicantUser ? [preApplicantUser.id] : []),
+    ]),
+  ].sort();
+  for (const userId of userShareIds) {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+  }
+  if (input.accept) await lockCatalogue(tx);
   await lockApplicationReview(tx, input.id);
   const app = await tx.tutorApplication.findUniqueOrThrow({
     where: { id: input.id },
@@ -225,6 +247,43 @@ export async function decideQualificationApplication(
     });
   if (app.updatedAt.getTime() !== input.expectedUpdatedAt.getTime())
     staleConflict();
+  if (input.accept) {
+    await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${app.requestedTutorId} FOR SHARE`;
+    const applicantTutor = await tx.tutor.findUnique({
+      where: { id: app.requestedTutorId },
+      include: {
+        user: {
+          select: {
+            id: true,
+            role: true,
+            tutorAccessRevoked: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            schoolDeparture: { select: { reason: true } },
+          },
+        },
+      },
+    });
+    if (
+      applicantTutor?.user &&
+      applicantTutor.user.id !== preApplicantUser?.id
+    ) {
+      staleConflict();
+    }
+    await requireParticipantSourceParticipation(
+      tx,
+      "TUTOR",
+      app.requestedTutorId,
+    );
+    if (!applicantTutor?.user || !isAssignableTutor(applicantTutor)) {
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message:
+          "The applicant tutor is no longer eligible for a new qualification.",
+      });
+    }
+  }
   if (hasPanel && input.accept && input.completion) {
     if (input.retainRecordedService)
       await retainRecordedInterviewService(tx, app.id, app, input.completion);
@@ -234,11 +293,11 @@ export async function decideQualificationApplication(
   const snapshot: { id: string; name: string }[] = [];
   const grantedLabels: string[] = [];
   if (input.accept) {
-    await lockCatalogue(tx);
     const subject = await tx.subject.findUniqueOrThrow({
       where: { id: app.requestedSubjectId },
+      include: { level: true },
     });
-    if (!subject.active)
+    if (!isActiveCourseSubject(subject))
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
         message: "The requested subject is no longer offered.",

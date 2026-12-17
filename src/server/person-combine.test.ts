@@ -1877,3 +1877,210 @@ it("ignores ended-term and overdue unconfirmed surveys in review/finalization an
     }),
   ).resolves.toMatchObject({ ok: true, outcome: "GROUPED", retiredUserIds: ["other"] });
 });
+
+it("marks unadmitted PENDING EmailDelivery rows SKIPPED with leaseUntil=null without clobbering in-flight deliveries (#1277)", async () => {
+  const futureLease = new Date("2099-01-01T00:05:00Z");
+  const startedAt = new Date("2026-10-02T12:00:00Z");
+
+  const unleasedPending = await db.emailDelivery.create({
+    data: {
+      userId: "other",
+      category: "info",
+      event: "general_update",
+      recipient: "other@example.test",
+      status: "PENDING",
+      attemptStartedAt: null,
+      leaseUntil: null,
+    },
+  });
+  const leasedUnadmitted = await db.emailDelivery.create({
+    data: {
+      userId: "other",
+      category: "info",
+      event: "general_update",
+      recipient: "other@example.test",
+      status: "PENDING",
+      attemptStartedAt: null,
+      leaseUntil: futureLease,
+    },
+  });
+  const inFlightPending = await db.emailDelivery.create({
+    data: {
+      userId: "other",
+      category: "security",
+      event: "security_alert",
+      recipient: "other@example.test",
+      status: "PENDING",
+      attemptStartedAt: startedAt,
+      attemptId: "inflight-attempt-1277",
+      leaseUntil: futureLease,
+    },
+  });
+  const inFlightSending = await db.emailDelivery.create({
+    data: {
+      userId: "other",
+      category: "info",
+      event: "general_update",
+      recipient: "other@example.test",
+      status: "SENDING",
+      attemptStartedAt: startedAt,
+      attemptId: "sending-attempt-1277",
+      leaseUntil: futureLease,
+    },
+  });
+  const retainedPending = await db.emailDelivery.create({
+    data: {
+      userId: "owner",
+      category: "info",
+      event: "general_update",
+      recipient: "owner@example.test",
+      status: "PENDING",
+      attemptStartedAt: null,
+      leaseUntil: null,
+    },
+  });
+
+  const result = await combine({
+    sources: [user("owner"), user("other")],
+    retainedUserId: "owner",
+    retireDuplicateLogins: true,
+  });
+  expect(result.retiredUserIds).toEqual(["other"]);
+
+  const afterUnleased = await db.emailDelivery.findUniqueOrThrow({
+    where: { id: unleasedPending.id },
+  });
+  expect(afterUnleased.status).toBe("SKIPPED");
+  expect(afterUnleased.completedAt).not.toBeNull();
+  expect(afterUnleased.leaseUntil).toBeNull();
+
+  const afterLeasedUnadmitted = await db.emailDelivery.findUniqueOrThrow({
+    where: { id: leasedUnadmitted.id },
+  });
+  expect(afterLeasedUnadmitted.status).toBe("SKIPPED");
+  expect(afterLeasedUnadmitted.completedAt).not.toBeNull();
+  expect(afterLeasedUnadmitted.leaseUntil).toBeNull();
+
+  const afterInFlight = await db.emailDelivery.findUniqueOrThrow({
+    where: { id: inFlightPending.id },
+  });
+  expect(afterInFlight.status).toBe("PENDING");
+  expect(afterInFlight.attemptStartedAt).toEqual(startedAt);
+  expect(afterInFlight.leaseUntil).toEqual(futureLease);
+  expect(afterInFlight.attemptId).toBe("inflight-attempt-1277");
+  expect(afterInFlight.completedAt).toBeNull();
+
+  // The worker's fenced completion update must still match and record the real outcome.
+  const settled = await db.emailDelivery.updateMany({
+    where: {
+      id: inFlightPending.id,
+      leaseUntil: futureLease,
+      attemptId: "inflight-attempt-1277",
+      status: "PENDING",
+    },
+    data: {
+      status: "SENT",
+      completedAt: new Date(),
+      leaseUntil: null,
+    },
+  });
+  expect(settled.count).toBe(1);
+
+  const afterSending = await db.emailDelivery.findUniqueOrThrow({
+    where: { id: inFlightSending.id },
+  });
+  expect(afterSending.status).toBe("SENDING");
+  expect(afterSending.leaseUntil).toEqual(futureLease);
+  expect(afterSending.completedAt).toBeNull();
+
+  const afterRetained = await db.emailDelivery.findUniqueOrThrow({
+    where: { id: retainedPending.id },
+  });
+  expect(afterRetained.status).toBe("PENDING");
+  expect(afterRetained.completedAt).toBeNull();
+});
+
+it("fences EmailDelivery with SHARE ROW EXCLUSIVE table lock during personCombine (#1277)", async () => {
+  const futureLease = new Date("2099-01-01T00:05:00Z");
+  const startedAt = new Date("2026-10-02T12:00:00Z");
+  const delivery = await db.emailDelivery.create({
+    data: {
+      userId: "other",
+      category: "security",
+      event: "security_alert",
+      recipient: "other@example.test",
+      status: "PENDING",
+      attemptStartedAt: null,
+      leaseUntil: null,
+    },
+  });
+  const input = await reviewed({
+    sources: [user("owner"), user("other")],
+    retainedUserId: "owner",
+    retireDuplicateLogins: true,
+  });
+
+  let releaseWorker!: () => void;
+  let workerLocked!: () => void;
+  const workerGate = new Promise<void>((resolve) => {
+    releaseWorker = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    workerLocked = resolve;
+  });
+
+  const workerTx = db.$transaction(
+    async (tx) => {
+      // Simulate the notification worker leasing/admitting the row (ROW EXCLUSIVE on EmailDelivery).
+      await tx.emailDelivery.update({
+        where: { id: delivery.id },
+        data: {
+          attemptStartedAt: startedAt,
+          attemptId: "concurrent-attempt-1277",
+          leaseUntil: futureLease,
+        },
+      });
+      workerLocked();
+      await workerGate;
+    },
+    { timeout: 10000 },
+  );
+  await entered;
+
+  const combining = combinePersonRecords(db, "head", input);
+  let observedWait = false;
+  try {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const rows = await db.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1
+          FROM pg_locks
+          WHERE relation = '"EmailDelivery"'::regclass
+            AND mode = 'ShareRowExclusiveLock'
+            AND NOT granted
+        ) AS waiting`;
+      if (rows[0]?.waiting) {
+        observedWait = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  } finally {
+    releaseWorker();
+  }
+
+  await workerTx;
+  const result = await combining;
+  expect(observedWait).toBe(true);
+  expect(result.retiredUserIds).toEqual(["other"]);
+  // After waiting for the concurrent worker admission to commit, personCombine
+  // sees attemptStartedAt !== null and leaves the in-flight delivery intact.
+  const after = await db.emailDelivery.findUniqueOrThrow({
+    where: { id: delivery.id },
+  });
+  expect(after.status).toBe("PENDING");
+  expect(after.attemptStartedAt).toEqual(startedAt);
+  expect(after.leaseUntil).toEqual(futureLease);
+  expect(after.attemptId).toBe("concurrent-attempt-1277");
+  expect(after.completedAt).toBeNull();
+});

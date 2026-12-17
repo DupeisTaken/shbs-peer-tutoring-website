@@ -82,6 +82,10 @@ export default async function SignupPage({
                 tx,
                 transition.current?.termId ?? null,
                 session.user.id,
+                {
+                  publicCaller: true,
+                  expectedHistoryRevision: session.historyAccessRevision ?? 0,
+                },
               )
             : null;
         return { transition, restriction };

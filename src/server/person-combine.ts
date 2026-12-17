@@ -649,7 +649,7 @@ async function commitPersonReview(
       await lockEntity(tx, `account-profile:${id}`);
     // Match the existing account-combine lock order; fence independent roster,
     // authority and ownership writers before validating the review snapshot.
-    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "AcademicProfile", "AccountEmail", "MessagePermission", "MessageRestriction", "StudentProfileOwnership", "TutorProfileOwnership", "PolicyAcceptance", "ApprovalRequest", "CrewStatusRequest", "StudentRequestReview", "StudentSurvey", "TutorStatusRequest", "Term", "SchoolDeparture", "Pairing", "PairingTutee", "TuteeHistoryInvitation", "HistoricalRecordInvitation" IN SHARE ROW EXCLUSIVE MODE`;
+    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "AcademicProfile", "AccountEmail", "MessagePermission", "MessageRestriction", "StudentProfileOwnership", "TutorProfileOwnership", "PolicyAcceptance", "ApprovalRequest", "CrewStatusRequest", "StudentRequestReview", "StudentSurvey", "TutorStatusRequest", "Term", "SchoolDeparture", "Pairing", "PairingTutee", "TuteeHistoryInvitation", "HistoricalRecordInvitation", "EmailDelivery" IN SHARE ROW EXCLUSIVE MODE`;
     const actor = await tx.user.findUnique({ where: { id: actorId } });
     if (
       !actor ||
@@ -796,9 +796,19 @@ async function commitPersonReview(
         await tx.studentActionConfirmation.deleteMany({
           where: { userId: duplicate.id },
         });
+        // Settle unadmitted pending deliveries without clobbering leased in-flight
+        // SMTP work so worker completion fencing still records the real outcome.
         await tx.emailDelivery.updateMany({
-          where: { userId: duplicate.id, status: "PENDING" },
-          data: { status: "CANCELLED", completedAt: new Date() },
+          where: {
+            userId: duplicate.id,
+            status: "PENDING",
+            attemptStartedAt: null,
+          },
+          data: {
+            status: "SKIPPED",
+            completedAt: new Date(),
+            leaseUntil: null,
+          },
         });
         retiredUserIds.push(duplicate.id);
       }

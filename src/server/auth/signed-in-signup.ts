@@ -182,10 +182,16 @@ export async function resolveSignedInAccountPrefills(
             },
           })
         : Promise.resolve([]),
-      emailMatches.length
+      // Only read TutorApplication rows proven to belong to this user's linked tutor
+      // profile (never unverified public submissions matched solely by email).
+      user.tutorId
         ? db.tutorApplication.findFirst({
             where: {
-              OR: emailMatches,
+              OR: [
+                { requestedTutorId: user.tutorId },
+                { promotedTutorId: user.tutorId, status: "ACCEPTED" },
+              ],
+              invalidatedAt: null,
               preferredContact: { not: null },
             },
             orderBy: { createdAt: "desc" },

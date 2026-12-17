@@ -341,6 +341,7 @@ async function graph(tx: TransactionDb, actionId: string) {
             id: { not: action.applicationId },
             type: "INITIAL",
             status: "ACCEPTED",
+            invalidatedAt: null,
             OR: [{ promotedTutorId: tutorId }, { email: application.email }],
           },
         })
