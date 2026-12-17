@@ -25,7 +25,11 @@ import {
   inspectCorrectionRestoration,
   lockCorrectionAssignments,
 } from "./correction-state";
-import { independentCard, supportedCardConsequence } from "./card";
+import {
+  independentCard,
+  lockCorrectionTutees,
+  supportedCardConsequence,
+} from "./card";
 
 const inputSchema = z
   .object(attendanceCorrectionInput.shape)
@@ -146,24 +150,38 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
   sourceEntity: "Session",
   directRoles: ["ADMIN", "HEAD"],
   async lock(tx, id, raw) {
-    await lockCorrectionAssignments(tx);
     await lockAttendanceSchedule(tx);
+    await lockCorrectionAssignments(tx);
     const requested = await tx.session.findUniqueOrThrow({ where: { id } });
     const primaryId = requested.mergeGroupId ?? requested.id;
     await lockEntity(tx, `attendance-correction:${primaryId}`);
-    const current = await state(tx, id);
+    const sessions = await tx.session.findMany({
+      where: { OR: [{ id: primaryId }, { mergeGroupId: primaryId }] },
+      select: {
+        id: true,
+        tutorId: true,
+        date: true,
+        tutees: { select: { tuteeId: true } },
+      },
+      orderBy: { id: "asc" },
+    });
+    const primary = sessions.find((row) => row.id === primaryId);
+    if (!primary) throw new Error("Attendance primary record is missing.");
     const saved = raw ? snapshot.parse(raw) : null;
     const dates = [
       ...new Set(
-        [current.primary.date, ...(saved ? [saved.input.date] : [])].map(
-          (date) => date.toISOString().slice(0, 10),
+        [primary.date, ...(saved ? [saved.input.date] : [])].map((date) =>
+          date.toISOString().slice(0, 10),
         ),
       ),
     ].sort();
     for (const date of dates)
-      await lockEntity(tx, `attendance-day:${current.primary.tutorId}:${date}`);
-    for (const tuteeId of current.tuteeIds)
-      await lockEntity(tx, `tutee:${tuteeId}`);
+      await lockEntity(tx, `attendance-day:${primary.tutorId}:${date}`);
+    await lockCorrectionTutees(tx, [
+      ...sessions.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
+      ...(saved ? saved.input.tutees.map((entry) => entry.tuteeId) : []),
+      ...(saved ? saved.participants.map((participant) => participant.id) : []),
+    ]);
     await lockEntity(tx, `session-flag:${primaryId}`);
   },
   async capture(tx, id) {

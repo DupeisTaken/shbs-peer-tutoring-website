@@ -18,6 +18,11 @@ import {
   proposalAuthority,
   proposalTargets,
 } from "~/server/approvals";
+import {
+  approvalSettingLockKey,
+  isIdentityApprovalOperation,
+  isPeriodIdentityApprovalOperation,
+} from "~/server/api/routers/approval";
 import { approvalReview, reviewTechnicalFields } from "~/lib/approval-review";
 import {
   reviewCollection,
@@ -4265,6 +4270,61 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1283 / #1327 approval pre-lock classifications preserve period -> identity and setting -> User canonical DAG invariants", () => {
+    // Every period-identity operation (including admin.decideSessionFlag and recovery.restoreCheckpoint)
+    // must also be an identity operation so approval.decide never acquires program:period without
+    // username-namespace or skips canonical ordering.
+    expect(isPeriodIdentityApprovalOperation("admin.decideSessionFlag")).toBe(
+      true,
+    );
+    expect(isPeriodIdentityApprovalOperation("recovery.restoreCheckpoint")).toBe(
+      true,
+    );
+
+    const expectedSettings: Record<string, string> = {
+      "program.setEmailNotifications": "email-notifications-setting",
+      "program.setNotificationLocks": "email-notifications-setting",
+      "program.setSecondaryEmailBinding": "secondary-email-binding-setting",
+      "program.setCaptcha": "program:captcha",
+      "program.setSignupField": "signup-fields",
+      "program.setSignupContactOptions": "signup-fields",
+    };
+
+    fc.assert(
+      fc.property(approvalOpArb, (op) => {
+        if (isPeriodIdentityApprovalOperation(op)) {
+          expect(isIdentityApprovalOperation(op)).toBe(true);
+        }
+        const settingKey = approvalSettingLockKey(op);
+        if (Object.hasOwn(expectedSettings, op)) {
+          expect(settingKey).toBe(expectedSettings[op]);
+          expect(isIdentityApprovalOperation(op)).toBe(true);
+        } else {
+          expect(settingKey).toBeNull();
+        }
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Prototype keys and unknown operation names always fail closed to false / null.
+    fc.assert(
+      fc.property(
+        fc.oneof(
+          prototypeKeyArb,
+          fc
+            .string({ minLength: 0, maxLength: 40 })
+            .filter((s) => !Object.hasOwn(APPROVAL_OPERATIONS, s)),
+        ),
+        (unknownOp) => {
+          expect(isPeriodIdentityApprovalOperation(unknownOp)).toBe(false);
+          expect(isIdentityApprovalOperation(unknownOp)).toBe(false);
+          expect(approvalSettingLockKey(unknownOp)).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 
