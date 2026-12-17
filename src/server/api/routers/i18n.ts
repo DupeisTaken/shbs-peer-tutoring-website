@@ -1,3 +1,4 @@
+import type { Prisma } from "../../../../generated/prisma";
 import { withTranslationWrite } from "~/server/translation-destination";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
@@ -18,6 +19,7 @@ import {
   LOCALE_LABELS,
 } from "~/i18n/config";
 import { deferUntilCommit } from "~/server/db-scope";
+import { invalidateHomeCache } from "~/server/home/cache";
 import {
   invalidateLanguagesCache,
   listLanguages,
@@ -25,6 +27,7 @@ import {
   mergeLanguages,
 } from "~/server/i18n/languages";
 import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
+import { POLICY_SLUGS, lockPolicy } from "~/server/policy-acceptance";
 import { translationAccess } from "~/lib/translation-access";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { inTransaction, lockEntity } from "~/server/transactions";
@@ -37,6 +40,88 @@ function schedulePostCommit(effect: () => void): void {
   ) {
     effect();
   }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function stripLocaleFromRecord(
+  value: unknown,
+  locale: string,
+): { value: Record<string, unknown>; changed: boolean } | null {
+  if (!isPlainRecord(value)) return null;
+  if (!Object.hasOwn(value, locale)) return { value, changed: false };
+  return {
+    value: Object.fromEntries(
+      Object.entries(value).filter(([key]) => key !== locale),
+    ),
+    changed: true,
+  };
+}
+
+function stripLocaleFromBlock(
+  block: unknown,
+  locale: string,
+): { block: unknown; changed: boolean } {
+  if (!isPlainRecord(block)) return { block, changed: false };
+  if (block.type === "RICH_TEXT") {
+    const next = stripLocaleFromRecord(block.text, locale);
+    if (!next?.changed) return { block, changed: false };
+    return { block: { ...block, text: next.value }, changed: true };
+  }
+  if (block.type === "IMAGE") {
+    const next = stripLocaleFromRecord(block.caption, locale);
+    if (!next?.changed) return { block, changed: false };
+    return { block: { ...block, caption: next.value }, changed: true };
+  }
+  if (block.type === "BUTTONS" && Array.isArray(block.buttons)) {
+    let changed = false;
+    const buttons = block.buttons.map((button: unknown) => {
+      if (!isPlainRecord(button)) return button;
+      const next = stripLocaleFromRecord(button.label, locale);
+      if (!next?.changed) return button;
+      changed = true;
+      return { ...button, label: next.value };
+    });
+    return changed
+      ? { block: { ...block, buttons }, changed: true }
+      : { block, changed: false };
+  }
+  if (block.type === "COLUMNS" && Array.isArray(block.columns)) {
+    let changed = false;
+    const columns = block.columns.map((column: unknown) => {
+      if (!Array.isArray(column)) return column;
+      return column.map((leaf: unknown) => {
+        const next = stripLocaleFromBlock(leaf, locale);
+        if (next.changed) changed = true;
+        return next.block;
+      });
+    });
+    return changed
+      ? { block: { ...block, columns }, changed: true }
+      : { block, changed: false };
+  }
+  return { block, changed: false };
+}
+
+function stripLocaleFromPageLayoutBlocks(
+  blocks: unknown,
+  locale: string,
+): { blocks: Prisma.InputJsonValue; changed: boolean } {
+  if (!Array.isArray(blocks)) {
+    return { blocks: blocks as Prisma.InputJsonValue, changed: false };
+  }
+  let changed = false;
+  const nextBlocks = blocks.map((block: unknown) => {
+    const next = stripLocaleFromBlock(block, locale);
+    if (next.changed) changed = true;
+    return next.block;
+  });
+  return {
+    blocks: nextBlocks as Prisma.InputJsonValue,
+    changed,
+  };
 }
 
 /** Catalog reads serve both translators and administrators; text editing stays separately gated. */
@@ -281,24 +366,107 @@ export const i18nRouter = createTRPCRouter({
   deleteLanguage: adminProcedure
     .input(z.object({ code: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const result = await withTranslationWrite(ctx.db, async (tx) => {
-        if (isLocale(input.code)) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Built-in languages can't be removed.",
+      const result = await withTranslationWrite(
+        ctx.db,
+        async (tx, liveActor) => {
+          if (
+            isLocale(input.code) ||
+            isLocale(input.code.trim().toLowerCase())
+          ) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Built-in languages can't be removed.",
+            });
+          }
+          // Canonical lock order: username-namespace -> translation:destinations
+          // -> User FOR SHARE -> i18n:languages -> policy:tutee-policy -> policy:tutor-policy.
+          if (typeof tx.$executeRaw === "function") {
+            await lockEntity(tx, "i18n:languages");
+            for (const slug of POLICY_SLUGS) {
+              await lockPolicy(tx, slug);
+            }
+          }
+          await tx.messageOverride.deleteMany({
+            where: { locale: input.code },
           });
-        }
-        await tx.messageOverride.deleteMany({
-          where: { locale: input.code },
-        });
-        await tx.language.deleteMany({
-          where: { code: input.code, builtIn: false },
-        });
-        return { ok: true };
-      });
+          await tx.homeContent.deleteMany({
+            where: { locale: input.code },
+          });
+          await tx.newsTranslation.deleteMany({
+            where: { locale: input.code },
+          });
+          await tx.landingSectionTranslation.deleteMany({
+            where: { locale: input.code },
+          });
+          const pages = await tx.customPage.findMany({
+            select: { id: true, title: true },
+          });
+          for (const page of pages) {
+            const nextTitle = stripLocaleFromRecord(page.title, input.code);
+            if (nextTitle?.changed) {
+              await tx.customPage.update({
+                where: { id: page.id },
+                data: { title: nextTitle.value as Prisma.InputJsonValue },
+              });
+            }
+          }
+          const layouts = await tx.pageLayout.findMany({
+            select: { ownerKey: true, blocks: true },
+          });
+          for (const layout of layouts) {
+            const nextLayout = stripLocaleFromPageLayoutBlocks(
+              layout.blocks,
+              input.code,
+            );
+            if (nextLayout.changed) {
+              await tx.pageLayout.update({
+                where: { ownerKey: layout.ownerKey },
+                data: { blocks: nextLayout.blocks },
+              });
+            }
+          }
+          const policyDocs = await tx.policyDocument.findMany({
+            where: { locale: input.code },
+            select: {
+              slug: true,
+              locale: true,
+              title: true,
+              body: true,
+              version: true,
+            },
+            orderBy: { slug: "asc" },
+          });
+          if (policyDocs.length > 0) {
+            const archivedByName =
+              liveActor?.name ??
+              liveActor?.username ??
+              ctx.session.user.name ??
+              null;
+            await tx.policyArchive.createMany({
+              data: policyDocs.map((doc) => ({
+                slug: doc.slug,
+                locale: doc.locale,
+                title: doc.title,
+                body: doc.body,
+                version: doc.version,
+                archivedByName,
+              })),
+            });
+            await tx.policyDocument.deleteMany({
+              where: { locale: input.code },
+            });
+          }
+          await tx.language.deleteMany({
+            where: { code: input.code, builtIn: false },
+          });
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: ["HEAD", "ADMIN"] },
+      );
       schedulePostCommit(() => {
         invalidateLanguagesCache();
         invalidateMessageOverridesCache(input.code);
+        invalidateHomeCache();
       });
       return result;
     }),

@@ -7,6 +7,8 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { approveQualification } from "~/server/qualifications";
 import { ApprovalQueued } from "~/server/approvals";
 import type { AssignmentOperation } from "~/lib/assignment-qualification";
+import { legacyAcademicRecordId } from "~/lib/historical-academics";
+import { lockEntity } from "~/server/transactions";
 import { resetTestDatabase } from "~/test/db-reset";
 
 // This suite resets fixtures only after the repository's loopback database guard passes.
@@ -505,4 +507,174 @@ it("requires fresh reviewer evidence and applies the override within the approva
     (await db.approvalRequest.findUniqueOrThrow({ where: { id: proposal.id } }))
       .state,
   ).toBe("APPROVED");
+});
+
+it("assignSignup allows reassigning a superseded transferred subject, preserves historical academics, and notifies retained owners (#1323)", async () => {
+  const { tutor, subject } = await fixture();
+  await db.$transaction((tx) =>
+    approveQualification(tx, tutor.id, subject.id, "assignment-admin"),
+  );
+  const priorTerm = await db.term.create({
+    data: {
+      name: "Prior Term",
+      schoolYear: "25-26",
+      quarter: "Q4",
+      active: false,
+    },
+  });
+  const activeTerm = await db.term.findFirstOrThrow({ where: { active: true } });
+  const otherTutor = await db.tutor.create({
+    data: { englishName: "Transferred Tutor", status: "ACTIVE" },
+  });
+  const student = await db.tutee.create({
+    data: {
+      englishName: "Retained Owner Student",
+      firstChoiceId: subject.id,
+      status: "PENDING",
+      gradeLevel: "G10",
+      intakeTermId: priorTerm.id,
+    },
+  });
+  const retainedOwner = await db.user.create({
+    data: {
+      id: "retained-student-owner",
+      role: "STUDENT",
+      email: "retained-owner@example.test",
+      emailVerifiedAt: new Date(),
+    },
+  });
+  await db.studentProfileOwnership.create({
+    data: { tuteeId: student.id, userId: retainedOwner.id },
+  });
+
+  // Create an active-term pairing for the same subject and mark it superseded by a
+  // successor pairing that no longer includes this tutee.
+  const supersededPairing = await db.pairing.create({
+    data: {
+      tutorId: otherTutor.id,
+      termId: activeTerm.id,
+      subject: subject.name,
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 960,
+      scheduleConfirmed: true,
+      tutees: { create: [{ tuteeId: student.id }] },
+    },
+  });
+  const successorPairing = await db.pairing.create({
+    data: {
+      tutorId: otherTutor.id,
+      termId: activeTerm.id,
+      subject: subject.name,
+      dayOfWeek: 2,
+      startMin: 900,
+      endMin: 960,
+      scheduleConfirmed: true,
+    },
+  });
+  await db.pairingExecutionSuccessor.create({
+    data: {
+      sourcePairingId: supersededPairing.id,
+      targetPairingId: successorPairing.id,
+      receiptId: "synthetic-transfer-receipt",
+      effectiveAt: new Date("2026-09-01T00:00:00Z"),
+    },
+  });
+
+  const res = await actor().admin.assignSignup({
+    tuteeId: student.id,
+    expectedUpdatedAt: student.updatedAt,
+    assignments: [
+      { tutorId: tutor.id, subjectId: subject.id, subject: subject.name },
+    ],
+  });
+  expect(res).toEqual({ ok: true, fulfilled: true });
+
+  // (a) A new current pairing was created for the subject despite the superseded pairing.
+  const created = await db.pairing.findMany({
+    where: { tutorId: tutor.id, termId: activeTerm.id, subject: subject.name },
+    include: { tutees: true },
+  });
+  expect(created).toHaveLength(1);
+  expect(created[0]?.tutees.map((row) => row.tuteeId)).toEqual([student.id]);
+  expect(
+    (await db.tutee.findUniqueOrThrow({ where: { id: student.id } })).status,
+  ).toBe("ACTIVE");
+
+  // (b) Historical academic snapshot was preserved for the prior intake term.
+  const snapshot = await db.historicalAcademicRecord.findUnique({
+    where: { id: legacyAcademicRecordId("TUTEE", student.id) },
+  });
+  expect(snapshot).toMatchObject({
+    tuteeId: student.id,
+    rawGrade: "G10",
+    schoolYear: "25-26",
+  });
+
+  // (c) Retained owner (with no direct User.studentId link) received the assignment notification.
+  const notices = await db.notification.findMany({
+    where: { userId: retainedOwner.id, link: "/student" },
+  });
+  expect(notices).toHaveLength(1);
+});
+
+it("assignSignup reads the active period inside the program:period lock so a concurrent period rollover cannot pair into a stale term (#1323)", async () => {
+  const { tutor, subject } = await fixture();
+  await db.$transaction((tx) =>
+    approveQualification(tx, tutor.id, subject.id, "assignment-admin"),
+  );
+  const oldTerm = await db.term.findFirstOrThrow({ where: { active: true } });
+  const student = await db.tutee.create({
+    data: {
+      englishName: "Period Rollover Student",
+      firstChoiceId: subject.id,
+      status: "PENDING",
+      intakeTermId: oldTerm.id,
+    },
+  });
+
+  let lockHeld!: () => void;
+  let releaseLock!: () => void;
+  const lockReady = new Promise<void>((r) => {
+    lockHeld = r;
+  });
+  const proceedRollover = new Promise<void>((r) => {
+    releaseLock = r;
+  });
+
+  const rolloverTx = db.$transaction(async (tx) => {
+    await lockEntity(tx, "program:period");
+    lockHeld();
+    await proceedRollover;
+    await tx.term.update({
+      where: { id: oldTerm.id },
+      data: { active: false },
+    });
+    return tx.term.create({
+      data: {
+        name: "Assignment Test Q2",
+        schoolYear: "26-27",
+        quarter: "Q2",
+        active: true,
+      },
+    });
+  });
+
+  await lockReady;
+  const assignPromise = actor().admin.assignSignup({
+    tuteeId: student.id,
+    expectedUpdatedAt: student.updatedAt,
+    assignments: [
+      { tutorId: tutor.id, subjectId: subject.id, subject: subject.name },
+    ],
+  });
+  await new Promise((r) => setTimeout(r, 40));
+  releaseLock();
+
+  const [newTerm] = await Promise.all([rolloverTx, assignPromise]);
+  const pairing = await db.pairing.findFirstOrThrow({
+    where: { tutorId: tutor.id, subject: subject.name },
+  });
+  expect(pairing.termId).toBe(newTerm.id);
+  expect(pairing.termId).not.toBe(oldTerm.id);
 });

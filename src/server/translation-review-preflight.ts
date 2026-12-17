@@ -3,9 +3,8 @@ import { z } from "zod";
 import { lockEntity, type TransactionDb } from "./transactions";
 import {
   assertTranslationCurrent,
-  requireTranslationLocale,
+  assertTranslationDraftLocaleAndContent,
 } from "./translation-destination";
-import { validateInterfaceMessage } from "./i18n/interface-message-validation";
 
 export const translationReviewDecisionInput = z.object({
   id: z.string(),
@@ -45,20 +44,11 @@ export async function lockTranslationReviewDecision(
     });
   if (input.approve) {
     await assertTranslationCurrent(tx, draft.operation, draft.payload);
-    if (draft.operation === "localization.setString") {
-      const payload = z
-        .object({ locale: z.string(), key: z.string(), value: z.string() })
-        .safeParse(draft.payload);
-      if (!payload.success)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "This stored translation is invalid. Reject it and submit a corrected draft.",
-          cause: payload.error,
-        });
-      const locale = await requireTranslationLocale(tx, payload.data.locale);
-      validateInterfaceMessage(locale, payload.data.key, payload.data.value);
-    }
+    await assertTranslationDraftLocaleAndContent(
+      tx,
+      draft.operation,
+      draft.payload,
+    );
   }
   // Rejecting unsafe/legacy evidence must stay available without adopting a new
   // version or pretending that its publication payload passed validation.

@@ -128,6 +128,21 @@ it.each(intentWrites)(
   },
 );
 
+it.each(intentWrites)(
+  "rejects unavailable locale on keyless $operation calls for both draft and publish actors (#1261)",
+  async (write) => {
+    const before = await intentBusinessSnapshot();
+    for (const actor of ["author", "publisher"] as const) {
+      await expect(
+        write.run(intentCaller(actor), undefined, {
+          locale: "xx-no-such-language",
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(await intentBusinessSnapshot()).toEqual(before);
+  },
+);
+
 it.each([
   { write: intentWrites[2], missing: { postId: "no-such-post" } },
   { write: intentWrites[3], missing: { sectionId: "no-such-section" } },
