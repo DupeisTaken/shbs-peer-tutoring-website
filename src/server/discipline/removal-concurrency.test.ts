@@ -439,3 +439,331 @@ describe("#620 punishment-removal reinstatement vs harmless edits and real statu
     ).toBe(0);
   });
 });
+
+describe("Round-4 #1324, #1325, #1329 tutee reinstatement, superseded pairing preservation, and actor/survey guards", () => {
+  it("#1324 admin.reinstateTutee rejects already-ACTIVE (paired) and PENDING tutees with CONFLICT while preserving status, pairings, and removal request", async () => {
+    const removal = await db.tuteeRemovalRequest.create({
+      data: {
+        tuteeId: "tutee-1",
+        kind: "VOLUNTARY",
+        state: "APPROVED",
+        resolvedAt: new Date(),
+      },
+    });
+
+    // Already ACTIVE with pairing intact
+    await expect(
+      headCaller().admin.reinstateTutee({ requestId: removal.id }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: "tutee-1" } })).status,
+    ).toBe("ACTIVE");
+    expect(
+      await db.pairingTutee.count({ where: { tuteeId: "tutee-1" } }),
+    ).toBe(1);
+    expect(
+      (
+        await db.tuteeRemovalRequest.findUniqueOrThrow({
+          where: { id: removal.id },
+        })
+      ).state,
+    ).toBe("APPROVED");
+
+    // Already PENDING
+    await db.tutee.update({
+      where: { id: "tutee-1" },
+      data: { status: "PENDING" },
+    });
+    await expect(
+      headCaller().admin.reinstateTutee({ requestId: removal.id }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: "tutee-1" } })).status,
+    ).toBe("PENDING");
+    expect(
+      (
+        await db.tuteeRemovalRequest.findUniqueOrThrow({
+          where: { id: removal.id },
+        })
+      ).state,
+    ).toBe("APPROVED");
+  });
+
+  it("#1325 admin.setTuteeStatus(..., INACTIVE) detaches only current active-term pairings and preserves superseded transferred pairings", async () => {
+    const room = await db.room.create({
+      data: { name: "Room 101" },
+    });
+    const supersededPairing = await db.pairing.create({
+      data: {
+        id: "pairing-superseded",
+        tutorId: "tutor-1",
+        termId: "term-1",
+        subject: "Physics",
+        dayOfWeek: 2,
+        startMin: 540,
+        endMin: 585,
+        scheduleConfirmed: true,
+        roomId: room.id,
+        tutees: { create: { tuteeId: "tutee-1" } },
+      },
+    });
+    const successorPairing = await db.pairing.create({
+      data: {
+        id: "pairing-successor",
+        tutorId: "tutor-1",
+        termId: "term-1",
+        subject: "Physics",
+        dayOfWeek: 3,
+        startMin: 540,
+        endMin: 585,
+        scheduleConfirmed: true,
+      },
+    });
+    await db.pairingExecutionSuccessor.create({
+      data: {
+        sourcePairingId: supersededPairing.id,
+        targetPairingId: successorPairing.id,
+        receiptId: "synthetic-transfer-1325",
+        effectiveAt: new Date("2026-09-01T00:00:00Z"),
+      },
+    });
+
+    const tutee = await db.tutee.findUniqueOrThrow({ where: { id: "tutee-1" } });
+    await headCaller().admin.setTuteeStatus({
+      id: tutee.id,
+      status: "INACTIVE",
+      expectedUpdatedAt: tutee.updatedAt,
+    });
+
+    // Current active-term pairing-1 was detached; superseded active-term pairing was preserved intact.
+    expect(
+      await db.pairingTutee.count({
+        where: { pairingId: "pairing-1", tuteeId: "tutee-1" },
+      }),
+    ).toBe(0);
+    expect(
+      await db.pairingTutee.count({
+        where: { pairingId: supersededPairing.id, tuteeId: "tutee-1" },
+      }),
+    ).toBe(1);
+    const reloadedSuperseded = await db.pairing.findUniqueOrThrow({
+      where: { id: supersededPairing.id },
+    });
+    expect(reloadedSuperseded.scheduleConfirmed).toBe(true);
+    expect(reloadedSuperseded.roomId).toBe(room.id);
+  });
+
+  it("#1329 rejects concurrently revoked admin post-lock in cancelTuteeOptOut and reinstateTutee", async () => {
+    const req = await createDueVoluntaryRequest("crevokeoptout000000000001");
+    await db.user.create({
+      data: {
+        id: "revoked-admin",
+        name: "Revoked Admin",
+        email: "revoked-admin@example.test",
+        role: "ADMIN",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    const revokedAdminCaller = () =>
+      createCaller({
+        db,
+        headers: new Headers(),
+        session: {
+          user: {
+            id: "revoked-admin",
+            name: "Revoked Admin",
+            email: "revoked-admin@example.test",
+          },
+          role: "ADMIN",
+          tutorId: null,
+          expires: "2099-01-01",
+        },
+      });
+
+    // 1. cancelTuteeOptOut: demote actor while blocked on program:period lock
+    {
+      let acquired!: () => void;
+      let release!: () => void;
+      const ready = new Promise<void>((r) => {
+        acquired = r;
+      });
+      const done = new Promise<void>((r) => {
+        release = r;
+      });
+      const blocker = db.$transaction(async (tx) => {
+        await lockEntity(tx, "program:period");
+        acquired();
+        await done;
+        await tx.user.update({
+          where: { id: "revoked-admin" },
+          data: { role: "TUTOR" },
+        });
+      });
+      await ready;
+      const pendingCancel = revokedAdminCaller().admin.cancelTuteeOptOut({
+        requestId: req.id,
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      release();
+      await blocker;
+      await expect(pendingCancel).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(
+        (
+          await db.tuteeRemovalRequest.findUniqueOrThrow({
+            where: { id: req.id },
+          })
+        ).state,
+      ).toBe("PENDING");
+    }
+
+    // 2. reinstateTutee: restore ADMIN, set tutee INACTIVE + APPROVED removal, then suspend actor while blocked on program:period lock
+    await db.user.update({
+      where: { id: "revoked-admin" },
+      data: { role: "ADMIN" },
+    });
+    await db.tutee.update({
+      where: { id: "tutee-1" },
+      data: { status: "INACTIVE" },
+    });
+    await db.tuteeRemovalRequest.update({
+      where: { id: req.id },
+      data: { state: "APPROVED", resolvedAt: new Date() },
+    });
+    {
+      let acquired!: () => void;
+      let release!: () => void;
+      const ready = new Promise<void>((r) => {
+        acquired = r;
+      });
+      const done = new Promise<void>((r) => {
+        release = r;
+      });
+      const blocker = db.$transaction(async (tx) => {
+        await lockEntity(tx, "program:period");
+        acquired();
+        await done;
+        await tx.user.update({
+          where: { id: "revoked-admin" },
+          data: { suspendedAt: new Date() },
+        });
+      });
+      await ready;
+      const pendingReinstate = revokedAdminCaller().admin.reinstateTutee({
+        requestId: req.id,
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      release();
+      await blocker;
+      await expect(pendingReinstate).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(
+        (await db.tutee.findUniqueOrThrow({ where: { id: "tutee-1" } })).status,
+      ).toBe("INACTIVE");
+      expect(
+        (
+          await db.tuteeRemovalRequest.findUniqueOrThrow({
+            where: { id: req.id },
+          })
+        ).state,
+      ).toBe("APPROVED");
+    }
+  });
+
+  it.each([
+    ["ABORTED", { state: "ABORTED" as const, confirmedAt: new Date(), verificationDueAt: null, invalidatedAt: null }],
+    ["RECALLED", { state: "RECALLED" as const, confirmedAt: new Date(), verificationDueAt: null, invalidatedAt: null }],
+    ["DISQUALIFIED", { state: "DISQUALIFIED" as const, confirmedAt: new Date(), verificationDueAt: null, invalidatedAt: null }],
+    ["INVALID_REJECTED", { state: "INVALID_REJECTED" as const, confirmedAt: new Date(), verificationDueAt: null, invalidatedAt: null }],
+    ["expired", { state: "OPEN" as const, confirmedAt: null, verificationDueAt: new Date("2020-01-01T00:00:00Z"), invalidatedAt: null }],
+    ["invalidated", { state: "OPEN" as const, confirmedAt: new Date(), verificationDueAt: null, invalidatedAt: new Date("2026-01-01T00:00:00Z") }],
+  ] as const)(
+    "#1329 admin.reinstateTutee rejects when originating StudentSurvey is %s",
+    async (label, surveyPatch) => {
+      await db.tutee.update({
+        where: { id: "tutee-1" },
+        data: { status: "INACTIVE" },
+      });
+      const removal = await db.tuteeRemovalRequest.create({
+        data: {
+          tuteeId: "tutee-1",
+          kind: "VOLUNTARY",
+          state: "APPROVED",
+          resolvedAt: new Date(),
+        },
+      });
+      await db.studentSurvey.create({
+        data: {
+          email: `learner-${label}@example.test`,
+          intakeTermId: "term-1",
+          tuteeId: "tutee-1",
+          tokenHash: `token-hash-${label}`,
+          expiresAt: new Date("2099-01-01T00:00:00Z"),
+          policyRevision: "v1",
+          policySnapshot: [],
+          payload: { englishName: "Synthetic Learner" },
+          ...surveyPatch,
+        },
+      });
+
+      await expect(
+        headCaller().admin.reinstateTutee({ requestId: removal.id }),
+      ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+      expect(
+        (await db.tutee.findUniqueOrThrow({ where: { id: "tutee-1" } })).status,
+      ).toBe("INACTIVE");
+      expect(
+        (
+          await db.tuteeRemovalRequest.findUniqueOrThrow({
+            where: { id: removal.id },
+          })
+        ).state,
+      ).toBe("APPROVED");
+    },
+  );
+
+  it("#1324/#1329 positive control: admin.reinstateTutee succeeds for an INACTIVE tutee with APPROVED removal and OPEN confirmed StudentSurvey", async () => {
+    await db.tutee.update({
+      where: { id: "tutee-1" },
+      data: { status: "INACTIVE" },
+    });
+    const removal = await db.tuteeRemovalRequest.create({
+      data: {
+        tuteeId: "tutee-1",
+        kind: "VOLUNTARY",
+        state: "APPROVED",
+        resolvedAt: new Date(),
+      },
+    });
+    await db.studentSurvey.create({
+      data: {
+        email: "learner-valid@example.test",
+        intakeTermId: "term-1",
+        tuteeId: "tutee-1",
+        tokenHash: "token-hash-valid-open",
+        expiresAt: new Date("2099-01-01T00:00:00Z"),
+        confirmedAt: new Date(),
+        state: "OPEN",
+        policyRevision: "v1",
+        policySnapshot: [],
+        payload: { englishName: "Synthetic Learner" },
+      },
+    });
+
+    await expect(
+      headCaller().admin.reinstateTutee({ requestId: removal.id }),
+    ).resolves.toEqual({ ok: true });
+
+    expect(
+      (await db.tutee.findUniqueOrThrow({ where: { id: "tutee-1" } })).status,
+    ).toBe("PENDING");
+    expect(
+      (
+        await db.tuteeRemovalRequest.findUniqueOrThrow({
+          where: { id: removal.id },
+        })
+      ).state,
+    ).toBe("REINSTATED");
+  });
+});
