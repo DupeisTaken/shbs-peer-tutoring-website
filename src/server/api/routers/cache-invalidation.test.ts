@@ -93,7 +93,9 @@ function makeMockDb(options: {
     },
     pageLayout: {
       findUnique: vi.fn().mockResolvedValue(null),
+      findMany: vi.fn().mockResolvedValue([]),
       upsert: vi.fn().mockResolvedValue({ id: "layout-1" }),
+      update: vi.fn().mockResolvedValue({ ownerKey: "landing" }),
     },
     homeContent: {
       findUnique: vi.fn().mockResolvedValue(null),
@@ -105,6 +107,23 @@ function makeMockDb(options: {
         options.homeNewsUpdateNotFound ? null : { id: "news-1", pinned: false },
       ),
       update: vi.fn().mockResolvedValue({ id: "news-1" }),
+    },
+    newsTranslation: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+    landingSectionTranslation: {
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+    customPage: {
+      findMany: vi.fn().mockResolvedValue([]),
+      update: vi.fn().mockResolvedValue({ id: "page-1" }),
+    },
+    policyDocument: {
+      findMany: vi.fn().mockResolvedValue([]),
+      deleteMany: vi.fn().mockResolvedValue({ count: 0 }),
+    },
+    policyArchive: {
+      createMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
     language: {
       findUnique: vi.fn().mockResolvedValue(null),
@@ -227,19 +246,34 @@ describe("post-commit cache invalidation via deferUntilCommit", () => {
   });
 
   it("defers i18n cache invalidations until commit across addLanguage and deleteLanguage and preserves cache on rollback", async () => {
-    // Warm languages + message-overrides caches.
+    // Warm languages, message-overrides, and home caches.
+    const homeCacheDb = { $connect: vi.fn() };
+    const homeLoader = vi
+      .fn<() => Promise<string>>()
+      .mockResolvedValueOnce("home-v1")
+      .mockResolvedValueOnce("home-v2");
+    expect(await readCachedHomeData(homeCacheDb, "k", homeLoader, 30_000)).toBe(
+      "home-v1",
+    );
     await listLanguages();
     setCachedMessageOverrides("pt-BR", [{ key: "nav.home", value: "Início" }]);
     expect(mocks.languageFindMany).toHaveBeenCalledTimes(1);
 
     let preCommitLangCalls = 0;
     let preCommitOverrides: unknown;
+    let preCommitHome = "";
     const { rootDb } = makeMockDb({
       onBeforeCommit: async () => {
         await databaseScope.exit(async () => {
           await listLanguages();
           preCommitLangCalls = mocks.languageFindMany.mock.calls.length;
           preCommitOverrides = getCachedMessageOverrides("pt-BR");
+          preCommitHome = await readCachedHomeData(
+            homeCacheDb,
+            "k",
+            homeLoader,
+            30_000,
+          );
         });
       },
     });
@@ -250,14 +284,38 @@ describe("post-commit cache invalidation via deferUntilCommit", () => {
     });
     await caller.i18n.deleteLanguage({ code: "pt-BR" });
 
-    // Pre-commit: both caches remained warm.
+    // Pre-commit: all three caches remained warm.
     expect(preCommitLangCalls).toBe(1);
     expect(preCommitOverrides).toEqual([{ key: "nav.home", value: "Início" }]);
+    expect(preCommitHome).toBe("home-v1");
 
-    // Post-commit: both caches were invalidated.
+    // Post-commit: languages, overrides, and home caches were all invalidated.
     expect(getCachedMessageOverrides("pt-BR")).toBeNull();
     await listLanguages();
     expect(mocks.languageFindMany).toHaveBeenCalledTimes(2);
+    expect(await readCachedHomeData(homeCacheDb, "k", homeLoader, 30_000)).toBe(
+      "home-v2",
+    );
+    expect(homeLoader).toHaveBeenCalledTimes(2);
+
+    // Rollback on deleteLanguage leaves home, languages, and overrides caches warm.
+    setCachedMessageOverrides("pt-BR", [{ key: "nav.home", value: "Início" }]);
+    const { rootDb: deleteRollbackDb } = makeMockDb({ failCommit: true });
+    const deleteRollbackCaller = createCaller({
+      db: deleteRollbackDb as never,
+      headers: new Headers(),
+      session: adminSession,
+    });
+    await expect(
+      deleteRollbackCaller.i18n.deleteLanguage({ code: "pt-BR" }),
+    ).rejects.toThrow("Simulated commit rollback");
+    expect(getCachedMessageOverrides("pt-BR")).toEqual([
+      { key: "nav.home", value: "Início" },
+    ]);
+    expect(await readCachedHomeData(homeCacheDb, "k", homeLoader, 30_000)).toBe(
+      "home-v2",
+    );
+    expect(homeLoader).toHaveBeenCalledTimes(2);
 
     // Rollback on addLanguage leaves languages cache warm.
     const { rootDb: rollbackDb } = makeMockDb({ failCommit: true });
