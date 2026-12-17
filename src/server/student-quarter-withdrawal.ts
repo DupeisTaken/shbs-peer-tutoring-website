@@ -7,6 +7,7 @@ import {
   executionPairingId,
   executionParticipantId,
   pairingEvidenceIds,
+  releaseDisbandedPairingReservations,
   supersededPairingIds,
 } from "./participant-execution";
 import { preserveHistoricalAcademics } from "./historical-academic-snapshot";
@@ -1428,6 +1429,7 @@ export async function applyQuarterWithdrawal(
   });
   for (const source of scope.surveys)
     await closeStudentRequest(tx, source, "ABORTED", now);
+  const removedManualPairingIds: string[] = [];
   for (const profile of scope.manual) {
     await preserveHistoricalAcademics(tx, "TUTEE", profile.id);
     const members = scope.evidence.manualAssignments.filter(
@@ -1462,9 +1464,10 @@ export async function applyQuarterWithdrawal(
       )
         invalid("Manual execution authority needs review before withdrawal.");
       if (sources.length) continue;
-      await tx.pairingTutee.deleteMany({
+      const removed = await tx.pairingTutee.deleteMany({
         where: { pairingId: member.pairingId, tuteeId: member.tuteeId },
       });
+      if (removed.count) removedManualPairingIds.push(member.pairingId);
       await releaseSessionLegacyParticipation(
         tx,
         {
@@ -1491,6 +1494,7 @@ export async function applyQuarterWithdrawal(
         await tx.tutee.update({ where: { id }, data: { status: "INACTIVE" } });
     }
   }
+  await releaseDisbandedPairingReservations(tx, removedManualPairingIds);
   await tx.studentRequestReview.updateMany({
     where: {
       state: "PENDING",

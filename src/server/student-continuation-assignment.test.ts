@@ -10,6 +10,7 @@ import { lockStudentRequestReview } from "./request-invalidity";
 import { notifyRequest } from "./student-request-state";
 import { currentPolicy } from "./policy-acceptance";
 import { prepareStudentAction, resolveStudentReview } from "./student-workflow";
+import { releaseStudentRequestExecution } from "./student-request-execution";
 import {
   attemptContinuationAssignment,
   reconcileTutorContinuations,
@@ -1138,18 +1139,23 @@ it("retires continuation tracking after approved withdrawal without reactivating
   expect(await db.tutee.findUnique({ where: { id: "one" } })).toMatchObject({
     status: "INACTIVE",
   });
-
-  expect(await reconcileStudentContinuations(db, ticket.readyAt)).toEqual({
-    released: 1,
-  });
-  expect(await reconcileStudentContinuations(db, ticket.readyAt)).toEqual({
-    released: 0,
-  });
   expect(
     await db.studentContinuationAssignment.findUnique({
       where: { id: joined.assignmentId },
     }),
-  ).toMatchObject({ status: "RELEASED", reason: "SOURCE_CHANGED" });
+  ).toMatchObject({ status: "RELEASED", reason: "RELEASED" });
+  expect(
+    (
+      await db.studentContinuationAssignment.findUnique({
+        where: { id: joined.assignmentId },
+      })
+    )?.releasedAt,
+  ).toBeInstanceOf(Date);
+
+  // Next deadline-worker sweep finds nothing left to release and emits no spurious notice (#1294).
+  expect(await reconcileStudentContinuations(db, ticket.readyAt)).toEqual({
+    released: 0,
+  });
   expect(await db.tutee.findUnique({ where: { id: "one" } })).toMatchObject({
     status: "INACTIVE",
   });
@@ -1168,6 +1174,34 @@ it("retires continuation tracking after approved withdrawal without reactivating
   expect(
     await db.sessionPlanParticipant.findUnique({ where: { id: future.id } }),
   ).toMatchObject({ status: "CANCELLED", calendarSuppressed: false });
+  expect(
+    await db.notification.count({
+      where: { event: "student_continuation_released" },
+    }),
+  ).toBe(0);
+});
+
+it("reconciles continuation tracking as SOURCE_CHANGED when pairing membership is removed directly after request closure", async () => {
+  const joined = await join();
+  await db.pairingTutee.deleteMany({
+    where: { pairingId: joined.targetPairingId!, tuteeId: "one" },
+  });
+  await db.studentSurvey.update({
+    where: { id: "survey-one" },
+    data: { state: "ABORTED", resolvedAt: now },
+  });
+  await db.tutee.update({ where: { id: "one" }, data: { status: "INACTIVE" } });
+
+  expect(await reconcileStudentContinuations(db, now)).toEqual({ released: 1 });
+  expect(await reconcileStudentContinuations(db, now)).toEqual({ released: 0 });
+  expect(
+    await db.studentContinuationAssignment.findUnique({
+      where: { id: joined.assignmentId },
+    }),
+  ).toMatchObject({ status: "RELEASED", reason: "SOURCE_CHANGED" });
+  expect(await db.tutee.findUnique({ where: { id: "one" } })).toMatchObject({
+    status: "INACTIVE",
+  });
   const notices = await db.notification.findMany({
     where: { event: "student_continuation_released" },
   });
@@ -1184,6 +1218,74 @@ it("retires continuation tracking after approved withdrawal without reactivating
       notice.body?.includes("stays open for reassignment"),
     ),
   ).toBe(false);
+});
+
+it("dropping a continued tutee from a multi-tutee pairing preserves peer SessionPlan cohorts and avoids spurious reconciliation notices (#1294)", async () => {
+  const joinedOne = await join("one", now);
+  expect(joinedOne.state).toBe("ASSIGNED");
+  await ensureSessionPlanningWindow(db, now);
+  const live = () =>
+    db.sessionPlanCohort.findMany({
+      where: { date: "2026-11-02", status: "SCHEDULED" },
+      include: { participants: true },
+    });
+  const before = await live();
+  expect(before).toHaveLength(1);
+  const originalPlanId = before[0]!.planId;
+
+  const laterJoin = new Date(now.getTime() + 60_000);
+  const joinedTwo = await join("two", laterJoin);
+  expect(joinedTwo).toMatchObject({
+    state: "ASSIGNED",
+    targetPairingId: joinedOne.targetPairingId,
+  });
+
+  const dropTime = new Date(now.getTime() + 120_000);
+  const surveyTwo = await db.studentSurvey.findUniqueOrThrow({
+    where: { id: "survey-two" },
+  });
+  await locked((tx) =>
+    releaseStudentRequestExecution(tx, surveyTwo, {
+      pairingId: joinedTwo.targetPairingId!,
+      now: dropTime,
+      unassignedStatus: "PENDING",
+    }),
+  );
+
+  expect(
+    await db.studentContinuationAssignment.findUnique({
+      where: { id: joinedTwo.assignmentId },
+    }),
+  ).toMatchObject({ status: "RELEASED", reason: "RELEASED", releasedAt: dropTime });
+  expect(
+    await db.studentContinuationAssignment.findUnique({
+      where: { id: joinedOne.assignmentId },
+    }),
+  ).toMatchObject({ status: "ASSIGNED", releasedAt: null });
+
+  // Peer tutee's published SessionPlan remains current (same planId, not invalidated).
+  await ensureSessionPlanningWindow(db, dropTime);
+  const after = await live();
+  expect(after).toHaveLength(1);
+  expect(after[0]!.planId).toBe(originalPlanId);
+  expect(
+    after[0]!.participants
+      .filter((person) => person.status === "SCHEDULED")
+      .map((person) => person.tuteeId),
+  ).toEqual(["one"]);
+  expect(
+    after[0]!.participants.find((person) => person.tuteeId === "two"),
+  ).toMatchObject({ status: "CANCELLED" });
+
+  // Next deadline-worker reconciliation sweep finds nothing drifted and sends no spurious notice.
+  expect(await reconcileStudentContinuations(db, dropTime)).toEqual({
+    released: 0,
+  });
+  expect(
+    await db.notification.count({
+      where: { event: "student_continuation_released" },
+    }),
+  ).toBe(0);
 });
 
 it("catches up a raw availability change, retains actual history, and sends a pending learner's ICS tombstone", async () => {
