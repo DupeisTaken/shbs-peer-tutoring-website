@@ -271,7 +271,12 @@ export const studentRouter = createTRPCRouter({
               mergedIntoId: null,
               recoveryVoidedAt: null,
             },
-            select: { studentId: true, tutorId: true, tuteeMember: true },
+            select: {
+              studentId: true,
+              tutorId: true,
+              tuteeMember: true,
+              tutorAccessRevoked: true,
+            },
           });
           if (!user) throw new TRPCError({ code: "NOT_FOUND" });
           const rows = await tx.policyAcceptance.findMany({
@@ -285,7 +290,10 @@ export const studentRouter = createTRPCRouter({
           const current = await Promise.all(
             applicablePolicySlugs(user)
               .concat(
-                user.tutorId && !user.tuteeMember && !user.studentId
+                user.tutorId &&
+                  !user.tutorAccessRevoked &&
+                  !user.tuteeMember &&
+                  !user.studentId
                   ? ["tutee-policy"]
                   : [],
               )

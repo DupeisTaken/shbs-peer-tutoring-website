@@ -13,8 +13,13 @@ import {
   executionParticipantId,
   executionPairingId,
   pairingEvidenceIds,
+  releaseDisbandedPairingReservations,
   supersededPairingIds,
 } from "./participant-execution";
+import {
+  lockSessionPlanning,
+  releaseSessionLegacyParticipation,
+} from "./session-planning";
 import {
   admitStudentRequestExecution,
   releaseStudentRequestExecution,
@@ -207,8 +212,11 @@ async function lockedRequest(tx: TransactionDb, id: string) {
   return row;
 }
 
-async function ownedRequest(tx: TransactionDb, userId: string, id: string) {
-  const row = await lockedRequest(tx, id);
+async function assertOwnedSurveyActor(
+  tx: TransactionDb,
+  userId: string,
+  id: string,
+) {
   const user = await tx.user.findUnique({ where: { id: userId } });
   if (
     !user ||
@@ -216,12 +224,38 @@ async function ownedRequest(tx: TransactionDb, userId: string, id: string) {
     user.suspendedAt ||
     user.mergedIntoId ||
     user.recoveryVoidedAt ||
-    !user.tuteeMember ||
-    !row.confirmedAt ||
+    !user.tuteeMember
+  )
+    throw new TRPCError({ code: "FORBIDDEN" });
+  const initial = await tx.studentSurvey.findUnique({ where: { id } });
+  if (
+    !initial?.confirmedAt ||
+    !initial.tuteeId ||
+    !(await ownedStudentIds(tx, userId)).includes(initial.tuteeId)
+  )
+    throw new TRPCError({ code: "FORBIDDEN" });
+  return initial;
+}
+
+async function ownedRequest(tx: TransactionDb, userId: string, id: string) {
+  // Verify actor eligibility and survey ownership BEFORE locking or checking
+  // term/state/deadline so nonexistent or foreign survey IDs never acquire
+  // foreign locks or leak existence/state via NOT_FOUND / PRECONDITION_FAILED.
+  const initial = await assertOwnedSurveyActor(tx, userId, id);
+  await lockStudentRequestReview(tx, initial);
+  await tx.$queryRaw`SELECT id FROM "Term" WHERE id = ${initial.intakeTermId} FOR SHARE`;
+  const row = await tx.studentSurvey.findUnique({ where: { id } });
+  if (
+    !row?.confirmedAt ||
     !row.tuteeId ||
     !(await ownedStudentIds(tx, userId)).includes(row.tuteeId)
   )
     throw new TRPCError({ code: "FORBIDDEN" });
+  const term = await tx.term.findUnique({ where: { id: row.intakeTermId } });
+  if (!term?.active || row.state !== "OPEN")
+    fail(
+      "This request is processed or belongs to an ended quarter. It cannot be reactivated.",
+    );
   await requirePolicy(tx, userId, "tutee-policy");
   return row;
 }
@@ -580,6 +614,11 @@ export async function recallStudentRequest(
 ) {
   await expireStudentRequests(db);
   return inTransaction(db, async (tx) => {
+    // Verify actor eligibility and survey ownership BEFORE resolving/acquiring
+    // checkpoint profile locks so unauthorized or cross-user probes never lock
+    // foreign account-profile:* / User rows or leak existence via P2025.
+    await assertOwnedSurveyActor(tx, userId, id);
+    await requireSchoolParticipation(tx, userId);
     const {
       withAutomaticRecoveryCheckpoint,
       resolveCheckpointProfileLockIds,
@@ -596,6 +635,9 @@ export async function recallStudentRequest(
     );
     await lockCheckpointActorAndProfiles(tx, userId, targetOwnerIds);
     await lockPolicy(tx, "tutee-policy");
+    // Re-verify under locks before checkpoint capture so concurrent demotion
+    // or ownership transfer fails uniformly with FORBIDDEN instead of P2025.
+    await assertOwnedSurveyActor(tx, userId, id);
     return withAutomaticRecoveryCheckpoint(
       tx,
       { adapter: "STUDENT_WORKFLOW", sourceId: id },
@@ -1131,10 +1173,17 @@ export async function reopenDroppedSubject(
 ) {
   await expireStudentRequests(db);
   return inTransaction(db, async (tx) => {
+    // Enforce actor eligibility and survey ownership BEFORE resolving or
+    // acquiring foreign account-profile:* / User FOR UPDATE locks.
+    await assertOwnedSurveyActor(tx, userId, id);
+    await requireSchoolParticipation(tx, userId);
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
-    const { withAutomaticRecoveryCheckpoint, resolveCheckpointProfileLockIds } =
-      await import("~/server/recovery/checkpoint");
+    const {
+      withAutomaticRecoveryCheckpoint,
+      resolveCheckpointProfileLockIds,
+      lockCheckpointActorAndProfiles,
+    } = await import("~/server/recovery/checkpoint");
     const prelockedIds = await resolveCheckpointProfileLockIds(
       tx,
       "STUDENT_WORKFLOW",
@@ -1142,42 +1191,12 @@ export async function reopenDroppedSubject(
       undefined,
       userId,
     );
-    for (const targetId of prelockedIds) {
-      await lockEntity(tx, `account-profile:${targetId}`);
-    }
-    const targetSet = new Set(prelockedIds);
-    const rowLockIds = [...new Set([...prelockedIds, userId])].sort();
-    for (const lockUserId of rowLockIds) {
-      if (targetSet.has(lockUserId)) {
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${lockUserId} FOR UPDATE`;
-      } else {
-        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${lockUserId} FOR SHARE`;
-      }
-    }
+    await lockCheckpointActorAndProfiles(tx, userId, prelockedIds);
     await lockPolicy(tx, "tutee-policy");
-    // Enforce actor eligibility and survey ownership BEFORE entering checkpoint
-    // capture so nonexistent or foreign survey IDs fail uniformly with FORBIDDEN
+    // Re-verify actor eligibility and survey ownership under locks BEFORE
+    // entering checkpoint capture so concurrent changes fail with FORBIDDEN
     // instead of leaking existence via raw P2025.
-    const actor = await tx.user.findUnique({ where: { id: userId } });
-    if (
-      !actor ||
-      actor.role === "VIEWER" ||
-      actor.suspendedAt ||
-      actor.mergedIntoId ||
-      actor.recoveryVoidedAt ||
-      !actor.tuteeMember
-    )
-      throw new TRPCError({ code: "FORBIDDEN" });
-    const preflightSurvey = await tx.studentSurvey.findUnique({
-      where: { id },
-      select: { id: true, tuteeId: true, confirmedAt: true },
-    });
-    if (
-      !preflightSurvey?.confirmedAt ||
-      !preflightSurvey.tuteeId ||
-      !(await ownedStudentIds(tx, userId)).includes(preflightSurvey.tuteeId)
-    )
-      throw new TRPCError({ code: "FORBIDDEN" });
+    await assertOwnedSurveyActor(tx, userId, id);
     return withAutomaticRecoveryCheckpoint(
       tx,
       { adapter: "STUDENT_WORKFLOW", sourceId: id },
@@ -1749,6 +1768,10 @@ export async function resolveStudentReview(
       { id: userId },
       async () => {
         if (!initial.surveyId) {
+          // Canonical order: participant checkpoint lock already holds catalogue ->
+          // planned-room-schedule -> session-planning; explicitly ensure session-planning
+          // precedes legacy-student:<tuteeId> before detaching membership and rooms.
+          await lockSessionPlanning(tx);
           await lockEntity(tx, `legacy-student:${initial.legacyTuteeId!}`);
           const review = await tx.studentRequestReview.findUniqueOrThrow({
             where: { id },
@@ -1766,6 +1789,7 @@ export async function resolveStudentReview(
             approve ? "APPROVE" : "DENY",
             id,
           );
+          const now = new Date();
           if (approve) {
             if (
               !review.pairingId ||
@@ -1809,6 +1833,17 @@ export async function resolveStudentReview(
               fail(
                 "The tutor assignment changed. Decline this outdated application.",
               );
+            await releaseSessionLegacyParticipation(
+              tx,
+              {
+                pairingId: review.pairingId,
+                tuteeId: review.legacyTuteeId!,
+                sourceTuteeId: review.legacyTuteeId!,
+                termId: review.legacyIntakeTermId!,
+              },
+              now,
+            );
+            await releaseDisbandedPairingReservations(tx, [review.pairingId]);
             if (
               !(await tx.pairingTutee.count({
                 where: {
@@ -1827,7 +1862,7 @@ export async function resolveStudentReview(
             where: { id },
             data: {
               state: approve ? "APPROVED" : "DENIED",
-              resolvedAt: new Date(),
+              resolvedAt: now,
               resolvedByUserId: userId,
             },
           });

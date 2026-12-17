@@ -632,6 +632,17 @@ const independentlyAudited = new Set([
   "historicalAcademics",
   "tutorHistory",
 ]);
+// Specific mutations that own their own transaction isolation boundary:
+// - `tutee.submitSignedInSurvey` runs Serializable recovery-draft adoption (with atomic
+//   domain `recordAudit`) followed by a post-commit RepeatableRead draft receipt lookup.
+// - `tutee.signedInSignupReceipt` is a read-only receipt lookup (ReadCommitted intent
+//   lookup followed by RepeatableRead draft read), omitting spurious NO_CHANGE audit rows
+//   on success while keeping ATTEMPT audit logging on failures.
+// Kept operation-scoped so other `tutee.*` mutations retain default runAuditedMutation wrapping.
+const independentlyAuditedOperations = new Set([
+  "tutee.submitSignedInSurvey",
+  "tutee.signedInSignupReceipt",
+]);
 // Credential rejection intentionally commits guessing counters, and a consumed proof
 // stays consumed even if a subsequent password conflict occurs. Preserve those boundaries.
 const credentialOperations = new Set([
@@ -678,7 +689,9 @@ export async function runAuditedMutation<T extends { ok: boolean }>(
 ): Promise<T> {
   const credentialOwned = credentialOperations.has(operation);
   const owned =
-    credentialOwned || independentlyAudited.has(operation.split(".")[0]!);
+    credentialOwned ||
+    independentlyAudited.has(operation.split(".")[0]!) ||
+    independentlyAuditedOperations.has(operation);
   const currentTransaction = databaseScope.getStore();
   const changes: Prisma.InputJsonObject[] = [];
   const queue = {
