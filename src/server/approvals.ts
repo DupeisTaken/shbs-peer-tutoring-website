@@ -1513,7 +1513,7 @@ export async function proposalTargets(
         message: "NAME_FIELD_POLICY_CHANGED",
       });
   }
-  if (operation === "program.setCaptcha") {
+  if (operation === "program.setCaptcha" && !options?.prelockedScope) {
     await lockEntity(client, "program:captcha");
   }
   if (operation === "program.setProfilePolicy") {
@@ -1531,9 +1531,14 @@ export async function proposalTargets(
         code: "BAD_REQUEST",
         message: "This field is locked or does not exist.",
       });
-    await lockEntity(client, "signup-fields");
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "signup-fields");
+    }
   }
-  if (operation === "program.setSignupContactOptions") {
+  if (
+    operation === "program.setSignupContactOptions" &&
+    !options?.prelockedScope
+  ) {
     await lockEntity(client, "signup-fields");
   }
   if (operation === "program.setEmailNotifications") {
@@ -1857,8 +1862,12 @@ export async function proposalTargets(
     operation === "studentWorkflow.setRequestInvalidity" &&
     typeof fields.id === "string"
   ) {
-    await lockEntity(client, "program:period");
-    await lockUsernameNamespace(client);
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
     const initial = await client.studentSurvey.findUnique({
       where: { id: fields.id },
       select: { id: true, email: true },
@@ -2281,10 +2290,14 @@ export async function proposalTargets(
       operation === "tutor.decideInterview") &&
     typeof fields.applicationId === "string"
   ) {
-    await lockUsernameNamespace(client);
+    if (!options?.prelockedScope) {
+      await lockUsernameNamespace(client);
+    }
     if (operation === "tutor.decideInterview") {
       const { lockPolicy } = await import("./policy-acceptance");
       await lockPolicy(client, "tutor-policy");
+      const { lockCatalogue } = await import("./qualifications");
+      await lockCatalogue(client);
     }
     const { lockApplicationReview } = await import("./request-invalidity");
     await lockApplicationReview(client, fields.applicationId);
@@ -3739,6 +3752,15 @@ export async function queueProposal(
           operation === "program.setNameFields"
         ) {
           await lockEntity(tx, "program:profile-policy");
+        }
+        if (operation === "program.setCaptcha") {
+          await lockEntity(tx, "program:captcha");
+        }
+        if (
+          operation === "program.setSignupField" ||
+          operation === "program.setSignupContactOptions"
+        ) {
+          await lockEntity(tx, "signup-fields");
         }
         if (
           operation === "program.setEmailNotifications" ||

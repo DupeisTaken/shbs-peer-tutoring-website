@@ -1,8 +1,13 @@
 import { z } from "zod";
 import type { DisciplinaryCard } from "../../../../generated/prisma";
 import { correctCardReview } from "~/server/corrections/card";
+import { executionParticipantId } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
-import { lockEntity, type TransactionDb } from "~/server/transactions";
+import {
+  lockLegacySignupReview,
+  lockStudentRequestReview,
+} from "~/server/request-review";
+import type { TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
 import type {
   CheckpointAdapter,
@@ -162,18 +167,81 @@ async function state(tx: TransactionDb, id: string) {
     }),
   };
 }
+/**
+ * Resolve raw + consolidated execution tutee IDs and acquire canonical two-phase
+ * locks before card/session-flag fences:
+ *   1. All `student-survey:<email>` advisory locks + `StudentSurvey FOR UPDATE`
+ *      in ascending `(email, surveyId, tuteeId)` order.
+ *   2. All `tutee:<id>` advisory locks + `Tutee FOR UPDATE` uniformly via
+ *      `lockLegacySignupReview` (which also maps PG `40001` serialization
+ *      conflicts to `TRPCError CONFLICT`) in ascending `tuteeId` order.
+ *
+ * Pre-locking both phases up front ensures `adapter.apply` -> `correctCardReview` /
+ * `correctAttendance` -> `syncPunishmentRemoval` only re-enters already-held locks
+ * and never inverts `student-survey:* -> tutee:*`, email ordering, ascending
+ * `tutee:*` / `Tutee FOR UPDATE` ordering, or `tutee:* -> card/session-flag`.
+ */
+export async function lockCorrectionTutees(
+  tx: TransactionDb,
+  rawTuteeIds: readonly string[],
+): Promise<string[]> {
+  const uniqueRaw = [...new Set(rawTuteeIds)].sort();
+  const allTuteeIds = new Set<string>(uniqueRaw);
+  if (
+    uniqueRaw.length > 0 &&
+    typeof tx.participantConsolidation?.findUnique === "function"
+  ) {
+    for (const rawId of uniqueRaw) {
+      allTuteeIds.add(await executionParticipantId(tx, "TUTEE", rawId));
+    }
+  }
+  const sortedTuteeIds = [...allTuteeIds].sort();
+  const surveys: Array<{ tuteeId: string; id: string; email: string }> = [];
+  if (typeof tx.studentSurvey?.findUnique === "function") {
+    for (const tuteeId of sortedTuteeIds) {
+      const survey = await tx.studentSurvey.findUnique({
+        where: { tuteeId },
+        select: { id: true, email: true },
+      });
+      if (survey) {
+        surveys.push({ tuteeId, id: survey.id, email: survey.email });
+      }
+    }
+  }
+  surveys.sort((left, right) => {
+    if (left.email !== right.email) return left.email < right.email ? -1 : 1;
+    if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+    return left.tuteeId < right.tuteeId
+      ? -1
+      : left.tuteeId > right.tuteeId
+        ? 1
+        : 0;
+  });
+  for (const survey of surveys) {
+    await lockStudentRequestReview(tx, survey);
+  }
+  for (const tuteeId of sortedTuteeIds) {
+    await lockLegacySignupReview(tx, tuteeId);
+  }
+  return sortedTuteeIds;
+}
+
 export const cardCheckpointAdapter: CheckpointAdapter = {
   id: "CARD",
   version: 1,
   sourceEntity: "DisciplinaryCard",
   directRoles: ["ADMIN", "HEAD"],
-  async lock(tx, id) {
+  async lock(tx, id, raw) {
     await lockCorrectionAssignments(tx);
     const card = await tx.disciplinaryCard.findUniqueOrThrow({
       where: { id },
       select: { tuteeId: true },
     });
-    await lockEntity(tx, `tutee:${card.tuteeId}`);
+    const saved = raw ? snapshot.parse(raw) : null;
+    await lockCorrectionTutees(tx, [
+      card.tuteeId,
+      ...(saved ? [saved.participant.id] : []),
+    ]);
     await tx.$queryRaw`SELECT id FROM "DisciplinaryCard" WHERE id=${id} FOR UPDATE`;
   },
   async capture(tx, id) {

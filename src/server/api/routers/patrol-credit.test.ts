@@ -12,6 +12,8 @@ import { reviewedLoginRetirement } from "~/test/person-combine-fixture";
 import * as credit from "~/server/crew/patrol-credit";
 import { recordCsv } from "~/lib/record-transfer";
 import * as transactions from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username";
+import { changeSchoolDeparture } from "~/server/school-departure";
 import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -299,12 +301,29 @@ it("waits for an in-flight correction before deciding whether its corrected inte
   const held = signal();
   const release = signal();
   const submitting = signal();
+  let correctionHolding = false;
+  const lockEntityOrig = transactions.lockEntity;
+  const entitySpy = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
+    if (
+      correctionHolding &&
+      (key === "program:period" ||
+        key === "identity:username-namespace" ||
+        key === `account-profile:${crewId}`)
+    ) {
+      submitting.resolve();
+    }
+    return lockEntityOrig(tx, key);
+  });
   const lockOwner = credit.lockPatrolCreditOwner;
   // Pause a real transaction after acquiring its account locks, before reserving new evidence.
   const spy = vi.spyOn(credit, "lockPatrolCreditOwner").mockImplementation(async (...args) => {
     if (!args[2]) submitting.resolve();
     const ids = await lockOwner(...args);
-    if (args[2]) { held.resolve(); await release.promise; }
+    if (args[2]) {
+      correctionHolding = true;
+      held.resolve();
+      await release.promise;
+    }
     return ids;
   });
   const correction = caller(headId, "HEAD").corrections.correctPatrol({
@@ -324,7 +343,10 @@ it("waits for an in-flight correction before deciding whether its corrected inte
     expect((await submission).hours).toBe(0);
     expect((await caller().crew.patrolConfig()).myHours).toBe(0.5);
   } finally {
-    release.resolve(); await Promise.allSettled([correction, ...(submission ? [submission] : [])]); spy.mockRestore();
+    release.resolve();
+    await Promise.allSettled([correction, ...(submission ? [submission] : [])]);
+    spy.mockRestore();
+    entitySpy.mockRestore();
   }
 });
 
@@ -451,3 +473,246 @@ it("does not treat explicit-null patrol credit as a wildcard for a different awa
   })).rejects.toThrow("This ID already exists with different values");
   expect(await db.patrol.findUnique({ where: { id: patrol.id } })).toEqual(patrol);
 });
+
+it("blocks patrol creation and credit when admin.setCrewStatus revokes crew status before submitPatrol acquires locks (#1285)", async () => {
+  const held = signal();
+  const release = signal();
+  const submitting = signal();
+  const lockEntityOrig = transactions.lockEntity;
+  let firstLock = true;
+  const spy = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
+    const pause = key === `account-profile:${crewId}` && firstLock;
+    if (pause) firstLock = false;
+    else if (
+      !firstLock &&
+      (key === "identity:username-namespace" ||
+        key === `account-profile:${crewId}`)
+    ) {
+      submitting.resolve();
+    }
+    await lockEntityOrig(tx, key);
+    if (pause) {
+      held.resolve();
+      await release.promise;
+    }
+  });
+  const revoking = caller(headId, "HEAD").admin.setCrewStatus({
+    userId: crewId,
+    status: "INACTIVE",
+  });
+  let submission: Promise<{ ok: true } | { error: unknown }> | undefined;
+  let completed = false;
+  try {
+    await held.promise;
+    submission = caller()
+      .crew.submitPatrol(input())
+      .then(
+        () => {
+          completed = true;
+          return { ok: true as const };
+        },
+        (error: unknown) => ({ error }),
+      );
+    await submitting.promise;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(completed).toBe(false);
+    release.resolve();
+    await revoking;
+    expect(await submission).toMatchObject({ error: { code: "FORBIDDEN" } });
+    expect(await db.patrol.count()).toBe(0);
+    expect(await db.patrolCreditWindow.count()).toBe(0);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([revoking, ...(submission ? [submission] : [])]);
+    spy.mockRestore();
+  }
+});
+
+it("blocks patrol creation and credit when school departure is confirmed before submitPatrol acquires locks (#1285)", async () => {
+  const held = signal();
+  const release = signal();
+  const submitting = signal();
+  const lockEntityOrig = transactions.lockEntity;
+  let firstLock = true;
+  const spy = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
+    const pause = key === `account-profile:${crewId}` && firstLock;
+    if (pause) firstLock = false;
+    else if (
+      !firstLock &&
+      (key === "program:period" ||
+        key === "identity:username-namespace" ||
+        key === `account-profile:${crewId}`)
+    ) {
+      submitting.resolve();
+    }
+    await lockEntityOrig(tx, key);
+    if (pause) {
+      held.resolve();
+      await release.promise;
+    }
+  });
+  const departing = changeSchoolDeparture(
+    db,
+    {
+      userId: crewId,
+      action: "GRADUATED",
+      expectedRevision: 0,
+      explanation: "Graduated before patrol",
+    },
+    headId,
+  );
+  let submission: Promise<{ ok: true } | { error: unknown }> | undefined;
+  let completed = false;
+  try {
+    await held.promise;
+    submission = caller()
+      .crew.submitPatrol(input())
+      .then(
+        () => {
+          completed = true;
+          return { ok: true as const };
+        },
+        (error: unknown) => ({ error }),
+      );
+    await submitting.promise;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(completed).toBe(false);
+    release.resolve();
+    await departing;
+    expect(await submission).toMatchObject({ error: { code: "FORBIDDEN" } });
+    expect(await db.patrol.count()).toBe(0);
+    expect(await db.patrolCreditWindow.count()).toBe(0);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([departing, ...(submission ? [submission] : [])]);
+    spy.mockRestore();
+  }
+});
+
+it("blocks patrol creation and credit when account merge retires the caller before submitPatrol acquires locks (#1285)", async () => {
+  const pair = { survivorId: crewId, duplicateId: otherId };
+  const combineInput = await reviewedLoginRetirement(db, pair, password);
+  const held = signal();
+  const release = signal();
+  const submitting = signal();
+  const lockEntityOrig = transactions.lockEntity;
+  let firstLock = true;
+  const spy = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
+    const pause = key === `account-profile:${otherId}` && firstLock;
+    if (pause) firstLock = false;
+    else if (
+      !firstLock &&
+      (key === "program:period" ||
+        key === "identity:username-namespace" ||
+        key === `account-profile:${otherId}`)
+    ) {
+      submitting.resolve();
+    }
+    await lockEntityOrig(tx, key);
+    if (pause) {
+      held.resolve();
+      await release.promise;
+    }
+  });
+  const combining = caller(headId, "HEAD").personCombine.combine(combineInput);
+  let submission: Promise<{ ok: true } | { error: unknown }> | undefined;
+  let completed = false;
+  try {
+    await held.promise;
+    submission = caller(otherId)
+      .crew.submitPatrol(input())
+      .then(
+        () => {
+          completed = true;
+          return { ok: true as const };
+        },
+        (error: unknown) => ({ error }),
+      );
+    await submitting.promise;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(completed).toBe(false);
+    release.resolve();
+    await combining;
+    expect(await submission).toMatchObject({ error: { code: "FORBIDDEN" } });
+    expect(await db.patrol.count()).toBe(0);
+    expect(await db.patrolCreditWindow.count()).toBe(0);
+  } finally {
+    release.resolve();
+    await Promise.allSettled([combining, ...(submission ? [submission] : [])]);
+    spy.mockRestore();
+  }
+});
+
+it.each(["suspend", "void", "disable-crew-feature"] as const)(
+  "blocks patrol creation and credit when concurrent %s commits before submitPatrol acquires locks (#1285)",
+  async (kind) => {
+    const held = signal();
+    const release = signal();
+    const submitting = signal();
+    const lockEntityOrig = transactions.lockEntity;
+    let writerHolding = false;
+    const spy = vi.spyOn(transactions, "lockEntity").mockImplementation(async (tx, key) => {
+      if (
+        writerHolding &&
+        (key === "program:period" ||
+          key === "identity:username-namespace" ||
+          key === `account-profile:${crewId}`)
+      ) {
+        submitting.resolve();
+      }
+      return lockEntityOrig(tx, key);
+    });
+    const mutating = transactions.inTransaction(db, async (tx) => {
+      await transactions.lockEntity(tx, "program:period");
+      await lockUsernameNamespace(tx);
+      await transactions.lockEntity(tx, `account-profile:${crewId}`);
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${crewId} FOR UPDATE`;
+      writerHolding = true;
+      held.resolve();
+      await release.promise;
+      if (kind === "suspend") {
+        await tx.user.update({
+          where: { id: crewId },
+          data: { suspendedAt: new Date() },
+        });
+      } else if (kind === "void") {
+        await tx.user.update({
+          where: { id: crewId },
+          data: { recoveryVoidedAt: new Date() },
+        });
+      } else {
+        await tx.programFeature.upsert({
+          where: { key: "CREW" },
+          create: { key: "CREW", enabled: false },
+          update: { enabled: false },
+        });
+      }
+    });
+    let submission: Promise<{ ok: true } | { error: unknown }> | undefined;
+    let completed = false;
+    try {
+      await held.promise;
+      submission = caller()
+        .crew.submitPatrol(input())
+        .then(
+          () => {
+            completed = true;
+            return { ok: true as const };
+          },
+          (error: unknown) => ({ error }),
+        );
+      await submitting.promise;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(completed).toBe(false);
+      release.resolve();
+      await mutating;
+      expect(await submission).toMatchObject({ error: { code: "FORBIDDEN" } });
+      expect(await db.patrol.count()).toBe(0);
+      expect(await db.patrolCreditWindow.count()).toBe(0);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([mutating, ...(submission ? [submission] : [])]);
+      spy.mockRestore();
+    }
+  },
+);
