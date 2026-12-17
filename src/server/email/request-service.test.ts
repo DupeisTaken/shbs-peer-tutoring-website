@@ -120,6 +120,20 @@ it.each([
       // so this test reaches the transport privacy boundary rather than its gate.
       data: { emailInfo: true, emailMessages: true, emailReviewRequests: true },
     });
+    if (event === "interview_scheduled") {
+      // Tutor-only interview notices require an active linked tutor record (#1312).
+      await db.tutor.create({
+        data: {
+          id: "service-admin-tutor",
+          englishName: "Stored ADMIN",
+          status: "ACTIVE",
+        },
+      });
+      await db.user.update({
+        where: { id: actor.id },
+        data: { tutorId: "service-admin-tutor" },
+      });
+    }
     await db.accountEmail.upsert({
       where: { email: "admin@example.test" },
       update: { verifiedAt: new Date() },

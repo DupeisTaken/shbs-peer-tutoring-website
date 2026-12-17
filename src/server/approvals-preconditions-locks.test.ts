@@ -705,6 +705,12 @@ function makeSyntheticDb(): PrismaClient {
       deleteMany: vi.fn(async () => ({ count: 0 })),
       createMany: vi.fn(async () => ({ count: 1 })),
     },
+    historyRowOwnership: {
+      findUnique: vi.fn(async () => null),
+    },
+    personCombineReceipt: {
+      findMany: vi.fn(async () => []),
+    },
     policyDocument: {
       findMany: vi.fn(async ({ where }: { where?: { slug?: string } } = {}) =>
         POLICY_DOCUMENTS.filter(
@@ -804,6 +810,7 @@ function makeSyntheticDb(): PrismaClient {
       findMany: vi.fn(async () => []),
     },
     tutorProfileOwnership: {
+      findUnique: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
     },
     studentProfileOwnership: {

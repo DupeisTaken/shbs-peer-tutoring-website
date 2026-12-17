@@ -20,7 +20,12 @@ import { renderEmail } from "./template";
 import { verifyUnsubscribeToken } from "./unsubscribe-token";
 import { unsubscribeFromEmail } from "./unsubscribe";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
-import { finishIdentityNotice } from "./identity-notice-admission";
+import {
+  admitIdentityNotice,
+  finishIdentityNotice,
+} from "./identity-notice-admission";
+import { notifyTutors } from "~/server/notifications/core";
+import { notificationInAppEvent } from "~/lib/notification-details";
 
 const uid = "email192-synthetic";
 async function causalNotice() {
@@ -825,50 +830,298 @@ it("claims security and review mail ahead of older bulk info rows (#1005)", asyn
   ).toBe(2);
 });
 
-it.each(["interview_scheduled", "interview_panel_assigned"] as const)(
-  "skips %s email delivery when tutorAccessRevoked is true while still delivering ordinary info mail (#1016)",
+it.each([
+  "interview_panel_assigned",
+  "interview_scheduled",
+  "interview_votes_ready",
+] as const)(
+  "withholds %s in-app notifications and email deliveries from departed, inactive, revoked, and VIEWER panelists while delivering to active participating panelists and preserving non-interview mail (#1016, #1312)",
   async (event) => {
-    await db.user.update({
-      where: { id: uid },
-      data: { tutorAccessRevoked: true, emailSecondaryRecipients: false },
-    });
-    // Updating tutorAccessRevoked fires the account-change mail trigger; clear
-    // that unrelated notice so only the two synthetic deliveries are tested.
-    await db.emailDelivery.deleteMany({ where: { userId: uid } });
-    const interviewRow = await db.emailDelivery.create({
-      data: {
-        userId: uid,
-        category: "info",
-        recipient: "email192@example.test",
-        event,
+    const cases = [
+      {
+        key: "active-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "ACTIVE" as const,
+        tutorAccessRevoked: false,
+        departureReason: null as string | null,
+        createDepartureRow: false,
+        expectedInterviewDelivery: true,
       },
-    });
-    const ordinaryRow = await db.emailDelivery.create({
-      data: {
-        userId: uid,
-        category: "info",
-        recipient: "email192@example.test",
-        event: "program_update",
+      {
+        key: "returned-panelist",
+        role: "ADMIN" as const,
+        tutorStatus: "ACTIVE" as const,
+        tutorAccessRevoked: false,
+        departureReason: null as string | null,
+        createDepartureRow: true,
+        expectedInterviewDelivery: true,
       },
-    });
-    await deliverNotifications();
-    expect(mail.send).toHaveBeenCalledTimes(1);
-    expect(mail.send.mock.calls[0]?.[0].messageId).toBe(
-      `<account-notice-${ordinaryRow.id}@shbs-notifications>`,
-    );
-    expect(
-      (
-        await db.emailDelivery.findUniqueOrThrow({
-          where: { id: interviewRow.id },
-        })
-      ).status,
-    ).toBe("SKIPPED");
-    expect(
-      (
-        await db.emailDelivery.findUniqueOrThrow({
-          where: { id: ordinaryRow.id },
-        })
-      ).status,
-    ).toBe("SENT");
+      {
+        key: "graduated-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "GRADUATED" as const,
+        tutorAccessRevoked: false,
+        departureReason: "GRADUATED",
+        createDepartureRow: true,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "transferred-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "TRANSFERRED" as const,
+        tutorAccessRevoked: false,
+        departureReason: "TRANSFERRED",
+        createDepartureRow: true,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "departed-stale-tutor-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "ACTIVE" as const,
+        tutorAccessRevoked: false,
+        departureReason: "GRADUATED",
+        createDepartureRow: true,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "opted-out-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "OPTED_OUT" as const,
+        tutorAccessRevoked: false,
+        departureReason: null as string | null,
+        createDepartureRow: false,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "archived-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "ARCHIVED" as const,
+        tutorAccessRevoked: false,
+        departureReason: null as string | null,
+        createDepartureRow: false,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "revoked-panelist",
+        role: "TUTOR" as const,
+        tutorStatus: "ACTIVE" as const,
+        tutorAccessRevoked: true,
+        departureReason: null as string | null,
+        createDepartureRow: false,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "viewer-revoked-panelist",
+        role: "VIEWER" as const,
+        tutorStatus: "ACTIVE" as const,
+        tutorAccessRevoked: true,
+        departureReason: null as string | null,
+        createDepartureRow: false,
+        expectedInterviewDelivery: false,
+      },
+      {
+        key: "viewer-unlinked",
+        role: "VIEWER" as const,
+        tutorStatus: null,
+        tutorAccessRevoked: false,
+        departureReason: null as string | null,
+        createDepartureRow: false,
+        expectedInterviewDelivery: false,
+      },
+    ];
+
+    const createdUserIds: string[] = [];
+    const createdTutorIds: string[] = [];
+    try {
+      for (const item of cases) {
+        const hasTutor = item.tutorStatus !== null;
+        const tutorId = hasTutor ? `r4-1312-tutor-${item.key}` : null;
+        const userId = `r4-1312-user-${item.key}`;
+        const email = `r4-1312-${item.key}@example.test`;
+        if (tutorId && item.tutorStatus) {
+          createdTutorIds.push(tutorId);
+          await db.tutor.create({
+            data: {
+              id: tutorId,
+              englishName: `Synthetic ${item.key}`,
+              status: item.tutorStatus,
+            },
+          });
+        }
+        createdUserIds.push(userId);
+        await db.user.create({
+          data: {
+            id: userId,
+            email,
+            role: item.role,
+            ...(tutorId ? { tutorId } : {}),
+            tutorAccessRevoked: item.tutorAccessRevoked,
+            emailVerifiedAt: new Date(),
+            emailInfo: true,
+            emailSecondaryRecipients: false,
+          },
+        });
+        await db.accountEmail.upsert({
+          where: { email },
+          update: { verifiedAt: new Date() },
+          create: {
+            userId,
+            email,
+            verifiedAt: new Date(),
+          },
+        });
+        if (item.createDepartureRow) {
+          await db.schoolDeparture.create({
+            data: {
+              userId,
+              reason: item.departureReason,
+              source: "HEAD",
+            },
+          });
+        }
+      }
+
+      // Clear any account-change trigger rows created while seeding fixtures.
+      await db.emailDelivery.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await db.notification.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+
+      // 1. In-app fanout via notifyTutors must reach ONLY active participating panelists
+      // (and for non-inAppOnly events, the DB trigger must only enqueue EmailDelivery
+      // rows for those same active participating panelists).
+      await notifyTutors(
+        createdTutorIds,
+        {
+          ...notificationInAppEvent(event, undefined, {
+            en: "Applicant Alex interview update.",
+            zh: "申请人 Alex 面试更新。",
+          }),
+          title: "Interview update",
+          body: "Applicant Alex",
+          link: "/schedule#tutor-interviews",
+          ...(event === "interview_votes_ready" ? { inAppOnly: true } : {}),
+        },
+        db,
+      );
+      const expectedActiveUserIds = cases
+        .filter((item) => item.expectedInterviewDelivery)
+        .map((item) => `r4-1312-user-${item.key}`)
+        .sort();
+      const inAppNotices = await db.notification.findMany({
+        where: { userId: { in: createdUserIds }, event },
+        select: { userId: true },
+        orderBy: { userId: "asc" },
+      });
+      expect(inAppNotices.map((row) => row.userId)).toEqual(
+        expectedActiveUserIds,
+      );
+      const triggerDeliveries = await db.emailDelivery.findMany({
+        where: { userId: { in: createdUserIds }, event },
+        select: { userId: true },
+        orderBy: { userId: "asc" },
+      });
+      expect(triggerDeliveries.map((row) => row.userId)).toEqual(
+        event === "interview_votes_ready" ? [] : expectedActiveUserIds,
+      );
+      await db.emailDelivery.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+
+      // 2. Outbound EmailDelivery rows (e.g. queued before status/departure/role change)
+      // must be SKIPPED for every ineligible former panelist while active panelists still
+      // receive interview mail and ineligible accounts still receive non-interview mail.
+      const interviewDeliveryIds = new Map<string, string>();
+      const ordinaryDeliveryIds = new Map<string, string>();
+      for (const item of cases) {
+        const userId = `r4-1312-user-${item.key}`;
+        const recipient = `r4-1312-${item.key}@example.test`;
+        const interviewRow = await db.emailDelivery.create({
+          data: {
+            userId,
+            category: "info",
+            recipient,
+            event,
+          },
+        });
+        const ordinaryRow = await db.emailDelivery.create({
+          data: {
+            userId,
+            category: "info",
+            recipient,
+            event: "school_departure_updated",
+          },
+        });
+        interviewDeliveryIds.set(item.key, interviewRow.id);
+        ordinaryDeliveryIds.set(item.key, ordinaryRow.id);
+      }
+
+      await deliverNotifications(50);
+
+      const sentMessageIds = new Set(
+        mail.send.mock.calls.map((call) => call[0]?.messageId),
+      );
+      for (const item of cases) {
+        const interviewId = interviewDeliveryIds.get(item.key)!;
+        const ordinaryId = ordinaryDeliveryIds.get(item.key)!;
+        const interviewRow = await db.emailDelivery.findUniqueOrThrow({
+          where: { id: interviewId },
+        });
+        const ordinaryRow = await db.emailDelivery.findUniqueOrThrow({
+          where: { id: ordinaryId },
+        });
+        expect(interviewRow.status).toBe(
+          item.expectedInterviewDelivery ? "SENT" : "SKIPPED",
+        );
+        expect(
+          sentMessageIds.has(`<account-notice-${interviewId}@shbs-notifications>`),
+        ).toBe(item.expectedInterviewDelivery);
+        expect(ordinaryRow.status).toBe("SENT");
+        expect(
+          sentMessageIds.has(`<account-notice-${ordinaryId}@shbs-notifications>`),
+        ).toBe(true);
+      }
+
+      // 3. Real-DB admitIdentityNotice re-verifies role, schoolDeparture, tutorAccessRevoked,
+      // and tutor.status inside the admission transaction (closing any TOCTOU window).
+      const lease = new Date(Date.now() + 300_000);
+      for (const item of cases) {
+        const userId = `r4-1312-user-${item.key}`;
+        const recipient = `r4-1312-${item.key}@example.test`;
+        const leasedRow = await db.emailDelivery.create({
+          data: {
+            userId,
+            category: "info",
+            recipient,
+            event,
+            leaseUntil: lease,
+          },
+        });
+        const attempt = await admitIdentityNotice(db, leasedRow.id, lease, null);
+        if (item.expectedInterviewDelivery) {
+          expect(attempt).toBeTruthy();
+        } else {
+          expect(attempt).toBeNull();
+          expect(
+            (
+              await db.emailDelivery.findUniqueOrThrow({
+                where: { id: leasedRow.id },
+              })
+            ).status,
+          ).toBe("CANCELLED");
+        }
+      }
+    } finally {
+      await db.emailDelivery.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await db.notification.deleteMany({
+        where: { userId: { in: createdUserIds } },
+      });
+      await db.user.deleteMany({ where: { id: { in: createdUserIds } } });
+      await db.tutor.deleteMany({ where: { id: { in: createdTutorIds } } });
+    }
   },
 );
