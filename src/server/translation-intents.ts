@@ -219,7 +219,10 @@ async function validateFirstDestination(
   operation: TranslationOperation,
   business: Record<string, unknown>,
 ) {
-  await requireTranslationLocale(tx, String(business.locale));
+  await requireTranslationLocale(
+    tx,
+    typeof business.locale === "string" ? business.locale : "",
+  );
   if (operation === "home.setContent" && !isHomeFieldKey(String(business.key)))
     throw new TRPCError({
       code: "BAD_REQUEST",
@@ -290,6 +293,10 @@ export async function dispatchTranslationWrite(options: {
             message:
               "Translation authority changed. Start a new request with the current submission mode.",
           });
+        await requireTranslationLocale(
+          tx,
+          typeof business.locale === "string" ? business.locale : "",
+        );
         return (
           await work(tx, {
             ...session,

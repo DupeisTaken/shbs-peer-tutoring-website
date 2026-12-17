@@ -18,6 +18,7 @@ import {
   policyLockKey,
   policySlugSchema,
   publicSignupPolicy,
+  publishedPolicy,
   requirePolicy,
 } from "./policy-acceptance";
 const client = (findMany: unknown) =>
@@ -129,6 +130,83 @@ it("defaults requirePolicy to the self-directed message and supports custom thir
     code: "PRECONDITION_FAILED",
     message:
       "Every participating tutee must read and accept the current tutee policy before formal scheduling.",
+  });
+});
+
+it("publishedPolicy excludes orphaned custom-locale PolicyDocument rows from consent hashes and publicSignupPolicy (#1261)", async () => {
+  const enDoc = {
+    locale: "en",
+    title: "Policy EN",
+    body: "Published English policy",
+    version: "1",
+  };
+  const activeCustomDoc = {
+    locale: "pt-br",
+    title: "Política PT",
+    body: "Política publicada",
+    version: "1",
+  };
+  const orphanedCustomDoc = {
+    locale: "zz",
+    title: "Orphaned ZZ",
+    body: "Deleted language body",
+    version: "1",
+  };
+
+  const builtinLanguageLookup = vi.fn();
+  const builtinOnly = await publishedPolicy(
+    {
+      policyDocument: { findMany: vi.fn().mockResolvedValue([enDoc]) },
+      language: { findMany: builtinLanguageLookup },
+    } as unknown as TransactionDb,
+    "tutee-policy",
+  );
+  // Built-in-only policy documents never issue an extra Language table query.
+  expect(builtinLanguageLookup).not.toHaveBeenCalled();
+
+  const withOrphanOnly = await publishedPolicy(
+    {
+      policyDocument: {
+        findMany: vi.fn().mockResolvedValue([enDoc, orphanedCustomDoc]),
+      },
+      language: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as TransactionDb,
+    "tutee-policy",
+  );
+  expect(withOrphanOnly?.documents).toEqual([enDoc]);
+  expect(withOrphanOnly?.revision).toBe(builtinOnly?.revision);
+
+  const withActiveAndOrphan = await publishedPolicy(
+    {
+      policyDocument: {
+        findMany: vi
+          .fn()
+          .mockResolvedValue([enDoc, activeCustomDoc, orphanedCustomDoc]),
+      },
+      language: {
+        findMany: vi.fn().mockResolvedValue([{ code: "pt-br" }]),
+      },
+    } as unknown as TransactionDb,
+    "tutee-policy",
+  );
+  expect(withActiveAndOrphan?.documents).toEqual([enDoc, activeCustomDoc]);
+  expect(withActiveAndOrphan?.revision).not.toBe(builtinOnly?.revision);
+
+  // Requesting the orphaned locale on publicSignupPolicy falls back to English.
+  const signupDoc = await publicSignupPolicy(
+    {
+      policyDocument: {
+        findMany: vi.fn().mockResolvedValue([enDoc, orphanedCustomDoc]),
+      },
+      language: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as TransactionDb,
+    "tutee-policy",
+    "zz",
+  );
+  expect(signupDoc).toMatchObject({
+    locale: "en",
+    title: "Policy EN",
+    revision: builtinOnly?.revision,
   });
 });
 

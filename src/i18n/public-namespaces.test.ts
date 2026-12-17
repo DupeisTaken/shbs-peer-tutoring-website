@@ -2,7 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+import type { AbstractIntlMessages } from "next-intl";
+import de from "../../messages/de.json";
+import el from "../../messages/el.json";
 import en from "../../messages/en.json";
+import es from "../../messages/es.json";
+import fr from "../../messages/fr.json";
+import ja from "../../messages/ja.json";
+import ko from "../../messages/ko.json";
+import zh from "../../messages/zh.json";
 import { tuteePeriodMessages } from "~/app/student/period-messages";
 import {
   ACCOUNT_REVIEW_CLIENT_MESSAGE_NAMESPACES,
@@ -236,7 +244,9 @@ function collectClientNamespaces(
       }
     }
 
-    for (const imp of src.matchAll(/(?:from|import)\s+["']([^"']+)["']/g)) {
+    for (const imp of src.matchAll(
+      /(?:from|import)\s*\(?\s*["']([^"']+)["']/g,
+    )) {
       const target = resolveImport(file, imp[1]!);
       if (target && !visited.has(target) && !skipFiles.has(target)) {
         queue.push(target);
@@ -262,11 +272,14 @@ it("includes every client translation namespace reachable from signed-in non-adm
     new Set(["(admin)", "my-account", "ui-gallery", "api"]),
   );
   // TuteePersonalView is wrapped in MergedIntlProvider(pickAccountReviewClientMessages) in student/layout.tsx.
+  // ManagementActions is only mounted by SchoolDepartureEditor on /my-account, un-enrolled /student, and /admin
+  // (never by DepartureBanner on /dashboard or enrolled /student).
   const required = collectClientNamespaces(
     nonAdminEntries,
     new Set([
       "src/app/student/personal-view.tsx",
       "src/app/_components/save-notifications.tsx",
+      "src/app/_components/management-actions.tsx",
     ]),
   );
 
@@ -319,4 +332,213 @@ it("reconstructs the full catalog in AdminLayout and keeps TuteeLayout semester 
   ]);
   expect(Object.keys(semesterOverride)).toEqual(["workflow"]);
   expect(JSON.stringify(semesterOverride).length).toBeLessThan(12_000);
+});
+
+function mergeMessageMaps(
+  parent: AbstractIntlMessages,
+  overrides: AbstractIntlMessages,
+): AbstractIntlMessages {
+  const merged: AbstractIntlMessages = { ...parent };
+  for (const [key, value] of Object.entries(overrides)) {
+    const existing = merged[key];
+    if (
+      existing &&
+      typeof existing === "object" &&
+      !Array.isArray(existing) &&
+      value &&
+      typeof value === "object" &&
+      !Array.isArray(value)
+    ) {
+      merged[key] = mergeMessageMaps(existing, value);
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
+}
+
+function getNestedMessage(
+  messages: AbstractIntlMessages,
+  keyPath: string,
+): unknown {
+  let current: unknown = messages;
+  for (const segment of keyPath.split(".")) {
+    if (
+      !current ||
+      typeof current !== "object" ||
+      Array.isArray(current) ||
+      !Object.hasOwn(current, segment)
+    ) {
+      return undefined;
+    }
+    current = (current as Record<string, unknown>)[segment];
+  }
+  return current;
+}
+
+const ALL_BUNDLED_CATALOGS = [
+  ["en", en],
+  ["zh", zh],
+  ["es", es],
+  ["ja", ja],
+  ["ko", ko],
+  ["el", el],
+  ["de", de],
+  ["fr", fr],
+] as const;
+
+const REQUIRED_ACCOUNT_REVIEW_KEYS = [
+  // EmailPreferences (AccountSettings)
+  "notificationLocks.reload",
+  "notificationLocks.loadFailed",
+  // RoomBlockReview (ApprovalReviewDetails)
+  "admin.rooms.noReason",
+  "admin.rooms.reviewUnavailable",
+  "admin.rooms.reviewSummary",
+  "admin.rooms.reviewRoom",
+  "admin.rooms.reviewRoomUnavailable",
+  "admin.rooms.reviewRemove",
+  "admin.rooms.reviewCurrent",
+  "admin.rooms.reviewProposed",
+  // ProgramRefreshEffects & NextRecruitmentReview (ApprovalReviewDetails)
+  "admin.program.features.on",
+  "admin.program.features.off",
+  "admin.program.effectTutees",
+  "admin.program.effectPairings",
+  "admin.program.effectReactivate",
+  "admin.program.effectHoursReset",
+  "admin.program.effectHoursKeep",
+  // AnnouncementAudience review (ApprovalReviewDetails)
+  "admin.announcements.recipients.button",
+  "admin.announcements.recipients.include",
+  "admin.announcements.recipients.exclude",
+  "admin.announcements.recipients.mode",
+  "admin.announcements.recipients.grades",
+  "admin.announcements.recipients.statuses",
+  "admin.announcements.recipients.subjects",
+  "admin.announcements.recipients.assignment",
+  "admin.announcements.recipients.all",
+  "admin.announcements.recipients.filtered",
+  "admin.announcements.recipients.specific",
+  "admin.announcements.recipients.any",
+  "admin.announcements.recipients.with",
+  "admin.announcements.recipients.without",
+  // Signed-in admin leaves preserved across deep merge
+  "admin.users.roles.ADMIN",
+  "admin.cards.reviewStatus.VALID",
+  "admin.adjustments.typeLabel.EXTRA",
+] as const;
+
+it("includes all EmailPreferences and ApprovalReviewDetails keys in /my-account and un-enrolled /student bundles across all catalogs while keeping admin-only keys stripped (#1296)", () => {
+  for (const [locale, catalog] of ALL_BUNDLED_CATALOGS) {
+    const full = catalog as unknown as AbstractIntlMessages;
+    const signedIn = pickSignedInClientMessages(full);
+    const accountReview = pickAccountReviewClientMessages(full);
+    const merged = mergeMessageMaps(signedIn, accountReview);
+
+    for (const keyPath of REQUIRED_ACCOUNT_REVIEW_KEYS) {
+      const expected = getNestedMessage(full, keyPath);
+      expect(expected, `${locale}: expected ${keyPath} in catalog`).toBeDefined();
+      expect(
+        getNestedMessage(merged, keyPath),
+        `${locale}: missing ${keyPath} in account-review merged bundle`,
+      ).toEqual(expected);
+    }
+
+    // Unrelated admin-only namespaces must stay excluded from /my-account and /student.
+    for (const strippedNamespace of [
+      "adminNavigation",
+      "applicationAccountSetup",
+      "applicationIdentity",
+      "auditFilters",
+      "checkpointRecovery",
+      "combineAccounts",
+      "corrections",
+      "courseCatalogue",
+      "courseGroups",
+      "legacySignupDecline",
+      "monthlyHours",
+      "pastTutors",
+      "personHistoryCorrection",
+      "personPartition",
+      "personParticipation",
+      "personParticipationTransfer",
+      "policyHistory",
+      "profileCorrection",
+      "programEmail",
+      "programTimeZone",
+      "recordInspector",
+      "recordTransfer",
+      "rosterSearch",
+      "saveErrors",
+      "saveNotifications",
+      "schoolHours",
+      "tuteeDetails",
+      "tutorDetails",
+      "userMultiFilters",
+      "usersDirectory",
+    ]) {
+      expect(
+        Object.hasOwn(accountReview, strippedNamespace),
+        `${locale}: ${strippedNamespace} must not leak in accountReview`,
+      ).toBe(false);
+      expect(
+        Object.hasOwn(merged, strippedNamespace),
+        `${locale}: ${strippedNamespace} must not leak in merged /my-account bundle`,
+      ).toBe(false);
+    }
+
+    // Unrelated admin-only leaves inside partially shared namespaces must also stay stripped.
+    for (const strippedPath of [
+      "notificationLocks.deliveryTab",
+      "notificationLocks.requiredTab",
+      "notificationLocks.readOnly",
+      "notificationLocks.save",
+      "admin.rooms.addRoom",
+      "admin.rooms.deleteRoom",
+      "admin.rooms.bulkAddTitle",
+      "admin.rooms.adminHelp",
+      "admin.program.refreshButton",
+      "admin.program.modalTitle",
+      "admin.program.publicQr",
+      "admin.program.signupWindow",
+      "admin.announcements.recipients.overrideHelp",
+      "admin.announcements.recipients.search",
+      "admin.announcements.recipients.frozenCount",
+      "admin.announcements.recipients.legacy",
+      "admin.audit",
+      "admin.tutors",
+      "admin.policies",
+      "admin.reports",
+      "admin.landing",
+    ]) {
+      expect(
+        getNestedMessage(merged, strippedPath),
+        `${locale}: ${strippedPath} must stay stripped`,
+      ).toBeUndefined();
+    }
+
+    // Standard signed-in routes (/dashboard, /schedule) still avoid shipping account-review leaves.
+    expect(Object.hasOwn(signedIn, "notificationLocks")).toBe(false);
+    expect(getNestedMessage(signedIn, "admin.rooms")).toBeUndefined();
+    expect(getNestedMessage(signedIn, "admin.program")).toBeUndefined();
+    expect(getNestedMessage(signedIn, "admin.announcements")).toBeUndefined();
+  }
+
+  // Empty/partial catalogs must not synthesize empty namespace shells.
+  expect(pickAccountReviewClientMessages({})).toEqual({});
+
+  // Static import-graph check for /my-account and un-enrolled /student (including dynamic imports).
+  const accountReviewRequired = collectClientNamespaces(
+    ["src/app/my-account/page.tsx", "src/app/student/personal-view.tsx"],
+    new Set(["src/app/_components/save-notifications.tsx"]),
+  );
+  const enMerged = mergeMessageMaps(
+    pickSignedInClientMessages(en),
+    pickAccountReviewClientMessages(en),
+  );
+  const missingNamespaces = [...accountReviewRequired]
+    .filter((ns) => !Object.hasOwn(enMerged, ns))
+    .sort();
+  expect(missingNamespaces).toEqual([]);
 });
