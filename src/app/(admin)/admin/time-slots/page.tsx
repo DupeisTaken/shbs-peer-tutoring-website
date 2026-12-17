@@ -56,11 +56,46 @@ function validSlotDraft(draft: typeof EMPTY) {
   );
 }
 
+type ExpectedSlot = {
+  label: string;
+  dayOfWeek: number;
+  startMin: number;
+  endMin: number;
+  active: boolean;
+};
+
 type SlotDraft = typeof EMPTY & {
   id: string;
   active: boolean;
   preserveHistory: boolean;
+  expectedSlot: ExpectedSlot;
 };
+
+function buildSlotDraft(slot: {
+  id: string;
+  label: string;
+  dayOfWeek: number;
+  startMin: number;
+  endMin: number;
+  active: boolean;
+}): SlotDraft {
+  return {
+    id: slot.id,
+    label: slot.label,
+    dayOfWeek: slot.dayOfWeek,
+    startTime: minToHm(slot.startMin),
+    endTime: minToHm(slot.endMin),
+    active: slot.active,
+    preserveHistory: true,
+    expectedSlot: {
+      label: slot.label,
+      dayOfWeek: slot.dayOfWeek,
+      startMin: slot.startMin,
+      endMin: slot.endMin,
+      active: slot.active,
+    },
+  };
+}
 
 export default function TimeSlotsPage() {
   const t = useTranslations();
@@ -112,6 +147,21 @@ export default function TimeSlotsPage() {
     enabled: !denied,
   });
   const section = t("admin.timeslots.title");
+  const [form, setForm] = useState(EMPTY);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editing, setEditing] = useState<SlotDraft | null>(null);
+  const [editConflictKind, setEditConflictKind] = useState<
+    "CONFLICT" | "NOT_FOUND" | null
+  >(null);
+  const [reloadingEdit, setReloadingEdit] = useState(false);
+  const [reloadEditFailed, setReloadEditFailed] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [synchronizing, setSynchronizing] = useState(false);
+  const admitted = useRef(false);
+  const reloadAdmitted = useRef(false);
+  const recoveringRef = useRef(false);
+  const editSessionRef = useRef(0);
+  const acceptedTarget = useRef<"create" | "edit" | null>(null);
   const readFeedback = (
     <QueryFeedback
       hasData={slots.data !== undefined}
@@ -126,16 +176,16 @@ export default function TimeSlotsPage() {
         { section },
       )}
       retryLabel={t("managementRecovery.retry", { section })}
-      onRetry={() => void slots.refetch()}
+      onRetry={() => {
+        void slots
+          .refetch()
+          .then((result) => {
+            if (result.isSuccess) setReloadEditFailed(false);
+          })
+          .catch(() => undefined);
+      }}
     />
   );
-  const [form, setForm] = useState(EMPTY);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editing, setEditing] = useState<SlotDraft | null>(null);
-  const [refreshFailed, setRefreshFailed] = useState(false);
-  const [synchronizing, setSynchronizing] = useState(false);
-  const admitted = useRef(false);
-  const acceptedTarget = useRef<"create" | "edit" | null>(null);
 
   const invalidate = () =>
     settleRefreshes([
@@ -155,6 +205,8 @@ export default function TimeSlotsPage() {
   // Catalogue edits can allocate several rooms. An accepted write must never
   // be retried merely because one of its authorized schedule readers failed.
   const recover = async () => {
+    if (recoveringRef.current) return;
+    recoveringRef.current = true;
     setSynchronizing(true);
     try {
       await invalidate();
@@ -162,11 +214,17 @@ export default function TimeSlotsPage() {
       if (acceptedTarget.current === "create") {
         setForm(EMPTY);
         setCreateOpen(false);
-      } else if (acceptedTarget.current === "edit") setEditing(null);
+      } else if (acceptedTarget.current === "edit") {
+        editSessionRef.current += 1;
+        setEditConflictKind(null);
+        setReloadEditFailed(false);
+        setEditing(null);
+      }
       acceptedTarget.current = null;
     } catch {
       setRefreshFailed(true);
     } finally {
+      recoveringRef.current = false;
       setSynchronizing(false);
     }
   };
@@ -181,8 +239,17 @@ export default function TimeSlotsPage() {
   });
   const update = api.admin.updateTimeSlot.useMutation({
     onSuccess: async () => {
+      setEditConflictKind(null);
+      setReloadEditFailed(false);
       acceptedTarget.current = "edit";
       await recover();
+    },
+    onError: (err) => {
+      admitted.current = false;
+      const code = err?.data?.code;
+      if (code === "CONFLICT" || code === "NOT_FOUND") {
+        setEditConflictKind(code);
+      }
     },
     onSettled: () => {
       admitted.current = false;
@@ -194,10 +261,89 @@ export default function TimeSlotsPage() {
     readBlocked ||
     synchronizing ||
     refreshFailed ||
+    reloadingEdit ||
     create.isPending ||
     update.isPending;
-  const proposalId = queuedApprovalId(create.error ?? update.error);
+  const createProposalId = queuedApprovalId(create.error);
+  const updateProposalId = queuedApprovalId(update.error);
+  const pageProposalId = editing
+    ? createProposalId
+    : (createProposalId ?? updateProposalId);
+  const updateErrorCode = update.error?.data?.code;
+  const isUpdateConflict = updateErrorCode === "CONFLICT";
+  const isUpdateNotFound = updateErrorCode === "NOT_FOUND";
+  const activeEditConflict = isUpdateNotFound
+    ? "NOT_FOUND"
+    : isUpdateConflict
+      ? "CONFLICT"
+      : editConflictKind;
   const editingIsValid = editing !== null && validSlotDraft(editing);
+  const pageError = editing ? create.error : (create.error ?? update.error);
+
+  const closeEditModal = () => {
+    if (
+      update.isPending ||
+      synchronizing ||
+      reloadingEdit ||
+      admitted.current ||
+      reloadAdmitted.current ||
+      recoveringRef.current
+    ) {
+      return;
+    }
+    editSessionRef.current += 1;
+    setEditConflictKind(null);
+    setReloadEditFailed(false);
+    update.reset();
+    resetEditValidation();
+    setEditing(null);
+  };
+
+  const reloadEditingSlot = async () => {
+    if (
+      !editing ||
+      update.isPending ||
+      synchronizing ||
+      refreshFailed ||
+      reloadingEdit ||
+      reloadAdmitted.current ||
+      admitted.current ||
+      recoveringRef.current
+    ) {
+      return;
+    }
+    const targetId = editing.id;
+    const sessionId = editSessionRef.current;
+    reloadAdmitted.current = true;
+    setReloadingEdit(true);
+    setReloadEditFailed(false);
+    try {
+      const result = await slots.refetch();
+      if (editSessionRef.current !== sessionId) return;
+      if (!result.isSuccess || !Array.isArray(result.data)) {
+        setReloadEditFailed(true);
+        return;
+      }
+      const fresh = result.data.find((slot) => slot.id === targetId);
+      setEditConflictKind(null);
+      setReloadEditFailed(false);
+      resetEditValidation();
+      update.reset();
+      if (fresh) {
+        setEditing(buildSlotDraft(fresh));
+      } else {
+        editSessionRef.current += 1;
+        setEditing(null);
+      }
+    } catch {
+      if (editSessionRef.current === sessionId) {
+        setReloadEditFailed(true);
+      }
+    } finally {
+      reloadAdmitted.current = false;
+      setReloadingEdit(false);
+    }
+  };
   const syncFeedback = refreshFailed && (
     <InlineNotice
       tone="warning"
@@ -251,12 +397,12 @@ export default function TimeSlotsPage() {
       </div>
       {!createOpen && !editing && syncFeedback}
 
-      {proposalId && (
+      {pageProposalId && (
         <InlineNotice tone="warning" announcement="status">
           {t("approvals.queuedBody")}{" "}
           <Link
             className="link"
-            href={`/admin/approvals?request=${encodeURIComponent(proposalId)}`}
+            href={`/admin/approvals?request=${encodeURIComponent(pageProposalId)}`}
           >
             {t("approvals.viewRequest")}
           </Link>
@@ -304,7 +450,13 @@ export default function TimeSlotsPage() {
             className="card flex flex-wrap items-start gap-3 p-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (readOnly || blocked || admitted.current) return;
+              if (
+                readOnly ||
+                blocked ||
+                admitted.current ||
+                reloadAdmitted.current
+              )
+                return;
               if (!validSlotDraft(form)) {
                 markCreateAttempted();
                 return;
@@ -433,9 +585,9 @@ export default function TimeSlotsPage() {
         </ProfileDialog>
         );
       })()}
-      {!readOnly && !proposalId && (create.error ?? update.error) && (
+      {!readOnly && !pageProposalId && pageError && (
         <p role="alert" className="text-sm text-red-600">
-          {(create.error ?? update.error)?.message}
+          {pageError.message}
         </p>
       )}
 
@@ -482,16 +634,12 @@ export default function TimeSlotsPage() {
                           aria-label={`${t("admin.timeslots.edit")}: ${s.label}`}
                           disabled={blocked}
                           onClick={() => {
+                            editSessionRef.current += 1;
+                            setEditConflictKind(null);
+                            setReloadEditFailed(false);
+                            resetEditValidation();
                             update.reset();
-                            setEditing({
-                              id: s.id,
-                              label: s.label,
-                              dayOfWeek: s.dayOfWeek,
-                              startTime: minToHm(s.startMin),
-                              endTime: minToHm(s.endMin),
-                              active: s.active,
-                              preserveHistory: true,
-                            });
+                            setEditing(buildSlotDraft(s));
                           }}
                         >
                           {t("admin.timeslots.edit")}
@@ -502,6 +650,7 @@ export default function TimeSlotsPage() {
                           onClick={() => {
                             if (
                               admitted.current ||
+                              reloadAdmitted.current ||
                               blocked ||
                               readOnly ||
                               review.blocked(s.id)
@@ -559,24 +708,14 @@ export default function TimeSlotsPage() {
         <Modal
           title={`${t("admin.timeslots.edit")}: ${editing.label}`}
           wide
-          busy={update.isPending || synchronizing}
-          onClose={() => {
-            if (update.isPending || synchronizing) return;
-            update.reset();
-            resetEditValidation();
-            setEditing(null);
-          }}
+          busy={update.isPending || synchronizing || reloadingEdit}
+          onClose={closeEditModal}
           footer={
             <>
               <Button
                 data-dialog-autofocus
-                disabled={update.isPending || synchronizing}
-                onClick={() => {
-                  if (update.isPending || synchronizing) return;
-                  update.reset();
-                  resetEditValidation();
-                  setEditing(null);
-                }}
+                disabled={update.isPending || synchronizing || reloadingEdit}
+                onClick={closeEditModal}
               >
                 {t("admin.timeslots.cancel")}
               </Button>
@@ -584,13 +723,20 @@ export default function TimeSlotsPage() {
                 variant="primary"
                 disabled={blocked}
                 onClick={() => {
-                  if (readOnly || blocked || admitted.current) return;
+                  if (
+                    readOnly ||
+                    blocked ||
+                    admitted.current ||
+                    reloadAdmitted.current
+                  )
+                    return;
                   if (!editingIsValid) {
                     markEditAttempted();
                     return;
                   }
 
                   admitted.current = true;
+                  setReloadEditFailed(false);
                   resetEditValidation();
                   update.mutate({
                     id: editing.id,
@@ -600,6 +746,7 @@ export default function TimeSlotsPage() {
                     endMin: hmToMin(editing.endTime),
                     active: editing.active,
                     preserveHistory: editing.preserveHistory,
+                    expectedSlot: editing.expectedSlot,
                   });
                 }}
               >
@@ -759,22 +906,61 @@ export default function TimeSlotsPage() {
           <p id="slot-edit-time-help" className="muted mt-2 text-sm">
             {t("admin.rooms.timeHelp")}
           </p>
-          {proposalId && (
+          {updateProposalId && (
             <InlineNotice tone="warning" announcement="status">
               {t("approvals.queuedBody")}{" "}
               <Link
                 className="link"
-                href={`/admin/approvals?request=${encodeURIComponent(proposalId)}`}
+                href={`/admin/approvals?request=${encodeURIComponent(updateProposalId)}`}
               >
                 {t("approvals.viewRequest")}
               </Link>
             </InlineNotice>
           )}
-          {update.error && !proposalId && (
-            <p role="alert" className="mt-3 text-sm text-red-700">
-              {update.error.message}
-            </p>
+          {!updateProposalId && activeEditConflict && (
+            <div className="mt-3 space-y-2">
+              <InlineNotice
+                tone="error"
+                announcement={
+                  update.error && !isUpdateConflict && !isUpdateNotFound
+                    ? "status"
+                    : "alert"
+                }
+                action={
+                  <Button
+                    disabled={
+                      update.isPending ||
+                      synchronizing ||
+                      reloadingEdit ||
+                      refreshFailed
+                    }
+                    onClick={() => void reloadEditingSlot()}
+                  >
+                    {t("profileCompletion.reload")}
+                  </Button>
+                }
+              >
+                {t(
+                  activeEditConflict === "NOT_FOUND"
+                    ? "errorRecovery.notFound"
+                    : "errorRecovery.conflict",
+                )}
+              </InlineNotice>
+              {reloadEditFailed && !slots.error && (
+                <InlineNotice tone="warning" announcement="alert">
+                  {t("managementRecovery.refreshFailed", { section })}
+                </InlineNotice>
+              )}
+            </div>
           )}
+          {update.error &&
+            !updateProposalId &&
+            !isUpdateConflict &&
+            !isUpdateNotFound && (
+              <p role="alert" className="mt-3 text-sm text-red-700">
+                {update.error.message}
+              </p>
+            )}
         </Modal>
         );
       })()}

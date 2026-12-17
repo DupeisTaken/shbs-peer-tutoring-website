@@ -279,6 +279,9 @@ it.each(["en", "zh"] as const)(
     fireEvent.click(save);
     expect(state.mutations.membership).toHaveBeenCalledOnce();
     const submitted = state.mutations.membership!.mock.calls[0]![0];
+    expect(submitted).toEqual(
+      expect.objectContaining({ expectedProfileVersion: 7 }),
+    );
     state.pending.membership = true;
     view.rerender(ui(locale));
     blockedDialogs();

@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -22,7 +22,8 @@ const state = vi.hoisted(() => {
   write: vi.fn<(name: string, input: unknown) => Promise<unknown>>(),
   read: vi.fn<(name: string) => Promise<{ data?: unknown[]; error?: unknown }>>(),
   records, news: undefined as unknown[] | undefined,
-  mutationError: null as null | { procedure: "updatePage" | "updateSection"; message: string; data?: { approvalId?: string } },
+  mutationError: null as null | { procedure: "updatePage" | "updateSection"; message: string; data?: { code?: string; approvalId?: string } },
+  resetMutation: vi.fn(),
   error: null as null | { message: string; data?: { code?: string } }, scroll: vi.fn(), mutate: vi.fn() };
 });
 vi.mock("~/app/_components/session-view-state", async (original) => ({
@@ -38,9 +39,9 @@ vi.mock("~/trpc/react", async () => {
   const accountProcedure = { _def: () => ({ path: ["account", "me"] }) };
   const home = new Proxy({}, { get: (_target, name) => ({
     _def: () => ({ path: ["home", String(name)] }),
-    useQuery: () => ({ data: name === "news" ? state.news : name === "aboutMode" ? { useCustom: false, customPage: null } : state.records[String(name)] ?? [], error: name === "news" ? state.error : null,
+    useQuery: () => ({ data: name === "news" ? state.news : name === "aboutMode" ? { useCustom: false, customPage: null } : name === "layout" ? { blocks: state.records.layout ?? [], updatedAt: null } : state.records[String(name)] ?? [], error: name === "news" ? state.error : null,
       isLoading: name === "news" && !state.news, isSuccess: name !== "news" || !!state.news && !state.error, isFetching: false, refetch: () => state.read(String(name)) }),
-    useMutation: () => ({ mutate: state.mutate, mutateAsync: (input: unknown) => { state.mutate(input); return state.write(String(name), input); }, isPending: false, error: name === state.mutationError?.procedure ? state.mutationError : null }), invalidate: vi.fn(),
+    useMutation: () => ({ mutate: state.mutate, mutateAsync: (input: unknown) => { state.mutate(input); return state.write(String(name), input); }, reset: state.resetMutation, isPending: false, error: name === state.mutationError?.procedure ? state.mutationError : null }), invalidate: vi.fn(),
   }) });
   return {
     api: {
@@ -108,6 +109,7 @@ beforeEach(() => {
   state.mutationError = null;
   state.scroll.mockClear();
   state.mutate.mockClear();
+  state.resetMutation.mockClear();
   state.write.mockReset().mockResolvedValue({ ok: true });
   state.read.mockReset().mockImplementation(async (name) => ({ data: state.records[name] ?? [] }));
 });
@@ -330,7 +332,11 @@ it.each(["pages", "sections"] as const)("preserves a dirty %s slug through refre
   expect(input.value).toBe("  My Draft URL! ");
   fireEvent.blur(input);
   expect(input.value).toBe("my-draft-url");
-  expect(state.mutate).toHaveBeenCalledExactlyOnceWith({ id: "first", slug: "my-draft-url" });
+  expect(state.mutate).toHaveBeenCalledExactlyOnceWith({
+    id: "first",
+    slug: "my-draft-url",
+    expectedUpdatedAt: new Date("2026-01-01"),
+  });
   state.records[tab] = [record("first", "my-draft-url")];
   await act(async () => { await Promise.resolve(); });
   page.rerender(tree());
@@ -364,8 +370,19 @@ it.each([
   const input = screen.getByDisplayValue<HTMLInputElement>("original");
   fireEvent.change(input, { target: { value: "example" } });
   await act(async () => { fireEvent.blur(input); fireEvent.blur(input); });
-  expect(state.mutate).toHaveBeenCalledExactlyOnceWith({ id: "collision", slug: "example" });
-  expect(state.write).toHaveBeenCalledExactlyOnceWith(tab === "pages" ? "updatePage" : "updateSection", { id: "collision", slug: "example" });
+  expect(state.mutate).toHaveBeenCalledExactlyOnceWith({
+    id: "collision",
+    slug: "example",
+    expectedUpdatedAt: new Date("2026-01-01"),
+  });
+  expect(state.write).toHaveBeenCalledExactlyOnceWith(
+    tab === "pages" ? "updatePage" : "updateSection",
+    {
+      id: "collision",
+      slug: "example",
+      expectedUpdatedAt: new Date("2026-01-01"),
+    },
+  );
   expect(state.read).toHaveBeenCalledExactlyOnceWith(tab);
   expect(input.value).toBe("example");
   expect(screen.getByRole("link", { name: new RegExp(messages.admin.landing.sections.viewPage) }).getAttribute("href")).toBe("/p/original");
@@ -483,5 +500,154 @@ it.each(["pages", "sections"] as const)("keeps a queued %s address proposal dist
   expect(screen.queryByText(en.admin.landing.addressRefreshFailed)).toBeNull();
   expect(screen.queryByRole("button", { name: en.admin.landing.refreshAddress })).toBeNull();
   expect(state.read).not.toHaveBeenCalled();
-  expect(state.mutate).toHaveBeenCalledExactlyOnceWith({ id: "queued", slug: "proposed-address" });
+  expect(state.mutate).toHaveBeenCalledExactlyOnceWith({
+    id: "queued",
+    slug: "proposed-address",
+    expectedUpdatedAt: new Date("2026-01-01"),
+  });
 });
+
+it.each(["pages", "sections"] as const)(
+  "pins dirty %s slug expectedUpdatedAt across background refetch and CONFLICT until explicit Reload (#1280)",
+  async (tab) => {
+    const t1 = new Date("2026-01-01T00:00:00.000Z");
+    const t2 = new Date("2026-01-02T00:00:00.000Z");
+    const record = (slug: string, updatedAt: Date) => ({
+      id: "pinned",
+      slug,
+      title: { en: "Pinned page" },
+      published: true,
+      showInNav: false,
+      navOrder: 0,
+      sortOrder: 0,
+      openByDefault: false,
+      mode: "PAGE",
+      translations: [],
+      createdByName: null,
+      createdAt: t1,
+      updatedAt,
+    });
+    state.records[tab] = [record("original", t1)];
+    state.write.mockRejectedValue(new Error("This record changed. Reload before saving."));
+    const page = render(tree());
+    fireEvent.click(screen.getByRole("tab", { name: en.admin.landing.tabs[tab] }));
+    const input = screen.getByDisplayValue<HTMLInputElement>("original");
+
+    // First edit pins t1.
+    fireEvent.change(input, { target: { value: "my-edit" } });
+    // Background refetch updates server slug and updatedAt to t2 while draft is dirty.
+    state.records[tab] = [record("concurrent-slug", t2)];
+    page.rerender(tree());
+    expect(input.value).toBe("my-edit");
+
+    // Blur sends pinned t1 (NOT t2) and hits CONFLICT.
+    await act(async () => {
+      fireEvent.blur(input);
+    });
+    expect(state.mutate).toHaveBeenCalledWith({
+      id: "pinned",
+      slug: "my-edit",
+      expectedUpdatedAt: t1,
+    });
+    state.mutationError = {
+      procedure: tab === "pages" ? "updatePage" : "updateSection",
+      message: "This record changed. Reload before saving.",
+      data: { code: "CONFLICT" },
+    };
+    page.rerender(tree());
+
+    // Re-blurring without Reload STILL sends pinned t1 (never silently adopts t2).
+    await act(async () => {
+      fireEvent.blur(input);
+    });
+    expect(state.mutate).toHaveBeenCalledTimes(2);
+    expect(state.mutate).toHaveBeenLastCalledWith({
+      id: "pinned",
+      slug: "my-edit",
+      expectedUpdatedAt: t1,
+    });
+
+    // Explicit Discard Draft and Reload: failed reload preserves draft & t1, successful reload adopts t2.
+    const reloadBtn = screen.getByRole("button", { name: en.academics.reload });
+    // Focusing input and blurring onto Reload button (or mousedown on WebKit) must NOT fire a third write.
+    const mouseDownEvent = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+    });
+    reloadBtn.dispatchEvent(mouseDownEvent);
+    expect(mouseDownEvent.defaultPrevented).toBe(true);
+    fireEvent.blur(input, { relatedTarget: reloadBtn });
+    expect(state.mutate).toHaveBeenCalledTimes(2);
+
+    state.read.mockRejectedValueOnce(new Error("Slug reload failed"));
+    await act(async () => {
+      fireEvent.click(reloadBtn);
+    });
+    expect(state.resetMutation).not.toHaveBeenCalled();
+    expect(input.value).toBe("my-edit");
+    const slugField = within(input.closest("span")!);
+    expect(slugField.getByText("Slug reload failed")).toBeTruthy();
+    expect(slugField.getAllByRole("alert")).toHaveLength(1);
+    expect(slugField.getByRole("status").textContent).toContain(
+      "This record changed. Reload before saving.",
+    );
+
+    await act(async () => {
+      fireEvent.click(reloadBtn);
+    });
+    expect(state.read).toHaveBeenCalledWith(tab);
+    expect(state.resetMutation).toHaveBeenCalledOnce();
+    expect(state.mutate).toHaveBeenCalledTimes(2);
+    expect(input.value).toBe("concurrent-slug");
+  },
+);
+
+it.each(["pages", "sections"] as const)(
+  "clears acknowledged %s slug draft when savedUpdatedAt advances past the saved timestamp (#1280)",
+  async (tab) => {
+    const t1 = new Date("2026-01-01T00:00:00.000Z");
+    const t2 = new Date("2026-01-02T00:00:00.000Z");
+    const t3 = new Date("2026-01-03T00:00:00.000Z");
+    const record = (slug: string, updatedAt: Date) => ({
+      id: "advance",
+      slug,
+      title: { en: "Advance page" },
+      published: true,
+      showInNav: false,
+      navOrder: 0,
+      sortOrder: 0,
+      openByDefault: false,
+      mode: "PAGE",
+      translations: [],
+      createdByName: null,
+      createdAt: t1,
+      updatedAt,
+    });
+    state.records[tab] = [record("original", t1)];
+    state.read.mockResolvedValueOnce({ data: [record("saved-slug", t2)] });
+    const page = render(tree());
+    fireEvent.click(screen.getByRole("tab", { name: en.admin.landing.tabs[tab] }));
+    const input = screen.getByDisplayValue<HTMLInputElement>("original");
+    fireEvent.change(input, { target: { value: "saved-slug" } });
+    await act(async () => {
+      fireEvent.blur(input);
+    });
+    expect(input.value).toBe("saved-slug");
+
+    // Another action on the same record advances updatedAt from t2 -> t3 before/when props catch up.
+    state.records[tab] = [record("saved-slug", t3)];
+    page.rerender(tree());
+
+    // Next edit must capture t3 (NOT frozen t2)!
+    state.read.mockResolvedValueOnce({ data: [record("next-slug", t3)] });
+    fireEvent.change(input, { target: { value: "next-slug" } });
+    await act(async () => {
+      fireEvent.blur(input);
+    });
+    expect(state.mutate).toHaveBeenLastCalledWith({
+      id: "advance",
+      slug: "next-slug",
+      expectedUpdatedAt: t3,
+    });
+  },
+);
