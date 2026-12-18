@@ -31,9 +31,13 @@ vi.mock("~/server/program/features", async (importOriginal) => {
     assertFeatureEnabled: mocks.assertFeatureEnabled,
   };
 });
-vi.mock("~/server/tutors/application-status", () => ({
-  reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
-}));
+vi.mock("~/server/tutors/application-status", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
+  };
+});
 vi.mock("~/server/tutors/promote", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {

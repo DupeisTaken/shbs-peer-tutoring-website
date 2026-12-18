@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../../../generated/prisma";
 import { UsernameSnapshotConflict } from "~/server/auth/username-snapshot";
+import type * as ApplicationStatus from "~/server/tutors/application-status";
 import type * as ParticipantExecution from "~/server/participant-execution";
 import type * as ParticipantSourceRestrictions from "~/server/participant-source-restrictions";
 
@@ -15,9 +16,13 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("~/server/db", () => ({ db: {} }));
-vi.mock("~/server/tutors/application-status", () => ({
-  reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
-}));
+vi.mock("~/server/tutors/application-status", async (importOriginal) => {
+  const actual = await importOriginal<typeof ApplicationStatus>();
+  return {
+    ...actual,
+    reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
+  };
+});
 vi.mock("~/server/discipline/removal", () => ({
   syncPunishmentRemoval: mocks.syncPunishmentRemoval,
 }));
@@ -91,6 +96,13 @@ interface FixtureOptions {
   courseGroupExists?: boolean;
   subjectLevelExists?: boolean;
   existingUserIds?: string[];
+  actor?: {
+    id: string;
+    role: string;
+    suspendedAt?: Date | null;
+    mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | null;
+  } | null;
   auditEntry?: {
     id: string;
     undone: boolean;
@@ -135,6 +147,8 @@ function createFixture(opts: FixtureOptions = {}) {
         const sql = parts.join("?");
         if (sql.includes('FROM "User"') && sql.includes("FOR UPDATE")) {
           lockLog.push(`user-for-update:${String(values[0])}`);
+        } else if (sql.includes('FROM "User"') && sql.includes("FOR SHARE")) {
+          lockLog.push(`user-for-share:${String(values[0])}`);
         }
         return [{ id: values[0] }];
       },
@@ -210,6 +224,23 @@ function createFixture(opts: FixtureOptions = {}) {
         }: {
           where: { id?: string; email?: string; tutorId?: string; studentId?: string };
         }) => {
+          if (where.id) {
+            if (opts.actor !== undefined) {
+              if (opts.actor?.id !== where.id) return null;
+              return {
+                role: opts.actor.role,
+                suspendedAt: opts.actor.suspendedAt ?? null,
+                mergedIntoId: opts.actor.mergedIntoId ?? null,
+                recoveryVoidedAt: opts.actor.recoveryVoidedAt ?? null,
+              };
+            }
+            return {
+              role: "HEAD",
+              suspendedAt: null,
+              mergedIntoId: null,
+              recoveryVoidedAt: null,
+            };
+          }
           if (where.studentId) {
             const owner = tuteeOwners[where.studentId]?.[0];
             return owner ? { id: owner } : null;
@@ -290,6 +321,7 @@ function createFixture(opts: FixtureOptions = {}) {
       ),
     },
     disciplinaryCard: {
+      findUnique: vi.fn(async () => opts.card ?? null),
       findUniqueOrThrow: vi.fn(async () => {
         if (!opts.card) throw new Error("Card missing");
         return opts.card;
@@ -453,7 +485,11 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
 
     const ok = createFixture();
     await expect(applyUndo(payload, ok.db)).resolves.toBe(true);
-    expect(ok.lockLog).toEqual(["lock:course-catalogue"]);
+    expect(ok.lockLog).toEqual([
+      "lock:identity:username-namespace",
+      "namespace-guard",
+      "lock:course-catalogue",
+    ]);
     expect(ok.createdSubjects).toEqual([
       {
         id: "subj-1",
@@ -507,7 +543,11 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
 
     const ok = createFixture({ existingUserIds: ["ack-1"] });
     await expect(applyUndo(payload, ok.db)).resolves.toBe(true);
-    expect(ok.lockLog).toEqual(["lock:announcement:ann-1"]);
+    expect(ok.lockLog).toEqual([
+      "lock:identity:username-namespace",
+      "namespace-guard",
+      "lock:announcement:ann-1",
+    ]);
     expect(ok.createdAnnouncements[0]).toMatchObject({
       id: "ann-1",
       createdById: null,
@@ -1148,5 +1188,238 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
     await expect(
       resolveUndoAuditProfileLockIds(appLockFixture.tx as never, "audit-app"),
     ).resolves.toEqual(["owner-grant", "owner-promoted", "user-a", "user-b"]);
+  });
+
+  it("locks username-namespace + User FOR SHARE/UPDATE in canonical order and rejects revoked actors across all 5 undo branches (#1372)", async () => {
+    const t0 = new Date("2026-10-09T00:00:00.000Z");
+    const actor = { id: "actor-1", name: "Admin", role: "ADMIN" };
+    const revocations = [
+      { label: "demoted", override: { role: "COORDINATOR" } },
+      { label: "suspended", override: { role: "ADMIN", suspendedAt: t0 } },
+      { label: "merged", override: { role: "HEAD", mergedIntoId: "survivor-1" } },
+      { label: "recovery-voided", override: { role: "HEAD", recoveryVoidedAt: t0 } },
+    ] as const;
+
+    const branchCases = [
+      {
+        kind: "subject.restore",
+        undoData: {
+          kind: "subject.restore" as const,
+          payload: {
+            id: "subj-1",
+            name: "Calculus",
+            baseName: "Calculus",
+            groupId: "group-1",
+            levelId: "level-1",
+            active: true,
+          },
+        },
+        extraOpts: {},
+      },
+      {
+        kind: "announcement.restore",
+        undoData: {
+          kind: "announcement.restore" as const,
+          payload: {
+            id: "ann-1",
+            title: "Notice",
+            body: "Body",
+            pinned: false,
+            active: true,
+            createdById: null,
+            audienceRestricted: false,
+            recipientTutorIds: [],
+            acks: [],
+          },
+        },
+        extraOpts: {},
+      },
+      {
+        kind: "card.review",
+        undoData: {
+          kind: "card.review" as const,
+          payload: {
+            id: "card-1",
+            reviewStatus: "PENDING" as const,
+            reviewNote: null,
+            reviewedAt: null,
+            reviewedById: null,
+            expectedUpdatedAt: t0.toISOString(),
+          },
+        },
+        extraOpts: {
+          card: {
+            id: "card-1",
+            tuteeId: "tutee-1",
+            reviewStatus: "VALID" as const,
+            reviewNote: null,
+            reviewedById: null,
+            reviewedAt: null,
+            updatedAt: t0,
+          },
+          tuteeOwners: { "tutee-1": ["owner-z"] },
+        },
+      },
+      {
+        kind: "application.status",
+        undoData: {
+          kind: "application.status" as const,
+          payload: {
+            id: "app-1",
+            status: "PENDING" as const,
+            expectedUpdatedAt: t0.toISOString(),
+          },
+        },
+        extraOpts: {
+          application: {
+            id: "app-1",
+            type: "INITIAL" as const,
+            status: "ACCEPTED" as const,
+            email: "applicant@example.test",
+            promotedTutorId: "tutor-promoted",
+            invalidatedAt: null,
+            updatedAt: t0,
+          },
+          tutorOwners: { "tutor-promoted": ["owner-promoted"] },
+        },
+      },
+      {
+        kind: "tutee.status",
+        undoData: {
+          kind: "tutee.status" as const,
+          payload: {
+            id: "tutee-1",
+            status: "INACTIVE" as const,
+            expectedUpdatedAt: t0.toISOString(),
+          },
+        },
+        extraOpts: {
+          tutee: { id: "tutee-1", status: "ACTIVE" as const, updatedAt: t0 },
+          tuteeOwners: { "tutee-1": ["owner-z"] },
+        },
+      },
+    ];
+
+    for (const branch of branchCases) {
+      for (const rev of revocations) {
+        const f = createFixture({
+          ...branch.extraOpts,
+          actor: { id: actor.id, ...rev.override },
+          auditEntry: {
+            id: "audit-rev",
+            undone: false,
+            undoneAt: null,
+            undoData: branch.undoData,
+            createdAt: t0,
+          },
+        });
+        await expect(
+          executeUndoAudit(f.db, "audit-rev", actor),
+          `${branch.kind} (${rev.label})`,
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(f.lockLog).toContain("lock:identity:username-namespace");
+        expect(f.lockLog).toContain(`user-for-share:${actor.id}`);
+        expect(f.lockLog).not.toContain("lock:audit:audit-rev");
+        expect(f.createdSubjects).toHaveLength(0);
+        expect(f.createdAnnouncements).toHaveLength(0);
+        expect(f.updatedCards).toHaveLength(0);
+        expect(f.updatedApplications).toHaveLength(0);
+        expect(f.updatedTutees).toHaveLength(0);
+        expect(f.tx.auditLog.updateMany).not.toHaveBeenCalled();
+      }
+    }
+
+    // Overlapping actor === owner: must lock FOR UPDATE once with ZERO FOR SHARE (no self-upgrade).
+    const overlap = createFixture({
+      card: {
+        id: "card-1",
+        tuteeId: "tutee-1",
+        reviewStatus: "VALID",
+        reviewNote: null,
+        reviewedById: null,
+        reviewedAt: null,
+        updatedAt: t0,
+      },
+      tuteeOwners: { "tutee-1": ["actor-1", "owner-z"] },
+      actor: { id: "actor-1", role: "HEAD" },
+      auditEntry: {
+        id: "audit-overlap",
+        undone: false,
+        undoneAt: null,
+        undoData: {
+          kind: "card.review",
+          payload: {
+            id: "card-1",
+            reviewStatus: "PENDING",
+            reviewNote: null,
+            reviewedAt: null,
+            reviewedById: null,
+            expectedUpdatedAt: t0.toISOString(),
+          },
+        },
+        createdAt: t0,
+      },
+    });
+    await executeUndoAudit(overlap.db, "audit-overlap", actor);
+    expect(overlap.lockLog).not.toContain("user-for-share:actor-1");
+    expect(overlap.lockLog.indexOf("lock:account-profile:actor-1")).toBeLessThan(
+      overlap.lockLog.indexOf("lock:account-profile:owner-z"),
+    );
+    expect(overlap.lockLog.indexOf("lock:account-profile:owner-z")).toBeLessThan(
+      overlap.lockLog.indexOf("user-for-update:actor-1"),
+    );
+    expect(overlap.lockLog.indexOf("user-for-update:actor-1")).toBeLessThan(
+      overlap.lockLog.indexOf("user-for-update:owner-z"),
+    );
+
+    // Missing card on card.review must still lock + verify actor before NOT_FOUND (no existence oracle).
+    const missingCardRevoked = createFixture({
+      actor: { id: "actor-1", role: "COORDINATOR" },
+      auditEntry: {
+        id: "audit-missing-card",
+        undone: false,
+        undoneAt: null,
+        undoData: {
+          kind: "card.review",
+          payload: {
+            id: "missing-card-1",
+            reviewStatus: "PENDING",
+            reviewNote: null,
+          },
+        },
+        createdAt: t0,
+      },
+    });
+    await expect(
+      executeUndoAudit(missingCardRevoked.db, "audit-missing-card", actor),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(missingCardRevoked.lockLog).toContain("user-for-share:actor-1");
+
+    const missingCardActive = createFixture({
+      actor: { id: "actor-1", role: "HEAD" },
+      auditEntry: {
+        id: "audit-missing-card-active",
+        undone: false,
+        undoneAt: null,
+        undoData: {
+          kind: "card.review",
+          payload: {
+            id: "missing-card-1",
+            reviewStatus: "PENDING",
+            reviewNote: null,
+          },
+        },
+        createdAt: t0,
+      },
+    });
+    await expect(
+      executeUndoAudit(missingCardActive.db, "audit-missing-card-active", actor),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    // Live verified role (HEAD) is logged in the reversal AuditLog instead of stale pre-lock role (ADMIN).
+    const reversal = overlap.createdAudits[0] as
+      | { details?: { actorRole?: string } }
+      | undefined;
+    expect(reversal?.details?.actorRole).toBe("HEAD");
   });
 });

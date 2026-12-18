@@ -56,6 +56,7 @@ import { undoSchema } from "~/server/audit/record";
 import { resolveAdmissionRecoveryProfileLockIds } from "~/server/recovery/admission";
 import { resolveCheckpointProfileLockIds } from "~/server/recovery/checkpoint";
 import { resolveQuarterWithdrawalProfileLockIds } from "~/server/student-quarter-withdrawal";
+import { resolveApplicationReconcileProfileLockIds } from "~/server/tutors/application-status";
 
 async function reviewRequesterOptions(database: DomainDb) {
   return inTransaction(
@@ -313,6 +314,8 @@ const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "admin.deleteTimeSlot",
   "admin.decideTutorRequest",
   "admin.decideCrewRequest",
+  "admin.setApplicationStatus",
+  "admin.assignInterviewers",
   "admin.reviewCard",
   "admin.decideSessionFlag",
   "admin.undoAudit",
@@ -1017,18 +1020,19 @@ export async function resolveApprovalProfileLockIds(
       ...(await resolveProgramRefreshProfileLockIds(tx, sourceId, null)),
     );
   } else if (operation === "admin.setApplicationStatus") {
-    // reconcileApplication unconditionally pre-locks promotion profiles for every status.
+    // Include both promotion candidates AND promoted/grant tutor owners so revocation
+    // replay never inverts approval:${id} -> account-profile:* or upgrades FOR SHARE -> FOR UPDATE.
     const applicationId = extractPayloadString(payload, "id");
     if (applicationId) {
       resolvedProfileIds.push(
-        ...(await resolveApplicationPromotionProfileLockIds(tx, applicationId)),
+        ...(await resolveApplicationReconcileProfileLockIds(tx, applicationId)),
       );
     }
   } else if (operation === "admin.assignInterviewers") {
     const applicationId = extractPayloadString(payload, "applicationId");
     if (applicationId) {
       resolvedProfileIds.push(
-        ...(await resolveApplicationPromotionProfileLockIds(tx, applicationId)),
+        ...(await resolveApplicationReconcileProfileLockIds(tx, applicationId)),
       );
     }
   } else if (operation === "tutor.decideInterview") {
