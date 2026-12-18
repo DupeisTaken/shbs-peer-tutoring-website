@@ -2,11 +2,15 @@ import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { Prisma } from "../../generated/prisma";
 import {
+  areAllScheduledCohortParticipantsExcused,
+  computeSessionCalendarRevision,
+  isParticipantEffectivelyExcused,
   renderSessionCalendar,
   type SessionCalendarEvent,
 } from "~/lib/session-calendar";
 import { portalAccess } from "~/lib/portal-access";
 import { emailOrigin } from "~/server/email/urls";
+import { findAccountPolicy } from "~/server/policy-acceptance";
 import { ownedStudentIds } from "~/server/student-ownership";
 import {
   readSessionRefreshSchedules,
@@ -26,6 +30,17 @@ const forbidden = () =>
     code: "FORBIDDEN",
     message: "A current participant account is required.",
   });
+
+function latestTimestamp(base: Date, others: readonly (Date | undefined)[]) {
+  let max = base.getTime();
+  for (const candidate of others) {
+    if (candidate) {
+      const time = candidate.getTime();
+      if (time > max) max = time;
+    }
+  }
+  return new Date(max);
+}
 
 async function calendarAudience(database: DomainDb, userId: string) {
   const user = await database.user.findUnique({
@@ -61,7 +76,15 @@ async function calendarAudience(database: DomainDb, userId: string) {
     user.tutorId && !user.tutorAccessRevoked && user.tutor?.status === "ACTIVE"
       ? user.tutorId
       : null;
-  const owned = user.tuteeMember ? await ownedStudentIds(database, userId) : [];
+  // Match the production tutee consent boundary (trpc.ts / student/layout.tsx /
+  // session-planning/index.ts): dual-role accounts (user.tutorId != null, even if
+  // tutor access is revoked or inactive) must accept tutee-policy before receiving
+  // tutee calendar events or qualifying for calendar tokens via tutee membership.
+  const canUseTuteeRole =
+    user.tuteeMember &&
+    (!user.tutorId ||
+      Boolean(await findAccountPolicy(database, userId, "tutee-policy")));
+  const owned = canUseTuteeRole ? await ownedStudentIds(database, userId) : [];
   const students = owned.length
     ? await database.tutee.findMany({
         // A released continuation remains a pending participant. Its existing private
@@ -223,6 +246,10 @@ export async function sessionCalendarFeed(
             include: {
               plan: { select: { termId: true } },
               sessions: { select: { id: true } },
+              participants: {
+                where: { status: "SCHEDULED" },
+                select: { id: true, tuteeId: true, status: true },
+              },
             },
             take: 5001,
           })
@@ -335,42 +362,123 @@ export async function sessionCalendarFeed(
           ].filter((id): id is string => !!id),
         ),
       ];
-      const rooms = roomIds.length
-        ? await tx.room.findMany({
-            where: { id: { in: roomIds } },
-            select: { id: true, name: true },
-          })
-        : [];
-      const locations = new Map(rooms.map((room) => [room.id, room.name]));
-      const events: SessionCalendarEvent[] = visibleCohorts.map((cohort) => ({
-        uid: `cohort-${cohort.id}@shbs-session`,
-        // Source versions also advance before maintenance catches up; cancellation
-        // or replacement never sends an older SEQUENCE for the same stable UID.
-        revision:
-          cohort.version +
-          (refreshSchedules.get(cohort.plan.termId)?.version ?? 0),
-        startsAt: cohort.startsAt,
-        endsAt: cohort.endsAt,
-        updatedAt: new Date(
-          Math.max(
-            cohort.updatedAt.getTime(),
-            refreshSchedules.get(cohort.plan.termId)?.updatedAt.getTime() ?? 0,
+      const cohortParticipantIds = [
+        ...new Set(
+          visibleCohorts.flatMap((cohort) =>
+            (cohort.participants ?? [])
+              .filter((participant) => participant.status === "SCHEDULED")
+              .map((participant) => participant.id)
+              .filter((id) => !participantAuthorityById.has(id)),
           ),
         ),
-        cancelled:
-          cohort.status === "CANCELLED" ||
-          cohort.refreshSuppressed ||
-          (!cohort.sessions.length &&
-            cohort.status !== "RECORDED" &&
-            sessionRefreshSuppressed(
-              cohort,
-              refreshSchedules.get(cohort.plan.termId),
-              now,
-            )),
-        location: cohort.online
-          ? "Online / 线上"
-          : locations.get(cohort.roomId ?? ""),
-      }));
+      ];
+      const planIds = [
+        ...new Set(
+          [
+            ...visibleCohorts.map((cohort) => cohort.planId),
+            ...visibleParticipants.map(
+              (participant) => participant.cohort?.planId,
+            ),
+          ].filter((id): id is string => !!id),
+        ),
+      ];
+      const [rooms, cohortParticipantAuthorities, tuteeExcuses] =
+        await Promise.all([
+          roomIds.length
+            ? tx.room.findMany({
+                where: { id: { in: roomIds } },
+                select: { id: true, name: true },
+              })
+            : Promise.resolve([]),
+          cohortParticipantIds.length
+            ? tx.sessionParticipantExecution.findMany({
+                where: { participantId: { in: cohortParticipantIds } },
+                select: { participantId: true, tuteeId: true },
+              })
+            : Promise.resolve([]),
+          planIds.length
+            ? tx.sessionTuteeExcuse.findMany({
+                where: { cohort: { planId: { in: planIds } } },
+                select: {
+                  cohortId: true,
+                  tuteeId: true,
+                  status: true,
+                  version: true,
+                  updatedAt: true,
+                  cohort: { select: { planId: true } },
+                },
+              })
+            : Promise.resolve([]),
+        ]);
+      for (const mapping of cohortParticipantAuthorities) {
+        participantAuthorityById.set(mapping.participantId, mapping.tuteeId);
+      }
+      const excusesByCohortId = new Map<
+        string,
+        (typeof tuteeExcuses)[number][]
+      >();
+      const excusesByPlanId = new Map<
+        string,
+        (typeof tuteeExcuses)[number][]
+      >();
+      for (const excuse of tuteeExcuses) {
+        const byCohort = excusesByCohortId.get(excuse.cohortId);
+        if (byCohort) byCohort.push(excuse);
+        else excusesByCohortId.set(excuse.cohortId, [excuse]);
+
+        const byPlan = excusesByPlanId.get(excuse.cohort.planId);
+        if (byPlan) byPlan.push(excuse);
+        else excusesByPlanId.set(excuse.cohort.planId, [excuse]);
+      }
+      const locations = new Map(rooms.map((room) => [room.id, room.name]));
+      const events: SessionCalendarEvent[] = visibleCohorts.map((cohort) => {
+        const refreshSchedule = refreshSchedules.get(cohort.plan.termId);
+        const cohortExcuses = excusesByCohortId.get(cohort.id) ?? [];
+        const scheduledParticipants = (cohort.participants ?? [])
+          .filter((participant) => participant.status === "SCHEDULED")
+          .map((participant) => {
+            const authorityTuteeId = participantAuthorityById.get(
+              participant.id,
+            );
+            return {
+              tuteeIds:
+                authorityTuteeId && authorityTuteeId !== participant.tuteeId
+                  ? [participant.tuteeId, authorityTuteeId]
+                  : [participant.tuteeId],
+            };
+          });
+        const allTuteesExcused = areAllScheduledCohortParticipantsExcused(
+          scheduledParticipants,
+          cohortExcuses,
+        );
+        return {
+          uid: `cohort-${cohort.id}@shbs-session`,
+          // Source versions also advance before maintenance catches up; cancellation,
+          // excuse transitions, or replacement never send an older SEQUENCE for the
+          // same stable UID.
+          revision: computeSessionCalendarRevision({
+            baseVersion: cohort.version,
+            refreshVersion: refreshSchedule?.version ?? 0,
+            excuseVersions: cohortExcuses.map((excuse) => excuse.version),
+          }),
+          startsAt: cohort.startsAt,
+          endsAt: cohort.endsAt,
+          updatedAt: latestTimestamp(cohort.updatedAt, [
+            refreshSchedule?.updatedAt,
+            ...cohortExcuses.map((excuse) => excuse.updatedAt),
+          ]),
+          cancelled:
+            cohort.status === "CANCELLED" ||
+            cohort.refreshSuppressed ||
+            allTuteesExcused ||
+            (!cohort.sessions.length &&
+              cohort.status !== "RECORDED" &&
+              sessionRefreshSuppressed(cohort, refreshSchedule, now)),
+          location: cohort.online
+            ? "Online / 线上"
+            : locations.get(cohort.roomId ?? ""),
+        };
+      });
       for (const participant of visibleParticipants) {
         const cohort = participant.cohort;
         if (
@@ -378,32 +486,47 @@ export async function sessionCalendarFeed(
           !["SCHEDULED", "RECORDED", "CANCELLED"].includes(cohort.status)
         )
           continue;
+        const refreshSchedule = refreshSchedules.get(cohort.plan.termId);
+        const authorityTuteeId = participantAuthorityById.get(participant.id);
+        const participantTuteeIds =
+          authorityTuteeId && authorityTuteeId !== participant.tuteeId
+            ? [participant.tuteeId, authorityTuteeId]
+            : [participant.tuteeId];
+        const participantTuteeIdSet = new Set(participantTuteeIds);
+        const cohortExcuses = excusesByCohortId.get(cohort.id) ?? [];
+        const participantExcused = isParticipantEffectivelyExcused(
+          participantTuteeIds,
+          cohortExcuses,
+        );
+        // Retain excuse version contributions across every cohort in the same plan so
+        // moving/splitting a participant onto a fresh cohort never regresses SEQUENCE.
+        const participantPlanExcuses = (
+          excusesByPlanId.get(cohort.planId) ?? []
+        ).filter((excuse) => participantTuteeIdSet.has(excuse.tuteeId));
         events.push({
           uid: `commitment-${participant.id}@shbs-session`,
-          revision:
-            participant.version +
-            (refreshSchedules.get(cohort.plan.termId)?.version ?? 0),
+          revision: computeSessionCalendarRevision({
+            baseVersion: participant.version,
+            refreshVersion: refreshSchedule?.version ?? 0,
+            excuseVersions: participantPlanExcuses.map(
+              (excuse) => excuse.version,
+            ),
+          }),
           startsAt: cohort.startsAt,
           endsAt: cohort.endsAt,
-          updatedAt: new Date(
-            Math.max(
-              participant.updatedAt.getTime(),
-              cohort.updatedAt.getTime(),
-              refreshSchedules.get(cohort.plan.termId)?.updatedAt.getTime() ??
-                0,
-            ),
-          ),
+          updatedAt: latestTimestamp(participant.updatedAt, [
+            cohort.updatedAt,
+            refreshSchedule?.updatedAt,
+            ...participantPlanExcuses.map((excuse) => excuse.updatedAt),
+          ]),
           cancelled:
             participant.status === "CANCELLED" ||
             cohort.status === "CANCELLED" ||
             cohort.refreshSuppressed ||
+            participantExcused ||
             (!cohort.sessions.length &&
               cohort.status !== "RECORDED" &&
-              sessionRefreshSuppressed(
-                cohort,
-                refreshSchedules.get(cohort.plan.termId),
-                now,
-              )),
+              sessionRefreshSuppressed(cohort, refreshSchedule, now)),
           location: cohort.online
             ? "Online / 线上"
             : locations.get(cohort.roomId ?? ""),
