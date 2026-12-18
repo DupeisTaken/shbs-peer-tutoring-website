@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import {
@@ -27,6 +27,14 @@ const state = vi.hoisted(() => ({
     canEdit: true,
     canApply: true,
   },
+  queryError: null as { message: string; data?: { code?: string } } | null,
+  isFetching: false,
+  mutationPending: false,
+  mutationError: null as {
+    message: string;
+    data?: { code?: string; approvalId?: string };
+  } | null,
+  mutationReset: vi.fn(),
   mutate: vi.fn(),
   onSuccess: undefined as
     | ((updated: VersionedProgramTimingSettings) => Promise<void> | void)
@@ -48,9 +56,9 @@ vi.mock("~/trpc/react", () => ({
       timingSettings: {
         useQuery: () => ({
           data: state.data,
-          error: null,
-          isSuccess: true,
-          isFetching: false,
+          error: state.queryError,
+          isSuccess: state.queryError === null,
+          isFetching: state.isFetching,
           refetch: state.refetch,
         }),
       },
@@ -65,9 +73,9 @@ vi.mock("~/trpc/react", () => ({
             mutate: (input: SetProgramTimingSettingsInput) => {
               state.mutate(input);
             },
-            isPending: false,
-            error: null,
-            reset: vi.fn(),
+            isPending: state.mutationPending,
+            error: state.mutationError,
+            reset: state.mutationReset,
           };
         },
       },
@@ -76,13 +84,18 @@ vi.mock("~/trpc/react", () => ({
 }));
 
 function renderSettings() {
-  return render(
+  const ui = () => (
     <NextIntlClientProvider locale="en" messages={en}>
       <ProgramWriteAdmissionProvider allowed>
         <ProgramTimingSettings />
       </ProgramWriteAdmissionProvider>
-    </NextIntlClientProvider>,
+    </NextIntlClientProvider>
   );
+  const view = render(ui());
+  return {
+    ...view,
+    rerenderSettings: () => view.rerender(ui()),
+  };
 }
 
 describe("ProgramTimingSettings", () => {
@@ -94,6 +107,12 @@ describe("ProgramTimingSettings", () => {
       canEdit: true,
       canApply: true,
     };
+    state.queryError = null;
+    state.isFetching = false;
+    state.mutationPending = false;
+    state.mutationError = null;
+    state.refetch.mockResolvedValue({ isSuccess: true });
+    state.invalidate.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -270,5 +289,286 @@ describe("ProgramTimingSettings", () => {
     expect(
       screen.getByRole("button", { name: en.approvals.requestAdmin }),
     ).toBeTruthy();
+  });
+
+  it("adopts newer settings versions when clean and idle and sends the updated expectedVersion on save", () => {
+    const { rerenderSettings } = renderSettings();
+
+    const timeInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.tuteeSessionExcuseCutoffTime.label,
+    );
+    const meetingInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.meetingExcuseCutoffMinutes.label,
+    );
+    const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: en.programTiming.save,
+    });
+
+    expect(timeInput.value).toBe("22:00");
+    expect(meetingInput.value).toBe("45");
+    expect(saveButton.disabled).toBe(true);
+
+    // Background refetch delivers a newer version while the editor is clean and idle.
+    state.data = {
+      ...state.data,
+      tuteeSessionExcuseCutoffMinutes: 21 * 60 + 30,
+      meetingExcuseCutoffMinutes: 30,
+      version: 4,
+    };
+    rerenderSettings();
+
+    expect(timeInput.value).toBe("21:30");
+    expect(meetingInput.value).toBe("30");
+    expect(saveButton.disabled).toBe(true);
+
+    // Editing after clean adoption submits the updated expectedVersion (4), avoiding a spurious CONFLICT.
+    fireEvent.change(meetingInput, { target: { value: "60" } });
+    fireEvent.click(saveButton);
+    expect(state.mutate).toHaveBeenCalledWith({
+      ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+      tuteeSessionExcuseCutoffMinutes: 21 * 60 + 30,
+      meetingExcuseCutoffMinutes: 60,
+      expectedVersion: 4,
+    });
+  });
+
+  it("updates read-only views on newer versions and never downgrades to an older version after save", async () => {
+    state.data = {
+      ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+      version: 3,
+      canEdit: false,
+      canApply: false,
+    };
+    const { rerenderSettings, unmount } = renderSettings();
+    const readOnlyMeetingInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.meetingExcuseCutoffMinutes.label,
+    );
+    expect(readOnlyMeetingInput.value).toBe("45");
+
+    state.data = {
+      ...state.data,
+      meetingExcuseCutoffMinutes: 30,
+      version: 4,
+    };
+    rerenderSettings();
+    expect(readOnlyMeetingInput.value).toBe("30");
+    unmount();
+
+    // Editable mode: after saving version 4, a stale prop at version 3 must not downgrade state.
+    state.data = {
+      ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+      version: 3,
+      canEdit: true,
+      canApply: true,
+    };
+    const editable = renderSettings();
+    const meetingInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.meetingExcuseCutoffMinutes.label,
+    );
+    fireEvent.change(meetingInput, { target: { value: "60" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.programTiming.save }),
+    );
+    await act(async () => {
+      await state.onSuccess?.({
+        ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+        meetingExcuseCutoffMinutes: 60,
+        version: 4,
+      });
+    });
+
+    // Parent still passes stale version 3 before refetch settles.
+    editable.rerenderSettings();
+    expect(meetingInput.value).toBe("60");
+
+    // Subsequent edit must still send expectedVersion 4, not downgraded 3.
+    state.mutate.mockClear();
+    fireEvent.change(meetingInput, { target: { value: "75" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.programTiming.save }),
+    );
+    expect(state.mutate).toHaveBeenCalledWith({
+      ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+      meetingExcuseCutoffMinutes: 75,
+      expectedVersion: 4,
+    });
+  });
+
+  it("does not overwrite dirty drafts or adopt a newer expectedVersion on background refetch", () => {
+    const { rerenderSettings } = renderSettings();
+    const meetingInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.meetingExcuseCutoffMinutes.label,
+    );
+    const timeInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.tuteeSessionExcuseCutoffTime.label,
+    );
+
+    fireEvent.change(meetingInput, { target: { value: "60" } });
+
+    state.data = {
+      ...state.data,
+      tuteeSessionExcuseCutoffMinutes: 21 * 60,
+      meetingExcuseCutoffMinutes: 30,
+      version: 4,
+    };
+    rerenderSettings();
+
+    expect(meetingInput.value).toBe("60");
+    expect(timeInput.value).toBe("22:00");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.programTiming.save }),
+    );
+    expect(state.mutate).toHaveBeenCalledWith({
+      ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+      meetingExcuseCutoffMinutes: 60,
+      expectedVersion: 3,
+    });
+  });
+
+  it("does not overwrite state during active CONFLICT, queued-approval, pending, readFailed, reloading, refreshing, or refreshFailed states", async () => {
+    const { rerenderSettings } = renderSettings();
+    const meetingInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.meetingExcuseCutoffMinutes.label,
+    );
+
+    // 1) Active CONFLICT error on mutation
+    state.mutationError = {
+      message: "Time interval settings changed. Reload and try again.",
+      data: { code: "CONFLICT" },
+    };
+    state.data = {
+      ...state.data,
+      meetingExcuseCutoffMinutes: 30,
+      version: 4,
+    };
+    rerenderSettings();
+    expect(meetingInput.value).toBe("45");
+
+    // 2) Active queued approval error
+    state.mutationError = {
+      message: "Approval required",
+      data: { approvalId: "approval-1" },
+    };
+    rerenderSettings();
+    expect(meetingInput.value).toBe("45");
+
+    // 3) Pending save mutation
+    state.mutationError = null;
+    state.mutationPending = true;
+    rerenderSettings();
+    expect(meetingInput.value).toBe("45");
+
+    // 4) Background read failure (readFailed)
+    state.mutationPending = false;
+    state.queryError = { message: "Network offline" };
+    rerenderSettings();
+    expect(meetingInput.value).toBe("45");
+
+    // 5) Reload in flight
+    state.queryError = null;
+    let resolveReload!: (value: { isSuccess: boolean }) => void;
+    state.refetch.mockImplementationOnce(
+      () =>
+        new Promise<{ isSuccess: boolean }>((resolve) => {
+          resolveReload = resolve;
+        }),
+    );
+    // Keep version equal before starting reload so reload itself is what blocks adoption.
+    state.data = {
+      ...state.data,
+      meetingExcuseCutoffMinutes: 45,
+      version: 3,
+    };
+    rerenderSettings();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.profilePolicy.reload }),
+    );
+    state.data = {
+      ...state.data,
+      meetingExcuseCutoffMinutes: 30,
+      version: 4,
+    };
+    rerenderSettings();
+    expect(meetingInput.value).toBe("45");
+    await act(async () => {
+      resolveReload({ isSuccess: false });
+    });
+    // Reload failed (did not remount); now idle and clean so newer version adopts cleanly.
+    rerenderSettings();
+    expect(meetingInput.value).toBe("30");
+
+    // 6) Post-save refresh in flight and then refreshFailed
+    let rejectInvalidate!: (reason?: unknown) => void;
+    state.invalidate.mockImplementationOnce(
+      () =>
+        new Promise<void>((_, reject) => {
+          rejectInvalidate = reject;
+        }),
+    );
+    let savePromise!: Promise<void> | void;
+    act(() => {
+      savePromise = state.onSuccess?.({
+        ...DEFAULT_PROGRAM_TIMING_SETTINGS,
+        meetingExcuseCutoffMinutes: 60,
+        version: 5,
+      });
+    });
+
+    // Newer version arrives while post-save refresh is still running.
+    state.data = {
+      ...state.data,
+      meetingExcuseCutoffMinutes: 90,
+      version: 6,
+    };
+    rerenderSettings();
+    expect(meetingInput.value).toBe("60");
+
+    // Post-save refresh fails -> refreshFailed blocks silent adoption until Retry succeeds.
+    await act(async () => {
+      rejectInvalidate(new Error("refresh failed"));
+      await savePromise;
+    });
+    rerenderSettings();
+    expect(meetingInput.value).toBe("60");
+    const retryButton = screen.getByRole("button", {
+      name: en.uiPatterns.retry,
+    });
+    expect(retryButton).toBeTruthy();
+
+    // Retry succeeds -> refreshFailed clears and clean editor adopts version 6.
+    state.invalidate.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      fireEvent.click(retryButton);
+    });
+    rerenderSettings();
+    expect(meetingInput.value).toBe("90");
+  });
+
+  it("clears stale validation state when adopting a newer server version", () => {
+    const { rerenderSettings } = renderSettings();
+    const meetingInput = screen.getByLabelText<HTMLInputElement>(
+      en.programTiming.fields.meetingExcuseCutoffMinutes.label,
+    );
+
+    fireEvent.change(meetingInput, { target: { value: "" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.programTiming.save }),
+    );
+    expect(meetingInput.getAttribute("aria-invalid")).toBe("true");
+
+    // Revert back to saved baseline (clean, but attempted=true), then receive newer version.
+    fireEvent.change(meetingInput, { target: { value: "45" } });
+    state.data = {
+      ...state.data,
+      meetingExcuseCutoffMinutes: 30,
+      version: 4,
+    };
+    rerenderSettings();
+
+    expect(meetingInput.value).toBe("30");
+    // Clearing again should not immediately flag invalid before a new submit attempt.
+    fireEvent.change(meetingInput, { target: { value: "" } });
+    expect(meetingInput.getAttribute("aria-invalid")).toBeNull();
   });
 });

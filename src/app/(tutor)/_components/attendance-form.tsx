@@ -130,6 +130,7 @@ export function AttendanceForm({
     };
     warnings: { code: AttendanceSubmissionWarning; detail?: string }[];
     oddEditedTime: boolean;
+    noActualSession: boolean;
     startLabel: string;
     endLabel: string;
   } | null>(null);
@@ -475,8 +476,8 @@ export function AttendanceForm({
         return;
       }
     }
-    const startLabel = noSession ? "00:00" : values.startTime;
-    const endLabel = noSession ? "00:00" : values.endTime;
+    const startLabel = noSession ? "" : values.startTime;
+    const endLabel = noSession ? "" : values.endTime;
     resetValidation();
     setFormError(null);
     const effectiveOnline = noSession ? false : online;
@@ -519,6 +520,7 @@ export function AttendanceForm({
           payload,
           warnings: [],
           oddEditedTime: true,
+          noActualSession: false,
           startLabel,
           endLabel,
         });
@@ -564,6 +566,7 @@ export function AttendanceForm({
         payload,
         warnings: serverWarnings,
         oddEditedTime,
+        noActualSession: noSession,
         startLabel,
         endLabel,
       });
@@ -1199,12 +1202,19 @@ export function AttendanceForm({
         <Modal
           tone="warning"
           title={planning("warningPopupTitle")}
-          description={planning("warningPopupIntro", {
-            subjects: snapshot.subjects.join(" + "),
-            date: snapshot.date,
-            start: warningPrompt.startLabel,
-            end: warningPrompt.endLabel,
-          })}
+          description={
+            warningPrompt.noActualSession
+              ? planning("warningPopupIntroNoSession", {
+                  subjects: snapshot.subjects.join(" + "),
+                  date: snapshot.date,
+                })
+              : planning("warningPopupIntro", {
+                  subjects: snapshot.subjects.join(" + "),
+                  date: snapshot.date,
+                  start: warningPrompt.startLabel,
+                  end: warningPrompt.endLabel,
+                })
+          }
           onClose={() => setWarningPrompt(null)}
           footer={
             <>
@@ -1241,7 +1251,7 @@ export function AttendanceForm({
                     : planning(`warningReason.${warning.code}`)}
                 </li>
               ))}
-              {warningPrompt.oddEditedTime && (
+              {!warningPrompt.noActualSession && warningPrompt.oddEditedTime && (
                 <li>
                   {planning("attendanceOddTimeWarning", {
                     start: warningPrompt.startLabel,

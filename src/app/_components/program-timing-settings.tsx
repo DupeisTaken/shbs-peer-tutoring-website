@@ -258,6 +258,25 @@ function TimingSettingsEditor({
       draft.cutoffTime.trim() !==
         minToHm(savedValues.tuteeSessionExcuseCutoffMinutes));
 
+  // Adopt clean server updates when there are no local unsaved edits or active
+  // save, error, or recovery states. Require a strictly newer version so a stale
+  // parent prop between save completion and query refetch cannot downgrade state.
+  const canAdoptInitial =
+    !dirty &&
+    !save.error &&
+    !save.isPending &&
+    !reloading &&
+    !refreshing &&
+    !refreshFailed &&
+    !readFailed;
+  if (canAdoptInitial && initial.version > savedValues.version) {
+    setSavedValues(initial);
+    setDraft(toDraft(initial));
+    if (attempted) {
+      resetValidation();
+    }
+  }
+
   const controlsDisabled = !admission.allowed || save.isPending || reloading;
   const daysInputId = `${baseId}-tuteeSessionExcuseCutoffDays`;
   const daysHelpId = `${baseId}-tuteeSessionExcuseCutoffDays-help`;
