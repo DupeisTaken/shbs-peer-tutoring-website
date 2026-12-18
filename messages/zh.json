@@ -5208,7 +5208,10 @@
         "tuteeExcusedAbsencesPerRedCard": "自动记红牌请假次数",
         "excuseId": "关联请假记录",
         "excuse": "请假记录",
-        "disciplinaryCards": "纪律卡"
+        "disciplinaryCards": "纪律卡",
+        "message": "消息",
+        "studentId": "学习伙伴",
+        "entityId": "目标记录 ID"
       },
       "enums": {
         "Role": {
@@ -7143,6 +7146,7 @@
     },
     "counts": {
       "sessionNotices": "重要的时间安排通知",
+      "sessionExcuses": "课程请假记录",
       "emails": "登录邮箱地址",
       "credentials": "找回、验证和操作凭据",
       "notifications": "通知",

@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import type { Prisma } from "../../../../generated/prisma";
 import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { requireAcademicConfirmation } from "~/server/academics";
 import { preserveHistoricalAcademics } from "~/server/historical-academic-snapshot";
@@ -415,15 +416,26 @@ export async function lockParticipantDomain(
   }
 }
 
-function create(kind: "TUTOR" | "TUTEE"): CheckpointAdapter {
+export type ParticipantCheckpointAdapter = Omit<CheckpointAdapter, "lock"> & {
+  lock(
+    tx: TransactionDb,
+    sourceId: string,
+    snapshot?: Prisma.JsonValue,
+    options?: { prelockedProfiles?: boolean },
+  ): Promise<void>;
+};
+
+function create(kind: "TUTOR" | "TUTEE"): ParticipantCheckpointAdapter {
   return {
     id: kind === "TUTOR" ? "PARTICIPANT_TUTOR" : "PARTICIPANT_TUTEE",
     version: 1,
     sourceEntity: kind === "TUTOR" ? "Tutor" : "Tutee",
     directRoles: ["ADMIN", "HEAD"],
-    async lock(tx, id, raw) {
-      const ownerIds = await participantOwnerIds(tx, kind, id, raw);
-      await lockAccountProfiles(tx, ownerIds);
+    async lock(tx, id, raw, options) {
+      if (!options?.prelockedProfiles) {
+        const ownerIds = await participantOwnerIds(tx, kind, id, raw);
+        await lockAccountProfiles(tx, ownerIds);
+      }
       await lockParticipantDomain(tx, kind, id, raw);
     },
     async capture(tx, id) {
