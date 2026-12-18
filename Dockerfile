@@ -75,8 +75,10 @@ ENV NODE_ENV=production \
     PORT=3000 \
     HOSTNAME=0.0.0.0
 
-# Install OpenSSL for Prisma and create the unprivileged runtime user in one layer.
-RUN apk add --no-cache openssl \
+# Upgrade base Alpine packages for upstream OS security fixes, install OpenSSL
+# for Prisma, and create the unprivileged runtime user in one layer.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache openssl \
     && addgroup -S nodejs -g 1001 \
     && adduser -S nextjs -u 1001 -G nodejs
 

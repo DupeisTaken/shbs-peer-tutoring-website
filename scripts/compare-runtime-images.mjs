@@ -216,6 +216,143 @@ export function withCommonOperatorPayload(baseline, candidate, requiredFiles) {
   };
 }
 
+function runnerStageInfo(source) {
+  const stages = [...source.matchAll(/^[ \t]*FROM .+ AS runner[ \t]*$/gim)];
+  assert.equal(stages.length, 1, "Expected one explicit runner stage");
+  const start = stages[0].index + stages[0][0].length;
+  const next = /^[ \t]*FROM\s+/im.exec(source.slice(start));
+  const end = next ? start + next.index : source.length;
+  return { start, end, body: source.slice(start, end) };
+}
+
+const CONTINUATION_EOL_RE = /\\[ \t]*$/;
+
+function collectRunInstructions(body) {
+  const instructions = [];
+  let offset = 0;
+  while (offset < body.length) {
+    const lineEnd = body.indexOf("\n", offset);
+    const nextOffset = lineEnd === -1 ? body.length : lineEnd + 1;
+    const line = body.slice(offset, lineEnd === -1 ? body.length : lineEnd);
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) {
+      offset = nextOffset;
+      continue;
+    }
+    const isRun = /^RUN\s+/i.test(trimmed);
+    const spanStart = offset + (/^\s*/.exec(line)?.[0].length ?? 0);
+    let spanEnd = lineEnd === -1 ? body.length : lineEnd;
+    let curNext = nextOffset;
+    let curLine = line;
+    const logicalParts = [];
+    const pushLogical = (text) => {
+      logicalParts.push(
+        CONTINUATION_EOL_RE.test(text)
+          ? text.replace(CONTINUATION_EOL_RE, "")
+          : text,
+      );
+    };
+    pushLogical(line.slice(spanStart - offset));
+    while (CONTINUATION_EOL_RE.test(curLine) && curNext < body.length) {
+      const contEnd = body.indexOf("\n", curNext);
+      const contLine = body.slice(curNext, contEnd === -1 ? body.length : contEnd);
+      spanEnd = contEnd === -1 ? body.length : contEnd;
+      curNext = contEnd === -1 ? body.length : contEnd + 1;
+      // BuildKit ignores blank lines and # comment lines inside a \ continuation.
+      if (!contLine.trim() || contLine.trimStart().startsWith("#")) continue;
+      pushLogical(contLine);
+      curLine = contLine;
+    }
+    if (isRun) {
+      const raw = body.slice(spanStart, spanEnd);
+      const collapsed = logicalParts.join("").trim().replace(/\s+/g, " ");
+      instructions.push({ spanStart, spanEnd, raw, collapsed });
+    }
+    offset = curNext;
+  }
+  return instructions;
+}
+
+const CANDIDATE_RUNTIME_OS_UPGRADE_RAW_RE =
+  /^(RUN[ \t]+)(apk upgrade --no-cache(?:[ \t]*\\\n[ \t]*&&[ \t]+|[ \t]+&&(?:[ \t]*\\\n[ \t]*|[ \t]+)))(apk add --no-cache openssl(?:\s|$))/;
+const CANDIDATE_RUNTIME_OS_UPGRADE_COLLAPSED_RE =
+  /^RUN apk upgrade --no-cache && apk add --no-cache openssl(?:$| )/;
+const BASELINE_RUNTIME_OS_SETUP_RAW_RE =
+  /^(RUN[ \t]+)(apk add --no-cache openssl(?:\s|$))/;
+const BASELINE_RUNTIME_OS_SETUP_COLLAPSED_RE =
+  /^RUN apk add --no-cache openssl(?:$| )/;
+
+// A historical runner stage can omit `apk upgrade --no-cache` before installing
+// OpenSSL. When a candidate adds only that single-layer upstream OS security
+// upgrade, apply the exact same `apk upgrade --no-cache` prefix to the
+// historical baseline's runner OS setup so storage gates measure packaging
+// layout rather than OCI overlay bytes from upstream Alpine CVE patches.
+export function withCommonRuntimeOsUpgrades(baseline, candidate) {
+  baseline = baseline.replaceAll("\r\n", "\n");
+  candidate = candidate.replaceAll("\r\n", "\n");
+  const beforeStage = runnerStageInfo(baseline);
+  const afterStage = runnerStageInfo(candidate);
+  const beforeRuns = collectRunInstructions(beforeStage.body);
+  const afterRuns = collectRunInstructions(afterStage.body);
+
+  const afterUpgradeRuns = afterRuns.filter((inst) =>
+    /\bapk\s+upgrade\b/i.test(inst.collapsed),
+  );
+  if (afterUpgradeRuns.length === 0) {
+    return { source: baseline, normalizedRuntimeOsUpgrade: false };
+  }
+  const beforeUpgradeRuns = beforeRuns.filter((inst) =>
+    /\bapk\s+upgrade\b/i.test(inst.collapsed),
+  );
+  if (beforeUpgradeRuns.length > 0) {
+    return { source: baseline, normalizedRuntimeOsUpgrade: false };
+  }
+  // Only authorize normalization when the candidate applies a single,
+  // consolidated `apk upgrade --no-cache && apk add --no-cache openssl` layer.
+  if (afterUpgradeRuns.length !== 1) {
+    return { source: baseline, normalizedRuntimeOsUpgrade: false };
+  }
+  const candidateUpgrade = afterUpgradeRuns[0];
+  const candMatch = CANDIDATE_RUNTIME_OS_UPGRADE_RAW_RE.exec(candidateUpgrade.raw);
+  if (
+    !candMatch ||
+    !CANDIDATE_RUNTIME_OS_UPGRADE_COLLAPSED_RE.test(candidateUpgrade.collapsed) ||
+    (candidateUpgrade.collapsed.match(/\bapk\s+upgrade\b/gi)?.length ?? 0) !== 1
+  ) {
+    return { source: baseline, normalizedRuntimeOsUpgrade: false };
+  }
+
+  const beforeTargets = beforeRuns.filter(
+    (inst) =>
+      BASELINE_RUNTIME_OS_SETUP_RAW_RE.test(inst.raw) &&
+      BASELINE_RUNTIME_OS_SETUP_COLLAPSED_RE.test(inst.collapsed),
+  );
+  if (beforeTargets.length === 0) {
+    return { source: baseline, normalizedRuntimeOsUpgrade: false };
+  }
+  assert.equal(
+    beforeTargets.length,
+    1,
+    "Ambiguous baseline runner OS package setup",
+  );
+  const target = beforeTargets[0];
+  const baseMatch = BASELINE_RUNTIME_OS_SETUP_RAW_RE.exec(target.raw);
+  const upgradePrefix = candMatch[2];
+  const updatedRun =
+    baseMatch[1] + upgradePrefix + target.raw.slice(baseMatch[1].length);
+  const updatedBody =
+    beforeStage.body.slice(0, target.spanStart) +
+    updatedRun +
+    beforeStage.body.slice(target.spanEnd);
+  return {
+    source:
+      baseline.slice(0, beforeStage.start) +
+      updatedBody +
+      baseline.slice(beforeStage.end),
+    normalizedRuntimeOsUpgrade: true,
+  };
+}
+
 export function runtimeConfig(image) {
   const keys = [
     "Cmd",
@@ -433,11 +570,13 @@ function compare(output) {
   const baselineDockerfile = run("git", ["show", `${revision}:Dockerfile`]);
   const candidateDockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8");
   const commonPayload = withCommonOperatorPayload(baselineDockerfile, candidateDockerfile, requiredOperatorFiles(root));
+  const commonRuntimeOs = withCommonRuntimeOsUpgrades(commonPayload.source, candidateDockerfile);
   const payloadNormalization = {
-    scope: "Historical layout with current explicit operator source additions; not the historical released image. Final runtime file/configuration equality and storage gates remain mandatory.",
+    scope: "Historical layout with current explicit operator source additions and matching runner OS security upgrades; not the historical released image. Final runtime file/configuration equality and storage gates remain mandatory.",
     baselineDockerfileRevision: revision,
     baselineDockerfileSha256: createHash("sha256").update(baselineDockerfile).digest("hex"),
     candidateDockerfileSha256: createHash("sha256").update(candidateDockerfile).digest("hex"),
+    normalizedRuntimeOsUpgrade: commonRuntimeOs.normalizedRuntimeOsUpgrade,
     addedFiles: commonPayload.addedFiles.map((file) => ({
       path: file,
       sha256: createHash("sha256").update(readFileSync(regularRuntimeSource(root, file))).digest("hex"),
@@ -445,7 +584,7 @@ function compare(output) {
   };
   // Save normalization before builds, so failed comparisons remain reviewable.
   json(path.join(destination, "payload-normalization.json"), payloadNormalization);
-  const original = pinBase(commonPayload.source, base.digest);
+  const original = pinBase(commonRuntimeOs.source, base.digest);
   const candidate = pinBase(candidateDockerfile, base.digest);
   const sharedBaseline = withSharedNextBuild(original);
   const sharedNextDir = path.join(destination, "shared-next");
