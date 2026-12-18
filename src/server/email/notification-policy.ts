@@ -50,6 +50,49 @@ export function canReceiveTutorInterviewNotice(
   return true;
 }
 
+export function isAnnouncementEvent(
+  event: string | null | undefined,
+): boolean {
+  return event === "announcement_published";
+}
+
+export type AnnouncementNoticeRecipient = TutorInterviewNoticeRecipient;
+
+const ANNOUNCEMENT_MANAGEMENT_ROLES = [
+  "HEAD",
+  "ADMIN",
+  "COORDINATOR",
+  "VIEWER",
+] as const;
+
+/** Announcement notices must never reach suspended, merged, voided, departed,
+ * revoked, or inactive accounts. Tutor-routed notices (`/dashboard`) require
+ * an active participating tutor; management/observer-routed notices (`/admin*`)
+ * require a live, non-departed HEAD/ADMIN/COORDINATOR/VIEWER account. */
+export function canReceiveAnnouncementNotice(
+  account: AnnouncementNoticeRecipient | null | undefined,
+  destination?: string | null,
+): boolean {
+  if (!account) return false;
+  if (
+    account.suspendedAt != null ||
+    Boolean(account.mergedIntoId) ||
+    account.recoveryVoidedAt != null
+  )
+    return false;
+  if (Boolean(account.schoolDeparture?.reason)) return false;
+  const isManagementOrObserver = (
+    ANNOUNCEMENT_MANAGEMENT_ROLES as readonly string[]
+  ).includes(account.role);
+  const isActiveTutor =
+    account.role !== "VIEWER" &&
+    account.tutorAccessRevoked !== true &&
+    account.tutor?.status === "ACTIVE";
+  if (destination?.startsWith("/admin")) return isManagementOrObserver;
+  if (destination?.startsWith("/dashboard")) return isActiveTutor;
+  return isActiveTutor || isManagementOrObserver;
+}
+
 /** Explicitly approved factual snapshots only. Private text/account changes stay generic. */
 export const detailedEmailEvents = [
   ...reviewNotificationEvents,

@@ -3,6 +3,7 @@ import {
   assertOperationalPairing,
   executionAssignments,
   executionParticipantId,
+  executionSourceIds,
   executionSourceIdsBatch,
   supersededPairingIds,
 } from "~/server/participant-execution";
@@ -100,6 +101,7 @@ import {
 } from "~/lib/tutee-excuse";
 import { optOutCooldownMs } from "~/lib/program-timing";
 import {
+  filterPlanSubjectsForTutees,
   maybeAwardExcuseRedCard,
   reconcileExcuseAutoRedCardOnRevocation,
 } from "~/server/session-planning/tutee-excuse";
@@ -1595,7 +1597,24 @@ export const tutorRouter = createTRPCRouter({
                         select: {
                           termId: true,
                           assignments: {
-                            select: { pairingId: true, primary: true, subject: true },
+                            orderBy: [
+                              { primary: "desc" },
+                              { subject: "asc" },
+                              { pairingId: "asc" },
+                            ],
+                            select: {
+                              pairingId: true,
+                              primary: true,
+                              subject: true,
+                              tuteeIds: true,
+                            },
+                          },
+                          continuationMembers: {
+                            select: {
+                              pairingId: true,
+                              tuteeId: true,
+                              releasedAt: true,
+                            },
                           },
                         },
                       },
@@ -1745,12 +1764,24 @@ export const tutorRouter = createTRPCRouter({
                     version: { increment: 1 },
                   },
                 });
+                const execTuteeId =
+                  execTuteeBySource.get(excuse.tuteeId) ??
+                  (await executionParticipantId(tx, "TUTEE", excuse.tuteeId));
+                const pinnedTuteeId = pinnedTuteeBySource.get(excuse.tuteeId);
+                const subjectTuteeIds = [
+                  ...new Set([
+                    excuse.tuteeId,
+                    execTuteeId,
+                    ...(pinnedTuteeId ? [pinnedTuteeId] : []),
+                    ...(await executionSourceIds(tx, "TUTEE", execTuteeId)),
+                  ]),
+                ];
                 const subjects =
-                  [
-                    ...new Set(
-                      excuse.cohort.plan.assignments.map((a) => a.subject),
-                    ),
-                  ].join(" + ") || "Tutoring";
+                  filterPlanSubjectsForTutees(
+                    excuse.cohort.plan.assignments,
+                    subjectTuteeIds,
+                    excuse.cohort.plan.continuationMembers,
+                  ).join(" + ") || "Tutoring";
                 const whenEn = notificationInstant(
                   excuse.cohort.startsAt,
                   tz,
@@ -1761,9 +1792,6 @@ export const tutorRouter = createTRPCRouter({
                   tz,
                   "zh",
                 );
-                const execTuteeId =
-                  execTuteeBySource.get(excuse.tuteeId) ??
-                  (await executionParticipantId(tx, "TUTEE", excuse.tuteeId));
                 const recipients = await notificationTuteeRecipients(tx, [
                   ...new Set([excuse.tuteeId, execTuteeId]),
                 ]);
@@ -2308,6 +2336,12 @@ export const tutorRouter = createTRPCRouter({
 
   /** Active announcements, newest first, each flagged with whether the caller acked it. */
   myAnnouncements: tutorProcedure.query(async ({ ctx }) => {
+    if (!ctx.portalAccess.canParticipate) return [];
+    const callerTutor = await ctx.db.tutor.findUnique({
+      where: { id: ctx.session.tutorId },
+      select: { status: true },
+    });
+    if (callerTutor?.status !== "ACTIVE") return [];
     const announcements = await ctx.db.announcement.findMany({
       where: { active: true, ...announcementVisibility(ctx.session.tutorId) },
       orderBy: [{ pinned: "desc" }, { createdAt: "desc" }],
@@ -2330,7 +2364,7 @@ export const tutorRouter = createTRPCRouter({
   }),
 
   /** Mark an announcement acknowledged for the signed-in user (idempotent). */
-  acknowledgeAnnouncement: tutorProcedure
+  acknowledgeAnnouncement: activeTutorProcedure
     .input(z.object({ announcementId: z.string().min(1) }))
     .mutation(async ({ ctx, input }) => {
       const visible = await ctx.db.announcement.findFirst({
@@ -2487,10 +2521,11 @@ export const tutorRouter = createTRPCRouter({
 
   /**
    * Read-only schedule for the room grid on the tutor page: rooms, the active slot catalog,
-   * every scheduled pairing (room + slot occupancy), and room blackout periods. This is
-   * non-sensitive scheduling data (no tutee PII), shown so tutors can see room assignments.
+   * every scheduled pairing (room + slot occupancy), and room blackout periods. Restricted to
+   * active participating tutors so departed/inactive accounts never see school-wide occupancy
+   * or unredacted blackout reasons.
    */
-  schedule: tutorProcedure.query(async ({ ctx }) => {
+  schedule: activeTutorProcedure.query(async ({ ctx }) => {
     const superseded = await supersededPairingIds(ctx.db);
     const [rooms, slots, pairings, blocks] = await Promise.all([
       ctx.db.room.findMany({
@@ -2987,15 +3022,6 @@ export const tutorRouter = createTRPCRouter({
         await lockPolicy(tx, "tutor-policy");
         await lockApplicationReview(tx, input.applicationId);
         await assertLiveActiveTutor(tx, ctx.session.user.id, ctx.session.tutorId);
-        const app = await tx.tutorApplication.findUniqueOrThrow({
-          where: { id: input.applicationId },
-        });
-        assertRequestProcessable(app);
-        if (app.status !== "INTERVIEW")
-          throw new TRPCError({
-            code: "CONFLICT",
-            message: "This interview is closed.",
-          });
         await assertFeatureEnabled(tx, "INTERVIEWS");
         const assignment = await tx.interviewAssignment.findUnique({
           where: {
@@ -3013,6 +3039,15 @@ export const tutorRouter = createTRPCRouter({
           });
         }
         await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
+        const app = await tx.tutorApplication.findUniqueOrThrow({
+          where: { id: input.applicationId },
+        });
+        assertRequestProcessable(app);
+        if (app.status !== "INTERVIEW")
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "This interview is closed.",
+          });
         const comment = input.comment?.trim() ? input.comment.trim() : null;
         const existingVote = await tx.interviewVote.findUnique({
           where: {
@@ -3807,7 +3842,15 @@ export const tutorRouter = createTRPCRouter({
   // --------------------------------------------------------------------------
   meetingPeriods: tutorProcedure.query(async ({ ctx }) => {
     await assertFeatureEnabled(ctx.db, "MEETINGS");
-    return meetingPeriods(ctx.db, ctx.session.tutorId);
+    const callerTutor = ctx.portalAccess.canParticipate
+      ? await ctx.db.tutor.findUnique({
+          where: { id: ctx.session.tutorId },
+          select: { status: true },
+        })
+      : null;
+    const activeParticipant =
+      ctx.portalAccess.canParticipate && callerTutor?.status === "ACTIVE";
+    return meetingPeriods(ctx.db, ctx.session.tutorId, activeParticipant);
   }),
 
   /** The current linked tutor's evidence only. Retained historical identities keep
@@ -3816,6 +3859,17 @@ export const tutorRouter = createTRPCRouter({
     .input(meetingPeriodInput)
     .query(async ({ ctx, input }) => {
       await assertFeatureEnabled(ctx.db, "MEETINGS");
+      const callerTutor = ctx.portalAccess.canParticipate
+        ? await ctx.db.tutor.findUnique({
+            where: { id: ctx.session.tutorId },
+            select: { status: true },
+          })
+        : null;
+      const activeParticipant =
+        ctx.portalAccess.canParticipate && callerTutor?.status === "ACTIVE";
+      if (!activeParticipant && input.period === "upcomingOutside") {
+        return [];
+      }
       const now = new Date();
       const { current } = await meetingPeriodContext(ctx.db);
       const historical =
@@ -3827,13 +3881,18 @@ export const tutorRouter = createTRPCRouter({
             await meetingScope(ctx.db, input.period, now, input.outsideCurrent),
             // A retained semester key can overlap today's quarter without granting
             // access to other tutors' past evidence in its other quarter.
-            {
-              OR: [
-                { attendances: { some: { tutorId: ctx.session.tutorId } } },
-                { date: { gte: now } },
-                ...(current ? [recordedMeetingPeriod(current.key)] : []),
-              ],
-            },
+            // Inactive and departed tutors only read meetings with their own attendance record.
+            activeParticipant
+              ? {
+                  OR: [
+                    { attendances: { some: { tutorId: ctx.session.tutorId } } },
+                    { date: { gte: now } },
+                    ...(current ? [recordedMeetingPeriod(current.key)] : []),
+                  ],
+                }
+              : {
+                  attendances: { some: { tutorId: ctx.session.tutorId } },
+                },
           ],
         },
         orderBy: [{ date: "asc" }, { id: "asc" }],
@@ -3867,6 +3926,7 @@ export const tutorRouter = createTRPCRouter({
           excused,
           excuseCutoffMinutes: timing.meetingExcuseCutoffMinutes,
           canExcuse:
+            activeParticipant &&
             !historical &&
             (!own || excused) &&
             canExcusePersonalMeeting(
@@ -3882,6 +3942,12 @@ export const tutorRouter = createTRPCRouter({
   /** Upcoming task count deliberately stays independent of period/history browsing. */
   myMeetings: tutorProcedure.query(async ({ ctx }) => {
     await assertFeatureEnabled(ctx.db, "MEETINGS");
+    if (!ctx.portalAccess.canParticipate) return [];
+    const callerTutor = await ctx.db.tutor.findUnique({
+      where: { id: ctx.session.tutorId },
+      select: { status: true },
+    });
+    if (callerTutor?.status !== "ACTIVE") return [];
     const now = new Date();
     const meetings = await ctx.db.tutorMeeting.findMany({
       where: { date: { gte: now } },

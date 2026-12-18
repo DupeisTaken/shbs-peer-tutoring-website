@@ -123,6 +123,22 @@ vi.mock("~/app/_components/record-transfer", () => ({
   RecordTransfer: () => <div data-testid="record-transfer" />,
 }));
 
+vi.mock("~/app/_components/database-inspector", () => ({
+  DatabaseInspector: ({
+    initialTable,
+    initialKey,
+  }: {
+    initialTable: string;
+    initialKey: string;
+  }) => (
+    <div
+      data-testid="database-inspector"
+      data-initial-table={initialTable}
+      data-initial-key={initialKey}
+    />
+  ),
+}));
+
 vi.mock("~/app/_components/session-view-state", () => ({
   SessionPagePosition: ({ id, ready }: { id: string; ready?: boolean }) => (
     <div
@@ -160,6 +176,9 @@ vi.mock("~/app/_components/landing-view", () => ({
 import ApprovalPage, {
   generateMetadata as approvalsMetadata,
 } from "./approvals/page";
+import DatabasePage, {
+  generateMetadata as databaseMetadata,
+} from "./database/page";
 import RecoveryPage, {
   generateMetadata as recoveryMetadata,
 } from "./recovery/page";
@@ -508,8 +527,186 @@ describe("landing-preview/page", () => {
   );
 });
 
+describe("admin/database/page", () => {
+  it("redirects unauthenticated visitors to /signin without querying the database", async () => {
+    await expectRedirect(
+      () => DatabasePage({ searchParams: Promise.resolve({}) }),
+      "/signin",
+    );
+    expect(mocks.findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["VIEWER", activeAccount("VIEWER")],
+    ["COORDINATOR", activeAccount("COORDINATOR")],
+    ["TUTOR", activeAccount("TUTOR")],
+    ["CREW", activeAccount("CREW")],
+    ["STUDENT", activeAccount("STUDENT")],
+    [
+      "departed tutor observer",
+      activeAccount("TUTOR", {
+        schoolDeparture: {
+          reason: "GRADUATED",
+          observerRevoked: false,
+          tutorDerived: false,
+        },
+      }),
+    ],
+    [
+      "departed student observer",
+      activeAccount("STUDENT", {
+        schoolDeparture: {
+          reason: "TRANSFERRED",
+          observerRevoked: false,
+          tutorDerived: false,
+        },
+      }),
+    ],
+    ["missing account", null],
+    ["suspended ADMIN", activeAccount("ADMIN", { suspendedAt: new Date() })],
+    ["suspended HEAD", activeAccount("HEAD", { suspendedAt: new Date() })],
+    ["merged ADMIN", activeAccount("ADMIN", { mergedIntoId: "survivor-id" })],
+    ["merged HEAD", activeAccount("HEAD", { mergedIntoId: "survivor-id" })],
+    [
+      "recovery-voided ADMIN",
+      activeAccount("ADMIN", { recoveryVoidedAt: new Date() }),
+    ],
+    [
+      "recovery-voided HEAD",
+      activeAccount("HEAD", { recoveryVoidedAt: new Date() }),
+    ],
+  ] as const)("redirects %s to /admin", async (_label, account) => {
+    mocks.auth.mockResolvedValue(sessionFor(account?.role ?? "ADMIN"));
+    mocks.findUnique.mockResolvedValue(account);
+
+    await expectRedirect(
+      () => DatabasePage({ searchParams: Promise.resolve({}) }),
+      "/admin",
+    );
+  });
+
+  it.each<Role>(["VIEWER", "COORDINATOR"])(
+    "rechecks persisted role and redirects a stale ADMIN session demoted to %s",
+    async (persistedRole) => {
+      mocks.auth.mockResolvedValue(sessionFor("ADMIN", "demoted-1"));
+      mocks.findUnique.mockResolvedValue(
+        activeAccount(persistedRole, { id: "demoted-1" }),
+      );
+
+      await expectRedirect(
+        () =>
+          DatabasePage({
+            searchParams: Promise.resolve({
+              table: "User",
+              key: '{"id":"u1"}',
+            }),
+          }),
+        "/admin",
+      );
+      expect(mocks.findUnique).toHaveBeenCalledWith({
+        where: { id: "demoted-1" },
+        select: {
+          role: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+    },
+  );
+
+  it.each<"ADMIN" | "HEAD">(["ADMIN", "HEAD"])(
+    "renders DatabaseInspector with preserved initialTable and initialKey for active %s",
+    async (role) => {
+      mocks.auth.mockResolvedValue(sessionFor(role, "admin-9"));
+      mocks.findUnique.mockResolvedValue(activeAccount(role, { id: "admin-9" }));
+
+      render(
+        await DatabasePage({
+          searchParams: Promise.resolve({
+            table: "AuditLog",
+            key: '{"id":"audit-123"}',
+          }),
+        }),
+      );
+
+      const inspector = screen.getByTestId("database-inspector");
+      expect(inspector.getAttribute("data-initial-table")).toBe("AuditLog");
+      expect(inspector.getAttribute("data-initial-key")).toBe(
+        '{"id":"audit-123"}',
+      );
+    },
+  );
+
+  it.each<"ADMIN" | "HEAD">(["ADMIN", "HEAD"])(
+    "preserves independent staff inspector access for retained %s with participant schoolDeparture",
+    async (role) => {
+      mocks.auth.mockResolvedValue(sessionFor(role, "departed-staff-1"));
+      mocks.findUnique.mockResolvedValue(
+        activeAccount(role, {
+          id: "departed-staff-1",
+          schoolDeparture: {
+            reason: "GRADUATED",
+            observerRevoked: false,
+            tutorDerived: false,
+          },
+        }),
+      );
+
+      render(
+        await DatabasePage({
+          searchParams: Promise.resolve({ table: "User" }),
+        }),
+      );
+
+      const inspector = screen.getByTestId("database-inspector");
+      expect(inspector.getAttribute("data-initial-table")).toBe("User");
+      expect(inspector.getAttribute("data-initial-key")).toBe("");
+    },
+  );
+
+  it("drops overlong table and key search params while preserving boundary lengths", async () => {
+    mocks.auth.mockResolvedValue(sessionFor("ADMIN"));
+    mocks.findUnique.mockResolvedValue(activeAccount("ADMIN"));
+
+    const { unmount } = render(
+      await DatabasePage({
+        searchParams: Promise.resolve({
+          table: "t".repeat(101),
+          key: "k".repeat(4097),
+        }),
+      }),
+    );
+
+    expect(
+      screen.getByTestId("database-inspector").getAttribute("data-initial-table"),
+    ).toBe("");
+    expect(
+      screen.getByTestId("database-inspector").getAttribute("data-initial-key"),
+    ).toBe("");
+    unmount();
+
+    render(
+      await DatabasePage({
+        searchParams: Promise.resolve({
+          table: "t".repeat(100),
+          key: "k".repeat(4096),
+        }),
+      }),
+    );
+
+    expect(
+      screen.getByTestId("database-inspector").getAttribute("data-initial-table"),
+    ).toBe("t".repeat(100));
+    expect(
+      screen.getByTestId("database-inspector").getAttribute("data-initial-key"),
+    ).toBe("k".repeat(4096));
+  });
+});
+
 describe("page metadata titles", () => {
-  it("resolves localized pageMetadata keys for all 6 gated pages", async () => {
+  it("resolves localized pageMetadata keys for all 7 gated pages", async () => {
+    expect(await databaseMetadata()).toEqual({ title: "recordInspector.nav" });
     expect(await recoveryMetadata()).toEqual({ title: "recovery.title" });
     expect(await recordsMetadata()).toEqual({ title: "recordTransfer.title" });
     expect(await monthlyHoursMetadata()).toEqual({

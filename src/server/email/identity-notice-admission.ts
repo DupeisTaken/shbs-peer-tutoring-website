@@ -3,7 +3,9 @@ import type { EmailDelivery } from "../../../generated/prisma";
 import { inTransaction, type DomainDb } from "../transactions";
 import { validateEventReminder } from "./event-reminders";
 import {
+  canReceiveAnnouncementNotice,
   canReceiveTutorInterviewNotice,
+  isAnnouncementEvent,
   isTutorInterviewEvent,
 } from "./notification-policy";
 import {
@@ -35,13 +37,19 @@ const identityGuard: RecoveryGenericDeliveryGuard = {
         tutor: { select: { status: true } },
       },
     });
+    const destination =
+      "destination" in row && typeof row.destination === "string"
+        ? row.destination
+        : null;
     if (
       !account ||
       account.mergedIntoId ||
       account.recoveryVoidedAt ||
       account.suspendedAt ||
       (isTutorInterviewEvent(row.event) &&
-        !canReceiveTutorInterviewNotice(account))
+        !canReceiveTutorInterviewNotice(account)) ||
+      (isAnnouncementEvent(row.event) &&
+        !canReceiveAnnouncementNotice(account, destination))
     )
       return true;
     const decision = await tx.historyRowOwnership.findUnique({

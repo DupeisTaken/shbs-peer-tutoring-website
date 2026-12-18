@@ -171,6 +171,7 @@ import {
   selectAnnouncementRecipients,
 } from "~/lib/announcement-recipients";
 import { announcementCandidates } from "~/server/announcement-recipients";
+import { canReceiveAnnouncementNotice } from "~/server/email/notification-policy";
 import { auditFilters, auditWhere } from "~/server/audit/filters";
 import {
   assertStudentRequestAssignable,
@@ -9215,25 +9216,66 @@ export const adminRouter = createTRPCRouter({
             recipientTutorIds,
           },
         });
-        // Notification bodies are private too. Management retains oversight; unrelated
-        // student accounts never receive the announcement body or an inaccessible admin link.
+        // Notification bodies are private too. Management retains oversight; unrelated,
+        // suspended, merged, voided, departed, revoked, or inactive accounts never receive
+        // the announcement body or an inaccessible link.
+        const notDeparted = {
+          OR: [{ schoolDeparture: null }, { schoolDeparture: { reason: null } }],
+        };
         const users = await tx.user.findMany({
           where: {
             id: { not: ctx.session.user.id },
-            OR: [
-              { tutorId: { in: recipientTutorIds } },
-              { role: { in: ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] } },
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            AND: [
+              notDeparted,
+              {
+                OR: [
+                  {
+                    tutorId: { in: recipientTutorIds },
+                    role: { not: "VIEWER" },
+                    tutorAccessRevoked: false,
+                    tutor: { status: "ACTIVE" },
+                  },
+                  {
+                    role: { in: ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] },
+                  },
+                ],
+              },
             ],
           },
-          select: { id: true, tutorId: true },
+          select: {
+            id: true,
+            role: true,
+            tutorId: true,
+            tutorAccessRevoked: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+            schoolDeparture: { select: { reason: true } },
+            tutor: { select: { status: true } },
+          },
         });
+        const recipientSet = new Set(recipientTutorIds);
+        const tutorRecipientIds: string[] = [];
+        const managementRecipientIds: string[] = [];
+        for (const u of users) {
+          if (
+            u.tutorId &&
+            recipientSet.has(u.tutorId) &&
+            canReceiveAnnouncementNotice(u, "/dashboard")
+          ) {
+            tutorRecipientIds.push(u.id);
+          } else if (canReceiveAnnouncementNotice(u, "/admin/announcements")) {
+            managementRecipientIds.push(u.id);
+          }
+        }
         const body = input.body;
         const title = `📣 ${input.title}`;
         await Promise.all([
           notifyUsers(
-            users
-              .filter((u) => u.tutorId && recipientTutorIds.includes(u.tutorId))
-              .map((u) => u.id),
+            tutorRecipientIds,
             {
               title,
               body,
@@ -9253,11 +9295,7 @@ export const adminRouter = createTRPCRouter({
             tx,
           ),
           notifyUsers(
-            users
-              .filter(
-                (u) => !u.tutorId || !recipientTutorIds.includes(u.tutorId),
-              )
-              .map((u) => u.id),
+            managementRecipientIds,
             {
               title,
               body,

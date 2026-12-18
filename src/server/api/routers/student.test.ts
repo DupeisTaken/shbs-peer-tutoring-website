@@ -44,6 +44,7 @@ function createRouterMockDb(options?: {
   excuseRows?: Array<{
     id: string;
     cohortId: string;
+    tuteeId: string;
     status: "EXCUSED" | "APPROVED" | "PENDING_TUTOR" | "REJECTED";
     isLate: boolean;
     reason: string;
@@ -54,9 +55,21 @@ function createRouterMockDb(options?: {
       date: string;
       startsAt: Date;
       endsAt: Date;
+      participants: Array<{ id: string; tuteeId: string }>;
       plan: {
+        id: string;
         termId: string;
-        assignments: Array<{ subject: string }>;
+        tutorId: string;
+        assignments: Array<{
+          pairingId: string;
+          subject: string;
+          tuteeIds: string[];
+        }>;
+        continuationMembers: Array<{
+          pairingId: string;
+          tuteeId: string;
+          releasedAt: Date | null;
+        }>;
         tutor: { englishName: string };
       };
     };
@@ -187,6 +200,7 @@ describe("student.me selfExcuses refresh boundary (#1385) and tuteeOperations po
       return {
         id: `excuse-post-${i + 1}`,
         cohortId: `cohort-post-${i + 1}`,
+        tuteeId: "tutee-1",
         status: "EXCUSED" as const,
         isLate: false,
         reason: `Post-refresh ${i + 1}`,
@@ -197,9 +211,19 @@ describe("student.me selfExcuses refresh boundary (#1385) and tuteeOperations po
           date: `2099-05-${day}`,
           startsAt,
           endsAt,
+          participants: [{ id: `part-post-${i + 1}`, tuteeId: "tutee-1" }],
           plan: {
+            id: `plan-post-${i + 1}`,
             termId: "term-1",
-            assignments: [{ subject: "Math" }],
+            tutorId: "tutor-1",
+            assignments: [
+              {
+                pairingId: `pair-post-${i + 1}`,
+                subject: "Math",
+                tuteeIds: ["tutee-1"],
+              },
+            ],
+            continuationMembers: [],
             tutor: { englishName: "Bob Tutor" },
           },
         },
@@ -208,6 +232,7 @@ describe("student.me selfExcuses refresh boundary (#1385) and tuteeOperations po
     const preRefreshExcuses = [12, 11, 10].map((d, idx) => ({
       id: `excuse-pre-${idx + 1}`,
       cohortId: `cohort-pre-${idx + 1}`,
+      tuteeId: "tutee-1",
       status: "EXCUSED" as const,
       isLate: false,
       reason: `Pre-refresh ${idx + 1}`,
@@ -218,9 +243,19 @@ describe("student.me selfExcuses refresh boundary (#1385) and tuteeOperations po
         date: `2099-05-${d}`,
         startsAt: new Date(`2099-05-${d}T07:00:00.000Z`),
         endsAt: new Date(`2099-05-${d}T08:00:00.000Z`),
+        participants: [{ id: `part-pre-${idx + 1}`, tuteeId: "tutee-1" }],
         plan: {
+          id: `plan-pre-${idx + 1}`,
           termId: "term-1",
-          assignments: [{ subject: "Physics" }],
+          tutorId: "tutor-1",
+          assignments: [
+            {
+              pairingId: `pair-pre-${idx + 1}`,
+              subject: "Physics",
+              tuteeIds: ["tutee-1"],
+            },
+          ],
+          continuationMembers: [],
           tutor: { englishName: "Bob Tutor" },
         },
       },
