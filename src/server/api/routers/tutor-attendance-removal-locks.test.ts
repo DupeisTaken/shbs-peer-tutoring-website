@@ -529,8 +529,9 @@ describe("#1305 tutor.submitAttendance canonical lock DAG & DISCIPLINE feature f
     expect(planningIdx).toBeGreaterThan(roomSchedIdx);
     expect(dayIdx).toBeGreaterThan(planningIdx);
 
-    // Multi-tutee scope (including co-tutee tutee-0 from pairing-2) pre-locked in ascending
-    // order BEFORE any Tutee FOR UPDATE row lock
+    // Multi-tutee scope (including co-tutee tutee-0 from pairing-2) pre-locked in strict
+    // two-phase canonical order: sorted student-survey:* first, then sorted tutee:* second,
+    // all strictly BEFORE any Tutee FOR UPDATE row lock
     const survey0Idx = firstIdx("advisory:student-survey:tutee0-1305@example.test");
     const tutee0Idx = firstIdx("advisory:tutee:tutee-0");
     const surveyAIdx = firstIdx("advisory:student-survey:tuteea-1305@example.test");
@@ -541,11 +542,11 @@ describe("#1305 tutor.submitAttendance canonical lock DAG & DISCIPLINE feature f
     const rowTuteeZIdx = firstIdx("row:Tutee:UPDATE:tutee-z");
 
     expect(survey0Idx).toBeGreaterThan(dayIdx);
-    expect(tutee0Idx).toBeGreaterThan(survey0Idx);
-    expect(surveyAIdx).toBeGreaterThan(tutee0Idx);
-    expect(tuteeAIdx).toBeGreaterThan(surveyAIdx);
-    expect(surveyZIdx).toBeGreaterThan(tuteeAIdx);
-    expect(tuteeZIdx).toBeGreaterThan(surveyZIdx);
+    expect(surveyAIdx).toBeGreaterThan(survey0Idx);
+    expect(surveyZIdx).toBeGreaterThan(surveyAIdx);
+    expect(tutee0Idx).toBeGreaterThan(surveyZIdx);
+    expect(tuteeAIdx).toBeGreaterThan(tutee0Idx);
+    expect(tuteeZIdx).toBeGreaterThan(tuteeAIdx);
     expect(rowTuteeAIdx).toBeGreaterThan(tuteeZIdx);
     expect(rowTuteeZIdx).toBeGreaterThan(rowTuteeAIdx);
 

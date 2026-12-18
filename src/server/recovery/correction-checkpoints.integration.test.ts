@@ -794,3 +794,387 @@ it.each(["rating", "merged"])(
     ).toBe(990);
   },
 );
+
+it("correctAttendance revokes excess excuse-linked RED card before creating unexcused RED card so EXCUSED_ABSENT -> UNEXCUSED_ABSENT never double-cards (#1362)", async () => {
+  await db.pairingTutee.create({
+    data: { pairingId: "pairing", tuteeId: "learner" },
+  });
+  // Two prior excused absences (total will be 3 with cohort-3)
+  for (const [idx, dateStr] of [
+    ["1", "2025-09-10"],
+    ["2", "2025-09-17"],
+  ] as const) {
+    await db.session.create({
+      data: {
+        id: `prior-exc-${idx}`,
+        tutorId: "tutor",
+        pairingId: "pairing",
+        date: new Date(`${dateStr}T00:00:00Z`),
+        schoolYear: "26-27",
+        quarter: "Q1",
+        month: "2025-09",
+        startMin: 0,
+        endMin: 0,
+        durationMin: 0,
+        shFactor: 0,
+        shCount: 0,
+        online: false,
+        tutorStatus: "PRESENT",
+        tutees: {
+          create: {
+            tuteeId: "learner",
+            status: "EXCUSED_ABSENT",
+            absenceReason: `Prior excuse ${idx}`,
+          },
+        },
+      },
+    });
+  }
+  const plan3 = await db.sessionPlan.create({
+    data: {
+      id: "plan-3",
+      generationKey: "gen-plan-3",
+      tutorId: "tutor",
+      termId: "term",
+      originalDate: "2025-09-24",
+      timeZone: "Asia/Shanghai",
+      sourceFingerprint: "fp-3",
+      assignments: {
+        create: {
+          pairingId: "pairing",
+          subject: "Synthetic subject",
+          tuteeIds: ["learner"],
+          primary: true,
+        },
+      },
+    },
+  });
+  const cohort3 = await db.sessionPlanCohort.create({
+    data: {
+      id: "cohort-3",
+      planId: plan3.id,
+      date: "2025-09-24",
+      startMin: 900,
+      endMin: 945,
+      startsAt: new Date("2025-09-24T07:00:00Z"),
+      endsAt: new Date("2025-09-24T07:45:00Z"),
+    },
+  });
+  await db.sessionPlanParticipant.create({
+    data: {
+      planId: plan3.id,
+      cohortId: cohort3.id,
+      tuteeId: "learner",
+      status: "SCHEDULED",
+    },
+  });
+  const excuse3 = await db.sessionTuteeExcuse.create({
+    data: {
+      id: "excuse-3",
+      cohortId: cohort3.id,
+      tuteeId: "learner",
+      submittedById: actor.id,
+      status: "EXCUSED",
+      reason: "Third excused absence",
+    },
+  });
+  const excuseCard = await db.disciplinaryCard.create({
+    data: {
+      id: "card-excuse-3",
+      tuteeId: "learner",
+      color: "RED",
+      source: "AUTO",
+      reviewStatus: "VALID",
+      excuseId: excuse3.id,
+      sessionId: null,
+      reason: "Reached 3 excused absences.",
+    },
+  });
+  const recorded = await db.session.create({
+    data: {
+      id: "sess-3",
+      tutorId: "tutor",
+      pairingId: "pairing",
+      planningCohortId: cohort3.id,
+      date: new Date("2025-09-24T00:00:00Z"),
+      schoolYear: "26-27",
+      quarter: "Q1",
+      month: "2025-09",
+      startMin: 0,
+      endMin: 0,
+      durationMin: 0,
+      shFactor: 0,
+      shCount: 0,
+      online: false,
+      tutorStatus: "PRESENT",
+      tutees: {
+        create: {
+          tuteeId: "learner",
+          status: "EXCUSED_ABSENT",
+          absenceReason: "Third excused absence",
+        },
+      },
+    },
+  });
+
+  await correctAttendance(
+    db,
+    {
+      id: recorded.id,
+      expectedUpdatedAt: recorded.updatedAt,
+      reason: "Reclassify to unexcused absence",
+      date: recorded.date,
+      startMin: 0,
+      endMin: 0,
+      tutorStatus: "PRESENT",
+      tutorAbsentReason: null,
+      comments: "No valid documentation",
+      online: false,
+      actualRoomId: null,
+      ratingPreparedness: null,
+      ratingParticipation: null,
+      ratingUnderstanding: null,
+      ratingBehavior: null,
+      ratingProgress: null,
+      tutees: [
+        { tuteeId: "learner", status: "UNEXCUSED_ABSENT", absenceReason: null },
+      ],
+    },
+    actor,
+  );
+
+  // Excuse card must be system-invalidated, replaced by exactly 1 session unexcused card (no double-card removal)
+  expect(
+    await db.disciplinaryCard.findUniqueOrThrow({ where: { id: excuseCard.id } }),
+  ).toMatchObject({ reviewStatus: "INVALID", reviewedById: null });
+  const validRedCards = await db.disciplinaryCard.findMany({
+    where: { tuteeId: "learner", color: "RED", reviewStatus: "VALID" },
+  });
+  expect(validRedCards).toHaveLength(1);
+  expect(validRedCards[0]).toMatchObject({
+    sessionId: recorded.id,
+    excuseId: null,
+    source: "AUTO",
+  });
+  expect(
+    (await db.tutee.findUniqueOrThrow({ where: { id: "learner" } })).status,
+  ).toBe("ACTIVE");
+});
+
+it("attendance checkpoint inspect and apply project excuse-linked auto RED cards and reinstate punishment removal on PRESENT -> EXCUSED_ABSENT rollback (#1362)", async () => {
+  await db.subject.create({
+    data: { id: "subject", name: "Synthetic subject" },
+  });
+  await db.tutorQualification.create({
+    data: {
+      tutorId: "tutor",
+      subjectId: "subject",
+      approvedById: actor.id,
+      grants: { create: { subjectId: "subject" } },
+    },
+  });
+  await db.tutee.create({
+    data: {
+      id: "peer-learner",
+      englishName: "Peer learner",
+      status: "ACTIVE",
+    },
+  });
+  await db.pairingTutee.createMany({
+    data: [
+      { pairingId: "pairing", tuteeId: "learner" },
+      { pairingId: "pairing", tuteeId: "peer-learner" },
+    ],
+  });
+  // 1 prior manual VALID RED card so awarding an excuse RED card crosses REDS_FOR_REMOVAL (2)
+  await db.disciplinaryCard.create({
+    data: {
+      id: "prior-manual-red",
+      tuteeId: "learner",
+      color: "RED",
+      source: "TUTOR",
+      reviewStatus: "VALID",
+      reason: "Prior incident",
+    },
+  });
+  // 2 prior excused absences
+  for (const [idx, dateStr] of [
+    ["1", "2025-09-10"],
+    ["2", "2025-09-17"],
+  ] as const) {
+    await db.session.create({
+      data: {
+        id: `prior-exc-cp-${idx}`,
+        tutorId: "tutor",
+        pairingId: "pairing",
+        date: new Date(`${dateStr}T00:00:00Z`),
+        schoolYear: "26-27",
+        quarter: "Q1",
+        month: "2025-09",
+        startMin: 0,
+        endMin: 0,
+        durationMin: 0,
+        shFactor: 0,
+        shCount: 0,
+        online: false,
+        tutorStatus: "PRESENT",
+        tutees: {
+          create: {
+            tuteeId: "learner",
+            status: "EXCUSED_ABSENT",
+            absenceReason: `Prior excuse ${idx}`,
+          },
+        },
+      },
+    });
+  }
+  const plan3 = await db.sessionPlan.create({
+    data: {
+      id: "plan-cp-3",
+      generationKey: "gen-plan-cp-3",
+      tutorId: "tutor",
+      termId: "term",
+      originalDate: "2025-09-24",
+      timeZone: "Asia/Shanghai",
+      sourceFingerprint: "fp-cp-3",
+      assignments: {
+        create: {
+          pairingId: "pairing",
+          subject: "Synthetic subject",
+          tuteeIds: ["learner", "peer-learner"],
+          primary: true,
+        },
+      },
+    },
+  });
+  const cohort3 = await db.sessionPlanCohort.create({
+    data: {
+      id: "cohort-cp-3",
+      planId: plan3.id,
+      date: "2025-09-24",
+      startMin: 900,
+      endMin: 945,
+      startsAt: new Date("2025-09-24T07:00:00Z"),
+      endsAt: new Date("2025-09-24T07:45:00Z"),
+    },
+  });
+  await db.sessionPlanParticipant.create({
+    data: {
+      planId: plan3.id,
+      cohortId: cohort3.id,
+      tuteeId: "learner",
+      status: "SCHEDULED",
+    },
+  });
+  const excuse3 = await db.sessionTuteeExcuse.create({
+    data: {
+      id: "excuse-cp-3",
+      cohortId: cohort3.id,
+      tuteeId: "learner",
+      submittedById: actor.id,
+      status: "EXCUSED",
+      reason: "Third excused absence",
+    },
+  });
+  const recorded = await db.session.create({
+    data: {
+      id: "sess-cp-3",
+      tutorId: "tutor",
+      pairingId: "pairing",
+      planningCohortId: cohort3.id,
+      date: new Date("2025-09-24T00:00:00Z"),
+      schoolYear: "26-27",
+      quarter: "Q1",
+      month: "2025-09",
+      startMin: 900,
+      endMin: 960,
+      durationMin: 60,
+      shFactor: 2,
+      shCount: 2,
+      online: true,
+      tutorStatus: "PRESENT",
+      ratingPreparedness: 4,
+      ratingParticipation: 4,
+      ratingUnderstanding: 4,
+      ratingBehavior: 4,
+      ratingProgress: 4,
+      comments: "Recorded present initially",
+      tutees: {
+        create: {
+          tuteeId: "learner",
+          status: "PRESENT",
+        },
+      },
+    },
+  });
+
+  // Correct PRESENT -> EXCUSED_ABSENT: awards 3rd-excuse auto RED card -> 2 valid reds -> removes learner
+  await correctAttendance(
+    db,
+    {
+      id: recorded.id,
+      expectedUpdatedAt: recorded.updatedAt,
+      reason: "Learner was actually excused absent",
+      date: recorded.date,
+      startMin: 0,
+      endMin: 0,
+      tutorStatus: "PRESENT",
+      tutorAbsentReason: null,
+      comments: "Excused absent",
+      online: false,
+      actualRoomId: null,
+      ratingPreparedness: null,
+      ratingParticipation: null,
+      ratingUnderstanding: null,
+      ratingBehavior: null,
+      ratingProgress: null,
+      tutees: [
+        {
+          tuteeId: "learner",
+          status: "EXCUSED_ABSENT",
+          absenceReason: "Third excused absence",
+        },
+      ],
+    },
+    actor,
+  );
+
+  const awardedCard = await db.disciplinaryCard.findFirstOrThrow({
+    where: { excuseId: excuse3.id, source: "AUTO", color: "RED" },
+  });
+  expect(awardedCard.reviewStatus).toBe("VALID");
+  expect(awardedCard.sessionId).toBeNull();
+  expect(
+    (await db.tutee.findUniqueOrThrow({ where: { id: "learner" } })).status,
+  ).toBe("INACTIVE");
+  expect(await db.pairingTutee.count({ where: { tuteeId: "learner" } })).toBe(
+    0,
+  );
+
+  // Inspect & apply ATTENDANCE checkpoint: projects excuse card invalidation and cleanly reinstates learner
+  const checkpoint = await db.recoveryCheckpoint.findFirstOrThrow({
+    where: { adapter: "ATTENDANCE", sourceId: recorded.id },
+  });
+  const plan = await inspectRecoveryCheckpoint(db, {
+    checkpointId: checkpoint.id,
+  });
+  expect(plan.blockers).toEqual([]);
+  await applyRecoveryCheckpointFromOperator(db, intent(plan), actor);
+
+  expect(
+    await db.disciplinaryCard.findUniqueOrThrow({
+      where: { id: awardedCard.id },
+    }),
+  ).toMatchObject({ reviewStatus: "INVALID", reviewedById: null });
+  expect(
+    (await db.tutee.findUniqueOrThrow({ where: { id: "learner" } })).status,
+  ).toBe("ACTIVE");
+  expect(await db.pairingTutee.count({ where: { tuteeId: "learner" } })).toBe(
+    1,
+  );
+  expect(
+    await db.tuteeRemovalRequest.findFirstOrThrow({
+      where: { tuteeId: "learner", kind: "PUNISHMENT" },
+    }),
+  ).toMatchObject({ state: "REINSTATED" });
+});

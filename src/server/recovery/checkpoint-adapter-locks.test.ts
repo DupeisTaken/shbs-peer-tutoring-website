@@ -95,6 +95,7 @@ function createInstrumentedTx(config: {
   tutees: TuteeFixture[];
   card?: CardFixture;
   sessions?: SessionFixture[];
+  pairingMemberships?: Array<{ pairingId: string; tuteeId: string }>;
 }) {
   const actorId = config.actorId ?? "user-head";
   const tuteeById = new Map(config.tutees.map((t) => [t.id, t]));
@@ -320,7 +321,27 @@ function createInstrumentedTx(config: {
       ),
     },
     pairingTutee: {
-      findMany: vi.fn(async () => []),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where?: {
+            tuteeId?: { in?: string[] };
+            pairingId?: { in?: string[] };
+          };
+        } = {}) => {
+          const rows = config.pairingMemberships ?? [];
+          if (where?.tuteeId?.in) {
+            const set = new Set(where.tuteeId.in);
+            return rows.filter((r) => set.has(r.tuteeId));
+          }
+          if (where?.pairingId?.in) {
+            const set = new Set(where.pairingId.in);
+            return rows.filter((r) => set.has(r.pairingId));
+          }
+          return rows;
+        },
+      ),
       deleteMany: vi.fn(async () => ({ count: 0 })),
     },
     pairing: {
@@ -1104,6 +1125,141 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "row:UPDATE:StudentSurvey:survey-1",
       "advisory:exclusive:tutee:tutee-survey",
     ]);
+  });
+
+  it("ATTENDANCE lock pre-locks active-pairing co-tutees (survey + tutee:*) before session-flag:* so adapter.apply re-enters only held locks (#1362)", async () => {
+    const date = new Date("2026-10-08T00:00:00.000Z");
+    const harness = createInstrumentedTx({
+      tutees: [
+        {
+          id: "tutee-b",
+          englishName: "Session Tutee",
+          status: "ACTIVE",
+          ownerId: "user-owner-b",
+          survey: { id: "survey-b", email: "z-session@example.test" },
+        },
+        {
+          id: "tutee-a",
+          englishName: "Active Co-Tutee",
+          status: "ACTIVE",
+          survey: { id: "survey-a", email: "a-cotutee@example.test" },
+        },
+      ],
+      pairingMemberships: [
+        { pairingId: "pairing-shared", tuteeId: "tutee-b" },
+        { pairingId: "pairing-shared", tuteeId: "tutee-a" },
+      ],
+      sessions: [
+        {
+          id: "sess-1",
+          mergeGroupId: null,
+          tutorId: "tutor-1",
+          date,
+          startMin: 540,
+          endMin: 600,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: "Shared pairing session",
+          online: false,
+          actualRoomId: "room-1",
+          ratingPreparedness: 4,
+          ratingParticipation: 4,
+          ratingUnderstanding: 4,
+          ratingBehavior: 4,
+          ratingProgress: 4,
+          updatedAt: date,
+          tutees: [
+            { tuteeId: "tutee-b", status: "UNEXCUSED_ABSENT", absenceReason: null },
+          ],
+        },
+      ],
+    });
+
+    const rawSnapshot = {
+      version: 1 as const,
+      id: "sess-1",
+      structureHash: "struct-co",
+      tutorBindingHash: "binding-co",
+      input: {
+        date: date.toISOString(),
+        startMin: 540,
+        endMin: 600,
+        tutorStatus: "PRESENT" as const,
+        tutorAbsentReason: null,
+        comments: "Restored",
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: 4,
+        ratingParticipation: 4,
+        ratingUnderstanding: 4,
+        ratingBehavior: 4,
+        ratingProgress: 4,
+        tutees: [
+          { tuteeId: "tutee-b", status: "PRESENT" as const, absenceReason: null },
+        ],
+      },
+      participants: [
+        {
+          id: "tutee-b",
+          bindingHash: "b-hash",
+          memberships: [],
+          groupPairingIds: [],
+        },
+      ],
+      flagIds: [],
+    };
+
+    harness.setPhase("prelock");
+    await lockAttendanceSchedule(harness.tx);
+    await lockEntity(harness.tx, "program:period");
+    await lockUsernameNamespace(harness.tx);
+    const owners = await resolveCheckpointProfileLockIds(
+      harness.tx,
+      "ATTENDANCE",
+      "sess-1",
+      rawSnapshot,
+      "user-head",
+    );
+    await lockCheckpointActorAndProfiles(harness.tx, "user-head", owners);
+
+    harness.setPhase("adapter.lock");
+    await attendanceCheckpointAdapter.lock(harness.tx, "sess-1", rawSnapshot);
+
+    harness.setPhase("recovery");
+    await lockEntity(harness.tx, "recovery:action-1");
+
+    harness.setPhase("adapter.apply");
+    await attendanceCheckpointAdapter.apply(
+      harness.tx,
+      "sess-1",
+      rawSnapshot,
+      { id: "user-head", name: "Head Admin" },
+      "Restore attendance",
+      emptyContext,
+    );
+
+    const adapterLocks = harness.locks
+      .filter((entry) => entry.phase === "adapter.lock")
+      .map(lockId);
+    expect(adapterLocks).toEqual([
+      "advisory:shared:attendance:catalogue-propagation",
+      "advisory:exclusive:course-catalogue",
+      "advisory:exclusive:planned-room-schedule",
+      "advisory:exclusive:planned-room-schedule",
+      "advisory:exclusive:session-planning",
+      "advisory:exclusive:attendance-correction:sess-1",
+      "advisory:exclusive:attendance-day:tutor-1:2026-10-08",
+      "advisory:exclusive:student-survey:a-cotutee@example.test",
+      "row:UPDATE:StudentSurvey:survey-a",
+      "advisory:exclusive:student-survey:z-session@example.test",
+      "row:UPDATE:StudentSurvey:survey-b",
+      "advisory:exclusive:tutee:tutee-a",
+      "row:UPDATE:Tutee:tutee-a",
+      "advisory:exclusive:tutee:tutee-b",
+      "row:UPDATE:Tutee:tutee-b",
+      "advisory:exclusive:session-flag:sess-1",
+    ]);
+    assertApplyReentersOnlyHeldLocks(harness.locks);
   });
 });
 

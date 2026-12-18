@@ -60,10 +60,16 @@ vi.mock("~/server/room-bookings", async (importOriginal) => {
     },
   };
 });
+const sessionPlanningMocks = vi.hoisted(() => ({
+  invalidateSessionPlansForPairings: vi.fn(async () => undefined),
+}));
+
 vi.mock("~/server/session-planning", async (importOriginal) => {
   const actual = await importOriginal<typeof SessionPlanningModule>();
   return {
     ...actual,
+    invalidateSessionPlansForPairings:
+      sessionPlanningMocks.invalidateSessionPlansForPairings,
     assertSessionPlanningWeeklyAvailable: async (
       _tx: unknown,
       input: { id?: string },
@@ -76,6 +82,7 @@ vi.mock("~/server/session-planning", async (importOriginal) => {
 
 import {
   finalizeDueOptOuts,
+  finalizeRemoval,
   isCombinedGroupRestorationEligible,
   restorationPairings,
 } from "./removal";
@@ -415,12 +422,20 @@ describe("removal notification audience", () => {
       notification: { createMany: async () => ({ count: 0 }) },
     };
 
+    sessionPlanningMocks.invalidateSessionPlansForPairings.mockClear();
     expect(await finalizeDueOptOuts(db as unknown as DomainDb)).toBe(1);
 
     const roomLockIdx = locks.indexOf("planned-room-schedule");
+    const planningLockIdx = locks.indexOf("session-planning");
     const tuteeLockIdx = locks.indexOf("tutee:learner");
     expect(roomLockIdx).toBeGreaterThanOrEqual(0);
-    expect(tuteeLockIdx).toBeGreaterThan(roomLockIdx);
+    expect(planningLockIdx).toBeGreaterThan(roomLockIdx);
+    expect(tuteeLockIdx).toBeGreaterThan(planningLockIdx);
+    expect(
+      sessionPlanningMocks.invalidateSessionPlansForPairings,
+    ).toHaveBeenCalledWith(tx, ["p1", "p2"], expect.any(Date), {
+      prelockedUsers: true,
+    });
 
     // Only p1 (now empty) released its room/schedule reservation; p2 still has peer-active.
     expect(releasedUpdates).toHaveLength(1);
@@ -431,6 +446,52 @@ describe("removal notification audience", () => {
       roomId: null,
       roomNeedsAssignment: false,
       roomShortageKey: null,
+    });
+  });
+
+  it("#1384 finalizeRemoval preserves excuse red cards for PUNISHMENT removal while invalidating future session plans", async () => {
+    sessionPlanningMocks.invalidateSessionPlansForPairings.mockClear();
+    const tx = {
+      term: { findFirst: async () => null },
+      pairingExecutionSuccessor: { findMany: async () => [] },
+      tuteeRemovalRequest: {
+        updateMany: async () => ({ count: 1 }),
+      },
+      tutee: {
+        findUniqueOrThrow: async () => ({
+          id: "learner-punish",
+          englishName: "Punished Learner",
+          status: "ACTIVE",
+        }),
+        update: async () => ({}),
+      },
+      pairingTutee: {
+        findMany: async () => [
+          { pairingId: "p-1", pairing: { tutor: { user: null } } },
+        ],
+        deleteMany: async () => ({ count: 1 }),
+      },
+      pairing: {
+        findMany: async () => [],
+        updateMany: async () => ({ count: 0 }),
+      },
+      pairingGroup: { deleteMany: async () => ({ count: 0 }) },
+      user: { findMany: async () => [] },
+      notification: { createMany: async () => ({ count: 0 }) },
+      auditLog: { create: async () => ({}) },
+    } as unknown as Parameters<typeof finalizeRemoval>[0];
+
+    await expect(
+      finalizeRemoval(tx, "learner-punish", "req-punish", {
+        kind: "PUNISHMENT",
+      }),
+    ).resolves.toBe(true);
+
+    expect(
+      sessionPlanningMocks.invalidateSessionPlansForPairings,
+    ).toHaveBeenCalledWith(tx, ["p-1"], expect.any(Date), {
+      prelockedUsers: true,
+      preserveExcuseCardsForTuteeIds: ["learner-punish"],
     });
   });
 });

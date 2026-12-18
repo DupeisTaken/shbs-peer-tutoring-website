@@ -193,6 +193,7 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
           dayOfWeek: 4,
           startMin: 930,
           endMin: 975,
+          scheduleConfirmed: true,
           tutorId: "tutor-orig",
           termId: "term-r5",
         },
@@ -202,6 +203,7 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
           dayOfWeek: 4,
           startMin: 930,
           endMin: 975,
+          scheduleConfirmed: true,
           tutorId: "tutor-orig",
           termId: "term-r5",
         },
@@ -211,6 +213,7 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
           dayOfWeek: 4,
           startMin: 930,
           endMin: 975,
+          scheduleConfirmed: true,
           tutorId: "tutor-orig",
           termId: "term-r5",
         },
@@ -220,9 +223,31 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
           dayOfWeek: 4,
           startMin: 930,
           endMin: 975,
+          scheduleConfirmed: true,
           tutorId: "tutor-orig",
           termId: "term-r5",
         },
+      ],
+    });
+    await db.pairingGroup.create({
+      data: {
+        id: "group-r5",
+        tutorId: "tutor-orig",
+        termId: "term-r5",
+        primaryPairingId: "pair-math",
+      },
+    });
+    await db.pairing.updateMany({
+      where: { id: { in: ["pair-math", "pair-phys", "pair-chem", "pair-bio"] } },
+      data: { groupId: "group-r5" },
+    });
+    await db.pairingTutee.createMany({
+      data: [
+        { pairingId: "pair-math", tuteeId: "tutee-a" },
+        { pairingId: "pair-phys", tuteeId: "tutee-b" },
+        { pairingId: "pair-chem", tuteeId: "tutee-b" },
+        { pairingId: "pair-chem", tuteeId: "tutee-c" },
+        { pairingId: "pair-bio", tuteeId: "tutee-b" },
       ],
     });
 
@@ -574,18 +599,6 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
   it("resolves post-transfer executing tutor via SessionPlanExecution and respects SessionParticipantExecution ownership in student.me.selfExcuses", async () => {
     await seedMultiSubjectCohortFixture();
 
-    // Transfer plan-group-1 from tutor-orig to tutor-exec via SessionPlanExecution
-    await db.sessionPlanExecution.create({
-      data: {
-        planId: "plan-group-1",
-        tutorId: "tutor-exec",
-        receiptId: "rcpt-transfer-1",
-        assignments: [
-          { sourcePairingId: "pair-math", targetPairingId: "pair-math" },
-        ],
-      },
-    });
-
     // Also transfer cohort-group-1 participant for tutee-a to a new canonical tutee profile owned by a target user
     await db.tutee.create({
       data: {
@@ -611,6 +624,97 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
       data: { userId: "user-tutee-a-target", tuteeId: "tutee-a-target" },
     });
     await seedPolicyAcceptance("user-tutee-a-target", "tutee-policy");
+
+    // Seed transferred target pairings owned by tutor-exec so transferredPlanIsCurrent passes
+    await db.pairing.createMany({
+      data: [
+        {
+          id: "pair-math-exec",
+          subject: "Mathematics",
+          dayOfWeek: 4,
+          startMin: 930,
+          endMin: 975,
+          scheduleConfirmed: true,
+          tutorId: "tutor-exec",
+          termId: "term-r5",
+        },
+        {
+          id: "pair-phys-exec",
+          subject: "Physics",
+          dayOfWeek: 4,
+          startMin: 930,
+          endMin: 975,
+          scheduleConfirmed: true,
+          tutorId: "tutor-exec",
+          termId: "term-r5",
+        },
+        {
+          id: "pair-chem-exec",
+          subject: "Chemistry",
+          dayOfWeek: 4,
+          startMin: 930,
+          endMin: 975,
+          scheduleConfirmed: true,
+          tutorId: "tutor-exec",
+          termId: "term-r5",
+        },
+        {
+          id: "pair-bio-exec",
+          subject: "Biology",
+          dayOfWeek: 4,
+          startMin: 930,
+          endMin: 975,
+          scheduleConfirmed: true,
+          tutorId: "tutor-exec",
+          termId: "term-r5",
+        },
+      ],
+    });
+    await db.pairingGroup.create({
+      data: {
+        id: "group-r5-exec",
+        tutorId: "tutor-exec",
+        termId: "term-r5",
+        primaryPairingId: "pair-math-exec",
+      },
+    });
+    await db.pairing.updateMany({
+      where: {
+        id: {
+          in: [
+            "pair-math-exec",
+            "pair-phys-exec",
+            "pair-chem-exec",
+            "pair-bio-exec",
+          ],
+        },
+      },
+      data: { groupId: "group-r5-exec" },
+    });
+    await db.pairingTutee.createMany({
+      data: [
+        { pairingId: "pair-math-exec", tuteeId: "tutee-a-target" },
+        { pairingId: "pair-phys-exec", tuteeId: "tutee-b" },
+        { pairingId: "pair-chem-exec", tuteeId: "tutee-b" },
+        { pairingId: "pair-chem-exec", tuteeId: "tutee-c" },
+        { pairingId: "pair-bio-exec", tuteeId: "tutee-b" },
+      ],
+    });
+
+    // Transfer plan-group-1 from tutor-orig to tutor-exec via SessionPlanExecution
+    await db.sessionPlanExecution.create({
+      data: {
+        planId: "plan-group-1",
+        tutorId: "tutor-exec",
+        receiptId: "rcpt-transfer-1",
+        assignments: [
+          { sourcePairingId: "pair-math", targetPairingId: "pair-math-exec" },
+          { sourcePairingId: "pair-phys", targetPairingId: "pair-phys-exec" },
+          { sourcePairingId: "pair-chem", targetPairingId: "pair-chem-exec" },
+          { sourcePairingId: "pair-bio", targetPairingId: "pair-bio-exec" },
+        ],
+      },
+    });
     await db.sessionParticipantExecution.create({
       data: {
         participantId: "cohort-group-1-p-a",

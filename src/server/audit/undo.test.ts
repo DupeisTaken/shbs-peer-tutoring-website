@@ -5,6 +5,7 @@ import { UsernameSnapshotConflict } from "~/server/auth/username-snapshot";
 import type * as ApplicationStatus from "~/server/tutors/application-status";
 import type * as ParticipantExecution from "~/server/participant-execution";
 import type * as ParticipantSourceRestrictions from "~/server/participant-source-restrictions";
+import type * as SessionPlanning from "~/server/session-planning";
 
 const mocks = vi.hoisted(() => ({
   reconcileApplicationPrelocked: vi.fn(async () => undefined),
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   preserveHistoricalAcademics: vi.fn(async () => undefined),
   requireParticipantSourceParticipation: vi.fn(async () => ({ blockers: [] })),
   releaseDisbandedPairingReservations: vi.fn(async () => []),
+  invalidateSessionPlansForPairings: vi.fn(async () => undefined),
 }));
 
 vi.mock("~/server/db", () => ({ db: {} }));
@@ -47,6 +49,14 @@ vi.mock("~/server/participant-execution", async (importOriginal) => {
     ...actual,
     releaseDisbandedPairingReservations:
       mocks.releaseDisbandedPairingReservations,
+  };
+});
+vi.mock("~/server/session-planning", async (importOriginal) => {
+  const actual = await importOriginal<typeof SessionPlanning>();
+  return {
+    ...actual,
+    invalidateSessionPlansForPairings:
+      mocks.invalidateSessionPlansForPairings,
   };
 });
 
@@ -843,9 +853,16 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
       active.tx,
       ["p-1", "p-2"],
     );
+    expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+      active.tx,
+      ["p-1", "p-2"],
+      expect.any(Date),
+      { prelockedUsers: true },
+    );
 
     // When only superseded active-term pairings exist, neither deleteMany nor reservation release runs (#1325).
     mocks.releaseDisbandedPairingReservations.mockClear();
+    mocks.invalidateSessionPlansForPairings.mockClear();
     const supersededOnly = createFixture({
       tutee: { id: "tutee-1", status: "ACTIVE", updatedAt: t0 },
       tuteeOwners: { "tutee-1": ["user-1"] },
@@ -853,6 +870,7 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
       supersededPairingIds: ["p-superseded"],
     });
     await expect(applyUndo(inactivate, supersededOnly.db)).resolves.toBe(true);
+    expect(mocks.invalidateSessionPlansForPairings).not.toHaveBeenCalled();
     expect(supersededOnly.deletedPairingTutees).toHaveLength(0);
     expect(mocks.releaseDisbandedPairingReservations).not.toHaveBeenCalled();
   });

@@ -822,13 +822,22 @@ describe("Round-2 #1132: admin.updateTutor and admin.updateTutee canonical lock 
       `lockEntity:account-profile:${ACTOR_ID}`,
     );
     const firstRowIdx = lockEvents.findIndex((e) => e.startsWith("userRow:"));
+    const catIdx = lockEvents.indexOf("lockCatalogue");
+    const roomIdx = lockEvents.indexOf("lockPlannedRoomSchedule");
+    const planningIdx = lockEvents.indexOf("lockEntity:session-planning");
+    const tutorIdx = lockEvents.indexOf(`lockEntity:tutor:${CUID_A}`);
     expect(profileIdx).toBeGreaterThanOrEqual(0);
     expect(firstRowIdx).toBeGreaterThan(profileIdx);
     // Self-edit acquires FOR UPDATE directly (no FOR SHARE -> FOR UPDATE upgrade)
     expect(lockEvents[firstRowIdx]).toBe(`userRow:FOR UPDATE:${ACTOR_ID}`);
+    // Canonical tier order: User -> course-catalogue -> planned-room-schedule -> session-planning -> tutor:<id>
+    expect(catIdx).toBeGreaterThan(firstRowIdx);
+    expect(roomIdx).toBeGreaterThan(catIdx);
+    expect(planningIdx).toBeGreaterThan(roomIdx);
+    expect(tutorIdx).toBeGreaterThan(planningIdx);
   });
 
-  it("admin.updateTutee acquires catalogue and room schedule before account-profile:* before any User row lock", async () => {
+  it("admin.updateTutee acquires account-profile:* before any User row lock before catalogue, room schedule, and session-planning", async () => {
     const dbBase: Record<string, unknown> = {
       user: {
         findUnique: vi.fn().mockImplementation(
@@ -900,13 +909,15 @@ describe("Round-2 #1132: admin.updateTutor and admin.updateTutee canonical lock 
     const firstRowIdx = lockEvents.findIndex((e) => e.startsWith("userRow:"));
     const catIdx = lockEvents.indexOf("lockCatalogue");
     const roomIdx = lockEvents.indexOf("lockPlannedRoomSchedule");
-    expect(catIdx).toBeGreaterThanOrEqual(0);
-    expect(roomIdx).toBeGreaterThan(catIdx);
-    expect(targetProfileIdx).toBeGreaterThan(roomIdx);
+    const planningIdx = lockEvents.indexOf("lockEntity:session-planning");
+    expect(targetProfileIdx).toBeGreaterThanOrEqual(0);
     expect(
       lockEvents.indexOf(`lockEntity:account-profile:${ACTOR_ID}`),
     ).toBe(-1);
     expect(firstRowIdx).toBeGreaterThan(targetProfileIdx);
+    expect(catIdx).toBeGreaterThan(firstRowIdx);
+    expect(roomIdx).toBeGreaterThan(catIdx);
+    expect(planningIdx).toBeGreaterThan(roomIdx);
   });
 });
 

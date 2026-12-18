@@ -40,6 +40,7 @@ import {
 } from "~/server/participant-execution";
 import { notifyAdmins, notifyUsers } from "~/server/notifications/create";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
+import { filterCurrentSessionPlanIds } from "~/server/session-planning";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 import {
@@ -835,6 +836,7 @@ export const studentRouter = createTRPCRouter({
                       reviewNote: true,
                       cohort: {
                         select: {
+                          planId: true,
                           date: true,
                           startsAt: true,
                           endsAt: true,
@@ -876,9 +878,22 @@ export const studentRouter = createTRPCRouter({
                       },
                     },
                   });
+                  if (rows.length === 0) return [];
                   const now = new Date();
+                  const planIds = rows
+                    .map((row) => row.cohort.planId)
+                    .filter((planId): planId is string => typeof planId === "string");
+                  const currentPlanIds =
+                    planIds.length > 0
+                      ? await filterCurrentSessionPlanIds(tx, planIds, {
+                          readOnly: true,
+                        })
+                      : null;
                   const unsuppressedRows = rows.filter(
                     (excuse) =>
+                      (typeof excuse.cohort.planId !== "string" ||
+                        !currentPlanIds ||
+                        currentPlanIds.has(excuse.cohort.planId)) &&
                       !sessionRefreshSuppressed(
                         excuse.cohort,
                         refreshSchedules.get(excuse.cohort.plan.termId),

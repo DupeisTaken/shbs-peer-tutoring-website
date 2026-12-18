@@ -21,6 +21,7 @@ import {
   requeueStrandedActiveTermTutees,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import { invalidateSessionPlansForPairings } from "~/server/session-planning";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 
@@ -221,6 +222,12 @@ export async function reconcileApplicationPrelocked(
           where: { pairingId: { in: affectedPairingIds } },
         });
         await releaseDisbandedPairingReservations(tx, affectedPairingIds);
+        await invalidateSessionPlansForPairings(
+          tx,
+          affectedPairingIds,
+          new Date(),
+          { prelockedUsers: true },
+        );
       }
       // Releasing one tutor is not evidence that an independently assigned
       // student stopped participating. Only requeue requests with no eligible survivor.

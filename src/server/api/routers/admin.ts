@@ -45,6 +45,7 @@ import {
 } from "~/server/room-allocation";
 import { reconcileTutorContinuations } from "~/server/student-continuation-assignment";
 import {
+  invalidateSessionPlansForPairings,
   lockSessionPlanning,
   materializePreCutoverPlansForPairings,
 } from "~/server/session-planning";
@@ -468,14 +469,20 @@ async function executeTutorActiveTermRequeue(
   tx: TransactionDb,
   scope: TutorActiveTermRequeueScope,
 ): Promise<number> {
-  if (scope.tuteeIds.length === 0) return 0;
-  await tx.pairingTutee.deleteMany({
-    where: {
-      pairingId: { in: scope.pairingIds },
-      tuteeId: { in: scope.tuteeIds },
-    },
-  });
+  if (scope.pairingIds.length === 0) return 0;
+  if (scope.tuteeIds.length > 0) {
+    await tx.pairingTutee.deleteMany({
+      where: {
+        pairingId: { in: scope.pairingIds },
+        tuteeId: { in: scope.tuteeIds },
+      },
+    });
+  }
   await releaseDisbandedPairingReservations(tx, scope.pairingIds);
+  await invalidateSessionPlansForPairings(tx, scope.pairingIds, new Date(), {
+    prelockedUsers: true,
+  });
+  if (scope.tuteeIds.length === 0) return 0;
   // Only demote ACTIVE tutees with no remaining non-superseded active-term pairing
   // served by an eligible active tutor, and return the exact demoted count.
   return requeueStrandedActiveTermTutees(tx, scope.tuteeIds);
@@ -2948,6 +2955,8 @@ export const adminRouter = createTRPCRouter({
             await activeManagementActor(tx, ctx.session.user.id, false, {
               prelocked: true,
             });
+            await lockCatalogue(tx);
+            await lockSessionPlanning(tx);
             await lockEntity(tx, `tutor:${input.id}`);
             const before = await tx.tutor.findUniqueOrThrow({
               where: { id: input.id },
@@ -3428,14 +3437,6 @@ export const adminRouter = createTRPCRouter({
               where: { studentId: input.id },
               select: { id: true, email: true },
             });
-            await lockCatalogue(tx);
-            // Take the reservation fence before request/account/tutee row locks, as
-            // assignment writers hold it while replacing a group's active roster.
-            await lockPlannedRoomSchedule(tx);
-            const signup = await tx.studentSurvey.findUnique({
-              where: { tuteeId: input.id },
-            });
-            if (signup) await lockStudentRequestReview(tx, signup);
             await lockManagementAccounts(
               tx,
               ctx.session.user.id,
@@ -3444,6 +3445,14 @@ export const adminRouter = createTRPCRouter({
             await activeManagementActor(tx, ctx.session.user.id, false, {
               prelocked: true,
             });
+            await lockCatalogue(tx);
+            // Take the scheduling fence before request/tutee row locks, as
+            // assignment writers hold it while replacing a group's active roster.
+            await lockSessionPlanning(tx);
+            const signup = await tx.studentSurvey.findUnique({
+              where: { tuteeId: input.id },
+            });
+            if (signup) await lockStudentRequestReview(tx, signup);
             await assertHeadDiscretionarySignupChange(
               tx,
               ctx.session.user.id,
@@ -3709,6 +3718,12 @@ export const adminRouter = createTRPCRouter({
                 await releaseDisbandedPairingReservations(
                   tx,
                   affectedPairingIds,
+                );
+                await invalidateSessionPlansForPairings(
+                  tx,
+                  affectedPairingIds,
+                  new Date(),
+                  { prelockedUsers: true },
                 );
               }
             }
@@ -4033,6 +4048,7 @@ export const adminRouter = createTRPCRouter({
             // Keep status, current roster removal and audit atomic; historical assignments survive.
             await lockEntity(tx, "program:period");
             await lockCatalogue(tx);
+            await lockSessionPlanning(tx);
             await assertHeadDiscretionarySignupChange(
               tx,
               ctx.session.user.id,
@@ -4079,6 +4095,12 @@ export const adminRouter = createTRPCRouter({
                 await releaseDisbandedPairingReservations(
                   tx,
                   affectedPairingIds,
+                );
+                await invalidateSessionPlansForPairings(
+                  tx,
+                  affectedPairingIds,
+                  new Date(),
+                  { prelockedUsers: true },
                 );
               }
             }

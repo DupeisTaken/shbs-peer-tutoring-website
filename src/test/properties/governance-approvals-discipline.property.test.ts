@@ -95,8 +95,11 @@ import type {
 } from "~/lib/service-hours";
 import {
   attendanceEvidenceChanged,
+  buildAttendanceCorrectionOverlapWhere,
+  planAttendanceAutoCardReconciliation,
   planAutoAbsenceCardReconciliation,
   type PriorBlockSessionSnapshot,
+  type ValidAutoExcuseCardSnapshot,
 } from "~/server/corrections/attendance";
 import {
   evidenceChildPath,
@@ -2540,6 +2543,245 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
             expect(plan.createCard).toBe(
               disciplineEnabled && !hadHeldUnexcused && !hasValidAuto,
             );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("planAttendanceAutoCardReconciliation prevents double RED cards, revokes excess excuse cards, caps post-reinstatement awards, and is permutation-invariant (#1362)", () => {
+    const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+    );
+    const tuteeStatusArb = fc.constantFrom<TuteeAttendanceStatus>(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const tuteeIdArb = fc.constantFrom("t1", "t2");
+    const autoCardArb = fc.record({
+      id: safeIdArb(2, 8).map((id) => `sess-${id}`),
+      tuteeId: tuteeIdArb,
+      source: fc.constantFrom<"TUTOR" | "AUTO">("TUTOR", "AUTO"),
+      reviewStatus: fc.constantFrom<CardReviewStatus>(
+        "PENDING",
+        "VALID",
+        "INVALID",
+      ),
+    });
+    const priorSessionArb: fc.Arbitrary<PriorBlockSessionSnapshot> = fc.record({
+      tutorStatus: tutorStatusArb,
+      tutees: fc.uniqueArray(
+        fc.record({ tuteeId: tuteeIdArb, status: tuteeStatusArb }),
+        { maxLength: 2, selector: (r) => r.tuteeId },
+      ),
+      cards: fc.uniqueArray(autoCardArb, {
+        maxLength: 3,
+        selector: (c) => c.id,
+      }),
+    });
+    const excuseCardArb: fc.Arbitrary<ValidAutoExcuseCardSnapshot> = fc.record({
+      id: safeIdArb(2, 8).map((id) => `exc-card-${id}`),
+      excuseId: fc.constantFrom("exc-1", "exc-2", "exc-3"),
+      createdAt: boundedDateArb,
+    });
+
+    fc.assert(
+      fc.property(
+        tuteeIdArb,
+        tutorStatusArb,
+        tuteeStatusArb,
+        fc.boolean(),
+        fc.array(priorSessionArb, { minLength: 1, maxLength: 3 }),
+        fc.integer({ min: 0, max: 5 }),
+        fc.integer({ min: 0, max: 12 }),
+        fc.uniqueArray(excuseCardArb, {
+          maxLength: 4,
+          selector: (c) => c.id,
+        }),
+        fc.option(fc.constantFrom("exc-1", "exc-2", "exc-3"), { nil: null }),
+        fc.boolean(),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 8,
+          maxLength: 8,
+        }),
+        (
+          tuteeId,
+          nextTutorStatus,
+          nextTuteeStatus,
+          disciplineEnabled,
+          beforeSessions,
+          threshold,
+          otherEffectiveExcusedCount,
+          validAutoExcuseCards,
+          cohortExcuseId,
+          alreadyAwardedForCohortExcuse,
+          permKeys,
+        ) => {
+          const plan = planAttendanceAutoCardReconciliation({
+            tuteeId,
+            nextTutorStatus,
+            nextTuteeStatus,
+            disciplineEnabled,
+            beforeSessions,
+            excusedAbsencesPerRedCard: threshold,
+            otherEffectiveExcusedCount,
+            validAutoExcuseCards,
+            cohortExcuseId,
+            alreadyAwardedForCohortExcuse,
+          });
+          const permutedPlan = planAttendanceAutoCardReconciliation({
+            tuteeId,
+            nextTutorStatus,
+            nextTuteeStatus,
+            disciplineEnabled,
+            beforeSessions: permuteWithKeys(beforeSessions, permKeys),
+            excusedAbsencesPerRedCard: threshold,
+            otherEffectiveExcusedCount,
+            validAutoExcuseCards: permuteWithKeys(
+              validAutoExcuseCards,
+              permKeys,
+            ),
+            cohortExcuseId,
+            alreadyAwardedForCohortExcuse,
+          });
+
+          // Permutation invariance
+          expect([...permutedPlan.invalidateIds].sort()).toEqual(
+            [...plan.invalidateIds].sort(),
+          );
+          expect(permutedPlan.createUnexcusedCard).toBe(
+            plan.createUnexcusedCard,
+          );
+          expect(permutedPlan.createExcuseCard).toBe(plan.createExcuseCard);
+          expect(permutedPlan.addedRed).toBe(plan.addedRed);
+
+          // Unexcused and excuse card creation are mutually exclusive: never create 2 cards at once.
+          expect(plan.createUnexcusedCard && plan.createExcuseCard).toBe(false);
+          expect(plan.addedRed).toBe(
+            (plan.createUnexcusedCard ? 1 : 0) + (plan.createExcuseCard ? 1 : 0),
+          );
+
+          const wasEffectivelyExcused = beforeSessions.some(
+            (s) =>
+              s.tutorStatus !== "TUTOR_ABSENT" &&
+              s.tutees.some(
+                (r) => r.tuteeId === tuteeId && r.status === "EXCUSED_ABSENT",
+              ),
+          );
+          const isNowEffectivelyExcused =
+            nextTutorStatus !== "TUTOR_ABSENT" &&
+            nextTuteeStatus === "EXCUSED_ABSENT";
+
+          if (wasEffectivelyExcused && !isNowEffectivelyExcused) {
+            expect(plan.createExcuseCard).toBe(false);
+            if (threshold > 0) {
+              const remainingValidExcuseCards =
+                validAutoExcuseCards.length - plan.excuseInvalidateIds.length;
+              expect(remainingValidExcuseCards).toBeLessThanOrEqual(
+                Math.floor(otherEffectiveExcusedCount / threshold),
+              );
+            }
+          } else {
+            expect(plan.excuseInvalidateIds).toEqual([]);
+          }
+
+          if (plan.createExcuseCard) {
+            expect(!wasEffectivelyExcused && isNowEffectivelyExcused).toBe(
+              true,
+            );
+            expect(disciplineEnabled).toBe(true);
+            expect(cohortExcuseId).not.toBeNull();
+            expect(alreadyAwardedForCohortExcuse).toBe(false);
+            expect(threshold).toBeGreaterThan(0);
+            expect(
+              Math.floor((otherEffectiveExcusedCount + 1) / threshold),
+            ).toBeGreaterThan(
+              Math.floor(otherEffectiveExcusedCount / threshold),
+            );
+            expect(validAutoExcuseCards.length).toBeLessThan(
+              Math.floor((otherEffectiveExcusedCount + 1) / threshold),
+            );
+          }
+
+          if (!disciplineEnabled) {
+            expect(plan.addedRed).toBe(0);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("buildAttendanceCorrectionOverlapWhere enforces symmetric 00:00–00:00 same-pairing collisions and omits cohort carveout across date moves (#1386)", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: 480, max: 1100 }),
+        fc.integer({ min: 15, max: 180 }),
+        fc.uniqueArray(safeIdArb(2, 8), { minLength: 1, maxLength: 3 }),
+        fc.option(safeIdArb(2, 8), { nil: null }),
+        (
+          date,
+          dateChanged,
+          zeroWindow,
+          startBase,
+          duration,
+          pairingIds,
+          planningCohortId,
+        ) => {
+          const startMin = zeroWindow ? 0 : startBase;
+          const endMin = zeroWindow ? 0 : startBase + duration;
+          const where = buildAttendanceCorrectionOverlapWhere({
+            tutorId: "tutor-1",
+            excludeSessionIds: ["sess-1"],
+            date,
+            dateChanged,
+            startMin,
+            endMin,
+            pairingIds,
+            planningCohortId,
+          });
+          expect(where).not.toBeNull();
+          const shouldCarveOutCohort = !dateChanged && Boolean(planningCohortId);
+          if (zeroWindow) {
+            expect(where).toHaveProperty("pairingId", { in: pairingIds });
+            if (shouldCarveOutCohort) {
+              expect(where).toHaveProperty("OR", [
+                { planningCohortId: null },
+                { planningCohortId },
+              ]);
+            } else {
+              expect(where).not.toHaveProperty("OR");
+            }
+          } else {
+            expect(where).toHaveProperty("OR");
+            const branches = (where as { OR: unknown[] }).OR;
+            expect(branches).toHaveLength(2);
+            expect(branches[0]).toEqual({
+              startMin: { lt: endMin },
+              endMin: { gt: startMin },
+            });
+            const zeroBranch = branches[1] as Record<string, unknown>;
+            expect(zeroBranch).toMatchObject({
+              startMin: 0,
+              endMin: 0,
+              pairingId: { in: pairingIds },
+            });
+            if (shouldCarveOutCohort) {
+              expect(zeroBranch.OR).toEqual([
+                { planningCohortId: null },
+                { planningCohortId },
+              ]);
+            } else {
+              expect(zeroBranch).not.toHaveProperty("OR");
+            }
           }
         },
       ),

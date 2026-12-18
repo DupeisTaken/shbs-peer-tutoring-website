@@ -40,6 +40,10 @@ import {
   sessionRefreshSuppressed,
   type SessionRefreshSchedule,
 } from "./refresh-boundary";
+export {
+  readSessionRefreshSchedules,
+  sessionRefreshSuppressed,
+} from "./refresh-boundary";
 import {
   readPublicationValidationSnapshot,
   type PublicationValidationSnapshot,
@@ -674,6 +678,87 @@ async function sourceIsCurrent(
   // Ended, published lessons retain their captured roster instead of using today's enrollment.
   if (!plan.term.active && allowEndedTerm) return true;
   return assignmentSourceMatches(tx, plan, undefined, evidence, allowEndedTerm, readOnly);
+}
+
+/**
+ * Check whether a single SessionPlan's source pairing/tutor/roster is still current.
+ * When `readOnly` is true, performs zero row locks (safe inside RepeatableRead reads
+ * and after `tutee:*` locks under a `session-planning` fence).
+ */
+export async function isSessionPlanSourceCurrent(
+  tx: TransactionDb,
+  planId: string,
+  options?: { allowEndedTerm?: boolean; readOnly?: boolean },
+): Promise<boolean> {
+  if (typeof tx.sessionPlan?.findUnique !== "function") return true;
+  const plan = await tx.sessionPlan.findUnique({
+    where: { id: planId },
+    include: planInclude,
+  });
+  if (!plan) return false;
+  return sourceIsCurrent(
+    tx,
+    plan,
+    options?.allowEndedTerm ?? false,
+    undefined,
+    options?.readOnly ?? false,
+  );
+}
+
+/**
+ * Filter a batch of SessionPlan IDs to those whose source pairing/tutor/roster
+ * is still current. When `readOnly` is true, performs zero row locks.
+ */
+export async function filterCurrentSessionPlanIds(
+  tx: TransactionDb,
+  planIds: readonly string[],
+  options?: { allowEndedTerm?: boolean; readOnly?: boolean },
+): Promise<Set<string>> {
+  const uniqueIds = [...new Set(planIds)];
+  if (uniqueIds.length === 0) return new Set();
+  if (typeof tx.sessionPlan?.findMany !== "function") {
+    return new Set(uniqueIds);
+  }
+  const allowEndedTerm = options?.allowEndedTerm ?? false;
+  const readOnly = options?.readOnly ?? false;
+  const plans: Plan[] = [];
+  for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+    plans.push(
+      ...(await tx.sessionPlan.findMany({
+        where: { id: { in: uniqueIds.slice(offset, offset + 500) } },
+        include: planInclude,
+      })),
+    );
+  }
+  const current = new Set<string>();
+  const evidence = readOnly ? undefined : await loadSourceEvidence(tx, plans);
+  for (const plan of plans) {
+    if (await sourceIsCurrent(tx, plan, allowEndedTerm, evidence, readOnly)) {
+      current.add(plan.id);
+    }
+  }
+  return current;
+}
+
+/** Dynamically bridge to tutee-excuse lifecycle reconciliation without introducing
+ * a top-level circular import cycle between session-planning/index and tutee-excuse. */
+async function reconcileCohortExcuses(
+  tx: TransactionDb,
+  params: {
+    cohortId: string;
+    tuteeIds?: readonly string[];
+    includeRejected?: boolean;
+    preserveExcuseCardsForTuteeIds?: readonly string[];
+    reason: string;
+    now: Date;
+    notifiedRemovalReviewTuteeIds?: Set<string>;
+  },
+) {
+  if (typeof tx.sessionTuteeExcuse?.findMany !== "function") return;
+  const { reconcileCohortExcusesOnLifecycleChange } = await import(
+    "./tutee-excuse"
+  );
+  await reconcileCohortExcusesOnLifecycleChange(tx, params);
 }
 
 /** Consent deltas preserve a publication; an unrelated roster edit starts a new
@@ -1517,6 +1602,7 @@ async function reconcileSessionRefreshBoundaries(
     include: { plan: { include: planInclude } },
     orderBy: [{ startsAt: "asc" }, { id: "asc" }],
   });
+  const notifiedRemovalReviewTuteeIds = new Set<string>();
   for (const cohort of rows) {
     const suppressed = sessionRefreshSuppressed(cohort, schedules.get(cohort.plan.termId), now);
     if (suppressed === cohort.refreshSuppressed) continue;
@@ -1541,6 +1627,14 @@ async function reconcileSessionRefreshBoundaries(
       where: { cohortId: cohort.id },
       data: { version: { increment: 1 } },
     });
+    if (suppressed) {
+      await reconcileCohortExcuses(tx, {
+        cohortId: cohort.id,
+        reason: "Session suppressed by scheduled term refresh.",
+        now,
+        notifiedRemovalReviewTuteeIds,
+      });
+    }
     if (cohort.status === "SCHEDULED")
       await notifyPlanChange(tx, cohort.plan, changed, suppressed ? "cancelled" : "schedule_updated");
   }
@@ -1580,6 +1674,7 @@ async function reconcileTutoringPauses(tx: TransactionDb, ranges: readonly Tutor
   });
   if (!rows.length && !ranges.length) return;
   const calendar = createSchoolCalendarSnapshot(await tx.schoolCalendarDay.findMany());
+  const notifiedRemovalReviewTuteeIds = new Set<string>();
   for (const cohort of rows) {
     const plan = cohort.plan;
     const people = plan.participants.filter((person) => person.cohortId === cohort.id &&
@@ -1649,6 +1744,15 @@ async function reconcileTutoringPauses(tx: TransactionDb, ranges: readonly Tutor
     const changed = await tx.sessionPlanCohort.update({
       where: { id: cohort.id }, data: { status: remaining ? "SCHEDULED" : "CANCELLED", version: { increment: 1 } },
     });
+    if (suppress.length) {
+      await reconcileCohortExcuses(tx, {
+        cohortId: cohort.id,
+        tuteeIds: suppress.map((person) => person.tuteeId),
+        reason: "Session cancelled due to tutoring pause.",
+        now,
+        notifiedRemovalReviewTuteeIds,
+      });
+    }
     const currentPlan = await tx.sessionPlan.findUniqueOrThrow({ where: { id: plan.id }, include: planInclude });
     const newlyCancelled = suppress.filter((person) => person.status === "SCHEDULED");
     if (newlyCancelled.length) {
@@ -1801,6 +1905,7 @@ async function reconcileOrdinaryPlans(
         include: planInclude,
       })),
     );
+  const notifiedRemovalReviewTuteeIds = new Set<string>();
   for (const plan of plans) {
     if (!(await sourceIsCurrent(tx, plan))) {
       await invalidateSessionPlansForPairings(
@@ -1976,11 +2081,17 @@ async function reconcileOrdinaryPlans(
           /* Surface unavailable plans rather than double-book a dated exception. */
         }
       }
-      const clockChanged = Boolean(
+      const timeChanged = Boolean(
         window &&
-        (original.startsAt.getTime() !== window.startsAt.getTime() ||
+        (original.date !== window.date ||
+          original.startsAt.getTime() !== window.startsAt.getTime() ||
           original.endsAt.getTime() !== window.endsAt.getTime() ||
           original.startMin !== window.startMin ||
+          original.endMin !== window.endMin),
+      );
+      const clockChanged = Boolean(
+        window &&
+        (timeChanged ||
           original.roomId !== window.roomId ||
           original.online !== window.online),
       );
@@ -2041,6 +2152,27 @@ async function reconcileOrdinaryPlans(
             version: { increment: 1 },
           },
         });
+        await reconcileCohortExcuses(tx, {
+          cohortId: original.id,
+          tuteeIds: ordinaryTuteeIds,
+          reason: timeChanged
+            ? "Session rescheduled to a different date or time."
+            : "Session moved to another cohort.",
+          now,
+          notifiedRemovalReviewTuteeIds,
+        });
+        if (shared) {
+          await reconcileCohortExcuses(tx, {
+            cohortId: shared.id,
+            tuteeIds: ordinaryTuteeIds,
+            includeRejected: true,
+            reason: timeChanged
+              ? "Session rescheduled to a shared cohort."
+              : "Session moved to a shared cohort.",
+            now,
+            notifiedRemovalReviewTuteeIds,
+          });
+        }
       } else {
         cohort = await tx.sessionPlanCohort.update({
           where: { id: original.id },
@@ -2060,6 +2192,24 @@ async function reconcileOrdinaryPlans(
             version: { increment: 1 },
           },
         });
+        if (!window) {
+          await reconcileCohortExcuses(tx, {
+            cohortId: original.id,
+            tuteeIds: ordinaryTuteeIds,
+            reason: "Session cancelled due to schedule or calendar update.",
+            now,
+            notifiedRemovalReviewTuteeIds,
+          });
+        } else if (timeChanged) {
+          await reconcileCohortExcuses(tx, {
+            cohortId: original.id,
+            tuteeIds: ordinaryTuteeIds,
+            includeRejected: true,
+            reason: "Session rescheduled to a different date or time.",
+            now,
+            notifiedRemovalReviewTuteeIds,
+          });
+        }
       }
       const currentPlan = await tx.sessionPlan.findUniqueOrThrow({
         where: { id: plan.id },
@@ -2900,6 +3050,12 @@ async function finishAgreement(
         version: { increment: 1 },
       },
     });
+    await reconcileCohortExcuses(tx, {
+      cohortId: source.id,
+      tuteeIds: people,
+      reason: "Extra session cancelled by agreement.",
+      now,
+    });
     if (!remaining) {
       await reconcileCohortPendingRequests(tx, source.id, now, request.id);
     }
@@ -3063,14 +3219,37 @@ async function finishAgreement(
         version: { increment: 1 },
       },
     });
+    const notifiedRemovalReviewTuteeIds = new Set<string>();
+    await reconcileCohortExcuses(tx, {
+      cohortId: source.id,
+      tuteeIds: people,
+      reason: "Session rescheduled to a new date or time.",
+      now,
+      notifiedRemovalReviewTuteeIds,
+    });
+    if (shared) {
+      await reconcileCohortExcuses(tx, {
+        cohortId: shared.id,
+        tuteeIds: people,
+        includeRejected: true,
+        reason: "Session rescheduled to a shared cohort.",
+        now,
+        notifiedRemovalReviewTuteeIds,
+      });
+    }
     if (nextSourceStatus === "CANCELLED") {
       await reconcileCohortPendingRequests(tx, source.id, now, request.id);
     }
-  } else if (
-    cohort.id === source.id &&
-    cohort.startsAt.getTime() < source.startsAt.getTime()
-  ) {
-    await reconcileCohortPendingRequests(tx, source.id, now, request.id);
+  } else if (request.kind !== "EXTRA" && cohort.id === source.id) {
+    await reconcileCohortExcuses(tx, {
+      cohortId: source.id,
+      includeRejected: true,
+      reason: "Session rescheduled to a new date or time.",
+      now,
+    });
+    if (cohort.startsAt.getTime() < source.startsAt.getTime()) {
+      await reconcileCohortPendingRequests(tx, source.id, now, request.id);
+    }
   }
   await closeRequest(
     tx,
@@ -4324,6 +4503,12 @@ export async function respondSession(
                 status: nextSourceStatus,
                 version: { increment: 1 },
               },
+            });
+            await reconcileCohortExcuses(tx, {
+              cohortId: request.cohortId,
+              tuteeIds: ids(request.participantIds),
+              reason: "Session cancelled after reschedule negotiation.",
+              now,
             });
             if (nextSourceStatus === "CANCELLED") {
               await reconcileCohortPendingRequests(tx, request.cohortId, now, request.id);
@@ -5827,6 +6012,7 @@ export async function syncContinuationPlanMembership(
     include: { ...planInclude, cohorts: true },
   });
   const publications = latestContinuationPublications(plans);
+  const notifiedRemovalReviewTuteeIds = new Set<string>();
   for (const plan of plans) {
     const execution = await tx.sessionPlanExecution.findUnique({ where: { planId: plan.id } });
     const executedMembers = execution ? await tx.sessionParticipantExecution.findMany({ where: { participantId: { in: plan.participants.map((row) => row.id) }, tuteeId: rawInput.tuteeId } }) : [];
@@ -6030,6 +6216,13 @@ export async function syncContinuationPlanMembership(
             ...(!remaining ? { sourceInvalidated: false } : {}),
           },
         });
+        await reconcileCohortExcuses(tx, {
+          cohortId: cohort.id,
+          tuteeIds: [input.tuteeId],
+          reason: "Participant released from scheduled session.",
+          now,
+          notifiedRemovalReviewTuteeIds,
+        });
         await notifyPlanChange(
           tx,
           refreshed,
@@ -6145,7 +6338,10 @@ export async function invalidateSessionPlansForPairings(
   tx: TransactionDb,
   pairingIds: string[],
   now = new Date(),
-  options: { prelockedUsers?: boolean } = {},
+  options: {
+    prelockedUsers?: boolean;
+    preserveExcuseCardsForTuteeIds?: readonly string[];
+  } = {},
 ) {
   if (!options.prelockedUsers) {
     await lockActivePlanningUsers(tx, [], { pairingIds });
@@ -6174,6 +6370,7 @@ export async function invalidateSessionPlansForPairings(
     include: planInclude,
   });
   const evidence = await loadSourceEvidence(tx, plans);
+  const notifiedRemovalReviewTuteeIds = new Set<string>();
   for (const plan of plans) {
     if (await sourceIsCurrent(tx, plan, false, evidence)) continue;
     const cohorts = await tx.sessionPlanCohort.findMany({
@@ -6203,6 +6400,13 @@ export async function invalidateSessionPlansForPairings(
           tutoringPauseSuppressed: false,
           version: { increment: 1 },
         },
+      });
+      await reconcileCohortExcuses(tx, {
+        cohortId: cohort.id,
+        preserveExcuseCardsForTuteeIds: options.preserveExcuseCardsForTuteeIds,
+        reason: "Session cancelled because pairing membership changed.",
+        now,
+        notifiedRemovalReviewTuteeIds,
       });
       await notifyPlanChange(tx, plan, cancelled, "cancelled");
     }
@@ -7058,17 +7262,50 @@ export async function applyNewSessionSchedule(
           },
         });
       }
-      if (updated.id !== cohort.id && movesWholeCohort) {
-        await tx.sessionPlanCohort.update({
-          where: { id: cohort.id },
-          data: { status: "CANCELLED", version: { increment: 1 } },
+      const timeChanged =
+        cohort.date !== targetWindow.date ||
+        cohort.startMin !== targetWindow.startMin ||
+        cohort.endMin !== targetWindow.endMin ||
+        cohort.startsAt.getTime() !== targetWindow.startsAt.getTime() ||
+        cohort.endsAt.getTime() !== targetWindow.endsAt.getTime();
+      if (updated.id !== cohort.id) {
+        if (movesWholeCohort) {
+          await tx.sessionPlanCohort.update({
+            where: { id: cohort.id },
+            data: { status: "CANCELLED", version: { increment: 1 } },
+          });
+          await reconcileCohortPendingRequests(tx, cohort.id, now);
+        }
+        const notifiedRemovalReviewTuteeIds = new Set<string>();
+        await reconcileCohortExcuses(tx, {
+          cohortId: cohort.id,
+          tuteeIds: people,
+          reason: "Session moved to the new weekly schedule.",
+          now,
+          notifiedRemovalReviewTuteeIds,
         });
-        await reconcileCohortPendingRequests(tx, cohort.id, now);
-      } else if (
-        updated.id === cohort.id &&
-        updated.startsAt.getTime() < cohort.startsAt.getTime()
-      ) {
-        await reconcileCohortPendingRequests(tx, cohort.id, now);
+        if (shared) {
+          await reconcileCohortExcuses(tx, {
+            cohortId: shared.id,
+            tuteeIds: people,
+            includeRejected: true,
+            reason: "Session moved to a shared cohort on the new weekly schedule.",
+            now,
+            notifiedRemovalReviewTuteeIds,
+          });
+        }
+      } else {
+        if (timeChanged) {
+          await reconcileCohortExcuses(tx, {
+            cohortId: cohort.id,
+            includeRejected: true,
+            reason: "Session moved to the new weekly schedule.",
+            now,
+          });
+        }
+        if (updated.startsAt.getTime() < cohort.startsAt.getTime()) {
+          await reconcileCohortPendingRequests(tx, cohort.id, now);
+        }
       }
       const currentPlan = await tx.sessionPlan.findUniqueOrThrow({
         where: { id: cohort.planId },

@@ -2116,8 +2116,9 @@ export async function proposalTargets(
         await lockAccountProfile(client, linked.id);
       }
     }
-    const { lockPlannedRoomSchedule } = await import("./room-bookings");
-    await lockPlannedRoomSchedule(client);
+    const { lockCorrectionAssignments } =
+      await import("./recovery/adapters/correction-state");
+    await lockCorrectionAssignments(client);
     await lockEntity(client, `tutor:${fields.id}`);
     if (fields.expectedUpdatedAt !== undefined) {
       const expectedTime = z.coerce
@@ -2155,8 +2156,8 @@ export async function proposalTargets(
     }
     const { lockCatalogue } = await import("./qualifications");
     await lockCatalogue(client);
-    const { lockPlannedRoomSchedule } = await import("./room-bookings");
-    await lockPlannedRoomSchedule(client);
+    const { lockSessionPlanning } = await import("./session-planning");
+    await lockSessionPlanning(client);
     const signup =
       typeof client.studentSurvey?.findUnique === "function"
         ? await client.studentSurvey.findUnique({
@@ -2306,6 +2307,8 @@ export async function proposalTargets(
       await lockPolicy(client, "tutor-policy");
       const { lockCatalogue } = await import("./qualifications");
       await lockCatalogue(client);
+      const { lockSessionPlanning } = await import("./session-planning");
+      await lockSessionPlanning(client);
     }
     const { lockApplicationReview } = await import("./request-invalidity");
     await lockApplicationReview(client, fields.applicationId);
@@ -3735,13 +3738,16 @@ export async function queueProposal(
           });
       } else if (operation === "tutor.decideInterview") {
         // Match tutor.decideInterview's namespace -> User FOR SHARE -> policy:tutor-policy
-        // -> catalogue -> application lock order before taking the proposal lock.
+        // -> catalogue -> planned-room-schedule -> session-planning -> application lock order
+        // before taking the proposal lock.
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
         const { lockPolicy } = await import("./policy-acceptance");
         await lockPolicy(tx, "tutor-policy");
         const { lockCatalogue } = await import("./qualifications");
         await lockCatalogue(tx);
+        const { lockSessionPlanning } = await import("./session-planning");
+        await lockSessionPlanning(tx);
         const { lockApplicationReview } = await import("./request-invalidity");
         await lockApplicationReview(tx, interviewDecision!.applicationId);
       } else {

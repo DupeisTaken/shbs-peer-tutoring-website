@@ -1235,6 +1235,8 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       "guard:username-namespace",
       "lock:policy:tutor-policy",
       "lock:course-catalogue",
+      "lock:planned-room-schedule",
+      "lock:session-planning",
       `lock:interview:${appId}`,
       `application:FOR_UPDATE:${appId}`,
     ]);
@@ -1290,6 +1292,8 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       expect(state.events).toEqual([
         "lock:policy:tutor-policy",
         "lock:course-catalogue",
+        "lock:planned-room-schedule",
+        "lock:session-planning",
         `lock:interview:${appId}`,
         `application:FOR_UPDATE:${appId}`,
       ]);
@@ -1376,6 +1380,8 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       `user:FOR_SHARE:${chairUser.id}`,
       "lock:policy:tutor-policy",
       "lock:course-catalogue",
+      "lock:planned-room-schedule",
+      "lock:session-planning",
       `lock:interview:${appId}`,
       `application:FOR_UPDATE:${appId}`,
       "lock:proposal:user-chair:tutor.decideInterview",
@@ -1477,13 +1483,16 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
         `lock:approval:${requestId}`,
         "lock:policy:tutor-policy",
         "lock:course-catalogue",
+        "lock:planned-room-schedule",
+        "lock:session-planning",
         `lock:interview:${appId}`,
         `application:FOR_UPDATE:${appId}`,
       ]);
 
       // Verify exact precondition phase (after approval:<id>, before replay):
       // username-namespace is not re-acquired, and policy:tutor-policy ->
-      // course-catalogue -> interview:<id> -> TutorApplication FOR UPDATE holds.
+      // course-catalogue -> planned-room-schedule -> session-planning ->
+      // interview:<id> -> TutorApplication FOR UPDATE holds.
       const approvalIdx = state.events.indexOf(`lock:approval:${requestId}`);
       const replayIdx = state.events.indexOf(
         "phase:replay:tutor.decideInterview",
@@ -1493,6 +1502,8 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       expect(state.events.slice(approvalIdx + 1, replayIdx)).toEqual([
         "lock:policy:tutor-policy",
         "lock:course-catalogue",
+        "lock:planned-room-schedule",
+        "lock:session-planning",
         `lock:interview:${appId}`,
         `application:FOR_UPDATE:${appId}`,
       ]);
@@ -1666,4 +1677,64 @@ describe("#1327 sibling: program setting queueProposal & proposalTargets lock or
       expect(state.events.slice(approvalIdx + 1, replayIdx)).toEqual([]);
     },
   );
+});
+
+describe("#1384: admin.updateTutor proposalTargets canonical lock order", () => {
+  it("acquires course-catalogue -> planned-room-schedule -> session-planning strictly before tutor:<id>", async () => {
+    const db = makeSyntheticDb();
+    const tutorId = "tutor-update-lock";
+    state.tutors.set(tutorId, {
+      id: tutorId,
+      status: "ACTIVE",
+      email: "linked-tutor@example.test",
+    });
+    const payload = superjson.serialize({
+      id: tutorId,
+      status: "OPTED_OUT",
+    });
+
+    await proposalTargets(
+      db,
+      "admin.updateTutor",
+      payload,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      { prelockedScope: false },
+    );
+
+    expect(state.events).toEqual([
+      "lock:program:period",
+      "lock:identity:username-namespace",
+      "guard:username-namespace",
+      "lock:course-catalogue",
+      "lock:planned-room-schedule",
+      "lock:planned-room-schedule",
+      "lock:session-planning",
+      `lock:tutor:${tutorId}`,
+    ]);
+
+    resetEvents();
+    await proposalTargets(
+      db,
+      "admin.updateTutor",
+      payload,
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      { prelockedScope: true },
+    );
+
+    expect(state.events).toEqual([
+      "lock:course-catalogue",
+      "lock:planned-room-schedule",
+      "lock:planned-room-schedule",
+      "lock:session-planning",
+      `lock:tutor:${tutorId}`,
+    ]);
+  });
 });

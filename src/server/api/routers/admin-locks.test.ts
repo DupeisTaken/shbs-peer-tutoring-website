@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   finishAdmissionRecoveryCapture: vi.fn(),
   clearInterviewHours: vi.fn(),
   canonicalUsername: vi.fn(),
+  invalidateSessionPlansForPairings: vi.fn(async () => undefined),
 }));
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -161,6 +162,14 @@ vi.mock("~/server/transactions", async (importOriginal) => {
     inTransaction: async <T>(db: unknown, fn: (tx: unknown) => Promise<T>) =>
       fn(db),
     lockEntity: mocks.lockEntity,
+  };
+});
+vi.mock("~/server/session-planning", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    invalidateSessionPlansForPairings:
+      mocks.invalidateSessionPlansForPairings,
   };
 });
 
@@ -590,6 +599,12 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
         events.indexOf("user:user-z-actor:SHARE"),
       );
       expect(events.indexOf("user:user-z-actor:SHARE")).toBeLessThan(
+        events.indexOf("entity:planned-room-schedule"),
+      );
+      expect(events.indexOf("entity:planned-room-schedule")).toBeLessThan(
+        events.indexOf("entity:session-planning"),
+      );
+      expect(events.indexOf("entity:session-planning")).toBeLessThan(
         events.indexOf("application-review:app-1"),
       );
     }
@@ -615,9 +630,15 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
         ["user-a-applicant"],
       );
       expect(events.indexOf("entity:account-profile:user-a-applicant")).toBeLessThan(
-        events.indexOf("application-review:app-1"),
+        events.indexOf("entity:planned-room-schedule"),
       );
       expect(events.indexOf("user:user-z-actor:SHARE")).toBeLessThan(
+        events.indexOf("entity:planned-room-schedule"),
+      );
+      expect(events.indexOf("entity:planned-room-schedule")).toBeLessThan(
+        events.indexOf("entity:session-planning"),
+      );
+      expect(events.indexOf("entity:session-planning")).toBeLessThan(
         events.indexOf("application-review:app-1"),
       );
     }
@@ -694,8 +715,15 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
         headers: new Headers(),
         session: adminSession(),
       });
+      mocks.invalidateSessionPlansForPairings.mockClear();
       const res = await caller.admin.requeueTutorTutees({ tutorId: "tutor-1" });
       expect(res).toEqual({ ok: true, requeued: 1 });
+      expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+        expect.anything(),
+        ["pairing-1"],
+        expect.any(Date),
+        { prelockedUsers: true },
+      );
       expect(events).toEqual([
         "entity:program:period",
         "username-namespace",
@@ -765,11 +793,18 @@ describe("admin router lock order, actor authority, tutor-link, and requeue inva
       headers: new Headers(),
       session: adminSession("user-z-actor"),
     });
+    mocks.invalidateSessionPlansForPairings.mockClear();
     const res = await caller.admin.setUserCanTutor({
       userId: "user-a-target",
       canTutor: false,
     });
     expect(res).toEqual({ ok: true, linked: false });
+    expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+      expect.anything(),
+      ["pairing-1"],
+      expect.any(Date),
+      { prelockedUsers: true },
+    );
     expect(events).toEqual([
       "entity:program:period",
       "username-namespace",
