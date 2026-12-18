@@ -890,3 +890,141 @@ it("keeps unknown operation fields readable without dropping the request", () =>
     ),
   ).toBeTruthy();
 });
+it.each(["en", "zh"])(
+  "formats tuteeSessionExcuseCutoffMinutes as HH:MM with tabular-nums while keeping duration fields numeric (%s)",
+  (locale) => {
+    const copy = locale === "en" ? en : zh;
+    show(
+      "program.setTimingSettings",
+      {
+        tuteeSessionExcuseCutoffDays: 1,
+        tuteeSessionExcuseCutoffTimeEnabled: true,
+        tuteeSessionExcuseCutoffMinutes: 21 * 60 + 30,
+        meetingExcuseCutoffMinutes: 1440,
+        expectedVersion: 3,
+      },
+      {
+        programSettings: {
+          id: "program",
+          tuteeSessionExcuseCutoffDays: 1,
+          tuteeSessionExcuseCutoffTimeEnabled: true,
+          tuteeSessionExcuseCutoffMinutes: 22 * 60,
+          meetingExcuseCutoffMinutes: 45,
+        },
+      },
+      locale,
+    );
+    const affected = within(
+      screen.getByRole("region", { name: copy.approvals.review.affected }),
+    );
+    const requested = within(
+      screen.getByRole("region", { name: copy.approvals.review.requested }),
+    );
+    for (const region of [affected, requested]) {
+      const beforeTime = region.getByText("22:00");
+      const afterTime = region.getByText("21:30");
+      expect(beforeTime.className).toContain("tabular-nums");
+      expect(afterTime.className).toContain("tabular-nums");
+      expect(region.queryByText("1,320")).toBeNull();
+      expect(region.queryByText("1,290")).toBeNull();
+      expect(region.getByText(/45/)).toBeTruthy();
+      expect(region.getByText(/1,440/)).toBeTruthy();
+      expect(region.queryByText("00:45")).toBeNull();
+      expect(region.queryByText("24:00")).toBeNull();
+    }
+
+    cleanup();
+    // Midnight (00:00) and end-of-day (23:59) boundaries render cleanly as HH:MM.
+    show(
+      "program.setTimingSettings",
+      {
+        tuteeSessionExcuseCutoffMinutes: 1439,
+        expectedVersion: 4,
+      },
+      {
+        programSettings: {
+          id: "program",
+          tuteeSessionExcuseCutoffMinutes: 0,
+        },
+      },
+      locale,
+    );
+    const boundaryRequested = within(
+      screen.getByRole("region", { name: copy.approvals.review.requested }),
+    );
+    expect(boundaryRequested.getByText("00:00").className).toContain(
+      "tabular-nums",
+    );
+    expect(boundaryRequested.getByText("23:59").className).toContain(
+      "tabular-nums",
+    );
+  },
+);
+it("falls back to numeric formatting for out-of-range or non-integer wall-clock values while preserving endMin 24:00", () => {
+  show(
+    "program.setTimingSettings",
+    {
+      tuteeSessionExcuseCutoffMinutes: 1440,
+      expectedVersion: 5,
+    },
+    {
+      programSettings: {
+        id: "program",
+        tuteeSessionExcuseCutoffMinutes: -1,
+      },
+    },
+  );
+  const requested = within(
+    screen.getByRole("region", { name: "What Is Requested" }),
+  );
+  expect(requested.getByText("-1")).toBeTruthy();
+  expect(requested.getByText("1,440")).toBeTruthy();
+  expect(requested.queryByText("24:00")).toBeNull();
+  expect(requested.queryByText(/-1:-1/)).toBeNull();
+
+  cleanup();
+  show(
+    "program.setTimingSettings",
+    {
+      tuteeSessionExcuseCutoffMinutes: 90.5,
+      expectedVersion: 6,
+    },
+    {
+      programSettings: {
+        id: "program",
+        tuteeSessionExcuseCutoffMinutes: 1320,
+      },
+    },
+  );
+  const fractionalRequested = within(
+    screen.getByRole("region", { name: "What Is Requested" }),
+  );
+  expect(fractionalRequested.getByText("22:00")).toBeTruthy();
+  expect(fractionalRequested.getByText("90.5")).toBeTruthy();
+  expect(fractionalRequested.queryByText(/01:30\.5/)).toBeNull();
+
+  cleanup();
+  show(
+    "admin.updateTimeSlot",
+    {
+      id: "slot-1",
+      startMin: 1380,
+      endMin: 1440,
+    },
+    {
+      TimeSlot: [
+        {
+          record: {
+            id: "slot-1",
+            startMin: 1320,
+            endMin: 1380,
+          },
+        },
+      ],
+    },
+  );
+  const slotRequested = within(
+    screen.getByRole("region", { name: "What Is Requested" }),
+  );
+  expect(slotRequested.getByText("24:00").className).toContain("tabular-nums");
+});

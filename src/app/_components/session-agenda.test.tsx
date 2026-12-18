@@ -28,6 +28,7 @@ type ExcuseSummary = RouterOutputs["sessionPlanning"]["tuteeExcuseSummary"];
 const state = vi.hoisted(() => ({
   data: undefined as Agenda | undefined,
   error: null as null | { data?: { code: string } },
+  isFetching: false,
   historyError: null as null | { data: { code: string } },
   historyRetry: vi.fn(),
   agendaQuery: vi.fn(),
@@ -86,7 +87,7 @@ vi.mock("~/trpc/react", () => ({
             data: state.data,
             error: state.error,
             isSuccess: !state.error,
-            isFetching: false,
+            isFetching: state.isFetching,
             refetch: state.refetch,
           };
         },
@@ -247,6 +248,7 @@ beforeEach(() => {
     }));
   state.data = sample();
   state.error = null;
+  state.isFetching = false;
   state.historyError = null;
   state.historyRetry.mockReset();
   state.agendaQuery.mockReset();
@@ -2578,11 +2580,13 @@ it("keeps Negotiate Reschedule primary and marks Continue to Excuse danger on re
     </NextIntlClientProvider>,
   );
   const blockedDialog = within(screen.getByRole("dialog"));
+  expect(blockedDialog.getByText(enText.refreshFailed)).toBeTruthy();
   expect(
     blockedDialog
       .getAllByRole("button")
       .map((button) => button.textContent?.trim()),
   ).toEqual([
+    enText.retry,
     enText.cancel,
     enText.continueToExcuse,
     enText.negotiateReschedule,
@@ -3303,4 +3307,416 @@ it("closes tutor excuse review modal on Reload if the pending excuse was cancell
     fireEvent.click(dialog.getByRole("button", { name: messages.reload }));
   });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("keeps disciplinary removal and red-card excuse toasts pinned past 6.5s while auto-dismissing ordinary saved receipts", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-10-20T00:00:00Z"));
+    state.data!.cohorts[0]!.date = "2099-01-01";
+    state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+    state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
+    state.excuseSummaryError = null;
+    state.excuseSummaryData = {
+      pastExcusedCount: 2,
+      excusedAbsencesPerRedCard: 3,
+      disciplineEnabled: true,
+      alreadyEffectiveOnCohort: false,
+      willAwardRedCard: true,
+      willTriggerRemoval: true,
+      excusesUntilNextRedCard: 1,
+      standing: {
+        validYellow: 0,
+        validRed: 1,
+        pendingYellow: 0,
+        pendingRed: 0,
+        effectiveReds: 1,
+        yellowsTowardNextRed: 0,
+        removalPending: false,
+      },
+      recentCards: [],
+    };
+
+    show("tutee", "en");
+
+    async function submitExcuse(outcome: {
+      redCardAwarded: boolean;
+      removedByDiscipline: boolean;
+    }) {
+      state.excuseTuteeSession.mockResolvedValueOnce({
+        id: "ex-notice",
+        status: "EXCUSED",
+        isLate: false,
+        reason: "Family obligation",
+        submittedAt: new Date("2026-10-20T00:00:00Z"),
+        ...outcome,
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: messages.excuseAbsence }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", {
+          name: messages.continueToExcuse,
+        }),
+      );
+      const dialog = within(screen.getByRole("dialog"));
+      fireEvent.change(dialog.getByLabelText(messages.excuseReasonLabel), {
+        target: { value: "Family obligation" },
+      });
+      await act(async () => {
+        fireEvent.click(
+          dialog.getByRole("button", { name: messages.submitExcuse }),
+        );
+      });
+    }
+
+    // 1. Disciplinary removal notice (tone="error") must stay pinned past 6.5s until dismissed.
+    await submitExcuse({ redCardAwarded: true, removedByDiscipline: true });
+    const removalAlert = screen.getByRole("alert");
+    expect(removalAlert.textContent).toContain(messages.excuseSavedWithRemoval);
+    expect(removalAlert.getAttribute("data-toast-tone")).toBe("error");
+    expect(removalAlert.querySelector(".toast-progress-track")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText(messages.excuseSavedWithRemoval)).toBeTruthy();
+    fireEvent.click(
+      within(removalAlert).getByRole("button", {
+        name: "Dismiss notification",
+      }),
+    );
+    expect(screen.queryByText(messages.excuseSavedWithRemoval)).toBeNull();
+
+    // 2. Red-card warning notice (tone="warning") also stays pinned past 6.5s until dismissed.
+    await submitExcuse({ redCardAwarded: true, removedByDiscipline: false });
+    const redCardAlert = screen.getByRole("alert");
+    expect(redCardAlert.textContent).toContain(messages.excuseSavedWithRedCard);
+    expect(redCardAlert.getAttribute("data-toast-tone")).toBe("warning");
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByText(messages.excuseSavedWithRedCard)).toBeTruthy();
+    fireEvent.click(
+      within(redCardAlert).getByRole("button", {
+        name: "Dismiss notification",
+      }),
+    );
+    expect(screen.queryByText(messages.excuseSavedWithRedCard)).toBeNull();
+
+    // 3. Ordinary saved success receipt still auto-dismisses normally.
+    await submitExcuse({ redCardAwarded: false, removedByDiscipline: false });
+    const savedStatus = screen.getByRole("status");
+    expect(savedStatus.textContent).toContain(messages.saved);
+    expect(savedStatus.getAttribute("data-toast-tone")).toBe("success");
+    act(() => {
+      vi.advanceTimersByTime(4_500);
+    });
+    expect(screen.queryByText(messages.saved)).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("renders in-dialog agenda refresh Retry notices inside newScheduleReview, excuseEditor, and excuseReview and recovers cleanly", async () => {
+  const futureStart = new Date("2099-01-03T07:00:00Z");
+  const futureEnd = new Date("2099-01-03T07:45:00Z");
+  const nextStart = new Date("2099-01-04T07:00:00Z");
+  state.data!.windowStart = "2099-01-01";
+  state.data!.windowEnd = "2099-01-14";
+  state.data!.cohorts = [
+    {
+      ...attendanceOccurrence,
+      id: "cohort-retry-modals",
+      version: 2,
+      date: "2099-01-03",
+      startsAt: futureStart,
+      endsAt: futureEnd,
+      status: "SCHEDULED",
+      rescheduled: false,
+      unavailable: false,
+      needsAttendance: false,
+      canRecordAttendance: false,
+      pendingExcuseCount: 1,
+      tutees: [
+        {
+          id: "remaining",
+          name: "Remaining Learner",
+          excuse: {
+            id: "ex-pending-1",
+            version: 1,
+            status: "PENDING_TUTOR",
+            isLate: true,
+            reason: "Clinic appointment",
+            submittedAt: new Date("2026-10-20T06:00:00Z"),
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        },
+      ],
+      newScheduleMove: {
+        date: "2099-01-04",
+        startMin: 970,
+        endMin: 1015,
+        startsAt: nextStart,
+        roomId: "room-7",
+        roomName: "Room 7",
+      },
+    },
+  ];
+
+  // 1. newScheduleReview (tutor)
+  const tutorView = show("tutor", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.useNewSlot }));
+  state.error = { data: { code: "INTERNAL_SERVER_ERROR" } };
+  tutorView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  let dialog = within(
+    screen.getByRole("dialog", { name: messages.useNewSlotTitle }),
+  );
+  expect(dialog.getByRole("alert").textContent).toContain(
+    messages.refreshFailed,
+  );
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.useNewSlotConfirm,
+    }).disabled,
+  ).toBe(true);
+  // While fetching, Retry is disabled.
+  state.isFetching = true;
+  tutorView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: messages.retry })
+      .disabled,
+  ).toBe(true);
+  // Once settled, Retry triggers agenda.refetch() and recovery re-enables confirm.
+  state.isFetching = false;
+  tutorView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  state.refetch.mockClear();
+  fireEvent.click(dialog.getByRole("button", { name: messages.retry }));
+  expect(state.refetch).toHaveBeenCalledTimes(1);
+  state.error = null;
+  tutorView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  expect(dialog.queryByText(messages.refreshFailed)).toBeNull();
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.useNewSlotConfirm,
+    }).disabled,
+  ).toBe(false);
+  fireEvent.click(dialog.getByRole("button", { name: messages.cancel }));
+
+  // 2. excuseReview (tutor)
+  fireEvent.click(screen.getByRole("button", { name: messages.approveExcuse }));
+  state.error = { data: { code: "INTERNAL_SERVER_ERROR" } };
+  tutorView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  dialog = within(
+    screen.getByRole("dialog", { name: messages.approveExcuseTitle }),
+  );
+  expect(dialog.getByRole("alert").textContent).toContain(
+    messages.refreshFailed,
+  );
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.approveExcuse,
+    }).disabled,
+  ).toBe(true);
+  state.refetch.mockClear();
+  fireEvent.click(dialog.getByRole("button", { name: messages.retry }));
+  expect(state.refetch).toHaveBeenCalledTimes(1);
+  state.error = null;
+  tutorView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  expect(dialog.queryByText(messages.refreshFailed)).toBeNull();
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.approveExcuse,
+    }).disabled,
+  ).toBe(false);
+  tutorView.unmount();
+
+  // 3. excuseEditor (tutee — both summary and form steps)
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 0,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 3,
+    standing: {
+      validYellow: 0,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
+  const tuteeView = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  state.error = { data: { code: "INTERNAL_SERVER_ERROR" } };
+  tuteeView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  dialog = within(
+    screen.getByRole("dialog", { name: messages.excuseAbsence }),
+  );
+  expect(dialog.getByRole("alert").textContent).toContain(
+    messages.refreshFailed,
+  );
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.continueToExcuse,
+    }).disabled,
+  ).toBe(true);
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.negotiateReschedule,
+    }).disabled,
+  ).toBe(true);
+  state.refetch.mockClear();
+  fireEvent.click(dialog.getByRole("button", { name: messages.retry }));
+  expect(state.refetch).toHaveBeenCalledTimes(1);
+  state.error = null;
+  tuteeView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  expect(dialog.queryByText(messages.refreshFailed)).toBeNull();
+  const continueBtn = dialog.getByRole<HTMLButtonElement>("button", {
+    name: messages.continueToExcuse,
+  });
+  expect(continueBtn.disabled).toBe(false);
+  fireEvent.click(continueBtn);
+
+  // Also verify in-dialog agenda.error recovery on the form step.
+  state.error = { data: { code: "INTERNAL_SERVER_ERROR" } };
+  tuteeView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  expect(dialog.getByRole("alert").textContent).toContain(
+    messages.refreshFailed,
+  );
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.submitExcuse,
+    }).disabled,
+  ).toBe(true);
+  state.refetch.mockClear();
+  fireEvent.click(dialog.getByRole("button", { name: messages.retry }));
+  expect(state.refetch).toHaveBeenCalledTimes(1);
+  state.error = null;
+  tuteeView.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  expect(dialog.queryByText(messages.refreshFailed)).toBeNull();
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", {
+      name: messages.submitExcuse,
+    }).disabled,
+  ).toBe(false);
+});
+
+it("clears stale submission and validation errors when clicking Back in excuseEditor while keeping the draft reason", async () => {
+  state.data!.cohorts[0]!.date = "2099-01-01";
+  state.data!.cohorts[0]!.startsAt = new Date("2099-01-01T07:00:00Z");
+  state.data!.cohorts[0]!.endsAt = new Date("2099-01-01T07:45:00Z");
+  state.excuseSummaryError = null;
+  state.excuseSummaryData = {
+    pastExcusedCount: 0,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 3,
+    standing: {
+      validYellow: 0,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
+
+  show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.excuseAbsence }));
+  const dialog = within(
+    screen.getByRole("dialog", { name: messages.excuseAbsence }),
+  );
+  fireEvent.click(
+    dialog.getByRole("button", { name: messages.continueToExcuse }),
+  );
+
+  // Trigger empty-reason inline validation, click Back, re-enter form -> stale validation cleared.
+  fireEvent.click(dialog.getByRole("button", { name: messages.submitExcuse }));
+  expect(dialog.getByText(messages.excuseReasonRequired)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: messages.excuseBack }));
+  fireEvent.click(
+    dialog.getByRole("button", { name: messages.continueToExcuse }),
+  );
+  expect(dialog.queryByText(messages.excuseReasonRequired)).toBeNull();
+
+  // Trigger a submission error, click Back -> stale submission error cleared, draft preserved.
+  fireEvent.change(dialog.getByLabelText(messages.excuseReasonLabel), {
+    target: { value: "Medical appointment" },
+  });
+  state.excuseTuteeSession.mockRejectedValueOnce(
+    new Error("Synthetic excuse submission failure"),
+  );
+  await act(async () => {
+    fireEvent.click(
+      dialog.getByRole("button", { name: messages.submitExcuse }),
+    );
+  });
+  expect(
+    dialog.getByText("Synthetic excuse submission failure"),
+  ).toBeTruthy();
+
+  fireEvent.click(dialog.getByRole("button", { name: messages.excuseBack }));
+  expect(screen.queryByText("Synthetic excuse submission failure")).toBeNull();
+  expect(dialog.getByText(messages.excusePastCountLabel)).toBeTruthy();
+
+  fireEvent.click(
+    dialog.getByRole("button", { name: messages.continueToExcuse }),
+  );
+  expect(screen.queryByText("Synthetic excuse submission failure")).toBeNull();
+  expect(
+    dialog.getByLabelText<HTMLTextAreaElement>(messages.excuseReasonLabel)
+      .value,
+  ).toBe("Medical appointment");
 });

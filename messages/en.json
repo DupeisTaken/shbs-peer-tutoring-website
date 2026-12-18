@@ -185,6 +185,7 @@
     "cancellationExplicitHelp": "Cancelling this session requires explicit agreement from every participant before it starts. Silence does not accept this cancellation request.",
     "warningPopupTitle": "Confirm Attendance Submission",
     "warningPopupIntro": "You are submitting attendance for {subjects} ({date} {start}–{end}).",
+    "warningPopupIntroNoSession": "You are submitting attendance for {subjects} ({date}).",
     "warningPopupHoldNote": "If you submit, this session’s service hours will be set to 0 pending admin review, and both you and management will be notified.",
     "warningPopupQuestion": "Are you sure you want to submit?",
     "warningPopupEdit": "Edit",
