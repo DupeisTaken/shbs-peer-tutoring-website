@@ -367,7 +367,7 @@ const OVERLAY_TABLES = [
   "TutorQualification",
   "QualificationGrant",
 ] as const;
-const DIVERGENCE_AUTHORITIES = [
+export const DIVERGENCE_AUTHORITIES = [
   "CourseGroup",
   "Subject",
   "SubjectLevel",
@@ -391,6 +391,7 @@ const DIVERGENCE_AUTHORITIES = [
   "SessionPlan",
   "SessionPlanAssignment",
   "SessionPlanParticipant",
+  "SessionTuteeExcuse",
   "SessionPlanningRequest",
   "SessionPlanningOffer",
   "SessionPlanningResponse",
@@ -425,6 +426,9 @@ export async function readReconciliationSnapshot(
     assertReviewedRecoverySchema(schema.rows, enums.rows);
   const translationIntentReceipt = schema.rows.some(
     (row) => row.table_name === "TranslationIntentReceipt",
+  );
+  const sessionTuteeExcuse = schema.rows.some(
+    (row) => row.table_name === "SessionTuteeExcuse",
   );
   // Validate against known contracts before equality/hashing: identical weakened
   // guards on both databases must refuse automatic restore and rollback alike.
@@ -484,7 +488,8 @@ export async function readReconciliationSnapshot(
     ...DIVERGENCE_AUTHORITIES.filter(
       (table) =>
         (table !== "LegacySignupDecline" || legacySignupDecline) &&
-        (table !== "TranslationIntentReceipt" || translationIntentReceipt),
+        (table !== "TranslationIntentReceipt" || translationIntentReceipt) &&
+        (table !== "SessionTuteeExcuse" || sessionTuteeExcuse),
     ),
     // A security overlay cannot restore historical financial/workflow records
     // while dropping the operational boundary that keeps them archive-only.

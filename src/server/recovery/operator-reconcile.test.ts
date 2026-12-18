@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertRotatedSigningSecrets,
+  DIVERGENCE_AUTHORITIES,
   inspectSiteSecurityReconciliation,
   validateSecurityIdentityClosure,
   readReconciliationSnapshot,
@@ -9,6 +10,7 @@ import {
 } from "./operator-reconcile";
 import type { OperatorSql } from "./operator-site";
 import { reviewedRecoverySchemaMetadata } from "./operator-schema";
+import { RECORD_PRIMARY_KEYS } from "./record-catalog";
 import { receiptGuardFixture } from "./receipt-guard-metadata.test-fixtures";
 import type {
   ReceiptGuardMetadata,
@@ -871,6 +873,350 @@ describe("translation terminal evidence in whole-site reconciliation", () => {
       })),
     });
     await expect(readReconciliationSnapshot(mock.db)).rejects.toThrow(
+      "SECURITY_MANIFEST_TOO_LARGE",
+    );
+  });
+});
+
+const tuteeExcuseSchemaColumns = [
+  {
+    table_name: "ProgramSettings",
+    column_name: "cardAppealWindowSchoolDays",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "meetingExcuseCutoffMinutes",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "optOutCooldownDays",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "sessionResponseWindowHours",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "signupVerificationWindowDays",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "subjectDropCooldownDays",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "timingIntervalsVersion",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "tuteeConsecutiveExcuseAlertThreshold",
+    udt_name: "int4",
+  },
+  {
+    table_name: "ProgramSettings",
+    column_name: "tuteeSessionExcuseCutoffHours",
+    udt_name: "int4",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "adminAlertedAt",
+    udt_name: "timestamp",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "cancelledAt",
+    udt_name: "timestamp",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "cohortId",
+    udt_name: "text",
+  },
+  { table_name: "SessionTuteeExcuse", column_name: "id", udt_name: "text" },
+  { table_name: "SessionTuteeExcuse", column_name: "isLate", udt_name: "bool" },
+  { table_name: "SessionTuteeExcuse", column_name: "reason", udt_name: "text" },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "reviewedAt",
+    udt_name: "timestamp",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "reviewedById",
+    udt_name: "text",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "reviewNote",
+    udt_name: "text",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "status",
+    udt_name: "SessionTuteeExcuseStatus",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "submittedAt",
+    udt_name: "timestamp",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "submittedById",
+    udt_name: "text",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "tuteeId",
+    udt_name: "text",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "updatedAt",
+    udt_name: "timestamp",
+  },
+  {
+    table_name: "SessionTuteeExcuse",
+    column_name: "version",
+    udt_name: "int4",
+  },
+];
+const tuteeExcuseEnums = [
+  { type_name: "SessionTuteeExcuseStatus", enum_label: "APPROVED" },
+  { type_name: "SessionTuteeExcuseStatus", enum_label: "CANCELLED" },
+  { type_name: "SessionTuteeExcuseStatus", enum_label: "EXCUSED" },
+  { type_name: "SessionTuteeExcuseStatus", enum_label: "PENDING_TUTOR" },
+  { type_name: "SessionTuteeExcuseStatus", enum_label: "REJECTED" },
+];
+const sampleExcuse = {
+  id: "excuse-1394",
+  cohortId: "cohort-1",
+  tuteeId: "tutee-1",
+  submittedById: "user-student-1",
+  status: "EXCUSED",
+  isLate: false,
+  reason: "PRIVATE-EXCUSE-REASON-1394",
+  submittedAt: "2026-12-17T08:00:00.000Z",
+  reviewedAt: null,
+  reviewedById: null,
+  reviewNote: "PRIVATE-EXCUSE-REVIEW-NOTE-1394",
+  cancelledAt: null,
+  adminAlertedAt: null,
+  version: 1,
+  updatedAt: "2026-12-17T08:00:00.000Z",
+};
+
+function excuseReconcileDatabase(
+  options: {
+    base?: typeof reviewedRecoverySchemaMetadata.columns;
+    excusePresent?: boolean;
+    excuses?: Record<string, unknown>[];
+  } = {},
+) {
+  const metadata = reviewedRecoverySchemaMetadata;
+  const baseColumns = options.base ?? metadata.identityLegacyDeclineColumns;
+  const queries: string[] = [];
+  const db: OperatorSql = {
+    async query(sql) {
+      queries.push(sql);
+      if (sql.includes("information_schema")) {
+        return {
+          rows: [
+            ...baseColumns,
+            ...(options.excusePresent ? tuteeExcuseSchemaColumns : []),
+          ],
+        };
+      }
+      if (sql.includes("pg_enum")) {
+        return {
+          rows: [
+            ...metadata.enums,
+            ...(options.excusePresent ? tuteeExcuseEnums : []),
+          ],
+        };
+      }
+      if (sql.includes("pg_trigger")) {
+        return {
+          rows: [
+            {
+              tgenabled: "O",
+              tgtype: 19,
+              proname: "advance_account_session_version",
+              definition: "synthetic-reviewed-trigger",
+              function: "synthetic-reviewed-function",
+            },
+          ],
+        };
+      }
+      if (sql.includes('"SessionTuteeExcuse"')) {
+        if (!options.excusePresent)
+          throw new Error("Older backup does not have SessionTuteeExcuse");
+        if (!/^SELECT\b/.test(sql))
+          throw new Error("SessionTuteeExcuse must only be read during snapshot");
+        return { rows: (options.excuses ?? []).map((row) => ({ row })) };
+      }
+      if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
+      if (sql.includes("AS fingerprint"))
+        return { rows: [{ fingerprint: "0".repeat(64) }] };
+      return { rows: [] };
+    },
+    async close() {
+      throw new Error("Caller owns the synthetic SQL connection");
+    },
+  };
+  return { db, queries };
+}
+
+const excuseAuthority = (snapshot: OverlaySnapshot) =>
+  snapshot.authorityFingerprints.find(
+    (row) => row.table === "SessionTuteeExcuse",
+  );
+
+describe("SessionTuteeExcuse authority in whole-site reconciliation (#1394)", () => {
+  it("lists SessionTuteeExcuse in DIVERGENCE_AUTHORITIES with unique catalog-backed table names", () => {
+    expect(DIVERGENCE_AUTHORITIES).toContain("SessionTuteeExcuse");
+    expect(new Set(DIVERGENCE_AUTHORITIES).size).toBe(
+      DIVERGENCE_AUTHORITIES.length,
+    );
+    for (const table of DIVERGENCE_AUTHORITIES) {
+      expect(RECORD_PRIMARY_KEYS).toHaveProperty(table);
+    }
+  });
+
+  it("skips SessionTuteeExcuse on reviewed older schemas without the table and fingerprints it when present", async () => {
+    const metadata = reviewedRecoverySchemaMetadata;
+    for (const base of [
+      metadata.columns,
+      metadata.identityColumns,
+      metadata.legacyDeclineColumns,
+      metadata.identityLegacyDeclineColumns,
+    ]) {
+      const legacy = excuseReconcileDatabase({ base, excusePresent: false });
+      const legacySnapshot = await readReconciliationSnapshot(legacy.db);
+      expect(excuseAuthority(legacySnapshot)).toBeUndefined();
+      expect(
+        legacy.queries.some((sql) =>
+          sql.includes('FROM public."SessionTuteeExcuse"'),
+        ),
+      ).toBe(false);
+
+      const upgraded = excuseReconcileDatabase({
+        base,
+        excusePresent: true,
+        excuses: [sampleExcuse],
+      });
+      const upgradedSnapshot = await readReconciliationSnapshot(upgraded.db);
+      const fingerprint: unknown = expect.stringMatching(/^[a-f0-9]{64}$/);
+      expect(excuseAuthority(upgradedSnapshot)).toEqual({
+        table: "SessionTuteeExcuse",
+        fingerprint,
+      });
+      expect(JSON.stringify(upgradedSnapshot)).not.toContain(
+        sampleExcuse.reason,
+      );
+      expect(JSON.stringify(upgradedSnapshot)).not.toContain(
+        sampleExcuse.reviewNote,
+      );
+      expect(upgraded.queries.every((sql) => /^SELECT\b/.test(sql))).toBe(true);
+    }
+  });
+
+  it.each([
+    ["status", "REJECTED"],
+    ["isLate", true],
+    ["reason", "Changed synthetic excuse reason"],
+    ["submittedById", "user-student-2"],
+    ["reviewedById", "user-tutor-1"],
+    ["reviewNote", "Changed synthetic review note"],
+    ["cancelledAt", "2026-12-17T09:00:00.000Z"],
+    ["adminAlertedAt", "2026-12-17T10:00:00.000Z"],
+    ["version", 2],
+  ])(
+    "triggers CURRENT_AUTHORITY_REQUIRES_DOMAIN_RECONCILIATION when SessionTuteeExcuse.%s diverges",
+    async (field, value) => {
+      const original = await readReconciliationSnapshot(
+        excuseReconcileDatabase({
+          excusePresent: true,
+          excuses: [sampleExcuse],
+        }).db,
+      );
+      const identical = await readReconciliationSnapshot(
+        excuseReconcileDatabase({
+          excusePresent: true,
+          excuses: [{ ...sampleExcuse }],
+        }).db,
+      );
+      expect(() =>
+        validateSecurityIdentityClosure(original, identical),
+      ).not.toThrow();
+
+      const mutated = await readReconciliationSnapshot(
+        excuseReconcileDatabase({
+          excusePresent: true,
+          excuses: [{ ...sampleExcuse, [String(field)]: value }],
+        }).db,
+      );
+      expect(excuseAuthority(original)).not.toEqual(excuseAuthority(mutated));
+      for (const [current, restored] of [
+        [original, mutated],
+        [mutated, original],
+      ] as const) {
+        expect(() => validateSecurityIdentityClosure(current, restored)).toThrow(
+          "CURRENT_AUTHORITY_REQUIRES_DOMAIN_RECONCILIATION",
+        );
+      }
+    },
+  );
+
+  it("rejects missing/added SessionTuteeExcuse rows, cross-schema mismatch, and oversized tables", async () => {
+    const withRow = await readReconciliationSnapshot(
+      excuseReconcileDatabase({
+        excusePresent: true,
+        excuses: [sampleExcuse],
+      }).db,
+    );
+    const empty = await readReconciliationSnapshot(
+      excuseReconcileDatabase({
+        excusePresent: true,
+        excuses: [],
+      }).db,
+    );
+    for (const [current, restored] of [
+      [withRow, empty],
+      [empty, withRow],
+    ] as const) {
+      expect(() => validateSecurityIdentityClosure(current, restored)).toThrow(
+        "CURRENT_AUTHORITY_REQUIRES_DOMAIN_RECONCILIATION",
+      );
+    }
+
+    const absentTable = await readReconciliationSnapshot(
+      excuseReconcileDatabase({ excusePresent: false }).db,
+    );
+    for (const [current, restored] of [
+      [withRow, absentTable],
+      [absentTable, withRow],
+    ] as const) {
+      expect(() => validateSecurityIdentityClosure(current, restored)).toThrow(
+        "RECOVERY_SCHEMA_MISMATCH",
+      );
+    }
+
+    const oversized = excuseReconcileDatabase({
+      excusePresent: true,
+      excuses: Array.from({ length: 10_001 }, (_, idx) => ({
+        ...sampleExcuse,
+        id: `excuse-${idx}`,
+      })),
+    });
+    await expect(readReconciliationSnapshot(oversized.db)).rejects.toThrow(
       "SECURITY_MANIFEST_TOO_LARGE",
     );
   });

@@ -1,3 +1,8 @@
+import { isEffectiveTuteeExcuse, type TuteeExcuseStatus } from "./tutee-excuse";
+
+/** RFC 5545 §3.3.8 / §3.8.7.4 SEQUENCE is a non-negative 32-bit signed integer. */
+export const MAX_ICS_SEQUENCE = 2_147_483_647;
+
 /** Calendar serialization has no database or private roster dependency. Audience-specific
  * stable IDs come from committed plans, never a mutable date, title or group label. */
 export interface SessionCalendarEvent {
@@ -8,6 +13,56 @@ export interface SessionCalendarEvent {
   updatedAt: Date;
   cancelled: boolean;
   location?: string | null;
+}
+
+/** Combine monotonic source versions (cohort/participant, scheduled refresh, and
+ * retained tutee-excuse rows) into a bounded RFC 5545 32-bit signed SEQUENCE. */
+export function computeSessionCalendarRevision(parts: {
+  baseVersion: number;
+  refreshVersion?: number;
+  excuseVersions?: readonly number[];
+}): number {
+  let total =
+    (Number.isFinite(parts.baseVersion)
+      ? Math.max(0, Math.floor(parts.baseVersion))
+      : 0) +
+    (Number.isFinite(parts.refreshVersion ?? 0)
+      ? Math.max(0, Math.floor(parts.refreshVersion ?? 0))
+      : 0);
+  for (const version of parts.excuseVersions ?? []) {
+    if (Number.isFinite(version) && version > 0) {
+      total += Math.floor(version);
+    }
+  }
+  return Math.min(MAX_ICS_SEQUENCE, total);
+}
+
+/** True when any candidate tutee ID (original or execution-transferred) for a
+ * participant has an effective (EXCUSED or APPROVED) excuse on the cohort. */
+export function isParticipantEffectivelyExcused(
+  participantTuteeIds: readonly string[],
+  cohortExcuses: readonly { tuteeId: string; status: TuteeExcuseStatus }[],
+): boolean {
+  if (participantTuteeIds.length === 0 || cohortExcuses.length === 0) {
+    return false;
+  }
+  const idSet = new Set(participantTuteeIds);
+  return cohortExcuses.some(
+    (excuse) =>
+      idSet.has(excuse.tuteeId) && isEffectiveTuteeExcuse(excuse.status),
+  );
+}
+
+/** True when a cohort has at least one scheduled participant and every scheduled
+ * participant has an effective excuse (matching original or execution-transferred IDs). */
+export function areAllScheduledCohortParticipantsExcused(
+  scheduledParticipants: readonly { tuteeIds: readonly string[] }[],
+  cohortExcuses: readonly { tuteeId: string; status: TuteeExcuseStatus }[],
+): boolean {
+  if (scheduledParticipants.length === 0) return false;
+  return scheduledParticipants.every((participant) =>
+    isParticipantEffectivelyExcused(participant.tuteeIds, cohortExcuses),
+  );
 }
 
 function calendarText(value: string): string {
@@ -56,8 +111,14 @@ export function renderSessionCalendar(events: readonly SessionCalendarEvent[]): 
   ];
   const identities = new Set<string>();
   for (const event of events) {
-    if (!event.uid || identities.has(event.uid) || !Number.isSafeInteger(event.revision) || event.revision < 0 ||
-        event.endsAt.getTime() <= event.startsAt.getTime()) {
+    if (
+      !event.uid ||
+      identities.has(event.uid) ||
+      !Number.isSafeInteger(event.revision) ||
+      event.revision < 0 ||
+      event.revision > MAX_ICS_SEQUENCE ||
+      event.endsAt.getTime() <= event.startsAt.getTime()
+    ) {
       throw new Error("Invalid calendar event identity or revision.");
     }
     identities.add(event.uid);

@@ -7,6 +7,7 @@ import { resolveTutorLink } from "./auth/tutor-link";
 import { isSessionCurrent } from "./auth/session-version";
 import { assertHistoryAccessGeneration } from "./history-access-generation";
 import { runAuditedMutation } from "./audit/evidence";
+import { auditActorScope } from "./db-scope";
 import { db } from "./db";
 import { closeStudentRequest } from "./student-request-state";
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
@@ -637,4 +638,395 @@ it("ignores ended-term and overdue unconfirmed surveys in UNCONFIRMED_SURVEY blo
     ]),
   );
   expect(withLive.canTransfer).toBe(false);
+}));
+
+type RecordedSqlLock =
+  | { kind: "advisory"; key: string }
+  | { kind: "lock-table"; sql: string }
+  | { kind: "row"; table: string; mode: "UPDATE" | "SHARE"; ids: string[] };
+
+function parseRawSqlArgs(
+  first: unknown,
+  rest: readonly unknown[],
+): { sql: string; values: readonly unknown[] } | null {
+  if (Array.isArray(first)) {
+    return {
+      sql: (first as readonly string[]).join("?").replace(/\s+/g, " ").trim(),
+      values: rest,
+    };
+  }
+  if (
+    first &&
+    typeof first === "object" &&
+    "strings" in first &&
+    "values" in first &&
+    Array.isArray((first as { strings: unknown }).strings) &&
+    Array.isArray((first as { values: unknown }).values)
+  ) {
+    const fragment = first as {
+      strings: readonly string[];
+      values: readonly unknown[];
+    };
+    return {
+      sql: fragment.strings.join("?").replace(/\s+/g, " ").trim(),
+      values: fragment.values,
+    };
+  }
+  return null;
+}
+
+function instrumentTxLocks(
+  tx: TransactionDb,
+  options?: { onBeforeLockTable?: () => Promise<void> },
+) {
+  const locks: RecordedSqlLock[] = [];
+  let lockTableHookRan = false;
+  const wrapped = new Proxy(tx, {
+    has(target, prop) {
+      // Hide `$transaction` so `inTransaction(wrapped, ...)` reuses this instrumented
+      // transaction client directly instead of opening an unwrapped nested Prisma savepoint.
+      if (prop === "$transaction") return false;
+      return Reflect.has(target, prop);
+    },
+    get(target, prop, receiver) {
+      if (prop === "$executeRaw") {
+        return async (first: unknown, ...rest: unknown[]) => {
+          const parsed = parseRawSqlArgs(first, rest);
+          if (parsed) {
+            if (parsed.sql.includes("LOCK TABLE")) {
+              if (!lockTableHookRan && options?.onBeforeLockTable) {
+                lockTableHookRan = true;
+                await options.onBeforeLockTable();
+              }
+              locks.push({ kind: "lock-table", sql: parsed.sql });
+            } else if (
+              parsed.sql.includes("pg_advisory_xact_lock") &&
+              typeof parsed.values[0] === "string"
+            ) {
+              locks.push({ kind: "advisory", key: parsed.values[0] });
+            }
+          }
+          return (
+            target.$executeRaw as (...args: unknown[]) => Promise<number>
+          ).call(target, first, ...rest);
+        };
+      }
+      if (prop === "$queryRaw") {
+        return async (first: unknown, ...rest: unknown[]) => {
+          const parsed = parseRawSqlArgs(first, rest);
+          if (parsed) {
+            const tableMatch = /FROM\s+"([^"]+)"/.exec(parsed.sql);
+            const mode = parsed.sql.includes("FOR UPDATE")
+              ? "UPDATE"
+              : parsed.sql.includes("FOR SHARE")
+                ? "SHARE"
+                : null;
+            if (tableMatch && mode) {
+              const firstVal = parsed.values[0];
+              const ids = Array.isArray(firstVal)
+                ? firstVal.filter(
+                    (value): value is string => typeof value === "string",
+                  )
+                : typeof firstVal === "string"
+                  ? [firstVal]
+                  : [];
+              locks.push({ kind: "row", table: tableMatch[1]!, mode, ids });
+            }
+          }
+          return (
+            target.$queryRaw as (...args: unknown[]) => Promise<unknown>
+          ).call(target, first, ...rest);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop, receiver);
+      return typeof value === "function"
+        ? (value as (...args: unknown[]) => unknown).bind(target)
+        : value;
+    },
+  });
+  return { tx: wrapped, locks };
+}
+
+it("pre-locks external pairing tutor and co-tutee profiles before LOCK TABLE and domain locks when transfer triggers syncPunishmentRemoval (#1391)", async () => fixture(async (tx, f) => {
+  const learnerPersonId = f.id("punished-person");
+  const sourceTuteeId = f.id("source-tutee");
+  const activeTuteeId = f.id("active-tutee");
+  const sourceUserId = f.id("source-user");
+  const activeUserId = f.id("active-user");
+  // External pairing on sourceTutee (transferred to activeTutee via successor pairing)
+  const extTutor1Id = f.id("ext-tutor-1");
+  const extTutorUser1Id = f.id("ext-tutor-user-1");
+  const extCoTutee1Id = f.id("ext-cotutee-1");
+  const extCoTuteeUser1Id = f.id("ext-cotutee-user-1");
+  // Pre-existing external pairing on activeTutee (not part of sourceTutee's pairings)
+  const extTutor2Id = f.id("ext-tutor-2");
+  const extTutorUser2Id = f.id("ext-tutor-user-2");
+  const extCoTutee2Id = f.id("ext-cotutee-2");
+  const extCoTuteeUser2Id = f.id("ext-cotutee-user-2");
+
+  const verifiedAt = new Date("2026-01-01T00:00:00Z");
+  await tx.person.create({ data: { id: learnerPersonId } });
+  await tx.tutor.createMany({
+    data: [
+      { id: extTutor1Id, englishName: "External Tutor 1", status: "ACTIVE" },
+      { id: extTutor2Id, englishName: "External Tutor 2", status: "ACTIVE" },
+    ],
+  });
+  await tx.tutee.createMany({
+    data: [
+      { id: sourceTuteeId, personId: learnerPersonId, englishName: "Source Learner", status: "ACTIVE", intakeTermId: f.termId },
+      { id: activeTuteeId, personId: learnerPersonId, englishName: "Active Learner", status: "ACTIVE", intakeTermId: f.termId },
+      { id: extCoTutee1Id, englishName: "External Co-Tutee 1", status: "ACTIVE", intakeTermId: f.termId },
+      { id: extCoTutee2Id, englishName: "External Co-Tutee 2", status: "ACTIVE", intakeTermId: f.termId },
+    ],
+  });
+  await tx.user.createMany({
+    data: [
+      { id: sourceUserId, personId: learnerPersonId, studentId: sourceTuteeId, tuteeMember: true, role: "STUDENT", email: `${sourceUserId}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+      { id: activeUserId, personId: learnerPersonId, studentId: activeTuteeId, tuteeMember: true, role: "STUDENT", email: `${activeUserId}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+      { id: extTutorUser1Id, tutorId: extTutor1Id, role: "TUTOR", email: `${extTutorUser1Id}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+      { id: extTutorUser2Id, tutorId: extTutor2Id, role: "TUTOR", email: `${extTutorUser2Id}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+      { id: extCoTuteeUser1Id, studentId: extCoTutee1Id, tuteeMember: true, role: "STUDENT", email: `${extCoTuteeUser1Id}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+      { id: extCoTuteeUser2Id, studentId: extCoTutee2Id, tuteeMember: true, role: "STUDENT", email: `${extCoTuteeUser2Id}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+    ],
+  });
+
+  const sourcePairing = await tx.pairing.create({
+    data: {
+      id: f.id("source-pairing"),
+      tutorId: extTutor1Id,
+      termId: f.termId,
+      subject: "Synthetic chemistry",
+      dayOfWeek: 3,
+      startMin: 600,
+      endMin: 645,
+      scheduleConfirmed: true,
+      roomMode: "NONE",
+      tutees: { create: [{ tuteeId: sourceTuteeId }, { tuteeId: extCoTutee1Id }] },
+    },
+  });
+  const activePairing = await tx.pairing.create({
+    data: {
+      id: f.id("active-pairing"),
+      tutorId: extTutor2Id,
+      termId: f.termId,
+      subject: "Synthetic biology",
+      dayOfWeek: 4,
+      startMin: 600,
+      endMin: 645,
+      scheduleConfirmed: true,
+      roomMode: "NONE",
+      tutees: { create: [{ tuteeId: activeTuteeId }, { tuteeId: extCoTutee2Id }] },
+    },
+  });
+
+  // One VALID RED card on each profile -> individually below threshold, combined hits removal (>= 2 RED).
+  await tx.disciplinaryCard.createMany({
+    data: [
+      { id: f.id("card-source"), tuteeId: sourceTuteeId, color: "RED", source: "TUTOR", reason: "Synthetic card 1", reviewStatus: "VALID", reviewedById: f.reviewerId, reviewedAt: verifiedAt },
+      { id: f.id("card-active"), tuteeId: activeTuteeId, color: "RED", source: "TUTOR", reason: "Synthetic card 2", reviewStatus: "VALID", reviewedById: f.reviewerId, reviewedAt: verifiedAt },
+    ],
+  });
+
+  const selection = {
+    personId: learnerPersonId,
+    retainedUserId: activeUserId,
+    activeTutorId: null,
+    activeTuteeId,
+    tutorIds: [],
+    tuteeIds: [sourceTuteeId, activeTuteeId],
+    acknowledgeHistoryAccessCorrection: true,
+  };
+  const preview = await previewPersonParticipationTransfer(tx, selection);
+  expect(preview.canTransfer).toBe(true);
+  expect(preview.discipline.willRemove).toBe(true);
+
+  const intent = {
+    ...selection,
+    fingerprint: preview.fingerprint,
+    operationId: randomUUID(),
+    reason: "Consolidate learner profiles and enforce combined disciplinary standing",
+    acknowledged: true as const,
+    confirmPassword: password,
+  };
+  const externalRevisionsBefore = await tx.user.findMany({
+    where: { id: { in: [extTutorUser1Id, extTutorUser2Id, extCoTuteeUser1Id, extCoTuteeUser2Id] } },
+    select: { id: true, historyAccessRevision: true },
+    orderBy: { id: "asc" },
+  });
+
+  const instrumented = instrumentTxLocks(tx);
+  const result = await auditActorScope.run(
+    { id: f.reviewerId, name: "Synthetic reviewer", role: "ADMIN" },
+    () => transferPersonParticipation(instrumented.tx, f.reviewerId, intent),
+  );
+  expect(result.ok).toBe(true);
+  expect(result.successorPairingIds).toHaveLength(1);
+
+  // Confirm syncPunishmentRemoval actually ran, captured a PARTICIPANT_TUTEE checkpoint, and removed activeTutee.
+  expect(await tx.tutee.findUniqueOrThrow({ where: { id: activeTuteeId } })).toMatchObject({ status: "INACTIVE" });
+  expect(
+    await tx.tuteeRemovalRequest.findFirst({
+      where: { tuteeId: activeTuteeId, kind: "PUNISHMENT", state: "APPROVED" },
+    }),
+  ).not.toBeNull();
+  const checkpoint = await tx.recoveryCheckpoint.findFirst({
+    where: { adapter: "PARTICIPANT_TUTEE", sourceId: activeTuteeId },
+  });
+  expect(checkpoint).not.toBeNull();
+  // External co-tutees remain enrolled while activeTutee was removed from both pairings.
+  expect(
+    await tx.pairingTutee.findMany({
+      where: { pairingId: result.successorPairingIds[0]! },
+    }),
+  ).toEqual([{ pairingId: result.successorPairingIds[0]!, tuteeId: extCoTutee1Id }]);
+  expect(
+    await tx.pairingTutee.findMany({
+      where: { pairingId: activePairing.id },
+    }),
+  ).toEqual([{ pairingId: activePairing.id, tuteeId: extCoTutee2Id }]);
+  // Original source pairing stays untouched.
+  expect(await tx.pairingTutee.count({ where: { pairingId: sourcePairing.id } })).toBe(2);
+  // External users' sessions/history revisions must NOT be revoked.
+  expect(
+    await tx.user.findMany({
+      where: { id: { in: [extTutorUser1Id, extTutorUser2Id, extCoTuteeUser1Id, extCoTuteeUser2Id] } },
+      select: { id: true, historyAccessRevision: true },
+      orderBy: { id: "asc" },
+    }),
+  ).toEqual(externalRevisionsBefore);
+
+  // Verify exact canonical lock order.
+  const { locks } = instrumented;
+  const periodIdx = locks.findIndex((l) => l.kind === "advisory" && l.key === "program:period");
+  const nsIdx = locks.findIndex((l) => l.kind === "advisory" && l.key === "identity:username-namespace");
+  const leadIdx = locks.findIndex((l) => l.kind === "advisory" && l.key === "program:leadership");
+  const lockTableIdx = locks.findIndex((l) => l.kind === "lock-table");
+  const userRowIdx = locks.findIndex((l) => l.kind === "row" && l.table === "User" && l.mode === "UPDATE");
+  const catalogueIdx = locks.findIndex((l) => l.kind === "advisory" && l.key === "course-catalogue");
+  const planningIdx = locks.findIndex((l) => l.kind === "advisory" && l.key === "session-planning");
+
+  expect(periodIdx).toBeGreaterThanOrEqual(0);
+  expect(nsIdx).toBeGreaterThan(periodIdx);
+  expect(leadIdx).toBeGreaterThan(nsIdx);
+  expect(lockTableIdx).toBeGreaterThan(leadIdx);
+  expect(userRowIdx).toBeGreaterThan(lockTableIdx);
+  expect(catalogueIdx).toBeGreaterThan(userRowIdx);
+  expect(planningIdx).toBeGreaterThan(catalogueIdx);
+
+  const expectedProfileIds = [
+    f.reviewerId,
+    sourceUserId,
+    activeUserId,
+    extTutorUser1Id,
+    extCoTuteeUser1Id,
+    extTutorUser2Id,
+    extCoTuteeUser2Id,
+  ].sort();
+
+  const preTableProfiles = locks
+    .slice(leadIdx + 1, lockTableIdx)
+    .filter((l): l is { kind: "advisory"; key: string } => l.kind === "advisory" && l.key.startsWith("account-profile:"))
+    .map((l) => l.key.slice("account-profile:".length));
+  expect(preTableProfiles).toEqual(expectedProfileIds);
+
+  const userRowLock = locks[userRowIdx];
+  expect(userRowLock).toEqual({
+    kind: "row",
+    table: "User",
+    mode: "UPDATE",
+    ids: expectedProfileIds,
+  });
+
+  // Zero account-profile:*, username-namespace, or User row locks may be acquired after domain locks / LOCK TABLE.
+  const afterTableFence = locks.slice(userRowIdx + 1);
+  expect(
+    afterTableFence.filter(
+      (l) =>
+        (l.kind === "advisory" &&
+          (l.key.startsWith("account-profile:") ||
+            l.key === "identity:username-namespace")) ||
+        (l.kind === "row" && l.table === "User"),
+    ),
+  ).toEqual([]);
+  // Confirm nested syncPunishmentRemoval / tuteeCheckpointAdapter.lock domain locks were captured.
+  expect(
+    afterTableFence.some(
+      (l) =>
+        l.kind === "row" &&
+        l.table === "Tutee" &&
+        l.mode === "UPDATE" &&
+        l.ids.includes(activeTuteeId),
+    ),
+  ).toBe(true);
+}));
+
+it("rejects with CONFLICT if an external pairing owner appears on activeTuteeId between pre-lock discovery and LOCK TABLE (#1391 TOCTOU)", async () => fixture(async (tx, f) => {
+  const learnerPersonId = f.id("toctou-person");
+  const sourceTuteeId = f.id("toctou-source-tutee");
+  const activeTuteeId = f.id("toctou-active-tutee");
+  const activeUserId = f.id("toctou-active-user");
+  const lateExtTutorId = f.id("toctou-late-tutor");
+  const lateExtTutorUserId = f.id("toctou-late-tutor-user");
+  const verifiedAt = new Date("2026-01-01T00:00:00Z");
+
+  await tx.person.create({ data: { id: learnerPersonId } });
+  await tx.tutee.createMany({
+    data: [
+      { id: sourceTuteeId, personId: learnerPersonId, englishName: "TOCTOU Source", status: "ACTIVE", intakeTermId: f.termId },
+      { id: activeTuteeId, personId: learnerPersonId, englishName: "TOCTOU Active", status: "ACTIVE", intakeTermId: f.termId },
+    ],
+  });
+  await tx.user.create({
+    data: { id: activeUserId, personId: learnerPersonId, studentId: activeTuteeId, tuteeMember: true, role: "STUDENT", email: `${activeUserId}@example.test`, passwordHash, emailVerifiedAt: verifiedAt },
+  });
+
+  const selection = {
+    personId: learnerPersonId,
+    retainedUserId: activeUserId,
+    activeTutorId: null,
+    activeTuteeId,
+    tutorIds: [],
+    tuteeIds: [sourceTuteeId, activeTuteeId],
+    acknowledgeHistoryAccessCorrection: true,
+  };
+  const intent = await reviewed(tx, f, selection);
+
+  const instrumented = instrumentTxLocks(tx, {
+    onBeforeLockTable: async () => {
+      // Simulate a concurrent transaction adding activeTuteeId to a new active-term
+      // pairing with a brand-new external tutor owner right before LOCK TABLE acquires its fence.
+      await tx.tutor.create({ data: { id: lateExtTutorId, englishName: "Late External Tutor", status: "ACTIVE" } });
+      await tx.user.create({ data: { id: lateExtTutorUserId, tutorId: lateExtTutorId, role: "TUTOR", email: `${lateExtTutorUserId}@example.test`, passwordHash, emailVerifiedAt: verifiedAt } });
+      await tx.pairing.create({
+        data: {
+          id: f.id("late-active-pairing"),
+          tutorId: lateExtTutorId,
+          termId: f.termId,
+          subject: "Late Biology",
+          dayOfWeek: 5,
+          startMin: 600,
+          endMin: 645,
+          scheduleConfirmed: true,
+          roomMode: "NONE",
+          tutees: { create: { tuteeId: activeTuteeId } },
+        },
+      });
+    },
+  });
+
+  await expect(
+    transferPersonParticipation(instrumented.tx, f.reviewerId, intent),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(
+    await tx.personParticipationTransferReceipt.findUnique({ where: { id: intent.operationId } }),
+  ).toBeNull();
+  // Never acquired an out-of-order profile or User row lock for the late-arriving external tutor.
+  expect(
+    instrumented.locks.some(
+      (l) =>
+        (l.kind === "advisory" && l.key === `account-profile:${lateExtTutorUserId}`) ||
+        (l.kind === "row" && l.table === "User" && l.ids.includes(lateExtTutorUserId)),
+    ),
+  ).toBe(false);
 }));

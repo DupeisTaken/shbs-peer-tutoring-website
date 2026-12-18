@@ -255,8 +255,10 @@ const foreignEntities: Record<string, string> = {
   flagId: "SessionFlag",
   surveyId: "StudentSurvey",
   legacyTuteeId: "Tutee",
+  excuseId: "SessionTuteeExcuse",
+  cohortId: "SessionPlanCohort",
 };
-const identityFields: Record<string, readonly string[]> = {
+export const identityFields: Record<string, readonly string[]> = {
   PatrolObservation: ["roomId", "observedAt", "headcount"],
   PairingGroup: ["tutorId", "termId", "primaryPairingId"],
   Pairing: [
@@ -284,13 +286,29 @@ const identityFields: Record<string, readonly string[]> = {
   StudentSignupAppeal: ["surveyId", "reason"],
   TutorStatusRequest: ["tutorId", "kind", "reason"],
   CrewStatusRequest: ["userId", "kind", "reason"],
-  StudentAppeal: ["studentId", "cardId", "reason"],
-  AccountAppeal: ["userId", "reason"],
+  StudentAppeal: ["studentId", "cardId", "body"],
+  AccountAppeal: ["userId", "message"],
   TuteeRemovalRequest: ["tuteeId", "kind", "reason", "pairingId"],
   SessionFlag: ["tutorId", "sessionId", "expected", "observed"],
-  DisciplinaryCard: ["tuteeId", "kind", "reason", "issuedAt"],
+  DisciplinaryCard: ["tuteeId", "color", "source", "reason", "createdAt"],
+  SessionTuteeExcuse: [
+    "tuteeId",
+    "cohortId",
+    "status",
+    "isLate",
+    "reason",
+    "submittedAt",
+  ],
+  SessionPlanCohort: [
+    "date",
+    "startMin",
+    "endMin",
+    "roomId",
+    "online",
+    "status",
+  ],
   RoomUnavailability: ["roomId", "dayOfWeek", "startMin", "endMin", "reason"],
-  TutorMeeting: ["date", "startMin", "endMin"],
+  TutorMeeting: ["title", "date"],
   ServiceHourAdjustment: ["tutorId", "month", "type", "amount", "reason"],
   RegistrationCode: [
     "kind",
