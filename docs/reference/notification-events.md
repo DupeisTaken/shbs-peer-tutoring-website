@@ -169,7 +169,7 @@ plus next week's school-calendar/pause alerts, pending reschedule count, and (fo
 active tutors) upcoming meetings and interviews. Dual-role accounts receive one
 combined digest split into tutor and tutee sections, tutee views never disclose
 peers' names, empty weeks send nothing, and the callout reminds tutors to propose
-reschedules early (citing the default 24-hour reply window; the enforced reschedule response window is configurable via `ProgramSettings.sessionResponseWindowHours`, default 24 hours, 1–168 hours) and tutees to suggest a new time early.
+reschedules early (citing the configured `ProgramSettings.sessionResponseWindowHours` reply window, default 24 hours, 1–168 hours) and tutees to suggest a new time early.
 Each digest carries the standard scoped `Unsubscribe` / `Manage email preferences`
 link for the `reminders` category and revalidates live eligibility and schedule
 data immediately before SMTP.
