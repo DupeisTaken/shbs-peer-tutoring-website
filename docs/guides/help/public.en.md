@@ -117,7 +117,7 @@ Requests shows your confirmed request, with assignment and scheduling states sho
 
 The first eligible saved submission establishes queue priority; mailbox verification alone does not complete signup. A proven replacement of an existing open request preserves its original priority, assignments, attendance and original agreement while recording the new submission's consent.
 
-A first assignment starts a fixed seven-day verification deadline. Resends, reassignment and replacement submissions do not extend it.
+A first assignment starts a fixed verification deadline (default 7 days, configurable in Program Settings). Resends, reassignment and replacement submissions do not extend it.
 
 ### Troubleshooting
 

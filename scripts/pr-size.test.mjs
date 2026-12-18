@@ -726,6 +726,11 @@ test("real Git diffs handle merge bases, test paths, whitespace, deletions, rena
     "src/__tests__/helper.ts",
     "scripts/test-runtime.mjs",
     "scripts/smoke-image.sh",
+    "test_root.py",
+    "root_test.py",
+    "scripts/test_help_font.py",
+    "scripts/scheduling-profile/test_resume_extract.py",
+    "scripts/nested/metrics_test.py",
   ]) {
     write(file, "test\n".repeat(100));
   }
@@ -741,7 +746,7 @@ test("real Git diffs handle merge bases, test paths, whitespace, deletions, rena
   const { mutations, messages } = await run({ head, gitDiff });
   assert.match(
     messages.at(-1),
-    /1102 total lines, 1100 excluded lines, 2 effective lines/,
+    /1602 total lines, 1600 excluded lines, 2 effective lines/,
   );
   assert.deepEqual(
     mutations.find(([action]) => action === "add"),
@@ -763,7 +768,7 @@ test("real Git diffs handle merge bases, test paths, whitespace, deletions, rena
   });
   assert.match(
     testsOnly.messages.at(-1),
-    /1100 total lines, 1100 excluded lines, 0 effective lines/,
+    /1600 total lines, 1600 excluded lines, 0 effective lines/,
   );
   assert.deepEqual(
     testsOnly.mutations.find(([action]) => action === "add"),
@@ -842,7 +847,7 @@ test("real Git excludes docs, catalogs and colocated TSX tests while retaining r
     },
     {
       name: "runtime inputs and localization implementation",
-      effective: 30,
+      effective: 40,
       files: {
         "prisma/policies/tutor-policy.en.md": 5,
         "src/i18n/request.ts": 5,
@@ -850,6 +855,10 @@ test("real Git excludes docs, catalogs and colocated TSX tests while retaining r
         "src/config.json": 5,
         "src/app/content.mdx": 5,
         "package-lock.json": 5,
+        "scripts/export_policy_pdfs.py": 5,
+        "scripts/my_test_helper.py": 5,
+        "scripts/test_export_policy_pdfs.py": 200,
+        "scripts/export_policy_pdfs_test.py": 200,
       },
     },
   ];

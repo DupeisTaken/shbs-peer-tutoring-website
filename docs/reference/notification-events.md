@@ -169,7 +169,7 @@ plus next week's school-calendar/pause alerts, pending reschedule count, and (fo
 active tutors) upcoming meetings and interviews. Dual-role accounts receive one
 combined digest split into tutor and tutee sections, tutee views never disclose
 peers' names, empty weeks send nothing, and the callout reminds tutors to propose
-reschedules early (24-hour reply window) and tutees to suggest a new time early.
+reschedules early (citing the configured `ProgramSettings.sessionResponseWindowHours` reply window, default 24 hours, 1–168 hours) and tutees to suggest a new time early.
 Each digest carries the standard scoped `Unsubscribe` / `Manage email preferences`
 link for the `reminders` category and revalidates live eligibility and schedule
 data immediately before SMTP.
@@ -736,11 +736,11 @@ Without a recorded count: Discipline card requests are awaiting review. / 有纪
 
 - Recipient:
   - Flag review (`WARN` or submission-warning `DISMISS`): account linked to the flagged attendance's tutor.
-  - Warned submission (`durationMin >= 5` min with a pre-submission review warning, placing hours on a 0-hour hold): all active, unmerged Admin and Head accounts and the submitting tutor.
+  - Warned submission (held session with `durationMin >= 5` min, or non-held `00:00–00:00` record with `durationMin === 0` and applicable non-time review warnings, placing any computed hours on a 0-hour hold): all active, unmerged Admin and Head accounts and the submitting tutor.
 - Trigger:
   - Management reviews a flag with `WARN`. [Emitter](../../src/server/api/routers/admin.ts).
   - Management dismisses (`DISMISS`) a submission-warning flag (`expected < 0`), restoring computed service hours on the primary session row and notifying the tutor via `inAppDetail`. [Emitter](../../src/server/api/routers/admin.ts).
-  - A tutor submits attendance after a pre-submission review warning with at least 5 minutes recorded, creating a pending submission-warning `SessionFlag` (`expected: -1`, `observed: -1`) with service hours held at `0`. [Emitter](../../src/server/api/routers/tutor.ts).
+  - A tutor submits attendance after a pre-submission review warning for a held session with at least 5 minutes recorded or a non-held `00:00–00:00` record (`durationMin === 0`, e.g., tutor absence or an unexcused tutee no-show) with applicable non-time warnings, creating a pending submission-warning `SessionFlag` (`expected: -1`, `observed: -1`) with service hours held at `0` (held sessions shorter than 5 minutes do not trigger review warnings). [Emitter](../../src/server/api/routers/tutor.ts).
 - Authorized destination:
   - Flag review (`WARN` or submission-warning `DISMISS`): `/dashboard`.
   - Warned submission: managers `/admin/session-flags`; submitting tutor `/dashboard#tutor-history`.
@@ -1226,8 +1226,8 @@ with the effective weekday localized by the shared formatter.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Excused Absence | A tutee submitted an excused absence for an upcoming tutoring session. | View schedule |
-| 中文 | 学习伙伴已请假 | 有学习伙伴为即将开始的辅导课程提交了请假。 | 查看日程 |
+| English | Tutee Excused Absence | A tutee excused their absence from an upcoming session. Open Schedule to view details. | View session |
+| 中文 | 学习伙伴已请假 | 有学习伙伴对即将开始的辅导提交了自助请假。请打开日程查看详情。 | 查看辅导 |
 
 ### tutee_late_excuse_requested
 
@@ -1237,8 +1237,8 @@ with the effective weekday localized by the shared formatter.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Late Excuse Needs Review | A tutee submitted a late absence excuse that requires your approval. | Review excuse |
-| 中文 | 逾期请假待审核 | 有学习伙伴在截止时间后提交了请假，需要你审核批准或拒绝。 | 审核请假 |
+| English | Late Excuse Needs Review | A tutee submitted a late absence excuse for a session. Review it on your Schedule or when recording attendance. | Review excuse |
+| 中文 | 逾期请假待审核 | 有学习伙伴提交了逾期请假申请。请在日程中审核，或在填写考勤时决定。 | 审核请假 |
 
 ### tutee_excuse_cancelled
 
@@ -1248,8 +1248,8 @@ with the effective weekday localized by the shared formatter.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
-| English | Tutee Excuse Cancelled | A tutee cancelled their previously submitted absence excuse. | View schedule |
-| 中文 | 学习伙伴取消请假 | 学习伙伴已取消此前提交的缺席请假。 | 查看日程 |
+| English | Tutee Excuse Cancelled | A tutee cancelled their earlier absence excuse for an upcoming session. | View session |
+| 中文 | 学习伙伴已取消请假 | 有学习伙伴取消了之前对即将开始辅导的请假。 | 查看辅导 |
 
 ### tutee_excuse_approved
 
@@ -1260,7 +1260,7 @@ with the effective weekday localized by the shared formatter.
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
 | English | Absence Excuse Approved | Your tutor approved your late absence excuse. | View schedule |
-| 中文 | 请假申请已批准 | 你的辅导伙伴已批准你的逾期请假申请。 | 查看日程 |
+| 中文 | 请假已获批准 | 辅导伙伴已批准你的逾期请假申请。 | 查看日程 |
 
 ### tutee_excuse_rejected
 
@@ -1271,7 +1271,7 @@ with the effective weekday localized by the shared formatter.
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |
 | English | Absence Excuse Declined | Your tutor declined your late absence excuse. | View schedule |
-| 中文 | 请假申请未批准 | 你的辅导伙伴未批准你的逾期请假申请。 | 查看日程 |
+| 中文 | 请假未获批准 | 辅导伙伴未批准你的逾期请假申请。 | 查看日程 |
 
 ### tutee_excuse_red_card
 

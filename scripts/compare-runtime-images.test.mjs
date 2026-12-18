@@ -556,7 +556,7 @@ test("pinBase supports the 2-root base+runner layout and rejects unexpected Node
   );
 });
 
-test("withAppProbe preserves BuildKit cache mounts on npm run build", () => {
+test("withAppProbe preserves BuildKit cache mounts and inline NODE_OPTIONS heap on npm run build", () => {
   const probe = withAppProbe(automatedLayout);
   assert.ok(
     probe.includes(
@@ -568,6 +568,20 @@ test("withAppProbe preserves BuildKit cache mounts on npm run build", () => {
       .length,
     1,
   );
+  const heapLayout = automatedLayout.replace(
+    "RUN --mount=type=cache,target=/app/.next/cache npm run build",
+    "RUN --mount=type=cache,target=/app/.next/cache NODE_OPTIONS=--max-old-space-size=6144 npm run build",
+  );
+  const heapProbe = withAppProbe(heapLayout);
+  assert.ok(
+    heapProbe.includes(
+      "RUN --mount=type=cache,target=/app/.next/cache NODE_OPTIONS=--max-old-space-size=6144 npm run build\nRUN printf",
+    ),
+  );
+  assert.ok(withExportNextStage(heapLayout).includes("FROM scratch AS export-next"));
+  const sharedHeap = withSharedNextBuild(heapLayout);
+  assert.ok(!sharedHeap.includes("npm run build"));
+  assert.ok(sharedHeap.includes("COPY --from=shared-next /.next /app/.next"));
   assert.throws(() =>
     withAppProbe(
       "RUN --mount=type=cache,target=/app/.next/cache npm run build\nRUN npm run build",

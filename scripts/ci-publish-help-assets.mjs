@@ -65,13 +65,21 @@ export function collectHelpAssetReleaseFiles(
       throw new Error(`Missing required help-assets release file: ${file}`);
     }
   }
-  const pdfs = fsOps.existsSync(PDF_DIR)
-    ? fsOps
-        .readdirSync(PDF_DIR)
-        .filter((name) => name.endsWith(".pdf"))
-        .sort()
-        .map((name) => `${PDF_DIR}/${name}`)
-    : [];
+  if (!fsOps.existsSync(PDF_DIR)) {
+    throw new Error(
+      `Missing required Geist PDF handbooks directory: ${PDF_DIR}`,
+    );
+  }
+  const pdfs = fsOps
+    .readdirSync(PDF_DIR)
+    .filter((name) => name.endsWith(".pdf"))
+    .sort()
+    .map((name) => `${PDF_DIR}/${name}`);
+  if (pdfs.length === 0) {
+    throw new Error(
+      `No Geist PDF handbooks (.pdf) found in ${PDF_DIR}; refusing to publish help-assets-latest without PDFs.`,
+    );
+  }
   return [...REQUIRED_BUNDLE_FILES, ...pdfs];
 }
 
