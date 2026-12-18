@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma";
-import { inTransaction, lockEntity, type DomainDb } from "./transactions";
+import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { lockCatalogue } from "./qualifications";
@@ -13,6 +13,7 @@ import { pairingEntries } from "~/lib/pairing-groups";
 import { executionAssignments, supersededPairingIds } from "./participant-execution";
 import { executionSourceIds } from "./participant-execution";
 import { syncPunishmentRemoval } from "./discipline/removal";
+import { participantOwnerIds } from "./recovery/adapters/participant";
 import { participantSourceRestrictions } from "./participant-source-restrictions";
 import { standingFromCounts } from "~/lib/discipline";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
@@ -204,6 +205,36 @@ export async function personParticipationTransferReceipt(db: DomainDb, actorId: 
   return row?.actorId === actorId ? resultSchema.parse(row.result) : null;
 }
 
+/** Collect every account profile whose `account-profile:*` advisory lock and
+ * `User FOR UPDATE` row lock must be acquired before `LOCK TABLE` and domain locks.
+ * When transferring an active tutee, `syncPunishmentRemoval` may capture a
+ * `PARTICIPANT_TUTEE` checkpoint covering pre-existing active-term pairings of
+ * `activeTuteeId` and successor pairings transferred from any `sourceTutee`;
+ * pre-include all external pairing tutor and co-tutee owners via `participantOwnerIds`. */
+async function collectTransferProfileLockIds(
+  tx: TransactionDb,
+  actorId: string,
+  planned: Awaited<ReturnType<typeof plan>>,
+): Promise<string[]> {
+  const ownerIds = new Set<string>([
+    actorId,
+    ...planned.users.map((row) => row.id),
+    ...planned.previousReaders.map((row) => row.id),
+    ...planned.sourceRestrictions.flatMap((row) => row.sourceUserIds),
+  ]);
+  if (planned.input.activeTuteeId) {
+    const tuteeIds = [
+      ...new Set([planned.input.activeTuteeId, ...planned.input.tuteeIds]),
+    ].sort();
+    for (const tuteeId of tuteeIds) {
+      for (const ownerId of await participantOwnerIds(tx, "TUTEE", tuteeId)) {
+        ownerIds.add(ownerId);
+      }
+    }
+  }
+  return [...ownerIds].sort();
+}
+
 /** Transfers only reviewed operational execution. Original source profiles,
  * published evidence, signatures, actors and completed attendance are retained. */
 export async function transferPersonParticipation(db: DomainDb, actorId: string, raw: z.input<typeof personParticipationInput>) {
@@ -221,7 +252,7 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
       return resultSchema.parse(saved.result);
     }
     const initial = await plan(tx, input);
-    const profileLockIds = [...new Set([actorId, ...initial.users.map((row) => row.id), ...initial.previousReaders.map((row) => row.id), ...initial.sourceRestrictions.flatMap((row) => row.sourceUserIds)])].sort();
+    const profileLockIds = await collectTransferProfileLockIds(tx, actorId, initial);
     for (const userId of profileLockIds) await lockEntity(tx, `account-profile:${userId}`);
     // Take table fences before User row locks, avoiding a ROW EXCLUSIVE -> SHARE ROW EXCLUSIVE upgrade inversion.
     await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "Person", "StudentProfileOwnership", "TutorProfileOwnership", "Pairing", "PairingTutee", "PairingGroup", "TutorQualification", "QualificationGrant", "StudentSurvey", "Term", "TutorStatusRequest", "TuteeRemovalRequest", "StudentQuarterBlock", "ParticipantConsolidation", "PairingExecutionSuccessor", "SessionPlanExecution", "SessionParticipantExecution", "SessionResponseExecution", "HistoryRowOwnership", "StudentRequestExecutionAssignment" IN SHARE ROW EXCLUSIVE MODE`;
@@ -234,6 +265,11 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
     const current = await plan(tx, input);
     if (current.preview.fingerprint !== input.fingerprint) conflict("Participation changed. Reload and review the exact transfer again.");
     if (!current.preview.canTransfer) conflict("Resolve the displayed participation decisions before transferring work.");
+    const currentProfileLockIds = await collectTransferProfileLockIds(tx, actorId, current);
+    const prelockedProfileSet = new Set(profileLockIds);
+    if (currentProfileLockIds.some((userId) => !prelockedProfileSet.has(userId))) {
+      conflict("Participation changed. Reload and review the exact transfer again.");
+    }
     const { sourceTutors, sourceTutees, retained, pairings, plans } = current;
     const now = new Date();
     const tutor = (sourceId: string) => sourceTutors.includes(sourceId) ? input.activeTutorId! : sourceId;

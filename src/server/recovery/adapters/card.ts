@@ -26,7 +26,7 @@ import {
 } from "./correction-state";
 
 const snapshot = z.object({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   id: z.string(),
   issuanceHash: z.string(),
   reviewStatus: z.enum(["PENDING", "VALID", "INVALID"]),
@@ -39,6 +39,20 @@ const reviewFields = [
   "reviewedAt",
   "updatedAt",
 ];
+/** Legacy v1 issuance payload (prior to DisciplinaryCard.excuseId). */
+function issuanceV1(card: DisciplinaryCard) {
+  return {
+    id: card.id,
+    tuteeId: card.tuteeId,
+    color: card.color,
+    source: card.source,
+    reason: card.reason,
+    issuedByTutorId: card.issuedByTutorId,
+    sessionId: card.sessionId,
+    createdAt: card.createdAt,
+  };
+}
+/** Current v2 issuance payload including excuse provenance. */
 function issuance(card: DisciplinaryCard) {
   return {
     id: card.id,
@@ -48,6 +62,7 @@ function issuance(card: DisciplinaryCard) {
     reason: card.reason,
     issuedByTutorId: card.issuedByTutorId,
     sessionId: card.sessionId,
+    excuseId: card.excuseId ?? null,
     createdAt: card.createdAt,
   };
 }
@@ -249,7 +264,7 @@ export const cardCheckpointAdapter: CheckpointAdapter = {
     return {
       snapshot: recoveryJson(
         snapshot.parse({
-          version: 1,
+          version: 2,
           id,
           issuanceHash: recoveryHash(issuance(current.card)),
           reviewStatus: current.card.reviewStatus,
@@ -285,10 +300,16 @@ export const cardCheckpointAdapter: CheckpointAdapter = {
     const blockers = restoration.blockers;
     if (!current.features.DISCIPLINE)
       blockers.push("The discipline module must be enabled before reviewing a card.");
-    if (
-      saved.id !== id ||
-      saved.issuanceHash !== recoveryHash(issuance(current.card))
-    )
+    // Legacy v1 snapshots did not hash excuseId; accept them only for cards
+    // that still have no excuse link so pre-excuse checkpoints stay recoverable
+    // while any new/mutated excuse binding fails closed.
+    const expectedIssuanceHash =
+      saved.version === 2
+        ? recoveryHash(issuance(current.card))
+        : (current.card.excuseId ?? null) === null
+          ? recoveryHash(issuanceV1(current.card))
+          : null;
+    if (saved.id !== id || saved.issuanceHash !== expectedIssuanceHash)
       blockers.push("Original card issuance changed.");
     const events = new Set(
       context.changes

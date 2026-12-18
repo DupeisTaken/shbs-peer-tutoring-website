@@ -502,6 +502,7 @@ describe("Round-2 #1079: Primary email intake checks in previewDeleteAccount and
       studentQuarterBlock: zeroCount(),
       studentSurvey: { count: surveyCount },
       sessionNotice: zeroCount(),
+      sessionTuteeExcuse: zeroCount(),
       term: { findFirst: vi.fn().mockResolvedValue({ id: "term-active" }) },
     } as unknown as DomainDb;
 

@@ -162,6 +162,9 @@ async function catalogue(tx: TransactionDb) {
           // Dated-plan identity/consent is operational state, not historical archive data.
           // Imported attendance retains actual evidence without claiming a live cohort.
           !(table === "Session" && c.name === "planningCohortId") &&
+          // Dated-plan self-excuses are operational state, not historical archive data.
+          // Imported disciplinary cards retain their evidence without claiming a live excuse.
+          !(table === "DisciplinaryCard" && c.name === "excuseId") &&
           !(table === "StudentSurvey" && c.name === "tokenHash") &&
           // Retry keys are operational capabilities, not archival answer/consent evidence.
           // The database gives imported revisions a fresh key without changing their evidence.
@@ -1886,6 +1889,15 @@ async function validateHistoricalTargets(
                   pairing: { select: { term: { select: { active: true } } } },
                 },
               },
+              excuse: {
+                select: {
+                  cohort: {
+                    select: {
+                      plan: { select: { term: { select: { active: true } } } },
+                    },
+                  },
+                },
+              },
             },
           })
         : Promise.resolve(null),
@@ -1903,7 +1915,10 @@ async function validateHistoricalTargets(
         );
       if (card.tutee.status !== "INACTIVE")
         fail("Historical student appeals require an inactive tutee.");
-      if (card.session?.pairing.term.active)
+      if (
+        card.session?.pairing.term.active ||
+        card.excuse?.cohort.plan.term.active
+      )
         fail(
           "Historical student appeals cannot reference a disciplinary card from an active term.",
         );
