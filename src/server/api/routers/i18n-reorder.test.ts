@@ -480,3 +480,119 @@ it.each(["en", "zh", "EN", " zh ", "Fr"])(
     expect(mocks.invalidateHomeCache).not.toHaveBeenCalled();
   },
 );
+
+it("acquires canonical locks (namespace -> destinations -> User FOR SHARE -> i18n:languages) in addLanguage, setLanguageEnabled, and reorderLanguages (#1382)", async () => {
+  const order: string[] = [];
+  mocks.executeRaw.mockImplementation(
+    async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+      if (typeof values[0] === "string") order.push(values[0]);
+      return 1;
+    },
+  );
+  mocks.queryRaw.mockImplementation(async () => {
+    order.push("user:FOR SHARE");
+    return [{ id: "head-1" }];
+  });
+
+  await makeCaller().addLanguage({ code: "zz", label: "ZZ" });
+  expect(order).toEqual([
+    "identity:username-namespace",
+    "translation:destinations",
+    "user:FOR SHARE",
+    "i18n:languages",
+  ]);
+
+  order.length = 0;
+  await makeCaller().setLanguageEnabled({ code: "fr", enabled: true });
+  expect(order).toEqual([
+    "identity:username-namespace",
+    "translation:destinations",
+    "user:FOR SHARE",
+    "i18n:languages",
+  ]);
+
+  order.length = 0;
+  mocks.findManyLang.mockResolvedValueOnce([{ code: "zz" }]);
+  await makeCaller().reorderLanguages({ codes: ["zz", "en"] });
+  expect(order).toEqual([
+    "identity:username-namespace",
+    "translation:destinations",
+    "user:FOR SHARE",
+    "i18n:languages",
+  ]);
+});
+
+it("rejects addLanguage, setLanguageEnabled, and reorderLanguages when live actor loses privileges under lock (#1382)", async () => {
+  const baseHead = {
+    id: "head-1",
+    name: "Head",
+    username: "head",
+    role: "HEAD",
+    canTranslate: true,
+    suspendedAt: null as Date | null,
+    mergedIntoId: null as string | null,
+    recoveryVoidedAt: null as Date | null,
+    sessionVersion: 0,
+    historyAccessRevision: 0,
+    emailVerifiedAt: new Date(),
+    mustChangePassword: false,
+    passwordHash: "hash",
+  };
+  let liveUser = { ...baseHead };
+  mocks.findUser.mockImplementation(async () => ({ ...liveUser }));
+
+  // Mutate liveUser only after middleware passes and translation:destinations is acquired.
+  const mutateOnDestinationsLock = (patch: Partial<typeof baseHead>) => {
+    liveUser = { ...baseHead };
+    mocks.executeRaw.mockImplementation(
+      async (_strings: TemplateStringsArray, ...values: unknown[]) => {
+        if (values[0] === "translation:destinations") {
+          liveUser = { ...liveUser, ...patch };
+        }
+        return 1;
+      },
+    );
+  };
+
+  // addLanguage: canTranslate revoked under lock.
+  mutateOnDestinationsLock({ canTranslate: false });
+  await expect(
+    makeCaller().addLanguage({ code: "zz", label: "ZZ" }),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "Translation access required.",
+  });
+  expect(mocks.createLang).not.toHaveBeenCalled();
+
+  // addLanguage: defense-in-depth rejects VIEWER even if canTranslate stayed true.
+  mutateOnDestinationsLock({ role: "VIEWER", canTranslate: true });
+  await expect(
+    makeCaller().addLanguage({ code: "zz", label: "ZZ" }),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "Translation access required.",
+  });
+  expect(mocks.createLang).not.toHaveBeenCalled();
+
+  // setLanguageEnabled: demoted to COORDINATOR under lock.
+  mutateOnDestinationsLock({ role: "COORDINATOR" });
+  await expect(
+    makeCaller().setLanguageEnabled({ code: "fr", enabled: true }),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "Administrator access required.",
+  });
+  expect(mocks.upsertLang).not.toHaveBeenCalled();
+
+  // reorderLanguages: suspended under lock.
+  mutateOnDestinationsLock({ suspendedAt: new Date() });
+  await expect(
+    makeCaller().reorderLanguages({ codes: ["zh", "en"] }),
+  ).rejects.toMatchObject({
+    code: "FORBIDDEN",
+    message: "Administrator access required.",
+  });
+  expect(mocks.updateLang).not.toHaveBeenCalled();
+  expect(mocks.upsertLang).not.toHaveBeenCalled();
+  expect(mocks.invalidateLanguagesCache).not.toHaveBeenCalled();
+});

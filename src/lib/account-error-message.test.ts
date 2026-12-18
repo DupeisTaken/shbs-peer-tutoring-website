@@ -2227,4 +2227,200 @@ describe("localizeAccountError", () => {
       ),
     ).toBe("请修正标记的栏位：联系方式 ID 不能重复。");
   });
+
+  it("localizes every tutee-excuse TRPCError across all 7 non-English locales without falling back to Could not load sessions (#1364)", () => {
+    const fallback = "Could not load sessions.";
+    const excuseErrors: ReadonlyArray<[string, string]> = [
+      [
+        "This account cannot update session absences.",
+        "此账号无法更新辅导场次的请假状态。",
+      ],
+      [
+        "Only active tutees can view absence excuse standing.",
+        "仅活跃的学习伙伴可以查看请假缺席记录与状态。",
+      ],
+      [
+        "Enter a brief reason for your absence.",
+        "请简要说明你的缺席原因。",
+      ],
+      [
+        "Only active tutees can excuse a scheduled session.",
+        "仅活跃的学习伙伴可以为已排期的辅导场次请假。",
+      ],
+      ["Scheduled session not found.", "未找到该已排期的辅导场次。"],
+      [
+        "This session is no longer scheduled.",
+        "该辅导场次已不再处于排期状态。",
+      ],
+      [
+        "Attendance has already been recorded for this session.",
+        "该辅导场次已记录考勤。",
+      ],
+      [
+        "You are not scheduled for this session.",
+        "你未安排参加此辅导场次。",
+      ],
+      [
+        "Your tutor already reviewed an excuse request for this session.",
+        "你的辅导伙伴已审核过此场次的请假申请。",
+      ],
+      [
+        "Only active tutees can cancel an absence excuse.",
+        "仅活跃的学习伙伴可以取消请假。",
+      ],
+      [
+        "An excuse cannot be cancelled after the session has started.",
+        "辅导场次开始后，无法取消请假。",
+      ],
+      [
+        "This excuse has already been decided and cannot be cancelled.",
+        "此请假申请已有审核结果，无法取消。",
+      ],
+      ["Active tutor access is required.", "需要活跃的辅导伙伴权限。"],
+      ["Excuse request not found.", "未找到该请假申请。"],
+      [
+        "Only the assigned active tutor can review this excuse request.",
+        "仅该场次分配的活跃辅导伙伴可以审核此请假申请。",
+      ],
+      [
+        "This excuse request is no longer pending review.",
+        "此请假申请已不再处于待审核状态。",
+      ],
+    ];
+
+    for (const [english, expectedZh] of excuseErrors) {
+      expect(localizeAccountError(english, "en")).toBe(english);
+      expect(
+        localizeAccountErrorOrFallback(english, "en", fallback),
+      ).toBe(english);
+      expect(localizeAccountError(english, "zh")).toBe(expectedZh);
+      expect(localizeAccountError(english, "zh-CN")).toBe(expectedZh);
+
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(english, locale);
+        expect(localized, `${locale}: ${english}`).not.toBe(english);
+        expect(localized.trim().length).toBeGreaterThan(0);
+        expect(localizeAccountError(english, `${locale}-XX`)).toBe(localized);
+        expect(
+          localizeAccountErrorOrFallback(english, locale, fallback),
+          `${locale}: must not fall back for ${english}`,
+        ).toBe(localized);
+        expect(
+          localizeAccountErrorOrFallback(english, locale, fallback),
+        ).not.toBe(fallback);
+        expect(
+          localizeAccountErrorOrFallback(localized, locale, fallback),
+        ).toBe(localized);
+      }
+    }
+  });
+
+  it("localizes timing-settings, attendance-correction, and tutor attendance errors across all 7 non-English locales (#1365)", () => {
+    const entries: ReadonlyArray<[string, string]> = [
+      // Explicitly cited in #1365
+      [
+        "Time interval settings changed. Reload and try again.",
+        "时间间隔设置已变更，请重新加载后重试。",
+      ],
+      [
+        "Attendance changed. Reload before correcting it.",
+        "考勤记录已变更，请重新加载后再更正。",
+      ],
+      [
+        "Include each recorded tutee exactly once.",
+        "每位已记录的学习伙伴只能且必须包含一次。",
+      ],
+      [
+        "Give a reason for the tutor absence.",
+        "请填写辅导伙伴的缺席原因。",
+      ],
+      [
+        "Attendance cannot be submitted for an unscheduled session.",
+        "无法为未排期的辅导场次提交考勤。",
+      ],
+      // Sibling unlocalized errors in corrections/attendance.ts and routers/tutor.ts submitAttendance
+      ["Explain the correction.", "请说明更正原因。"],
+      ["Give a tutor absence reason.", "请填写辅导伙伴缺席原因。"],
+      [
+        "Give each excused absence a reason.",
+        "请为每项请假缺席填写原因。",
+      ],
+      [
+        "Complete all five ratings for a held session.",
+        "已开展的辅导场次必须完成全部五项评分。",
+      ],
+      [
+        "This correction overlaps another saved attendance block for the tutor.",
+        "此更正与该辅导伙伴另一条已保存的考勤时段重叠。",
+      ],
+      ["Comments are required", "请填写备注说明。"],
+      ["Add a reason for each card", "请为每张记录卡填写原因。"],
+      [
+        "Use the dated session version, actual times and attendance outcome. Scheduling provenance is automatic.",
+        "请使用该日期辅导场次的版本、实际时间与考勤结果。排期来源会自动关联。",
+      ],
+      [
+        "Excused absences must be submitted by the tutee on a scheduled session.",
+        "请假缺席必须由学习伙伴在已排期的辅导场次上提交。",
+      ],
+      [
+        "This assignment was transferred. Open its current execution assignment before changing it.",
+        "该配对分配已转移。请先打开当前生效的配对分配再进行修改。",
+      ],
+      [
+        "Excused absences must be submitted by the tutee before attendance is recorded.",
+        "请假缺席必须在记录考勤前由学习伙伴提交。",
+      ],
+      [
+        "This tutee's absence is already excused. Keep it as Excused Absent or mark Present if they attended.",
+        "该学习伙伴的缺席已获准请假。请保持为「请假缺席」，或在其实际到场时标记为「出席」。",
+      ],
+      // api/routers/home.ts setLayout validation (#1381)
+      ["Custom page not found.", "未找到该自定义页面。"],
+      [
+        "One or more referenced images no longer exist. Reload and choose an existing image.",
+        "引用的图片中有一张或多张已不存在，请重新加载并选择现有图片。",
+      ],
+    ];
+
+    for (const [english, expectedZh] of entries) {
+      expect(localizeAccountError(english, "en")).toBe(english);
+      expect(localizeAccountError(english, "zh")).toBe(expectedZh);
+      expect(localizeAccountError(english, "zh-CN")).toBe(expectedZh);
+
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(english, locale);
+        expect(localized, `${locale}: ${english}`).not.toBe(english);
+        expect(localized.trim().length).toBeGreaterThan(0);
+        expect(localizeAccountError(english, `${locale}-XX`)).toBe(localized);
+        expect(localizeAccountError(localized, locale)).toBe(localized);
+        expect(
+          localizeAccountErrorOrFallback(english, locale, "fallback"),
+        ).toBe(localized);
+        expect(
+          localizeAccountErrorOrFallback(localized, locale, "fallback"),
+        ).toBe(localized);
+      }
+    }
+
+    // Verify Zod validation summaries localize embedded field error messages cleanly.
+    expect(
+      localizeAccountError(
+        "Please correct the highlighted field: Give a reason for the tutor absence.",
+        "zh",
+      ),
+    ).toBe("请修正标记的栏位：请填写辅导伙伴的缺席原因。");
+    expect(
+      localizeAccountError(
+        "Please correct the highlighted field: Explain the correction.",
+        "zh",
+      ),
+    ).toBe("请修正标记的栏位：请说明更正原因。");
+    expect(
+      localizeAccountError(
+        "Please correct the highlighted field: Comments are required.",
+        "zh",
+      ),
+    ).toBe("请修正标记的栏位：请填写备注说明。");
+  });
 });

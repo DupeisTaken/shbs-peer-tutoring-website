@@ -2,8 +2,13 @@ import {
   requireTranslationLocale,
   withTranslationWrite,
 } from "~/server/translation-destination";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import {
+  inTransaction,
+  lockEntity,
+  type TransactionDb,
+} from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { isLocale } from "~/i18n/config";
 import { expectedUpdatedAt, staleConflict } from "~/server/concurrency";
 import {
   isReservedPageSlug,
@@ -73,6 +78,7 @@ import { landingDefault } from "~/server/home/defaults";
 import {
   DEFAULT_LAYOUT,
   layoutSchema,
+  type Block,
 } from "~/server/home/blocks";
 import { pageOwnerKey } from "~/server/home/pages";
 import { programDayStart } from "~/lib/program-time";
@@ -107,6 +113,105 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ownerInput = z.string().regex(/^(landing|page:[a-z0-9]+)$/);
 
 const DRAFT_BASELINE_KEYS = new Set(["_destinationBaseline"]);
+
+const HOME_ADMIN_ROLES = ["HEAD", "ADMIN"] as const;
+
+/**
+ * Re-verify live HEAD/ADMIN authority under `User FOR SHARE` after acquiring
+ * `identity:username-namespace`, preventing TOCTOU commits by concurrently
+ * demoted, suspended, merged, or recovery-voided actors.
+ */
+async function lockActiveHomeAdmin(tx: TransactionDb, userId: string) {
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+  const liveActor = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      name: true,
+      username: true,
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
+  });
+  if (
+    !liveActor ||
+    liveActor.suspendedAt ||
+    liveActor.mergedIntoId ||
+    liveActor.recoveryVoidedAt ||
+    !(HOME_ADMIN_ROLES as readonly string[]).includes(liveActor.role)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Administrator access required.",
+    });
+  }
+  return liveActor;
+}
+
+const IMAGE_URL_EXTRACT_RE =
+  /(?:\\?\/)api(?:\\?\/)images(?:\\?\/)((?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2})+)(?![A-Za-z0-9_-])/g;
+
+/**
+ * Extracts every `HomeImage` ID referenced by a JSON block payload via `imageId`
+ * properties or `/api/images/<id>` URLs (matching `jsonReferencesImage` / `deleteImage`).
+ */
+export function extractReferencedImageIds(value: unknown): string[] {
+  const ids = new Set<string>();
+  const visit = (node: unknown) => {
+    if (typeof node === "string") {
+      IMAGE_URL_EXTRACT_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = IMAGE_URL_EXTRACT_RE.exec(node)) !== null) {
+        const raw = match[1];
+        if (!raw) continue;
+        try {
+          ids.add(decodeURIComponent(raw));
+        } catch {
+          ids.add(raw);
+        }
+      }
+      return;
+    }
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (node && typeof node === "object") {
+      const record = node as Record<string, unknown>;
+      if (typeof record.imageId === "string" && record.imageId.length > 0) {
+        ids.add(record.imageId);
+      }
+      for (const v of Object.values(record)) {
+        visit(v);
+      }
+    }
+  };
+  visit(value);
+  return [...ids];
+}
+
+/** Collects every locale key stored inside localized block fields (mirroring `stripLocaleFromBlock`). */
+function collectBlockLocales(blocks: readonly Block[], out: Set<string>): void {
+  for (const block of blocks) {
+    if (block.type === "RICH_TEXT") {
+      for (const locale of Object.keys(block.text)) out.add(locale);
+    } else if (block.type === "IMAGE") {
+      if (block.caption) {
+        for (const locale of Object.keys(block.caption)) out.add(locale);
+      }
+    } else if (block.type === "BUTTONS") {
+      for (const button of block.buttons) {
+        for (const locale of Object.keys(button.label)) out.add(locale);
+      }
+    } else if (block.type === "COLUMNS") {
+      for (const column of block.columns) {
+        collectBlockLocales(column, out);
+      }
+    }
+  }
+}
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -335,18 +440,24 @@ export const homeRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        const post = await tx.newsPost.create({
-          data: {
-            createdByName: ctx.session.user.name,
-            translations: {
-              create: { locale: "en", title: input.title, body: input.body },
+      withTranslationWrite(
+        ctx.db,
+        async (tx, liveActor) => {
+          const actorName =
+            liveActor?.name ?? liveActor?.username ?? ctx.session.user.name;
+          const post = await tx.newsPost.create({
+            data: {
+              createdByName: actorName,
+              translations: {
+                create: { locale: "en", title: input.title, body: input.body },
+              },
             },
-          },
-          select: { id: true },
-        });
-        return post;
-      }),
+            select: { id: true },
+          });
+          return post;
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   /** Update lifecycle / ordering / date. Publishing stamps the date if not already set. */
@@ -364,6 +475,7 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await lockActiveHomeAdmin(tx, ctx.session.user.id);
         await lockEntity(tx, `home:news:${input.id}`);
         const post = await tx.newsPost.findUnique({
           where: { id: input.id },
@@ -449,29 +561,38 @@ export const homeRouter = createTRPCRouter({
   removeNewsTranslation: adminProcedure
     .input(z.object({ postId: z.string(), locale: z.string() }))
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        if (input.locale === "en") {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "The English version is the fallback and can't be removed.",
+      withTranslationWrite(
+        ctx.db,
+        async (tx) => {
+          if (input.locale === "en") {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "The English version is the fallback and can't be removed.",
+            });
+          }
+          await tx.newsTranslation.deleteMany({
+            where: { postId: input.postId, locale: input.locale },
           });
-        }
-        await tx.newsTranslation.deleteMany({
-          where: { postId: input.postId, locale: input.locale },
-        });
-        return { ok: true };
-      }),
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   /** Hard-delete a post (and its translations). Archiving via updateNews is the reversible default. */
   deleteNews: adminProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        await tx.newsPost.delete({ where: { id: input.id } });
-        return { ok: true };
-      }),
+      withTranslationWrite(
+        ctx.db,
+        async (tx) => {
+          await lockEntity(tx, `home:news:${input.id}`);
+          await tx.newsPost.delete({ where: { id: input.id } });
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   // ---- Image library --------------------------------------------------------
@@ -503,6 +624,7 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await lockActiveHomeAdmin(tx, ctx.session.user.id);
         await lockEntity(tx, "home:images");
         if (input.expectedAlt !== undefined) {
           const current = await tx.homeImage.findUnique({
@@ -525,16 +647,18 @@ export const homeRouter = createTRPCRouter({
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const currentApprovalId = approvalScope.getStore();
-      await inTransaction(ctx.db, async (tx) => {
-        // Canonical lock order: username-namespace -> translation:destinations -> home:images
-        // -> sorted policy:<slug> locks. Serializes against concurrent CMS, policy, translation,
-        // and approval-queue writes without deadlocking against approval replay or policy consent.
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, "translation:destinations");
-        await lockEntity(tx, "home:images");
-        for (const slug of POLICY_SLUGS) {
-          await lockPolicy(tx, slug);
-        }
+      await withTranslationWrite(
+        ctx.db,
+        async (tx) => {
+          // Canonical lock order: username-namespace -> translation:destinations
+          // -> User FOR SHARE -> home:images -> sorted policy:<slug> locks.
+          // Serializes against concurrent CMS, policy, translation, and
+          // approval-queue writes without deadlocking against approval replay
+          // or policy consent.
+          await lockEntity(tx, "home:images");
+          for (const slug of POLICY_SLUGS) {
+            await lockPolicy(tx, slug);
+          }
 
         const existing = await tx.homeImage.findUnique({
           where: { id: input.id },
@@ -653,7 +777,9 @@ export const homeRouter = createTRPCRouter({
         }
 
         await tx.homeImage.delete({ where: { id: input.id } });
-      });
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      );
 
       const deferred = deferUntilCommit(async () => {
         invalidateHomeImageCache(input.id);
@@ -694,22 +820,29 @@ export const homeRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        const max = await tx.landingSection.aggregate({
-          _max: { sortOrder: true },
-        });
-        const section = await tx.landingSection.create({
-          data: {
-            sortOrder: (max._max.sortOrder ?? 0) + 1,
-            createdByName: ctx.session.user.name,
-            translations: {
-              create: { locale: "en", title: input.title, body: input.body },
+      withTranslationWrite(
+        ctx.db,
+        async (tx, liveActor) => {
+          await lockEntity(tx, "home:sections");
+          const actorName =
+            liveActor?.name ?? liveActor?.username ?? ctx.session.user.name;
+          const max = await tx.landingSection.aggregate({
+            _max: { sortOrder: true },
+          });
+          const section = await tx.landingSection.create({
+            data: {
+              sortOrder: (max._max.sortOrder ?? 0) + 1,
+              createdByName: actorName,
+              translations: {
+                create: { locale: "en", title: input.title, body: input.body },
+              },
             },
-          },
-          select: { id: true },
-        });
-        return section;
-      }),
+            select: { id: true },
+          });
+          return section;
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   /** Toggle visibility / expanded-by-default / inline-vs-page mode (+ its detail-page slug). */
@@ -737,6 +870,7 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await lockActiveHomeAdmin(tx, ctx.session.user.id);
         // The namespace is shared by custom pages and PAGE-mode landing sections.
         await lockEntity(tx, "home:page-slugs");
         const data: {
@@ -809,6 +943,8 @@ export const homeRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await lockActiveHomeAdmin(tx, ctx.session.user.id);
         await lockEntity(tx, "home:sections");
         if (input.expectedIds !== undefined) {
           const rows = await tx.landingSection.findMany({
@@ -880,28 +1016,37 @@ export const homeRouter = createTRPCRouter({
   removeSectionTranslation: adminProcedure
     .input(z.object({ sectionId: z.string(), locale: z.string() }))
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        if (input.locale === "en") {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message:
-              "The English version is the fallback and can't be removed.",
+      withTranslationWrite(
+        ctx.db,
+        async (tx) => {
+          if (input.locale === "en") {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message:
+                "The English version is the fallback and can't be removed.",
+            });
+          }
+          await tx.landingSectionTranslation.deleteMany({
+            where: { sectionId: input.sectionId, locale: input.locale },
           });
-        }
-        await tx.landingSectionTranslation.deleteMany({
-          where: { sectionId: input.sectionId, locale: input.locale },
-        });
-        return { ok: true };
-      }),
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   deleteSection: adminProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        await tx.landingSection.delete({ where: { id: input.id } });
-        return { ok: true };
-      }),
+      withTranslationWrite(
+        ctx.db,
+        async (tx) => {
+          await lockEntity(tx, "home:sections");
+          await tx.landingSection.delete({ where: { id: input.id } });
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   // ---- Block layout (landing page or a custom page) -------------------------
@@ -935,37 +1080,96 @@ export const homeRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await lockEntity(tx, `home:layout:${input.owner}`);
-        if (input.expectedUpdatedAt !== undefined) {
-          const existing = await tx.pageLayout.findUnique({
-            where: { ownerKey: input.owner },
-            select: { updatedAt: true },
-          });
-          const liveTime = existing ? existing.updatedAt.getTime() : null;
-          const expectedTime = input.expectedUpdatedAt
-            ? input.expectedUpdatedAt.getTime()
-            : null;
-          if (liveTime !== expectedTime) {
-            throw new TRPCError({
-              code: "CONFLICT",
-              message: "The page layout changed. Reload before saving.",
+      withTranslationWrite(
+        ctx.db,
+        async (tx, liveActor) => {
+          // Canonical lock order: username-namespace -> translation:destinations
+          // -> User FOR SHARE -> home:images -> home:layout:<owner>.
+          // Serializes against home.deleteImage, i18n.deleteLanguage, and home.deletePage.
+          await lockEntity(tx, "home:images");
+          await lockEntity(tx, `home:layout:${input.owner}`);
+
+          if (input.owner.startsWith("page:")) {
+            const pageId = input.owner.slice("page:".length);
+            const page = await tx.customPage.findUnique({
+              where: { id: pageId },
+              select: { id: true },
             });
+            if (!page) {
+              throw new TRPCError({
+                code: "NOT_FOUND",
+                message: "Custom page not found.",
+              });
+            }
           }
-        }
-        const blocks = input.blocks as object;
-        await tx.pageLayout.upsert({
-          where: { ownerKey: input.owner },
-          update: { blocks, updatedByName: ctx.session.user.name },
-          create: {
-            ownerKey: input.owner,
-            blocks,
-            updatedByName: ctx.session.user.name,
-          },
-        });
-        return { ok: true };
-      }),
+
+          const locales = new Set<string>();
+          collectBlockLocales(input.blocks, locales);
+          const customLocales = [...locales].filter(
+            (locale) => !isLocale(locale),
+          );
+          if (customLocales.length > 0) {
+            const existingLanguages = await tx.language.findMany({
+              where: { code: { in: customLocales } },
+              select: { code: true },
+            });
+            if (existingLanguages.length !== customLocales.length) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message:
+                  "This language is no longer available. Reload and choose an existing language.",
+              });
+            }
+          }
+
+          const referencedImageIds = extractReferencedImageIds(input.blocks);
+          if (referencedImageIds.length > 0) {
+            const existingImages = await tx.homeImage.findMany({
+              where: { id: { in: referencedImageIds } },
+              select: { id: true },
+            });
+            if (existingImages.length !== referencedImageIds.length) {
+              throw new TRPCError({
+                code: "BAD_REQUEST",
+                message:
+                  "One or more referenced images no longer exist. Reload and choose an existing image.",
+              });
+            }
+          }
+
+          if (input.expectedUpdatedAt !== undefined) {
+            const existing = await tx.pageLayout.findUnique({
+              where: { ownerKey: input.owner },
+              select: { updatedAt: true },
+            });
+            const liveTime = existing ? existing.updatedAt.getTime() : null;
+            const expectedTime = input.expectedUpdatedAt
+              ? input.expectedUpdatedAt.getTime()
+              : null;
+            if (liveTime !== expectedTime) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message: "The page layout changed. Reload before saving.",
+              });
+            }
+          }
+
+          const actorName =
+            liveActor?.name ?? liveActor?.username ?? ctx.session.user.name;
+          const blocks = input.blocks as object;
+          await tx.pageLayout.upsert({
+            where: { ownerKey: input.owner },
+            update: { blocks, updatedByName: actorName },
+            create: {
+              ownerKey: input.owner,
+              blocks,
+              updatedByName: actorName,
+            },
+          });
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 
   // ---- Custom pages (standalone /p/<slug> pages) ----------------------------
@@ -993,6 +1197,7 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        const liveActor = await lockActiveHomeAdmin(tx, ctx.session.user.id);
         // The namespace is shared by custom pages and PAGE-mode landing sections.
         await lockEntity(tx, "home:page-slugs");
         const slug = await uniquePageSlug(
@@ -1003,12 +1208,14 @@ export const homeRouter = createTRPCRouter({
         const max = await tx.customPage.aggregate({
           _max: { navOrder: true },
         });
+        const actorName =
+          liveActor.name ?? liveActor.username ?? ctx.session.user.name;
         const page = await tx.customPage.create({
           data: {
             slug,
             title: { en: input.title },
             navOrder: (max._max.navOrder ?? 0) + 1,
-            createdByName: ctx.session.user.name,
+            createdByName: actorName,
           },
           select: { id: true },
         });
@@ -1036,6 +1243,7 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await lockActiveHomeAdmin(tx, ctx.session.user.id);
         // The namespace is shared by custom pages and PAGE-mode landing sections.
         await lockEntity(tx, "home:page-slugs");
         const data: {
@@ -1136,6 +1344,7 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await lockActiveHomeAdmin(tx, ctx.session.user.id);
         await lockEntity(tx, "home:page-slugs");
         if (input.expectedIds !== undefined) {
           const rows = await tx.customPage.findMany({
@@ -1185,7 +1394,10 @@ export const homeRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        const liveActor = await lockActiveHomeAdmin(tx, ctx.session.user.id);
         await lockEntity(tx, "home:page-slugs");
+        const actorName =
+          liveActor.name ?? liveActor.username ?? ctx.session.user.name;
         if (input.expectedUseCustom !== undefined) {
           const [toggleRow, existingPage] = await Promise.all([
             tx.homeContent.findUnique({
@@ -1246,7 +1458,7 @@ export const homeRouter = createTRPCRouter({
               published: true,
               showInNav: false,
               navOrder: 0,
-              createdByName: ctx.session.user.name,
+              createdByName: actorName,
             },
             select: { id: true },
           });
@@ -1254,7 +1466,7 @@ export const homeRouter = createTRPCRouter({
             data: {
               ownerKey: pageOwnerKey(page.id),
               blocks: buildStarterAboutBlocks(),
-              updatedByName: ctx.session.user.name,
+              updatedByName: actorName,
             },
           });
           created = true;
@@ -1263,12 +1475,12 @@ export const homeRouter = createTRPCRouter({
           where: {
             key_locale: { key: ABOUT_CUSTOM_MODE_KEY, locale: GLOBAL_LOCALE },
           },
-          update: { value: "true", updatedByName: ctx.session.user.name },
+          update: { value: "true", updatedByName: actorName },
           create: {
             key: ABOUT_CUSTOM_MODE_KEY,
             locale: GLOBAL_LOCALE,
             value: "true",
-            updatedByName: ctx.session.user.name,
+            updatedByName: actorName,
           },
         });
         return { ok: true, useCustom: true, pageId: page.id, created };
@@ -1279,21 +1491,29 @@ export const homeRouter = createTRPCRouter({
   deletePage: adminProcedure
     .input(z.object({ id: z.string() }))
     .mutation(({ ctx, input }) =>
-      withTranslationWrite(ctx.db, async (tx) => {
-        const page = await tx.customPage.findUnique({
-          where: { id: input.id },
-          select: { slug: true },
-        });
-        await tx.pageLayout.deleteMany({
-          where: { ownerKey: pageOwnerKey(input.id) },
-        });
-        await tx.customPage.delete({ where: { id: input.id } });
-        if (page?.slug === ABOUT_PAGE_SLUG) {
-          await tx.homeContent.deleteMany({
-            where: { key: ABOUT_CUSTOM_MODE_KEY, locale: GLOBAL_LOCALE },
+      withTranslationWrite(
+        ctx.db,
+        async (tx) => {
+          // Canonical lock order: username-namespace -> translation:destinations
+          // -> User FOR SHARE -> home:page-slugs -> home:layout:page:<id>.
+          await lockEntity(tx, "home:page-slugs");
+          await lockEntity(tx, `home:layout:${pageOwnerKey(input.id)}`);
+          const page = await tx.customPage.findUnique({
+            where: { id: input.id },
+            select: { slug: true },
           });
-        }
-        return { ok: true };
-      }),
+          await tx.pageLayout.deleteMany({
+            where: { ownerKey: pageOwnerKey(input.id) },
+          });
+          await tx.customPage.delete({ where: { id: input.id } });
+          if (page?.slug === ABOUT_PAGE_SLUG) {
+            await tx.homeContent.deleteMany({
+              where: { key: ABOUT_CUSTOM_MODE_KEY, locale: GLOBAL_LOCALE },
+            });
+          }
+          return { ok: true };
+        },
+        { id: ctx.session.user.id, allowedRoles: HOME_ADMIN_ROLES },
+      ),
     ),
 });
