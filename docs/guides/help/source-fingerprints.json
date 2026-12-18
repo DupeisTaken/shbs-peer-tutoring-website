@@ -1,10 +1,10 @@
 {
   "baselineRevision": "8540496ad9f7c9e64c436270e5e466724c58bb81",
-  "reviewedAt": "2026-12-18T06:20:15.277Z",
-  "reviewNote": "Reviewed Help guides for Round-5 docs/help fixes (#1352, #1353, #1354, #1355, #1397)",
+  "reviewedAt": "2026-12-18T12:49:23.827Z",
+  "reviewNote": "Reviewed Help guides for Round-5 docs/help fixes (#1352, #1353, #1354, #1355, #1397) and PR #1407 message catalog additions",
   "files": {
-    "messages/en.json": "e09d1d470dc1b123635f772ff321c7799782f025cb7e348df555bc3370007c42",
-    "messages/zh.json": "11c570557714dbce13fafbfb0b24775d0f008fabe21a5edceca67fdcbb0171dd",
+    "messages/en.json": "8d51bd45d42bd452f9334cdc8801310f362109b58aeeb6000a9feeb40a1cdc85",
+    "messages/zh.json": "351924a28a7d2d7c0e9e31c4d9494a7d9b35ca49ed53dc0a43b19ee7c499f258",
     "scripts/export-help.ts": "5dde3e57377c633954b1e8c1369ea11d7c5017b0b20253cb1e0f5a79be51956a",
     "scripts/help-capture-validation.ts": "f6650bc765af666b5d5a48f362d3c46956f78f0d4a1793d6d898557f50f0eb48",
     "scripts/help-font-corpus.ts": "5d426f131a001d6b66f4ea2067a7101b5d24ba12d46852c399b6f93205e909c1",
