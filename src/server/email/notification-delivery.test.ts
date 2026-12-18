@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import { createHash, randomUUID } from "node:crypto";
+import type { Session } from "next-auth";
 import type { EmailMessage } from "./sender";
 const mail = vi.hoisted(() => ({
   send: vi.fn<(message: EmailMessage) => Promise<void>>(),
@@ -10,9 +11,13 @@ vi.mock("./sender", () => ({
   isEmailConfigured: () => false,
   verifyEmailTransport: vi.fn(),
 }));
+vi.mock("~/server/auth", () => ({ auth: async () => null }));
+import { createCaller } from "~/server/api/root";
+import { announcementCandidates } from "~/server/announcement-recipients";
 import { db } from "~/server/db";
 import { afterCommitScope, flushCommittedEffects } from "~/server/db-scope";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { resetTestDatabase } from "~/test/db-reset";
 import { deliverNotifications } from "./notification-delivery";
 import { getEmailDeliveryStatus } from "./delivery-status";
 import { resendStuckEmails } from "./resend-stuck";
@@ -1135,6 +1140,507 @@ it.each([
     }
   },
 );
+
+it("excludes revoked, inactive, departed, suspended, merged, and voided accounts from announcement candidates, in-app fanout, email delivery, and admission while preserving active tutors and active staff/viewers (#1399)", async () => {
+  const prefix = "r5-1399";
+  type CaseSpec = {
+    key: string;
+    role: "ADMIN" | "COORDINATOR" | "VIEWER" | "TUTOR" | "STUDENT";
+    tutorStatus:
+      | "ACTIVE"
+      | "PENDING"
+      | "OPTED_OUT"
+      | "GRADUATED"
+      | "TRANSFERRED"
+      | "ARCHIVED"
+      | null;
+    tutorAccessRevoked?: boolean;
+    departure?: { reason: string | null; observerRevoked?: boolean };
+    suspended?: boolean;
+    merged?: boolean;
+    voided?: boolean;
+    expectedCandidate: boolean;
+    expectedPublishLink: "/dashboard" | "/admin/announcements" | null;
+    postEnqueueDestination: "/dashboard" | "/admin/announcements";
+    expectedPostEnqueueDelivery: boolean;
+  };
+  const cases: CaseSpec[] = [
+    {
+      key: "active-tutor",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      expectedCandidate: true,
+      expectedPublishLink: "/dashboard",
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: true,
+    },
+    {
+      key: "returned-tutor",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      departure: { reason: null },
+      expectedCandidate: true,
+      expectedPublishLink: "/dashboard",
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: true,
+    },
+    {
+      key: "active-admin-revoked-tutor",
+      role: "ADMIN",
+      tutorStatus: "ACTIVE",
+      tutorAccessRevoked: true,
+      expectedCandidate: false,
+      expectedPublishLink: "/admin/announcements",
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: true,
+    },
+    {
+      key: "active-admin-revoked-tutor-dashboard-row",
+      role: "ADMIN",
+      tutorStatus: "ACTIVE",
+      tutorAccessRevoked: true,
+      expectedCandidate: false,
+      expectedPublishLink: "/admin/announcements",
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "active-viewer",
+      role: "VIEWER",
+      tutorStatus: null,
+      expectedCandidate: false,
+      expectedPublishLink: "/admin/announcements",
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: true,
+    },
+    {
+      key: "active-viewer-with-tutor",
+      role: "VIEWER",
+      tutorStatus: "ACTIVE",
+      tutorAccessRevoked: true,
+      expectedCandidate: false,
+      expectedPublishLink: "/admin/announcements",
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "active-coordinator",
+      role: "COORDINATOR",
+      tutorStatus: null,
+      expectedCandidate: false,
+      expectedPublishLink: "/admin/announcements",
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: true,
+    },
+    {
+      key: "revoked-tutor",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      tutorAccessRevoked: true,
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "revoked-student-tutor",
+      role: "STUDENT",
+      tutorStatus: "ACTIVE",
+      tutorAccessRevoked: true,
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "archived-tutor",
+      role: "TUTOR",
+      tutorStatus: "ARCHIVED",
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "opted-out-tutor",
+      role: "TUTOR",
+      tutorStatus: "OPTED_OUT",
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "graduated-tutor",
+      role: "TUTOR",
+      tutorStatus: "GRADUATED",
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "transferred-tutor",
+      role: "TUTOR",
+      tutorStatus: "TRANSFERRED",
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "pending-tutor",
+      role: "TUTOR",
+      tutorStatus: "PENDING",
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "departed-tutor-observer-active",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      departure: { reason: "GRADUATED", observerRevoked: false },
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "departed-tutor-observer-revoked",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      departure: { reason: "TRANSFERRED", observerRevoked: true },
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "departed-viewer",
+      role: "VIEWER",
+      tutorStatus: null,
+      departure: { reason: "GRADUATED", observerRevoked: false },
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "departed-admin",
+      role: "ADMIN",
+      tutorStatus: null,
+      departure: { reason: "TRANSFERRED", observerRevoked: false },
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "suspended-tutor",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      suspended: true,
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "suspended-admin",
+      role: "ADMIN",
+      tutorStatus: null,
+      suspended: true,
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "merged-tutor",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      merged: true,
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "voided-tutor",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      voided: true,
+      expectedCandidate: false,
+      expectedPublishLink: null,
+      postEnqueueDestination: "/dashboard",
+      expectedPostEnqueueDelivery: false,
+    },
+    {
+      key: "demoted-tutor-admin-row",
+      role: "TUTOR",
+      tutorStatus: "ACTIVE",
+      expectedCandidate: true,
+      expectedPublishLink: "/dashboard",
+      postEnqueueDestination: "/admin/announcements",
+      expectedPostEnqueueDelivery: false,
+    },
+  ];
+
+  const createdUserIds: string[] = [];
+  const unlinkedTutorId = `${prefix}-tutor-unlinked-active`;
+  const survivorUserId = `${prefix}-user-survivor`;
+  try {
+    await db.user.create({
+      data: {
+        id: survivorUserId,
+        email: `${prefix}-survivor@example.test`,
+        role: "STUDENT",
+        emailVerifiedAt: new Date(),
+      },
+    });
+    await db.tutor.create({
+      data: {
+        id: unlinkedTutorId,
+        englishName: "Unlinked Active Tutor",
+        status: "ACTIVE",
+      },
+    });
+    for (const item of cases) {
+      const tutorId = item.tutorStatus ? `${prefix}-tutor-${item.key}` : null;
+      const userId = `${prefix}-user-${item.key}`;
+      const email = `${prefix}-${item.key}@example.test`;
+      if (tutorId && item.tutorStatus) {
+        await db.tutor.create({
+          data: {
+            id: tutorId,
+            englishName: `Synthetic ${item.key}`,
+            status: item.tutorStatus,
+          },
+        });
+      }
+      createdUserIds.push(userId);
+      await db.user.create({
+        data: {
+          id: userId,
+          email,
+          role: item.role,
+          ...(tutorId ? { tutorId } : {}),
+          tutorAccessRevoked: item.tutorAccessRevoked ?? false,
+          suspendedAt: item.suspended ? new Date() : null,
+          mergedIntoId: item.merged ? survivorUserId : null,
+          recoveryVoidedAt: item.voided ? new Date() : null,
+          emailVerifiedAt: new Date(),
+          emailInfo: true,
+          emailSecondaryRecipients: false,
+        },
+      });
+      await db.accountEmail.upsert({
+        where: { email },
+        update: { verifiedAt: new Date() },
+        create: { userId, email, verifiedAt: new Date() },
+      });
+      if (item.departure) {
+        await db.schoolDeparture.create({
+          data: {
+            userId,
+            reason: item.departure.reason,
+            observerRevoked: item.departure.observerRevoked ?? false,
+            source: "HEAD",
+          },
+        });
+      }
+    }
+
+    await db.emailDelivery.deleteMany();
+    await db.notification.deleteMany({
+      where: { userId: { in: createdUserIds } },
+    });
+
+    // 1. announcementCandidates returns ONLY eligible ACTIVE tutors (unlinked or live participating).
+    const candidates = await announcementCandidates(db);
+    const candidateIds = candidates
+      .map((candidate) => candidate.id)
+      .filter((id) => id.startsWith(prefix))
+      .sort();
+    const expectedCandidateIds = [
+      unlinkedTutorId,
+      ...cases
+        .filter((item) => item.expectedCandidate && item.tutorStatus)
+        .map((item) => `${prefix}-tutor-${item.key}`),
+    ].sort();
+    expect(candidateIds).toEqual(expectedCandidateIds);
+
+    // 2. admin.createAnnouncement persists only eligible tutor recipients and sends in-app +
+    // trigger-enqueued email deliveries ONLY to live non-departed eligible recipients with exact links.
+    const actor = await db.user.findUniqueOrThrow({
+      where: { id: uid },
+      select: { historyAccessRevision: true },
+    });
+    const actorSession: Session = {
+      user: { id: uid, name: "Publisher" },
+      role: "ADMIN",
+      tutorId: null,
+      historyAccessRevision: actor.historyAccessRevision,
+      expires: "2099-01-01",
+    };
+    const caller = createCaller({
+      db,
+      session: actorSession,
+      headers: new Headers(),
+    });
+    const announcement = await caller.admin.createAnnouncement({
+      title: "Private Staff & Tutor Update",
+      body: "Confidential announcement body",
+    });
+    expect(
+      announcement.recipientTutorIds
+        .filter((id) => id.startsWith(prefix))
+        .sort(),
+    ).toEqual(expectedCandidateIds);
+
+    const publishedNotifications = await db.notification.findMany({
+      where: {
+        userId: { in: createdUserIds },
+        event: "announcement_published",
+      },
+      select: { userId: true, link: true },
+      orderBy: { userId: "asc" },
+    });
+    const expectedNotifications = cases
+      .filter((item) => item.expectedPublishLink !== null)
+      .map((item) => ({
+        userId: `${prefix}-user-${item.key}`,
+        link: item.expectedPublishLink,
+      }))
+      .sort((a, b) => a.userId.localeCompare(b.userId));
+    expect(publishedNotifications).toEqual(expectedNotifications);
+
+    const queuedTriggerDeliveries = await db.emailDelivery.findMany({
+      where: {
+        userId: { in: createdUserIds },
+        event: "announcement_published",
+      },
+      select: { id: true, userId: true, destination: true },
+      orderBy: { userId: "asc" },
+    });
+    expect(
+      queuedTriggerDeliveries.map((row) => ({
+        userId: row.userId,
+        link: row.destination,
+      })),
+    ).toEqual(expectedNotifications);
+
+    mail.send.mockClear();
+    await deliverNotifications(100);
+    const deliveredStatuses = await db.emailDelivery.findMany({
+      where: { id: { in: queuedTriggerDeliveries.map((row) => row.id) } },
+      select: { userId: true, status: true },
+      orderBy: { userId: "asc" },
+    });
+    expect(deliveredStatuses).toEqual(
+      expectedNotifications.map((row) => ({
+        userId: row.userId,
+        status: "SENT",
+      })),
+    );
+    const publishedSentIds = new Set(
+      mail.send.mock.calls.map((call) => call[0]?.messageId),
+    );
+    for (const row of queuedTriggerDeliveries) {
+      expect(
+        publishedSentIds.has(`<account-notice-${row.id}@shbs-notifications>`),
+      ).toBe(true);
+    }
+    expect(
+      mail.send.mock.calls.filter(([msg]) =>
+        msg.to.startsWith(`${prefix}-`),
+      ),
+    ).toHaveLength(expectedNotifications.length);
+
+    await db.emailDelivery.deleteMany();
+    mail.send.mockClear();
+
+    // 3. Post-enqueue revocation/deactivation/departure/suspension/merge/void/demotion:
+    // deliverNotifications must mark ineligible announcement_published rows SKIPPED cleanly
+    // while sending eligible tutor and staff/viewer announcement emails.
+    const announcementDeliveryIds = new Map<string, string>();
+    for (const item of cases) {
+      const userId = `${prefix}-user-${item.key}`;
+      const recipient = `${prefix}-${item.key}@example.test`;
+      const row = await db.emailDelivery.create({
+        data: {
+          userId,
+          category: "info",
+          preferenceTopic: "announcements",
+          recipient,
+          event: "announcement_published",
+          destination: item.postEnqueueDestination,
+          context: {
+            emailDetail: {
+              en: "Announcement “Post-enqueue check” was published. Open it to read the announcement.",
+              zh: "公告《Post-enqueue check》已发布。请打开查看。",
+            },
+          },
+        },
+      });
+      announcementDeliveryIds.set(item.key, row.id);
+    }
+
+    await deliverNotifications(100);
+
+    const sentMessageIds = new Set(
+      mail.send.mock.calls.map((call) => call[0]?.messageId),
+    );
+    for (const item of cases) {
+      const deliveryId = announcementDeliveryIds.get(item.key)!;
+      const row = await db.emailDelivery.findUniqueOrThrow({
+        where: { id: deliveryId },
+      });
+      expect(row.status).toBe(
+        item.expectedPostEnqueueDelivery ? "SENT" : "SKIPPED",
+      );
+      expect(row.leaseUntil).toBeNull();
+      expect(
+        sentMessageIds.has(`<account-notice-${deliveryId}@shbs-notifications>`),
+      ).toBe(item.expectedPostEnqueueDelivery);
+    }
+
+    // 4. Real-DB admitIdentityNotice closes TOCTOU windows inside the admission transaction.
+    const lease = new Date(Date.now() + 300_000);
+    for (const item of cases) {
+      const userId = `${prefix}-user-${item.key}`;
+      const recipient = `${prefix}-${item.key}@example.test`;
+      const leasedRow = await db.emailDelivery.create({
+        data: {
+          userId,
+          category: "info",
+          preferenceTopic: "announcements",
+          recipient,
+          event: "announcement_published",
+          destination: item.postEnqueueDestination,
+          leaseUntil: lease,
+        },
+      });
+      const attempt = await admitIdentityNotice(db, leasedRow.id, lease, null);
+      if (item.expectedPostEnqueueDelivery) {
+        expect(attempt).toBeTruthy();
+      } else {
+        expect(attempt).toBeNull();
+        expect(
+          (
+            await db.emailDelivery.findUniqueOrThrow({
+              where: { id: leasedRow.id },
+            })
+          ).status,
+        ).toBe("CANCELLED");
+      }
+    }
+  } finally {
+    await resetTestDatabase(db);
+  }
+});
 
 it.each(["en", "zh"] as const)(
   "flows configured ProgramTimingSettings into %s weekly schedule email delivery (#1349)",

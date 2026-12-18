@@ -103,8 +103,10 @@ import {
 } from "~/server/email/notification-copy";
 import {
   accountChangeDetail,
+  canReceiveAnnouncementNotice,
   canReceiveTutorInterviewNotice,
   detailedEmailEvents,
+  isAnnouncementEvent,
   isTutorInterviewEvent,
   notificationEmailDetail,
   tutorInterviewEmailEvents,
@@ -3085,6 +3087,110 @@ describe("Cluster 13: Patrol window matching & transitive merged survivor resolu
               schoolDeparture,
               tutor,
             }),
+          ).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1399 canReceiveAnnouncementNotice enforces destination-scoped live tutor and management/observer eligibility", () => {
+    expect(isAnnouncementEvent("announcement_published")).toBe(true);
+    expect(isAnnouncementEvent("program_update")).toBe(false);
+    expect(canReceiveAnnouncementNotice(null, "/dashboard")).toBe(false);
+    expect(canReceiveAnnouncementNotice(undefined, "/admin/announcements")).toBe(
+      false,
+    );
+    fc.assert(
+      fc.property(
+        fc.constantFrom(
+          "HEAD",
+          "ADMIN",
+          "COORDINATOR",
+          "TUTOR",
+          "CREW",
+          "STUDENT",
+          "VIEWER",
+        ),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.option(safeIdArb(1, 16), { nil: null }),
+        fc.option(boundedDateArb, { nil: null }),
+        fc.boolean(),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.record({
+            reason: fc.oneof(
+              fc.constant(null),
+              fc.constant("GRADUATED"),
+              fc.constant("TRANSFERRED"),
+              fc.string({ minLength: 1, maxLength: 20 }),
+            ),
+          }),
+        ),
+        fc.oneof(
+          fc.constant(null),
+          fc.constant(undefined),
+          fc.record({
+            status: fc.constantFrom(
+              "ACTIVE",
+              "OPTED_OUT",
+              "GRADUATED",
+              "TRANSFERRED",
+              "ARCHIVED",
+              "PENDING",
+            ),
+          }),
+        ),
+        fc.constantFrom(
+          "/dashboard",
+          "/admin/announcements",
+          null,
+          undefined,
+          "/",
+        ),
+        (
+          role,
+          suspendedAt,
+          mergedIntoId,
+          recoveryVoidedAt,
+          tutorAccessRevoked,
+          schoolDeparture,
+          tutor,
+          destination,
+        ) => {
+          const liveNonDeparted =
+            suspendedAt === null &&
+            !mergedIntoId &&
+            recoveryVoidedAt === null &&
+            !schoolDeparture?.reason;
+          const isMgmt = ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].includes(
+            role,
+          );
+          const isActiveTutor =
+            role !== "VIEWER" &&
+            !tutorAccessRevoked &&
+            tutor?.status === "ACTIVE";
+          const expected =
+            liveNonDeparted &&
+            (destination?.startsWith("/admin")
+              ? isMgmt
+              : destination?.startsWith("/dashboard")
+                ? isActiveTutor
+                : isActiveTutor || isMgmt);
+          expect(
+            canReceiveAnnouncementNotice(
+              {
+                role,
+                suspendedAt,
+                mergedIntoId,
+                recoveryVoidedAt,
+                tutorAccessRevoked,
+                schoolDeparture,
+                tutor,
+              },
+              destination,
+            ),
           ).toBe(expected);
         },
       ),

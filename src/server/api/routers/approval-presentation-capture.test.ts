@@ -1749,7 +1749,7 @@ async function announcementAudienceFixture() {
     data: {
       englishName: "Explicitly included tutor",
       gradeLevel: 10,
-      status: "PENDING",
+      status: "ACTIVE",
     },
   });
   const excluded = await db.tutor.create({

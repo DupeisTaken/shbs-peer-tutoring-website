@@ -118,18 +118,26 @@ function outsideMeetingScope(
 
 /** Catalog reads counts only. Historical attendance is fetched when its group opens.
  * Tutor history includes personal evidence only; upcoming notices remain available
- * even when no attendance has been recorded yet. */
-export async function meetingPeriods(db: Db, tutorId?: string) {
+ * to active participating tutors even when no attendance has been recorded yet. */
+export async function meetingPeriods(
+  db: Db,
+  tutorId?: string,
+  activeParticipant = true,
+) {
   const now = new Date();
   const { current, quarters } = await meetingPeriodContext(db);
   const eligible: Prisma.TutorMeetingWhereInput = tutorId
-    ? {
-        OR: [
-          { attendances: { some: { tutorId } } },
-          { date: { gte: now } },
-          ...(current ? [recordedMeetingPeriod(current.key)] : []),
-        ],
-      }
+    ? activeParticipant
+      ? {
+          OR: [
+            { attendances: { some: { tutorId } } },
+            { date: { gte: now } },
+            ...(current ? [recordedMeetingPeriod(current.key)] : []),
+          ],
+        }
+      : {
+          attendances: { some: { tutorId } },
+        }
     : {};
   const [counts, terms, outsideUpcoming] = await Promise.all([
     db.tutorMeeting.groupBy({
@@ -138,7 +146,9 @@ export async function meetingPeriods(db: Db, tutorId?: string) {
       _count: { _all: true },
     }),
     db.term.findMany({ select: { id: true, schoolYear: true, quarter: true } }),
-    db.tutorMeeting.count({ where: outsideMeetingScope(current?.key, now) }),
+    tutorId && !activeParticipant
+      ? Promise.resolve(0)
+      : db.tutorMeeting.count({ where: outsideMeetingScope(current?.key, now) }),
   ]);
   const byId = new Map(terms.map((term) => [term.id, term]));
   const groups = new Map<
