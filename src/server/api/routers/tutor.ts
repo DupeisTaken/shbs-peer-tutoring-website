@@ -1597,6 +1597,11 @@ export const tutorRouter = createTRPCRouter({
                         select: {
                           termId: true,
                           assignments: {
+                            orderBy: [
+                              { primary: "desc" },
+                              { subject: "asc" },
+                              { pairingId: "asc" },
+                            ],
                             select: {
                               pairingId: true,
                               primary: true,

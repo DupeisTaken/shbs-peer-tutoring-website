@@ -711,7 +711,13 @@ export async function excuseTuteeSession(
         plan: {
           include: {
             term: { select: { active: true } },
-            assignments: true,
+            assignments: {
+              orderBy: [
+                { primary: "desc" },
+                { subject: "asc" },
+                { pairingId: "asc" },
+              ],
+            },
             continuationMembers: {
               select: { pairingId: true, tuteeId: true, releasedAt: true },
             },
@@ -969,7 +975,13 @@ export async function cancelTuteeSessionExcuse(
         plan: {
           include: {
             term: { select: { active: true } },
-            assignments: true,
+            assignments: {
+              orderBy: [
+                { primary: "desc" },
+                { subject: "asc" },
+                { pairingId: "asc" },
+              ],
+            },
             continuationMembers: {
               select: { pairingId: true, tuteeId: true, releasedAt: true },
             },
@@ -1185,7 +1197,13 @@ export async function reviewTuteeSessionExcuse(
             plan: {
               include: {
                 term: { select: { active: true } },
-                assignments: true,
+                assignments: {
+                  orderBy: [
+                    { primary: "desc" },
+                    { subject: "asc" },
+                    { pairingId: "asc" },
+                  ],
+                },
                 continuationMembers: {
                   select: { pairingId: true, tuteeId: true, releasedAt: true },
                 },
