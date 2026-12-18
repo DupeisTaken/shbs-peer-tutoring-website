@@ -59,9 +59,9 @@ Open: `/patrol`
 
 1. **Read your Crew state** Open Patrol and inspect current status and pending membership request. Crew-only membership does not grant Tutor assignments or management authority.
 
-2. **Request or recall opt-out** Use the opt-out control, give the requested reason and confirm its named review after the three-second pause. Staff can approve only after seven days. Use Recall for a pending opt-out if you choose to continue.
+2. **Request or recall opt-out** Use the opt-out control, give the requested reason and confirm its named review after the three-second pause. Staff can approve only after the configured waiting period (default 7 days, configurable in Program Settings). Use Recall for a pending opt-out if you choose to continue.
 
-3. **Request reentry** An opted-out member can request reentry without the seven-day wait, but staff approval is still required. An inactive account may need explicit staff restoration. Check the decision before attempting new patrols.
+3. **Request reentry** An opted-out member can request reentry without the opt-out waiting period, but staff approval is still required. An inactive account may need explicit staff restoration. Check the decision before attempting new patrols.
 
 ### What happens next
 

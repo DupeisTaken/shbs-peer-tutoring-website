@@ -598,9 +598,11 @@ audit or recovery write order. Existing requests retain their captured audience
 order; reading or splitting an older request does not rewrite that evidence.
 
 Every response clock begins at essential-mail SMTP acceptance, not creation or
-queueing. A resend never restarts it. Outside paused target dates, twenty-four
-hours of silence accepts only when the complete interval ends before both the
-original and proposed starts. Paused-date exceptions require affirmative acceptance.
+queueing. A resend never restarts it. Outside paused target dates, silence for
+the configured response window (`ProgramSettings.sessionResponseWindowHours`,
+default 24 hours, 1–168 hours) accepts only when the complete interval ends
+before both the original and proposed starts. Paused-date exceptions require
+affirmative acceptance.
 Short-notice requests require explicit agreement before the earlier start;
 unresolved requests expire and retain the original arrangement. Delivery failures
 remain visible and block automatic acceptance. A server outage that misses an eligible
@@ -655,12 +657,14 @@ suppressed sessions remain blocked. Before saving, the form checks
 actions whenever a warning applies (such as an overlapping saved session, an
 unusually long duration over 135 minutes (3× a regular 45-minute session), a
 missing room, a stale cohort version, or roster/schedule drift). When a submission with review warnings is confirmed for a
-session of at least 5 minutes, its service hours are automatically held at `0`
+held session of at least 5 minutes, or for a non-held `00:00–00:00` record
+(`durationMin === 0`, e.g., tutor absence or an unexcused tutee no-show) with
+applicable non-time warnings, its service hours are automatically held at `0`
 (`shFactor = 0`, `shCount = 0`), a `PENDING` `SessionFlag` is created for admin
 review on `/admin/session-flags` (which remains accessible in navigation, queue
 counts, Activity, and Reports even when the optional `CREW` module is disabled),
 and both management and the submitting tutor
-receive an `attendance_review_warning` notification; sessions shorter than 5
+receive an `attendance_review_warning` notification; held sessions shorter than 5
 minutes do not trigger admin review warnings. Dismissing a submission-warning
 flag restores the computed service hours on the session, issues any automatic
 `RED` absence cards that the warning withheld (when `DISCIPLINE` is enabled and

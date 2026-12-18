@@ -1388,6 +1388,10 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     "${{ inputs.locales || 'en,zh' }}",
   );
   assert.equal(
+    validateStep.env?.INPUT_RENDER_PDFS,
+    "${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs == true }}",
+  );
+  assert.equal(
     validateStep.env?.WILL_PUBLISH_RELEASE,
     "${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true) }}",
   );
@@ -1435,6 +1439,11 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   );
   assert.match(
     validateStep.run,
+    /\$WILL_PUBLISH_RELEASE" == "true" && "\$INPUT_RENDER_PDFS" != "true"/,
+    "main publish_release dispatches without render_pdfs must fail fast in Validate workflow inputs",
+  );
+  assert.match(
+    validateStep.run,
     /\$INPUT_EXPORT_MARKDOWN" == "true" && "\$INPUT_LOCALES" != "en,zh" && "\$INPUT_LOCALES" != "zh,en"/,
     "partial-locale export_markdown dispatches must fail fast in Validate workflow inputs",
   );
@@ -1451,42 +1460,101 @@ test("docker-build unpacks baked help assets before image build and help-assets 
     verifyStep.run,
     /check-help-captures\.ts --require-captures --locales="\$INPUT_LOCALES"/,
   );
+  const exportMarkdownStep = helpWorkflow.jobs.bake.steps.find((step) =>
+    step.name.includes("Export illustrated Markdown and annotated WebPs"),
+  );
+  assert.ok(exportMarkdownStep);
+  assert.equal(
+    exportMarkdownStep.if,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown }}",
+  );
+  assert.equal(exportMarkdownStep.run, "npm run help:export");
   const packageStep = helpWorkflow.jobs.bake.steps.find((step) =>
     step.name.includes("Package baked runtime screenshot bundle"),
   );
   assert.ok(packageStep);
   assert.match(packageStep.run, /--exclude=docs\/guides\/help\/assets\/annotated/);
+  assert.doesNotMatch(packageStep.run, /annotations\.json/);
+
+  const uploadBundleStep = helpWorkflow.jobs.bake.steps.find(
+    (step) => step.id === "upload-bundle",
+  );
+  assert.ok(uploadBundleStep);
+  const uploadMarkdownStep = helpWorkflow.jobs.bake.steps.find(
+    (step) => step.id === "upload-markdown",
+  );
+  assert.ok(
+    uploadMarkdownStep,
+    "help-assets.yml must upload illustrated Markdown and annotated WebPs when export_markdown is enabled",
+  );
+  assert.ok(
+    helpWorkflow.jobs.bake.steps.indexOf(uploadMarkdownStep) >
+      helpWorkflow.jobs.bake.steps.indexOf(exportMarkdownStep),
+  );
+  assert.equal(
+    uploadMarkdownStep.if,
+    "${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown }}",
+  );
+  assert.equal(uploadMarkdownStep.uses, uploadBundleStep.uses);
+  assert.equal(
+    uploadMarkdownStep.with?.name,
+    "help-markdown-export-${{ github.run_number }}",
+  );
+  assert.equal(
+    uploadMarkdownStep.with?.["retention-days"],
+    uploadBundleStep.with?.["retention-days"],
+  );
+  assert.equal(uploadMarkdownStep.with?.["if-no-files-found"], "error");
+  assert.deepEqual(
+    String(uploadMarkdownStep.with?.path ?? "")
+      .trim()
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean),
+    [
+      "docs/guides/help/*.md",
+      "docs/guides/help/annotations.json",
+      "docs/guides/help/assets/annotated/",
+    ],
+  );
 
   const helpPublish = helpWorkflow.jobs.publish;
   assert.ok(helpPublish, "help-assets.yml must isolate release publication in a dedicated job");
   assert.equal(helpPublish.needs, "bake");
   assert.equal(
     helpPublish.if,
-    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.publish_release == true && (inputs.locales == '' || inputs.locales == 'en,zh' || inputs.locales == 'zh,en')))",
+    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.publish_release == true && inputs.render_pdfs == true && (inputs.locales == '' || inputs.locales == 'en,zh' || inputs.locales == 'zh,en')))",
   );
-  const evaluateHelpPublishIf = ({
-    ref = "refs/heads/main",
-    eventName = "push",
-    publishRelease = true,
-    locales = "en,zh",
-  }) =>
-    Boolean(
+  const evaluateHelpPublishIf = (scenario) => {
+    const {
+      ref = "refs/heads/main",
+      eventName = "push",
+      publishRelease = true,
+      locales = "en,zh",
+    } = scenario;
+    const renderPdfs = Object.hasOwn(scenario, "renderPdfs")
+      ? scenario.renderPdfs
+      : true;
+    return Boolean(
       vm.runInNewContext(helpPublish.if, {
         github: { ref, event_name: eventName },
-        inputs: { publish_release: publishRelease, locales },
+        inputs: { publish_release: publishRelease, render_pdfs: renderPdfs, locales },
       }),
     );
+  };
   for (const [scenario, expected] of [
-    [{ eventName: "push", locales: "" }, true],
-    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "en,zh" }, true],
-    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "zh,en" }, true],
-    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "" }, true],
-    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "zh" }, false],
-    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "en" }, false],
-    [{ eventName: "workflow_dispatch", publishRelease: true, locales: "fr" }, false],
-    [{ eventName: "workflow_dispatch", publishRelease: false, locales: "en,zh" }, false],
-    [{ ref: "refs/heads/feature", eventName: "workflow_dispatch", publishRelease: true, locales: "en,zh" }, false],
-    [{ ref: "refs/heads/feature", eventName: "workflow_dispatch", publishRelease: true, locales: "zh" }, false],
+    [{ eventName: "push", locales: "", renderPdfs: undefined }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "en,zh" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "zh,en" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "" }, true],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: false, locales: "en,zh" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: undefined, locales: "en,zh" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "zh" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "en" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "fr" }, false],
+    [{ eventName: "workflow_dispatch", publishRelease: false, renderPdfs: true, locales: "en,zh" }, false],
+    [{ ref: "refs/heads/feature", eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "en,zh" }, false],
+    [{ ref: "refs/heads/feature", eventName: "workflow_dispatch", publishRelease: true, renderPdfs: true, locales: "zh" }, false],
   ]) {
     assert.equal(
       evaluateHelpPublishIf(scenario),
@@ -1504,6 +1572,19 @@ test("docker-build unpacks baked help assets before image build and help-assets 
   assert.equal(
     downloadBundle?.with?.["artifact-ids"],
     "${{ needs.bake.outputs.bundle-artifact-id }}",
+  );
+  const downloadPdfs = helpPublish.steps.find((step) =>
+    step.name?.includes("Download Geist PDF handbooks"),
+  );
+  assert.ok(downloadPdfs, "publish job must download Geist PDF handbooks");
+  assert.equal(
+    downloadPdfs.if,
+    undefined,
+    "publish job must unconditionally download Geist PDF handbooks",
+  );
+  assert.equal(
+    downloadPdfs.with?.["artifact-ids"],
+    "${{ needs.bake.outputs.pdf-artifact-id }}",
   );
   const reverifyStep = helpPublish.steps.find((step) =>
     step.name?.includes("Re-verify bundle integrity"),
@@ -1633,12 +1714,22 @@ test("help-assets release creates help-assets-latest when missing (404) and prop
   const created = runHelpRelease({
     fail: "gh release view",
     failStderr: "release not found",
-    fsOps: makeHelpFsOps({ pdfs: null }),
+    fsOps: makeHelpFsOps(),
   });
   assert.ifError(created.error);
   assert.equal(created.mutations.length, 1);
   assert.equal(created.mutations[0][2], "create");
   assert.ok(created.mutations[0].includes("--prerelease"));
+  assert.ok(
+    created.mutations[0].includes(
+      ".validation/help-handbooks-pdf/shbs-help-public-en.pdf",
+    ),
+  );
+  assert.ok(
+    created.mutations[0].includes(
+      ".validation/help-handbooks-pdf/shbs-help-public-zh.pdf",
+    ),
+  );
 
   const authErr = runHelpRelease({
     fail: "gh release view",
@@ -1646,6 +1737,34 @@ test("help-assets release creates help-assets-latest when missing (404) and prop
   });
   assert.ok(authErr.error);
   assert.deepEqual(authErr.mutations, []);
+});
+
+test("help-assets release fails closed when Geist PDF handbooks are missing or empty", () => {
+  assert.throws(
+    () => collectHelpAssetReleaseFiles(makeHelpFsOps({ pdfs: null })),
+    /Missing required Geist PDF handbooks directory/,
+  );
+  assert.throws(
+    () => collectHelpAssetReleaseFiles(makeHelpFsOps({ pdfs: [] })),
+    /No Geist PDF handbooks \(\.pdf\) found/,
+  );
+  assert.throws(
+    () =>
+      collectHelpAssetReleaseFiles(
+        makeHelpFsOps({ pdfs: ["README.txt", "manifest.json"] }),
+      ),
+    /No Geist PDF handbooks \(\.pdf\) found/,
+  );
+
+  for (const pdfs of [null, [], ["README.txt"]]) {
+    const blocked = runHelpRelease({ fsOps: makeHelpFsOps({ pdfs }) });
+    assert.ok(blocked.error, JSON.stringify({ pdfs }));
+    assert.deepEqual(
+      blocked.calls,
+      [],
+      "missing/empty PDFs must fail before any git or gh calls",
+    );
+  }
 });
 
 test("help-assets release rejects non-main refs, malformed inputs, missing files, and stale origin/main", () => {
@@ -1982,4 +2101,69 @@ test("every Python test script under scripts/ is wired into docker-build.yml che
       `Unwired Python test script in docker-build.yml checks: ${scriptPath}`,
     );
   }
+});
+
+test("Dockerfile scopes 6 GiB build heap to npm run build without setting persistent ENV NODE_OPTIONS, and recovery-rehearsal aligns", () => {
+  const dockerfile = readFileSync(path.join(root, "Dockerfile"), "utf8").replaceAll(
+    "\r\n",
+    "\n",
+  );
+  const buildStage =
+    dockerfile.split(/^FROM .+ AS build\s*$/m)[1]?.split(/^FROM /m)[0] ?? "";
+  assert.ok(buildStage, "Dockerfile must declare a build stage");
+  const buildRunMatches = buildStage.match(
+    /^RUN --mount=type=cache,target=\/app\/\.next\/cache NODE_OPTIONS=--max-old-space-size=6144 npm run build$/gm,
+  );
+  assert.equal(
+    buildRunMatches?.length,
+    1,
+    "Dockerfile build stage must scope NODE_OPTIONS=--max-old-space-size=6144 inline to the cached npm run build RUN step",
+  );
+  const joinedLines = dockerfile.replace(/\\\n\s*/g, " ").split("\n");
+  for (const line of joinedLines) {
+    if (/^\s*ENV\b/i.test(line)) {
+      assert.doesNotMatch(
+        line,
+        /\bNODE_OPTIONS\b/,
+        "Dockerfile must not set a persistent ENV NODE_OPTIONS directive",
+      );
+    }
+  }
+
+  const rehearsalRaw = readFileSync(
+    path.join(root, ".github/workflows/recovery-rehearsal.yml"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    rehearsalRaw,
+    /matching docker-build\.yml/i,
+    "recovery-rehearsal.yml comment must not inaccurately claim parity with docker-build.yml's 8 GiB check heap",
+  );
+  const rehearsalWorkflow = yaml.load(rehearsalRaw);
+  assert.equal(rehearsalWorkflow.env?.NODE_OPTIONS, undefined);
+  assert.equal(rehearsalWorkflow.jobs.rehearse.env?.NODE_OPTIONS, undefined);
+  const buildSteps = rehearsalWorkflow.jobs.rehearse.steps.filter(
+    (step) => step.env?.NODE_OPTIONS !== undefined,
+  );
+  assert.equal(buildSteps.length, 1);
+  assert.equal(buildSteps[0].env.NODE_OPTIONS, "--max-old-space-size=6144");
+  assert.match(buildSteps[0].run, /\bnpm run build\b/);
+});
+
+test("pr-size workflow excludes Python test_* and *_test files from effective code counts", () => {
+  const prSizeWorkflow = yaml.load(
+    readFileSync(path.join(root, ".github/workflows/pr-size.yml"), "utf8"),
+  );
+  const script = prSizeWorkflow.jobs.label.steps.find(
+    (step) => typeof step.with?.script === "string",
+  )?.with.script;
+  assert.ok(script, "pr-size.yml must contain its sizing script");
+  assert.ok(
+    script.includes('":(glob,exclude)**/test_*.py"'),
+    "pr-size.yml testExclusions must exclude **/test_*.py",
+  );
+  assert.ok(
+    script.includes('":(glob,exclude)**/*_test.py"'),
+    "pr-size.yml testExclusions must exclude **/*_test.py",
+  );
 });

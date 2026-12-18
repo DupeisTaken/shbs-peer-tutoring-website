@@ -263,8 +263,8 @@ export const participantArticles: HelpArticle[] = [
         "首次符合条件的保存确定排队优先时间；仅验证邮箱并不代表报名完成。经验证后替换现有未结申请，会保留原优先时间、分配、出勤和原协议，同时记录新提交的同意证据。",
       ),
       t(
-        "A first assignment starts a fixed seven-day verification deadline. Resends, reassignment and replacement submissions do not extend it.",
-        "首次分配启动固定七天验证期限。重发、重新分配或替换提交均不会延长该期限。",
+        "A first assignment starts a fixed verification deadline (default 7 days, configurable in Program Settings). Resends, reassignment and replacement submissions do not extend it.",
+        "首次分配启动固定验证期限（默认 7 天，可在项目设置中调整）。重发、重新分配或替换提交均不会延长该期限。",
       ),
     ],
     troubleshooting: [
@@ -1839,8 +1839,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Edit eligible current answers", "编辑可修改的当前答案"),
         body: t(
-          "Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card; requests with two or more active subjects require at least as many active availability time slots). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.",
-          "选择“编辑报名回答”，可更新允许修改的姓名字段、年级、电话、首选联系方式、尚未分配科目（或已满 14 天冷却期的已退出科目）及可用时间（也可直接通过申请卡上的“编辑可用时间”更新；包含两门及以上有效科目的申请至少须保留与科目数量相同的可用时段）。原始登录邮箱、签名及政策版本保持只读。核对草稿后选择“保存报名回答”；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。已分配科目与处于冷却期的已退出科目不能在此修改：常规情况请使用“退出此科目…”（保留另一科目时）、辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人覆盖修改。",
+          "Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its configured cooldown, default 14 days), and availability slots (availability can also be updated from Edit availability on the request card; requests with two or more active subjects require at least as many active availability time slots). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.",
+          "选择“编辑报名回答”，可更新允许修改的姓名字段、年级、电话、首选联系方式、尚未分配科目（或已满配置冷却期的已退出科目，默认 14 天）及可用时间（也可直接通过申请卡上的“编辑可用时间”更新；包含两门及以上有效科目的申请至少须保留与科目数量相同的可用时段）。原始登录邮箱、签名及政策版本保持只读。核对草稿后选择“保存报名回答”；此操作会直接保存，不会再打开确认弹窗。再次编辑前先阅读保存结果。已分配科目与处于冷却期的已退出科目不能在此修改：常规情况请使用“退出此科目…”（保留另一科目时）、辅导伙伴排课冲突审核或退出申请处理，仅在例外情况下作为最后手段联系管理员或负责人覆盖修改。",
         ),
       },
       {
@@ -1856,8 +1856,8 @@ export const participantArticles: HelpArticle[] = [
           "退出或重新开启单一已分配科目",
         ),
         body: t(
-          "When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a 14-day cooldown during which it cannot be reopened or changed in Edit Signup Answers. After 14 days, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject (ensure you have at least as many active available time slots as active subjects first); either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.",
-          "若退出一门已分配科目后，当前申请至少还保留另一门未退出的科目，可在“当前申请”→“辅导伙伴安排”中点击该科目的“退出此科目…”，填写原因并等待三秒确认后提交。工作人员批准前课程照常进行，期间显示“单科退出申请待审核”。批准后仅该科目结束（其余科目保持有效），并移入“已退出科目”（标记为“已退出”）且锁定 14 天冷却期，期间不能重新开启或在“编辑报名回答”中更改。14 天冷却期结束后，可选择“重新开启科目…”（三秒确认）放回匹配队列，或选择“修改科目…”（或通过“编辑报名回答”）更换其他科目（请先确保已选择不少于有效科目数量的有效可用时间段）；重新开启或更换科目都会将匹配排队优先级重置为当前时间（显示“优先级已重置”），同时保持另一门有效安排不变。",
+          "When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a cooldown period (default 14 days, configurable in Program Settings) during which it cannot be reopened or changed in Edit Signup Answers. After the cooldown ends, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject (ensure you have at least as many active available time slots as active subjects first); either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.",
+          "若退出一门已分配科目后，当前申请至少还保留另一门未退出的科目，可在“当前申请”→“辅导伙伴安排”中点击该科目的“退出此科目…”，填写原因并等待三秒确认后提交。工作人员批准前课程照常进行，期间显示“单科退出申请待审核”。批准后仅该科目结束（其余科目保持有效），并移入“已退出科目”（标记为“已退出”）且锁定冷却期（默认 14 天，可在项目设置中调整），期间不能重新开启或在“编辑报名回答”中更改。冷却期结束后，可选择“重新开启科目…”（三秒确认）放回匹配队列，或选择“修改科目…”（或通过“编辑报名回答”）更换其他科目（请先确保已选择不少于有效科目数量的有效可用时间段）；重新开启或更换科目都会将匹配排队优先级重置为当前时间（显示“优先级已重置”），同时保持另一门有效安排不变。",
         ),
       },
     ],
@@ -1867,8 +1867,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "An eligible current open request can be edited after public intake closes. Ordinary editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Reopening or replacing a dropped subject after its 14-day cooldown resets matching queue priority to the current time while retaining the original submission timestamp and other active assignments. Recall permanently closes that request; applying later establishes a new priority.",
-        "符合条件的当前未结申请可在公开招募结束后编辑。常规编辑保留原优先时间、分配、课次和签署证据，不改变登录身份。14 天冷却期结束后重新开启或更换已退出科目，会将匹配排队优先级重置为当前时间，同时保留原始提交时间与其他有效分配。撤回永久结束该申请；之后重新申请会产生新优先时间。",
+        "An eligible current open request can be edited after public intake closes. Ordinary editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Reopening or replacing a dropped subject after its configured cooldown (default 14 days) resets matching queue priority to the current time while retaining the original submission timestamp and other active assignments. Recall permanently closes that request; applying later establishes a new priority.",
+        "符合条件的当前未结申请可在公开招募结束后编辑。常规编辑保留原优先时间、分配、课次和签署证据，不改变登录身份。在配置的冷却期（默认 14 天）结束后重新开启或更换已退出科目，会将匹配排队优先级重置为当前时间，同时保留原始提交时间与其他有效分配。撤回永久结束该申请；之后重新申请会产生新优先时间。",
       ),
     ],
     troubleshooting: [
@@ -1894,7 +1894,7 @@ export const participantArticles: HelpArticle[] = [
       "edit availability",
       "assigned subject restrictions",
       "single-subject drop",
-      "14-day subject cooldown",
+      "subject drop cooldown",
       "reopen dropped subject",
       "recall unmatched request",
       "priority preservation",
@@ -1956,8 +1956,8 @@ export const participantArticles: HelpArticle[] = [
           "只想更改一个科目或日期",
         ),
         solution: t(
-          "To drop only one assigned subject while keeping at least one other non-dropped subject, use Drop Subject… under Your Tutor Assignments (approved drops have a 14-day cooldown before Reopen… or Change subject…). Otherwise use Edit Signup Answers for unassigned subjects, tutor schedule-conflict review, or dated rescheduling. Review the displayed scope before choosing whole-period withdrawal.",
-          "若只想退出其中一门已分配科目并保留至少另一门未退出科目，请在“辅导伙伴安排”中选择“退出此科目…”（获批后有 14 天冷却期，期满后可选择“重新开启科目…”或“修改科目…”）。其他情况请使用“编辑报名回答”（未分配科目）、辅导伙伴排课冲突审核或日期改期。选择整个时期退出前，先核对页面显示范围。",
+          "To drop only one assigned subject while keeping at least one other non-dropped subject, use Drop Subject… under Your Tutor Assignments (approved drops have a configurable cooldown, default 14 days, before Reopen… or Change subject…). Otherwise use Edit Signup Answers for unassigned subjects, tutor schedule-conflict review, or dated rescheduling. Review the displayed scope before choosing whole-period withdrawal.",
+          "若只想退出其中一门已分配科目并保留至少另一门未退出科目，请在“辅导伙伴安排”中选择“退出此科目…”（获批后有可配置的冷却期，默认 14 天，期满后可选择“重新开启科目…”或“修改科目…”）。其他情况请使用“编辑报名回答”（未分配科目）、辅导伙伴排课冲突审核或日期改期。选择整个时期退出前，先核对页面显示范围。",
         ),
       },
     ],
@@ -2185,8 +2185,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Review and appeal your card", "查看并申诉本人的纪律卡"),
         body: t(
-          "In Support, find your card and read its reason, displayed appeal deadline and status. Submit one reasoned appeal by the end of the fifth school day after its recorded issue date in the program time zone. Return to Support to check the decision.",
-          "在“支持”中找到本人纪律卡，查看原因、页面显示的申诉期限及状态。须在项目时区下签发日期后的第五个上课日结束前，提交一次有依据的申诉。之后返回“支持”查看决定。",
+          "In Support, find your card and read its reason, displayed appeal deadline and status. Submit one reasoned appeal by the end of the configured appeal window after its recorded issue date in the program time zone (default 5 school days, configurable in Program Settings). Return to Support to check the decision.",
+          "在“支持”中找到本人纪律卡，查看原因、页面显示的申诉期限及状态。须在项目时区下签发日期后的配置申诉期内（默认 5 个上课日，可在项目设置中调整）提交一次有依据的申诉。之后返回“支持”查看决定。",
         ),
         screenshot: "student-support",
       },
@@ -2197,8 +2197,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Later feedback sharing changes also affect earlier feedback. Pending appeals do not invalidate cards. With discipline enabled, an unexcused absence creates a valid red card, reaching each configured multiple of excused absences (default 3) automatically creates a valid red card, three valid yellows contribute one effective red, and two effective reds can remove active participation automatically.",
-        "后续反馈共享变更也影响以前的反馈。待处理申诉不会使纪律卡失效。启用纪律模块时，无故缺席会生成有效红卡，请假总计达到配置次数（默认 3 次）也会自动生成有效红卡；三张有效黄卡折算一张有效红卡，两张有效红卡可自动结束有效参与。",
+        "Later feedback sharing changes also affect earlier feedback. Pending appeals do not invalidate cards. With discipline enabled, an unexcused absence creates a valid red card, reaching each configured multiple of excused absences (default 3, configurable in Program Settings; 0 disables automatic excuse cards) automatically creates a valid red card, three valid yellows contribute one effective red, and two effective reds can remove active participation automatically.",
+        "后续反馈共享变更也影响以前的反馈。待处理申诉不会使纪律卡失效。启用纪律模块时，无故缺席会生成有效红卡，请假总计每达到配置次数（默认 3 次，可在项目设置中调整，设为 0 则关闭自动发卡）也会自动生成有效红卡；三张有效黄卡折算一张有效红卡，两张有效红卡可自动结束有效参与。",
       ),
       t(
         "School holidays and make-up days follow staff's school calendar. An upheld appeal invalidates the card and recalculates standing under the existing restoration rules.",
@@ -2370,8 +2370,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Excuse an absence before the cutoff", "在截止时间前自助请假"),
         body: t(
-          "On a scheduled dated session card, use Excuse Absence to review your total past excused absences and punishment record, then choose either Negotiate Reschedule (when before the session start) or Continue to Excuse and enter your reason. Submitting on or before the configured advance cutoff (default: by 22:00 the day before the session in the program time zone) excuses your absence immediately and notifies your tutor; you can edit or cancel it before the session starts. Late excuses submitted after the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. With discipline enabled, reaching every configured multiple of excused absences (default 3) automatically awards 1 valid red card (which can be appealed). When all tutees in a session are excused, no tutor attendance record is required.",
-          "在已排定的具体日期课次卡片中点击“自助请假”，弹窗会显示你的历史请假总次数与纪律处分记录；开课前可选择“协商改期”，或点击“继续请假”填写原因。在项目配置的提前截止时间（默认：项目时区下辅导前一天 22:00 前）前提交会立即记为请假并通知辅导伙伴，课次开始前可修改或取消。截止时间后提交的请假会发送给辅导伙伴审核，若被拒绝则可能在考勤中记为无故缺席。启用纪律模块时，请假总计每达到配置次数（默认 3 次）将自动记 1 张有效红牌（可提出申诉）。当课次内全部学习伙伴均已请假时，辅导伙伴无需填写考勤记录。",
+          "On a scheduled dated session card, use Excuse Absence to review your total past excused absences and punishment record, then choose either Negotiate Reschedule (when before the session start) or Continue to Excuse and enter your reason. Submitting on or before the configured advance cutoff (default: by 22:00 the day before the session in the program time zone, configurable in Program Settings) excuses your absence immediately and notifies your tutor. Late excuses submitted after the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. You can use Edit Excuse to update an active excuse's reason until attendance is recorded (including after the session starts), while Cancel Excuse is only available before the session starts. With discipline enabled, reaching each configured multiple of excused absences (default 3, configurable in Program Settings; 0 disables automatic excuse cards) automatically awards 1 valid red card (which can be appealed). When all tutees in a session are excused, no tutor attendance record is required.",
+          "在已排定的具体日期课次卡片中点击“自助请假”，弹窗会显示你的历史请假总次数与纪律处分记录；开课前可选择“协商改期”，或点击“继续请假”填写原因。在项目配置的提前截止时间（默认：项目时区下辅导前一天 22:00 前，可在项目设置中调整）前提交会立即记为请假并通知辅导伙伴。截止时间后提交的请假会发送给辅导伙伴审核，若被拒绝则可能在考勤中记为无故缺席。在出勤记录提交前（包括课次开始后），你仍可使用“修改请假”更新当前有效请假的原因，而“取消请假”仅在课次开始前可用。启用纪律模块时，请假总计每达到配置次数（默认 3 次，可在项目设置中调整，设为 0 则关闭自动发卡）将自动记 1 张有效红牌（可提出申诉）。当课次内全部学习伙伴均已请假时，辅导伙伴无需填写考勤记录。",
         ),
       },
       {
@@ -2388,8 +2388,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "A valid 24-hour response window begins only after essential email is accepted by the mail server; failure blocks automatic acceptance. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment; rejected extras leave the regular lesson intact.",
-        "有效二十四小时回应窗口仅在邮件服务器接受必需邮件后开始；发送失败不会自动接受。若在较早课次开始前不足完整窗口，则需明确同意，否则提议过期。拒绝最终单人改期仅取消该日期安排；拒绝加课不会取消常规课。",
+        "The configured response window (default 24 hours, configurable in Program Settings) begins only after essential email is accepted by the mail server; failure blocks automatic acceptance. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment; rejected extras leave the regular lesson intact.",
+        "项目配置的回应窗口（默认 24 小时，可在项目设置中调整）仅在邮件服务器接受必需邮件后开始；发送失败不会自动接受。若在较早课次开始前不足完整窗口，则需明确同意，否则提议过期。拒绝最终单人改期仅取消该日期安排；拒绝加课不会取消常规课。",
       ),
       t(
         "Declined or expired extra-cancellation requests preserve the lesson. Scheduling changes do not create attendance or absence records.",
@@ -2878,8 +2878,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Complete every attendance row", "填写每人的出勤"),
         body: t(
-          "Record your attendance and every student's actual attendance. Tutees submit excused absences from their own schedule: students without an active self-excuse can only be marked Present or Unexcused Absent here. Pre-excused students default to Excused Absent (switchable to Present if they attended), and pending late excuses can be approved (Excused Absent) or declined (Unexcused Absent) right in the form or on your Schedule. Supply comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.",
-          "填写本人及每位学生实际出勤。请假由学习伙伴在自己的日程中自助提交：未提交有效请假的学习伙伴此处仅可选择“出勤”或“无故缺席”。已自助请假的学生默认显示为“请假”（如实际出席可改为“出勤”），待审核的截止后请假可直接在日程或本表单中批准（请假）或拒绝（无故缺席）。填写评论、课次评分及纪律卡申请原因。组合课次中不同学生各计一次，并保留捕获科目。",
+          "Record your attendance and every student's actual attendance. Tutees submit excused absences from their own schedule: students without an active self-excuse can only be marked Present or Unexcused Absent here. Pre-excused students default to Excused Absent (switchable to Present if they attended). For a pending late excuse, you can approve or decline it on your Schedule, or decide it inline in the attendance form by choosing Excused Absent (Approve Late Excuse), Unexcused Absent (Decline Late Excuse), or Present (which automatically cancels the pending late excuse). With discipline enabled, approving a late excuse evaluates the configured excused-absence red-card threshold (default 3, configurable in Program Settings; 0 disables automatic excuse cards) and may automatically issue a valid red card. Supply comments, session ratings and reasons for requested disciplinary cards. Combined lessons count distinct students once and retain captured subjects.",
+          "填写本人及每位学生实际出勤。请假由学习伙伴在自己的日程中自助提交：未提交有效请假的学习伙伴此处仅可选择“出席”或“无故缺席”。已自助请假的学生默认显示为“请假缺席”（如实际出席可改为“出席”）。对于待审核的截止后请假，可在日程中批准或拒绝，或在考勤表单中直接选择批准请假（记为请假缺席）、拒绝请假（记为无故缺席）或“出席”（记为“出席”会自动取消该待审核请假）。启用纪律模块时，批准截止后请假会检查项目配置的有故缺席自动红牌次数（默认 3 次，可在项目设置中调整，设为 0 则关闭自动发卡），并可能自动签发一张有效红牌。填写评论、课次评分及纪律卡申请原因。组合课次中不同学生各计一次，并保留捕获科目。",
         ),
       },
       {
@@ -2999,8 +2999,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Rescheduling changes a dated commitment; extras leave the regular lesson intact. The 24-hour automatic-acceptance window begins only after essential email transport accepts the notice. Short windows require explicit agreement before the earlier start; delayed reconciliation after a session starts requires review rather than a retroactive move.",
-        "改期改变具体日期安排；加课保留常规课。二十四小时自动接受窗口仅在邮件传输接受必需通知后开始。短窗口需在较早开始前明确同意；课次开始后才处理的延迟情况需审核，不会追溯改课。",
+        "Rescheduling changes a dated commitment; extras leave the regular lesson intact. The configured automatic-acceptance window (default 24 hours, configurable in Program Settings) begins only after essential email transport accepts the notice. Short windows require explicit agreement before the earlier start; delayed reconciliation after a session starts requires review rather than a retroactive move.",
+        "改期改变具体日期安排；加课保留常规课。项目配置的自动接受窗口（默认 24 小时，可在项目设置中调整）仅在邮件传输接受必需通知后开始。短窗口需在较早开始前明确同意；课次开始后才处理的延迟情况需审核，不会追溯改课。",
       ),
       t(
         "Add Extra Session opens a source picker showing the actual weekly pairing slot; choose Choose session to continue. Eligible paused sources offer Arrange exception there. Fully paused or cancelled commitments leave Upcoming; use All or History to inspect their retained cancellation evidence. These controls do not change your private calendar subscription settings.",
@@ -3328,8 +3328,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Submit or cancel your excuse", "提交或取消请假"),
         body: t(
-          "Use the excuse action, supply the requested reason and confirm before the configured meeting excuse cutoff (default 45 minutes before the meeting starts). You may cancel your own eligible excuse before that same deadline; excuse controls hide automatically once the cutoff passes. Staff-recorded statuses require staff correction.",
-          "使用请假操作，填写所需原因，并在项目配置的会议请假提前截止时间（默认会议开始前 45 分钟）前确认。同一期限前可取消本人符合条件的请假；超过截止时间后请假控件自动隐藏。工作人员记录的状态需由工作人员更正。",
+          "Use the excuse action, supply the requested reason and confirm before the configured meeting excuse cutoff (default 45 minutes before the meeting starts, configurable in Program Settings). You may cancel your own eligible excuse before that same deadline; excuse controls hide automatically once the cutoff passes. Staff-recorded statuses require staff correction.",
+          "使用请假操作，填写所需原因，并在项目配置的会议请假提前截止时间（默认会议开始前 45 分钟，可在项目设置中调整）前确认。同一期限前可取消本人符合条件的请假；超过截止时间后请假控件自动隐藏。工作人员记录的状态需由工作人员更正。",
         ),
       },
       {
@@ -3398,8 +3398,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Request or recall your opt-out", "申请或撤回本人退出"),
         body: t(
-          "In Account Settings open Access & Membership, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, allowed only after seven days. Use the separate recall control to withdraw a pending request.",
-          "在账号设置打开“权限与成员资格”，填写可选原因，核对申请并在三秒暂停后确认。工作人员获准在七天后批准；批准前继续参与。待审申请可通过独立撤回控件取消。",
+          "In Account Settings open Access & Membership, enter an optional reason, review the named request and confirm after its three-second pause. Participation continues until staff approval, which becomes eligible only after the configured waiting period (default 7 days, configurable in Program Settings). Use the separate recall control to withdraw a pending request.",
+          "在账号设置打开“权限与成员资格”，填写可选原因，核对申请并在三秒暂停后确认。工作人员须在配置的等待期（默认 7 天，可在项目设置中调整）结束后才能批准；批准前继续参与。待审申请可通过独立撤回控件取消。",
         ),
         screenshot: "tutor-membership",
       },
@@ -3409,8 +3409,8 @@ export const participantArticles: HelpArticle[] = [
           "申请重新加入或确认新学期",
         ),
         body: t(
-          "An opted-out tutor can request reentry without a seven-day wait, but approval remains required. Only one pending membership request is allowed. After semester refresh, pending continuing tutors directly choose available or opting out in the activation prompt.",
-          "已退出辅导伙伴可申请重新加入，无七天等待，但仍需批准。同一时间仅允许一个待审资格申请。学期刷新后，待确认的继续参与者可在激活提示直接选择可参与或退出。",
+          "An opted-out tutor can request reentry without a waiting period, but approval remains required. Only one pending membership request is allowed. After semester refresh, pending continuing tutors directly choose available or opting out in the activation prompt.",
+          "已退出辅导伙伴可申请重新加入，无需等待冷却期，但仍需批准。同一时间仅允许一个待审资格申请。学期刷新后，待确认的继续参与者可在激活提示直接选择可参与或退出。",
         ),
       },
       {
@@ -3419,8 +3419,8 @@ export const participantArticles: HelpArticle[] = [
           "仅转达符合条件学生的退出",
         ),
         body: t(
-          "For a non-survey enrolled student use the relay action in pairing Details, add an optional reason and review. It processes after a seven-day recall window unless recalled or cancelled. Survey students request whole-period withdrawal in their own workspace; schedule conflicts use their own review.",
-          "非问卷报名学生可在配对详情使用转达操作，填写可选原因并检查。七天撤回窗口后自动处理，除非撤回或取消。问卷学生应在本人页面申请整个时期退出；排课冲突使用独立审核。",
+          "For a non-survey enrolled student use the relay action in pairing Details, add an optional reason and review. It processes after the configured recall window (default 7 days, configurable in Program Settings) unless recalled or cancelled. Survey students request whole-period withdrawal in their own workspace; schedule conflicts use their own review.",
+          "非问卷报名学生可在配对详情使用转达操作，填写可选原因并检查。在配置的撤回窗口（默认 7 天，可在项目设置中调整）结束后自动处理，除非撤回或取消。问卷学生应在本人页面申请整个时期退出；排课冲突使用独立审核。",
         ),
       },
       {
@@ -3596,15 +3596,15 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Request or recall opt-out", "申请或撤回退出"),
         body: t(
-          "Use the opt-out control, give the requested reason and confirm its named review after the three-second pause. Staff can approve only after seven days. Use Recall for a pending opt-out if you choose to continue.",
-          "使用退出控件，填写所需原因，并在三秒暂停后确认具体审核。工作人员只能在七天后批准。决定继续时，可撤回待审退出申请。",
+          "Use the opt-out control, give the requested reason and confirm its named review after the three-second pause. Staff can approve only after the configured waiting period (default 7 days, configurable in Program Settings). Use Recall for a pending opt-out if you choose to continue.",
+          "使用退出控件，填写所需原因，并在三秒暂停后确认具体审核。工作人员须在配置的等待期（默认 7 天，可在项目设置中调整）结束后才能批准。决定继续时，可撤回待审退出申请。",
         ),
       },
       {
         title: t("Request reentry", "申请重新加入"),
         body: t(
-          "An opted-out member can request reentry without the seven-day wait, but staff approval is still required. An inactive account may need explicit staff restoration. Check the decision before attempting new patrols.",
-          "已退出成员可申请重新加入，无七天等待，但仍需工作人员批准。停用账号可能需明确工作人员恢复。开始新巡查前请检查决定。",
+          "An opted-out member can request reentry without the opt-out waiting period, but staff approval is still required. An inactive account may need explicit staff restoration. Check the decision before attempting new patrols.",
+          "已退出成员可申请重新加入，无需退出等待期，但仍需工作人员批准。停用账号可能需明确工作人员恢复。开始新巡查前请检查决定。",
         ),
       },
     ],

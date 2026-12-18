@@ -86,11 +86,13 @@ automatic PR runner slots), and can also be triggered on demand via
    - `HELP_IMAGE_MIN_QUALITY` (default `74`) — lowest quality floor when stepping down outliers
    - `HELP_IMAGE_MAX_WIDTH` (default `1280`) — maximum output width in pixels
    - `HELP_IMAGE_CROP_PADDING_PX` (default `28`) — padding around focused element crops
-6. Uploads two workflow artifacts:
-   - **`help-handbooks-pdf-<run>`** — all 22 rendered Geist-styled PDF handbooks (`shbs-help-account-setup-<locale>.pdf` plus `shbs-help-<audience>-<locale>.pdf`)
-   - **`help-assets-bundle-<run>`** — `help-assets-baked.tar.gz` (`docs/guides/help/captures.json` + `docs/guides/help/assets/*.jpg`) plus its SHA-256 checksum (`help-assets-baked.tar.gz.sha256`).
+6. Uploads workflow artifacts:
+   - **`help-handbooks-pdf-<run>`** *(uploaded on `push` or when `render_pdfs: true`)* — all 22 rendered Geist-styled PDF handbooks (`shbs-help-account-setup-<locale>.pdf` plus `shbs-help-<audience>-<locale>.pdf`)
+   - **`help-assets-bundle-<run>`** — `help-assets-baked.tar.gz` (`docs/guides/help/captures.json` + `docs/guides/help/assets/*.jpg`) plus its SHA-256 checksum (`help-assets-baked.tar.gz.sha256`)
+   - **`help-markdown-export-<run>`** *(optional, on `workflow_dispatch` with `export_markdown: true` and `en,zh` locales)* — exported illustrated Markdown (`docs/guides/help/*.md`), `docs/guides/help/annotations.json`, and annotated WebPs (`docs/guides/help/assets/annotated/`).
 7. On `main` pushes (or manual `workflow_dispatch` on `main` with
-   `publish_release: true`), publishes/updates the rolling GitHub Release tag
+   `publish_release: true`, which requires both `en,zh` locales and
+   `render_pdfs: true`), publishes/updates the rolling GitHub Release tag
    **`help-assets-latest`** with the tarball, SHA-256 checksum, `captures.json`,
    and all 22 Geist PDF handbooks, then dispatches `.github/workflows/docker-build.yml`
    on `main` (`rebuild_image: true` by default) so the published container image

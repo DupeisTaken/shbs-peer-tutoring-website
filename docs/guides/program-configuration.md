@@ -361,16 +361,18 @@ of `PENDING` `SessionFlag` items for staff review:
   students once; `4+` is a lower bound). Lower exact headcounts open a pending
   flag without imposing automatic penalties.
 - **Attendance submission-warning flags:** When a tutor confirms an attendance
-  submission of **at least 5 minutes** after a pre-submission review warning
-  (such as an overlapping saved attendance block, duration over 135 minutes / 3×
-  a regular 45-minute session, missing room, stale cohort version, or
-  schedule/roster drift), the server holds the session's service hours at `0`
+  submission after a pre-submission review warning (such as an overlapping saved
+  attendance block, duration over 135 minutes / 3× a regular 45-minute session,
+  missing room, stale cohort version, or schedule/roster drift) for a **held
+  session of at least 5 minutes** or a **non-held `00:00–00:00` record**
+  (`durationMin === 0`, e.g., tutor absence or an unexcused tutee no-show) when
+  non-time warnings apply, the server holds the session's service hours at `0`
   (`shFactor = 0`, `shCount = 0`), creates a `PENDING` submission-warning
-  `SessionFlag`, and notifies both management and the submitting tutor. Sessions
-  shorter than 5 minutes do not trigger submission-warning flags, automatic patrol
-  reconciliation preserves unapproved submission-warning flags, and Attendance
-  Flags remain active in navigation, queue counts, Activity, and Reports even
-  when the optional `CREW` module is disabled.
+  `SessionFlag`, and notifies both management and the submitting tutor. Held
+  sessions shorter than 5 minutes do not trigger submission-warning flags,
+  automatic patrol reconciliation preserves unapproved submission-warning flags,
+  and Attendance Flags remain active in navigation, queue counts, Activity, and
+  Reports even when the optional `CREW` module is disabled.
 - **Review decisions:** Staff choose **Dismiss as Valid** (`DISMISS`), **Record
   Warning** (`WARN`), **Apply Penalty** (`PENALIZE`, default `0.5` h deduction
   for that period), or **Escalate for Removal** (`ESCALATE`) (Admin/Head direct;

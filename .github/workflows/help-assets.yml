@@ -75,7 +75,7 @@ on:
         default: false
         type: boolean
       publish_release:
-        description: "Publish baked bundle and PDFs to rolling release help-assets-latest (main only; requires en,zh)"
+        description: "Publish baked bundle and PDFs to rolling release help-assets-latest (main only; requires en,zh and render_pdfs)"
         required: false
         default: true
         type: boolean
@@ -131,6 +131,7 @@ jobs:
         env:
           INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
           INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
+          INPUT_RENDER_PDFS: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs == true }}
           WILL_PUBLISH_RELEASE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish_release == true) }}
           INPUT_EXPORT_MARKDOWN: ${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown == true }}
         run: |
@@ -140,6 +141,10 @@ jobs:
           fi
           if [[ "$WILL_PUBLISH_RELEASE" == "true" && "$INPUT_LOCALES" != "en,zh" && "$INPUT_LOCALES" != "zh,en" ]]; then
             echo "Publishing help-assets-latest requires both en and zh locales (got '$INPUT_LOCALES'); set publish_release=false for partial-locale runs." >&2
+            exit 1
+          fi
+          if [[ "$WILL_PUBLISH_RELEASE" == "true" && "$INPUT_RENDER_PDFS" != "true" ]]; then
+            echo "Publishing help-assets-latest requires rendered PDF handbooks (render_pdfs=true); set publish_release=false to skip PDF rendering." >&2
             exit 1
           fi
           if [[ "$INPUT_EXPORT_MARKDOWN" == "true" && "$INPUT_LOCALES" != "en,zh" && "$INPUT_LOCALES" != "zh,en" ]]; then
@@ -177,7 +182,7 @@ jobs:
           /tmp/help-playwright/node_modules/.bin/playwright install chromium --with-deps
       - name: Bake cropped screenshots, manifest and Geist PDF handbooks
         env:
-          INPUT_RENDER_PDFS: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
+          INPUT_RENDER_PDFS: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs == true }}
           INPUT_LOCALES: ${{ inputs.locales || 'en,zh' }}
           INPUT_CROP_MODE: ${{ inputs.crop_mode || 'focused' }}
           NODE_PATH: /tmp/help-playwright/node_modules
@@ -247,7 +252,7 @@ jobs:
           '
       - name: Upload Geist PDF handbooks
         id: upload-pdfs
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs == true }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: help-handbooks-pdf-${{ github.run_number }}
@@ -262,12 +267,24 @@ jobs:
           retention-days: 30
           path: .validation/help-assets-bundle
           if-no-files-found: error
+      - name: Upload illustrated Markdown and annotated WebPs (optional)
+        id: upload-markdown
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.export_markdown }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: help-markdown-export-${{ github.run_number }}
+          retention-days: 30
+          path: |
+            docs/guides/help/*.md
+            docs/guides/help/annotations.json
+            docs/guides/help/assets/annotated/
+          if-no-files-found: error
 
   publish:
     # Isolate release writes and image-rebuild dispatch strictly to publish; build,
     # Playwright, and server execution stay read-only in `bake`.
     needs: bake
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.publish_release == true && (inputs.locales == '' || inputs.locales == 'en,zh' || inputs.locales == 'zh,en')))
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (inputs.publish_release == true && inputs.render_pdfs == true && (inputs.locales == '' || inputs.locales == 'en,zh' || inputs.locales == 'zh,en')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -289,7 +306,6 @@ jobs:
           merge-multiple: true
           path: .validation/help-assets-bundle
       - name: Download Geist PDF handbooks
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.render_pdfs }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.bake.outputs.pdf-artifact-id }}
