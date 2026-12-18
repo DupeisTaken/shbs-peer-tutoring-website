@@ -23,6 +23,7 @@ import {
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
+import { planAccountProfileLocks } from "~/server/account-profile-lock";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { lockCatalogue } from "~/server/qualifications";
 import { staleConflict } from "~/server/concurrency";
@@ -42,8 +43,10 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
-import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
-import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
+import {
+  reconcileApplicationPrelocked,
+  resolveApplicationReconcileProfileLockIds,
+} from "~/server/tutors/application-status";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
 import { invalidateSessionPlansForPairings } from "~/server/session-planning";
 
@@ -79,6 +82,8 @@ export function recordAudit(
 export interface ApplyUndoOptions {
   prelockedProfiles?: boolean;
   prelockedProfileIds?: readonly string[];
+  actorId?: string;
+  onActorVerified?: (actor: { role: string }) => void;
   auditId?: string;
   auditCreatedAt?: Date;
   onLocksAcquired?: (tx: TransactionDb) => Promise<void>;
@@ -170,12 +175,47 @@ async function lockTuteeTargets(
   }
 }
 
-/** Acquire sorted account-profile:* + User FOR UPDATE locks in canonical two-phase order,
- * or fail closed if the caller claims profiles were prelocked without covering every owner. */
+/** Verify that an acting Admin/Head still holds active management authority
+ * after acquiring identity/User locks inside the undo transaction. */
+async function assertUndoActiveManagementActor(
+  tx: TransactionDb,
+  actorId: string,
+): Promise<{ role: string }> {
+  const actor = await tx.user.findUnique({
+    where: { id: actorId },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
+  });
+  if (
+    !actor ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt ||
+    !["ADMIN", "HEAD"].includes(actor.role)
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Administrator access required.",
+    });
+  }
+  return { role: actor.role };
+}
+
+/** Acquire sorted account-profile:* + User row locks in canonical two-phase order
+ * (FOR UPDATE for owners, FOR SHARE for distinct actorId so overlapping actor=owner
+ * never self-upgrades FOR SHARE -> FOR UPDATE), or fail closed if the caller claims
+ * profiles were prelocked without covering every owner. */
 async function ensureUndoProfilesLocked(
   tx: TransactionDb,
   ownerIds: Iterable<string>,
-  options?: Pick<ApplyUndoOptions, "prelockedProfiles" | "prelockedProfileIds">,
+  options?: Pick<
+    ApplyUndoOptions,
+    "prelockedProfiles" | "prelockedProfileIds" | "actorId" | "onActorVerified"
+  >,
 ): Promise<string[]> {
   const sortedOwnerIds = [...new Set(ownerIds)].sort();
   if (options?.prelockedProfiles) {
@@ -187,13 +227,35 @@ async function ensureUndoProfilesLocked(
           "Participant account ownership changed before undo could lock all owners. Reload and try again.",
       });
     }
+    if (options.actorId) {
+      const liveActor = await assertUndoActiveManagementActor(
+        tx,
+        options.actorId,
+      );
+      options.onActorVerified?.(liveActor);
+    }
     return sortedOwnerIds;
   }
-  for (const ownerId of sortedOwnerIds) {
+  const plan = planAccountProfileLocks(
+    sortedOwnerIds,
+    options?.actorId ? [options.actorId] : [],
+  );
+  for (const ownerId of plan.profileLockIds) {
     await lockEntity(tx, `account-profile:${ownerId}`);
   }
-  for (const ownerId of sortedOwnerIds) {
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ownerId} FOR UPDATE`;
+  for (const row of plan.userRowLocks) {
+    if (row.mode === "UPDATE") {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR UPDATE`;
+    } else {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${row.id} FOR SHARE`;
+    }
+  }
+  if (options?.actorId) {
+    const liveActor = await assertUndoActiveManagementActor(
+      tx,
+      options.actorId,
+    );
+    options.onActorVerified?.(liveActor);
   }
   return sortedOwnerIds;
 }
@@ -214,6 +276,17 @@ export async function applyUndo(
 
     switch (undo.kind) {
       case "subject.restore": {
+        await lockUsernameNamespace(tx);
+        if (options?.actorId) {
+          if (!options.prelockedProfiles) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${options.actorId} FOR SHARE`;
+          }
+          const liveActor = await assertUndoActiveManagementActor(
+            tx,
+            options.actorId,
+          );
+          options.onActorVerified?.(liveActor);
+        }
         await lockCatalogue(tx);
         if (options?.onLocksAcquired) await options.onLocksAcquired(tx);
         await assertMutableProgramRecords(tx, [
@@ -262,6 +335,17 @@ export async function applyUndo(
         return true;
       }
       case "announcement.restore": {
+        await lockUsernameNamespace(tx);
+        if (options?.actorId) {
+          if (!options.prelockedProfiles) {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${options.actorId} FOR SHARE`;
+          }
+          const liveActor = await assertUndoActiveManagementActor(
+            tx,
+            options.actorId,
+          );
+          options.onActorVerified?.(liveActor);
+        }
         await lockEntity(tx, `announcement:${undo.payload.id}`);
         if (options?.onLocksAcquired) await options.onLocksAcquired(tx);
         await assertMutableProgramRecords(tx, [
@@ -324,10 +408,23 @@ export async function applyUndo(
         // never inverts lock order.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
-        const source = await tx.disciplinaryCard.findUniqueOrThrow({
-          where: { id: undo.payload.id },
-          select: { tuteeId: true },
-        });
+        const source =
+          typeof tx.disciplinaryCard?.findUnique === "function"
+            ? await tx.disciplinaryCard.findUnique({
+                where: { id: undo.payload.id },
+                select: { tuteeId: true },
+              })
+            : await tx.disciplinaryCard.findUniqueOrThrow({
+                where: { id: undo.payload.id },
+                select: { tuteeId: true },
+              });
+        if (!source) {
+          await ensureUndoProfilesLocked(tx, [], options);
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Disciplinary card not found.",
+          });
+        }
         const executionId = await executionParticipantId(
           tx,
           "TUTEE",
@@ -408,45 +505,14 @@ export async function applyUndo(
         return true;
       }
       case "application.status": {
-        // Acquire canonical global fences -> sorted account-profile:* + User FOR UPDATE
+        // Acquire canonical global fences -> sorted account-profile:* + User row locks
         // -> assignment fences (catalogue -> planned-room-schedule -> session-planning)
         // -> application-review -> application:* so reconcileApplicationPrelocked
         // mutating active-term PairingTutee / Tutee.status never inverts lock order.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
-        const applicantProfileIds = new Set<string>(
-          await resolvePromotionProfileLockIds(tx, undo.payload.id),
-        );
-        if (typeof tx.tutorApplication?.findUnique === "function") {
-          const appSummary = await tx.tutorApplication.findUnique({
-            where: { id: undo.payload.id },
-            select: { promotedTutorId: true },
-          });
-          const grants =
-            typeof tx.registrationCode?.findMany === "function"
-              ? await tx.registrationCode.findMany({
-                  where: { applicationId: undo.payload.id },
-                  select: { tutorId: true },
-                })
-              : [];
-          const tutorIds = new Set(
-            [
-              ...grants.flatMap((g) => (g.tutorId ? [g.tutorId] : [])),
-              ...(appSummary?.promotedTutorId
-                ? [appSummary.promotedTutorId]
-                : []),
-            ],
-          );
-          for (const tutorId of tutorIds) {
-            for (const ownerId of await participantOwnerIds(
-              tx,
-              "TUTOR",
-              tutorId,
-            )) {
-              applicantProfileIds.add(ownerId);
-            }
-          }
-        }
+        const applicantProfileIds =
+          await resolveApplicationReconcileProfileLockIds(tx, undo.payload.id);
         const sortedApplicantProfileIds = await ensureUndoProfilesLocked(
           tx,
           applicantProfileIds,
@@ -665,35 +731,51 @@ export async function executeUndoAudit(
         createdAt: true,
       },
     });
+    const verifyActorBeforeAbort = async () => {
+      if (!options?.prelockedProfiles) {
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actor.id} FOR SHARE`;
+      }
+      await assertUndoActiveManagementActor(tx, actor.id);
+    };
     if (!preview) {
+      await verifyActorBeforeAbort();
       throw new TRPCError({
         code: "NOT_FOUND",
         message: "Audit entry not found.",
       });
     }
     if (preview.undone || preview.undoneAt != null) {
+      await verifyActorBeforeAbort();
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Already undone.",
       });
     }
     if (preview.undoData == null) {
+      await verifyActorBeforeAbort();
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "This action can't be undone automatically.",
       });
     }
     if (!undoSchema.safeParse(preview.undoData).success) {
+      await verifyActorBeforeAbort();
       throw new TRPCError({
         code: "BAD_REQUEST",
         message: "Undo data was invalid.",
       });
     }
     const previewUndoJson = JSON.stringify(preview.undoData);
+    let liveActorRole = actor.role;
     let ok = false;
     try {
       ok = await applyUndo(preview.undoData, tx, {
         ...options,
+        actorId: actor.id,
+        onActorVerified: (verified) => {
+          liveActorRole = verified.role;
+        },
         auditId: preview.id,
         auditCreatedAt: preview.createdAt,
         onLocksAcquired: async (lockedTx) => {
@@ -764,7 +846,7 @@ export async function executeUndoAudit(
         action: "Reversed recorded action",
         approvalId: approvalScope.getStore(),
         details: {
-          actorRole: actor.role,
+          actorRole: liveActorRole,
           outcome: "APPLIED",
           originalActionId: preview.id,
           before: { undone: false },

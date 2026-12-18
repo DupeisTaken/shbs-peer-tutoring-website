@@ -27,7 +27,6 @@ import {
 } from "~/server/participant-execution";
 import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
 import { checkTutorEmailClaim } from "~/server/auth/tutor-link";
-import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
 import {
   applyProgramRefresh,
@@ -257,7 +256,10 @@ import {
   correctApplicationIdentity,
 } from "~/server/tutors/application-identity";
 import { decideCrewApplication } from "~/server/crew/signup";
-import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
+import {
+  reconcileApplicationPrelocked,
+  resolveApplicationReconcileProfileLockIds,
+} from "~/server/tutors/application-status";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
 import {
   beginAdmissionRecoveryCapture,
@@ -1341,6 +1343,8 @@ export const adminRouter = createTRPCRouter({
       const data = { tutorId, roomId, timeSlotId, subject };
       return inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const receipt = await pairingCreationReceipt(
           tx,
           ctx.session.user.id,
@@ -1451,6 +1455,8 @@ export const adminRouter = createTRPCRouter({
       // Replace roster atomically; day/start/end follow the chosen slot.
       return inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await assertOperationalPairing(tx, input.id);
         await enforceAssignmentQualification(
           tx,
@@ -1708,6 +1714,8 @@ export const adminRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await assertOperationalPairing(tx, input.id);
         await lockCatalogue(tx);
         await assertHeadDiscretionarySignupChange(
@@ -3764,6 +3772,7 @@ export const adminRouter = createTRPCRouter({
       return inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         const initialTutee = await tx.tutee.findUnique({
           where: { id: input.tuteeId },
@@ -3853,12 +3862,13 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
-        // Canonical lock order: program:period -> username-namespace -> course-catalogue
-        // -> signup review lock (inside assertStudentRequestAssignable) -> tutee:<id>.
+        // Canonical lock order: program:period -> username-namespace -> User(actor) FOR SHARE
+        // -> course-catalogue -> signup review lock (inside assertStudentRequestAssignable) -> tutee:<id>.
         // Active period is resolved inside the transaction after program:period so a
         // concurrent period rollover cannot pair into a stale term.
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         await enforceAssignmentQualification(
           tx,
@@ -4135,14 +4145,18 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
+        await lockSessionPlanning(tx);
+        await assertTuteeInvalidityCleared(tx, input.id);
+        await lockEntity(tx, `tutee:${input.id}`);
         await assertHeadDiscretionarySignupChange(
           tx,
           ctx.session.user.id,
           "admin.deleteTutee",
           input,
         );
-        await assertTuteeInvalidityCleared(tx, input.id);
         if (
           await tx.legacySignupDecline.findUnique({
             where: { tuteeId: input.id },
@@ -4153,6 +4167,57 @@ export const adminRouter = createTRPCRouter({
             message:
               "This signup has a retained decline decision and cannot be deleted.",
           });
+        if (
+          await tx.participantConsolidation.count({
+            where: {
+              kind: "TUTEE",
+              OR: [{ sourceId: input.id }, { targetId: input.id }],
+            },
+          })
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Cannot delete a tutee with participation consolidation history. Set them inactive instead.",
+          });
+        }
+        if (
+          await tx.studentRequestExecutionAssignment.count({
+            where: {
+              OR: [{ tuteeId: input.id }, { sourceTuteeId: input.id }],
+            },
+          })
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message:
+              "Cannot delete a tutee with student signup assignment provenance. Set them inactive instead.",
+          });
+        }
+        if (
+          await tx.studentContinuationAssignment.count({
+            where: {
+              OR: [{ tuteeId: input.id }, { sourceTuteeId: input.id }],
+            },
+          })
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Cannot delete a tutee with continuation assignment history. Set them inactive instead.",
+          });
+        }
+        if (
+          await tx.historicalAcademicRecord.count({
+            where: { tuteeId: input.id },
+          })
+        ) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Cannot delete a tutee with historical academic records. Set them inactive instead.",
+          });
+        }
         await assertNoPublishedTuteeDeletion(tx, input.id);
         const sessions = await tx.sessionTutee.count({
           where: { tuteeId: input.id },
@@ -4164,15 +4229,45 @@ export const adminRouter = createTRPCRouter({
               "Cannot delete a tutee with attendance history. Set them inactive instead.",
           });
         }
+        const superseded = await supersededPairingIds(tx);
+        const retainedPairings = await tx.pairingTutee.count({
+          where: {
+            tuteeId: input.id,
+            OR: [
+              { pairing: { term: { active: false } } },
+              ...(superseded.length ? [{ pairingId: { in: superseded } }] : []),
+            ],
+          },
+        });
+        if (retainedPairings > 0) {
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Cannot delete a tutee with historical or superseded pairing records. Set them inactive instead.",
+          });
+        }
         const affected = await tx.pairingTutee.findMany({
-          where: { tuteeId: input.id, pairing: { term: { active: true } } },
+          where: {
+            tuteeId: input.id,
+            pairing: {
+              term: { active: true },
+              ...(superseded.length ? { id: { notIn: superseded } } : {}),
+            },
+          },
           select: { pairingId: true },
         });
-        await tx.pairingTutee.deleteMany({ where: { tuteeId: input.id } });
-        await releaseDisbandedPairingReservations(
-          tx,
-          affected.map((row) => row.pairingId),
-        );
+        const affectedPairingIds = [
+          ...new Set(affected.map((row) => row.pairingId)),
+        ];
+        if (affectedPairingIds.length > 0) {
+          await tx.pairingTutee.deleteMany({
+            where: {
+              tuteeId: input.id,
+              pairingId: { in: affectedPairingIds },
+            },
+          });
+          await releaseDisbandedPairingReservations(tx, affectedPairingIds);
+        }
         const deleted = await tx.tutee.delete({ where: { id: input.id } });
         await recordAudit(
           {
@@ -4395,7 +4490,12 @@ export const adminRouter = createTRPCRouter({
           message: "End must be after start.",
         });
       }
-      return ctx.db.timeSlot.create({ data: input });
+      return inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        await lockCatalogue(tx);
+        return tx.timeSlot.create({ data: input });
+      });
     }),
 
   updateTimeSlot: adminProcedure
@@ -4434,6 +4534,7 @@ export const adminRouter = createTRPCRouter({
         await lockAttendanceSchedule(tx, true);
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         const current = expectedSlot
@@ -4606,6 +4707,7 @@ export const adminRouter = createTRPCRouter({
       return inTransaction(ctx.db, async (tx) => {
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         const used = await tx.pairing.count({
@@ -4634,6 +4736,8 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ name: z.string().min(1) }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockProgramRooms(tx);
         // Keep catalog membership stable for the complete allocation transaction,
         // using the same catalog-before-schedule order as room deletion.
@@ -4647,7 +4751,13 @@ export const adminRouter = createTRPCRouter({
 
   reorderRooms: adminProcedure
     .input(roomOrderInput)
-    .mutation(({ ctx, input }) => reorderProgramRooms(ctx.db, input)),
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        return reorderProgramRooms(tx, input);
+      }),
+    ),
 
   updateRoom: adminProcedure
     .input(
@@ -4659,6 +4769,8 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockProgramRooms(tx);
         if (input.expectedName !== undefined) {
           const room = await tx.room.findUnique({
@@ -4678,6 +4790,8 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ id: cuid }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         // Serialize catalog membership with room reorder drafts before reservation checks.
         await lockProgramRooms(tx);
         // Do not race an allocator, dated-session planner, or retained attendance/patrol evidence.
@@ -4727,6 +4841,8 @@ export const adminRouter = createTRPCRouter({
     .input(updateRoomAvailabilitySchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const { allowedSlotIds } = await assertRoomAvailabilityChangeAllowed(
           tx,
           input,
@@ -4779,6 +4895,8 @@ export const adminRouter = createTRPCRouter({
     .input(createRoomBlockSchema)
     .mutation(({ ctx, input }) => {
       return inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await assertRoomBlackoutAvailable(tx, input);
         return tx.roomUnavailability.create({
           data: {
@@ -4796,6 +4914,8 @@ export const adminRouter = createTRPCRouter({
     .input(updateRoomBlockSchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         if (input.expectedBlock) {
           await lockPlannedRoomSchedule(tx);
           const current = await tx.roomUnavailability.findUnique({
@@ -4843,6 +4963,8 @@ export const adminRouter = createTRPCRouter({
     .input(removeRoomBlockSchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await roomBlockForWrite(tx, input.id);
         return tx.roomUnavailability.delete({ where: { id: input.id } });
       }),
@@ -4852,6 +4974,8 @@ export const adminRouter = createTRPCRouter({
     .input(batchCreateRoomBlocksSchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const reason = blankToNull(input.reason);
         const rows: {
           roomId: string;
@@ -4886,6 +5010,8 @@ export const adminRouter = createTRPCRouter({
     .input(batchUpdateRoomBlocksSchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         for (const id of input.ids) {
           await roomBlockForWrite(tx, id);
         }
@@ -4927,6 +5053,8 @@ export const adminRouter = createTRPCRouter({
     .input(batchRemoveRoomBlocksSchema)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         for (const id of input.ids) {
           await roomBlockForWrite(tx, id);
         }
@@ -5477,11 +5605,13 @@ export const adminRouter = createTRPCRouter({
       }
 
       await inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
-        const prelockedProfileIds = await resolvePromotionProfileLockIds(
-          tx,
-          input.applicationId,
-        );
+        const prelockedProfileIds =
+          await resolveApplicationReconcileProfileLockIds(
+            tx,
+            input.applicationId,
+          );
         await lockAccountProfilesWithActors(tx, prelockedProfileIds, [
           ctx.session.user.id,
         ]);
@@ -5491,6 +5621,7 @@ export const adminRouter = createTRPCRouter({
           false,
           { prelocked: true },
         );
+        await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockApplicationReview(tx, input.applicationId);
         const lockedApplication = await tx.tutorApplication.findUniqueOrThrow({
@@ -5740,17 +5871,17 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         const prelockedProfileIds =
-          input.status === "ACCEPTED"
-            ? await resolvePromotionProfileLockIds(tx, input.id)
-            : [];
+          await resolveApplicationReconcileProfileLockIds(tx, input.id);
         await lockAccountProfilesWithActors(tx, prelockedProfileIds, [
           ctx.session.user.id,
         ]);
         await activeManagementActor(tx, ctx.session.user.id, false, {
           prelocked: true,
         });
+        await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockApplicationReview(tx, input.id);
         const prev = await tx.tutorApplication.findUnique({
@@ -6830,51 +6961,40 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Acquire canonical global fences before inspecting or mutating any flag so
+        // revoked actors and concurrent period/identity transitions cannot race.
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
         // A DISMISSED submission warning can be replaced by a fresh crew flag row, so a
         // retried decision on the old id resolves to a clean "already resolved" error.
-        const initialReference = await tx.sessionFlag.findUnique({
+        const reference = await tx.sessionFlag.findUnique({
           where: { id: input.flagId },
           select: {
             sessionId: true,
             expected: true,
             observed: true,
+            session: {
+              select: {
+                id: true,
+                mergeGroupId: true,
+              },
+            },
           },
         });
-        if (!initialReference)
+        if (!reference) {
+          await activeManagementActor(tx, ctx.session.user.id);
           throw new TRPCError({
             code: "BAD_REQUEST",
             message: "This flag is already resolved.",
           });
+        }
         if (
-          (initialReference.expected < 0 || initialReference.observed < 0) &&
+          (reference.expected < 0 || reference.observed < 0) &&
           input.action === "DISMISS"
         ) {
           // Approving a submission-warning flag can issue withheld AUTO RED cards
           // and trigger punishment removal, so acquire the full canonical lock DAG
           // before locking session-flag:* and calling syncPunishmentRemoval.
-          await lockEntity(tx, "program:period");
-          await lockUsernameNamespace(tx);
-          // Re-read after period/username fences so a concurrent attendance correction
-          // changing tutorStatus or block membership cannot skip required pre-locks.
-          const reference = await tx.sessionFlag.findUnique({
-            where: { id: input.flagId },
-            select: {
-              sessionId: true,
-              expected: true,
-              observed: true,
-              session: {
-                select: {
-                  id: true,
-                  mergeGroupId: true,
-                },
-              },
-            },
-          });
-          if (!reference)
-            throw new TRPCError({
-              code: "BAD_REQUEST",
-              message: "This flag is already resolved.",
-            });
           const refPrimaryId =
             reference.session.mergeGroupId ?? reference.session.id;
           const refBlockWhere = reference.session.mergeGroupId
@@ -6926,37 +7046,47 @@ export const adminRouter = createTRPCRouter({
           await lockCheckpointActorAndProfiles(tx, ctx.session.user.id, [
             ...ownerIds,
           ]);
-          const liveActor = await tx.user.findUnique({
-            where: { id: ctx.session.user.id },
-            select: {
-              role: true,
-              suspendedAt: true,
-              mergedIntoId: true,
-              recoveryVoidedAt: true,
-            },
+          await activeManagementActor(tx, ctx.session.user.id, false, {
+            prelocked: true,
           });
-          if (
-            !liveActor ||
-            !["ADMIN", "HEAD"].includes(liveActor.role) ||
-            liveActor.suspendedAt ||
-            liveActor.mergedIntoId ||
-            liveActor.recoveryVoidedAt
-          ) {
-            throw new TRPCError({
-              code: "FORBIDDEN",
-              message: "Administrator access required.",
-            });
-          }
           await lockCatalogue(tx);
           await lockSessionPlanning(tx);
+          // Two-phase tutee locking: acquire all student-survey:<email> locks in sorted
+          // email order before any tutee:<id> lock so multi-tutee blocks never invert.
+          const surveys: Array<{
+            tuteeId: string;
+            survey: { id: string; email: string };
+          }> = [];
+          const legacyTuteeIds = new Set<string>();
           for (const tuteeId of lockTuteeIds) {
             if (typeof tx.studentSurvey?.findUnique === "function") {
               const survey = await tx.studentSurvey.findUnique({
                 where: { tuteeId },
                 select: { id: true, email: true },
               });
-              if (survey) await lockStudentRequestReview(tx, survey);
-              else await lockLegacySignupReview(tx, tuteeId);
+              if (survey) surveys.push({ tuteeId, survey });
+              else legacyTuteeIds.add(tuteeId);
+            }
+          }
+          surveys.sort((left, right) => {
+            if (left.survey.email !== right.survey.email) {
+              return left.survey.email < right.survey.email ? -1 : 1;
+            }
+            if (left.survey.id !== right.survey.id) {
+              return left.survey.id < right.survey.id ? -1 : 1;
+            }
+            return left.tuteeId < right.tuteeId
+              ? -1
+              : left.tuteeId > right.tuteeId
+                ? 1
+                : 0;
+          });
+          for (const { survey } of surveys) {
+            await lockStudentRequestReview(tx, survey);
+          }
+          for (const tuteeId of lockTuteeIds) {
+            if (legacyTuteeIds.has(tuteeId)) {
+              await lockLegacySignupReview(tx, tuteeId);
             }
             await lockEntity(tx, `tutee:${tuteeId}`);
           }
@@ -6966,7 +7096,8 @@ export const adminRouter = createTRPCRouter({
             await lockEntity(tx, `session-flag:${sessionId}`);
           }
         } else {
-          await lockEntity(tx, `session-flag:${initialReference.sessionId}`);
+          await activeManagementActor(tx, ctx.session.user.id);
+          await lockEntity(tx, `session-flag:${reference.sessionId}`);
         }
         const flag = await tx.sessionFlag.findUnique({
           where: { id: input.flagId },

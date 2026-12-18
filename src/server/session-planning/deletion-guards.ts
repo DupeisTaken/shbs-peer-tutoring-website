@@ -210,7 +210,36 @@ export async function assertNoPublishedTuteeDeletion(
   tuteeId: string,
   operation: "delete" | "declineSignup" = "delete",
 ) {
-  if (await database.sessionPlanParticipant.count({ where: { tuteeId } }))
+  const [
+    participants,
+    participantExecutions,
+    continuationMembers,
+    tuteeExcuses,
+    planningSuggestions,
+  ] = await Promise.all([
+    database.sessionPlanParticipant.count({ where: { tuteeId } }),
+    typeof database.sessionParticipantExecution?.count === "function"
+      ? database.sessionParticipantExecution.count({ where: { tuteeId } })
+      : 0,
+    typeof database.sessionPlanContinuationMember?.count === "function"
+      ? database.sessionPlanContinuationMember.count({
+          where: { OR: [{ tuteeId }, { sourceTuteeId: tuteeId }] },
+        })
+      : 0,
+    typeof database.sessionTuteeExcuse?.count === "function"
+      ? database.sessionTuteeExcuse.count({ where: { tuteeId } })
+      : 0,
+    typeof database.sessionPlanningSuggestion?.count === "function"
+      ? database.sessionPlanningSuggestion.count({ where: { tuteeId } })
+      : 0,
+  ]);
+  if (
+    participants > 0 ||
+    participantExecutions > 0 ||
+    continuationMembers > 0 ||
+    tuteeExcuses > 0 ||
+    planningSuggestions > 0
+  )
     throw new TRPCError({
       code: "BAD_REQUEST",
       message:

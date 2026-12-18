@@ -2192,7 +2192,7 @@ export async function proposalTargets(
     await lockUsernameNamespace(client);
     const { lockCatalogue } = await import("./qualifications");
     await lockCatalogue(client);
-    await lockEntity(client, `tutee:${fields.tuteeId}`);
+    await lockTuteeReviewAndEntity(client, fields.tuteeId);
     if (fields.expectedUpdatedAt !== undefined) {
       const expectedTime = z.coerce
         .date()
@@ -2292,16 +2292,24 @@ export async function proposalTargets(
     typeof fields.applicationId === "string"
   ) {
     if (!options?.prelockedScope) {
+      if (operation === "admin.assignInterviewers") {
+        await lockEntity(client, "program:period");
+      }
       await lockUsernameNamespace(client);
+    }
+    if (operation === "admin.assignInterviewers") {
+      const { lockCorrectionAssignments } =
+        await import("./recovery/adapters/correction-state");
+      await lockCorrectionAssignments(client);
     }
     if (operation === "tutor.decideInterview") {
       const { lockPolicy } = await import("./policy-acceptance");
       await lockPolicy(client, "tutor-policy");
       const { lockCatalogue } = await import("./qualifications");
       await lockCatalogue(client);
+      const { lockSessionPlanning } = await import("./session-planning");
+      await lockSessionPlanning(client);
     }
-    const { lockSessionPlanning } = await import("./session-planning");
-    await lockSessionPlanning(client);
     const { lockApplicationReview } = await import("./request-invalidity");
     await lockApplicationReview(client, fields.applicationId);
     if (fields.expectedUpdatedAt !== undefined) {
@@ -2322,9 +2330,13 @@ export async function proposalTargets(
     operation === "admin.setApplicationStatus" &&
     typeof fields.id === "string"
   ) {
-    await lockUsernameNamespace(client);
-    const { lockSessionPlanning } = await import("./session-planning");
-    await lockSessionPlanning(client);
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
+    const { lockCorrectionAssignments } =
+      await import("./recovery/adapters/correction-state");
+    await lockCorrectionAssignments(client);
     const { lockApplicationReview } = await import("./request-invalidity");
     await lockApplicationReview(client, fields.id);
     if (fields.expectedUpdatedAt !== undefined) {
@@ -3584,6 +3596,8 @@ const QUEUE_PERIOD_LOCK_OPERATIONS = new Set([
   "admin.createAdjustment",
   "admin.decideTutorRequest",
   "admin.decideCrewRequest",
+  "admin.setApplicationStatus",
+  "admin.assignInterviewers",
   "admin.deleteTimeSlot",
 ]);
 

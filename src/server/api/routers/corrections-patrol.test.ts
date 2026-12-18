@@ -673,9 +673,12 @@ describe("#1288 corrections.correctPatrol room uniqueness and existence validati
       });
       await vi.waitFor(
         async () => {
+          // admin.deleteRoom now acquires identity:username-namespace (advisory)
+          // before Room FOR UPDATE (transactionid), so it serializes behind
+          // correctPatrol on the namespace fence before reaching the room lock.
           const waiting = await db.$queryRaw<{ count: bigint }[]>`
             SELECT count(*) FROM pg_locks
-            WHERE locktype = 'transactionid' AND granted = false
+            WHERE locktype IN ('advisory', 'transactionid') AND granted = false
           `;
           expect(Number(waiting[0]?.count)).toBeGreaterThan(0);
         },

@@ -3,6 +3,7 @@ import {
   inTransaction,
   lockEntity,
   type DomainDb,
+  type TransactionDb,
 } from "~/server/transactions";
 import {
   promoteApplicantToTutorPrelocked,
@@ -20,10 +21,64 @@ import {
   requeueStrandedActiveTermTutees,
   supersededPairingIds,
 } from "~/server/participant-execution";
-import {
-  invalidateSessionPlansForPairings,
-  lockSessionPlanning,
-} from "~/server/session-planning";
+import { invalidateSessionPlansForPairings } from "~/server/session-planning";
+import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
+import { participantOwnerIds } from "~/server/recovery/adapters/participant";
+
+/** Resolve every account-profile lock ID needed before reconciling an application
+ * (both admission promotion candidates AND promoted/grant tutor owners on revocation). */
+export async function resolveApplicationReconcileProfileLockIds(
+  tx: TransactionDb,
+  applicationId: string,
+): Promise<string[]> {
+  const ids = new Set<string>(
+    await resolvePromotionProfileLockIds(tx, applicationId),
+  );
+  if (typeof tx.tutorApplication?.findUnique === "function") {
+    const appSummary = await tx.tutorApplication.findUnique({
+      where: { id: applicationId },
+      select: { promotedTutorId: true },
+    });
+    const grants =
+      typeof tx.registrationCode?.findMany === "function"
+        ? await tx.registrationCode.findMany({
+            where: { applicationId },
+            select: { tutorId: true },
+          })
+        : [];
+    const tutorIds = [
+      ...new Set([
+        ...grants.flatMap((g) => (g.tutorId ? [g.tutorId] : [])),
+        ...(appSummary?.promotedTutorId ? [appSummary.promotedTutorId] : []),
+      ]),
+    ].sort();
+    for (const tutorId of tutorIds) {
+      if (typeof tx.term?.findFirst === "function") {
+        for (const ownerId of await participantOwnerIds(tx, "TUTOR", tutorId)) {
+          ids.add(ownerId);
+        }
+      } else if (typeof tx.user?.findMany === "function") {
+        const owners = await tx.user.findMany({
+          where: {
+            OR: [
+              { tutorId },
+              { retainedTutorProfiles: { some: { tutorId } } },
+            ],
+          },
+          select: { id: true },
+        });
+        for (const owner of owners) ids.add(owner.id);
+      } else if (typeof tx.user?.findUnique === "function") {
+        const owner = await tx.user.findUnique({
+          where: { tutorId },
+          select: { id: true },
+        });
+        if (owner?.id) ids.add(owner.id);
+      }
+    }
+  }
+  return [...ids].sort();
+}
 
 /** Reconcile an application's grant and its inverse in the same transaction as its status. */
 export async function reconcileApplication(
@@ -32,13 +87,14 @@ export async function reconcileApplication(
   issuer?: PromotionIssuer,
 ): Promise<void> {
   await inTransaction(db, async (tx) => {
+    await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
-    const prelockedProfileIds = await resolvePromotionProfileLockIds(
+    const prelockedProfileIds = await resolveApplicationReconcileProfileLockIds(
       tx,
       applicationId,
     );
     await lockAccountProfiles(tx, prelockedProfileIds);
-    await lockSessionPlanning(tx);
+    await lockCorrectionAssignments(tx);
     await reconcileApplicationPrelocked(
       tx,
       applicationId,
@@ -48,9 +104,10 @@ export async function reconcileApplication(
   });
 }
 
-/** Reconcile an application when the caller ALREADY holds username-namespace, sorted
- * account-profile:* + User FOR UPDATE locks for `prelockedProfileIds`, and `lockSessionPlanning`
- * before `lockApplicationReview`. */
+/** Reconcile an application when the caller ALREADY holds canonical global fences
+ * (`program:period` -> `username-namespace` -> sorted `account-profile:*` + `User` locks
+ * covering `prelockedProfileIds` -> `course-catalogue` -> `planned-room-schedule` ->
+ * `session-planning`) before `lockApplicationReview`. */
 export async function reconcileApplicationPrelocked(
   db: DomainDb,
   applicationId: string,
@@ -116,15 +173,25 @@ export async function reconcileApplicationPrelocked(
       })
     )
       return;
-    for (const tutorId of new Set([
-      ...grants.flatMap((g) => (g.tutorId ? [g.tutorId] : [])),
-      ...(app.promotedTutorId ? [app.promotedTutorId] : []),
-    ])) {
-      await tx.tutor.update({
-        where: { id: tutorId },
-        data: { status: "ARCHIVED" },
-      });
-      const superseded = await supersededPairingIds(tx);
+    const tutorIds = [
+      ...new Set([
+        ...grants.flatMap((g) => (g.tutorId ? [g.tutorId] : [])),
+        ...(app.promotedTutorId ? [app.promotedTutorId] : []),
+      ]),
+    ].sort();
+    if (tutorIds.length === 0) return;
+    // Canonical participant order: lock all affected tutors in sorted order
+    // before discovering and locking all affected active-term tutees in sorted order.
+    for (const tutorId of tutorIds) {
+      await lockEntity(tx, `tutor:${tutorId}`);
+    }
+    const superseded = await supersededPairingIds(tx);
+    const linksByTutor = new Map<
+      string,
+      Array<{ pairingId: string; tuteeId: string }>
+    >();
+    const allTuteeIds = new Set<string>();
+    for (const tutorId of tutorIds) {
       const links = await tx.pairingTutee.findMany({
         where: {
           pairing: {
@@ -135,6 +202,20 @@ export async function reconcileApplicationPrelocked(
         },
         select: { pairingId: true, tuteeId: true },
       });
+      linksByTutor.set(tutorId, links);
+      for (const link of links) {
+        allTuteeIds.add(link.tuteeId);
+      }
+    }
+    for (const tuteeId of [...allTuteeIds].sort()) {
+      await lockEntity(tx, `tutee:${tuteeId}`);
+    }
+    for (const tutorId of tutorIds) {
+      await tx.tutor.update({
+        where: { id: tutorId },
+        data: { status: "ARCHIVED" },
+      });
+      const links = linksByTutor.get(tutorId) ?? [];
       const affectedPairingIds = [...new Set(links.map((l) => l.pairingId))];
       if (affectedPairingIds.length > 0) {
         await tx.pairingTutee.deleteMany({

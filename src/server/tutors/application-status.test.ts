@@ -13,8 +13,8 @@ const mocks = vi.hoisted(() => ({
   lockAccountProfiles: vi.fn(async () => {
     mocks.events.push("account-profiles");
   }),
-  lockSessionPlanning: vi.fn(async () => {
-    mocks.events.push("session-planning");
+  lockCorrectionAssignments: vi.fn(async () => {
+    mocks.events.push("correction-assignments");
   }),
   lockApplicationReview: vi.fn(async () => {
     mocks.events.push("application-review");
@@ -40,8 +40,10 @@ vi.mock("~/server/request-invalidity", () => ({
 vi.mock("~/server/imported-records", () => ({
   assertMutableProgramRecords: vi.fn(async () => undefined),
 }));
+vi.mock("~/server/recovery/adapters/correction-state", () => ({
+  lockCorrectionAssignments: mocks.lockCorrectionAssignments,
+}));
 vi.mock("~/server/session-planning", () => ({
-  lockSessionPlanning: mocks.lockSessionPlanning,
   invalidateSessionPlansForPairings: mocks.invalidateSessionPlansForPairings,
 }));
 vi.mock("~/server/transactions", () => ({
@@ -56,7 +58,7 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
   beforeEach(() => {
     mocks.events.length = 0;
     mocks.invalidateSessionPlansForPairings.mockClear();
-    mocks.lockSessionPlanning.mockClear();
+    mocks.lockCorrectionAssignments.mockClear();
     mocks.lockApplicationReview.mockClear();
   });
   it("releases disbanded pairing reservations and applies the canonical surviving-active-pairing predicate", async () => {
@@ -297,7 +299,7 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     expect(tutorUpdate).not.toHaveBeenCalled();
   });
 
-  it("reconcileApplication acquires lockSessionPlanning strictly before lockApplicationReview (#1384)", async () => {
+  it("reconcileApplication acquires lockCorrectionAssignments strictly before lockApplicationReview (#1384)", async () => {
     const tx = {
       tutorApplication: {
         findUniqueOrThrow: vi.fn(async () => ({
@@ -314,13 +316,78 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     await reconcileApplication(tx, "app-lock");
 
     expect(mocks.events.indexOf("account-profiles")).toBeLessThan(
-      mocks.events.indexOf("session-planning"),
+      mocks.events.indexOf("correction-assignments"),
     );
-    expect(mocks.events.indexOf("session-planning")).toBeLessThan(
+    expect(mocks.events.indexOf("correction-assignments")).toBeLessThan(
       mocks.events.indexOf("application-review"),
     );
     expect(mocks.events.indexOf("application-review")).toBeLessThan(
       mocks.events.indexOf("entity:application:app-lock"),
+    );
+  });
+
+  it("locks all affected tutors in sorted order before discovering and locking all affected tutees in sorted order (#1403)", async () => {
+    const { lockEntity } = await import("~/server/transactions");
+    const lockEntityMock = vi.mocked(lockEntity);
+    lockEntityMock.mockClear();
+    const events: string[] = [];
+    lockEntityMock.mockImplementation(async (_tx, key) => {
+      events.push(`lock:${key}`);
+    });
+    const tx = {
+      tutorApplication: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "app-4",
+          type: "INITIAL",
+          status: "REJECTED",
+          email: "tutor@example.test",
+          promotedTutorId: "tutor-z",
+          invalidatedAt: null,
+        })),
+        count: vi.fn(async () => 0),
+      },
+      registrationCode: {
+        findMany: vi.fn(async () => [{ tutorId: "tutor-a" }]),
+        updateMany: vi.fn(async () => ({ count: 0 })),
+      },
+      importedRecordProvenance: { findMany: vi.fn(async () => []) },
+      tutor: {
+        update: vi.fn(async ({ where }: { where: { id: string } }) => {
+          events.push(`tutor.update:${where.id}`);
+          return { id: where.id, status: "ARCHIVED" };
+        }),
+      },
+      pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+      pairingTutee: {
+        findMany: vi.fn(async ({ where }: { where: { pairing: { tutorId: string } } }) => {
+          events.push(`pairingTutee.findMany:${where.pairing.tutorId}`);
+          return where.pairing.tutorId === "tutor-a"
+            ? [{ pairingId: "p-a", tuteeId: "tutee-z" }]
+            : [{ pairingId: "p-z", tuteeId: "tutee-a" }];
+        }),
+        deleteMany: vi.fn(async ({ where }: { where: { pairingId: { in: string[] } } }) => {
+          events.push(`pairingTutee.deleteMany:${where.pairingId.in.join(",")}`);
+          return { count: 1 };
+        }),
+      },
+      pairing: { findMany: vi.fn(async () => []), updateMany: vi.fn(async () => ({ count: 0 })) },
+      pairingGroup: { deleteMany: vi.fn(async () => ({ count: 0 })) },
+      tutee: { updateMany: vi.fn(async () => ({ count: 1 })) },
+    } as unknown as DomainDb;
+
+    await reconcileApplicationPrelocked(tx, "app-4", []);
+
+    expect(events.slice(0, 7)).toEqual([
+      "lock:application:app-4",
+      "lock:tutor:tutor-a",
+      "lock:tutor:tutor-z",
+      "pairingTutee.findMany:tutor-a",
+      "pairingTutee.findMany:tutor-z",
+      "lock:tutee:tutee-a",
+      "lock:tutee:tutee-z",
+    ]);
+    expect(events.indexOf("lock:tutee:tutee-z")).toBeLessThan(
+      events.indexOf("tutor.update:tutor-a"),
     );
   });
 });

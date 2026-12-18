@@ -1300,7 +1300,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
     },
   );
 
-  it("admin.assignInterviewers respects prelockedScope without acquiring tutor-policy or course-catalogue", async () => {
+  it("admin.assignInterviewers respects prelockedScope and acquires course-catalogue -> planned-room-schedule -> session-planning before interview:<id> without tutor-policy (#1403)", async () => {
     const db = makeSyntheticDb();
     const { appId, updatedAt } = seedInterviewFixture({ accept: true });
 
@@ -1323,8 +1323,10 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       { prelockedScope: false },
     );
     expect(state.events).toEqual([
+      "lock:program:period",
       "lock:identity:username-namespace",
       "guard:username-namespace",
+      "lock:course-catalogue",
       "lock:planned-room-schedule",
       "lock:session-planning",
       `lock:interview:${appId}`,
@@ -1344,6 +1346,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       { prelockedScope: true },
     );
     expect(state.events).toEqual([
+      "lock:course-catalogue",
       "lock:planned-room-schedule",
       "lock:session-planning",
       `lock:interview:${appId}`,
