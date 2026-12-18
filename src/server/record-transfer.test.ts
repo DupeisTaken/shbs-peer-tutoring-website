@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
-import { recordCsv, type TransferFile } from "~/lib/record-transfer";
+import {
+  parseRecordCsv,
+  recordCsv,
+  type TransferFile,
+} from "~/lib/record-transfer";
 import type { TransactionDb } from "~/server/transactions";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -9,6 +15,7 @@ import { createCaller } from "~/server/api/root";
 import type { db as appDb } from "~/server/db";
 import {
   applyRecords,
+  exportRecords,
   lockRecordTransferUserProfiles,
   previewTicket,
   RECORD_TABLES,
@@ -118,6 +125,7 @@ const TEST_SCHEMA: ColumnMeta[] = [
   col("Session", "pairingId"),
   col("Session", "tutorId"),
   col("Session", "mergeGroupId", { nullable: true }),
+  col("Session", "planningCohortId", { nullable: true }),
   col("SessionTutee", "sessionId", { primary: true }),
   col("SessionTutee", "tuteeId", { primary: true }),
   col("SessionTutee", "status", {
@@ -284,12 +292,23 @@ const TEST_SCHEMA: ColumnMeta[] = [
   col("DisciplinaryCard", "id", { primary: true }),
   col("DisciplinaryCard", "tuteeId"),
   col("DisciplinaryCard", "color", { enumValues: ["YELLOW", "RED"] }),
+  col("DisciplinaryCard", "source", {
+    defaulted: true,
+    enumValues: ["TUTOR", "AUTO"],
+  }),
+  col("DisciplinaryCard", "reason", { nullable: true }),
   col("DisciplinaryCard", "reviewStatus", {
     defaulted: true,
     enumValues: ["PENDING", "VALID", "INVALID"],
   }),
+  col("DisciplinaryCard", "reviewNote", { nullable: true }),
+  col("DisciplinaryCard", "reviewedAt", { type: "timestamp", nullable: true }),
   col("DisciplinaryCard", "reviewedById", { nullable: true }),
+  col("DisciplinaryCard", "issuedByTutorId", { nullable: true }),
   col("DisciplinaryCard", "sessionId", { nullable: true }),
+  col("DisciplinaryCard", "excuseId", { nullable: true }),
+  col("DisciplinaryCard", "createdAt", { type: "timestamp", defaulted: true }),
+  col("DisciplinaryCard", "updatedAt", { type: "timestamp", defaulted: true }),
   col("PolicyAcceptance", "id", { primary: true }),
   col("PolicyAcceptance", "userId"),
   col("PolicyAcceptance", "slug"),
@@ -425,6 +444,9 @@ type MockState = {
       reviewStatus: string;
       tutee: { status: string };
       session?: { pairing: { term: { active: boolean } } } | null;
+      excuse?: {
+        cohort: { plan: { term: { active: boolean } } };
+      } | null;
     }
   >;
   academicProfiles?: Record<
@@ -438,6 +460,8 @@ type MockState = {
   >;
   announcements?: Record<string, { id: string; active: boolean }>;
   existingMatch?: (table: string, rowJson: Record<string, unknown>) => { matches: boolean }[];
+  schemaColumns?: ColumnMeta[];
+  exportRows?: Partial<Record<string, Record<string, unknown>[]>>;
 };
 
 function createMockTx(state: MockState = {}) {
@@ -506,6 +530,11 @@ function createMockTx(state: MockState = {}) {
         if (tableMatch && jsonArg) {
           const tbl = tableMatch[1]!;
           const parsedRow = JSON.parse(jsonArg) as Record<string, unknown>;
+          if (tbl === "DisciplinaryCard" && parsedRow.excuseId != null) {
+            throw new Error(
+              'insert or update on table "DisciplinaryCard" violates foreign key constraint "DisciplinaryCard_excuseId_fkey" (23503)',
+            );
+          }
           insertedSqlPayloads.push({
             table: tbl,
             row: parsedRow,
@@ -587,7 +616,26 @@ function createMockTx(state: MockState = {}) {
       const text = sqlText(query);
       const values = sqlValues(query, rest);
       if (text.includes("FROM pg_attribute")) {
-        return TEST_SCHEMA;
+        return state.schemaColumns ?? TEST_SCHEMA;
+      }
+      if (text.includes("SELECT to_jsonb(records) AS row")) {
+        const exportMatch =
+          /FROM \(SELECT ([\s\S]+?) FROM "([^"]+)" ORDER BY/.exec(text);
+        if (exportMatch) {
+          const selectedCols = [
+            ...new Set(
+              [...exportMatch[1]!.matchAll(/"([^"]+)"/g)].map((m) => m[1]!),
+            ),
+          ];
+          const tbl = exportMatch[2]!;
+          const sourceRows = state.exportRows?.[tbl] ?? [];
+          return sourceRows.map((sourceRow) => ({
+            row: Object.fromEntries(
+              selectedCols.map((name) => [name, sourceRow[name] ?? null]),
+            ),
+          }));
+        }
+        return [];
       }
       if (text.includes('FROM "User" WHERE id =') && text.includes("FOR UPDATE")) {
         events.push(`user-for-update:${String(values[0])}`);
@@ -3420,5 +3468,410 @@ describe("Issue #1311: historical target boundary guards for LegacySignupDecline
     );
     expect(summary.every((s) => s.created === 0 && s.skipped === 1)).toBe(true);
     expect(mock.insertedSqlPayloads).toHaveLength(0);
+  });
+});
+
+describe("Issue #1359: DisciplinaryCard.excuseId exclusion, round-trip import, active-term excuse guard, and RECORD_TABLES FK parity", () => {
+  const createdTs = "2024-10-15T14:30:00.000Z";
+  const updatedTs = "2024-10-15T14:35:00.000Z";
+  // PostgreSQL to_jsonb(timestamp without time zone) omits the trailing Z.
+  const pgCreatedTs = "2024-10-15T14:30:00";
+  const pgUpdatedTs = "2024-10-15T14:35:00";
+
+  it("omits DisciplinaryCard.excuseId and Session.planningCohortId from exported templates and excludes operational excuse/planning tables", async () => {
+    const mock = createMockTx();
+    const exported = await exportRecords(mock.db, true);
+
+    expect(
+      exported.files.some((entry) =>
+        /^SessionTuteeExcuse\.csv$|^SessionPlan/.test(entry.name),
+      ),
+    ).toBe(false);
+
+    const cardFile = exported.files.find(
+      (entry) => entry.name === "DisciplinaryCard.csv",
+    );
+    expect(cardFile).toBeDefined();
+    const [cardHeader] = parseRecordCsv(cardFile!.text);
+    expect(cardHeader).toBeDefined();
+    expect(cardHeader).not.toContain("excuseId");
+    expect(cardHeader).toEqual(
+      expect.arrayContaining([
+        "id",
+        "tuteeId",
+        "color",
+        "source",
+        "reason",
+        "reviewStatus",
+        "sessionId",
+        "createdAt",
+        "updatedAt",
+      ]),
+    );
+
+    const sessionFile = exported.files.find(
+      (entry) => entry.name === "Session.csv",
+    );
+    expect(sessionFile).toBeDefined();
+    const [sessionHeader] = parseRecordCsv(sessionFile!.text);
+    expect(sessionHeader).not.toContain("planningCohortId");
+  });
+
+  it("round-trips an auto-issued excuse DisciplinaryCard without FK violations, omitting excuseId and preserving card fields and timestamps", async () => {
+    const representedTables = new Set(TEST_SCHEMA.map((column) => column.table));
+    const fullExportSchema: ColumnMeta[] = [
+      ...TEST_SCHEMA,
+      ...RECORD_TABLES.filter((table) => !representedTables.has(table)).map(
+        (table) => col(table, "id", { primary: true }),
+      ),
+    ];
+    const sourceMock = createMockTx({
+      schemaColumns: fullExportSchema,
+      exportRows: {
+        Tutee: [
+          {
+            id: "tutee-excused",
+            englishName: "Past Excused Learner",
+            email: "past.excused@example.test",
+            intakeTermId: "past-term",
+            status: "INACTIVE",
+          },
+        ],
+        DisciplinaryCard: [
+          {
+            id: "card-auto-excuse-1",
+            tuteeId: "tutee-excused",
+            color: "RED",
+            source: "AUTO",
+            reason: "Automatic red card after 3 excused absences",
+            reviewStatus: "VALID",
+            reviewNote: null,
+            reviewedAt: null,
+            reviewedById: null,
+            issuedByTutorId: null,
+            sessionId: null,
+            excuseId: "live-excuse-999",
+            createdAt: pgCreatedTs,
+            updatedAt: pgUpdatedTs,
+          },
+        ],
+      },
+    });
+
+    const exported = await exportRecords(sourceMock.db, false);
+    const exportedCardFile = exported.files.find(
+      (entry) => entry.name === "DisciplinaryCard.csv",
+    )!;
+    const exportedTuteeFile = exported.files.find(
+      (entry) => entry.name === "Tutee.csv",
+    )!;
+
+    const [header, dataRow] = parseRecordCsv(exportedCardFile.text);
+    expect(header).not.toContain("excuseId");
+    expect(exportedCardFile.text).not.toContain("excuseId");
+    expect(exportedCardFile.text).not.toContain("live-excuse-999");
+    expect(dataRow).toBeDefined();
+
+    // Import into a clean target database that has NO SessionTuteeExcuse rows.
+    const targetMock = createMockTx({
+      terms: {
+        "past-term": {
+          id: "past-term",
+          active: false,
+          schoolYear: "24-25",
+          quarter: "Q1",
+        },
+      },
+    });
+    const summary = await applyRecords(
+      targetMock.db,
+      [exportedTuteeFile, exportedCardFile],
+      { prelockedUsers: true },
+    );
+
+    expect(summary).toEqual([
+      { table: "Tutee", created: 1, skipped: 0 },
+      { table: "DisciplinaryCard", created: 1, skipped: 0 },
+    ]);
+    const insertedCard = targetMock.insertedSqlPayloads.find(
+      (payload) => payload.table === "DisciplinaryCard",
+    );
+    expect(insertedCard).toBeDefined();
+    expect(insertedCard!.row).not.toHaveProperty("excuseId");
+    expect(insertedCard!.row).toMatchObject({
+      id: "card-auto-excuse-1",
+      tuteeId: "tutee-excused",
+      color: "RED",
+      source: "AUTO",
+      reason: "Automatic red card after 3 excused absences",
+      reviewStatus: "VALID",
+      sessionId: null,
+      createdAt: createdTs,
+      updatedAt: updatedTs,
+    });
+
+    // Re-importing the exported CSV into a DB where the card already exists skips idempotently.
+    let matchedRowCandidate: Record<string, unknown> | null = null;
+    const retryMock = createMockTx({
+      existingMatch: (tbl, candidate) => {
+        if (tbl === "DisciplinaryCard") matchedRowCandidate = candidate;
+        return [{ matches: true }];
+      },
+    });
+    const retrySummary = await applyRecords(
+      retryMock.db,
+      [exportedCardFile],
+      { prelockedUsers: true },
+    );
+    expect(retrySummary).toEqual([
+      { table: "DisciplinaryCard", created: 0, skipped: 1 },
+    ]);
+    expect(retryMock.insertedSqlPayloads).toHaveLength(0);
+    expect(matchedRowCandidate).not.toBeNull();
+    expect(matchedRowCandidate).not.toHaveProperty("excuseId");
+  });
+
+  it.each([
+    ["non-null excuseId", "excuse-live-1"],
+    ["null excuseId (\\N)", null],
+    ["empty excuseId", ""],
+  ])(
+    "rejects legacy or crafted DisciplinaryCard.csv containing an excuseId column (%s)",
+    async (_label, excuseIdValue) => {
+      const mock = createMockTx({
+        tutees: {
+          "past-tutee": { id: "past-tutee", status: "INACTIVE" },
+        },
+      });
+      await expect(
+        applyRecords(
+          mock.db,
+          [
+            file("DisciplinaryCard", [
+              {
+                id: "crafted-card",
+                tuteeId: "past-tutee",
+                color: "RED",
+                source: "AUTO",
+                reason: "Auto red card",
+                reviewStatus: "VALID",
+                excuseId: excuseIdValue,
+              },
+            ]),
+          ],
+          { prelockedUsers: true },
+        ),
+      ).rejects.toThrow(/unknown or duplicate columns/);
+      expect(mock.insertedSqlPayloads).toHaveLength(0);
+    },
+  );
+
+  it("matches Session.planningCohortId rejection convention for crafted Session.csv", async () => {
+    const mock = createMockTx({});
+    await expect(
+      applyRecords(
+        mock.db,
+        [
+          file("Session", [
+            {
+              id: "crafted-session",
+              planningCohortId: "live-cohort-1",
+            },
+          ]),
+        ],
+        { prelockedUsers: true },
+      ),
+    ).rejects.toThrow(/unknown or duplicate columns/);
+    expect(mock.insertedSqlPayloads).toHaveLength(0);
+  });
+
+  it("rejects StudentAppeal targeting a DisciplinaryCard linked to an active-term excuse, and allows inactive-term excuse cards", async () => {
+    const activeMock = createMockTx({
+      tutees: {
+        "past-tutee": { id: "past-tutee", status: "INACTIVE" },
+      },
+      cards: {
+        "active-excuse-card": {
+          id: "active-excuse-card",
+          tuteeId: "past-tutee",
+          reviewStatus: "VALID",
+          tutee: { status: "INACTIVE" },
+          session: null,
+          excuse: {
+            cohort: { plan: { term: { active: true } } },
+          },
+        },
+      },
+    });
+    await expect(
+      applyRecords(
+        activeMock.db,
+        [
+          file("StudentAppeal", [
+            {
+              id: "appeal-active-excuse",
+              studentId: "past-tutee",
+              cardId: "active-excuse-card",
+              body: "Appeal against active-term excuse card",
+              state: "REJECTED",
+            },
+          ]),
+        ],
+        { prelockedUsers: true },
+      ),
+    ).rejects.toThrow(/active term/i);
+    expect(activeMock.insertedSqlPayloads).toHaveLength(0);
+
+    const inactiveMock = createMockTx({
+      tutees: {
+        "past-tutee": { id: "past-tutee", status: "INACTIVE" },
+      },
+      cards: {
+        "past-excuse-card": {
+          id: "past-excuse-card",
+          tuteeId: "past-tutee",
+          reviewStatus: "VALID",
+          tutee: { status: "INACTIVE" },
+          session: null,
+          excuse: {
+            cohort: { plan: { term: { active: false } } },
+          },
+        },
+      },
+    });
+    const summary = await applyRecords(
+      inactiveMock.db,
+      [
+        file("StudentAppeal", [
+          {
+            id: "appeal-past-excuse",
+            studentId: "past-tutee",
+            cardId: "past-excuse-card",
+            body: "Appeal against past-term excuse card",
+            state: "REJECTED",
+          },
+        ]),
+      ],
+      { prelockedUsers: true },
+    );
+    expect(summary).toEqual([
+      { table: "StudentAppeal", created: 1, skipped: 0 },
+    ]);
+  });
+
+  it("omits every Prisma FK column on RECORD_TABLES that points to a table excluded from RECORD_TABLES", async () => {
+    const schemaSource = readFileSync(
+      resolve(process.cwd(), "prisma/schema.prisma"),
+      "utf8",
+    );
+    const modelBodies = new Map<string, string>();
+    for (const match of schemaSource.matchAll(
+      /model\s+(\w+)\s*\{([\s\S]*?)\n\}/g,
+    )) {
+      modelBodies.set(match[1]!, match[2]!);
+    }
+    const enumNames = new Set(
+      [...schemaSource.matchAll(/enum\s+(\w+)\s*\{/g)].map((m) => m[1]!),
+    );
+    const scalarTypes = new Set([
+      "String",
+      "Int",
+      "BigInt",
+      "Float",
+      "Boolean",
+      "DateTime",
+      "Json",
+      "Bytes",
+    ]);
+    const recordTableSet = new Set<string>(RECORD_TABLES);
+    const schemaColumns: ColumnMeta[] = [];
+    const excludedFks: { table: string; column: string; target: string }[] = [];
+
+    for (const table of RECORD_TABLES) {
+      const body = modelBodies.get(table);
+      expect(body, `Prisma model ${table} must exist`).toBeDefined();
+      const lines = body!
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith("//"));
+
+      const compositePk = new Set<string>();
+      for (const line of lines) {
+        const idMatch = /^@@id\(\[([^\]]+)\]\)/.exec(line);
+        if (idMatch) {
+          for (const key of idMatch[1]!.split(",")) {
+            compositePk.add(key.trim());
+          }
+        }
+      }
+
+      for (const line of lines) {
+        if (line.startsWith("@@")) continue;
+        const relMatch =
+          /^(\w+)\s+(\w+)\??\s+.*@relation\(([^)]*)\)/.exec(line);
+        if (relMatch?.[3]?.includes("fields:")) {
+          const targetModel = relMatch[2]!;
+          const fieldsMatch = /fields:\s*\[([^\]]+)\]/.exec(relMatch[3]);
+          if (fieldsMatch && !recordTableSet.has(targetModel)) {
+            for (const fkCol of fieldsMatch[1]!.split(",")) {
+              excludedFks.push({
+                table,
+                column: fkCol.trim(),
+                target: targetModel,
+              });
+            }
+          }
+          continue;
+        }
+        const fieldMatch = /^(\w+)\s+(\w+)(\[\])?(\?)?/.exec(line);
+        if (!fieldMatch) continue;
+        const [, name, rawType, isList, isOptional] = fieldMatch;
+        if (!scalarTypes.has(rawType!) && !enumNames.has(rawType!)) continue;
+        schemaColumns.push(
+          col(table, name!, {
+            type: isList ? "_text" : rawType === "DateTime" ? "timestamp" : "text",
+            nullable: Boolean(isOptional),
+            defaulted: line.includes("@default("),
+            primary: line.includes("@id") || compositePk.has(name!),
+          }),
+        );
+      }
+    }
+
+    // Confirm the schema parser actually discovered the expected excluded-table FKs.
+    expect(excludedFks).toEqual(
+      expect.arrayContaining([
+        {
+          table: "DisciplinaryCard",
+          column: "excuseId",
+          target: "SessionTuteeExcuse",
+        },
+        {
+          table: "Session",
+          column: "planningCohortId",
+          target: "SessionPlanCohort",
+        },
+        { table: "User", column: "personId", target: "Person" },
+        { table: "Tutor", column: "personId", target: "Person" },
+        { table: "Tutee", column: "personId", target: "Person" },
+      ]),
+    );
+
+    const mock = createMockTx({ schemaColumns });
+    const exported = await exportRecords(mock.db, true);
+    const headersByTable = new Map(
+      exported.files.map((entry) => [
+        entry.name.slice(0, -4),
+        parseRecordCsv(entry.text)[0] ?? [],
+      ]),
+    );
+
+    for (const { table, column, target } of excludedFks) {
+      const header = headersByTable.get(table) ?? [];
+      expect(
+        header,
+        `${table}.${column} references excluded model ${target} and must be omitted by catalogue(tx)`,
+      ).not.toContain(column);
+    }
   });
 });

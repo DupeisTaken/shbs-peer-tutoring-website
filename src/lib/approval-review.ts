@@ -655,6 +655,8 @@ export function approvalReview(
     }
   // Surface the reason/type of an underlying request beside its identity, rather
   // than forcing the reviewer into the full evidence disclosure to find its intent.
+  const hasContextValue = (value: unknown) =>
+    value !== undefined && value !== null && value !== "";
   if (
     kind === "action" &&
     primary &&
@@ -662,16 +664,38 @@ export function approvalReview(
       Object.hasOwn(input, key),
     )
   ) {
-    for (const key of ["kind", "reason"]) {
-      if (
-        primary[key] !== undefined &&
-        primary[key] !== null &&
-        primary[key] !== ""
-      )
-        context.push({
-          key: key === "reason" ? "originalReason" : key,
-          value: primary[key],
-        });
+    if (hasContextValue(primary.kind)) {
+      context.push({ key: "kind", value: primary.kind });
+    }
+    const reasonKeys =
+      table === "StudentAppeal"
+        ? (["body", "reason"] as const)
+        : table === "AccountAppeal" || table === "CrewApplication"
+          ? (["message", "reason"] as const)
+          : (["reason", "body", "message"] as const);
+    const originalReason = reasonKeys
+      .map((key) => primary[key])
+      .find(hasContextValue);
+    if (originalReason !== undefined) {
+      context.push({ key: "originalReason", value: originalReason });
+    }
+  }
+  // Surface a disciplinary card's immutable issuance facts beside its review edit.
+  if (operation === "admin.reviewCard" && primary) {
+    if (hasContextValue(primary.color)) {
+      context.push({ key: "color", value: primary.color });
+    } else if (hasContextValue(primary.kind)) {
+      context.push({ key: "kind", value: primary.kind });
+    }
+    if (hasContextValue(primary.source)) {
+      context.push({ key: "source", value: primary.source });
+    }
+    const issuedAt = [primary.createdAt, primary.issuedAt].find(hasContextValue);
+    if (issuedAt !== undefined) {
+      context.push({ key: "createdAt", value: issuedAt });
+    }
+    if (hasContextValue(primary.reason)) {
+      context.push({ key: "originalReason", value: primary.reason });
     }
   }
   const removed =
