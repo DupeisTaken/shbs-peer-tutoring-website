@@ -1,12 +1,32 @@
 import type { DomainDb } from "~/server/transactions";
 import type { AnnouncementCandidate } from "~/lib/announcement-recipients";
 
+/** Eligible tutors for new announcements: ACTIVE tutors without a linked account,
+ * or linked to a live, non-departed, non-revoked, non-VIEWER account. */
+export const eligibleAnnouncementTutorWhere = {
+  status: "ACTIVE" as const,
+  OR: [
+    { user: null },
+    {
+      user: {
+        role: { not: "VIEWER" as const },
+        tutorAccessRevoked: false,
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        OR: [{ schoolDeparture: null }, { schoolDeparture: { reason: null } }],
+      },
+    },
+  ],
+};
+
 /** Minimized roster projection; active tutees are unique ACTIVE students in the active term. */
 export async function announcementCandidates(
   db: DomainDb,
 ): Promise<AnnouncementCandidate[]> {
   const [tutors, qualifications, subjects] = await Promise.all([
     db.tutor.findMany({
+      where: eligibleAnnouncementTutorWhere,
       orderBy: { englishName: "asc" },
       select: {
         id: true,

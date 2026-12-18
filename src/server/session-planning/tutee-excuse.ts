@@ -2,14 +2,22 @@ import { TRPCError } from "@trpc/server";
 import {
   classifyTuteeExcuseSubmission,
   countEffectiveExcusedAbsenceKeys,
+  filterPlanSubjectsForTutees,
   formatExcuseAutoRedCardReason,
   isActiveTuteeExcuse,
   isEffectiveTuteeExcuse,
   planExcuseAutoRedCard,
   selectAutoExcuseCardsToInvalidateOnRevocation,
   type AutoExcuseCardSnapshot,
+  type PlanAssignmentSubjectSource,
+  type PlanContinuationMemberSource,
   type TuteeExcuseCountRecord,
 } from "~/lib/tutee-excuse";
+export {
+  filterPlanSubjectsForTutees,
+  type PlanAssignmentSubjectSource,
+  type PlanContinuationMemberSource,
+};
 import {
   REDS_FOR_REMOVAL,
   standingFromCounts,
@@ -1043,7 +1051,16 @@ export async function excuseTuteeSession(
         plan: {
           include: {
             term: { select: { active: true } },
-            assignments: true,
+            assignments: {
+              orderBy: [
+                { primary: "desc" },
+                { subject: "asc" },
+                { pairingId: "asc" },
+              ],
+            },
+            continuationMembers: {
+              select: { pairingId: true, tuteeId: true, releasedAt: true },
+            },
             tutor: { include: { user: true } },
           },
         },
@@ -1205,9 +1222,18 @@ export async function excuseTuteeSession(
       data: { version: { increment: 1 } },
     });
 
+    const subjectTuteeIds = [
+      ...new Set([
+        matchedParticipant.tuteeId,
+        ...(await executionSourceIds(tx, "TUTEE", execTuteeId)),
+      ]),
+    ];
     const subjects =
-      [...new Set(cohort.plan.assignments.map((a) => a.subject))].join(" + ") ||
-      "Tutoring";
+      filterPlanSubjectsForTutees(
+        cohort.plan.assignments,
+        subjectTuteeIds,
+        cohort.plan.continuationMembers,
+      ).join(" + ") || "Tutoring";
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(cohort.startsAt, timeZone, "en");
     const whenZh = notificationInstant(cohort.startsAt, timeZone, "zh");
@@ -1313,7 +1339,16 @@ export async function cancelTuteeSessionExcuse(
         plan: {
           include: {
             term: { select: { active: true } },
-            assignments: true,
+            assignments: {
+              orderBy: [
+                { primary: "desc" },
+                { subject: "asc" },
+                { pairingId: "asc" },
+              ],
+            },
+            continuationMembers: {
+              select: { pairingId: true, tuteeId: true, releasedAt: true },
+            },
             tutor: { include: { user: true } },
           },
         },
@@ -1435,9 +1470,18 @@ export async function cancelTuteeSessionExcuse(
       });
     }
 
+    const subjectTuteeIds = [
+      ...new Set([
+        matchedParticipant.tuteeId,
+        ...(await executionSourceIds(tx, "TUTEE", execTuteeId)),
+      ]),
+    ];
     const subjects =
-      [...new Set(cohort.plan.assignments.map((a) => a.subject))].join(" + ") ||
-      "Tutoring";
+      filterPlanSubjectsForTutees(
+        cohort.plan.assignments,
+        subjectTuteeIds,
+        cohort.plan.continuationMembers,
+      ).join(" + ") || "Tutoring";
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(cohort.startsAt, timeZone, "en");
     const whenZh = notificationInstant(cohort.startsAt, timeZone, "zh");
@@ -1641,7 +1685,16 @@ export async function reviewTuteeSessionExcuse(
             plan: {
               include: {
                 term: { select: { active: true } },
-                assignments: true,
+                assignments: {
+                  orderBy: [
+                    { primary: "desc" },
+                    { subject: "asc" },
+                    { pairingId: "asc" },
+                  ],
+                },
+                continuationMembers: {
+                  select: { pairingId: true, tuteeId: true, releasedAt: true },
+                },
                 tutor: true,
               },
             },
@@ -1750,13 +1803,22 @@ export async function reviewTuteeSessionExcuse(
       data: { version: { increment: 1 } },
     });
 
-    const subjects =
-      [...new Set(excuse.cohort.plan.assignments.map((a) => a.subject))].join(
-        " + ",
-      ) || "Tutoring";
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(excuse.cohort.startsAt, timeZone, "en");
     const whenZh = notificationInstant(excuse.cohort.startsAt, timeZone, "zh");
+    const subjectTuteeIds = [
+      ...new Set([
+        excuse.tuteeId,
+        matchedReviewParticipant.participant.tuteeId,
+        ...(await executionSourceIds(tx, "TUTEE", execTuteeId)),
+      ]),
+    ];
+    const subjects =
+      filterPlanSubjectsForTutees(
+        excuse.cohort.plan.assignments,
+        subjectTuteeIds,
+        excuse.cohort.plan.continuationMembers,
+      ).join(" + ") || "Tutoring";
     const recipients = await notificationTuteeRecipients(tx, [
       ...new Set([
         excuse.tuteeId,

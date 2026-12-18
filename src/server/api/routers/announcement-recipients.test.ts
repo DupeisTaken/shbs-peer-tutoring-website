@@ -22,9 +22,22 @@ function fixture(
           id: "actor", role, tutorId, suspendedAt: null, name: "Test",
           mergedIntoId: null, recoveryVoidedAt: null, historyAccessRevision: 7,
         })),
-      findMany: vi.fn().mockResolvedValue([{ id: "student-a", tutorId: "a" }]),
+      findMany: vi.fn().mockResolvedValue([
+        {
+          id: "student-a",
+          role: "TUTOR",
+          tutorId: "a",
+          tutorAccessRevoked: false,
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          schoolDeparture: null,
+          tutor: { status: "ACTIVE" },
+        },
+      ]),
     },
     tutor: {
+      findUnique: vi.fn().mockResolvedValue({ status: "ACTIVE" }),
       findMany: vi.fn().mockResolvedValue([
         {
           id: "a",
@@ -103,9 +116,28 @@ describe("announcement publication and access", () => {
     });
     expect(mock.user.findMany.mock.calls[0]?.[0]).toMatchObject({
       where: {
-        OR: [
-          { tutorId: { in: ["a"] } },
-          { role: { in: ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] } },
+        id: { not: "actor" },
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        AND: [
+          {
+            OR: [
+              { schoolDeparture: null },
+              { schoolDeparture: { reason: null } },
+            ],
+          },
+          {
+            OR: [
+              {
+                tutorId: { in: ["a"] },
+                role: { not: "VIEWER" },
+                tutorAccessRevoked: false,
+                tutor: { status: "ACTIVE" },
+              },
+              { role: { in: ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] } },
+            ],
+          },
         ],
       },
     });
@@ -223,5 +255,189 @@ describe("announcement publication and access", () => {
         recipientTutorIds: [],
       },
     });
+  });
+
+  it("routes dual-role revoked/inactive staff and viewers to /admin/announcements and excludes departed, revoked, inactive, suspended, merged, and voided accounts (#1399)", async () => {
+    const { caller, mock } = fixture();
+    const base = {
+      suspendedAt: null as Date | null,
+      mergedIntoId: null as string | null,
+      recoveryVoidedAt: null as Date | null,
+      schoolDeparture: null as { reason: string | null } | null,
+      tutorAccessRevoked: false,
+      tutor: { status: "ACTIVE" } as { status: string } | null,
+    };
+    mock.user.findMany.mockResolvedValue([
+      // Eligible tutor recipients -> /dashboard
+      { ...base, id: "active-tutor", role: "TUTOR", tutorId: "a" },
+      {
+        ...base,
+        id: "returned-tutor",
+        role: "TUTOR",
+        tutorId: "b",
+        schoolDeparture: { reason: null },
+      },
+      { ...base, id: "active-admin-tutor", role: "ADMIN", tutorId: "a" },
+      // Eligible management/observer recipients -> /admin/announcements
+      {
+        ...base,
+        id: "admin-revoked-tutor",
+        role: "ADMIN",
+        tutorId: "a",
+        tutorAccessRevoked: true,
+      },
+      {
+        ...base,
+        id: "admin-inactive-tutor",
+        role: "ADMIN",
+        tutorId: "a",
+        tutor: { status: "OPTED_OUT" },
+      },
+      {
+        ...base,
+        id: "viewer-with-tutor",
+        role: "VIEWER",
+        tutorId: "a",
+      },
+      {
+        ...base,
+        id: "returned-viewer",
+        role: "VIEWER",
+        tutorId: null,
+        tutor: null,
+        schoolDeparture: { reason: null },
+      },
+      {
+        ...base,
+        id: "active-coordinator",
+        role: "COORDINATOR",
+        tutorId: null,
+        tutor: null,
+      },
+      // Ineligible accounts -> MUST receive neither notification
+      {
+        ...base,
+        id: "revoked-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        tutorAccessRevoked: true,
+      },
+      {
+        ...base,
+        id: "revoked-student",
+        role: "STUDENT",
+        tutorId: "a",
+        tutorAccessRevoked: true,
+      },
+      {
+        ...base,
+        id: "archived-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        tutor: { status: "ARCHIVED" },
+      },
+      {
+        ...base,
+        id: "opted-out-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        tutor: { status: "OPTED_OUT" },
+      },
+      {
+        ...base,
+        id: "graduated-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        tutor: { status: "GRADUATED" },
+      },
+      {
+        ...base,
+        id: "transferred-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        tutor: { status: "TRANSFERRED" },
+      },
+      {
+        ...base,
+        id: "departed-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        schoolDeparture: { reason: "GRADUATED" },
+      },
+      {
+        ...base,
+        id: "departed-viewer",
+        role: "VIEWER",
+        tutorId: null,
+        tutor: null,
+        schoolDeparture: { reason: "GRADUATED" },
+      },
+      {
+        ...base,
+        id: "departed-admin",
+        role: "ADMIN",
+        tutorId: null,
+        tutor: null,
+        schoolDeparture: { reason: "TRANSFERRED" },
+      },
+      {
+        ...base,
+        id: "suspended-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        suspendedAt: new Date(),
+      },
+      {
+        ...base,
+        id: "suspended-admin",
+        role: "ADMIN",
+        tutorId: null,
+        tutor: null,
+        suspendedAt: new Date(),
+      },
+      {
+        ...base,
+        id: "merged-admin",
+        role: "ADMIN",
+        tutorId: null,
+        tutor: null,
+        mergedIntoId: "survivor",
+      },
+      {
+        ...base,
+        id: "voided-tutor",
+        role: "TUTOR",
+        tutorId: "a",
+        recoveryVoidedAt: new Date(),
+      },
+    ]);
+
+    await caller.admin.createAnnouncement({
+      title: "Team Notice",
+      body: "Confidential body",
+    });
+
+    const delivered = mock.notification.createMany.mock.calls.flatMap(
+      (call) =>
+        (call[0] as { data: Array<{ userId: string; link: string }> }).data,
+    );
+    const byLink = (link: string) =>
+      delivered
+        .filter((row) => row.link === link)
+        .map((row) => row.userId)
+        .sort();
+    expect(byLink("/dashboard")).toEqual([
+      "active-admin-tutor",
+      "active-tutor",
+      "returned-tutor",
+    ]);
+    expect(byLink("/admin/announcements")).toEqual([
+      "active-coordinator",
+      "admin-inactive-tutor",
+      "admin-revoked-tutor",
+      "returned-viewer",
+      "viewer-with-tutor",
+    ]);
+    expect(delivered).toHaveLength(8);
   });
 });
