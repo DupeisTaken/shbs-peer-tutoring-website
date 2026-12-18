@@ -185,6 +185,7 @@
     "cancellationExplicitHelp": "取消此次辅导需要所有参与者在开始前明确同意。未回复不视为同意此取消请求。",
     "warningPopupTitle": "确认提交考勤记录",
     "warningPopupIntro": "你正在提交 {subjects}（{date} {start}–{end}）的考勤记录。",
+    "warningPopupIntroNoSession": "你正在提交 {subjects}（{date}）的考勤记录。",
     "warningPopupHoldNote": "如果继续提交，本次辅导的服务时数将暂记为 0 并等待管理员审核，你和管理人员都会收到通知。",
     "warningPopupQuestion": "确定要提交吗？",
     "warningPopupEdit": "修改",

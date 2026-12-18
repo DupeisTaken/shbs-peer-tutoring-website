@@ -684,6 +684,7 @@ export function SessionAgenda({
     clearError();
     setReceipt(null);
     setCancellationReceipt(false);
+    setExcuseCardNotice(null);
     try {
       await refreshSchedule.mutateAsync();
       setReceipt("refreshed");
@@ -1156,6 +1157,7 @@ export function SessionAgenda({
     if (!excuseEditor || blocked || admission.current) return;
     const trimmed = excuseEditor.reason.trim();
     if (!trimmed) {
+      clearError();
       setExcuseEditor((prev) => (prev ? { ...prev, attempted: true } : null));
       document.getElementById(excuseReasonId)?.focus();
       return;
@@ -1171,6 +1173,23 @@ export function SessionAgenda({
       }),
     );
   }
+  const agendaRefreshNotice = agenda.error ? (
+    <InlineNotice
+      tone="error"
+      announcement="alert"
+      action={
+        <Button
+          size="compact"
+          disabled={working || agenda.isFetching}
+          onClick={() => void agenda.refetch()}
+        >
+          {t("retry")}
+        </Button>
+      }
+    >
+      {t("refreshFailed")}
+    </InlineNotice>
+  ) : null;
   return (
     <>
       {overview}
@@ -1281,6 +1300,7 @@ export function SessionAgenda({
                   : "success"
             }
             announcement={excuseCardNotice ? "alert" : "status"}
+            autoDismiss={excuseCardNotice ? false : undefined}
             onDismiss={() => {
               setReceipt(null);
               setExcuseCardNotice(null);
@@ -2141,6 +2161,7 @@ export function SessionAgenda({
           >
             <div className="space-y-3">
               <p className="muted text-sm">{u("chooseExtraHelp")}</p>
+              {agendaRefreshNotice}
               {extraSources.map((cohort) => (
                 <div
                   key={`${cohort.id}:${cohort.pausedOnly ? "paused" : "scheduled"}`}
@@ -2207,6 +2228,7 @@ export function SessionAgenda({
             working={working}
             error={error}
             readFailed={!!agenda.error}
+            retrying={agenda.isFetching}
             onClearError={clearError}
             onRetry={() => void agenda.refetch()}
             onReload={() => void reloadEditor()}
@@ -2409,18 +2431,7 @@ export function SessionAgenda({
                 {error}
               </StatusToast>
             )}
-            {agenda.error && (
-              <InlineNotice
-                tone="error"
-                action={
-                  <Button onClick={() => void agenda.refetch()}>
-                    {t("retry")}
-                  </Button>
-                }
-              >
-                {t("refreshFailed")}
-              </InlineNotice>
-            )}
+            {agendaRefreshNotice}
           </Modal>
         )}
         {newScheduleReview && (
@@ -2520,6 +2531,7 @@ export function SessionAgenda({
                 {error}
               </StatusToast>
             )}
+            {agendaRefreshNotice}
           </Modal>
         )}
         {excuseEditor && (
@@ -2551,11 +2563,12 @@ export function SessionAgenda({
                       excuseSummary.isFetching ||
                       !!excuseSummary.error
                     }
-                    onClick={() =>
+                    onClick={() => {
+                      clearError();
                       setExcuseEditor((prev) =>
-                        prev ? { ...prev, step: "form" } : null,
-                      )
-                    }
+                        prev ? { ...prev, step: "form", attempted: false } : null,
+                      );
+                    }}
                   >
                     {t("continueToExcuse")}
                   </Button>
@@ -2574,11 +2587,14 @@ export function SessionAgenda({
                   {!excuseEditingExisting && (
                     <Button
                       disabled={working}
-                      onClick={() =>
+                      onClick={() => {
+                        clearError();
                         setExcuseEditor((prev) =>
-                          prev ? { ...prev, step: "summary" } : null,
-                        )
-                      }
+                          prev
+                            ? { ...prev, step: "summary", attempted: false }
+                            : null,
+                        );
+                      }}
                     >
                       {t("excuseBack")}
                     </Button>
@@ -2641,6 +2657,7 @@ export function SessionAgenda({
                     {error}
                   </StatusToast>
                 ))}
+              {agendaRefreshNotice}
 
               {excuseEditor.step === "summary" ? (
                 <>
@@ -3019,6 +3036,7 @@ export function SessionAgenda({
                   }
                 />
               </label>
+              {agendaRefreshNotice}
             </div>
           </Modal>
         )}
@@ -3094,6 +3112,7 @@ function SessionPlanningEditor({
   working,
   error,
   readFailed,
+  retrying,
   onClearError,
   onRetry,
   onReload,
@@ -3108,6 +3127,7 @@ function SessionPlanningEditor({
   working: boolean;
   error: string | null;
   readFailed: boolean;
+  retrying: boolean;
   onClearError: () => void;
   onRetry: () => void;
   onReload: () => void;
@@ -3285,7 +3305,16 @@ function SessionPlanningEditor({
       {readFailed && (
         <InlineNotice
           tone="error"
-          action={<Button onClick={onRetry}>{t("retry")}</Button>}
+          announcement="alert"
+          action={
+            <Button
+              size="compact"
+              disabled={working || retrying}
+              onClick={onRetry}
+            >
+              {t("retry")}
+            </Button>
+          }
         >
           {t("refreshFailed")}
         </InlineNotice>

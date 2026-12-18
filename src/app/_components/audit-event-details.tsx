@@ -32,6 +32,17 @@ import { reviewInstant } from "~/lib/review-instant";
 import { minToHm } from "~/lib/time";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 
+function formatWallClockMinutes(key: string, value: number): string | null {
+  if (!Number.isInteger(value) || value < 0) return null;
+  if (key === "endMin") {
+    return value <= 1440 ? minToHm(value) : null;
+  }
+  if (key === "startMin" || key === "tuteeSessionExcuseCutoffMinutes") {
+    return value <= 1439 ? minToHm(value) : null;
+  }
+  return null;
+}
+
 /** Preserve JSON types and escaping on demand; never serialize the event's
  * executable undo payload alongside its historical details. */
 function StoredEvidenceJson({ value }: { value: unknown }) {
@@ -210,14 +221,23 @@ export function AuditChangeSummary({
       if (name) return name;
       if (entity === "TimeSlot" && value && typeof value === "object") {
         const row = value as Record<string, unknown>;
+        const start =
+          typeof row.startMin === "number"
+            ? formatWallClockMinutes("startMin", row.startMin)
+            : null;
+        const end =
+          typeof row.endMin === "number"
+            ? formatWallClockMinutes("endMin", row.endMin)
+            : null;
         if (
           typeof row.dayOfWeek === "number" &&
+          Number.isInteger(row.dayOfWeek) &&
           row.dayOfWeek >= 1 &&
           row.dayOfWeek <= 7 &&
-          typeof row.startMin === "number" &&
-          typeof row.endMin === "number"
+          start !== null &&
+          end !== null
         )
-          return `${format.dateTime(new Date(Date.UTC(2026, 0, 4 + row.dayOfWeek)), { weekday: "long", timeZone: "UTC" })} · ${minToHm(row.startMin)}–${minToHm(row.endMin)}`;
+          return `${format.dateTime(new Date(Date.UTC(2026, 0, 4 + row.dayOfWeek)), { weekday: "long", timeZone: "UTC" })} · ${start}–${end}`;
       }
       return undefined;
     },
@@ -250,11 +270,16 @@ export function AuditChangeSummary({
         </ul>
       );
     if (field && auditFieldLabelKey(entity, field)) {
-      if (typeof item === "number" && ["startMin", "endMin"].includes(field))
-        return minToHm(item);
+      if (typeof item === "number") {
+        const wallClock = formatWallClockMinutes(field, item);
+        if (wallClock !== null) {
+          return <span className="tabular-nums">{wallClock}</span>;
+        }
+      }
       if (
         typeof item === "number" &&
         field === "dayOfWeek" &&
+        Number.isInteger(item) &&
         item >= 1 &&
         item <= 7
       )
@@ -354,8 +379,9 @@ export function AuditChangeSummary({
       const enumKey = auditEnumLabelKey(entity, key, item);
       return enumKey && vocabulary.has(enumKey) ? vocabulary(enumKey) : item;
     }
-    if (typeof item === "number" && ["startMin", "endMin"].includes(key))
-      return minToHm(item);
+    if (typeof item === "number") {
+      return formatWallClockMinutes(key, item) ?? undefined;
+    }
     return undefined;
   };
   return (

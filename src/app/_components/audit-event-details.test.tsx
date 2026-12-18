@@ -1048,3 +1048,116 @@ it("keeps an unknown batch faithful and excludes nested undo instructions from a
   expect(raw.querySelector("pre")!.textContent).toContain('"flag": false');
   expect(details).toEqual(original);
 });
+
+it.each(["en", "zh"])(
+  "formats tuteeSessionExcuseCutoffMinutes as HH:MM with tabular-nums in audit diffs while keeping duration fields numeric (%s)",
+  (locale) => {
+    const copy = locale === "en" ? en : zh;
+    const details = {
+      before: {
+        tuteeSessionExcuseCutoffMinutes: 22 * 60,
+        meetingExcuseCutoffMinutes: 45,
+      },
+      after: {
+        tuteeSessionExcuseCutoffMinutes: 21 * 60 + 30,
+        meetingExcuseCutoffMinutes: 1440,
+      },
+    };
+    const original = structuredClone(details);
+    mocks.query.mockReturnValue(
+      result({
+        ...event,
+        operation: "program.setTimingSettings",
+        entity: "ProgramSettings",
+        details,
+      }),
+    );
+    render(
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider
+          locale={locale}
+          timeZone="Asia/Shanghai"
+          messages={copy}
+        >
+          <AuditEventDetails id="event-1" />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    const summary = within(
+      screen.getByRole("region", { name: copy.auditEventDetails.summaryTitle }),
+    );
+    expect(summary.getByText("22:00").className).toContain("tabular-nums");
+    expect(summary.getByText("21:30").className).toContain("tabular-nums");
+    expect(summary.queryByText("1320")).toBeNull();
+    expect(summary.queryByText("1290")).toBeNull();
+    expect(summary.getByText("45")).toBeTruthy();
+    expect(summary.getByText("1440")).toBeTruthy();
+    expect(summary.queryByText("00:45")).toBeNull();
+    expect(summary.queryByText("24:00")).toBeNull();
+
+    // Exact recorded evidence still retains the verbatim stored integer minutes.
+    const exact = fullEvidence(copy.auditEventDetails.fullEvidence);
+    expect(exact.getByText("1320")).toBeTruthy();
+    expect(exact.getByText("1290")).toBeTruthy();
+    expect(details).toEqual(original);
+  },
+);
+
+it("formats 00:00 and 23:59 boundaries and falls back to exact recorded numbers for out-of-range or non-integer cutoff values", () => {
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "program.setTimingSettings",
+      entity: "ProgramSettings",
+      details: {
+        before: { tuteeSessionExcuseCutoffMinutes: 0 },
+        after: { tuteeSessionExcuseCutoffMinutes: 1439 },
+      },
+    }),
+  );
+  const view = render(<AuditEventDetails id="event-1" />, { wrapper });
+  const summary = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(summary.getByText("00:00").className).toContain("tabular-nums");
+  expect(summary.getByText("23:59").className).toContain("tabular-nums");
+
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "program.setTimingSettings",
+      entity: "ProgramSettings",
+      details: {
+        before: { tuteeSessionExcuseCutoffMinutes: -1 },
+        after: { tuteeSessionExcuseCutoffMinutes: 1440 },
+      },
+    }),
+  );
+  view.rerender(<AuditEventDetails id="event-1" />);
+  const outOfRangeSummary = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(outOfRangeSummary.getByText("-1")).toBeTruthy();
+  expect(outOfRangeSummary.getByText("1440")).toBeTruthy();
+  expect(outOfRangeSummary.queryByText("24:00")).toBeNull();
+  expect(outOfRangeSummary.queryByText(/-1:-1/)).toBeNull();
+
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "program.setTimingSettings",
+      entity: "ProgramSettings",
+      details: {
+        before: { tuteeSessionExcuseCutoffMinutes: 90.5 },
+        after: { tuteeSessionExcuseCutoffMinutes: 1320 },
+      },
+    }),
+  );
+  view.rerender(<AuditEventDetails id="event-1" />);
+  const fractionalSummary = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(fractionalSummary.getByText("90.5")).toBeTruthy();
+  expect(fractionalSummary.getByText("22:00")).toBeTruthy();
+  expect(fractionalSummary.queryByText(/01:30\.5/)).toBeNull();
+});

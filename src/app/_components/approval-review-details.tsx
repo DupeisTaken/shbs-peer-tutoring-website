@@ -36,6 +36,17 @@ import {
   type NameAccountType,
 } from "~/lib/name-field-policy";
 
+function formatWallClockMinutes(key: string, value: number): string | null {
+  if (!Number.isInteger(value) || value < 0) return null;
+  if (key === "endMin") {
+    return value <= 1440 ? minToHm(value) : null;
+  }
+  if (key === "startMin" || key === "tuteeSessionExcuseCutoffMinutes") {
+    return value <= 1439 ? minToHm(value) : null;
+  }
+  return null;
+}
+
 /** Both the card and the final consequence dialog show this exact same proposal. */
 export function ApprovalReviewDetails({
   operation,
@@ -372,8 +383,16 @@ export function ApprovalReviewDetails({
       return t(value ? "yes" : "no");
     }
     if (typeof value === "number") {
-      if (["startMin", "endMin"].includes(key)) return minToHm(value);
-      if (key === "dayOfWeek" && value >= 1 && value <= 7)
+      const wallClock = formatWallClockMinutes(key, value);
+      if (wallClock !== null) {
+        return <span className="tabular-nums">{wallClock}</span>;
+      }
+      if (
+        key === "dayOfWeek" &&
+        Number.isInteger(value) &&
+        value >= 1 &&
+        value <= 7
+      )
         return format.dateTime(new Date(Date.UTC(2026, 0, 4 + value)), {
           weekday: "long",
           timeZone: "UTC",
