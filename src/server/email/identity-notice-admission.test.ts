@@ -25,6 +25,7 @@ function fixture() {
     userId: "reader",
     category: "info",
     event: "program_update",
+    destination: null as string | null,
     sourceNotificationId: "notice" as string | null,
     status: "PENDING",
     attempts: 0,
@@ -454,3 +455,170 @@ it.each([
     }
   },
 );
+
+it("withholds announcement_published email admission for revoked, inactive, departed, suspended, merged, voided, and mismatched-destination accounts (#1399)", async () => {
+  const blockedCases = [
+    {
+      destination: "/dashboard",
+      account: {
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: true,
+        schoolDeparture: null,
+        tutor: { status: "ACTIVE" },
+      },
+    },
+    {
+      destination: "/dashboard",
+      account: {
+        role: "ADMIN",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: true,
+        schoolDeparture: null,
+        tutor: { status: "ACTIVE" },
+      },
+    },
+    {
+      destination: "/dashboard",
+      account: {
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: null,
+        tutor: { status: "ARCHIVED" },
+      },
+    },
+    {
+      destination: "/dashboard",
+      account: {
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: { reason: "GRADUATED" },
+        tutor: { status: "ACTIVE" },
+      },
+    },
+    {
+      destination: "/admin/announcements",
+      account: {
+        role: "ADMIN",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: { reason: "TRANSFERRED" },
+        tutor: null,
+      },
+    },
+    {
+      destination: "/admin/announcements",
+      account: {
+        role: "VIEWER",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: { reason: "GRADUATED" },
+        tutor: null,
+      },
+    },
+    {
+      destination: "/admin/announcements",
+      account: {
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: null,
+        tutor: { status: "ACTIVE" },
+      },
+    },
+    {
+      destination: "/dashboard",
+      account: {
+        role: "VIEWER",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: null,
+        tutor: { status: "ACTIVE" },
+      },
+    },
+  ];
+  for (const { destination, account } of blockedCases) {
+    const { db, tx, row, lease } = fixture();
+    row.event = "announcement_published";
+    row.destination = destination;
+    tx.user.findUnique.mockResolvedValue(account);
+    expect(await admitIdentityNotice(db, row.id, lease, null)).toBeNull();
+    expect(row.status).toBe("CANCELLED");
+  }
+
+  const allowedCases = [
+    {
+      destination: "/dashboard",
+      account: {
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: null,
+        tutor: { status: "ACTIVE" },
+      },
+    },
+    {
+      destination: "/dashboard",
+      account: {
+        role: "TUTOR",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: { reason: null },
+        tutor: { status: "ACTIVE" },
+      },
+    },
+    {
+      destination: "/admin/announcements",
+      account: {
+        role: "ADMIN",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: true,
+        schoolDeparture: null,
+        tutor: { status: "ARCHIVED" },
+      },
+    },
+    {
+      destination: "/admin/announcements",
+      account: {
+        role: "VIEWER",
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        suspendedAt: null,
+        tutorAccessRevoked: false,
+        schoolDeparture: null,
+        tutor: null,
+      },
+    },
+  ];
+  for (const { destination, account } of allowedCases) {
+    const { db, tx, row, lease } = fixture();
+    row.event = "announcement_published";
+    row.destination = destination;
+    tx.user.findUnique.mockResolvedValue(account);
+    expect(await admitIdentityNotice(db, row.id, lease, null)).toBeTruthy();
+  }
+});

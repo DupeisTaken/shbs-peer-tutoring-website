@@ -12,6 +12,7 @@ import {
   classifyTuteeExcuseSubmission,
   countEffectiveExcusedAbsenceKeys,
   defaultTutorAttendanceStatus,
+  filterPlanSubjectsForTutees,
   planExcuseAutoRedCard,
   selectAutoExcuseCardsToInvalidateOnRevocation,
   tuteeExcuseCutoffDateKey,
@@ -504,6 +505,107 @@ describe("tutee self-excuse, auto red card, and configurable timing rules", () =
         expectedVersion: 0,
       }).success,
     ).toBe(true);
+  });
+
+  it("filters group cohort plan subjects strictly to covered tutees and active continuation members (#1367)", () => {
+    const assignments = [
+      { pairingId: "pair-math", subject: "Mathematics", tuteeIds: ["tutee-a"] },
+      { pairingId: "pair-phys", subject: "Physics", tuteeIds: ["tutee-b"] },
+      {
+        pairingId: "pair-chem",
+        subject: "Chemistry",
+        tuteeIds: ["tutee-b", "tutee-d"],
+      },
+      {
+        pairingId: "pair-bio",
+        subject: "Biology",
+        tuteeIds: ["tutee-a", "tutee-b"],
+      },
+      {
+        pairingId: "pair-math-dup",
+        subject: "Mathematics",
+        tuteeIds: ["tutee-a"],
+      },
+    ];
+    const continuationMembers = [
+      // tutee-c joined Chemistry as an active continuation member
+      { pairingId: "pair-chem", tuteeId: "tutee-c", releasedAt: null },
+      // tutee-a was explicitly released from Biology
+      {
+        pairingId: "pair-bio",
+        tuteeId: "tutee-a",
+        releasedAt: new Date("2026-10-10T00:00:00Z"),
+      },
+      // tutee-e joined Physics and was later released
+      {
+        pairingId: "pair-phys",
+        tuteeId: "tutee-e",
+        releasedAt: new Date("2026-10-11T00:00:00Z"),
+      },
+    ];
+
+    // Tutee A only receives deduplicated Mathematics (never sibling Physics/Chemistry or released Biology)
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-a"],
+        continuationMembers,
+      ),
+    ).toEqual(["Mathematics"]);
+
+    // Tutee B receives Physics, Chemistry, and Biology in assignment order (never Mathematics)
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        new Set(["tutee-b"]),
+        continuationMembers,
+      ),
+    ).toEqual(["Physics", "Chemistry", "Biology"]);
+
+    // Active continuation member receives only the joined subject
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-c"],
+        continuationMembers,
+      ),
+    ).toEqual(["Chemistry"]);
+
+    // Released continuation member and unmatched tutee fail closed to [] (never fall back to sibling subjects)
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-e"],
+        continuationMembers,
+      ),
+    ).toEqual([]);
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-unknown"],
+        continuationMembers,
+      ),
+    ).toEqual([]);
+    expect(
+      filterPlanSubjectsForTutees(assignments, [], continuationMembers),
+    ).toEqual([]);
+
+    // Multiple consolidated/execution IDs match across source & target without leaking siblings
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-a-exec", "tutee-a"],
+        continuationMembers,
+      ),
+    ).toEqual(["Mathematics"]);
+
+    // Malformed non-array tuteeIds safely yield [] without throwing
+    expect(
+      filterPlanSubjectsForTutees(
+        [{ pairingId: "pair-bad", subject: "Art", tuteeIds: null }],
+        ["tutee-a"],
+      ),
+    ).toEqual([]);
   });
 });
 

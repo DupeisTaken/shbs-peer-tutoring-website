@@ -1,6 +1,9 @@
 import { expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
-import { announcementCandidates } from "./announcement-recipients";
+import {
+  announcementCandidates,
+  eligibleAnnouncementTutorWhere,
+} from "./announcement-recipients";
 
 it("candidate attributes deduplicate active tutees and merge approved/current-term subjects", async () => {
   const tutorFind = vi.fn().mockResolvedValue([
@@ -47,6 +50,7 @@ it("candidate attributes deduplicate active tutees and merge approved/current-te
     },
   ]);
   expect(tutorFind.mock.calls[0]?.[0]).toMatchObject({
+    where: eligibleAnnouncementTutorWhere,
     select: {
       pairings: {
         where: { term: { active: true } },
@@ -60,6 +64,25 @@ it("candidate attributes deduplicate active tutees and merge approved/current-te
         },
       },
     },
+  });
+});
+
+it("filters announcement candidates to ACTIVE tutors without revoked, departed, suspended, merged, voided, or VIEWER accounts (#1399)", () => {
+  expect(eligibleAnnouncementTutorWhere).toEqual({
+    status: "ACTIVE",
+    OR: [
+      { user: null },
+      {
+        user: {
+          role: { not: "VIEWER" },
+          tutorAccessRevoked: false,
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+          OR: [{ schoolDeparture: null }, { schoolDeparture: { reason: null } }],
+        },
+      },
+    ],
   });
 });
 
