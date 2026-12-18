@@ -442,6 +442,7 @@ it("removes manual EXCUSED_ABSENT for non-excused tutees and enforces self-excus
           name: "Remaining Learner",
           excuse: {
             id: "ex-1",
+            version: 1,
             status: "EXCUSED",
             isLate: false,
             reason: "Doctor appointment",
@@ -473,6 +474,7 @@ it("removes manual EXCUSED_ABSENT for non-excused tutees and enforces self-excus
           name: "Remaining Learner",
           excuse: {
             id: "ex-2",
+            version: 1,
             status: "PENDING_TUTOR",
             isLate: true,
             reason: "Sudden fever",
@@ -653,6 +655,7 @@ it("auto-hides time, room, and rating fields for TUTOR_ABSENT or all-tutees-abse
           name: "First Learner",
           excuse: {
             id: "ex-first",
+            version: 1,
             status: "PENDING_TUTOR",
             isLate: true,
             reason: "Sick",
