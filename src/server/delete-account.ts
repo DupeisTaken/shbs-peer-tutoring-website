@@ -102,6 +102,7 @@ export async function previewDeleteAccount(
     quarterBlocks,
     intake,
     sessionNotices,
+    sessionExcuses,
   ] = await Promise.all([
     db.user.count({ where: { mergedIntoId: userId } }),
     db.tutorProfileOwnership.findMany({
@@ -153,6 +154,9 @@ export async function previewDeleteAccount(
         })
       : Promise.resolve(0),
     db.sessionNotice.count({ where: { recipientUserId: userId } }),
+    db.sessionTuteeExcuse.count({
+      where: { OR: [{ submittedById: userId }, { reviewedById: userId }] },
+    }),
   ]);
   const blockers: (keyof typeof blockerMessages)[] = [];
   if (userId === actorId) blockers.push("self");
@@ -174,7 +178,7 @@ export async function previewDeleteAccount(
   // cannot rely on a foreign key to prevent an inaccessible retained archive.
   if (students.length) blockers.push("studentHistory");
   if (intake) blockers.push("intake");
-  if (sessionNotices) blockers.push("schedulingHistory");
+  if (sessionNotices || sessionExcuses) blockers.push("schedulingHistory");
   const removed = {
     emails,
     credentials,
@@ -207,6 +211,7 @@ export async function previewDeleteAccount(
     studentRequests,
     quarterBlocks,
     sessionNotices,
+    sessionExcuses,
   };
   // Bind account/credentials and every displayed consequence. Namespace/table fences
   // keep writers from adding a signup or changing these counts after validation.
@@ -260,7 +265,7 @@ export async function deleteAccount(
     for (const id of accountIds) await lockEntity(tx, `account-profile:${id}`);
     // Take fences before row locks, avoiding a row/table upgrade inversion. Counted
     // scalar evidence lacks FK guards; the same fence protects concurrent additions.
-    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey", "Term" IN SHARE ROW EXCLUSIVE MODE`;
+    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionTuteeExcuse", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey", "Term" IN SHARE ROW EXCLUSIVE MODE`;
     for (const id of accountIds) await lockAccountProfile(tx, id);
     const actor = await tx.user.findUnique({ where: { id: actorId } });
     if (
