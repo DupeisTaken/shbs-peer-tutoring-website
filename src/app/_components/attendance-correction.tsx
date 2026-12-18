@@ -6,6 +6,7 @@ import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { isNoActualSession } from "~/lib/attendance-submission";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { FieldRequirement } from "./field-requirement";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { useDialogPending } from "./ui/modal";
 import {
   ReviewCountdown,
@@ -27,15 +28,13 @@ const clock = (minutes: number) => {
   const normalized = minutes % 1440;
   return `${String(Math.floor(normalized / 60)).padStart(2, "0")}:${String(normalized % 60).padStart(2, "0")}`;
 };
-const minutes = (value: string) => {
-  const parts = value.split(":").map(Number);
-  if (
-    parts.length !== 2 ||
-    !Number.isFinite(parts[0]) ||
-    !Number.isFinite(parts[1])
-  )
-    return 0;
-  return parts[0]! * 60 + parts[1]!;
+const parseTimeMinutes = (value: string): number | null => {
+  const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
 };
 
 /** A merged block is corrected as one unit. Server derives totals and reconciles consequences. */
@@ -47,6 +46,7 @@ export function AttendanceCorrection({ id }: { id: string }) {
   const [reloading, setReloading] = useState(false);
   const reloadPending = useRef(false);
   const submitting = useRef(false);
+  const disclosureGen = useRef(0);
   const utils = api.useUtils();
   const records = api.corrections.attendance.useQuery(
     { id },
@@ -57,7 +57,7 @@ export function AttendanceCorrection({ id }: { id: string }) {
   // Background refreshes cannot replace either; reopening/reload is deliberate.
   const [snapshot, setSnapshot] = useState<typeof records.data>();
   const [draftRevision, setDraftRevision] = useState(0);
-  if (open && !snapshot && records.data && rooms.data)
+  if (open && !closeRequested && !snapshot && records.data && rooms.data)
     setSnapshot(records.data);
   const save = api.corrections.correctAttendance.useMutation({
     onSettled: () => {
@@ -92,8 +92,16 @@ export function AttendanceCorrection({ id }: { id: string }) {
           e.currentTarget.open = expanded;
           return;
         }
-        setOpen(e.currentTarget.open);
-        if (!e.currentTarget.open) setSnapshot(undefined);
+        const nextOpen = e.currentTarget.open;
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          disclosureGen.current += 1;
+          setSnapshot(undefined);
+          setCloseRequested(false);
+          save.reset();
+        } else {
+          setCloseRequested(false);
+        }
       }}
       className="text-left"
     >
@@ -102,7 +110,12 @@ export function AttendanceCorrection({ id }: { id: string }) {
         aria-disabled={busy}
         onClick={(event) => {
           if (busy) event.preventDefault();
-          else if (!expanded) setCloseRequested(false);
+          else if (!expanded && closeRequested) {
+            disclosureGen.current += 1;
+            setCloseRequested(false);
+            setSnapshot(undefined);
+            save.reset();
+          }
         }}
       >
         {t("editAttendance")}
@@ -132,11 +145,16 @@ export function AttendanceCorrection({ id }: { id: string }) {
           onReload={async () => {
             if (busy || submitting.current || reloadPending.current) return;
             // Freeze this draft while its explicit read can replace it; never register GET as a write.
+            const gen = disclosureGen.current;
             reloadPending.current = true;
             setReloading(true);
             try {
               const result = await records.refetch();
-              if (result.isSuccess && result.data) {
+              if (
+                result.isSuccess &&
+                result.data &&
+                disclosureGen.current === gen
+              ) {
                 setSnapshot(result.data);
                 setDraftRevision((revision) => revision + 1);
                 save.reset();
@@ -190,12 +208,17 @@ function AttendanceCorrectionForm({
   const locale = useLocale();
   const t = useTranslations("corrections");
   const attendanceText = useTranslations("tutor.attendance");
+  const validationText = useTranslations("formValidation");
   const common = useTranslations();
   const delay = useReviewDelay(INTERVENTION_REVIEW_DELAY_MS);
+  const { containerRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
+  const [date, setDate] = useState(() => primary.date.toISOString().slice(0, 10));
   const [tutorStatus, setTutorStatus] = useState(primary.tutorStatus);
   const [tutorAbsentReason, setTutorAbsentReason] = useState(
     primary.tutorAbsentReason ?? "",
   );
+  const [reason, setReason] = useState("");
   const [tuteeStatuses, setTuteeStatuses] = useState<
     Record<string, AttendanceSnapshot["tutees"][number]["status"]>
   >(() =>
@@ -259,23 +282,77 @@ function AttendanceCorrectionForm({
     ),
   });
 
+  const parsedDate = date.trim() ? new Date(date) : null;
+  const dateInvalid = !parsedDate || Number.isNaN(parsedDate.getTime());
+  const dateError = attempted && dateInvalid;
+  const tutorAbsentReasonMissing = tutorAbsent && !tutorAbsentReason.trim();
+  const tutorAbsentReasonError = attempted && tutorAbsentReasonMissing;
+  const missingTuteeReasonIds = new Set(
+    !tutorAbsent
+      ? students
+          .filter((student) => {
+            const st = tuteeStatuses[student.tuteeId] ?? student.status;
+            return (
+              st === "EXCUSED_ABSENT" &&
+              !(tuteeReasons[student.tuteeId] ?? "").trim()
+            );
+          })
+          .map((student) => student.tuteeId)
+      : [],
+  );
+  const parsedStartMin = parseTimeMinutes(startTime);
+  const parsedEndMin = parseTimeMinutes(endTime);
+  const startTimeMissing = !noActualSession && parsedStartMin === null;
+  const endTimeMissing = !noActualSession && parsedEndMin === null;
+  const resolvedStartMin = noActualSession ? 0 : (parsedStartMin ?? 0);
+  const resolvedEndMin = noActualSession
+    ? 0
+    : endTime === "00:00" &&
+        (resolvedStartMin > 0 ||
+          (primary.startMin === 0 && primary.endMin === 1440))
+      ? 1440
+      : (parsedEndMin ?? 0);
+  const endTimeInvalidRange =
+    !noActualSession &&
+    !startTimeMissing &&
+    !endTimeMissing &&
+    resolvedEndMin <= resolvedStartMin;
+  const startTimeError = attempted && startTimeMissing;
+  const endTimeInvalid = endTimeMissing || endTimeInvalidRange;
+  const endTimeError = attempted && endTimeInvalid;
+  const missingRatingFields = new Set(
+    anyTuteePresent ? ratings.filter((key) => !ratingValues[key]) : [],
+  );
+  const reasonMissing = !reason.trim();
+  const reasonError = attempted && reasonMissing;
+
   return (
     <form
+      ref={containerRef}
+      noValidate
       className="warning-surface mt-3 rounded-lg border bg-white p-4 sm:p-5"
       onSubmit={(e) => {
         e.preventDefault();
         if (busy || reloading || closeRequested || !delay.ready()) return;
+        if (
+          !parsedDate ||
+          dateInvalid ||
+          tutorAbsentReasonMissing ||
+          missingTuteeReasonIds.size > 0 ||
+          startTimeMissing ||
+          endTimeInvalid ||
+          missingRatingFields.size > 0 ||
+          reasonMissing
+        ) {
+          markAttempted();
+          return;
+        }
+        resetValidation();
         const data = new FormData(e.currentTarget);
-        const value = (key: string) =>
-          typeof data.get(key) === "string" ? (data.get(key) as string) : "";
-        const submittedStartMin = noActualSession ? 0 : minutes(startTime);
-        const submittedEndMin = noActualSession
-          ? 0
-          : endTime === "00:00" &&
-              (submittedStartMin > 0 ||
-                (primary.startMin === 0 && primary.endMin === 1440))
-            ? 1440
-            : minutes(endTime);
+        const commentsValue =
+          typeof data.get("comments") === "string"
+            ? (data.get("comments") as string)
+            : "";
         const parseRating = (key: (typeof ratings)[number]) =>
           noActualSession || !ratingValues[key]
             ? null
@@ -283,16 +360,16 @@ function AttendanceCorrectionForm({
         onSubmit({
           id: primary.id,
           expectedUpdatedAt: primary.updatedAt,
-          reason: value("reason"),
+          reason: reason.trim(),
           date:
-            value("date") === primary.date.toISOString().slice(0, 10)
+            date === primary.date.toISOString().slice(0, 10)
               ? primary.date
-              : new Date(value("date")),
-          startMin: submittedStartMin,
-          endMin: submittedEndMin,
+              : parsedDate,
+          startMin: resolvedStartMin,
+          endMin: resolvedEndMin,
           tutorStatus,
           tutorAbsentReason: tutorAbsent ? tutorAbsentReason.trim() || null : null,
-          comments: value("comments") || null,
+          comments: commentsValue || null,
           online: noActualSession ? false : online,
           actualRoomId: noActualSession || online ? null : actualRoomId || null,
           ratingPreparedness: parseRating("ratingPreparedness"),
@@ -321,19 +398,38 @@ function AttendanceCorrectionForm({
         <div className="space-y-4 border-t border-slate-200 pt-4">
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block space-y-1">
-                <span className="label">{t("date")}</span>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`correction-date-${primary.id}`}
+                  className="label"
+                >
+                  {t("date")}
+                </label>
                 <input
+                  id={`correction-date-${primary.id}`}
                   className="input"
                   name="date"
                   type="date"
-                  required
-                  defaultValue={primary.date.toISOString().slice(0, 10)}
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  aria-invalid={dateError ? true : undefined}
+                  aria-describedby={
+                    dateError ? `correction-date-error-${primary.id}` : undefined
+                  }
                 />
-              </label>
-              <label className="block space-y-1">
-                <span className="label">{t("tutorStatus")}</span>
+                <FieldError id={`correction-date-error-${primary.id}`}>
+                  {dateError ? validationText("selectDate") : null}
+                </FieldError>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`correction-tutor-status-${primary.id}`}
+                  className="label"
+                >
+                  {t("tutorStatus")}
+                </label>
                 <select
+                  id={`correction-tutor-status-${primary.id}`}
                   className="select"
                   name="status"
                   value={tutorStatus}
@@ -349,7 +445,7 @@ function AttendanceCorrectionForm({
                     ),
                   )}
                 </select>
-              </label>
+              </div>
             </div>
             {tutorAbsent && (
               <div className="space-y-1">
@@ -366,10 +462,20 @@ function AttendanceCorrectionForm({
                   id={`correction-tutor-absence-${primary.id}`}
                   className="input"
                   name="absence"
-                  required
                   value={tutorAbsentReason}
                   onChange={(e) => setTutorAbsentReason(e.target.value)}
+                  aria-invalid={tutorAbsentReasonError ? true : undefined}
+                  aria-describedby={
+                    tutorAbsentReasonError
+                      ? `correction-tutor-absence-error-${primary.id}`
+                      : undefined
+                  }
                 />
+                <FieldError id={`correction-tutor-absence-error-${primary.id}`}>
+                  {tutorAbsentReasonError
+                    ? attendanceText("errors.absenceReason")
+                    : null}
+                </FieldError>
               </div>
             )}
           </div>
@@ -383,10 +489,12 @@ function AttendanceCorrectionForm({
               <div className="space-y-2.5">
                 {students.map((s) => {
                   const status = tuteeStatuses[s.tuteeId] ?? s.status;
+                  const tuteeReasonError =
+                    attempted && missingTuteeReasonIds.has(s.tuteeId);
                   return (
                     <div
                       key={s.tuteeId}
-                      className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5"
+                      className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:gap-2.5"
                     >
                       <div className="flex max-w-full flex-wrap items-center gap-2.5 sm:shrink-0">
                         <span className="min-w-0 text-sm font-medium wrap-anywhere text-slate-800 sm:w-32">
@@ -414,34 +522,50 @@ function AttendanceCorrectionForm({
                         </select>
                       </div>
                       {status === "EXCUSED_ABSENT" && (
-                        <div className="flex min-w-0 flex-col gap-1 sm:min-w-52 sm:flex-1 sm:flex-row sm:items-center sm:gap-2">
-                          <div className="relative flex shrink-0 items-baseline gap-1 sm:whitespace-nowrap">
-                            <label
-                              htmlFor={`correction-tutee-absence-${primary.id}-${s.tuteeId}`}
-                              className="label mb-0 text-xs text-slate-600"
-                            >
-                              <span className="sr-only">
-                                {s.tutee.englishName}{" "}
+                        <div className="min-w-0 space-y-1 sm:min-w-52 sm:flex-1">
+                          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-2">
+                            <div className="relative flex shrink-0 items-baseline gap-1 sm:whitespace-nowrap">
+                              <label
+                                htmlFor={`correction-tutee-absence-${primary.id}-${s.tuteeId}`}
+                                className="label mb-0 text-xs text-slate-600"
+                              >
+                                <span className="sr-only">
+                                  {s.tutee.englishName}{" "}
+                                </span>
+                                {t("absence")}
+                              </label>
+                              <span className="sm:sr-only">
+                                <FieldRequirement state="required" />
                               </span>
-                              {t("absence")}
-                            </label>
-                            <span className="sm:sr-only">
-                              <FieldRequirement state="required" />
-                            </span>
+                            </div>
+                            <input
+                              id={`correction-tutee-absence-${primary.id}-${s.tuteeId}`}
+                              className="input min-w-0 flex-1"
+                              name={`absence-${s.tuteeId}`}
+                              aria-invalid={
+                                tuteeReasonError ? true : undefined
+                              }
+                              aria-describedby={
+                                tuteeReasonError
+                                  ? `correction-tutee-absence-error-${primary.id}-${s.tuteeId}`
+                                  : undefined
+                              }
+                              value={tuteeReasons[s.tuteeId] ?? ""}
+                              onChange={(e) =>
+                                setTuteeReasons((current) => ({
+                                  ...current,
+                                  [s.tuteeId]: e.target.value,
+                                }))
+                              }
+                            />
                           </div>
-                          <input
-                            id={`correction-tutee-absence-${primary.id}-${s.tuteeId}`}
-                            className="input min-w-0 flex-1"
-                            name={`absence-${s.tuteeId}`}
-                            required
-                            value={tuteeReasons[s.tuteeId] ?? ""}
-                            onChange={(e) =>
-                              setTuteeReasons((current) => ({
-                                ...current,
-                                [s.tuteeId]: e.target.value,
-                              }))
-                            }
-                          />
+                          <FieldError
+                            id={`correction-tutee-absence-error-${primary.id}-${s.tuteeId}`}
+                          >
+                            {tuteeReasonError
+                              ? validationText("enterReason")
+                              : null}
+                          </FieldError>
                         </div>
                       )}
                     </div>
@@ -456,28 +580,60 @@ function AttendanceCorrectionForm({
         {!noActualSession && (
           <div className="space-y-4 border-t border-slate-200 pt-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block space-y-1">
-                <span className="label">{t("start")}</span>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`correction-start-${primary.id}`}
+                  className="label"
+                >
+                  {t("start")}
+                </label>
                 <input
+                  id={`correction-start-${primary.id}`}
                   className="input"
                   type="time"
                   name="start"
-                  required
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
+                  aria-invalid={startTimeError ? true : undefined}
+                  aria-describedby={
+                    startTimeError
+                      ? `correction-start-error-${primary.id}`
+                      : undefined
+                  }
                 />
-              </label>
-              <label className="block space-y-1">
-                <span className="label">{t("end")}</span>
+                <FieldError id={`correction-start-error-${primary.id}`}>
+                  {startTimeError ? validationText("requiredField") : null}
+                </FieldError>
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor={`correction-end-${primary.id}`}
+                  className="label"
+                >
+                  {t("end")}
+                </label>
                 <input
+                  id={`correction-end-${primary.id}`}
                   className="input"
                   type="time"
                   name="end"
-                  required
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
+                  aria-invalid={endTimeError ? true : undefined}
+                  aria-describedby={
+                    endTimeError
+                      ? `correction-end-error-${primary.id}`
+                      : undefined
+                  }
                 />
-              </label>
+                <FieldError id={`correction-end-error-${primary.id}`}>
+                  {attempted && endTimeMissing
+                    ? validationText("requiredField")
+                    : attempted && endTimeInvalidRange
+                      ? validationText("invalidTimeRange")
+                      : null}
+                </FieldError>
+              </div>
             </div>
             <div className="space-y-1">
               <label className="label" htmlFor={`correction-room-${primary.id}`}>
@@ -537,13 +693,19 @@ function AttendanceCorrectionForm({
               </legend>
               <div className={ratingStyles.list}>
                 {ratings.map((key) => {
+                  const ratingMissing =
+                    attempted && missingRatingFields.has(key);
                   const labelId = `correction-rating-${primary.id}-${key}-label`;
+                  const errorId = `correction-rating-${primary.id}-${key}-error`;
                   const question = attendanceText(`rating.${key}`);
                   return (
                     <div
                       key={key}
                       role="radiogroup"
                       aria-labelledby={labelId}
+                      aria-invalid={ratingMissing ? true : undefined}
+                      aria-describedby={ratingMissing ? errorId : undefined}
+                      data-invalid={ratingMissing ? "true" : undefined}
                       className={ratingStyles.row}
                     >
                       <p id={labelId} className={ratingStyles.rowLabel}>
@@ -560,9 +722,11 @@ function AttendanceCorrectionForm({
                               type="radio"
                               name={`${primary.id}-${key}`}
                               value={value}
-                              required={anyTuteePresent}
                               checked={ratingValues[key] === String(value)}
                               aria-label={`${question}: ${value} · ${attendanceText(`likert.${value}`)}`}
+                              aria-describedby={
+                                ratingMissing ? errorId : undefined
+                              }
                               onChange={() =>
                                 setRatingValues((current) => ({
                                   ...current,
@@ -575,6 +739,12 @@ function AttendanceCorrectionForm({
                           </label>
                         ))}
                       </div>
+                      <FieldError
+                        id={errorId}
+                        className={ratingStyles.errorSlot}
+                      >
+                        {ratingMissing ? validationText("selectRating") : null}
+                      </FieldError>
                     </div>
                   );
                 })}
@@ -609,8 +779,16 @@ function AttendanceCorrectionForm({
               className="textarea"
               rows={2}
               name="reason"
-              required
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              aria-invalid={reasonError ? true : undefined}
+              aria-describedby={
+                reasonError ? `correction-reason-error-${primary.id}` : undefined
+              }
             />
+            <FieldError id={`correction-reason-error-${primary.id}`}>
+              {reasonError ? validationText("enterReason") : null}
+            </FieldError>
           </div>
         </div>
 

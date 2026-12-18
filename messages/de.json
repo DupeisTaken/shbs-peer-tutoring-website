@@ -185,6 +185,7 @@
     "cancellationExplicitHelp": "Die Absage erfordert vor Beginn die ausdrückliche Zustimmung aller Beteiligten. Schweigen bedeutet keine Zustimmung zu dieser Absageanfrage.",
     "warningPopupTitle": "Anwesenheitsmeldung bestätigen",
     "warningPopupIntro": "Du reichst die Anwesenheit für {subjects} ({date} {start}–{end}) ein.",
+    "warningPopupIntroNoSession": "Du reichst die Anwesenheit für {subjects} ({date}) ein.",
     "warningPopupHoldNote": "Wenn du einreichst, werden die Dienststunden dieser Sitzung bis zur Prüfung durch die Verwaltung auf 0 gesetzt, und sowohl du als auch die Verwaltung werden benachrichtigt.",
     "warningPopupQuestion": "Bist du sicher, dass du einreichen möchtest?",
     "warningPopupEdit": "Bearbeiten",

@@ -185,6 +185,7 @@
     "cancellationExplicitHelp": "L’annulation exige l’accord explicite de tous les participants avant le début. Le silence ne vaut pas acceptation de cette demande d’annulation.",
     "warningPopupTitle": "Confirmer l’envoi de la présence",
     "warningPopupIntro": "Vous soumettez la présence pour {subjects} ({date} {start}–{end}).",
+    "warningPopupIntroNoSession": "Vous soumettez la présence pour {subjects} ({date}).",
     "warningPopupHoldNote": "Si vous soumettez, les heures de service de cette séance seront fixées à 0 en attente de vérification par l’administration, et vous ainsi que l’administration serez avertis.",
     "warningPopupQuestion": "Voulez-vous vraiment soumettre ?",
     "warningPopupEdit": "Modifier",

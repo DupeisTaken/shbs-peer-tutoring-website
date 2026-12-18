@@ -8,6 +8,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type * as NextIntl from "next-intl";
 import { afterEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -34,6 +35,13 @@ const mocks = vi.hoisted(() => ({
   invalidateDiscipline: vi.fn(async () => undefined),
   submitOnSuccess: undefined as undefined | (() => Promise<void>),
   disciplineFeature: false,
+  formatTranslation: undefined as
+    | undefined
+    | ((
+        namespace: string | undefined,
+        key: string,
+        values?: Record<string, unknown>,
+      ) => string),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -49,7 +57,13 @@ vi.mock("next-intl", () => ({
         ...options,
       }).format(date),
   }),
-  useTranslations: () => (key: string) => key,
+  useTranslations: (namespace?: string) => (
+    key: string,
+    values?: Record<string, unknown>,
+  ) =>
+    mocks.formatTranslation
+      ? mocks.formatTranslation(namespace, key, values)
+      : key,
 }));
 vi.mock("~/app/_components/confirm-dialog", () => ({
   useDialog: () => ({ confirm: vi.fn(), dialog: null }),
@@ -172,6 +186,7 @@ afterEach(() => {
   mocks.invalidateDiscipline.mockClear();
   mocks.submitOnSuccess = undefined;
   mocks.disciplineFeature = false;
+  mocks.formatTranslation = undefined;
   mocks.scheduleConfirmed = true;
   mocks.locale = "en";
   mocks.mergeScheduleConfirmed = false;
@@ -803,4 +818,109 @@ it("wires TUTOR_ABSENT FieldError via aria-describedby and disables selects whil
   mocks.pending = true;
   view.rerender(tree());
   expect(statusSelect.matches(":disabled")).toBe(true);
+});
+
+it("renders the localized no-time intro without 00:00–00:00 for non-held session warnings while retaining start–end for held sessions (#1380)", async () => {
+  const { default: enMessages } = await import("../../../../messages/en.json");
+  const { createTranslator } =
+    await vi.importActual<typeof NextIntl>("next-intl");
+  const realPlanning = createTranslator({
+    locale: "en",
+    messages: enMessages,
+    namespace: "sessionPlanning",
+  });
+  mocks.formatTranslation = (namespace, key, values) => {
+    if (
+      namespace === "sessionPlanning" &&
+      (key === "warningPopupIntro" || key === "warningPopupIntroNoSession")
+    ) {
+      return realPlanning(
+        key,
+        values as Record<string, string | number | Date> | undefined,
+      );
+    }
+    return key;
+  };
+  mocks.checkWarnings.mockResolvedValue({
+    warnings: [{ code: "stale_cohort_version" }],
+  });
+
+  // 1) TUTOR_ABSENT (non-held) with non-time warning -> renders no-time intro and NEVER shows 00:00–00:00.
+  const absentView = render(tree());
+  fireEvent.change(screen.getByLabelText("tutor.attendance.tutorStatus"), {
+    target: { value: "TUTOR_ABSENT" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/tutor\.attendance\.tutorAbsentReason/),
+    { target: { value: "Out sick" } },
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Tutor absent today" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+
+  await waitFor(() =>
+    expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
+  );
+  const absentDialog = screen.getByText("warningPopupTitle").closest("dialog")!;
+  expect(absentDialog.textContent).toContain(
+    "You are submitting attendance for Mathematics + Physics (2026-10-26).",
+  );
+  expect(absentDialog.textContent).not.toContain("00:00");
+  absentView.unmount();
+
+  // 2) All tutees absent (non-held) with non-time warning -> also omits 00:00–00:00.
+  const allAbsentView = render(tree());
+  fireEvent.change(
+    screen.getByLabelText(
+      "Remaining Learner tutor.attendance.tuteeAttendance",
+    ),
+    { target: { value: "UNEXCUSED_ABSENT" } },
+  );
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Tutee did not arrive" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
+  );
+  const allAbsentDialog = screen
+    .getByText("warningPopupTitle")
+    .closest("dialog")!;
+  expect(allAbsentDialog.textContent).toContain(
+    "You are submitting attendance for Mathematics + Physics (2026-10-26).",
+  );
+  expect(allAbsentDialog.textContent).not.toContain("00:00");
+  allAbsentView.unmount();
+
+  // 3) Held session with warning -> retains actual start–end window.
+  render(tree());
+  for (const name of [
+    "Preparedness",
+    "Participation",
+    "Understanding",
+    "Behavior",
+    "Progress",
+  ]) {
+    fireEvent.click(
+      screen.getByRole("radio", { name: new RegExp(`rating${name}: 4`) }),
+    );
+  }
+  fireEvent.change(screen.getByLabelText(/tutor\.attendance\.comments/), {
+    target: { value: "Held session" },
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "tutor.attendance.submit" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText("warningPopupTitle")).toBeTruthy(),
+  );
+  const heldDialog = screen.getByText("warningPopupTitle").closest("dialog")!;
+  expect(heldDialog.textContent).toContain(
+    "You are submitting attendance for Mathematics + Physics (2026-10-26 15:00–15:45).",
+  );
 });
