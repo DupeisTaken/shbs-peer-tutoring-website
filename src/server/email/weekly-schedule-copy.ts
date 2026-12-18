@@ -5,6 +5,10 @@ import {
   type EmailLocale,
 } from "~/lib/email-locale";
 import {
+  DEFAULT_PROGRAM_TIMING_SETTINGS,
+  PROGRAM_TIMING_BOUNDS,
+} from "~/lib/program-timing";
+import {
   resolveWeeklyScheduleRoleScope,
   type WeeklyScheduleCalendarNotice,
   type WeeklyScheduleItem,
@@ -265,18 +269,51 @@ function buildScheduleRows(
   }));
 }
 
+function resolveTimingSetting(
+  value: number | undefined,
+  bounds: { readonly min: number; readonly max: number },
+  fallback: number,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < bounds.min ||
+    value > bounds.max
+  ) {
+    return fallback;
+  }
+  return value;
+}
+
+function formatHours(hours: number, locale: EmailLocale): string {
+  return emailText(locale, {
+    en: `${hours} ${hours === 1 ? "hour" : "hours"}`,
+    zh: `${hours} 小时`,
+  });
+}
+
+function formatMinutes(minutes: number, locale: EmailLocale): string {
+  return emailText(locale, {
+    en: `${minutes} ${minutes === 1 ? "minute" : "minutes"}`,
+    zh: `${minutes} 分钟`,
+  });
+}
+
 function rescheduleGuidanceLines(
   tutoringRoleScope: WeeklyScheduleRoleScope | null,
   hasMeetings: boolean,
   includeMeetingGuidance: boolean,
   locale: EmailLocale,
+  sessionResponseWindowHours: number,
+  meetingExcuseCutoffMinutes: number,
 ): string[] {
   const lines: string[] = [];
+  const responseWindow = formatHours(sessionResponseWindowHours, locale);
   if (tutoringRoleScope === "tutor") {
     lines.push(
       emailText(locale, {
-        en: "Propose a new time on your schedule as early as possible. Formal reschedule requests give your partner 24 hours to reply.",
-        zh: "请尽早在日程页面提交改期提议。正式改期请求会给学习伙伴留出 24 小时回复时间。",
+        en: `Propose a new time on your schedule as early as possible. Formal reschedule requests give your partner ${responseWindow} to reply.`,
+        zh: `请尽早在日程页面提交改期提议。正式改期请求会给学习伙伴留出 ${responseWindow}回复时间。`,
       }),
     );
   } else if (tutoringRoleScope === "tutee") {
@@ -289,18 +326,28 @@ function rescheduleGuidanceLines(
   } else if (tutoringRoleScope === "both") {
     lines.push(
       emailText(locale, {
-        en: "For sessions where you are the tutor, propose a new time early (your partner gets 24 hours to reply). For sessions where you are the tutee, suggest a new time early so your tutor can arrange a formal reschedule.",
-        zh: "担任辅导伙伴的辅导请尽早提交改期提议（学习伙伴有 24 小时回复时间）；作为学习伙伴的辅导请尽早建议新时间，以便辅导伙伴发送正式改期请求。",
+        en: `For sessions where you are the tutor, propose a new time early (your partner gets ${responseWindow} to reply). For sessions where you are the tutee, suggest a new time early so your tutor can arrange a formal reschedule.`,
+        zh: `担任辅导伙伴的辅导请尽早提交改期提议（学习伙伴有 ${responseWindow}回复时间）；作为学习伙伴的辅导请尽早建议新时间，以便辅导伙伴发送正式改期请求。`,
       }),
     );
   }
   if (hasMeetings && includeMeetingGuidance) {
-    lines.push(
-      emailText(locale, {
-        en: "Need to miss a tutor meeting? Submit an excused absence on your schedule at least 45 minutes before it starts.",
-        zh: "如无法参加辅导伙伴会议，请在开始前至少 45 分钟在日程页面提交请假。",
-      }),
-    );
+    if (meetingExcuseCutoffMinutes === 0) {
+      lines.push(
+        emailText(locale, {
+          en: "Need to miss a tutor meeting? Submit an excused absence on your schedule before it starts.",
+          zh: "如无法参加辅导伙伴会议，请在开始前于日程页面提交请假。",
+        }),
+      );
+    } else {
+      const excuseCutoff = formatMinutes(meetingExcuseCutoffMinutes, locale);
+      lines.push(
+        emailText(locale, {
+          en: `Need to miss a tutor meeting? Submit an excused absence on your schedule at least ${excuseCutoff} before it starts.`,
+          zh: `如无法参加辅导伙伴会议，请在开始前至少 ${excuseCutoff}在日程页面提交请假。`,
+        }),
+      );
+    }
   }
   return lines;
 }
@@ -323,10 +370,22 @@ export function weeklyScheduleEmailCopy(input: {
   locale?: EmailLocale;
   unsubscribeUrl?: string;
   requiredByProgram?: boolean;
+  sessionResponseWindowHours?: number;
+  meetingExcuseCutoffMinutes?: number;
 }) {
   const locale = normalizeEmailLocale(input.locale ?? DEFAULT_EMAIL_LOCALE);
   const truncatedCount = Math.max(0, input.truncatedCount ?? 0);
   const requiredByProgram = input.requiredByProgram === true;
+  const sessionResponseWindowHours = resolveTimingSetting(
+    input.sessionResponseWindowHours,
+    PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours,
+    DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours,
+  );
+  const meetingExcuseCutoffMinutes = resolveTimingSetting(
+    input.meetingExcuseCutoffMinutes,
+    PROGRAM_TIMING_BOUNDS.meetingExcuseCutoffMinutes,
+    DEFAULT_PROGRAM_TIMING_SETTINGS.meetingExcuseCutoffMinutes,
+  );
   const weekRange = formatWeekRange(
     input.weekStartDate,
     input.weekEndDate,
@@ -462,6 +521,8 @@ export function weeklyScheduleEmailCopy(input: {
     hasMeetings,
     input.roleScope !== "tutee",
     locale,
+    sessionResponseWindowHours,
+    meetingExcuseCutoffMinutes,
   );
   if (rescheduleLines.length > 0) {
     const rescheduleTitle = tutoringRoleScope

@@ -15,6 +15,7 @@ import {
   resolveSchoolCalendarDay,
   type SchoolCalendarOverride,
 } from "~/lib/school-calendar";
+import { isEffectiveTuteeExcuse } from "~/lib/tutee-excuse";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
   WEEKLY_SCHEDULE_EVENT,
@@ -39,12 +40,20 @@ import {
   supersededPairingIds,
 } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import {
   admitRecoveryGenericDelivery,
   finishRecoveryGenericDelivery,
   type RecoveryGenericDeliveryGuard,
 } from "~/server/recovery/delivery-effects";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
+import {
+  effectiveOfferCutoffAt,
+  readSessionRefreshSchedules,
+  sessionExceedsRefresh,
+  sessionRefreshSuppressed,
+  type SessionRefreshSchedule,
+} from "~/server/session-planning/refresh-boundary";
 import {
   inTransaction,
   type DomainDb,
@@ -161,6 +170,7 @@ type ProgramCalendarRange = {
 
 type SharedWeekContext = {
   window: WeeklyScheduleWindow;
+  now: Date;
   weekDates: string[];
   weekStartsAt: Date;
   weekEndsBefore: Date;
@@ -169,6 +179,7 @@ type SharedWeekContext = {
   programRanges: ProgramCalendarRange[];
   calendarNotices: WeeklyScheduleCalendarNotice[];
   supersededIds: string[];
+  refreshSchedules: Map<string, SessionRefreshSchedule>;
   notificationLocks: unknown;
 };
 
@@ -227,6 +238,7 @@ async function loadSharedWeekContext(
   client: DomainDb,
   window: WeeklyScheduleWindow,
   notificationLocks: unknown,
+  now: Date,
 ): Promise<SharedWeekContext> {
   const weekDates = Array.from({ length: 7 }, (_, index) =>
     addWeeklyScheduleDays(window.weekStartDate, index),
@@ -236,38 +248,47 @@ async function loadSharedWeekContext(
     addWeeklyScheduleDays(window.weekEndDate, 1),
     window.timeZone,
   );
-  const [features, schoolOverrides, programRanges, supersededIds] =
-    await Promise.all([
-      getFeatures(client),
-      client.schoolCalendarDay.findMany({
-        where: {
-          active: true,
-          date: { gte: window.weekStartDate, lte: window.weekEndDate },
-        },
-        select: {
-          date: true,
-          isSchoolDay: true,
-          timetableWeekday: true,
-          active: true,
-        },
-      }),
-      client.programCalendarDay.findMany({
-        where: {
-          active: true,
-          date: { lte: window.weekEndDate },
-          endDate: { gte: window.weekStartDate },
-        },
-        select: {
-          date: true,
-          endDate: true,
-          schedulingEffect: true,
-        },
-      }),
-      supersededPairingIds(client),
-    ]);
+  const [
+    features,
+    schoolOverrides,
+    programRanges,
+    supersededIds,
+    refreshSchedules,
+  ] = await Promise.all([
+    getFeatures(client),
+    client.schoolCalendarDay.findMany({
+      where: {
+        active: true,
+        date: { gte: window.weekStartDate, lte: window.weekEndDate },
+      },
+      select: {
+        date: true,
+        isSchoolDay: true,
+        timetableWeekday: true,
+        active: true,
+      },
+    }),
+    client.programCalendarDay.findMany({
+      where: {
+        active: true,
+        date: { lte: window.weekEndDate },
+        endDate: { gte: window.weekStartDate },
+      },
+      select: {
+        date: true,
+        endDate: true,
+        schedulingEffect: true,
+      },
+    }),
+    supersededPairingIds(client),
+    typeof client.scheduledProgramRefresh?.findMany === "function"
+      ? readSessionRefreshSchedules(client)
+      : Promise.resolve(new Map<string, SessionRefreshSchedule>()),
+  ]);
 
   return {
     window,
+    now,
     weekDates,
     weekStartsAt,
     weekEndsBefore,
@@ -284,6 +305,7 @@ async function loadSharedWeekContext(
       programRanges,
     ),
     supersededIds,
+    refreshSchedules,
     notificationLocks,
   };
 }
@@ -315,6 +337,20 @@ function dateInWeek(
   return Boolean(date && date >= weekStartDate && date <= weekEndDate);
 }
 
+/**
+ * `Term.startDate` and `Term.endDate` are stored as calendar dates at UTC
+ * midnight (`YYYY-MM-DDT00:00:00.000Z`; see `src/lib/meeting-quarter.ts` and
+ * `src/server/recovery/operator-provenance.ts`). Extract the UTC calendar date
+ * key directly instead of converting through the program timezone—otherwise
+ * negative-offset timezones such as `America/New_York` shift UTC midnight back
+ * by one calendar day—and compare against the session's program-local `YYYY-MM-DD`.
+ */
+function termDateKey(value: Date | null | undefined): string | null {
+  if (!value) return null;
+  const ms = value.getTime();
+  return Number.isFinite(ms) ? value.toISOString().slice(0, 10) : null;
+}
+
 export type EvaluatedWeeklySchedule = {
   userId: string;
   recipients: string[];
@@ -338,13 +374,18 @@ async function countPendingReschedules(
   client: DomainDb,
   userId: string,
   activeTutorId: string | null,
+  activeTuteeIds: readonly string[],
   execPlanIds: readonly string[],
   weekStartDate: string,
   weekEndDate: string,
+  refreshSchedules: ReadonlyMap<string, SessionRefreshSchedule>,
+  now: Date,
 ): Promise<number> {
   if (typeof client.sessionPlanningRequest?.findMany !== "function") {
     return 0;
   }
+
+  const activeTuteeIdSet = new Set(activeTuteeIds);
 
   const transferredResponses =
     typeof client.sessionResponseExecution?.findMany === "function"
@@ -401,14 +442,30 @@ async function countPendingReschedules(
       status: true,
       cohortId: true,
       currentOfferId: true,
-      plan: { select: { id: true, tutorId: true, originalDate: true } },
+      plan: {
+        select: {
+          id: true,
+          tutorId: true,
+          originalDate: true,
+          termId: true,
+          participants: { select: { id: true, tuteeId: true } },
+        },
+      },
       offers: {
         select: {
           id: true,
           date: true,
+          startsAt: true,
+          endsAt: true,
+          cutoffAt: true,
           responses: {
             where: { state: "PENDING" },
-            select: { id: true, actorUserId: true },
+            select: {
+              id: true,
+              actorKey: true,
+              actorUserId: true,
+              deadline: true,
+            },
           },
         },
       },
@@ -437,7 +494,7 @@ async function countPendingReschedules(
             cohortId: true,
             sourceVersion: true,
             date: true,
-            plan: { select: { tutorId: true, originalDate: true } },
+            plan: { select: { tutorId: true, originalDate: true, termId: true } },
           },
         })
       : [];
@@ -465,59 +522,130 @@ async function countPendingReschedules(
     );
     return currentOffer ? currentOffer.responses.map((res) => res.id) : [];
   });
+  const requestParticipantIds = [
+    ...new Set(
+      candidateRequests.flatMap((req) =>
+        (req.plan.participants ?? []).map((participant) => participant.id),
+      ),
+    ),
+  ];
 
-  const [cohorts, planExecutions, responseExecutions] = await Promise.all([
-    cohortIds.length > 0
-      ? client.sessionPlanCohort.findMany({
-          where: { id: { in: cohortIds } },
-          select: {
-            id: true,
-            date: true,
-            status: true,
-            version: true,
-            sourceInvalidated: true,
-            refreshSuppressed: true,
-          },
-        })
-      : Promise.resolve([]),
-    planIds.length > 0 &&
-    typeof client.sessionPlanExecution?.findMany === "function"
-      ? client.sessionPlanExecution.findMany({
-          where: { planId: { in: planIds } },
-          select: { planId: true, tutorId: true },
-        })
-      : Promise.resolve([]),
-    currentResponseIds.length > 0 &&
-    typeof client.sessionResponseExecution?.findMany === "function"
-      ? client.sessionResponseExecution.findMany({
-          where: { responseId: { in: currentResponseIds } },
-          select: { responseId: true, userId: true },
-        })
-      : Promise.resolve([]),
-  ]);
+  const [cohorts, planExecutions, responseExecutions, participantExecutions] =
+    await Promise.all([
+      cohortIds.length > 0
+        ? client.sessionPlanCohort.findMany({
+            where: { id: { in: cohortIds } },
+            select: {
+              id: true,
+              date: true,
+              startsAt: true,
+              endsAt: true,
+              status: true,
+              version: true,
+              sourceInvalidated: true,
+              refreshSuppressed: true,
+              plan: { select: { termId: true } },
+            },
+          })
+        : Promise.resolve([]),
+      planIds.length > 0 &&
+      typeof client.sessionPlanExecution?.findMany === "function"
+        ? client.sessionPlanExecution.findMany({
+            where: { planId: { in: planIds } },
+            select: { planId: true, tutorId: true },
+          })
+        : Promise.resolve([]),
+      currentResponseIds.length > 0 &&
+      typeof client.sessionResponseExecution?.findMany === "function"
+        ? client.sessionResponseExecution.findMany({
+            where: { responseId: { in: currentResponseIds } },
+            select: {
+              responseId: true,
+              userId: true,
+              profileKind: true,
+              profileId: true,
+            },
+          })
+        : Promise.resolve([]),
+      requestParticipantIds.length > 0 &&
+      typeof client.sessionParticipantExecution?.findMany === "function"
+        ? client.sessionParticipantExecution.findMany({
+            where: { participantId: { in: requestParticipantIds } },
+            select: { participantId: true, tuteeId: true },
+          })
+        : Promise.resolve([]),
+    ]);
 
   const cohortById = new Map(cohorts.map((row) => [row.id, row]));
   const planTutorById = new Map(
     planExecutions.map((row) => [row.planId, row.tutorId]),
   );
-  const responseOwnerById = new Map(
-    responseExecutions.map((row) => [row.responseId, row.userId]),
+  const responseExecById = new Map(
+    responseExecutions.map((row) => [row.responseId, row]),
   );
+  const participantTuteeById = new Map(
+    participantExecutions.map((row) => [row.participantId, row.tuteeId]),
+  );
+
+  // Lazy-load active TUTEE consolidations only if a candidate tutee response
+  // references a source profile ID not directly in activeTuteeIdSet.
+  let consolidatedTuteeTargetBySource: Map<string, string> | null = null;
+  const resolveConsolidatedTuteeId = async (id: string): Promise<string> => {
+    if (activeTuteeIdSet.has(id) || activeTuteeIdSet.size === 0) return id;
+    if (consolidatedTuteeTargetBySource === null) {
+      const rows =
+        typeof client.participantConsolidation?.findMany === "function"
+          ? await client.participantConsolidation.findMany({
+              where: { kind: "TUTEE", active: true },
+              select: { sourceId: true, targetId: true },
+            })
+          : [];
+      consolidatedTuteeTargetBySource = new Map(
+        rows.map((row) => [row.sourceId, row.targetId]),
+      );
+    }
+    const visited = new Set<string>();
+    let current = id;
+    while (!visited.has(current)) {
+      visited.add(current);
+      const next = consolidatedTuteeTargetBySource.get(current);
+      if (!next) return current;
+      current = next;
+    }
+    return current;
+  };
 
   let count = 0;
 
   for (const req of candidateRequests) {
     const cohort = cohortById.get(req.cohortId);
+    if (
+      cohort?.status !== "SCHEDULED" ||
+      cohort.sourceInvalidated ||
+      cohort.refreshSuppressed ||
+      cohort.startsAt <= now
+    ) {
+      continue;
+    }
+    const termId = cohort.plan?.termId ?? req.plan.termId;
+    const refreshSchedule = termId ? refreshSchedules.get(termId) : undefined;
+    if (sessionRefreshSuppressed(cohort, refreshSchedule, now)) {
+      continue;
+    }
+
     const currentOffer = req.currentOfferId
       ? req.offers.find((offer) => offer.id === req.currentOfferId)
       : undefined;
     const touchesWeek =
       dateInWeek(req.plan.originalDate, weekStartDate, weekEndDate) ||
-      dateInWeek(cohort?.date, weekStartDate, weekEndDate) ||
+      dateInWeek(cohort.date, weekStartDate, weekEndDate) ||
       dateInWeek(currentOffer?.date, weekStartDate, weekEndDate);
     if (!touchesWeek) continue;
 
     if (req.status === "SPLIT_REQUESTED") {
+      if (currentOffer && sessionExceedsRefresh(currentOffer, refreshSchedule)) {
+        continue;
+      }
       const effectiveTutorId =
         planTutorById.get(req.plan.id) ?? req.plan.tutorId;
       if (activeTutorId && effectiveTutorId === activeTutorId) {
@@ -527,11 +655,74 @@ async function countPendingReschedules(
     }
 
     if (req.status === "PENDING" && currentOffer) {
-      const userHasPendingResponse = currentOffer.responses.some((res) => {
-        const effectiveUserId =
-          responseOwnerById.get(res.id) ?? res.actorUserId;
-        return effectiveUserId === userId;
-      });
+      if (sessionExceedsRefresh(currentOffer, refreshSchedule)) {
+        continue;
+      }
+      const effectiveCutoffAt = effectiveOfferCutoffAt(
+        currentOffer.cutoffAt,
+        currentOffer.startsAt,
+        cohort.startsAt,
+      );
+      if (effectiveCutoffAt <= now) {
+        continue;
+      }
+
+      let userHasPendingResponse = false;
+      for (const res of currentOffer.responses) {
+        if (res.deadline !== null && res.deadline <= now) {
+          continue;
+        }
+        const exec = responseExecById.get(res.id);
+        const effectiveUserId = exec?.userId ?? res.actorUserId;
+        if (effectiveUserId !== userId) {
+          continue;
+        }
+        if (exec?.profileKind && exec.profileId) {
+          const kind = exec.profileKind.toLowerCase();
+          if (kind === "tutor") {
+            if (activeTutorId !== null && exec.profileId === activeTutorId) {
+              userHasPendingResponse = true;
+              break;
+            }
+          } else if (kind === "tutee") {
+            const resolvedTuteeId = await resolveConsolidatedTuteeId(
+              exec.profileId,
+            );
+            if (activeTuteeIdSet.has(resolvedTuteeId)) {
+              userHasPendingResponse = true;
+              break;
+            }
+          }
+          continue;
+        }
+
+        if (res.actorKey.startsWith("tutor:")) {
+          if (!activeTutorId) continue;
+          const rawTutorId = res.actorKey.slice("tutor:".length);
+          const effectiveTutorId =
+            rawTutorId === req.plan.tutorId
+              ? (planTutorById.get(req.plan.id) ?? rawTutorId)
+              : rawTutorId;
+          if (effectiveTutorId === activeTutorId) {
+            userHasPendingResponse = true;
+            break;
+          }
+        } else if (res.actorKey.startsWith("tutee:")) {
+          if (activeTuteeIdSet.size === 0) continue;
+          const rawTuteeId = res.actorKey.slice("tutee:".length);
+          const participant = (req.plan.participants ?? []).find(
+            (row) => row.tuteeId === rawTuteeId,
+          );
+          const mappedTuteeId = participant
+            ? (participantTuteeById.get(participant.id) ?? rawTuteeId)
+            : rawTuteeId;
+          const resolvedTuteeId = await resolveConsolidatedTuteeId(mappedTuteeId);
+          if (activeTuteeIdSet.has(resolvedTuteeId)) {
+            userHasPendingResponse = true;
+            break;
+          }
+        }
+      }
       if (userHasPendingResponse) count++;
     }
   }
@@ -546,8 +737,14 @@ async function countPendingReschedules(
       cohort?.status !== "SCHEDULED" ||
       cohort.sourceInvalidated ||
       cohort.refreshSuppressed ||
-      cohort.version !== sug.sourceVersion
+      cohort.version !== sug.sourceVersion ||
+      cohort.startsAt <= now
     ) {
+      continue;
+    }
+    const termId = cohort.plan?.termId ?? sug.plan.termId;
+    const refreshSchedule = termId ? refreshSchedules.get(termId) : undefined;
+    if (sessionRefreshSuppressed(cohort, refreshSchedule, now)) {
       continue;
     }
 
@@ -674,20 +871,125 @@ async function evaluateUserWeeklySchedule(
     if (hasProgramCalendarRangeOnDate(shared.programRanges, cohort.date, true)) {
       continue;
     }
+    if (
+      cohort.plan.termId &&
+      sessionRefreshSuppressed(
+        cohort,
+        shared.refreshSchedules.get(cohort.plan.termId),
+        shared.now,
+      )
+    ) {
+      continue;
+    }
 
-    const participants = cohort.plan.participants
+    // `readCurrentSessionReminderCohort` remaps `plan.participants[i].tuteeId`
+    // to the execution-transferred tutee ID while preserving the original
+    // participant tutee ID at `cohort.evidence.tuteeIds[i]`. Capture both IDs
+    // before filtering/sorting, and resolve `SessionParticipantExecution` /
+    // `SessionPlanParticipant` lazily when excuses are present so transfers
+    // match even if `evidence.tuteeIds` is not length-aligned or no
+    // `SessionPlanExecution` row exists.
+    const alignedEvidence =
+      cohort.evidence.tuteeIds.length === cohort.plan.participants.length;
+    const scheduledParticipants = cohort.plan.participants
+      .map((person, index) => ({
+        person,
+        originalTuteeId: alignedEvidence
+          ? cohort.evidence.tuteeIds[index]
+          : undefined,
+      }))
       .filter(
-        (person) =>
+        ({ person }) =>
           person.cohortId === cohort.id &&
           person.status === "SCHEDULED" &&
           !person.calendarSuppressed &&
           !person.tutoringPauseSuppressed &&
           person.tutee.status === "ACTIVE",
       )
-      .sort((a, b) => a.tuteeId.localeCompare(b.tuteeId));
-    if (!participants.length) continue;
+      .sort((a, b) => a.person.tuteeId.localeCompare(b.person.tuteeId));
+    if (!scheduledParticipants.length) continue;
 
+    const effectiveExcuses =
+      typeof client.sessionTuteeExcuse?.findMany === "function"
+        ? await client.sessionTuteeExcuse.findMany({
+            where: {
+              cohortId: cohort.id,
+              status: { in: ["EXCUSED", "APPROVED"] },
+            },
+            select: { tuteeId: true, status: true },
+          })
+        : [];
+    const excusedTuteeIds = new Set(
+      effectiveExcuses
+        .filter((row) => isEffectiveTuteeExcuse(row.status))
+        .map((row) => row.tuteeId),
+    );
+
+    const executionByParticipantId = new Map<string, string>();
+    const dbOriginalByParticipantId = new Map<string, string>();
+    if (excusedTuteeIds.size > 0) {
+      const participantIds = scheduledParticipants
+        .map(({ person }) => person.id)
+        .filter((id): id is string => typeof id === "string" && id.length > 0);
+      if (participantIds.length > 0) {
+        const [mappings, originals] = await Promise.all([
+          typeof client.sessionParticipantExecution?.findMany === "function"
+            ? client.sessionParticipantExecution.findMany({
+                where: { participantId: { in: participantIds } },
+                select: { participantId: true, tuteeId: true },
+              })
+            : Promise.resolve([]),
+          !alignedEvidence &&
+          typeof client.sessionPlanParticipant?.findMany === "function"
+            ? client.sessionPlanParticipant.findMany({
+                where: { id: { in: participantIds } },
+                select: { id: true, tuteeId: true },
+              })
+            : Promise.resolve([]),
+        ]);
+        for (const mapping of mappings) {
+          executionByParticipantId.set(mapping.participantId, mapping.tuteeId);
+        }
+        for (const row of originals) {
+          dbOriginalByParticipantId.set(row.id, row.tuteeId);
+        }
+      }
+    }
+
+    const participantEntries = scheduledParticipants.map(
+      ({ person, originalTuteeId }) => {
+        const identityIds = new Set<string>([person.tuteeId]);
+        if (originalTuteeId) identityIds.add(originalTuteeId);
+        const mappedExec = executionByParticipantId.get(person.id);
+        if (mappedExec) identityIds.add(mappedExec);
+        const dbOriginal = dbOriginalByParticipantId.get(person.id);
+        if (dbOriginal) identityIds.add(dbOriginal);
+        return { person, identityIds };
+      },
+    );
+    const excludedIdentityIds = new Set<string>(excusedTuteeIds);
+    const activeEntries: typeof participantEntries = [];
+    for (const entry of participantEntries) {
+      let isExcused = false;
+      for (const id of entry.identityIds) {
+        if (excusedTuteeIds.has(id)) {
+          isExcused = true;
+          break;
+        }
+      }
+      if (isExcused) {
+        for (const id of entry.identityIds) excludedIdentityIds.add(id);
+      } else {
+        activeEntries.push(entry);
+      }
+    }
+    if (!activeEntries.length) continue;
+
+    const participants = activeEntries.map(({ person }) => person);
     const students = participants.map((person) => person.tuteeId);
+    const allScheduledStudentSet = new Set(
+      scheduledParticipants.map(({ person }) => person.tuteeId),
+    );
     const assignmentCoversTutees = (
       row: (typeof cohort.plan.assignments)[number],
       targetIds: ReadonlySet<string>,
@@ -708,7 +1010,19 @@ async function evaluateUserWeeklySchedule(
     );
     if (!assignments.length) continue;
 
-    const pairingIds = assignments.map((row) => row.pairingId);
+    const allScheduledPairingIds = cohort.plan.assignments
+      .filter((row) => assignmentCoversTutees(row, allScheduledStudentSet))
+      .map((row) => row.pairingId);
+    const activeAttendanceTuteeIds = [
+      ...new Set([
+        ...activeEntries.flatMap(({ identityIds }) => [...identityIds]),
+        ...(!alignedEvidence
+          ? cohort.evidence.tuteeIds.filter(
+              (id) => !excludedIdentityIds.has(id),
+            )
+          : []),
+      ]),
+    ];
     const dayStart = new Date(`${cohort.date}T00:00:00Z`);
     const suppressedByAttendance = await client.session.count({
       where: {
@@ -719,12 +1033,12 @@ async function evaluateUserWeeklySchedule(
               { planningCohortId: cohort.id },
               {
                 planningCohortId: null,
-                pairingId: { in: pairingIds },
+                pairingId: { in: allScheduledPairingIds },
                 startMin: 0,
                 endMin: 0,
               },
               {
-                pairingId: { in: pairingIds },
+                pairingId: { in: allScheduledPairingIds },
                 startMin: { lt: cohort.endMin },
                 endMin: { gt: cohort.startMin },
               },
@@ -737,7 +1051,7 @@ async function evaluateUserWeeklySchedule(
                 tutees: {
                   some: {
                     tuteeId: {
-                      in: [...new Set([...students, ...cohort.evidence.tuteeIds])],
+                      in: activeAttendanceTuteeIds,
                     },
                     status: { in: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] },
                   },
@@ -809,11 +1123,15 @@ async function evaluateUserWeeklySchedule(
         tag,
       });
     }
-    if (activeTuteeIds.some((id) => scheduledStudentSet.has(id))) {
-      // Filter published cohort subjects to only assignments owned by this tutee
-      // so sibling subjects in a shared group cohort are never disclosed.
+    const activeUnexcusedTuteeIds = new Set(
+      activeTuteeIds.filter((id) => scheduledStudentSet.has(id)),
+    );
+    if (activeUnexcusedTuteeIds.size > 0) {
+      // Filter published cohort subjects to only assignments owned by this
+      // unexcused tutee so sibling/excused subjects in a shared group cohort
+      // are never disclosed.
       const ownAssignments = assignments.filter((row) =>
-        assignmentCoversTutees(row, activeTuteeIdSet),
+        assignmentCoversTutees(row, activeUnexcusedTuteeIds),
       );
       const tuteeSubjectLabel =
         joinBoundedLabels(
@@ -999,11 +1317,24 @@ async function evaluateUserWeeklySchedule(
       if (endsAt <= startsAt) continue;
 
       if (
-        unitPairings.some(
-          (row) =>
-            (row.term.startDate ? startsAt < row.term.startDate : false) ||
-            (row.term.endDate ? startsAt > row.term.endDate : false),
+        sessionRefreshSuppressed(
+          { startsAt, endsAt },
+          shared.refreshSchedules.get(first.termId),
+          shared.now,
         )
+      ) {
+        continue;
+      }
+
+      if (
+        unitPairings.some((row) => {
+          const startKey = termDateKey(row.term.startDate);
+          const endKey = termDateKey(row.term.endDate);
+          return (
+            (startKey !== null && date < startKey) ||
+            (endKey !== null && date > endKey)
+          );
+        })
       ) {
         continue;
       }
@@ -1191,9 +1522,12 @@ async function evaluateUserWeeklySchedule(
     client,
     user.id,
     activeTutorId,
+    activeTuteeIds,
     execPlanIds,
     weekStartDate,
     weekEndDate,
+    shared.refreshSchedules,
+    shared.now,
   );
 
   items.sort(
@@ -1245,13 +1579,14 @@ export async function evaluateWeeklyScheduleForUser(
   window: WeeklyScheduleWindow,
   notificationLocks: unknown,
   cohortReadOptions: CohortReadOptions = { readOnly: true },
+  now = new Date(),
 ): Promise<EvaluatedWeeklySchedule | null> {
   const [user, shared] = await Promise.all([
     client.user.findFirst({
       where: { AND: [{ id: userId }, accountWhere(notificationLocks)] },
       include: accountInclude,
     }),
-    loadSharedWeekContext(client, window, notificationLocks),
+    loadSharedWeekContext(client, window, notificationLocks, now),
   ]);
   if (!user) return null;
   return evaluateUserWeeklySchedule(client, user, shared, cohortReadOptions);
@@ -1280,6 +1615,7 @@ export async function queueWeeklyScheduleReminders(
     client,
     window,
     settings.notificationLocks,
+    now,
   );
 
   let cursor: string | undefined;
@@ -1473,6 +1809,8 @@ export type AdmittedWeeklyScheduleDelivery = {
   weekStartDate: string;
   weekEndDate: string;
   requiredByProgram: boolean;
+  sessionResponseWindowHours: number;
+  meetingExcuseCutoffMinutes: number;
   evaluation: EvaluatedWeeklySchedule;
 };
 
@@ -1505,6 +1843,8 @@ export async function admitWeeklyScheduleDelivery(
         weekStartDate: string;
         weekEndDate: string;
         requiredByProgram: boolean;
+        sessionResponseWindowHours: number;
+        meetingExcuseCutoffMinutes: number;
       } | null = null;
 
       const admitted = await admitRecoveryGenericDelivery(
@@ -1609,11 +1949,13 @@ export async function admitWeeklyScheduleDelivery(
               window,
               settings.notificationLocks,
               { readOnly: true, skipIsolationUpgrade: true },
+              now,
             );
             if (!live?.recipients.includes(row.recipient)) {
               if (outcome) outcome.terminal = true;
               return false;
             }
+            const timingSettings = await getProgramTimingSettings(client);
             admittedEvaluation = live;
             admittedMeta = {
               recipient: row.recipient,
@@ -1625,6 +1967,10 @@ export async function admitWeeklyScheduleDelivery(
                 settings.notificationLocks,
                 "reminders",
               ).emailLocked,
+              sessionResponseWindowHours:
+                timingSettings.sessionResponseWindowHours,
+              meetingExcuseCutoffMinutes:
+                timingSettings.meetingExcuseCutoffMinutes,
             };
             return true;
           },
@@ -1651,6 +1997,8 @@ export async function admitWeeklyScheduleDelivery(
         weekStartDate: string;
         weekEndDate: string;
         requiredByProgram: boolean;
+        sessionResponseWindowHours: number;
+        meetingExcuseCutoffMinutes: number;
       } = admittedMeta;
       return {
         attemptId: admitted.attemptId,
@@ -1660,6 +2008,8 @@ export async function admitWeeklyScheduleDelivery(
         weekStartDate: meta.weekStartDate,
         weekEndDate: meta.weekEndDate,
         requiredByProgram: meta.requiredByProgram,
+        sessionResponseWindowHours: meta.sessionResponseWindowHours,
+        meetingExcuseCutoffMinutes: meta.meetingExcuseCutoffMinutes,
         evaluation,
       };
     } catch (error) {
