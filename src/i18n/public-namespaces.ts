@@ -141,6 +141,8 @@ const SIGNED_IN_REQUEST_CONTACT_KEYS = [
   "missingPhoneHint",
 ] as const;
 
+const SIGNED_IN_MEETING_KEYS = ["exempt", "status"] as const;
+
 const ACCOUNT_REVIEW_NOTIFICATION_LOCK_KEYS = [
   "reload",
   "loadFailed",
@@ -272,6 +274,13 @@ export function pickSignedInClientMessages(
     );
     if (slimRequests) {
       slimAdmin.requests = slimRequests;
+    }
+    const slimMeetings = pickKeys(
+      asRecord(admin.meetings),
+      SIGNED_IN_MEETING_KEYS,
+    );
+    if (slimMeetings) {
+      slimAdmin.meetings = slimMeetings;
     }
     if (Object.keys(slimAdmin).length > 0) {
       picked.admin = slimAdmin;

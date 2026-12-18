@@ -4149,4 +4149,55 @@ describe("help center access, capture route, image budget, screenshot copy/annot
       { numRuns: PROP_RUNS.fast },
     );
   });
+
+  it("pickSignedInClientMessages preserves admin.meetings.{exempt, status} verbatim while stripping arbitrary admin-only meeting keys (#1363)", () => {
+    const secretMeetingKeyArb = lowerAlphaArb(3, 12).filter(
+      (k) => k !== "exempt" && k !== "status",
+    );
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 16),
+        fc.dictionary(secretMeetingKeyArb, safeIdArb(1, 16), {
+          minKeys: 1,
+          maxKeys: 6,
+          noNullPrototype: true,
+        }),
+        (token, extraMeetingSecrets) => {
+          const status = {
+            present: `present-${token}`,
+            excusedAbsent: `excused-${token}`,
+            unexcusedAbsent: `unexcused-${token}`,
+            exempt: `status-exempt-${token}`,
+          };
+          const catalog: Record<string, unknown> = {
+            common: { ok: `ok-${token}` },
+            admin: {
+              meetings: {
+                exempt: `exempt-${token}`,
+                status,
+                ...extraMeetingSecrets,
+              },
+            },
+          };
+
+          const signedIn = pickSignedInClientMessages(
+            catalog as AbstractIntlMessages,
+          );
+          const meetings = (
+            signedIn.admin as Record<string, unknown> | undefined
+          )?.meetings as Record<string, unknown> | undefined;
+
+          expect(meetings).toEqual({
+            exempt: `exempt-${token}`,
+            status,
+          });
+          for (const secretKey of Object.keys(extraMeetingSecrets)) {
+            expect(Object.hasOwn(meetings ?? {}, secretKey)).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
 });

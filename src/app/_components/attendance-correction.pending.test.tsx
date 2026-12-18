@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
     message: string;
     data?: { approvalId?: string; code?: string };
   },
+  queryError: null as null | { message: string },
   version: new Date("2026-09-07"),
   comments: "Recorded comment",
   mutate: vi.fn(),
@@ -51,34 +52,37 @@ vi.mock("~/trpc/react", () => ({
     corrections: {
       attendance: {
         useQuery: () => ({
-          data: [
-            {
-              id: "session",
-              mergeGroupId: null,
-              updatedAt: state.version,
-              date: new Date("2026-09-07"),
-              startMin: 930,
-              endMin: 990,
-              tutorStatus: "PRESENT",
-              tutorAbsentReason: null,
-              online: false,
-              actualRoomId: "room",
-              tutees: [
+          data: state.queryError
+            ? undefined
+            : [
                 {
-                  tuteeId: "student",
-                  status: "PRESENT",
-                  absenceReason: null,
-                  tutee: { englishName: "Student Name" },
+                  id: "session",
+                  mergeGroupId: null,
+                  updatedAt: state.version,
+                  date: new Date("2026-09-07"),
+                  startMin: 930,
+                  endMin: 990,
+                  tutorStatus: "PRESENT",
+                  tutorAbsentReason: null,
+                  online: false,
+                  actualRoomId: "room",
+                  tutees: [
+                    {
+                      tuteeId: "student",
+                      status: "PRESENT",
+                      absenceReason: null,
+                      tutee: { englishName: "Student Name" },
+                    },
+                  ],
+                  comments: state.comments,
+                  ratingPreparedness: 4,
+                  ratingParticipation: 4,
+                  ratingUnderstanding: 4,
+                  ratingBehavior: 4,
+                  ratingProgress: 4,
                 },
               ],
-              comments: state.comments,
-              ratingPreparedness: 4,
-              ratingParticipation: 4,
-              ratingUnderstanding: 4,
-              ratingBehavior: 4,
-              ratingProgress: 4,
-            },
-          ],
+          error: state.queryError,
           refetch: state.refetch,
         }),
       },
@@ -101,6 +105,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   state.pending = false;
   state.error = null;
+  state.queryError = null;
   state.version = new Date("2026-09-07");
   state.comments = "Recorded comment";
   HTMLDialogElement.prototype.showModal = function () {
@@ -430,4 +435,48 @@ it("blocks direct save during an explicit reload without treating the read as a 
   expect(reason.value).toBe("Retained");
   fireEvent.submit(reason.closest("form")!);
   expect(state.mutate).toHaveBeenCalledOnce();
+});
+
+it("localizes inline saveError and query error alerts in non-English locales (#1365)", () => {
+  state.error = {
+    message: "Attendance changed. Reload before correcting it.",
+    data: { code: "CONFLICT" },
+  };
+  const view = render(
+    <NextIntlClientProvider locale="zh" messages={zh} timeZone="Asia/Shanghai">
+      <AttendanceCorrection id="session" />
+    </NextIntlClientProvider>,
+  );
+
+  const conflictAlert = screen.getByRole("alert");
+  expect(conflictAlert.textContent).toBe("考勤记录已变更，请重新加载后再更正。");
+  expect(conflictAlert.textContent).not.toContain("Attendance changed");
+  expect(
+    screen.getByRole("button", { name: zh.academics.reload }),
+  ).toBeTruthy();
+
+  state.error = {
+    message: "Include each recorded tutee exactly once.",
+    data: { code: "BAD_REQUEST" },
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh} timeZone="Asia/Shanghai">
+      <AttendanceCorrection id="session" />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toBe(
+    "每位已记录的学习伙伴只能且必须包含一次。",
+  );
+
+  // Also verify load/query error alert is localized in non-English locales.
+  state.error = null;
+  state.queryError = { message: "Administrator access required." };
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh} timeZone="Asia/Shanghai">
+      <AttendanceCorrection id="session" />
+    </NextIntlClientProvider>,
+  );
+  const queryAlert = screen.getByRole("alert");
+  expect(queryAlert.textContent).toBe("需要管理员权限。");
+  expect(queryAlert.className).toContain("text-red-600");
 });
