@@ -7,7 +7,59 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { setFeaturesCacheEnabledForTest } from "~/server/program/features";
-import { excuseTuteeSession, maybeAwardExcuseRedCard } from "~/server/session-planning/tutee-excuse";
+import {
+  excuseTuteeSession as excuseTuteeSessionRaw,
+  maybeAwardExcuseRedCard,
+} from "~/server/session-planning/tutee-excuse";
+import type { DomainDb } from "~/server/transactions";
+
+async function excuseTuteeSession(
+  client: DomainDb,
+  actor: { id: string; tutorId?: string | null },
+  input: {
+    cohortId: string;
+    reason: string;
+    expectedCohortVersion?: number;
+    expectedExcuseVersion?: number | null;
+  },
+  at?: Date,
+) {
+  const cohort = await db.sessionPlanCohort.findUnique({
+    where: { id: input.cohortId },
+    select: { version: true },
+  });
+  const user = await db.user.findUnique({
+    where: { id: actor.id },
+    select: { studentId: true },
+  });
+  const existing = user?.studentId
+    ? await db.sessionTuteeExcuse.findUnique({
+        where: {
+          cohortId_tuteeId: {
+            cohortId: input.cohortId,
+            tuteeId: user.studentId,
+          },
+        },
+        select: { status: true, version: true },
+      })
+    : null;
+  return excuseTuteeSessionRaw(
+    client,
+    actor,
+    {
+      cohortId: input.cohortId,
+      reason: input.reason,
+      expectedCohortVersion: input.expectedCohortVersion ?? cohort?.version ?? 1,
+      expectedExcuseVersion:
+        input.expectedExcuseVersion !== undefined
+          ? input.expectedExcuseVersion
+          : existing && existing.status !== "CANCELLED"
+            ? existing.version
+            : null,
+    },
+    at,
+  );
+}
 import { applyUndo } from "~/server/audit/log";
 import { reconcileApplication } from "~/server/tutors/application-status";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";

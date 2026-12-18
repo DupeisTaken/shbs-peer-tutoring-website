@@ -425,6 +425,25 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
           .map((card) => ({
             id: card.id,
             excuseId: card.excuseId,
+            reviewStatus: card.reviewStatus,
+            reviewedById: card.reviewedById,
+            reason: card.reason,
+            createdAt: card.createdAt,
+          }));
+        const existingAutoExcuseCards = participant.cards
+          .filter(
+            (card): card is typeof card & { excuseId: string } =>
+              card.source === "AUTO" &&
+              card.color === "RED" &&
+              Boolean(card.excuseId) &&
+              (card.reviewStatus !== "INVALID" || card.reviewedById !== null),
+          )
+          .map((card) => ({
+            id: card.id,
+            excuseId: card.excuseId,
+            reviewStatus: card.reviewStatus,
+            reviewedById: card.reviewedById,
+            reason: card.reason,
             createdAt: card.createdAt,
           }));
         const alreadyAwardedForCohortExcuse = Boolean(
@@ -445,6 +464,7 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
             current.timing.tuteeExcusedAbsencesPerRedCard,
           otherEffectiveExcusedCount,
           validAutoExcuseCards,
+          existingAutoExcuseCards,
           cohortExcuseId,
           alreadyAwardedForCohortExcuse,
         });

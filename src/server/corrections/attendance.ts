@@ -21,6 +21,7 @@ import {
 import {
   planExcuseAutoRedCard,
   selectAutoExcuseCardsToInvalidateOnRevocation,
+  type AutoExcuseCardSnapshot,
 } from "~/lib/tutee-excuse";
 import {
   inTransaction,
@@ -147,11 +148,7 @@ export type AutoAbsenceCardPlan = {
   createCard: boolean;
 };
 
-export type ValidAutoExcuseCardSnapshot = {
-  id: string;
-  excuseId: string;
-  createdAt: Date;
-};
+export type ValidAutoExcuseCardSnapshot = AutoExcuseCardSnapshot;
 
 export type AttendanceAutoCardReconciliationPlan = {
   /** Session-linked non-INVALID AUTO unexcused-absence cards to mark INVALID. */
@@ -261,6 +258,7 @@ export function planAttendanceAutoCardReconciliation(args: {
   excusedAbsencesPerRedCard: number;
   otherEffectiveExcusedCount: number;
   validAutoExcuseCards: readonly ValidAutoExcuseCardSnapshot[];
+  existingAutoExcuseCards?: readonly AutoExcuseCardSnapshot[];
   cohortExcuseId?: string | null;
   alreadyAwardedForCohortExcuse?: boolean;
 }): AttendanceAutoCardReconciliationPlan {
@@ -295,19 +293,30 @@ export function planAttendanceAutoCardReconciliation(args: {
     });
   } else if (!wasEffectivelyExcused && isNowEffectivelyExcused) {
     if (args.cohortExcuseId) {
-      const excusePlan = planExcuseAutoRedCard({
-        previousExcusedCount: args.otherEffectiveExcusedCount,
-        threshold: args.excusedAbsencesPerRedCard,
-        disciplineEnabled: args.disciplineEnabled,
-        alreadyEffective: false,
-        alreadyAwardedForExcuse: Boolean(args.alreadyAwardedForCohortExcuse),
-      });
-      const threshold = Math.floor(args.excusedAbsencesPerRedCard);
-      const belowCap =
-        threshold > 0 &&
-        args.validAutoExcuseCards.length <
-          Math.floor(excusePlan.nextExcusedCount / threshold);
-      createExcuseCard = excusePlan.shouldAwardRedCard && belowCap;
+      if (args.existingAutoExcuseCards !== undefined) {
+        const excusePlan = planExcuseAutoRedCard({
+          previousExcusedCount: args.otherEffectiveExcusedCount,
+          threshold: args.excusedAbsencesPerRedCard,
+          disciplineEnabled: args.disciplineEnabled,
+          alreadyEffective: false,
+          existingAutoExcuseCards: args.existingAutoExcuseCards,
+        });
+        createExcuseCard = excusePlan.shouldAwardRedCard;
+      } else {
+        const excusePlan = planExcuseAutoRedCard({
+          previousExcusedCount: args.otherEffectiveExcusedCount,
+          threshold: args.excusedAbsencesPerRedCard,
+          disciplineEnabled: args.disciplineEnabled,
+          alreadyEffective: false,
+          alreadyAwardedForExcuse: Boolean(args.alreadyAwardedForCohortExcuse),
+        });
+        const threshold = Math.floor(args.excusedAbsencesPerRedCard);
+        const belowCap =
+          threshold > 0 &&
+          args.validAutoExcuseCards.length <
+            Math.floor(excusePlan.nextExcusedCount / threshold);
+        createExcuseCard = excusePlan.shouldAwardRedCard && belowCap;
+      }
     }
   }
 

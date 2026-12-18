@@ -80,6 +80,15 @@ import {
   type CardLike,
   type CardReviewStatus,
 } from "~/lib/discipline";
+import {
+  countEffectiveExcusedAbsenceKeys,
+  formatExcuseAutoRedCardReason,
+  parseExcuseAutoRedCardReason,
+  planExcuseAutoRedCard,
+  selectAutoExcuseCardsToInvalidateOnRevocation,
+  type AutoExcuseCardSnapshot,
+  type TuteeExcuseCountRecord,
+} from "~/lib/tutee-excuse";
 import type {
   SessionTutorStatus,
   TuteeAttendanceStatus,
@@ -4689,6 +4698,391 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("#1373 + #1388 + #1392 stateful fast-check model of excuse auto red-card award, revocation, staff review, and legacy baselines", () => {
+    interface SimCard extends AutoExcuseCardSnapshot {
+      reviewStatus: "VALID" | "INVALID";
+      reviewedById: string | null;
+      reason: string;
+    }
+
+    interface SimState {
+      legacyCount: number;
+      threshold: number;
+      disciplineEnabled: boolean;
+      thresholdMutated: boolean;
+      nextCardSeq: number;
+      /** Cohort excuse state: absent = never submitted, EXCUSED = active effective, CANCELLED = cancelled, OVERRIDDEN = tutor PRESENT/TUTOR_ABSENT. */
+      excuses: Map<string, "EXCUSED" | "CANCELLED" | "OVERRIDDEN">;
+      cards: SimCard[];
+      /** Immutable snapshot of staff-reviewed decisions to prove #1392 never alters them. */
+      staffDecisions: Map<
+        string,
+        { reviewStatus: "VALID" | "INVALID"; reviewedById: string }
+      >;
+    }
+
+    const effectiveCountOf = (state: SimState): number => {
+      const records: TuteeExcuseCountRecord[] = [];
+      for (let i = 0; i < state.legacyCount; i++) {
+        records.push({ key: `block:legacy-${i}`, kind: "EXCUSED" });
+      }
+      for (const [excuseId, status] of state.excuses) {
+        if (status === "EXCUSED") {
+          records.push({ key: `cohort:${excuseId}`, kind: "EXCUSED" });
+        } else if (status === "OVERRIDDEN") {
+          records.push({ key: `cohort:${excuseId}`, kind: "EXCUSED" });
+          records.push({ key: `cohort:${excuseId}`, kind: "OVERRIDDEN" });
+        }
+      }
+      return countEffectiveExcusedAbsenceKeys(records).size;
+    };
+
+    const assertInvariants = (state: SimState) => {
+      const effectiveCount = effectiveCountOf(state);
+
+      // 1. #1392: Every staff-reviewed card keeps its exact reviewStatus & reviewedById forever.
+      for (const [cardId, expected] of state.staffDecisions) {
+        const card = state.cards.find((c) => c.id === cardId);
+        expect(card).toBeDefined();
+        expect(card?.reviewStatus).toBe(expected.reviewStatus);
+        expect(card?.reviewedById).toBe(expected.reviewedById);
+      }
+
+      // 2. Milestone uniqueness: never two non-system-invalidated cards for the same milestone count.
+      const seenMilestones = new Set<number>();
+      for (const card of state.cards) {
+        if (card.reviewStatus === "INVALID" && card.reviewedById === null) {
+          continue;
+        }
+        const parsed = parseExcuseAutoRedCardReason(card.reason);
+        expect(parsed).not.toBeNull();
+        expect(seenMilestones.has(parsed!.excusedCount)).toBe(false);
+        seenMilestones.add(parsed!.excusedCount);
+      }
+
+      // 3. Under constant positive threshold: no unreviewed VALID card can outlive its milestone
+      //    or exceed floor(effectiveCount / threshold), and valid cards at/below effectiveCount
+      //    never exceed floor(effectiveCount / threshold).
+      if (!state.thresholdMutated && state.threshold > 0) {
+        const unreviewedValid = state.cards.filter(
+          (c) => c.reviewStatus === "VALID" && c.reviewedById === null,
+        );
+        const cap = Math.floor(effectiveCount / state.threshold);
+        expect(unreviewedValid.length).toBeLessThanOrEqual(cap);
+        for (const card of unreviewedValid) {
+          const parsed = parseExcuseAutoRedCardReason(card.reason);
+          expect(parsed!.excusedCount).toBeLessThanOrEqual(effectiveCount);
+        }
+
+        const validAtOrBelow = state.cards.filter((c) => {
+          if (c.reviewStatus !== "VALID") return false;
+          const parsed = parseExcuseAutoRedCardReason(c.reason);
+          return parsed !== null && parsed.excusedCount <= effectiveCount;
+        });
+        expect(validAtOrBelow.length).toBeLessThanOrEqual(cap);
+
+        // Lower-bound & 1-to-1 milestone accounting invariant (Round-2 audit):
+        // With no legacy baseline and discipline enabled, every reached milestone <= effectiveCount
+        // is backed by either a VALID card or a staff-overturned card — a staff-upheld card above
+        // effectiveCount can never be double-counted to evade an earlier milestone.
+        if (state.legacyCount === 0 && state.disciplineEnabled) {
+          const overturnedAtOrBelow = state.cards.filter((c) => {
+            if (c.reviewStatus !== "INVALID" || c.reviewedById === null) {
+              return false;
+            }
+            const parsed = parseExcuseAutoRedCardReason(c.reason);
+            return parsed !== null && parsed.excusedCount <= effectiveCount;
+          });
+          const allValid = state.cards.filter((c) => c.reviewStatus === "VALID");
+          expect(validAtOrBelow.length + overturnedAtOrBelow.length).toBe(cap);
+          expect(allValid.length).toBeGreaterThanOrEqual(
+            cap - overturnedAtOrBelow.length,
+          );
+        }
+      }
+    };
+
+    const COHORT_IDS = [
+      "E1",
+      "E2",
+      "E3",
+      "E4",
+      "E5",
+      "E6",
+      "E7",
+      "E8",
+      "E9",
+      "E10",
+    ] as const;
+
+    const submitExcuse = (state: SimState, excuseId: string) => {
+      const currentStatus = state.excuses.get(excuseId);
+      if (currentStatus === "OVERRIDDEN") return;
+      const alreadyEffective = currentStatus === "EXCUSED";
+      const prev = alreadyEffective
+        ? effectiveCountOf(state) - 1
+        : effectiveCountOf(state);
+
+      const nonSystemInvalidated = state.cards.filter(
+        (c) => c.reviewStatus !== "INVALID" || c.reviewedById !== null,
+      );
+      const plan = planExcuseAutoRedCard({
+        previousExcusedCount: prev,
+        threshold: state.threshold,
+        disciplineEnabled: state.disciplineEnabled,
+        alreadyEffective,
+        existingAutoExcuseCards: nonSystemInvalidated,
+      });
+
+      // Summary preview invariant: excusesUntilNextRedCard === 1 iff a non-edit submission awards.
+      if (!state.disciplineEnabled || state.threshold <= 0) {
+        expect(plan.shouldAwardRedCard).toBe(false);
+        expect(plan.excusesUntilNextRedCard).toBeNull();
+      } else if (alreadyEffective) {
+        expect(plan.shouldAwardRedCard).toBe(false);
+      } else {
+        expect(plan.excusesUntilNextRedCard === 1).toBe(plan.shouldAwardRedCard);
+      }
+
+      // #1373 liveness invariant: crossing an uncovered milestone with room under cap MUST award,
+      // even when re-submitting an excuseId that already holds a card from an earlier milestone.
+      if (!alreadyEffective && state.disciplineEnabled && state.threshold > 0) {
+        const next = prev + 1;
+        const crossed =
+          Math.floor(next / state.threshold) >
+          Math.floor(prev / state.threshold);
+        const activeSlotsAtNext = nonSystemInvalidated.filter((c) => {
+          if (c.reviewStatus === "INVALID") return false;
+          const parsedCount =
+            parseExcuseAutoRedCardReason(c.reason)?.excusedCount ?? null;
+          return (
+            parsedCount === null ||
+            parsedCount <= next ||
+            parsedCount % state.threshold !== 0
+          );
+        }).length;
+        const coveredAtNext = nonSystemInvalidated.some(
+          (c) => parseExcuseAutoRedCardReason(c.reason)?.excusedCount === next,
+        );
+        const expectedAward =
+          crossed &&
+          !coveredAtNext &&
+          activeSlotsAtNext < Math.floor(next / state.threshold);
+        expect(plan.shouldAwardRedCard).toBe(expectedAward);
+      }
+
+      state.excuses.set(excuseId, "EXCUSED");
+      if (plan.shouldAwardRedCard) {
+        state.nextCardSeq += 1;
+        state.cards.push({
+          id: `card-${state.nextCardSeq}`,
+          excuseId,
+          reviewStatus: "VALID",
+          reviewedById: null,
+          reason: formatExcuseAutoRedCardReason(
+            plan.nextExcusedCount,
+            state.threshold,
+          ),
+          createdAt: new Date(Date.UTC(2026, 9, 1, 0, state.nextCardSeq)),
+        });
+        // Awarding must never push active cards occupying slots <= next (or off-grid) above floor(next / threshold).
+        const activeSlotsAfter = state.cards.filter((c) => {
+          if (c.reviewStatus !== "VALID") return false;
+          const parsedCount =
+            parseExcuseAutoRedCardReason(c.reason)?.excusedCount ?? null;
+          return (
+            parsedCount === null ||
+            parsedCount <= plan.nextExcusedCount ||
+            parsedCount % state.threshold !== 0
+          );
+        }).length;
+        expect(activeSlotsAfter).toBeLessThanOrEqual(
+          Math.floor(plan.nextExcusedCount / state.threshold),
+        );
+      }
+      assertInvariants(state);
+    };
+
+    const revokeExcuse = (
+      state: SimState,
+      excuseId: string,
+      newStatus: "CANCELLED" | "OVERRIDDEN",
+    ) => {
+      if (state.excuses.get(excuseId) !== "EXCUSED") return;
+      state.excuses.set(excuseId, newStatus);
+      const remaining = effectiveCountOf(state);
+      const unreviewedValid = state.cards.filter(
+        (c) => c.reviewStatus === "VALID" && c.reviewedById === null,
+      );
+      const staffReviewedValid = state.cards
+        .filter((c) => c.reviewStatus === "VALID" && c.reviewedById !== null)
+        .map((c) => ({ reason: c.reason }));
+
+      const toRevoke = selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: remaining,
+        threshold: state.threshold,
+        validAutoExcuseCards: unreviewedValid,
+        staffReviewedValidCards: staffReviewedValid,
+        revokedExcuseId: excuseId,
+      });
+
+      // Defense-in-depth check: passing mixed cards yields the exact same revocation IDs.
+      const toRevokeFromMixed = selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: remaining,
+        threshold: state.threshold,
+        validAutoExcuseCards: state.cards,
+        revokedExcuseId: excuseId,
+      });
+      expect([...toRevokeFromMixed].sort()).toEqual([...toRevoke].sort());
+
+      const revokeSet = new Set(toRevoke);
+      for (const card of state.cards) {
+        if (!revokeSet.has(card.id)) continue;
+        // #1392: must NEVER select a staff-reviewed or already-INVALID card.
+        expect(card.reviewStatus).toBe("VALID");
+        expect(card.reviewedById).toBeNull();
+        card.reviewStatus = "INVALID";
+      }
+      assertInvariants(state);
+    };
+
+    type Cmd = fc.Command<SimState, SimState>;
+
+    class SubmitCmd implements Cmd {
+      constructor(readonly excuseId: string) {}
+      check = (s: Readonly<SimState>) => s.excuses.get(this.excuseId) !== "OVERRIDDEN";
+      run = (m: SimState) => submitExcuse(m, this.excuseId);
+      toString = () => `Submit(${this.excuseId})`;
+    }
+
+    class EditCmd implements Cmd {
+      constructor(readonly excuseId: string) {}
+      check = (s: Readonly<SimState>) => s.excuses.get(this.excuseId) === "EXCUSED";
+      run = (m: SimState) => submitExcuse(m, this.excuseId);
+      toString = () => `Edit(${this.excuseId})`;
+    }
+
+    class CancelCmd implements Cmd {
+      constructor(readonly excuseId: string) {}
+      check = (s: Readonly<SimState>) => s.excuses.get(this.excuseId) === "EXCUSED";
+      run = (m: SimState) => revokeExcuse(m, this.excuseId, "CANCELLED");
+      toString = () => `Cancel(${this.excuseId})`;
+    }
+
+    class TutorOverrideCmd implements Cmd {
+      constructor(readonly excuseId: string) {}
+      check = (s: Readonly<SimState>) => s.excuses.get(this.excuseId) === "EXCUSED";
+      run = (m: SimState) => revokeExcuse(m, this.excuseId, "OVERRIDDEN");
+      toString = () => `TutorOverride(${this.excuseId})`;
+    }
+
+    class StaffReviewCmd implements Cmd {
+      constructor(
+        readonly cardIndex: number,
+        readonly decision: "UPHOLD" | "OVERTURN",
+      ) {}
+      check = (s: Readonly<SimState>) =>
+        s.cards.some((c) => c.reviewStatus === "VALID" && c.reviewedById === null);
+      run = (m: SimState) => {
+        const candidates = m.cards.filter(
+          (c) => c.reviewStatus === "VALID" && c.reviewedById === null,
+        );
+        const target = candidates[this.cardIndex % candidates.length];
+        if (!target) return;
+        target.reviewedById = "admin-staff";
+        target.reviewStatus = this.decision === "UPHOLD" ? "VALID" : "INVALID";
+        m.staffDecisions.set(target.id, {
+          reviewStatus: target.reviewStatus,
+          reviewedById: "admin-staff",
+        });
+        assertInvariants(m);
+      };
+      toString = () => `StaffReview(${this.decision}#${this.cardIndex})`;
+    }
+
+    class ChangeThresholdCmd implements Cmd {
+      constructor(readonly nextThreshold: number) {}
+      check = () => true;
+      run = (m: SimState) => {
+        if (m.threshold !== this.nextThreshold) {
+          m.threshold = this.nextThreshold;
+          m.thresholdMutated = true;
+        }
+        assertInvariants(m);
+      };
+      toString = () => `ChangeThreshold(${this.nextThreshold})`;
+    }
+
+    const excuseIdArb = fc.constantFrom(...COHORT_IDS);
+    const baseCommandsArb = [
+      excuseIdArb.map((id) => new SubmitCmd(id)),
+      excuseIdArb.map((id) => new EditCmd(id)),
+      excuseIdArb.map((id) => new CancelCmd(id)),
+      excuseIdArb.map((id) => new TutorOverrideCmd(id)),
+      fc
+        .tuple(
+          fc.integer({ min: 0, max: 10 }),
+          fc.constantFrom<"UPHOLD" | "OVERTURN">("UPHOLD", "OVERTURN"),
+        )
+        .map(([idx, decision]) => new StaffReviewCmd(idx, decision)),
+    ];
+
+    // Constant-threshold stateful runs (verifies full cap, 1-to-1 lower-bound milestone
+    // accounting, milestone uniqueness, #1373 liveness, #1388 out-of-order revocation with
+    // legacy/overturned baselines, and #1392 immutability).
+    fc.assert(
+      fc.property(
+        fc.constantFrom(0, 0, 0, 1, 2, 3, 6),
+        fc.integer({ min: 1, max: 4 }),
+        fc.constantFrom(true, true, true, false),
+        fc.commands(baseCommandsArb, { maxCommands: 35 }),
+        (legacyCount, threshold, disciplineEnabled, cmds) => {
+          const state: SimState = {
+            legacyCount,
+            threshold,
+            disciplineEnabled,
+            thresholdMutated: false,
+            nextCardSeq: 0,
+            excuses: new Map(),
+            cards: [],
+            staffDecisions: new Map(),
+          };
+          fc.modelRun(() => ({ model: state, real: state }), cmds);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Dynamic-threshold stateful runs (including disabling threshold=0 and raising/lowering).
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 5 }),
+        fc.integer({ min: 0, max: 5 }),
+        fc.commands(
+          [
+            ...baseCommandsArb,
+            fc.integer({ min: 0, max: 5 }).map((t) => new ChangeThresholdCmd(t)),
+          ],
+          { maxCommands: 25 },
+        ),
+        (legacyCount, threshold, cmds) => {
+          const state: SimState = {
+            legacyCount,
+            threshold,
+            disciplineEnabled: true,
+            thresholdMutated: false,
+            nextCardSeq: 0,
+            excuses: new Map(),
+            cards: [],
+            staffDecisions: new Map(),
+          };
+          fc.modelRun(() => ({ model: state, real: state }), cmds);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

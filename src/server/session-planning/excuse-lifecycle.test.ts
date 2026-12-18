@@ -15,11 +15,132 @@ import {
   syncContinuationPlanMembership,
 } from ".";
 import {
-  cancelTuteeSessionExcuse,
+  cancelTuteeSessionExcuse as cancelTuteeSessionExcuseRaw,
   countTuteeEffectiveExcusedAbsences,
-  excuseTuteeSession,
-  reviewTuteeSessionExcuse,
+  excuseTuteeSession as excuseTuteeSessionRaw,
+  reviewTuteeSessionExcuse as reviewTuteeSessionExcuseRaw,
 } from "./tutee-excuse";
+import type { DomainDb } from "~/server/transactions";
+
+async function excuseTuteeSession(
+  client: DomainDb,
+  actor: { id: string; tutorId?: string | null },
+  input: {
+    cohortId: string;
+    reason: string;
+    expectedCohortVersion?: number;
+    expectedExcuseVersion?: number | null;
+  },
+  at?: Date,
+) {
+  const cohort = await db.sessionPlanCohort.findUnique({
+    where: { id: input.cohortId },
+    select: { version: true },
+  });
+  const user = await db.user.findUnique({
+    where: { id: actor.id },
+    select: { studentId: true },
+  });
+  const existing = user?.studentId
+    ? await db.sessionTuteeExcuse.findUnique({
+        where: {
+          cohortId_tuteeId: {
+            cohortId: input.cohortId,
+            tuteeId: user.studentId,
+          },
+        },
+        select: { status: true, version: true },
+      })
+    : null;
+  return excuseTuteeSessionRaw(
+    client,
+    actor,
+    {
+      cohortId: input.cohortId,
+      reason: input.reason,
+      expectedCohortVersion: input.expectedCohortVersion ?? cohort?.version ?? 1,
+      expectedExcuseVersion:
+        input.expectedExcuseVersion !== undefined
+          ? input.expectedExcuseVersion
+          : existing && existing.status !== "CANCELLED"
+            ? existing.version
+            : null,
+    },
+    at,
+  );
+}
+
+async function cancelTuteeSessionExcuse(
+  client: DomainDb,
+  actor: { id: string; tutorId?: string | null },
+  input: {
+    cohortId: string;
+    expectedCohortVersion?: number;
+    expectedExcuseVersion?: number;
+  },
+  at?: Date,
+) {
+  const cohort = await db.sessionPlanCohort.findUnique({
+    where: { id: input.cohortId },
+    select: { version: true },
+  });
+  const user = await db.user.findUnique({
+    where: { id: actor.id },
+    select: { studentId: true },
+  });
+  const existing = user?.studentId
+    ? await db.sessionTuteeExcuse.findUnique({
+        where: {
+          cohortId_tuteeId: {
+            cohortId: input.cohortId,
+            tuteeId: user.studentId,
+          },
+        },
+        select: { version: true },
+      })
+    : null;
+  return cancelTuteeSessionExcuseRaw(
+    client,
+    actor,
+    {
+      cohortId: input.cohortId,
+      expectedCohortVersion: input.expectedCohortVersion ?? cohort?.version ?? 1,
+      expectedExcuseVersion: input.expectedExcuseVersion ?? existing?.version ?? 1,
+    },
+    at,
+  );
+}
+
+async function reviewTuteeSessionExcuse(
+  client: DomainDb,
+  actor: { id: string; tutorId?: string | null },
+  input: {
+    excuseId: string;
+    decision: "APPROVE" | "REJECT";
+    note?: string;
+    expectedVersion?: number;
+    expectedCohortVersion?: number;
+  },
+  at?: Date,
+) {
+  const excuse = await db.sessionTuteeExcuse.findUnique({
+    where: { id: input.excuseId },
+    select: { version: true, cohort: { select: { version: true } } },
+  });
+  return reviewTuteeSessionExcuseRaw(
+    client,
+    actor,
+    {
+      excuseId: input.excuseId,
+      decision: input.decision,
+      note: input.note,
+      expectedVersion: input.expectedVersion ?? excuse?.version ?? 1,
+      expectedCohortVersion:
+        input.expectedCohortVersion ?? excuse?.cohort.version ?? 1,
+    },
+    at,
+  );
+}
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 

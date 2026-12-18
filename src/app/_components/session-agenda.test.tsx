@@ -267,6 +267,10 @@ beforeEach(() => {
   state.invalidatePairings.mockReset().mockResolvedValue(undefined);
   state.invalidateGroups.mockReset().mockResolvedValue(undefined);
   state.invalidateSchedule.mockReset().mockResolvedValue(undefined);
+  state.invalidateExcuseSummary.mockReset().mockResolvedValue(undefined);
+  state.excuseSummaryRefetch
+    .mockReset()
+    .mockResolvedValue({ data: state.excuseSummaryData });
   state.refetch.mockReset().mockResolvedValue({ data: state.data });
 });
 afterEach(cleanup);
@@ -2415,6 +2419,8 @@ it("shows past excused absence count, punishment record, red-card warning, and r
   expect(state.excuseTuteeSession).toHaveBeenCalledWith({
     cohortId: state.data!.cohorts[0]!.id,
     reason: "School competition",
+    expectedCohortVersion: state.data!.cohorts[0]!.version,
+    expectedExcuseVersion: null,
   });
   expect(screen.getByText(enText.excuseSavedWithRedCard)).toBeTruthy();
 });
@@ -2722,4 +2728,579 @@ it("displays accurate tutee self-excuse modal cutoff notices across calendar-day
       messages.excuseOnTimeBeforeStartHelp,
     ),
   ).toBeTruthy();
+});
+
+function makeConflictError(
+  message = "The session changed. Reload before continuing.",
+) {
+  return Object.assign(new Error(message), {
+    data: { code: "CONFLICT" },
+  });
+}
+
+function defaultExcuseSummary(): ExcuseSummary {
+  return {
+    pastExcusedCount: 1,
+    excusedAbsencesPerRedCard: 3,
+    disciplineEnabled: true,
+    alreadyEffectiveOnCohort: false,
+    willAwardRedCard: false,
+    willTriggerRemoval: false,
+    excusesUntilNextRedCard: 2,
+    standing: {
+      validYellow: 0,
+      validRed: 0,
+      pendingYellow: 0,
+      pendingRed: 0,
+      effectiveReds: 0,
+      yellowsTowardNextRed: 0,
+      removalPending: false,
+    },
+    recentCards: [],
+  };
+}
+
+it.each(["en", "zh"] as const)(
+  "snapshots CAS versions on excuse create, resists background refresh, preserves draft on CONFLICT, and reloads only after successful fetch (%s)",
+  async (locale) => {
+    const catalog = locale === "en" ? en : zh;
+    const text = catalog.sessionPlanning;
+    const expectedConflict = localizeAccountError(
+      "The session changed. Reload before continuing.",
+      locale,
+    );
+    const futureStart = new Date("2099-05-15T07:00:00Z");
+    const futureEnd = new Date("2099-05-15T07:45:00Z");
+    state.data!.windowStart = "2099-05-11";
+    state.data!.windowEnd = "2099-05-24";
+    state.data!.cohorts = [
+      {
+        ...attendanceOccurrence,
+        id: "cohort-excuse-cas",
+        version: 7,
+        date: "2099-05-15",
+        startsAt: futureStart,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+        needsAttendance: false,
+        canRecordAttendance: false,
+        myExcuse: null,
+      },
+    ];
+    state.excuseSummaryError = null;
+    state.excuseSummaryData = defaultExcuseSummary();
+
+    const view = show("tutee", locale);
+    fireEvent.click(screen.getByRole("button", { name: text.excuseAbsence }));
+
+    // Background refresh bumps cohort version and adds an active excuse while the modal is open.
+    const refreshedCohort = {
+      ...state.data!.cohorts[0]!,
+      version: 9,
+      myExcuse: {
+        id: "ex-existing",
+        version: 2,
+        status: "EXCUSED" as const,
+        isLate: false,
+        reason: "Server-side reason",
+        submittedAt: new Date("2099-05-10T07:00:00Z"),
+        reviewedAt: null,
+        reviewNote: null,
+      },
+    };
+    state.data = { ...state.data!, cohorts: [refreshedCohort] };
+    view.rerender(
+      <NextIntlClientProvider
+        locale={locale}
+        timeZone="Asia/Shanghai"
+        messages={catalog}
+      >
+        <SessionAgenda role="tutee" />
+      </NextIntlClientProvider>,
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    fireEvent.click(
+      dialog.getByRole("button", { name: text.continueToExcuse }),
+    );
+    const reasonInput = dialog.getByLabelText<HTMLTextAreaElement>(
+      text.excuseReasonLabel,
+    );
+    fireEvent.change(reasonInput, { target: { value: "Family trip" } });
+
+    // First submit rejects with CONFLICT; must send snapshotted versions (7, null).
+    state.excuseTuteeSession.mockRejectedValueOnce(makeConflictError());
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.submitExcuse }));
+    });
+    expect(state.excuseTuteeSession).toHaveBeenCalledTimes(1);
+    expect(state.excuseTuteeSession).toHaveBeenLastCalledWith({
+      cohortId: "cohort-excuse-cas",
+      reason: "Family trip",
+      expectedCohortVersion: 7,
+      expectedExcuseVersion: null,
+    });
+    expect(dialog.getByText(expectedConflict)).toBeTruthy();
+    expect(dialog.getByRole("button", { name: text.reload })).toBeTruthy();
+    expect(reasonInput.value).toBe("Family trip");
+
+    // Retry must NOT silently adopt refreshed background versions (9, 2).
+    state.excuseTuteeSession.mockRejectedValueOnce(makeConflictError());
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.submitExcuse }));
+    });
+    expect(state.excuseTuteeSession).toHaveBeenCalledTimes(2);
+    expect(state.excuseTuteeSession).toHaveBeenLastCalledWith({
+      cohortId: "cohort-excuse-cas",
+      reason: "Family trip",
+      expectedCohortVersion: 7,
+      expectedExcuseVersion: null,
+    });
+    expect(reasonInput.value).toBe("Family trip");
+
+    // Failed Reload preserves draft and snapshotted versions.
+    state.refetch.mockRejectedValueOnce(new Error("Temporary network error"));
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.reload }));
+    });
+    expect(reasonInput.value).toBe("Family trip");
+    expect(dialog.getByText(expectedConflict)).toBeTruthy();
+
+    // Successful Reload replaces draft & adopts latest versions (9, 2).
+    state.refetch.mockResolvedValueOnce({ data: state.data });
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.reload }));
+    });
+    expect(dialog.queryByText(expectedConflict)).toBeNull();
+    expect(
+      dialog.getByLabelText<HTMLTextAreaElement>(text.excuseReasonLabel).value,
+    ).toBe("Server-side reason");
+
+    fireEvent.change(
+      dialog.getByLabelText<HTMLTextAreaElement>(text.excuseReasonLabel),
+      { target: { value: "Updated family trip" } },
+    );
+    state.refetch.mockResolvedValueOnce({ data: state.data });
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.submitExcuse }));
+    });
+    expect(state.excuseTuteeSession).toHaveBeenLastCalledWith({
+      cohortId: "cohort-excuse-cas",
+      reason: "Updated family trip",
+      expectedCohortVersion: 9,
+      expectedExcuseVersion: 2,
+    });
+  },
+);
+
+it("guards same-tick double-submit on excuse edit, passes snapshotted excuse version, and closes on Reload when no longer eligible", async () => {
+  const futureStart = new Date("2099-05-15T07:00:00Z");
+  const futureEnd = new Date("2099-05-15T07:45:00Z");
+  state.data!.windowStart = "2099-05-11";
+  state.data!.windowEnd = "2099-05-24";
+  state.data!.cohorts = [
+    {
+      ...attendanceOccurrence,
+      id: "cohort-edit-cas",
+      version: 4,
+      date: "2099-05-15",
+      startsAt: futureStart,
+      endsAt: futureEnd,
+      status: "SCHEDULED",
+      needsAttendance: false,
+      canRecordAttendance: false,
+      myExcuse: {
+        id: "ex-edit-1",
+        version: 3,
+        status: "EXCUSED",
+        isLate: false,
+        reason: "Original reason",
+        submittedAt: new Date("2099-05-10T07:00:00Z"),
+        reviewedAt: null,
+        reviewNote: null,
+      },
+    },
+  ];
+
+  const view = show("tutee", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.editExcuse }));
+
+  // Background refresh updates versions without affecting open editor.
+  state.data = {
+    ...state.data!,
+    cohorts: [
+      {
+        ...state.data!.cohorts[0]!,
+        version: 10,
+        myExcuse: {
+          ...state.data!.cohorts[0]!.myExcuse!,
+          version: 6,
+          status: "REJECTED",
+        },
+      },
+    ],
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText(messages.excuseReasonLabel), {
+    target: { value: "Edited reason" },
+  });
+
+  let rejectWrite!: (reason: unknown) => void;
+  state.excuseTuteeSession.mockImplementationOnce(
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectWrite = reject;
+      }),
+  );
+
+  const submitBtn = dialog.getByRole("button", { name: messages.submitExcuse });
+  act(() => {
+    fireEvent.click(submitBtn);
+    fireEvent.click(submitBtn);
+  });
+  expect(state.excuseTuteeSession).toHaveBeenCalledTimes(1);
+  expect(state.excuseTuteeSession).toHaveBeenCalledWith({
+    cohortId: "cohort-edit-cas",
+    reason: "Edited reason",
+    expectedCohortVersion: 4,
+    expectedExcuseVersion: 3,
+  });
+  expect(
+    dialog.getByRole<HTMLButtonElement>("button", { name: messages.cancel })
+      .disabled,
+  ).toBe(true);
+
+  await act(async () => {
+    rejectWrite(makeConflictError());
+  });
+  expect(
+    dialog.getByText("The session changed. Reload before continuing."),
+  ).toBeTruthy();
+
+  // Reload sees REJECTED excuse -> closes modal cleanly so updated card is visible.
+  state.refetch.mockResolvedValueOnce({ data: state.data });
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: messages.reload }));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByText("The session changed. Reload before continuing."),
+  ).toBeNull();
+});
+
+it.each(["en", "zh"] as const)(
+  "passes snapshotted CAS versions on inline Cancel Excuse, guards same-tick double-submit, and offers read-only Refresh on CONFLICT (%s)",
+  async (locale) => {
+    const catalog = locale === "en" ? en : zh;
+    const text = catalog.sessionPlanning;
+    const expectedConflict = localizeAccountError(
+      "The session changed. Reload before continuing.",
+      locale,
+    );
+    const futureStart = new Date("2099-05-15T07:00:00Z");
+    const futureEnd = new Date("2099-05-15T07:45:00Z");
+    state.data!.windowStart = "2099-05-11";
+    state.data!.windowEnd = "2099-05-24";
+    state.data!.cohorts = [
+      {
+        ...attendanceOccurrence,
+        id: "cohort-cancel-cas",
+        version: 8,
+        date: "2099-05-15",
+        startsAt: futureStart,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+        needsAttendance: false,
+        canRecordAttendance: false,
+        myExcuse: {
+          id: "ex-cancel-1",
+          version: 5,
+          status: "EXCUSED",
+          isLate: false,
+          reason: "Dentist",
+          submittedAt: new Date("2099-05-10T07:00:00Z"),
+          reviewedAt: null,
+          reviewNote: null,
+        },
+      },
+    ];
+
+    show("tutee", locale);
+    let rejectCancel!: (reason: unknown) => void;
+    state.cancelTuteeSessionExcuse.mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectCancel = reject;
+        }),
+    );
+
+    const cancelBtn = screen.getByRole("button", { name: text.cancelExcuse });
+    act(() => {
+      fireEvent.click(cancelBtn);
+      fireEvent.click(cancelBtn);
+    });
+    expect(state.cancelTuteeSessionExcuse).toHaveBeenCalledTimes(1);
+    expect(state.cancelTuteeSessionExcuse).toHaveBeenCalledWith({
+      cohortId: "cohort-cancel-cas",
+      expectedCohortVersion: 8,
+      expectedExcuseVersion: 5,
+    });
+
+    await act(async () => {
+      rejectCancel(makeConflictError());
+    });
+    expect(screen.getByText(expectedConflict)).toBeTruthy();
+
+    // Refresh recovery runs reads only and never replays cancelTuteeSessionExcuse.
+    state.refetch.mockResolvedValueOnce({ data: state.data });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: text.retry }));
+    });
+    expect(state.cancelTuteeSessionExcuse).toHaveBeenCalledTimes(1);
+    expect(state.refetch).toHaveBeenCalledWith({ throwOnError: true });
+    expect(state.invalidateExcuseSummary).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(expectedConflict)).toBeNull();
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "snapshots CAS versions on tutor excuse review, preserves note on CONFLICT, resists background refresh, and enforces Reload and write revocation (%s)",
+  async (locale) => {
+    const catalog = locale === "en" ? en : zh;
+    const text = catalog.sessionPlanning;
+    const expectedConflict = localizeAccountError(
+      "The session changed. Reload before continuing.",
+      locale,
+    );
+    const futureStart = new Date("2099-05-15T07:00:00Z");
+    const futureEnd = new Date("2099-05-15T07:45:00Z");
+    state.data!.windowStart = "2099-05-11";
+    state.data!.windowEnd = "2099-05-24";
+    state.data!.cohorts = [
+      {
+        ...attendanceOccurrence,
+        id: "cohort-review-cas",
+        version: 7,
+        date: "2099-05-15",
+        startsAt: futureStart,
+        endsAt: futureEnd,
+        status: "SCHEDULED",
+        needsAttendance: false,
+        canRecordAttendance: false,
+        pendingExcuseCount: 1,
+        tutees: [
+          {
+            id: "tutee-1",
+            name: "Learner Lin",
+            excuse: {
+              id: "ex-late-1",
+              version: 2,
+              status: "PENDING_TUTOR",
+              isLate: true,
+              reason: "Doctor visit",
+              submittedAt: new Date("2099-05-15T06:00:00Z"),
+              reviewedAt: null,
+              reviewNote: null,
+            },
+          },
+        ],
+      },
+    ];
+
+    const view = show("tutor", locale);
+    fireEvent.click(screen.getByRole("button", { name: text.approveExcuse }));
+
+    // Background refresh mutates cohort version, excuse version, and reason while modal is open.
+    const refreshedCohort = {
+      ...state.data!.cohorts[0]!,
+      version: 11,
+      tutees: [
+        {
+          id: "tutee-1",
+          name: "Learner Lin",
+          excuse: {
+            id: "ex-late-1",
+            version: 6,
+            status: "PENDING_TUTOR" as const,
+            isLate: true,
+            reason: "Updated doctor visit",
+            submittedAt: new Date("2099-05-15T06:30:00Z"),
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        },
+      ],
+    };
+    state.data = { ...state.data!, cohorts: [refreshedCohort] };
+    view.rerender(
+      <NextIntlClientProvider
+        locale={locale}
+        timeZone="Asia/Shanghai"
+        messages={catalog}
+      >
+        <SessionAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("Doctor visit")).toBeTruthy();
+    const noteInput = dialog.getByLabelText<HTMLTextAreaElement>(
+      new RegExp(text.excuseReviewNoteLabel),
+    );
+    fireEvent.change(noteInput, { target: { value: "Approved for clinic" } });
+
+    state.reviewTuteeSessionExcuse.mockRejectedValueOnce(makeConflictError());
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.approveExcuse }));
+    });
+    expect(state.reviewTuteeSessionExcuse).toHaveBeenCalledTimes(1);
+    expect(state.reviewTuteeSessionExcuse).toHaveBeenLastCalledWith({
+      excuseId: "ex-late-1",
+      decision: "APPROVE",
+      note: "Approved for clinic",
+      expectedVersion: 2,
+      expectedCohortVersion: 7,
+    });
+    expect(dialog.getByText(expectedConflict)).toBeTruthy();
+    expect(noteInput.value).toBe("Approved for clinic");
+
+    // Retry must NOT silently adopt refreshed versions (6, 11).
+    state.reviewTuteeSessionExcuse.mockRejectedValueOnce(makeConflictError());
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.approveExcuse }));
+    });
+    expect(state.reviewTuteeSessionExcuse).toHaveBeenCalledTimes(2);
+    expect(state.reviewTuteeSessionExcuse).toHaveBeenLastCalledWith({
+      excuseId: "ex-late-1",
+      decision: "APPROVE",
+      note: "Approved for clinic",
+      expectedVersion: 2,
+      expectedCohortVersion: 7,
+    });
+
+    // Reload adopts fresh reason and versions (6, 11) and clears the old draft note.
+    state.refetch.mockResolvedValueOnce({ data: state.data });
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.reload }));
+    });
+    expect(dialog.queryByText(expectedConflict)).toBeNull();
+    expect(dialog.getByText("Updated doctor visit")).toBeTruthy();
+    expect(noteInput.value).toBe("");
+
+    // Revoking tutor write access disables confirmation inside the retained review modal.
+    state.data = { ...state.data, canTutorWrite: false };
+    view.rerender(
+      <NextIntlClientProvider
+        locale={locale}
+        timeZone="Asia/Shanghai"
+        messages={catalog}
+      >
+        <SessionAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+    expect(
+      dialog.getByRole<HTMLButtonElement>("button", {
+        name: text.approveExcuse,
+      }).disabled,
+    ).toBe(true);
+
+    // Restore write access and submit with reloaded CAS versions (6, 11).
+    state.data = { ...state.data, canTutorWrite: true };
+    view.rerender(
+      <NextIntlClientProvider
+        locale={locale}
+        timeZone="Asia/Shanghai"
+        messages={catalog}
+      >
+        <SessionAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+    state.refetch.mockResolvedValueOnce({ data: state.data });
+    await act(async () => {
+      fireEvent.click(dialog.getByRole("button", { name: text.approveExcuse }));
+    });
+    expect(state.reviewTuteeSessionExcuse).toHaveBeenLastCalledWith({
+      excuseId: "ex-late-1",
+      decision: "APPROVE",
+      note: undefined,
+      expectedVersion: 6,
+      expectedCohortVersion: 11,
+    });
+  },
+);
+
+it("closes tutor excuse review modal on Reload if the pending excuse was cancelled or removed", async () => {
+  const futureStart = new Date("2099-05-15T07:00:00Z");
+  const futureEnd = new Date("2099-05-15T07:45:00Z");
+  state.data!.windowStart = "2099-05-11";
+  state.data!.windowEnd = "2099-05-24";
+  state.data!.cohorts = [
+    {
+      ...attendanceOccurrence,
+      id: "cohort-review-gone",
+      version: 3,
+      date: "2099-05-15",
+      startsAt: futureStart,
+      endsAt: futureEnd,
+      status: "SCHEDULED",
+      needsAttendance: false,
+      canRecordAttendance: false,
+      pendingExcuseCount: 1,
+      tutees: [
+        {
+          id: "tutee-1",
+          name: "Learner Lin",
+          excuse: {
+            id: "ex-late-gone",
+            version: 1,
+            status: "PENDING_TUTOR",
+            isLate: true,
+            reason: "Stomachache",
+            submittedAt: new Date("2099-05-15T06:00:00Z"),
+            reviewedAt: null,
+            reviewNote: null,
+          },
+        },
+      ],
+    },
+  ];
+
+  show("tutor", "en");
+  fireEvent.click(screen.getByRole("button", { name: messages.rejectExcuse }));
+  const dialog = within(screen.getByRole("dialog"));
+
+  state.reviewTuteeSessionExcuse.mockRejectedValueOnce(makeConflictError());
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: messages.rejectExcuse }));
+  });
+  expect(state.reviewTuteeSessionExcuse).toHaveBeenCalledWith({
+    excuseId: "ex-late-gone",
+    decision: "REJECT",
+    note: undefined,
+    expectedVersion: 1,
+    expectedCohortVersion: 3,
+  });
+
+  state.data = {
+    ...state.data!,
+    cohorts: [
+      {
+        ...state.data!.cohorts[0]!,
+        version: 4,
+        pendingExcuseCount: 0,
+        tutees: [{ id: "tutee-1", name: "Learner Lin", excuse: null }],
+      },
+    ],
+  };
+  state.refetch.mockResolvedValueOnce({ data: state.data });
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name: messages.reload }));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
