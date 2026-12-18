@@ -5208,7 +5208,10 @@
         "tuteeExcusedAbsencesPerRedCard": "Entschuldigte Fehlzeiten pro automatischer Roter Karte",
         "excuseId": "Verknüpfte Entschuldigung",
         "excuse": "Abwesenheitsentschuldigung",
-        "disciplinaryCards": "Disziplinarkarten"
+        "disciplinaryCards": "Disziplinarkarten",
+        "message": "Nachricht",
+        "studentId": "Lernende Person",
+        "entityId": "Ziel-Datensatz-ID"
       },
       "enums": {
         "Role": {
@@ -7143,6 +7146,7 @@
     },
     "counts": {
       "sessionNotices": "Wichtige Terminmitteilungen",
+      "sessionExcuses": "Sitzungs-Entschuldigungsdatensätze",
       "emails": "Anmelde-E-Mail-Adressen",
       "credentials": "Wiederherstellungs-, Verifizierungs- und Aktionsfreigaben",
       "notifications": "Benachrichtigungen",

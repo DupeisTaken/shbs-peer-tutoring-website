@@ -44,6 +44,9 @@ async function cleanup() {
   await db.user.deleteMany({ where: { id: { in: [userId, studentUserId] } } });
   await db.tutee.deleteMany({ where: { id: studentId } });
   await db.tutor.deleteMany({ where: { id: { startsWith: prefix } } });
+  await db.scheduledProgramRefresh.deleteMany({
+    where: { sourceTermId: termId },
+  });
   await db.term.deleteMany({ where: { id: termId } });
   await db.schoolCalendarDay.deleteMany({ where: { date: schoolDate } });
   await db.programCalendarDay.deleteMany({ where: { date: schoolDate } });
@@ -385,4 +388,164 @@ it("queues interview reminders for the current panel and linked qualification ap
       throw rollback;
     }),
   ).rejects.toBe(rollback);
+});
+
+it("suppresses unpublished standalone and grouped recurring reminders at/after ScheduledProgramRefresh executeAt while keeping earlier slots", async () => {
+  await createPairing();
+  const endsAt = new Date(start.getTime() + 60 * 60_000);
+  const refresh = await db.scheduledProgramRefresh.create({
+    data: {
+      sourceTermId: termId,
+      sourceSchoolYear: "96-97",
+      sourceQuarter: "Q1",
+      destinationSchoolYear: "96-97",
+      destinationQuarter: "Q2",
+      semesterMode: false,
+      executeAt: new Date(endsAt.getTime() + 60_000),
+      timeZone: "Asia/Shanghai",
+      state: "SCHEDULED",
+      expectedPreparation: {},
+      authorizedById: userId,
+      authorityRevision: 1,
+      updatedAt: new Date(now.getTime() - 3_600_000),
+    },
+  });
+
+  // Strictly before executeAt -> queued & validated.
+  await queueEventReminders(db, now);
+  const beforeRows = await queued();
+  expect(beforeRows).toHaveLength(2);
+  for (const row of beforeRows) {
+    expect(await validateEventReminder(db, row, now)).toBe(true);
+  }
+
+  // Move executeAt to overlap/start at session -> admission rejects and enqueue skips.
+  await db.scheduledProgramRefresh.update({
+    where: { id: refresh.id },
+    data: { executeAt: start, updatedAt: new Date(now.getTime() - 1_800_000) },
+  });
+  for (const row of beforeRows) {
+    expect(await validateEventReminder(db, row, now)).toBe(false);
+  }
+  await db.emailDelivery.deleteMany({
+    where: { userId: { in: [userId, studentUserId] } },
+  });
+  await queueEventReminders(db, now);
+  expect(await queued()).toHaveLength(0);
+
+  // Grouped recurring occurrence is also suppressed at/after executeAt.
+  await db.pairingGroup.create({
+    data: { id: groupId, tutorId, termId, primaryPairingId: pairingId },
+  });
+  await db.pairing.update({ where: { id: pairingId }, data: { groupId } });
+  await db.pairing.create({
+    data: {
+      id: `${prefix}second`,
+      tutorId,
+      termId,
+      groupId,
+      subject: "Physics",
+      dayOfWeek: new Date(`${schoolDate}T12:00:00Z`).getUTCDay(),
+      startMin: 930,
+      endMin: 990,
+      scheduleConfirmed: true,
+      tutees: { create: { tuteeId: studentId } },
+    },
+  });
+  await queueEventReminders(db, now);
+  expect(await queued()).toHaveLength(0);
+
+  // Cancelling the scheduled refresh restores reminding.
+  await db.scheduledProgramRefresh.update({
+    where: { id: refresh.id },
+    data: { state: "CANCELLED" },
+  });
+  await queueEventReminders(db, now);
+  const restored = await queued();
+  expect(restored).toHaveLength(2);
+  for (const row of restored) {
+    expect(await validateEventReminder(db, row, now)).toBe(true);
+  }
+});
+
+it("evaluates Term.startDate and Term.endDate as UTC calendar dates across Asia/Shanghai and America/New_York", async () => {
+  // 2096-10-29 is Monday (day 1) and 2096-10-30 is Tuesday (day 2) — both regular school days.
+  await db.term.update({
+    where: { id: termId },
+    data: {
+      startDate: new Date("2096-10-30T00:00:00.000Z"),
+      endDate: new Date("2096-10-30T00:00:00.000Z"),
+    },
+  });
+  // Early morning on startDate: 2096-10-30 07:30 Asia/Shanghai = 2096-10-29T23:30:00Z (prior UTC day).
+  const shanghaiEarlyStart = new Date("2096-10-29T23:30:00.000Z");
+  const shanghaiEarlyNow = new Date(shanghaiEarlyStart.getTime() - 3_600_000);
+  const pairing = await db.pairing.create({
+    data: {
+      id: pairingId,
+      tutorId,
+      termId,
+      subject: "Mathematics",
+      dayOfWeek: 2,
+      startMin: 450,
+      endMin: 510,
+      scheduleConfirmed: true,
+      tutees: { create: { tuteeId: studentId } },
+    },
+  });
+  await queueEventReminders(db, shanghaiEarlyNow);
+  const earlyRows = await queued();
+  expect(earlyRows).toHaveLength(2);
+  for (const row of earlyRows) {
+    expect(await validateEventReminder(db, row, shanghaiEarlyNow)).toBe(true);
+  }
+
+  // Switch to America/New_York (EDT, UTC-4 on 2096-10-29 / 2096-10-30):
+  // Evening BEFORE startDate: Mon 2096-10-29 21:00 EDT = 2096-10-30T01:00:00Z -> must be excluded!
+  await db.emailDelivery.deleteMany({
+    where: { userId: { in: [userId, studentUserId] } },
+  });
+  await db.programSettings.update({
+    where: { id: "program" },
+    data: { timeZone: "America/New_York" },
+  });
+  try {
+    await db.pairing.update({
+      where: { id: pairing.id },
+      data: {
+        dayOfWeek: 1,
+        startMin: 1260,
+        endMin: 1320,
+      },
+    });
+    await queueEventReminders(
+      db,
+      new Date(Date.parse("2096-10-30T01:00:00.000Z") - 3_600_000),
+    );
+    expect(await queued()).toHaveLength(0);
+
+    // Evening ON endDate: Tue 2096-10-30 21:00 EDT = 2096-10-31T01:00:00Z -> must be included!
+    await db.pairing.update({
+      where: { id: pairing.id },
+      data: {
+        dayOfWeek: 2,
+        startMin: 1260,
+        endMin: 1320,
+      },
+    });
+    const nyEndNow = new Date(
+      Date.parse("2096-10-31T01:00:00.000Z") - 3_600_000,
+    );
+    await queueEventReminders(db, nyEndNow);
+    const nyRows = await queued();
+    expect(nyRows).toHaveLength(2);
+    for (const row of nyRows) {
+      expect(await validateEventReminder(db, row, nyEndNow)).toBe(true);
+    }
+  } finally {
+    await db.programSettings.update({
+      where: { id: "program" },
+      data: { timeZone: "Asia/Shanghai" },
+    });
+  }
 });

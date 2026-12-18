@@ -157,6 +157,10 @@ import {
   type SessionBlockRow,
 } from "~/lib/session-blocks";
 import {
+  areAllScheduledCohortParticipantsExcused,
+  computeSessionCalendarRevision,
+  isParticipantEffectivelyExcused,
+  MAX_ICS_SEQUENCE,
   renderSessionCalendar,
   type SessionCalendarEvent,
 } from "~/lib/session-calendar";
@@ -5545,6 +5549,362 @@ describe("22. PairingGroup primary re-election / dissolution & pairing deletion 
 
         expect(live).toBe(expected);
       }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar invariants (#1370)
+// ============================================================================
+describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar invariants (#1370)", () => {
+  const excuseStatusArb: fc.Arbitrary<TuteeExcuseStatus> = fc.constantFrom(
+    "EXCUSED",
+    "APPROVED",
+    "PENDING_TUTOR",
+    "REJECTED",
+    "CANCELLED",
+  );
+
+  it("maintains strictly increasing RFC 5545 SEQUENCE across arbitrary cohort revisions, refresh bumps, in-place excuse transitions, and participant cohort splits (#1370)", () => {
+    type TransitionOp =
+      | { kind: "cohortReschedule" }
+      | { kind: "refreshBump" }
+      | {
+          kind: "excuseTransition";
+          tuteeIdx: number;
+          useExecId: boolean;
+          status: TuteeExcuseStatus;
+          bumpCohortVersion: boolean;
+        }
+      | { kind: "splitParticipant"; tuteeIdx: number };
+
+    const opArb: fc.Arbitrary<TransitionOp> = fc.oneof(
+      fc.constant({ kind: "cohortReschedule" as const }),
+      fc.constant({ kind: "refreshBump" as const }),
+      fc.record({
+        kind: fc.constant("excuseTransition" as const),
+        tuteeIdx: fc.integer({ min: 0, max: 3 }),
+        useExecId: fc.boolean(),
+        status: excuseStatusArb,
+        bumpCohortVersion: fc.boolean(),
+      }),
+      fc.record({
+        kind: fc.constant("splitParticipant" as const),
+        tuteeIdx: fc.integer({ min: 0, max: 3 }),
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 4 }),
+        fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }),
+        fc.array(opArb, { minLength: 1, maxLength: 24 }),
+        (participantCount, hasTransferFlags, ops) => {
+          const baseStart = new Date("2026-11-02T04:00:00Z");
+          let cohortVersion = 1;
+          let refreshVersion = 0;
+          let currentTime = new Date("2026-10-29T04:00:00Z");
+
+          type SimParticipant = {
+            id: string;
+            origTuteeId: string;
+            execTuteeId: string | null;
+            cohortId: string;
+            version: number;
+          };
+          type SimExcuse = {
+            cohortId: string;
+            tuteeId: string;
+            status: TuteeExcuseStatus;
+            version: number;
+            updatedAt: Date;
+          };
+
+          const participants: SimParticipant[] = Array.from(
+            { length: participantCount },
+            (_, idx) => ({
+              id: `p-${idx}`,
+              origTuteeId: `orig-${idx}`,
+              execTuteeId: hasTransferFlags[idx] ? `exec-${idx}` : null,
+              cohortId: "cohort-0",
+              version: 1,
+            }),
+          );
+          let nextCohortSeq = 1;
+          const excuses: SimExcuse[] = [];
+
+          const participantTuteeIds = (p: SimParticipant) =>
+            p.execTuteeId ? [p.origTuteeId, p.execTuteeId] : [p.origTuteeId];
+
+          const snapshot = () => {
+            const cohort0Excuses = excuses.filter(
+              (e) => e.cohortId === "cohort-0",
+            );
+            const scheduledOn0 = participants
+              .filter((p) => p.cohortId === "cohort-0")
+              .map((p) => ({ tuteeIds: participantTuteeIds(p) }));
+            const tutorRev = computeSessionCalendarRevision({
+              baseVersion: cohortVersion,
+              refreshVersion,
+              excuseVersions: cohort0Excuses.map((e) => e.version),
+            });
+            const tutorCancelled = areAllScheduledCohortParticipantsExcused(
+              scheduledOn0,
+              cohort0Excuses,
+            );
+            const participantStates = participants.map((p) => {
+              const idSet = new Set(participantTuteeIds(p));
+              const currentCohortExcuses = excuses.filter(
+                (e) => e.cohortId === p.cohortId,
+              );
+              const planExcuses = excuses.filter((e) => idSet.has(e.tuteeId));
+              return {
+                uid: `commitment-${p.id}@shbs-session`,
+                revision: computeSessionCalendarRevision({
+                  baseVersion: p.version,
+                  refreshVersion,
+                  excuseVersions: planExcuses.map((e) => e.version),
+                }),
+                cancelled: isParticipantEffectivelyExcused(
+                  participantTuteeIds(p),
+                  currentCohortExcuses,
+                ),
+              };
+            });
+            return { tutorRev, tutorCancelled, participantStates };
+          };
+
+          let prev = snapshot();
+          let stepIndex = 0;
+
+          for (const op of ops) {
+            stepIndex++;
+            currentTime = new Date(currentTime.getTime() + 60_000);
+            let tutorTouched = false;
+            const touchedParticipants = new Set<number>();
+
+            if (op.kind === "cohortReschedule") {
+              cohortVersion++;
+              tutorTouched = true;
+              for (const [idx, p] of participants.entries()) {
+                if (p.cohortId === "cohort-0") {
+                  p.version++;
+                  touchedParticipants.add(idx);
+                }
+              }
+            } else if (op.kind === "refreshBump") {
+              refreshVersion++;
+              tutorTouched = true;
+              for (let idx = 0; idx < participants.length; idx++) {
+                touchedParticipants.add(idx);
+              }
+            } else if (op.kind === "excuseTransition") {
+              const idx = op.tuteeIdx % participants.length;
+              const p = participants[idx]!;
+              const targetTuteeId =
+                op.useExecId && p.execTuteeId ? p.execTuteeId : p.origTuteeId;
+              const existing = excuses.find(
+                (e) =>
+                  e.cohortId === p.cohortId && e.tuteeId === targetTuteeId,
+              );
+              if (existing) {
+                existing.status = op.status;
+                existing.version++;
+                existing.updatedAt = currentTime;
+              } else {
+                excuses.push({
+                  cohortId: p.cohortId,
+                  tuteeId: targetTuteeId,
+                  status: op.status,
+                  version: 1,
+                  updatedAt: currentTime,
+                });
+              }
+              if (p.cohortId === "cohort-0") {
+                if (op.bumpCohortVersion) cohortVersion++;
+                tutorTouched = true;
+              }
+              touchedParticipants.add(idx);
+            } else {
+              const idx = op.tuteeIdx % participants.length;
+              const p = participants[idx]!;
+              p.cohortId = `cohort-${nextCohortSeq++}`;
+              p.version++;
+              touchedParticipants.add(idx);
+            }
+
+            const next = snapshot();
+
+            // 1. Tutor cohort SEQUENCE bounds & monotonicity
+            expect(next.tutorRev).toBeGreaterThanOrEqual(0);
+            expect(next.tutorRev).toBeLessThanOrEqual(MAX_ICS_SEQUENCE);
+            if (tutorTouched && prev.tutorRev < MAX_ICS_SEQUENCE) {
+              expect(next.tutorRev).toBeGreaterThan(prev.tutorRev);
+            } else {
+              expect(next.tutorRev).toBeGreaterThanOrEqual(prev.tutorRev);
+            }
+
+            // 2. Every participant SEQUENCE bounds & strict monotonicity when touched
+            for (let idx = 0; idx < participants.length; idx++) {
+              const prevP = prev.participantStates[idx]!;
+              const nextP = next.participantStates[idx]!;
+              expect(nextP.revision).toBeGreaterThanOrEqual(0);
+              expect(nextP.revision).toBeLessThanOrEqual(MAX_ICS_SEQUENCE);
+              if (
+                touchedParticipants.has(idx) &&
+                prevP.revision < MAX_ICS_SEQUENCE
+              ) {
+                expect(nextP.revision).toBeGreaterThan(prevP.revision);
+              } else {
+                expect(nextP.revision).toBeGreaterThanOrEqual(prevP.revision);
+              }
+            }
+
+            // 3. Render full ICS and verify SEQUENCE, STATUS, and 75-octet RFC 5545 folding
+            const events: SessionCalendarEvent[] = [
+              {
+                uid: "cohort-cohort-0@shbs-session",
+                revision: next.tutorRev,
+                startsAt: new Date(
+                  baseStart.getTime() + stepIndex * 3_600_000,
+                ),
+                endsAt: new Date(
+                  baseStart.getTime() + stepIndex * 3_600_000 + 45 * 60_000,
+                ),
+                updatedAt: currentTime,
+                cancelled: next.tutorCancelled,
+              },
+              ...next.participantStates.map((ps) => ({
+                uid: ps.uid,
+                revision: ps.revision,
+                startsAt: new Date(
+                  baseStart.getTime() + stepIndex * 3_600_000,
+                ),
+                endsAt: new Date(
+                  baseStart.getTime() + stepIndex * 3_600_000 + 45 * 60_000,
+                ),
+                updatedAt: currentTime,
+                cancelled: ps.cancelled,
+              })),
+            ];
+            const ics = renderSessionCalendar(events);
+            for (const line of ics.slice(0, -2).split("\r\n")) {
+              expect(Buffer.byteLength(line, "utf8")).toBeLessThanOrEqual(75);
+            }
+            expect(ics).toContain(
+              `UID:cohort-cohort-0@shbs-session\r\nSEQUENCE:${next.tutorRev}\r\n`,
+            );
+
+            prev = next;
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("computeSessionCalendarRevision is permutation-invariant, monotonic, and saturates safely at MAX_ICS_SEQUENCE while areAllScheduledCohortParticipantsExcused is permutation-invariant (#1370)", () => {
+    const versionArb = fc.oneof(
+      fc.integer({ min: 0, max: 100 }),
+      fc.integer({ min: MAX_ICS_SEQUENCE - 50, max: MAX_ICS_SEQUENCE + 50 }),
+    );
+    const participantSpecArb = fc.record({
+      orig: shortTuteeIdArb,
+      exec: fc.option(fc.constantFrom("e1", "e2", "e3", "e4", "e5"), {
+        nil: null,
+      }),
+    });
+    const excuseRowArb = fc.record({
+      tuteeId: fc.constantFrom("t1", "t2", "t3", "t4", "t5", "e1", "e2", "e3", "e4", "e5"),
+      status: excuseStatusArb,
+    });
+
+    fc.assert(
+      fc.property(
+        versionArb,
+        versionArb,
+        fc.array(versionArb, { maxLength: 8 }),
+        fc.integer({ min: 0, max: 50 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 16,
+          maxLength: 16,
+        }),
+        fc.array(participantSpecArb, { maxLength: 6 }),
+        fc.array(excuseRowArb, { maxLength: 10 }),
+        (
+          baseVersion,
+          refreshVersion,
+          excuseVersions,
+          delta,
+          permKeys,
+          participantSpecs,
+          cohortExcuses,
+        ) => {
+          const rev = computeSessionCalendarRevision({
+            baseVersion,
+            refreshVersion,
+            excuseVersions,
+          });
+          const revPerm = computeSessionCalendarRevision({
+            baseVersion,
+            refreshVersion,
+            excuseVersions: permuteWithKeys(excuseVersions, permKeys),
+          });
+          expect(revPerm).toBe(rev);
+          expect(rev).toBeGreaterThanOrEqual(0);
+          expect(rev).toBeLessThanOrEqual(MAX_ICS_SEQUENCE);
+
+          // Monotonicity under increasing base, refresh, or adding an excuse version
+          expect(
+            computeSessionCalendarRevision({
+              baseVersion: baseVersion + delta,
+              refreshVersion,
+              excuseVersions,
+            }),
+          ).toBeGreaterThanOrEqual(rev);
+          expect(
+            computeSessionCalendarRevision({
+              baseVersion,
+              refreshVersion: refreshVersion + delta,
+              excuseVersions,
+            }),
+          ).toBeGreaterThanOrEqual(rev);
+          expect(
+            computeSessionCalendarRevision({
+              baseVersion,
+              refreshVersion,
+              excuseVersions: [...excuseVersions, delta],
+            }),
+          ).toBeGreaterThanOrEqual(rev);
+
+          // Permutation invariance & non-effective status soundness for excuse coverage
+          const scheduled = participantSpecs.map((spec) => ({
+            tuteeIds: spec.exec ? [spec.orig, spec.exec] : [spec.orig],
+          }));
+          const allExcused = areAllScheduledCohortParticipantsExcused(
+            scheduled,
+            cohortExcuses,
+          );
+          const allExcusedPerm = areAllScheduledCohortParticipantsExcused(
+            permuteWithKeys(scheduled, permKeys),
+            permuteWithKeys(cohortExcuses, permKeys),
+          );
+          expect(allExcusedPerm).toBe(allExcused);
+          if (scheduled.length === 0) {
+            expect(allExcused).toBe(false);
+          }
+          const onlyNonEffective = cohortExcuses.filter(
+            (e) => !isEffectiveTuteeExcuse(e.status),
+          );
+          expect(
+            areAllScheduledCohortParticipantsExcused(
+              scheduled,
+              onlyNonEffective,
+            ),
+          ).toBe(false);
+        },
+      ),
       { numRuns: PROP_RUNS.standard },
     );
   });

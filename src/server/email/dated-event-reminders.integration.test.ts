@@ -98,10 +98,10 @@ async function seed(tx: TransactionDb) {
         endsAt: new Date(startsAt.getTime() + 45 * 60_000),
       },
     });
-    await tx.sessionPlanParticipant.create({
+    const participant = await tx.sessionPlanParticipant.create({
       data: { planId: plan.id, cohortId: cohort.id, tuteeId: tutee.id },
     });
-    return { plan, cohort };
+    return { plan, cohort, participant };
   }
   const users = [tutorUser.id, studentUser.id];
   const queued = () =>
@@ -460,5 +460,293 @@ it("rechecks current source ownership, closures and tutor or tutee absence", asy
     await tx.pairingTutee.deleteMany({ where: { pairingId: f.pairing.id } });
     expect(await readCurrentSessionReminderCohort(tx, cohort.id)).toBeNull();
     expect(await validateEventReminder(tx, row, now)).toBe(false);
+  });
+});
+
+it("excludes effective SessionTuteeExcuse tutees, omits them from tutor labels, suppresses all-excused cohorts, and keeps non-effective statuses reminding", async () => {
+  await fixture(async (tx, f) => {
+    const { plan, cohort } = await f.publish();
+    const peer = await tx.tutee.create({
+      data: { englishName: "Jordan Synthetic", status: "ACTIVE" },
+    });
+    const peerUser = await tx.user.create({
+      data: {
+        email: `${randomUUID()}@example.test`,
+        role: "STUDENT",
+        studentId: peer.id,
+        tuteeMember: true,
+        emailVerifiedAt: now,
+        emailEventReminders: true,
+      },
+    });
+    f.users.push(peerUser.id);
+    await tx.pairingTutee.create({
+      data: { pairingId: f.pairing.id, tuteeId: peer.id },
+    });
+    await tx.sessionPlanAssignment.update({
+      where: {
+        planId_pairingId: { planId: plan.id, pairingId: f.pairing.id },
+      },
+      data: { tuteeIds: [f.tutee.id, peer.id] },
+    });
+    await tx.sessionPlanParticipant.create({
+      data: { planId: plan.id, cohortId: cohort.id, tuteeId: peer.id },
+    });
+
+    // Non-effective excuses (PENDING_TUTOR, CANCELLED, REJECTED) keep reminding normally.
+    const excuse = await tx.sessionTuteeExcuse.create({
+      data: {
+        cohortId: cohort.id,
+        tuteeId: f.tutee.id,
+        submittedById: f.studentUser.id,
+        status: "PENDING_TUTOR",
+        isLate: true,
+        reason: "Waiting on tutor review",
+      },
+    });
+    for (const nonEffective of ["PENDING_TUTOR", "CANCELLED", "REJECTED"] as const) {
+      await tx.sessionTuteeExcuse.update({
+        where: { id: excuse.id },
+        data: { status: nonEffective },
+      });
+      await tx.emailDelivery.deleteMany({
+        where: { userId: { in: f.users }, category: "reminder" },
+      });
+      await queueEventReminders(tx, now);
+      const rows = await f.queued();
+      expect(rows.map((r) => r.userId).sort()).toEqual(
+        [f.tutorUser.id, f.studentUser.id, peerUser.id].sort(),
+      );
+      for (const row of rows) {
+        expect(await validateEventReminder(tx, row, now)).toBe(true);
+      }
+    }
+
+    // Effective EXCUSED on first tutee: stale queued deliveries fail admission,
+    // fresh enqueue omits excused tutee and drops them from tutor's partner label.
+    const preExcuseRows = await f.queued();
+    await tx.sessionTuteeExcuse.update({
+      where: { id: excuse.id },
+      data: { status: "EXCUSED", isLate: false },
+    });
+    for (const row of preExcuseRows) {
+      expect(await validateEventReminder(tx, row, now)).toBe(false);
+    }
+    await tx.emailDelivery.deleteMany({
+      where: { userId: { in: f.users }, category: "reminder" },
+    });
+    await queueEventReminders(tx, now);
+    const partial = await f.queued();
+    expect(partial.map((r) => r.userId).sort()).toEqual(
+      [f.tutorUser.id, peerUser.id].sort(),
+    );
+    const tutorPartial = partial.find((r) => r.userId === f.tutorUser.id)!;
+    expect(JSON.stringify(tutorPartial.context)).toContain("Jordan Synthetic");
+    expect(JSON.stringify(tutorPartial.context)).not.toContain(
+      "Morgan Synthetic",
+    );
+    for (const row of partial) {
+      expect(await validateEventReminder(tx, row, now)).toBe(true);
+    }
+
+    // Effective APPROVED on the remaining peer suppresses the entire cohort including tutor.
+    await tx.sessionTuteeExcuse.create({
+      data: {
+        cohortId: cohort.id,
+        tuteeId: peer.id,
+        submittedById: peerUser.id,
+        status: "APPROVED",
+        isLate: true,
+        reason: "Approved late absence",
+      },
+    });
+    for (const row of partial) {
+      expect(await validateEventReminder(tx, row, now)).toBe(false);
+    }
+    await tx.emailDelivery.deleteMany({
+      where: { userId: { in: f.users }, category: "reminder" },
+    });
+    await queueEventReminders(tx, now);
+    expect(await f.queued()).toHaveLength(0);
+  });
+});
+
+it("suppresses tutor and cohort reminders when one tutee is excused and the remaining tutee is attendance-suppressed", async () => {
+  await fixture(async (tx, f) => {
+    const { plan, cohort } = await f.publish();
+    const peer = await tx.tutee.create({
+      data: { englishName: "Riley Synthetic", status: "ACTIVE" },
+    });
+    const peerUser = await tx.user.create({
+      data: {
+        email: `${randomUUID()}@example.test`,
+        role: "STUDENT",
+        studentId: peer.id,
+        tuteeMember: true,
+        emailVerifiedAt: now,
+        emailEventReminders: true,
+      },
+    });
+    f.users.push(peerUser.id);
+    await tx.pairingTutee.create({
+      data: { pairingId: f.pairing.id, tuteeId: peer.id },
+    });
+    await tx.sessionPlanAssignment.update({
+      where: {
+        planId_pairingId: { planId: plan.id, pairingId: f.pairing.id },
+      },
+      data: { tuteeIds: [f.tutee.id, peer.id] },
+    });
+    await tx.sessionPlanParticipant.create({
+      data: { planId: plan.id, cohortId: cohort.id, tuteeId: peer.id },
+    });
+
+    await tx.sessionTuteeExcuse.create({
+      data: {
+        cohortId: cohort.id,
+        tuteeId: f.tutee.id,
+        submittedById: f.studentUser.id,
+        status: "EXCUSED",
+        reason: "Excused in advance",
+      },
+    });
+    await queueEventReminders(tx, now);
+    const beforeAttendance = await f.queued();
+    expect(beforeAttendance.map((r) => r.userId).sort()).toEqual(
+      [f.tutorUser.id, peerUser.id].sort(),
+    );
+
+    await tx.session.create({
+      data: {
+        pairingId: f.pairing.id,
+        tutorId: f.tutor.id,
+        date: new Date(`${date}T00:00:00Z`),
+        startMin: 930,
+        endMin: 975,
+        durationMin: 45,
+        tutorStatus: "PRESENT",
+        planningCohortId: cohort.id,
+        month: "2096-10",
+        schoolYear: "96-97",
+        quarter: "Q1",
+        shFactor: 1,
+        shCount: 0,
+        tutees: {
+          create: { tuteeId: peer.id, status: "UNEXCUSED_ABSENT" },
+        },
+      },
+    });
+    for (const row of beforeAttendance) {
+      expect(await validateEventReminder(tx, row, now)).toBe(false);
+    }
+    await tx.emailDelivery.deleteMany({
+      where: { userId: { in: f.users }, category: "reminder" },
+    });
+    await queueEventReminders(tx, now);
+    expect(await f.queued()).toHaveLength(0);
+  });
+});
+
+it("matches effective SessionTuteeExcuse across execution-transferred participants", async () => {
+  await fixture(async (tx, f) => {
+    const { plan, cohort, participant } = await f.publish();
+    const transferredTutee = await tx.tutee.create({
+      data: { englishName: "Morgan Transferred", status: "ACTIVE" },
+    });
+    const transferredUser = await tx.user.create({
+      data: {
+        email: `${randomUUID()}@example.test`,
+        role: "STUDENT",
+        studentId: transferredTutee.id,
+        tuteeMember: true,
+        emailVerifiedAt: now,
+        emailEventReminders: true,
+      },
+    });
+    f.users.push(transferredUser.id);
+    const targetPairing = await tx.pairing.create({
+      data: {
+        tutorId: f.tutor.id,
+        termId: f.pairing.termId,
+        subject: f.pairing.subject,
+        scheduleConfirmed: true,
+        dayOfWeek: f.pairing.dayOfWeek,
+        startMin: f.pairing.startMin,
+        endMin: f.pairing.endMin,
+        tutees: { create: { tuteeId: transferredTutee.id } },
+      },
+    });
+    const person = await tx.person.create({ data: {} });
+    const receipt = await tx.personParticipationTransferReceipt.create({
+      data: {
+        id: randomUUID(),
+        actorId: f.tutorUser.id,
+        inputHash: randomUUID(),
+        personId: person.id,
+        retainedUserId: transferredUser.id,
+        selection: {},
+        result: {},
+        subjects: [],
+      },
+    });
+    await tx.pairingExecutionSuccessor.create({
+      data: {
+        sourcePairingId: f.pairing.id,
+        targetPairingId: targetPairing.id,
+        receiptId: receipt.id,
+        effectiveAt: now,
+      },
+    });
+    await tx.sessionPlanExecution.create({
+      data: {
+        planId: plan.id,
+        tutorId: f.tutor.id,
+        receiptId: receipt.id,
+        assignments: [
+          {
+            sourcePairingId: f.pairing.id,
+            targetPairingId: targetPairing.id,
+          },
+        ],
+      },
+    });
+    await tx.sessionParticipantExecution.create({
+      data: {
+        participantId: participant.id,
+        tuteeId: transferredTutee.id,
+        sourceSurveyIds: [],
+        receiptId: receipt.id,
+      },
+    });
+
+    // Before excuse: tutor and transferred tutee receive reminders.
+    await queueEventReminders(tx, now);
+    const queued = await f.queued();
+    expect(queued.map((r) => r.userId).sort()).toEqual(
+      [f.tutorUser.id, transferredUser.id].sort(),
+    );
+    for (const row of queued) {
+      expect(await validateEventReminder(tx, row, now)).toBe(true);
+    }
+
+    // Excuse recorded under the original SessionPlanParticipant.tuteeId suppresses
+    // both the transferred tutee and the tutor.
+    await tx.sessionTuteeExcuse.create({
+      data: {
+        cohortId: cohort.id,
+        tuteeId: f.tutee.id,
+        submittedById: transferredUser.id,
+        status: "EXCUSED",
+        reason: "Transferred student excused",
+      },
+    });
+    for (const row of queued) {
+      expect(await validateEventReminder(tx, row, now)).toBe(false);
+    }
+    await tx.emailDelivery.deleteMany({
+      where: { userId: { in: f.users }, category: "reminder" },
+    });
+    await queueEventReminders(tx, now);
+    expect(await f.queued()).toHaveLength(0);
   });
 });

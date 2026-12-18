@@ -26,6 +26,12 @@ import {
 } from "./identity-notice-admission";
 import { notifyTutors } from "~/server/notifications/core";
 import { notificationInAppEvent } from "~/lib/notification-details";
+import { DEFAULT_PROGRAM_TIMING_SETTINGS } from "~/lib/program-timing";
+import {
+  WEEKLY_SCHEDULE_CATEGORY,
+  WEEKLY_SCHEDULE_EVENT,
+} from "~/lib/weekly-schedule-reminder";
+import { weeklyScheduleReminderKey } from "./weekly-schedule-reminders";
 
 const uid = "email192-synthetic";
 async function causalNotice() {
@@ -93,6 +99,10 @@ beforeEach(async () => {
       emailNotificationsEnabled: true,
       timeZone: "Asia/Shanghai",
       notificationLocks: {},
+      sessionResponseWindowHours:
+        DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours,
+      meetingExcuseCutoffMinutes:
+        DEFAULT_PROGRAM_TIMING_SETTINGS.meetingExcuseCutoffMinutes,
     },
   });
   await db.user.create({
@@ -1122,6 +1132,231 @@ it.each([
       });
       await db.user.deleteMany({ where: { id: { in: createdUserIds } } });
       await db.tutor.deleteMany({ where: { id: { in: createdTutorIds } } });
+    }
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "flows configured ProgramTimingSettings into %s weekly schedule email delivery (#1349)",
+  async (locale) => {
+    const suffix = randomUUID();
+    const tutorId = `r5-1349-tutor-${suffix}`;
+    const tuteeId = `r5-1349-tutee-${suffix}`;
+    const tutorUserId = `r5-1349-user-${suffix}`;
+    const tutorEmail = `r5-1349-${suffix}@example.test`;
+    const sendDate = "2096-10-28";
+    const weekStartDate = "2096-10-29";
+    const weekEndDate = "2096-11-04";
+    const scheduledAt = new Date(Date.now() - 5 * 60_000);
+
+    const priorMeetingsFeature = await db.programFeature.findUnique({
+      where: { key: "MEETINGS" },
+    });
+    let termId: string | null = null;
+    let pairingId: string | null = null;
+    let meetingId: string | null = null;
+
+    try {
+      await db.programFeature.upsert({
+        where: { key: "MEETINGS" },
+        create: { key: "MEETINGS", enabled: true },
+        update: { enabled: true },
+      });
+      await db.programSettings.update({
+        where: { id: "program" },
+        data: {
+          emailNotificationsEnabled: true,
+          timeZone: "Asia/Shanghai",
+          sessionResponseWindowHours: 12,
+          meetingExcuseCutoffMinutes: 30,
+        },
+      });
+
+      await db.tutor.create({
+        data: {
+          id: tutorId,
+          englishName: "Synthetic Weekly Tutor",
+          status: "ACTIVE",
+        },
+      });
+      await db.tutee.create({
+        data: {
+          id: tuteeId,
+          englishName: "Synthetic Weekly Tutee",
+          status: "ACTIVE",
+        },
+      });
+      await db.user.create({
+        data: {
+          id: tutorUserId,
+          email: tutorEmail,
+          role: "TUTOR",
+          tutorId,
+          emailLocale: locale,
+          emailVerifiedAt: new Date(),
+          emailEventReminders: true,
+          emailSecondaryRecipients: false,
+        },
+      });
+      await db.accountEmail.upsert({
+        where: { email: tutorEmail },
+        update: { verifiedAt: new Date() },
+        create: {
+          userId: tutorUserId,
+          email: tutorEmail,
+          verifiedAt: new Date(),
+        },
+      });
+
+      const term = await db.term.create({
+        data: {
+          schoolYear: `r5-1349-${suffix}`,
+          quarter: "Q1",
+          name: `R5 1349 ${suffix}`,
+          active: true,
+          startDate: new Date("2096-10-01T00:00:00.000Z"),
+          endDate: new Date("2096-12-31T00:00:00.000Z"),
+        },
+      });
+      termId = term.id;
+
+      const pairing = await db.pairing.create({
+        data: {
+          tutorId,
+          termId: term.id,
+          subject: "Mathematics",
+          scheduleConfirmed: true,
+          dayOfWeek: 1,
+          startMin: 930,
+          endMin: 975,
+          tutees: { create: { tuteeId } },
+        },
+      });
+      pairingId = pairing.id;
+
+      const meeting = await db.tutorMeeting.create({
+        data: {
+          title: "Weekly Tutor Sync",
+          date: new Date("2096-10-30T04:15:00.000Z"),
+          termId: term.id,
+        },
+      });
+      meetingId = meeting.id;
+
+      // Clear any trigger-queued deliveries created while seeding the user.
+      await db.emailDelivery.deleteMany({ where: { userId: tutorUserId } });
+
+      const delivery = await db.emailDelivery.create({
+        data: {
+          userId: tutorUserId,
+          category: WEEKLY_SCHEDULE_CATEGORY,
+          event: WEEKLY_SCHEDULE_EVENT,
+          recipient: tutorEmail,
+          destination: "/schedule#sessions",
+          reminderKey: weeklyScheduleReminderKey(
+            weekStartDate,
+            tutorUserId,
+            tutorEmail,
+          ),
+          context: {
+            kind: "weekly_schedule",
+            sendDate,
+            weekStartDate,
+            weekEndDate,
+            scheduledAt: scheduledAt.toISOString(),
+            timeZone: "Asia/Shanghai",
+            roleScope: "tutor",
+            items: [
+              {
+                id: `pairing:single:${pairing.id}:${weekStartDate}:tutor`,
+                kind: "tutoring",
+                role: "tutor",
+                date: weekStartDate,
+                startsAt: "2096-10-29T07:30:00.000Z",
+                endsAt: "2096-10-29T08:15:00.000Z",
+                title: "Mathematics",
+                partnerLabel: "Synthetic Weekly Tutee",
+                location: null,
+                tag: null,
+              },
+            ],
+            truncatedCount: 0,
+            calendarNotices: [],
+            pendingRescheduleCount: 0,
+            fingerprint: "a".repeat(64),
+          },
+        },
+      });
+
+      const processed = await deliverNotifications(10);
+      expect(processed).toBe(1);
+      expect(mail.send).toHaveBeenCalledTimes(1);
+
+      const message = mail.send.mock.calls[0]?.[0];
+      expect(message).toBeDefined();
+      expect(message?.messageId).toBe(
+        `<weekly-schedule-${delivery.id}@shbs-notifications>`,
+      );
+      const html = renderEmail({ brand: "School", ...message! });
+
+      for (const content of [message!.text, html]) {
+        if (locale === "en") {
+          expect(content).toContain("12 hours to reply.");
+          expect(content).toContain("at least 30 minutes before it starts.");
+        } else {
+          expect(content).toContain("12 小时回复时间。");
+          expect(content).toContain("至少 30 分钟在日程页面提交请假。");
+        }
+        expect(content).not.toContain("24 hours");
+        expect(content).not.toContain("24 小时");
+        expect(content).not.toContain("45 minutes");
+        expect(content).not.toContain("45 分钟");
+      }
+
+      const finalRow = await db.emailDelivery.findUniqueOrThrow({
+        where: { id: delivery.id },
+      });
+      expect(finalRow.status).toBe("SENT");
+    } finally {
+      await db.emailDelivery.deleteMany({ where: { userId: tutorUserId } });
+      await db.notification.deleteMany({ where: { userId: tutorUserId } });
+      if (meetingId) {
+        await db.tutorMeeting.deleteMany({ where: { id: meetingId } });
+      }
+      if (pairingId) {
+        await db.pairing.deleteMany({ where: { id: pairingId } });
+      }
+      await db.user.deleteMany({ where: { id: tutorUserId } });
+      await db.tutee.deleteMany({ where: { id: tuteeId } });
+      await db.tutor.deleteMany({ where: { id: tutorId } });
+      if (termId) {
+        await db.term.deleteMany({ where: { id: termId } });
+      }
+      if (priorMeetingsFeature) {
+        await db.programFeature.upsert({
+          where: { key: "MEETINGS" },
+          create: {
+            key: "MEETINGS",
+            enabled: priorMeetingsFeature.enabled,
+            pendingEnabled: priorMeetingsFeature.pendingEnabled,
+          },
+          update: {
+            enabled: priorMeetingsFeature.enabled,
+            pendingEnabled: priorMeetingsFeature.pendingEnabled,
+          },
+        });
+      } else {
+        await db.programFeature.deleteMany({ where: { key: "MEETINGS" } });
+      }
+      await db.programSettings.update({
+        where: { id: "program" },
+        data: {
+          sessionResponseWindowHours:
+            DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours,
+          meetingExcuseCutoffMinutes:
+            DEFAULT_PROGRAM_TIMING_SETTINGS.meetingExcuseCutoffMinutes,
+        },
+      });
     }
   },
 );

@@ -5208,7 +5208,10 @@
         "tuteeExcusedAbsencesPerRedCard": "Absences excusées par carton rouge automatique",
         "excuseId": "Excuse d'absence associée",
         "excuse": "Excuse d'absence",
-        "disciplinaryCards": "Cartons disciplinaires"
+        "disciplinaryCards": "Cartons disciplinaires",
+        "message": "Message",
+        "studentId": "Élève",
+        "entityId": "ID de l’enregistrement cible"
       },
       "enums": {
         "Role": {
@@ -7143,6 +7146,7 @@
     },
     "counts": {
       "sessionNotices": "Notifications essentielles de programmation",
+      "sessionExcuses": "Dossiers d'excuse de séance",
       "emails": "Adresses e-mail de connexion",
       "credentials": "Autorisations de récupération, vérification et actions",
       "notifications": "Notifications",

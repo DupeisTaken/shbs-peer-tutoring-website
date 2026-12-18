@@ -355,4 +355,268 @@ describe("checkpoint profile lock resolution and under-lock anti-oracle", () => 
       ),
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
+
+  it("withAutomaticRecoveryCheckpoint with prelockedProfiles: true acquires zero account-profile:* or User locks for PARTICIPANT_TUTEE and PARTICIPANT_TUTOR (#1391)", async () => {
+    const createParticipantCaptureTx = () => {
+      const locks: string[] = [];
+      const settings: Record<string, string> = {};
+      const ownerByTutor = new Map([["tutor-ext", "user-ext-tutor"]]);
+      const ownerByTutee = new Map([
+        ["tutee-main", "user-main-tutee"],
+        ["tutee-co", "user-ext-cotutee"],
+      ]);
+      const pairing = {
+        id: "pairing-1",
+        tutorId: "tutor-ext",
+        termId: "term-1",
+        subject: "Physics",
+        dayOfWeek: 3,
+        startMin: 600,
+        endMin: 645,
+        roomId: null,
+        roomMode: "NONE",
+        timeSlotId: null,
+        groupId: null,
+        scheduleConfirmed: true,
+        tutor: { status: "ACTIVE" },
+        tutees: [{ tuteeId: "tutee-co" }, { tuteeId: "tutee-main" }],
+      };
+      const tx = {
+        $executeRaw: vi.fn(
+          async (parts: TemplateStringsArray, ...values: unknown[]) => {
+            const sql = parts.join("?");
+            if (
+              sql.includes("pg_advisory_xact_lock") &&
+              typeof values[0] === "string"
+            ) {
+              locks.push(`lock:${values[0]}`);
+            }
+            return 1;
+          },
+        ),
+        $queryRaw: vi.fn(
+          async (parts: TemplateStringsArray, ...values: unknown[]) => {
+            const sql = parts.join("?").replace(/\s+/g, " ").trim();
+            if (sql.includes("AS action,current_setting")) {
+              return [
+                {
+                  action: settings.action ?? null,
+                  kind: settings.kind ?? null,
+                  compensating: null,
+                },
+              ];
+            }
+            if (sql.includes("txid_current()")) {
+              return [{ transactionId: "tx-1391" }];
+            }
+            if (sql.includes("set_config('shbs.recovery_action'")) {
+              settings.action = typeof values[0] === "string" ? values[0] : "";
+              settings.kind = typeof values[1] === "string" ? values[1] : "";
+              return [];
+            }
+            const tableMatch = /FROM\s+"([^"]+)"/.exec(sql);
+            const mode = sql.includes("FOR UPDATE")
+              ? "UPDATE"
+              : sql.includes("FOR SHARE")
+                ? "SHARE"
+                : null;
+            if (tableMatch && mode && typeof values[0] === "string") {
+              locks.push(`row:${tableMatch[1]}:${mode}:${values[0]}`);
+              return [{ id: values[0] }];
+            }
+            return [];
+          },
+        ),
+        term: {
+          findFirst: vi.fn(async () => ({ id: "term-1", active: true })),
+        },
+        pairing: {
+          findMany: vi.fn(async () => [pairing]),
+          findUniqueOrThrow: vi.fn(async () => ({
+            ...pairing,
+            term: { id: "term-1", active: true, schoolYear: "26-27", quarter: "Q1" },
+          })),
+        },
+        tutor: {
+          findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+            where.id === "tutor-ext" ? { id: "tutor-ext" } : null,
+          ),
+          findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({
+            id: where.id,
+            status: "ACTIVE",
+            updatedAt: new Date("2026-10-01T00:00:00Z"),
+            preferredAssignedBlocks: 1,
+            workloadPreferenceVersion: 0,
+            personId: null,
+            historyIdentityRevision: 0,
+          })),
+        },
+        tutee: {
+          findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+            ownerByTutee.has(where.id) ? { id: where.id } : null,
+          ),
+          findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({
+            id: where.id,
+            status: "ACTIVE",
+            updatedAt: new Date("2026-10-01T00:00:00Z"),
+            personId: null,
+            historyIdentityRevision: 0,
+            intakeTermId: "term-1",
+          })),
+          findMany: vi.fn(async () => [
+            { id: "tutee-co", status: "ACTIVE" },
+            { id: "tutee-main", status: "ACTIVE" },
+          ]),
+        },
+        user: {
+          findUnique: vi.fn(
+            async ({
+              where,
+            }: {
+              where: { id?: string; tutorId?: string; studentId?: string };
+            }) => {
+              if (where.id === "admin-1") {
+                return {
+                  id: "admin-1",
+                  name: "Admin",
+                  username: "admin",
+                  role: "ADMIN",
+                  suspendedAt: null,
+                  mergedIntoId: null,
+                  recoveryVoidedAt: null,
+                };
+              }
+              if (where.tutorId) {
+                const id = ownerByTutor.get(where.tutorId);
+                return id ? { id } : null;
+              }
+              if (where.studentId) {
+                const id = ownerByTutee.get(where.studentId);
+                return id ? { id } : null;
+              }
+              return null;
+            },
+          ),
+          findMany: vi.fn(
+            async ({
+              where,
+            }: {
+              where?: {
+                tutorId?: string;
+                studentId?: string;
+                id?: { in?: string[] };
+              };
+            } = {}) => {
+              if (where?.tutorId) {
+                const id = ownerByTutor.get(where.tutorId);
+                return id ? [{ id }] : [];
+              }
+              if (where?.studentId) {
+                const id = ownerByTutee.get(where.studentId);
+                return id ? [{ id }] : [];
+              }
+              if (where?.id?.in) {
+                return where.id.in.map((id) => ({
+                  id,
+                  role: "STUDENT",
+                  tutorId: null,
+                  studentId: null,
+                  tuteeMember: true,
+                  mergedIntoId: null,
+                  suspendedAt: null,
+                  tutorAccessRevoked: false,
+                  recoveryVoidedAt: null,
+                  sessionVersion: 1,
+                  academicProfile: null,
+                  schoolDeparture: null,
+                }));
+              }
+              return [];
+            },
+          ),
+        },
+        tutorProfileOwnership: { findUnique: vi.fn(async () => null) },
+        studentProfileOwnership: { findUnique: vi.fn(async () => null) },
+        historyRowOwnership: { findUnique: vi.fn(async () => null) },
+        personCombineReceipt: { findMany: vi.fn(async () => []) },
+        studentSurvey: { findUnique: vi.fn(async () => null) },
+        studentRequestExecutionAssignment: { findMany: vi.fn(async () => []) },
+        pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+        participantConsolidation: {
+          findUnique: vi.fn(async () => null),
+          findMany: vi.fn(async () => []),
+        },
+        legacySignupDecline: { findUnique: vi.fn(async () => null) },
+        tuteeRequestInvalidity: { findUnique: vi.fn(async () => null) },
+        studentRequestReview: { findFirst: vi.fn(async () => null) },
+        recoveryAction: {
+          create: vi.fn(async () => ({ id: "action-1391" })),
+          update: vi.fn(async () => ({ id: "action-1391" })),
+        },
+        recoveryCheckpoint: {
+          create: vi.fn(async () => ({ id: "cp-1391" })),
+          findUnique: vi.fn(async () => null),
+        },
+        recoveryTrackedEntity: {
+          createMany: vi.fn(async () => ({ count: 1 })),
+        },
+        recoveryEvent: { create: vi.fn(async () => ({})) },
+      } as unknown as TransactionDb;
+      return { tx, locks };
+    };
+
+    for (const target of [
+      { adapter: "PARTICIPANT_TUTEE" as const, sourceId: "tutee-main" },
+      { adapter: "PARTICIPANT_TUTOR" as const, sourceId: "tutor-ext" },
+    ]) {
+      // Prelocked caller: zero account-profile:* / username-namespace / User row locks after domain locks.
+      const prelocked = createParticipantCaptureTx();
+      const result = await withAutomaticRecoveryCheckpoint(
+        prelocked.tx,
+        target,
+        { id: "admin-1" },
+        async () => "ok",
+        { prelockedProfiles: true },
+      );
+      expect(result).toBe("ok");
+      expect(
+        prelocked.locks.filter(
+          (entry) =>
+            entry === "lock:program:period" ||
+            entry === "lock:identity:username-namespace" ||
+            entry.startsWith("lock:account-profile:") ||
+            entry.startsWith("row:User:"),
+        ),
+      ).toEqual([]);
+      expect(prelocked.locks).toContain("lock:course-catalogue");
+      expect(prelocked.locks).toContain("lock:session-planning");
+
+      // Non-prelocked caller: acquires all profile and User locks strictly BEFORE domain locks.
+      const standalone = createParticipantCaptureTx();
+      await withAutomaticRecoveryCheckpoint(
+        standalone.tx,
+        target,
+        { id: "admin-1" },
+        async () => "ok",
+      );
+      const catalogueIdx = standalone.locks.indexOf("lock:course-catalogue");
+      expect(catalogueIdx).toBeGreaterThan(0);
+      const beforeCatalogue = standalone.locks.slice(0, catalogueIdx);
+      const afterCatalogue = standalone.locks.slice(catalogueIdx);
+      expect(beforeCatalogue).toContain("lock:account-profile:user-ext-cotutee");
+      expect(beforeCatalogue).toContain("lock:account-profile:user-ext-tutor");
+      expect(beforeCatalogue).toContain("lock:account-profile:user-main-tutee");
+      expect(beforeCatalogue).toContain("row:User:SHARE:admin-1");
+      expect(beforeCatalogue).toContain("row:User:UPDATE:user-ext-cotutee");
+      expect(beforeCatalogue).toContain("row:User:UPDATE:user-ext-tutor");
+      expect(beforeCatalogue).toContain("row:User:UPDATE:user-main-tutee");
+      expect(
+        afterCatalogue.filter(
+          (entry) =>
+            entry.startsWith("lock:account-profile:") ||
+            entry.startsWith("row:User:"),
+        ),
+      ).toEqual([]);
+    }
+  });
 });

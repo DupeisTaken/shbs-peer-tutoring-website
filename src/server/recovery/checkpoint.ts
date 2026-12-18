@@ -286,7 +286,21 @@ async function captureCheckpoint(
       let schemaVersion = 1;
       let scope: CheckpointScopeEntity[];
       try {
-        await adapter.lock(tx, input.sourceId);
+        if (
+          options?.prelockedProfiles &&
+          (input.adapter === "PARTICIPANT_TUTOR" ||
+            input.adapter === "PARTICIPANT_TUTEE")
+        ) {
+          const participantAdapter =
+            input.adapter === "PARTICIPANT_TUTOR"
+              ? tutorCheckpointAdapter
+              : tuteeCheckpointAdapter;
+          await participantAdapter.lock(tx, input.sourceId, undefined, {
+            prelockedProfiles: true,
+          });
+        } else {
+          await adapter.lock(tx, input.sourceId);
+        }
         captured = await adapter.capture(tx, input.sourceId);
         scope = orderedScope([
           { entity: adapter.sourceEntity, recordId: input.sourceId },

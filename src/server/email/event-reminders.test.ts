@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
 import {
   MEETING_EXCUSE_CUTOFF_MS,
   canExcusePersonalMeeting,
 } from "~/lib/personal-schedule";
+import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import {
   REMINDER_LATE_MS,
   queueEventReminders,
@@ -13,6 +14,18 @@ import {
 } from "./event-reminders";
 
 vi.mock("~/server/db", () => ({ db: {} }));
+vi.mock("~/server/session-planning", () => ({
+  readCurrentSessionReminderCohort: vi.fn(async () => null),
+}));
+
+const readCurrentSessionReminderCohortMock = vi.mocked(
+  readCurrentSessionReminderCohort,
+);
+
+beforeEach(() => {
+  readCurrentSessionReminderCohortMock.mockReset();
+  readCurrentSessionReminderCohortMock.mockResolvedValue(null);
+});
 
 const start = new Date("2026-10-28T07:30:00.000Z");
 const hourBefore = new Date(start.getTime() - 3_600_000);
@@ -48,8 +61,13 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
     mergedIntoId: null,
     schoolDeparture: null,
     tutorAccessRevoked: false,
-    tutorId: "tutor",
-    tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+    tutorId: "tutor" as string | null,
+    tutor: { status: "ACTIVE", englishName: "Alice Tutor" } as {
+      status: string;
+      englishName: string;
+    } | null,
+    studentId: null as string | null,
+    tuteeMember: false,
     emails: [
       { email: "recipient@example.test", verifiedAt: new Date() },
       { email: "secondary@example.test", verifiedAt: new Date() },
@@ -99,6 +117,16 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
   const rows = new Map<string, Delivery>();
   const successors: { sourcePairingId: string; targetPairingId: string }[] = [];
   const publishedPairingIds: string[] = [];
+  const refreshSchedules: {
+    sourceTermId: string;
+    state: string;
+    executeAt: Date;
+    version: number;
+    updatedAt: Date;
+  }[] = [];
+  const excuses: { cohortId: string; tuteeId: string; status: string }[] = [];
+  const participantExecutions: { participantId: string; tuteeId: string }[] = [];
+  const planParticipants: { id: string; tuteeId: string }[] = [];
   const state = {
     sourceExists: true,
     eligible: true,
@@ -109,6 +137,12 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
   const client = {
     programFeature: { findMany: vi.fn(async () => features) },
     programSettings: { findUnique: vi.fn(async () => settings) },
+    scheduledProgramRefresh: {
+      findMany: vi.fn(async () => refreshSchedules),
+    },
+    room: {
+      findUnique: vi.fn(async () => ({ name: "Room A" })),
+    },
     user: {
       findMany: vi.fn(async () => (state.eligible ? [user] : [])),
       findFirst: vi.fn(async () => (state.eligible ? user : null)),
@@ -127,7 +161,7 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
           include?: unknown;
           where: {
             dayOfWeek?: number;
-            id?: string | { notIn?: string[] };
+            id?: string | { in?: string[]; notIn?: string[] };
             AND?: { id?: string | { notIn?: string[] } }[];
           };
         }) =>
@@ -178,7 +212,46 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
     session: { count: vi.fn(async () => (state.absent ? 1 : 0)) },
     sessionPlan: { count: vi.fn(async ({ where }: { where: { assignments: { some: { pairingId: { in: string[] } } } } }) =>
       publishedPairingIds.filter(id => where.assignments.some.pairingId.in.includes(id)).length) },
-    sessionPlanCohort: { findMany: vi.fn(async () => []) },
+    sessionPlanCohort: {
+      findMany: vi.fn(
+        async (): Promise<
+          { id: string; startsAt: Date; plan: { timeZone: string } }[]
+        > => [],
+      ),
+    },
+    sessionTuteeExcuse: {
+      findMany: vi.fn(
+        async (args?: {
+          where?: { cohortId?: string; status?: { in?: string[] } };
+        }) =>
+          excuses.filter(
+            (row) =>
+              (!args?.where?.cohortId ||
+                row.cohortId === args.where.cohortId) &&
+              (!args?.where?.status?.in ||
+                args.where.status.in.includes(row.status)),
+          ),
+      ),
+    },
+    sessionParticipantExecution: {
+      findMany: vi.fn(
+        async (args?: { where?: { participantId?: { in?: string[] } } }) =>
+          participantExecutions.filter(
+            (row) =>
+              !args?.where?.participantId?.in ||
+              args.where.participantId.in.includes(row.participantId),
+          ),
+      ),
+    },
+    sessionPlanParticipant: {
+      findMany: vi.fn(
+        async (args?: { where?: { id?: { in?: string[] } } }) =>
+          planParticipants.filter(
+            (row) =>
+              !args?.where?.id?.in || args.where.id.in.includes(row.id),
+          ),
+      ),
+    },
     studentProfileOwnership: {
       findMany: vi.fn(async () => [{ userId: "retained-owner" }]),
     },
@@ -231,6 +304,10 @@ function fixture(kind: "meeting" | "interview" | "tutoring" = "meeting") {
     rows,
     successors,
     publishedPairingIds,
+    refreshSchedules,
+    excuses,
+    participantExecutions,
+    planParticipants,
   };
 }
 
@@ -523,13 +600,19 @@ describe("upcoming event reminders", () => {
     });
   });
 
-  it("honors optional term date bounds", async () => {
+  it("honors optional term date bounds by calendar date", async () => {
     const f = fixture("tutoring");
-    f.pairing.term.endDate = new Date(start.getTime() - 1);
+    // Session is on 2026-10-28 in Asia/Shanghai (15:30 local = 07:30Z).
+    f.pairing.term.endDate = new Date("2026-10-27T00:00:00.000Z");
     expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    f.pairing.term.endDate = new Date("2026-10-28T00:00:00.000Z");
+    expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+    f.rows.clear();
     f.pairing.term.endDate = null;
-    f.pairing.term.startDate = new Date(start.getTime() + 1);
+    f.pairing.term.startDate = new Date("2026-10-29T00:00:00.000Z");
     expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    f.pairing.term.startDate = new Date("2026-10-28T00:00:00.000Z");
+    expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
   });
 
   it("does not queue or deliver a superseded recurring assignment", async () => {
@@ -740,5 +823,983 @@ describe("upcoming event reminders", () => {
     f.client.emailDelivery.updateMany.mockClear();
     expect(await queueEventReminders(dbWithFindMany, hourBefore)).toBe(2);
     expect(f.client.emailDelivery.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  describe("#1347 effective SessionTuteeExcuse on published cohorts", () => {
+    type CohortFixtureParticipant = {
+      id: string;
+      cohortId: string;
+      status: string;
+      calendarSuppressed: boolean;
+      tuteeId: string;
+      originalTuteeId?: string;
+      englishName: string;
+      tuteeStatus?: string;
+      userId: string;
+      email: string;
+      subject?: string;
+      pairingId?: string;
+    };
+
+    function cohortFixture(
+      participantSpecs: CohortFixtureParticipant[],
+      options?: {
+        extraPlanParticipants?: Array<{
+          id: string;
+          cohortId: string;
+          status: string;
+          calendarSuppressed: boolean;
+          tuteeId: string;
+          originalTuteeId?: string;
+          englishName: string;
+        }>;
+      },
+    ) {
+      const f = fixture("tutoring");
+      const cohortId = "cohort-1";
+      const cohortEndsAt = new Date(start.getTime() + 45 * 60_000);
+      const tutorAccount = {
+        ...f.user,
+        id: "tutor-user",
+        email: "tutor@example.test",
+        tutorId: "tutor",
+        studentId: null as string | null,
+        tuteeMember: false,
+        emails: [{ email: "tutor@example.test", verifiedAt: new Date() }],
+      };
+      const studentAccounts = participantSpecs.map((spec) => ({
+        ...f.user,
+        id: spec.userId,
+        email: spec.email,
+        role: "STUDENT",
+        tutorId: null as string | null,
+        tutor: null,
+        studentId: spec.tuteeId,
+        tuteeMember: true,
+        emails: [{ email: spec.email, verifiedAt: new Date() }],
+      }));
+      const allAccounts = [tutorAccount, ...studentAccounts];
+
+      const allParticipants = [
+        ...(options?.extraPlanParticipants ?? []).map((extra) => ({
+          id: extra.id,
+          cohortId: extra.cohortId,
+          status: extra.status,
+          calendarSuppressed: extra.calendarSuppressed,
+          tuteeId: extra.tuteeId,
+          tutee: {
+            id: extra.tuteeId,
+            englishName: extra.englishName,
+            status: "ACTIVE",
+          },
+          _originalTuteeId: extra.originalTuteeId ?? extra.tuteeId,
+        })),
+        ...participantSpecs.map((spec) => ({
+          id: spec.id,
+          cohortId: spec.cohortId,
+          status: spec.status,
+          calendarSuppressed: spec.calendarSuppressed,
+          tuteeId: spec.tuteeId,
+          tutee: {
+            id: spec.tuteeId,
+            englishName: spec.englishName,
+            status: spec.tuteeStatus ?? "ACTIVE",
+          },
+          _originalTuteeId: spec.originalTuteeId ?? spec.tuteeId,
+        })),
+      ];
+
+      const assignmentsByPairing = new Map<
+        string,
+        { pairingId: string; subject: string; tuteeIds: string[] }
+      >();
+      for (const spec of participantSpecs) {
+        const pairingId = spec.pairingId ?? "pairing-1";
+        const existing = assignmentsByPairing.get(pairingId);
+        if (existing) {
+          existing.tuteeIds.push(spec.tuteeId);
+        } else {
+          assignmentsByPairing.set(pairingId, {
+            pairingId,
+            subject: spec.subject ?? "Mathematics",
+            tuteeIds: [spec.tuteeId],
+          });
+        }
+      }
+
+      const cohort = {
+        id: cohortId,
+        planId: "plan-1",
+        date: "2026-10-28",
+        startMin: 930,
+        endMin: 975,
+        startsAt: start,
+        endsAt: cohortEndsAt,
+        roomId: "room",
+        online: false,
+        version: 1,
+        status: "SCHEDULED",
+        evidence: {
+          tutorId: "tutor",
+          tuteeIds: allParticipants.map((p) => p._originalTuteeId),
+        },
+        plan: {
+          id: "plan-1",
+          kind: "REGULAR",
+          originalDate: "2026-10-28",
+          timeZone: "Asia/Shanghai",
+          tutorId: "tutor",
+          tutor: { id: "tutor", englishName: "Alice Tutor", status: "ACTIVE" },
+          participants: allParticipants.map(({ _originalTuteeId: _, ...rest }) => rest),
+          assignments: [...assignmentsByPairing.values()],
+          continuationMembers: [],
+        },
+      };
+
+      f.client.pairing.findMany.mockResolvedValue([]);
+      f.client.sessionPlanCohort.findMany.mockResolvedValue([
+        {
+          id: cohortId,
+          startsAt: start,
+          plan: { timeZone: "Asia/Shanghai" },
+        },
+      ]);
+      f.client.studentProfileOwnership.findMany.mockImplementation(
+        async (args?: { where?: { tuteeId?: { in?: string[] } } }) => {
+          const allowed = new Set(args?.where?.tuteeId?.in ?? []);
+          return participantSpecs
+            .filter((spec) => allowed.has(spec.tuteeId))
+            .map((spec) => ({ userId: spec.userId }));
+        },
+      );
+
+      const matchesUserWhere = (
+        account: (typeof allAccounts)[number],
+        where: {
+          AND?: Array<{
+            id?: string;
+            OR?: Array<{
+              tutorId?: string;
+              tuteeMember?: boolean;
+              OR?: Array<{
+                studentId?: { in?: string[] };
+                id?: { in?: string[] };
+              }>;
+            }>;
+          }>;
+        },
+      ) => {
+        const clauses = where.AND ?? [];
+        for (const clause of clauses) {
+          if (clause.id && account.id !== clause.id) return false;
+          if (
+            clause.OR?.some(
+              (branch) =>
+                branch.tutorId !== undefined || branch.tuteeMember === true,
+            )
+          ) {
+            const matched = clause.OR.some((branch) => {
+              if (branch.tutorId) {
+                return (
+                  account.tutorId === branch.tutorId &&
+                  !account.tutorAccessRevoked &&
+                  account.tutor?.status === "ACTIVE"
+                );
+              }
+              if (branch.tuteeMember) {
+                if (!account.tuteeMember) return false;
+                return (branch.OR ?? []).some((inner) => {
+                  if (inner.studentId?.in && account.studentId) {
+                    return inner.studentId.in.includes(account.studentId);
+                  }
+                  if (inner.id?.in) {
+                    return inner.id.in.includes(account.id);
+                  }
+                  return false;
+                });
+              }
+              return false;
+            });
+            if (!matched) return false;
+          }
+        }
+        return true;
+      };
+
+      f.client.user.findMany.mockImplementation(async (args?: { where?: unknown }) =>
+        allAccounts.filter((account) =>
+          matchesUserWhere(account, (args?.where ?? {}) as never),
+        ),
+      );
+      f.client.user.findFirst.mockImplementation(async (args?: { where?: unknown }) =>
+        allAccounts.find((account) =>
+          matchesUserWhere(account, (args?.where ?? {}) as never),
+        ) ?? null,
+      );
+
+      readCurrentSessionReminderCohortMock.mockResolvedValue(cohort as never);
+
+      return { f, cohort, tutorAccount, studentAccounts };
+    }
+
+    it.each(["EXCUSED", "APPROVED"] as const)(
+      "suppresses both tutee and tutor reminders on a single-tutee cohort for %s excuse at 24h and 1h leads",
+      async (status) => {
+        const { f, cohort } = cohortFixture([
+          {
+            id: "part-1",
+            cohortId: "cohort-1",
+            status: "SCHEDULED",
+            calendarSuppressed: false,
+            tuteeId: "tutee-a",
+            englishName: "Emma Tutee",
+            userId: "user-a",
+            email: "emma@example.test",
+          },
+        ]);
+        const dayBefore = new Date(start.getTime() - 86_400_000);
+        // Before excuse: both 24h and 1h queue tutor + tutee.
+        expect(await queueEventReminders(f.db, dayBefore)).toBe(2);
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+        const queuedRows = [...f.rows.values()];
+        expect(queuedRows).toHaveLength(4);
+        for (const row of queuedRows) {
+          const checkTime =
+            row.context.leadMinutes === 1440 ? dayBefore : hourBefore;
+          expect(
+            await validateEventReminder(f.db, row, checkTime, {
+              preloadedCohort: cohort as never,
+            }),
+          ).toBe(true);
+        }
+
+        // After effective excuse: admission rejects all queued rows and fresh enqueue queues 0.
+        f.excuses.push({ cohortId: cohort.id, tuteeId: "tutee-a", status });
+        for (const row of queuedRows) {
+          const checkTime =
+            row.context.leadMinutes === 1440 ? dayBefore : hourBefore;
+          expect(
+            await validateEventReminder(f.db, row, checkTime, {
+              preloadedCohort: cohort as never,
+            }),
+          ).toBe(false);
+        }
+        f.rows.clear();
+        expect(await queueEventReminders(f.db, dayBefore)).toBe(0);
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+        expect(f.rows.size).toBe(0);
+      },
+    );
+
+    it.each(["CANCELLED", "REJECTED", "PENDING_TUTOR"] as const)(
+      "keeps reminding tutee and tutor normally for non-effective %s excuse",
+      async (status) => {
+        const { f, cohort } = cohortFixture([
+          {
+            id: "part-1",
+            cohortId: "cohort-1",
+            status: "SCHEDULED",
+            calendarSuppressed: false,
+            tuteeId: "tutee-a",
+            englishName: "Emma Tutee",
+            userId: "user-a",
+            email: "emma@example.test",
+          },
+        ]);
+        f.excuses.push({ cohortId: cohort.id, tuteeId: "tutee-a", status });
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+        const rows = [...f.rows.values()];
+        expect(rows.map((r) => r.userId).sort()).toEqual([
+          "tutor-user",
+          "user-a",
+        ]);
+        const tutorRow = rows.find((r) => r.userId === "tutor-user")!;
+        expect(JSON.stringify(tutorRow.context.emailDetail)).toContain(
+          "Emma Tutee",
+        );
+        for (const row of rows) {
+          expect(
+            await validateEventReminder(f.db, row, hourBefore, {
+              preloadedCohort: cohort as never,
+            }),
+          ).toBe(true);
+        }
+      },
+    );
+
+    it("excludes an excused tutee on a multi-tutee cohort, omits them from tutor label, and suppresses tutor when all are excused", async () => {
+      const { f, cohort } = cohortFixture([
+        {
+          id: "part-1",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-a",
+          englishName: "Emma Tutee",
+          userId: "user-a",
+          email: "emma@example.test",
+        },
+        {
+          id: "part-2",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-b",
+          englishName: "Noah Tutee",
+          userId: "user-b",
+          email: "noah@example.test",
+        },
+      ]);
+
+      // Initially all 3 (tutor + both tutees) are queued.
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(3);
+      const beforeRows = [...f.rows.values()].map((r) => ({ ...r }));
+      const oldEmmaRow = beforeRows.find((r) => r.userId === "user-a")!;
+      const oldTutorRow = beforeRows.find((r) => r.userId === "tutor-user")!;
+      expect(JSON.stringify(oldTutorRow.context.emailDetail)).toContain(
+        "Emma Tutee, Noah Tutee",
+      );
+
+      // Emma becomes EXCUSED; Noah remains active.
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-a",
+        status: "EXCUSED",
+      });
+      // Stale pre-excuse reminders for Emma and Tutor fail admission.
+      expect(
+        await validateEventReminder(f.db, oldEmmaRow, hourBefore, {
+          preloadedCohort: cohort as never,
+        }),
+      ).toBe(false);
+      expect(
+        await validateEventReminder(f.db, oldTutorRow, hourBefore, {
+          preloadedCohort: cohort as never,
+        }),
+      ).toBe(false);
+
+      // Fresh enqueue queues only Tutor (omitting Emma) and Noah.
+      f.rows.clear();
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+      const partialRows = [...f.rows.values()];
+      expect(partialRows.map((r) => r.userId).sort()).toEqual([
+        "tutor-user",
+        "user-b",
+      ]);
+      const updatedTutorRow = partialRows.find(
+        (r) => r.userId === "tutor-user",
+      )!;
+      const tutorDetail = updatedTutorRow.context.emailDetail as {
+        en: string;
+        zh: string;
+      };
+      expect(tutorDetail.en).toContain("Noah Tutee");
+      expect(tutorDetail.en).not.toContain("Emma Tutee");
+      expect(tutorDetail.zh).toContain("Noah Tutee");
+      expect(tutorDetail.zh).not.toContain("Emma Tutee");
+      for (const row of partialRows) {
+        expect(
+          await validateEventReminder(f.db, row, hourBefore, {
+            preloadedCohort: cohort as never,
+          }),
+        ).toBe(true);
+      }
+
+      // Now Noah becomes APPROVED excused -> no active tutee remains -> tutor suppressed too!
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-b",
+        status: "APPROVED",
+      });
+      for (const row of partialRows) {
+        expect(
+          await validateEventReminder(f.db, row, hourBefore, {
+            preloadedCohort: cohort as never,
+          }),
+        ).toBe(false);
+      }
+      f.rows.clear();
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    });
+
+    it("suppresses the entire cohort including tutor when remaining unexcused tutees are attendance-suppressed", async () => {
+      const { f, cohort } = cohortFixture([
+        {
+          id: "part-1",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-a",
+          englishName: "Emma Tutee",
+          userId: "user-a",
+          email: "emma@example.test",
+        },
+        {
+          id: "part-2",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-b",
+          englishName: "Noah Tutee",
+          userId: "user-b",
+          email: "noah@example.test",
+        },
+      ]);
+
+      // Tutee A is excused via SessionTuteeExcuse; Tutee B is active initially.
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-a",
+        status: "EXCUSED",
+      });
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+      const queuedRows = [...f.rows.values()];
+
+      // Tutee B now has recorded Session absence -> mixed attendance-suppressed + excused suppresses tutor too.
+      f.client.session.count.mockImplementation(
+        async (args?: {
+          where?: {
+            AND?: Array<{
+              OR?: Array<{
+                tutees?: { some?: { tuteeId?: { in?: string[] } } };
+              }>;
+            }>;
+          };
+        }) => {
+          const checkedIds =
+            args?.where?.AND?.[1]?.OR?.[1]?.tutees?.some?.tuteeId?.in ?? [];
+          // Only remaining unexcused tutee-b should be queried for attendance suppression.
+          expect(checkedIds).toEqual(["tutee-b"]);
+          return 1;
+        },
+      );
+      for (const row of queuedRows) {
+        expect(
+          await validateEventReminder(f.db, row, hourBefore, {
+            preloadedCohort: cohort as never,
+          }),
+        ).toBe(false);
+      }
+      f.rows.clear();
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    });
+
+    it("matches effective excuses across execution-transferred original and target tutee IDs, including split cohorts", async () => {
+      const { f, cohort } = cohortFixture(
+        [
+          {
+            id: "part-1",
+            cohortId: "cohort-1",
+            status: "SCHEDULED",
+            calendarSuppressed: false,
+            tuteeId: "tutee-exec-a",
+            originalTuteeId: "tutee-orig-a",
+            englishName: "Emma Transferred",
+            userId: "user-a",
+            email: "emma@example.test",
+          },
+          {
+            id: "part-2",
+            cohortId: "cohort-1",
+            status: "SCHEDULED",
+            calendarSuppressed: false,
+            tuteeId: "tutee-exec-b",
+            originalTuteeId: "tutee-orig-b",
+            englishName: "Noah Transferred",
+            userId: "user-b",
+            email: "noah@example.test",
+          },
+        ],
+        {
+          // Include a sibling split-cohort participant BEFORE cohort-1's participants
+          // to verify index alignment with cohort.evidence.tuteeIds is preserved before filtering.
+          extraPlanParticipants: [
+            {
+              id: "part-other-cohort",
+              cohortId: "cohort-other",
+              status: "SCHEDULED",
+              calendarSuppressed: false,
+              tuteeId: "tutee-exec-other",
+              originalTuteeId: "tutee-orig-other",
+              englishName: "Other Split Student",
+            },
+          ],
+        },
+      );
+
+      // Excuse recorded under the original SessionPlanParticipant.tuteeId ("tutee-orig-a").
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-orig-a",
+        status: "EXCUSED",
+      });
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+      const rows = [...f.rows.values()];
+      expect(rows.map((r) => r.userId).sort()).toEqual([
+        "tutor-user",
+        "user-b",
+      ]);
+      const tutorDetail = rows.find((r) => r.userId === "tutor-user")!.context
+        .emailDetail as { en: string; zh: string };
+      expect(tutorDetail.en).toContain("Noah Transferred");
+      expect(tutorDetail.en).not.toContain("Emma Transferred");
+
+      // Excuse recorded under transferred execution tuteeId ("tutee-exec-b") suppresses remaining tutee & tutor.
+      f.participantExecutions.push({
+        participantId: "part-2",
+        tuteeId: "tutee-exec-b",
+      });
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-exec-b",
+        status: "APPROVED",
+      });
+      for (const row of rows) {
+        expect(
+          await validateEventReminder(f.db, row, hourBefore, {
+            preloadedCohort: cohort as never,
+          }),
+        ).toBe(false);
+      }
+      f.rows.clear();
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    });
+
+    it("keeps allScheduledPairingIds for attendance suppression and recurrence identity on multi-pairing partial excuse", async () => {
+      const { f, cohort } = cohortFixture([
+        {
+          id: "part-1",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-a",
+          englishName: "Emma Tutee",
+          userId: "user-a",
+          email: "emma@example.test",
+          subject: "Physics",
+          pairingId: "p1",
+        },
+        {
+          id: "part-2",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-b",
+          englishName: "Noah Tutee",
+          userId: "user-b",
+          email: "noah@example.test",
+          subject: "Mathematics",
+          pairingId: "p2",
+        },
+      ]);
+
+      // Two ungrouped pairings combined into one cohort: recurrence MUST stay undefined
+      // even after Emma (p1) is excused, so reminderKey never mutates to tutoring:p2.
+      const ungroupedPairings = [
+        { ...f.pairing, id: "p1", groupId: null, startMin: 930, subject: "Physics" },
+        { ...f.pairing, id: "p2", groupId: null, startMin: 930, subject: "Mathematics" },
+      ];
+      f.client.pairing.findMany.mockImplementation(async (args) => {
+        const ids =
+          typeof args.where.id === "object" ? args.where.id.in : undefined;
+        if (!ids) return [];
+        return ungroupedPairings.filter((p) => ids.includes(p.id));
+      });
+
+      // Before excuse: queue tutor + both tutees; recurrence is undefined.
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(3);
+      const beforeTutorKey = [...f.rows.values()].find(
+        (r) => r.userId === "tutor-user",
+      )!.reminderKey;
+      const beforeBobKey = [...f.rows.values()].find(
+        (r) => r.userId === "user-b",
+      )!.reminderKey;
+
+      // Excuse Emma (p1). Tutor & Bob keep the SAME reminderKey (recurrence stays undefined),
+      // while tutor's label omits Physics and Emma!
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-a",
+        status: "EXCUSED",
+      });
+      f.rows.clear();
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+      const afterRows = [...f.rows.values()];
+      const afterTutor = afterRows.find((r) => r.userId === "tutor-user")!;
+      const afterBob = afterRows.find((r) => r.userId === "user-b")!;
+      expect(afterTutor.context.recurrence).toBeUndefined();
+      expect(afterBob.context.recurrence).toBeUndefined();
+      expect(afterTutor.reminderKey).toBe(beforeTutorKey);
+      expect(afterBob.reminderKey).toBe(beforeBobKey);
+      const tutorDetail = afterTutor.context.emailDetail as {
+        en: string;
+        zh: string;
+      };
+      expect(tutorDetail.en).toContain("Mathematics with Noah Tutee");
+      expect(tutorDetail.en).not.toContain("Physics");
+      expect(tutorDetail.en).not.toContain("Emma Tutee");
+      expect(
+        await validateEventReminder(f.db, afterTutor, hourBefore, {
+          preloadedCohort: cohort as never,
+        }),
+      ).toBe(true);
+      expect(
+        await validateEventReminder(f.db, afterBob, hourBefore, {
+          preloadedCohort: cohort as never,
+        }),
+      ).toBe(true);
+
+      // Legacy/unlinked Session on p1 (the excused tutee's pairing) with TUTOR_ABSENT
+      // MUST still be queried via allScheduledPairingIds and suppress the cohort.
+      f.client.session.count.mockImplementation(
+        async (args?: {
+          where?: {
+            AND?: Array<{
+              OR?: Array<{ pairingId?: { in?: string[] } }>;
+            }>;
+          };
+        }) => {
+          const legacyPairingIds =
+            args?.where?.AND?.[0]?.OR?.[1]?.pairingId?.in ?? [];
+          const overlapPairingIds =
+            args?.where?.AND?.[0]?.OR?.[2]?.pairingId?.in ?? [];
+          expect(legacyPairingIds).toEqual(["p1", "p2"]);
+          expect(overlapPairingIds).toEqual(["p1", "p2"]);
+          return 1;
+        },
+      );
+      expect(
+        await validateEventReminder(f.db, afterTutor, hourBefore, {
+          preloadedCohort: cohort as never,
+        }),
+      ).toBe(false);
+      f.rows.clear();
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    });
+
+    it("does not leak an excused transferred participant's original ID into attendanceTuteeIds when evidence is unaligned", async () => {
+      const { f, cohort } = cohortFixture([
+        {
+          id: "part-1",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-exec-a",
+          originalTuteeId: "tutee-orig-a",
+          englishName: "Emma Transferred",
+          userId: "user-a",
+          email: "emma@example.test",
+        },
+        {
+          id: "part-2",
+          cohortId: "cohort-1",
+          status: "SCHEDULED",
+          calendarSuppressed: false,
+          tuteeId: "tutee-exec-b",
+          originalTuteeId: "tutee-orig-b",
+          englishName: "Noah Transferred",
+          userId: "user-b",
+          email: "noah@example.test",
+        },
+      ]);
+      // Make cohort.evidence.tuteeIds unaligned (length !== participants.length) while still containing orig-a.
+      cohort.evidence.tuteeIds = ["tutee-orig-a", "tutee-orig-b", "tutee-extra"];
+      f.planParticipants.push(
+        { id: "part-1", tuteeId: "tutee-orig-a" },
+        { id: "part-2", tuteeId: "tutee-orig-b" },
+      );
+      // Emma is excused under her transferred exec ID, not orig-a.
+      f.excuses.push({
+        cohortId: cohort.id,
+        tuteeId: "tutee-exec-a",
+        status: "EXCUSED",
+      });
+
+      let queriedAttendanceIds: string[] = [];
+      f.client.session.count.mockImplementation(
+        async (args?: {
+          where?: {
+            AND?: Array<{
+              OR?: Array<{
+                tutees?: { some?: { tuteeId?: { in?: string[] } } };
+              }>;
+            }>;
+          };
+        }) => {
+          queriedAttendanceIds =
+            args?.where?.AND?.[1]?.OR?.[1]?.tutees?.some?.tuteeId?.in ?? [];
+          return 0;
+        },
+      );
+
+      expect(await queueEventReminders(f.db, hourBefore)).toBe(2);
+      expect(queriedAttendanceIds).not.toContain("tutee-exec-a");
+      expect(queriedAttendanceIds).not.toContain("tutee-orig-a");
+      expect(queriedAttendanceIds).toContain("tutee-exec-b");
+      expect(queriedAttendanceIds).toContain("tutee-orig-b");
+    });
+  });
+
+  describe("#1348 ScheduledProgramRefresh suppression for unpublished recurring pairings", () => {
+    it.each(["standalone", "group"] as const)(
+      "includes unpublished %s pairing strictly before executeAt and suppresses at/overlapping/after executeAt in enqueue and validate",
+      async (mode) => {
+        const f = fixture("tutoring");
+        if (mode === "group") {
+          f.pairing.groupId = "group-refresh";
+          const members = [
+            f.pairing,
+            { ...f.pairing, id: "pairing-2", subject: "Physics" },
+          ];
+          f.client.pairing.findMany.mockImplementation(async (args) =>
+            args.include || args.where.dayOfWeek === 3 ? members : [],
+          );
+        }
+        // Session window is [start, start + 60m] = [07:30Z, 08:30Z].
+        const endsAt = new Date(start.getTime() + 60 * 60_000);
+        const savedBeforeStart = new Date(hourBefore.getTime() - 3_600_000);
+
+        // 1. Session finishes strictly before executeAt -> included.
+        f.refreshSchedules.push({
+          sourceTermId: f.pairing.termId,
+          state: "SCHEDULED",
+          executeAt: new Date(endsAt.getTime() + 1),
+          version: 1,
+          updatedAt: savedBeforeStart,
+        });
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+        const beforeRow = [...f.rows.values()][0]!;
+        expect(await validateEventReminder(f.db, beforeRow, hourBefore)).toBe(
+          true,
+        );
+
+        // 2. Session finishes right at executeAt (endsAt === executeAt) -> still included.
+        f.refreshSchedules[0]!.executeAt = endsAt;
+        expect(await validateEventReminder(f.db, beforeRow, hourBefore)).toBe(
+          true,
+        );
+
+        // 3. Session overlaps executeAt (startsAt < executeAt < endsAt) -> suppressed in validate and enqueue!
+        f.refreshSchedules[0]!.executeAt = new Date(
+          start.getTime() + 30 * 60_000,
+        );
+        expect(await validateEventReminder(f.db, beforeRow, hourBefore)).toBe(
+          false,
+        );
+        f.rows.clear();
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+
+        // 4. Session starts at exact executeAt -> suppressed!
+        f.refreshSchedules[0]!.executeAt = start;
+        expect(await validateEventReminder(f.db, beforeRow, hourBefore)).toBe(
+          false,
+        );
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+
+        // 5. Session starts after executeAt -> suppressed!
+        f.refreshSchedules[0]!.executeAt = new Date(start.getTime() - 60_000);
+        expect(await validateEventReminder(f.db, beforeRow, hourBefore)).toBe(
+          false,
+        );
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+
+        // 6. CANCELLED refresh does not suppress!
+        f.refreshSchedules[0]!.state = "CANCELLED";
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+        expect(
+          await validateEventReminder(
+            f.db,
+            [...f.rows.values()][0]!,
+            hourBefore,
+          ),
+        ).toBe(true);
+
+        // 7. SCHEDULED refresh for a different sourceTermId does not suppress!
+        f.refreshSchedules[0]!.state = "SCHEDULED";
+        f.refreshSchedules[0]!.sourceTermId = "other-term";
+        f.rows.clear();
+        expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+      },
+    );
+  });
+
+  describe("#1351 Term.startDate / Term.endDate calendar date boundaries", () => {
+    it("handles Asia/Shanghai early-morning startDate (prior UTC day) and late endDate inclusively", async () => {
+      const f = fixture("tutoring");
+      f.settings.timeZone = "Asia/Shanghai";
+      f.pairing.term.startDate = new Date("2026-10-28T00:00:00.000Z");
+      f.pairing.term.endDate = new Date("2026-10-28T00:00:00.000Z");
+
+      // Early morning on startDate: 2026-10-28 07:30 Asia/Shanghai = 2026-10-27T23:30:00Z (prior UTC day!).
+      const earlyMorningStart = new Date("2026-10-27T23:30:00.000Z");
+      const earlyNow = new Date(earlyMorningStart.getTime() - 3_600_000);
+      f.pairing.dayOfWeek = 3; // Wed 2026-10-28
+      f.pairing.startMin = 450; // 07:30
+      f.pairing.endMin = 510; // 08:30
+      expect(await queueEventReminders(f.db, earlyNow)).toBe(1);
+      expect(
+        await validateEventReminder(f.db, [...f.rows.values()][0]!, earlyNow),
+      ).toBe(true);
+
+      // Late evening on day BEFORE startDate: 2026-10-27 23:00 Asia/Shanghai = 2026-10-27T15:00:00Z -> excluded.
+      f.rows.clear();
+      const prevNightStart = new Date("2026-10-27T15:00:00.000Z");
+      f.pairing.dayOfWeek = 2; // Tue 2026-10-27
+      f.pairing.startMin = 1380; // 23:00
+      f.pairing.endMin = 1425; // 23:45
+      expect(
+        await queueEventReminders(
+          f.db,
+          new Date(prevNightStart.getTime() - 3_600_000),
+        ),
+      ).toBe(0);
+
+      // Late evening on endDate: 2026-10-28 22:00 Asia/Shanghai = 2026-10-28T14:00:00Z -> included.
+      f.rows.clear();
+      const endNightStart = new Date("2026-10-28T14:00:00.000Z");
+      const endNightNow = new Date(endNightStart.getTime() - 3_600_000);
+      f.pairing.dayOfWeek = 3; // Wed 2026-10-28
+      f.pairing.startMin = 1320; // 22:00
+      f.pairing.endMin = 1380; // 23:00
+      expect(await queueEventReminders(f.db, endNightNow)).toBe(1);
+      expect(
+        await validateEventReminder(
+          f.db,
+          [...f.rows.values()][0]!,
+          endNightNow,
+        ),
+      ).toBe(true);
+
+      // Early morning on day AFTER endDate: 2026-10-29 07:30 Asia/Shanghai = 2026-10-28T23:30:00Z -> excluded.
+      f.rows.clear();
+      const afterEndStart = new Date("2026-10-28T23:30:00.000Z");
+      f.pairing.dayOfWeek = 4; // Thu 2026-10-29
+      f.pairing.startMin = 450; // 07:30
+      f.pairing.endMin = 510; // 08:30
+      expect(
+        await queueEventReminders(
+          f.db,
+          new Date(afterEndStart.getTime() - 3_600_000),
+        ),
+      ).toBe(0);
+    });
+
+    it("handles America/New_York negative-offset and DST spring-forward/fall-back term boundaries without shifting dates", async () => {
+      const f = fixture("tutoring");
+      f.settings.timeZone = "America/New_York";
+      f.pairing.term.startDate = new Date("2026-10-28T00:00:00.000Z");
+      f.pairing.term.endDate = new Date("2026-10-28T00:00:00.000Z");
+
+      // Evening BEFORE startDate: 2026-10-27 21:00 EDT = 2026-10-28T01:00:00Z!
+      // Both raw instant comparison AND programDateKey(utcMidnight, "America/New_York") would falsely include this.
+      const prevEveningStart = new Date("2026-10-28T01:00:00.000Z");
+      f.pairing.dayOfWeek = 2; // Tue 2026-10-27
+      f.pairing.startMin = 1260; // 21:00
+      f.pairing.endMin = 1320; // 22:00
+      expect(
+        await queueEventReminders(
+          f.db,
+          new Date(prevEveningStart.getTime() - 3_600_000),
+        ),
+      ).toBe(0);
+
+      // Evening ON endDate: 2026-10-28 21:00 EDT = 2026-10-29T01:00:00Z -> included!
+      const endEveningStart = new Date("2026-10-29T01:00:00.000Z");
+      const endEveningNow = new Date(endEveningStart.getTime() - 3_600_000);
+      f.pairing.dayOfWeek = 3; // Wed 2026-10-28
+      f.pairing.startMin = 1260; // 21:00
+      f.pairing.endMin = 1320; // 22:00
+      expect(await queueEventReminders(f.db, endEveningNow)).toBe(1);
+      const endEveningRow = [...f.rows.values()][0]!;
+      expect(
+        await validateEventReminder(f.db, endEveningRow, endEveningNow),
+      ).toBe(true);
+
+      // Shortening term.endDate after enqueue rejects admission.
+      f.pairing.term.endDate = new Date("2026-10-27T00:00:00.000Z");
+      expect(
+        await validateEventReminder(f.db, endEveningRow, endEveningNow),
+      ).toBe(false);
+
+      // DST fall-back day (2026-11-01, Sunday — make specific weekend test dates school days):
+      const weekendSchoolDays = new Map<string, number>([
+        ["2026-10-31", 6],
+        ["2026-11-01", 7],
+        ["2026-03-07", 6],
+        ["2026-03-08", 7],
+      ]);
+      f.client.schoolCalendarDay.findUnique.mockImplementation(
+        async (args?: { where?: { date?: string } }) => {
+          const wd = args?.where?.date
+            ? weekendSchoolDays.get(args.where.date)
+            : undefined;
+          return wd ? ({ isSchoolDay: true, timetableWeekday: wd } as never) : null;
+        },
+      );
+      f.pairing.term.startDate = new Date("2026-11-01T00:00:00.000Z");
+      f.pairing.term.endDate = new Date("2026-11-01T00:00:00.000Z");
+
+      // 2026-10-31 22:00 EDT = 2026-11-01T02:00:00Z -> before startDate -> excluded.
+      f.rows.clear();
+      f.pairing.dayOfWeek = 6;
+      f.pairing.startMin = 1320;
+      f.pairing.endMin = 1380;
+      expect(
+        await queueEventReminders(
+          f.db,
+          new Date(Date.parse("2026-11-01T02:00:00.000Z") - 3_600_000),
+        ),
+      ).toBe(0);
+
+      // 2026-11-01 21:00 EST = 2026-11-02T02:00:00Z -> on endDate (post fall-back) -> included!
+      f.rows.clear();
+      f.pairing.dayOfWeek = 7;
+      f.pairing.startMin = 1260;
+      f.pairing.endMin = 1320;
+      const fallBackNow = new Date(
+        Date.parse("2026-11-02T02:00:00.000Z") - 3_600_000,
+      );
+      expect(await queueEventReminders(f.db, fallBackNow)).toBe(1);
+      expect(
+        await validateEventReminder(
+          f.db,
+          [...f.rows.values()][0]!,
+          fallBackNow,
+        ),
+      ).toBe(true);
+
+      // DST spring-forward day (2026-03-08, Sunday):
+      f.pairing.term.startDate = new Date("2026-03-08T00:00:00.000Z");
+      f.pairing.term.endDate = new Date("2026-03-08T00:00:00.000Z");
+
+      // 2026-03-07 22:00 EST = 2026-03-08T03:00:00Z -> before startDate -> excluded.
+      f.rows.clear();
+      f.pairing.dayOfWeek = 6;
+      f.pairing.startMin = 1320;
+      f.pairing.endMin = 1380;
+      expect(
+        await queueEventReminders(
+          f.db,
+          new Date(Date.parse("2026-03-08T03:00:00.000Z") - 3_600_000),
+        ),
+      ).toBe(0);
+
+      // 2026-03-08 21:00 EDT = 2026-03-09T01:00:00Z -> on endDate (post spring-forward) -> included!
+      f.rows.clear();
+      f.pairing.dayOfWeek = 7;
+      f.pairing.startMin = 1260;
+      f.pairing.endMin = 1320;
+      const springForwardNow = new Date(
+        Date.parse("2026-03-09T01:00:00.000Z") - 3_600_000,
+      );
+      expect(await queueEventReminders(f.db, springForwardNow)).toBe(1);
+      expect(
+        await validateEventReminder(
+          f.db,
+          [...f.rows.values()][0]!,
+          springForwardNow,
+        ),
+      ).toBe(true);
+    });
   });
 });

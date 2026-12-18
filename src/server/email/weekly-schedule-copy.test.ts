@@ -293,4 +293,198 @@ describe("weeklyScheduleEmailCopy", () => {
     expect(interviewOnly.text).not.toContain("Interview: Morgan Park");
     expect(interviewOnly.text).toContain("(Interview): Morgan Park");
   });
+
+  it.each([
+    {
+      label: "singular values (1 hour / 1 minute)",
+      sessionResponseWindowHours: 1,
+      meetingExcuseCutoffMinutes: 1,
+      expectedEnTutor: "give your partner 1 hour to reply.",
+      expectedEnBoth: "(your partner gets 1 hour to reply)",
+      expectedEnMeeting: "at least 1 minute before it starts.",
+      expectedZhTutor: "留出 1 小时回复时间。",
+      expectedZhBoth: "（学习伙伴有 1 小时回复时间）",
+      expectedZhMeeting: "至少 1 分钟在日程页面提交请假。",
+    },
+    {
+      label: "custom short values (12 hours / 30 minutes)",
+      sessionResponseWindowHours: 12,
+      meetingExcuseCutoffMinutes: 30,
+      expectedEnTutor: "give your partner 12 hours to reply.",
+      expectedEnBoth: "(your partner gets 12 hours to reply)",
+      expectedEnMeeting: "at least 30 minutes before it starts.",
+      expectedZhTutor: "留出 12 小时回复时间。",
+      expectedZhBoth: "（学习伙伴有 12 小时回复时间）",
+      expectedZhMeeting: "至少 30 分钟在日程页面提交请假。",
+    },
+    {
+      label: "custom extended values (48 hours / 60 minutes)",
+      sessionResponseWindowHours: 48,
+      meetingExcuseCutoffMinutes: 60,
+      expectedEnTutor: "give your partner 48 hours to reply.",
+      expectedEnBoth: "(your partner gets 48 hours to reply)",
+      expectedEnMeeting: "at least 60 minutes before it starts.",
+      expectedZhTutor: "留出 48 小时回复时间。",
+      expectedZhBoth: "（学习伙伴有 48 小时回复时间）",
+      expectedZhMeeting: "至少 60 分钟在日程页面提交请假。",
+    },
+    {
+      label: "zero meeting excuse cutoff (48 hours / 0 minutes)",
+      sessionResponseWindowHours: 48,
+      meetingExcuseCutoffMinutes: 0,
+      expectedEnTutor: "give your partner 48 hours to reply.",
+      expectedEnBoth: "(your partner gets 48 hours to reply)",
+      expectedEnMeeting: "Submit an excused absence on your schedule before it starts.",
+      expectedZhTutor: "留出 48 小时回复时间。",
+      expectedZhBoth: "（学习伙伴有 48 小时回复时间）",
+      expectedZhMeeting: "请在开始前于日程页面提交请假。",
+    },
+  ])(
+    "interpolates configured timing settings ($label) into EN and ZH text and HTML across tutor, tutee, both, and meeting-only scopes",
+    ({
+      sessionResponseWindowHours,
+      meetingExcuseCutoffMinutes,
+      expectedEnTutor,
+      expectedEnBoth,
+      expectedEnMeeting,
+      expectedZhTutor,
+      expectedZhBoth,
+      expectedZhMeeting,
+    }) => {
+      for (const locale of ["en", "zh"] as const) {
+        const renderTextAndHtml = (
+          roleScope: "tutor" | "tutee" | "both",
+          items: readonly WeeklyScheduleItem[],
+        ) => {
+          const copy = weeklyScheduleEmailCopy({
+            weekStartDate: "2026-12-21",
+            weekEndDate: "2026-12-27",
+            roleScope,
+            items,
+            calendarNotices: [],
+            pendingRescheduleCount: 0,
+            link: roleScope === "tutee" ? tuteeLink : link,
+            createdAt,
+            timeZone: "Asia/Shanghai",
+            locale,
+            unsubscribeUrl,
+            sessionResponseWindowHours,
+            meetingExcuseCutoffMinutes,
+          });
+          const html = renderEmail({ brand: "SHBS Peer Tutoring", ...copy });
+          const htmlText =
+            new DOMParser().parseFromString(html, "text/html").body
+              .textContent ?? "";
+          if (locale === "zh") {
+            expect(copy.text).not.toMatch(/导师|辅导员|学员|授课|在职/);
+            expect(htmlText).not.toMatch(/导师|辅导员|学员|授课|在职/);
+          }
+          return { plain: copy.text, htmlText };
+        };
+
+        // Tutor with tutoring + meeting
+        const tutorOut = renderTextAndHtml("tutor", tutorItems);
+        for (const content of [tutorOut.plain, tutorOut.htmlText]) {
+          expect(content).toContain(
+            locale === "en" ? expectedEnTutor : expectedZhTutor,
+          );
+          expect(content).toContain(
+            locale === "en" ? expectedEnMeeting : expectedZhMeeting,
+          );
+          expect(content).not.toContain("24 hours");
+          expect(content).not.toContain("24 小时");
+          expect(content).not.toContain("45 minutes");
+          expect(content).not.toContain("45 分钟");
+          expect(content).not.toMatch(/\b1 hours\b/);
+          expect(content).not.toMatch(/\b1 minutes\b/);
+          expect(content).not.toMatch(/\b0 minutes\b/);
+          expect(content).not.toMatch(/(?<!\d)0 分钟/);
+        }
+
+        // Dual-role (both) with tutoring + meeting
+        const bothOut = renderTextAndHtml("both", [
+          tutorItems[0]!,
+          tutorItems[2]!,
+          tuteeItems[0]!,
+        ]);
+        for (const content of [bothOut.plain, bothOut.htmlText]) {
+          expect(content).toContain(
+            locale === "en" ? expectedEnBoth : expectedZhBoth,
+          );
+          expect(content).toContain(
+            locale === "en" ? expectedEnMeeting : expectedZhMeeting,
+          );
+          expect(content).not.toContain("24 hours");
+          expect(content).not.toContain("24 小时");
+          expect(content).not.toContain("45 minutes");
+          expect(content).not.toContain("45 分钟");
+        }
+
+        // Tutee-only never mentions tutor response window or meeting excuse cutoff
+        const tuteeOut = renderTextAndHtml("tutee", tuteeItems);
+        for (const content of [tuteeOut.plain, tuteeOut.htmlText]) {
+          expect(content).toContain(
+            locale === "en" ? "Suggest a new time" : "建议新的时间",
+          );
+          expect(content).not.toContain(
+            locale === "en" ? expectedEnMeeting : expectedZhMeeting,
+          );
+          expect(content).not.toContain(
+            locale === "en" ? expectedEnTutor : expectedZhTutor,
+          );
+        }
+
+        // Meeting-only tutor week renders only the configured meeting cutoff
+        const meetingOut = renderTextAndHtml("tutor", [tutorItems[2]!]);
+        for (const content of [meetingOut.plain, meetingOut.htmlText]) {
+          expect(content).toContain(
+            locale === "en" ? expectedEnMeeting : expectedZhMeeting,
+          );
+          expect(content).not.toContain(
+            locale === "en" ? expectedEnTutor : expectedZhTutor,
+          );
+        }
+      }
+    },
+  );
+
+  it("falls back safely to ProgramTimingSettings defaults for invalid or out-of-range timing values", () => {
+    const invalidInputs = [
+      { sessionResponseWindowHours: 0, meetingExcuseCutoffMinutes: -1 },
+      { sessionResponseWindowHours: 169, meetingExcuseCutoffMinutes: 1441 },
+      { sessionResponseWindowHours: Number.NaN, meetingExcuseCutoffMinutes: Number.POSITIVE_INFINITY },
+      { sessionResponseWindowHours: 12.5, meetingExcuseCutoffMinutes: 30.25 },
+    ];
+    for (const invalid of invalidInputs) {
+      for (const locale of ["en", "zh"] as const) {
+        const copy = weeklyScheduleEmailCopy({
+          weekStartDate: "2026-12-21",
+          weekEndDate: "2026-12-27",
+          roleScope: "tutor",
+          items: tutorItems,
+          calendarNotices: [],
+          pendingRescheduleCount: 0,
+          link,
+          createdAt,
+          timeZone: "Asia/Shanghai",
+          locale,
+          unsubscribeUrl,
+          ...invalid,
+        });
+        const html = renderEmail({ brand: "SHBS Peer Tutoring", ...copy });
+        const htmlText =
+          new DOMParser().parseFromString(html, "text/html").body.textContent ??
+          "";
+        for (const content of [copy.text, htmlText]) {
+          if (locale === "en") {
+            expect(content).toContain("24 hours to reply.");
+            expect(content).toContain("at least 45 minutes before it starts.");
+          } else {
+            expect(content).toContain("24 小时回复时间。");
+            expect(content).toContain("至少 45 分钟在日程页面提交请假。");
+          }
+        }
+      }
+    }
+  });
 });
