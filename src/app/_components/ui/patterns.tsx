@@ -80,7 +80,7 @@ export function InlineNotice({
           {children}
         </div>
         {action && (
-          <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2 wrap-anywhere [&_a]:max-w-full [&_a]:whitespace-normal [&_button]:max-w-full [&_button]:whitespace-normal [&>*]:max-w-full">
+          <div className="flex max-w-full min-w-0 flex-wrap items-center gap-2 wrap-anywhere [&_a]:max-w-full [&_a]:justify-start [&_a]:text-start [&_a]:text-pretty [&_a]:whitespace-normal [&_button]:max-w-full [&_button]:justify-start [&_button]:text-start [&_button]:text-pretty [&_button]:whitespace-normal [&>*]:max-w-full">
             {action}
           </div>
         )}

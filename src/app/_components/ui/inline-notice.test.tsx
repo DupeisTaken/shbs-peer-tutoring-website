@@ -183,7 +183,10 @@ it("compiles a nonzero message basis and bounded, locally wrapping controls", as
   for (const selector of ["&button", "&a"]) {
     expect(declarations(actions, selector)).toMatchObject({
       "max-width": "100%",
+      "justify-content": "flex-start",
+      "text-align": "start",
       "white-space": "normal",
+      "text-wrap": "pretty",
     });
   }
   expect(declarations(actions, "&>*")).toMatchObject({ "max-width": "100%" });
