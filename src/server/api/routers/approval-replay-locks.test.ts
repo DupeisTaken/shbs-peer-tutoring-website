@@ -111,11 +111,32 @@ const state = vi.hoisted(() => ({
     tuteeIds: string[];
   }>,
   consolidations: new Map<string, { targetId: string; active: boolean }>(),
+  applications: new Map<
+    string,
+    {
+      id: string;
+      type: "INITIAL" | "ADDITIONAL_SUBJECT" | "HIGHER_LEVEL";
+      status: string;
+      email: string;
+      promotedTutorId: string | null;
+      updatedAt: Date;
+    }
+  >(),
+  registrationCodes: [] as Array<{
+    applicationId: string;
+    tutorId: string | null;
+  }>,
+  surveys: new Map<string, { id: string; tuteeId: string; email: string }>(),
+  actualProposalTargets: null as null | typeof ApprovalsModule.proposalTargets,
   activeTermId: "term-active-1",
   replayHandlers: {
     decideSessionFlag:
       vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
     restoreCheckpoint:
+      vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
+    setApplicationStatus:
+      vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
+    assignInterviewers:
       vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
     setCaptcha:
       vi.fn<(input: unknown, session: Session) => Promise<unknown>>(),
@@ -139,6 +160,7 @@ vi.mock("~/server/db", () => ({ db: {} }));
 
 vi.mock("~/server/approvals", async (importOriginal) => {
   const actual = await importOriginal<typeof ApprovalsModule>();
+  state.actualProposalTargets = actual.proposalTargets;
   return {
     ...actual,
     parseProposal: (...args: Parameters<typeof actual.parseProposal>) =>
@@ -153,6 +175,10 @@ vi.mock("../root", () => ({
     admin: {
       decideSessionFlag: (input: unknown) =>
         state.replayHandlers.decideSessionFlag(input, ctx.session),
+      setApplicationStatus: (input: unknown) =>
+        state.replayHandlers.setApplicationStatus(input, ctx.session),
+      assignInterviewers: (input: unknown) =>
+        state.replayHandlers.assignInterviewers(input, ctx.session),
     },
     recovery: {
       restoreCheckpoint: (input: unknown) =>
@@ -277,19 +303,46 @@ function makeSyntheticDb(): PrismaClient {
       },
     ),
     $queryRaw: vi.fn(
-      async (strings: TemplateStringsArray, ...values: unknown[]) => {
-        const sql = strings.join("?");
+      async (
+        strings:
+          | TemplateStringsArray
+          | { strings?: readonly string[]; values?: unknown[] },
+        ...values: unknown[]
+      ) => {
+        const isTemplate = Array.isArray(strings);
+        const sql: string = isTemplate
+          ? (strings as readonly string[]).join("?")
+          : ((strings as { strings?: readonly string[] }).strings?.join("?") ??
+            "");
+        const params: unknown[] = isTemplate
+          ? values
+          : ((strings as { values?: unknown[] }).values ?? []);
         if (sql.includes('FROM "User"') && sql.includes("FOR UPDATE")) {
-          state.locks.push(`user-row:FOR UPDATE:${String(values[0])}`);
-          return [{ id: values[0] }];
+          state.locks.push(`user-row:FOR UPDATE:${String(params[0])}`);
+          return [{ id: params[0] }];
         }
         if (sql.includes('FROM "User"') && sql.includes("FOR SHARE")) {
-          state.locks.push(`user-row:FOR SHARE:${String(values[0])}`);
-          return [{ id: values[0] }];
+          state.locks.push(`user-row:FOR SHARE:${String(params[0])}`);
+          return [{ id: params[0] }];
+        }
+        if (
+          sql.includes('FROM "TutorApplication"') &&
+          sql.includes("FOR UPDATE")
+        ) {
+          state.locks.push(`app-row:FOR UPDATE:${String(params[0])}`);
+          return [{ id: params[0] }];
+        }
+        if (
+          sql.includes('FROM "StudentSurvey"') &&
+          sql.includes("FOR UPDATE")
+        ) {
+          state.locks.push(`survey-row:FOR UPDATE:${String(params[0])}`);
+          return [{ id: params[0] }];
         }
         return [];
       },
     ),
+    $queryRawUnsafe: vi.fn(async () => []),
     user: {
       findUnique: vi.fn(async ({ where }: { where: Record<string, unknown> }) => {
         for (const user of state.users.values()) {
@@ -313,15 +366,51 @@ function makeSyntheticDb(): PrismaClient {
       }),
     },
     tutor: {
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
-        const tutor = state.tutors.get(where.id);
-        return tutor ? { ...tutor } : null;
-      }),
+      findUnique: vi.fn(
+        async ({ where }: { where: { id?: string; email?: string } }) => {
+          if (where.id) {
+            const tutor = state.tutors.get(where.id);
+            return tutor ? { ...tutor } : null;
+          }
+          if (where.email) {
+            for (const tutor of state.tutors.values()) {
+              if (tutor.email.toLowerCase() === where.email.toLowerCase()) {
+                return { ...tutor };
+              }
+            }
+          }
+          return null;
+        },
+      ),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
         const tutor = state.tutors.get(where.id);
         if (!tutor) throw new Error(`Missing synthetic tutor: ${where.id}`);
         return { ...tutor };
       }),
+    },
+    tutorApplication: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const app = state.applications.get(where.id);
+        return app ? { ...app } : null;
+      }),
+    },
+    registrationCode: {
+      findMany: vi.fn(
+        async ({ where }: { where?: { applicationId?: string } }) =>
+          state.registrationCodes.filter(
+            (row) =>
+              !where?.applicationId ||
+              row.applicationId === where.applicationId,
+          ),
+      ),
+    },
+    studentSurvey: {
+      findUnique: vi.fn(async ({ where }: { where: { tuteeId?: string } }) => {
+        if (!where.tuteeId) return null;
+        const survey = state.surveys.get(where.tuteeId);
+        return survey ? { ...survey } : null;
+      }),
+      findMany: vi.fn(async () => []),
     },
     tutee: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
@@ -736,9 +825,14 @@ beforeEach(() => {
   state.requests.clear();
   state.pairings = [];
   state.consolidations.clear();
+  state.applications.clear();
+  state.registrationCodes = [];
+  state.surveys.clear();
   state.activeTermId = "term-active-1";
   state.replayHandlers.decideSessionFlag.mockReset();
   state.replayHandlers.restoreCheckpoint.mockReset();
+  state.replayHandlers.setApplicationStatus.mockReset();
+  state.replayHandlers.assignInterviewers.mockReset();
   state.replayHandlers.setCaptcha.mockReset();
   state.replayHandlers.setSignupField.mockReset();
   state.replayHandlers.setSignupContactOptions.mockReset();
@@ -1597,4 +1691,198 @@ describe("#1327: approval.decide pre-locks program:captcha and signup-fields bef
       ).toBeLessThan(state.locks.indexOf(`advisory:approval:${req.id}`));
     },
   );
+});
+
+describe("#1403 & #1372: approval.decide & proposalTargets canonical lock order for application revocation and assignTuteeToTutor", () => {
+  it("classifies admin.setApplicationStatus and admin.assignInterviewers in PERIOD_IDENTITY_APPROVAL_OPERATIONS", () => {
+    expect(isPeriodIdentityApprovalOperation("admin.setApplicationStatus")).toBe(
+      true,
+    );
+    expect(isPeriodIdentityApprovalOperation("admin.assignInterviewers")).toBe(
+      true,
+    );
+  });
+
+  it.each([
+    {
+      operation: "admin.setApplicationStatus" as const,
+      handlerKey: "setApplicationStatus" as const,
+      payloadValue: (updatedAt: Date) => ({
+        id: "app-rev-1",
+        status: "REJECTED",
+        expectedUpdatedAt: updatedAt,
+      }),
+    },
+    {
+      operation: "admin.assignInterviewers" as const,
+      handlerKey: "assignInterviewers" as const,
+      payloadValue: (updatedAt: Date) => ({
+        applicationId: "app-rev-1",
+        tutorIds: ["tutor-panel-1"],
+        headTutorId: "tutor-panel-1",
+        expectedUpdatedAt: updatedAt,
+      }),
+    },
+  ])(
+    "acquires program:period -> username-namespace -> account-profile:* -> sorted User (UPDATE/SHARE) -> approval:<id> -> course-catalogue -> planned-room-schedule -> session-planning -> interview:<id> for $operation replay",
+    async ({ operation, handlerKey, payloadValue }) => {
+      const db = makeSyntheticDb();
+      const updatedAt = new Date("2026-04-01T10:00:00Z");
+      const promotedOwner = addUser({
+        id: "b-reviewer-promoted",
+        role: "ADMIN",
+        email: "changed-email@example.test",
+        tutorId: "tutor-promoted-1",
+      });
+      const grantOwner = addUser({
+        id: "a-grant-owner",
+        role: "TUTOR",
+        email: "grant-owner@example.test",
+        tutorId: "tutor-grant-1",
+      });
+      const requester = addUser({
+        id: "z-coord-requester",
+        role: "COORDINATOR",
+      });
+      state.tutors.set("tutor-promoted-1", {
+        id: "tutor-promoted-1",
+        email: "changed-email@example.test",
+        personId: null,
+        historyIdentityRevision: 0,
+      });
+      state.tutors.set("tutor-grant-1", {
+        id: "tutor-grant-1",
+        email: "grant-owner@example.test",
+        personId: null,
+        historyIdentityRevision: 0,
+      });
+      state.applications.set("app-rev-1", {
+        id: "app-rev-1",
+        type: "INITIAL",
+        status: "ACCEPTED",
+        email: "original-applicant@example.test",
+        promotedTutorId: "tutor-promoted-1",
+        updatedAt,
+      });
+      state.registrationCodes.push({
+        applicationId: "app-rev-1",
+        tutorId: "tutor-grant-1",
+      });
+
+      const rawPayload = payloadValue(updatedAt);
+      const serialized = superjson.serialize(rawPayload);
+
+      // Run the REAL proposalTargets (with prelockedScope: true) inside approval.decide
+      // so we verify the actual lock order in src/server/approvals.ts.
+      const realTargets = await state.actualProposalTargets!(
+        db,
+        operation,
+        serialized,
+        false,
+        false,
+        requester.id,
+        false,
+        false,
+        { prelockedScope: true },
+      );
+      state.locks = [];
+
+      state.proposalTargetsSpy.mockImplementation((...args) =>
+        state.actualProposalTargets!(...args),
+      );
+      state.replayHandlers[handlerKey].mockImplementation(async () => {
+        const tx = databaseScope.getStore()!;
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await lockEntity(tx, `account-profile:${grantOwner.id}`);
+        await lockEntity(tx, `account-profile:${promotedOwner.id}`);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${grantOwner.id} FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${promotedOwner.id} FOR UPDATE`;
+        await lockEntity(tx, "course-catalogue");
+        await lockEntity(tx, "planned-room-schedule");
+        await lockEntity(tx, "session-planning");
+        await lockEntity(tx, "interview:app-rev-1");
+        return { ok: true };
+      });
+
+      const req: SyntheticApprovalRequest = {
+        id: `req-${handlerKey}`,
+        operation,
+        requesterId: requester.id,
+        requesterName: requester.name,
+        payload: serialized,
+        targets: realTargets,
+        fingerprint: fingerprint(realTargets),
+        state: "PENDING",
+        createdAt: new Date("2026-04-01T12:00:00Z"),
+      };
+      state.requests.set(req.id, req);
+
+      await createCallerFor(db, promotedOwner).approval.decide({
+        id: req.id,
+        approve: true,
+        note: `Approving ${operation}`,
+      });
+
+      expect(state.replayHandlers[handlerKey]).toHaveBeenCalledTimes(1);
+      assertCanonicalReplayLocks({
+        approvalId: req.id,
+        expectPeriodLock: true,
+        expectedProfileIds: [grantOwner.id, promotedOwner.id],
+      });
+
+      // Exact domain lock order inside proposalTargets AFTER approval:<id>:
+      // course-catalogue -> planned-room-schedule -> session-planning -> interview:<id>
+      const approvalIdx = state.locks.indexOf(`advisory:approval:${req.id}`);
+      const catIdx = state.locks.indexOf("advisory:course-catalogue");
+      const roomIdx = state.locks.indexOf("advisory:planned-room-schedule");
+      const planIdx = state.locks.indexOf("advisory:session-planning");
+      const interviewIdx = state.locks.indexOf("advisory:interview:app-rev-1");
+
+      expect(catIdx).toBeGreaterThan(approvalIdx);
+      expect(roomIdx).toBeGreaterThan(catIdx);
+      expect(planIdx).toBeGreaterThan(roomIdx);
+      expect(interviewIdx).toBeGreaterThan(planIdx);
+    },
+  );
+
+  it("proposalTargets for admin.assignTuteeToTutor locks student-survey:<email> BEFORE tutee:<id> (#1372)", async () => {
+    const db = makeSyntheticDb();
+    state.tutees.set("tutee-survey-1", {
+      id: "tutee-survey-1",
+      personId: null,
+      historyIdentityRevision: 0,
+    });
+    state.surveys.set("tutee-survey-1", {
+      id: "survey-1",
+      tuteeId: "tutee-survey-1",
+      email: "student@example.test",
+    });
+
+    await state.actualProposalTargets!(
+      db,
+      "admin.assignTuteeToTutor",
+      superjson.serialize({
+        tuteeId: "tutee-survey-1",
+        tutorId: "tutor-1",
+        termId: "term-active-1",
+        subject: "Math",
+      }),
+      false,
+      false,
+      undefined,
+      false,
+      false,
+      { prelockedScope: true },
+    );
+
+    const catIdx = state.locks.indexOf("advisory:course-catalogue");
+    const surveyIdx = state.locks.indexOf(
+      "advisory:student-survey:student@example.test",
+    );
+    const tuteeIdx = state.locks.indexOf("advisory:tutee:tutee-survey-1");
+    expect(catIdx).toBeGreaterThan(-1);
+    expect(surveyIdx).toBeGreaterThan(catIdx);
+    expect(tuteeIdx).toBeGreaterThan(surveyIdx);
+  });
 });

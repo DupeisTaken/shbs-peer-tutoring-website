@@ -65,9 +65,13 @@ vi.mock("~/server/tutors/promote", async (importOriginal) => {
     resolvePromotionProfileLockIds: mocks.resolvePromotionProfileLockIds,
   };
 });
-vi.mock("~/server/tutors/application-status", () => ({
-  reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
-}));
+vi.mock("~/server/tutors/application-status", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
+  };
+});
 vi.mock("~/server/interviews", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
