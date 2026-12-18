@@ -7,13 +7,20 @@ import {
   parseProgramDateTime,
   programDateKey,
   programDateTimeInput,
+  programDayStart,
 } from "~/lib/program-time";
+import { isEffectiveTuteeExcuse, shiftCalendarDateKey } from "~/lib/tutee-excuse";
 import { portalAccess } from "~/lib/portal-access";
 import { effectiveNotificationPreference, notificationLockFor } from "~/lib/notification-categories";
 import { getFeatures } from "~/server/program/features";
 import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
 import { pairingEvidenceIds, supersededPairingIds } from "~/server/participant-execution";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
+import {
+  readSessionRefreshSchedules,
+  sessionRefreshSuppressed,
+  type SessionRefreshSchedule,
+} from "~/server/session-planning/refresh-boundary";
 
 export const REMINDER_LEADS = [1440, 60] as const;
 export const REMINDER_LATE_MS = 10 * 60_000;
@@ -154,6 +161,25 @@ type Occurrence = {
   recurrence?: ReminderContext["recurrence"];
 };
 
+/** Term `startDate`/`endDate` are stored as calendar dates (UTC midnight, e.g.
+ * `2026-06-30T00:00:00.000Z`). Extracting the UTC `YYYY-MM-DD` key preserves the
+ * intended calendar date across both positive-offset (`Asia/Shanghai`) and
+ * negative-offset/DST (`America/New_York`) time zones, where converting UTC
+ * midnight to program-local time would shift the bound backward by a day. */
+function termDateKey(value: Date | null | undefined): string | null {
+  if (!value || !Number.isFinite(value.getTime())) return null;
+  return value.toISOString().slice(0, 10);
+}
+
+async function loadRefreshSchedules(
+  client: DomainDb,
+): Promise<ReadonlyMap<string, SessionRefreshSchedule>> {
+  if (typeof client.scheduledProgramRefresh?.findMany !== "function") {
+    return new Map();
+  }
+  return readSessionRefreshSchedules(client);
+}
+
 async function schoolDay(client: DomainDb, date: string) {
   const override = await client.schoolCalendarDay.findUnique({
     where: { date },
@@ -205,30 +231,120 @@ async function datedOccurrence(
     cohort.plan.timeZone !== timeZone
   )
     return null;
-  const participants = cohort.plan.participants
+  const alignedEvidence =
+    cohort.evidence.tuteeIds.length === cohort.plan.participants.length;
+  const scheduledParticipants = cohort.plan.participants
+    .map((person, index) => ({
+      person,
+      originalTuteeId: alignedEvidence
+        ? cohort.evidence.tuteeIds[index]
+        : undefined,
+    }))
     .filter(
-      (person) =>
+      ({ person }) =>
         person.cohortId === cohort.id &&
         person.status === "SCHEDULED" &&
         !person.calendarSuppressed &&
         person.tutee.status === "ACTIVE",
     )
-    .sort((a, b) => a.tuteeId.localeCompare(b.tuteeId));
-  if (!participants.length) return null;
-  const students = participants.map((person) => person.tuteeId);
-  const assignments = cohort.plan.assignments.filter((row) => {
-    const original = Array.isArray(row.tuteeIds) ? row.tuteeIds : [];
-    const continued = cohort.plan.continuationMembers
-      .filter(
-        (member) => member.pairingId === row.pairingId && !member.releasedAt,
-      )
-      .map((member) => member.tuteeId);
-    return [...original, ...continued].some(
-      (id) => typeof id === "string" && students.includes(id),
-    );
+    .sort((a, b) => a.person.tuteeId.localeCompare(b.person.tuteeId));
+  if (!scheduledParticipants.length) return null;
+
+  const effectiveExcuses =
+    typeof client.sessionTuteeExcuse?.findMany === "function"
+      ? await client.sessionTuteeExcuse.findMany({
+          where: {
+            cohortId: cohort.id,
+            status: { in: ["EXCUSED", "APPROVED"] },
+          },
+          select: { tuteeId: true, status: true },
+        })
+      : [];
+  const excusedTuteeIds = new Set(
+    effectiveExcuses
+      .filter((row) => isEffectiveTuteeExcuse(row.status))
+      .map((row) => row.tuteeId),
+  );
+
+  const executionByParticipantId = new Map<string, string>();
+  const dbOriginalByParticipantId = new Map<string, string>();
+  if (excusedTuteeIds.size > 0) {
+    const participantIds = scheduledParticipants.map(({ person }) => person.id);
+    if (typeof client.sessionParticipantExecution?.findMany === "function") {
+      const mappings = await client.sessionParticipantExecution.findMany({
+        where: { participantId: { in: participantIds } },
+        select: { participantId: true, tuteeId: true },
+      });
+      for (const mapping of mappings) {
+        executionByParticipantId.set(mapping.participantId, mapping.tuteeId);
+      }
+    }
+    if (
+      !alignedEvidence &&
+      typeof client.sessionPlanParticipant?.findMany === "function"
+    ) {
+      const originals = await client.sessionPlanParticipant.findMany({
+        where: { id: { in: participantIds } },
+        select: { id: true, tuteeId: true },
+      });
+      for (const row of originals) {
+        dbOriginalByParticipantId.set(row.id, row.tuteeId);
+      }
+    }
+  }
+
+  const scheduledEntries = scheduledParticipants.map(
+    ({ person, originalTuteeId }) => {
+      const identityIds = new Set<string>([person.tuteeId]);
+      if (originalTuteeId) identityIds.add(originalTuteeId);
+      const mappedExec = executionByParticipantId.get(person.id);
+      if (mappedExec) identityIds.add(mappedExec);
+      const dbOriginal = dbOriginalByParticipantId.get(person.id);
+      if (dbOriginal) identityIds.add(dbOriginal);
+      return { person, identityIds };
+    },
+  );
+  const excludedIdentityIds = new Set<string>(excusedTuteeIds);
+  const activeEntries = scheduledEntries.filter(({ identityIds }) => {
+    for (const id of identityIds) {
+      if (excusedTuteeIds.has(id)) {
+        for (const excludedId of identityIds) {
+          excludedIdentityIds.add(excludedId);
+        }
+        return false;
+      }
+    }
+    return true;
   });
+  if (!activeEntries.length) return null;
+
+  const participants = activeEntries.map(({ person }) => person);
+  const students = participants.map((person) => person.tuteeId);
+  const attendanceTuteeIds = [
+    ...new Set([
+      ...activeEntries.flatMap(({ identityIds }) => [...identityIds]),
+      ...(!alignedEvidence
+        ? cohort.evidence.tuteeIds.filter((id) => !excludedIdentityIds.has(id))
+        : []),
+    ]),
+  ];
+  const assignmentsForTutees = (targetIds: readonly string[]) =>
+    cohort.plan.assignments.filter((row) => {
+      const original = Array.isArray(row.tuteeIds) ? row.tuteeIds : [];
+      const continued = cohort.plan.continuationMembers
+        .filter(
+          (member) => member.pairingId === row.pairingId && !member.releasedAt,
+        )
+        .map((member) => member.tuteeId);
+      return [...original, ...continued].some(
+        (id) => typeof id === "string" && targetIds.includes(id),
+      );
+    });
+  const allScheduledPairingIds = assignmentsForTutees(
+    scheduledParticipants.map(({ person }) => person.tuteeId),
+  ).map((row) => row.pairingId);
+  const assignments = assignmentsForTutees(students);
   if (!assignments.length) return null;
-  const pairingIds = assignments.map((row) => row.pairingId);
   const dayStart = new Date(`${cohort.date}T00:00:00Z`);
   if (
     await client.session.count({
@@ -241,12 +357,12 @@ async function datedOccurrence(
               { planningCohortId: cohort.id },
               {
                 planningCohortId: null,
-                pairingId: { in: pairingIds },
+                pairingId: { in: allScheduledPairingIds },
                 startMin: 0,
                 endMin: 0,
               },
               {
-                pairingId: { in: pairingIds },
+                pairingId: { in: allScheduledPairingIds },
                 startMin: { lt: cohort.endMin },
                 endMin: { gt: cohort.startMin },
               },
@@ -258,7 +374,7 @@ async function datedOccurrence(
               {
                 tutees: {
                   some: {
-                    tuteeId: { in: [...new Set([...students, ...cohort.evidence.tuteeIds])] },
+                    tuteeId: { in: attendanceTuteeIds },
                     status: { in: ["EXCUSED_ABSENT", "UNEXCUSED_ABSENT"] },
                   },
                 },
@@ -315,7 +431,7 @@ async function datedOccurrence(
     cohort.plan.originalDate === cohort.date
   ) {
     const sources = await client.pairing.findMany({
-      where: { id: { in: pairingIds } },
+      where: { id: { in: allScheduledPairingIds } },
       orderBy: { id: "asc" },
     });
     const first = sources[0];
@@ -379,6 +495,8 @@ async function occurrence(
   timeZone: string,
   readOnly = false,
   preloadedCohort?: PreloadedReminderCohort | null,
+  now = new Date(),
+  refreshSchedules?: ReadonlyMap<string, SessionRefreshSchedule>,
 ): Promise<Occurrence | null> {
   if (kind === "interview" || kind === "meeting") {
     const features = await getFeatures(client);
@@ -524,8 +642,10 @@ async function occurrence(
     return null;
   // A malformed/partly edited group is not an authoritative shared occurrence.
   if (
-    pairings.some(
-      (row) =>
+    pairings.some((row) => {
+      const startDateKey = termDateKey(row.term.startDate);
+      const endDateKey = termDateKey(row.term.endDate);
+      return (
         !row.scheduleConfirmed ||
         !row.term.active ||
         row.tutor.status !== "ACTIVE" ||
@@ -534,17 +654,39 @@ async function occurrence(
         row.dayOfWeek !== weekday ||
         row.startMin !== minute ||
         row.endMin !== first.endMin ||
-        (row.term.startDate ? startsAt < row.term.startDate : false) ||
-        (row.term.endDate ? startsAt > row.term.endDate : false),
-    )
+        !Number.isInteger(row.endMin) ||
+        row.endMin <= row.startMin ||
+        row.endMin > 1440 ||
+        (startDateKey !== null && date < startDateKey) ||
+        (endDateKey !== null && date > endDateKey)
+      );
+    })
   )
     return null;
+  let endsAt: Date;
   try {
     if (parseProgramDateTime(wall, timeZone).getTime() !== startsAt.getTime())
       return null;
+    endsAt =
+      first.endMin === 1440
+        ? programDayStart(shiftCalendarDateKey(date, 1), timeZone)
+        : parseProgramDateTime(
+            `${date}T${String(Math.floor(first.endMin / 60)).padStart(2, "0")}:${String(first.endMin % 60).padStart(2, "0")}`,
+            timeZone,
+          );
   } catch {
     return null;
   }
+  if (endsAt <= startsAt) return null;
+  const schedules = refreshSchedules ?? (await loadRefreshSchedules(client));
+  if (
+    sessionRefreshSuppressed(
+      { startsAt, endsAt },
+      schedules.get(first.termId),
+      now,
+    )
+  )
+    return null;
   const students = [
     ...new Set(
       pairings.flatMap((row) =>
@@ -707,6 +849,7 @@ async function enqueueOccurrence(
   timeZone: string,
   now: Date,
   locks?: unknown,
+  refreshSchedules?: ReadonlyMap<string, SessionRefreshSchedule>,
 ) {
   const due = REMINDER_LEADS.filter((lead) =>
     reminderIsDue(startsAt, lead, now),
@@ -719,6 +862,9 @@ async function enqueueOccurrence(
     startsAt,
     timeZone,
     true,
+    undefined,
+    now,
+    refreshSchedules,
   );
   if (!current) return 0;
   let cursor: string | undefined;
@@ -1055,12 +1201,14 @@ export async function queueEventReminders(
   }
   const seen = new Set<string>();
   let supersededIds: string[] | undefined;
+  let refreshSchedules: ReadonlyMap<string, SessionRefreshSchedule> | undefined;
   for (const date of dates) {
     const weekday = (await schoolDay(client, date)).effectiveTimetableWeekday;
     if (weekday === null) continue;
     const minRanges = dateStartMinRanges(date);
     if (!minRanges.length) continue;
     supersededIds ??= await supersededPairingIds(client);
+    refreshSchedules ??= await loadRefreshSchedules(client);
     let cursor: string | undefined;
     do {
       const rows = await client.pairing.findMany({
@@ -1103,6 +1251,7 @@ export async function queueEventReminders(
           timeZone,
           now,
           settings.notificationLocks,
+          refreshSchedules,
         );
       }
       cursor = rows.length === PAGE_SIZE ? rows.at(-1)!.id : undefined;
@@ -1151,6 +1300,7 @@ export async function validateEventReminder(
     context.timeZone,
     false,
     options?.preloadedCohort,
+    now,
   );
   if (current?.fingerprint !== context.fingerprint) return false;
   if (JSON.stringify(current.recurrence) !== JSON.stringify(context.recurrence))

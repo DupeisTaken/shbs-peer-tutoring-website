@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { renderSessionCalendar, type SessionCalendarEvent } from "./session-calendar";
+import {
+  areAllScheduledCohortParticipantsExcused,
+  computeSessionCalendarRevision,
+  isParticipantEffectivelyExcused,
+  MAX_ICS_SEQUENCE,
+  renderSessionCalendar,
+  type SessionCalendarEvent,
+} from "./session-calendar";
 
 const event = (overrides: Partial<SessionCalendarEvent> = {}): SessionCalendarEvent => ({
   uid: "commitment-opaque@shbs-session",
@@ -55,4 +62,51 @@ it.each([
   { location: "中".repeat(23), expected: `LOCATION:${"中".repeat(22)}\r\n 中\r\n` },
 ])("preserves exact folding at the 75-byte boundary ($location)", ({ location, expected }) => {
   expect(renderSessionCalendar([event({ location })])).toContain(expected);
+});
+
+it("enforces RFC 5545 32-bit signed SEQUENCE bounds and saturates combined revisions safely", () => {
+  expect(renderSessionCalendar([event({ revision: MAX_ICS_SEQUENCE })])).toContain(
+    `SEQUENCE:${MAX_ICS_SEQUENCE}`,
+  );
+  expect(() =>
+    renderSessionCalendar([event({ revision: MAX_ICS_SEQUENCE + 1 })]),
+  ).toThrow();
+  expect(
+    computeSessionCalendarRevision({
+      baseVersion: MAX_ICS_SEQUENCE,
+      refreshVersion: 5,
+      excuseVersions: [1, 2],
+    }),
+  ).toBe(MAX_ICS_SEQUENCE);
+  expect(
+    computeSessionCalendarRevision({
+      baseVersion: 1,
+      refreshVersion: 2,
+      excuseVersions: [1, 3],
+    }),
+  ).toBe(7);
+});
+
+it("evaluates participant and cohort excuse coverage across original and transferred tutee IDs", () => {
+  const excuses = [
+    { tuteeId: "orig-1", status: "EXCUSED" as const },
+    { tuteeId: "exec-2", status: "APPROVED" as const },
+    { tuteeId: "tutee-3", status: "PENDING_TUTOR" as const },
+  ];
+  expect(isParticipantEffectivelyExcused(["orig-1", "exec-1"], excuses)).toBe(true);
+  expect(isParticipantEffectivelyExcused(["orig-2", "exec-2"], excuses)).toBe(true);
+  expect(isParticipantEffectivelyExcused(["tutee-3"], excuses)).toBe(false);
+  expect(
+    areAllScheduledCohortParticipantsExcused(
+      [{ tuteeIds: ["orig-1", "exec-1"] }, { tuteeIds: ["orig-2", "exec-2"] }],
+      excuses,
+    ),
+  ).toBe(true);
+  expect(
+    areAllScheduledCohortParticipantsExcused(
+      [{ tuteeIds: ["orig-1", "exec-1"] }, { tuteeIds: ["tutee-3"] }],
+      excuses,
+    ),
+  ).toBe(false);
+  expect(areAllScheduledCohortParticipantsExcused([], excuses)).toBe(false);
 });
