@@ -1013,6 +1013,9 @@ describe("active pairings queries apply activePairingRosterWhere", () => {
       term: {
         findFirst: vi.fn().mockResolvedValue({ id: "term-1" }),
       },
+      tutor: {
+        findUnique: vi.fn().mockResolvedValue({ status: "ACTIVE" }),
+      },
       pairingExecutionSuccessor: {
         findMany: vi
           .fn()

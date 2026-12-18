@@ -41,8 +41,10 @@ import {
   notificationLockFor,
 } from "~/lib/notification-categories";
 import {
+  canReceiveAnnouncementNotice,
   canReceiveTutorInterviewNotice,
   eligibleReviewRecipient,
+  isAnnouncementEvent,
   isTutorInterviewEvent,
   notificationEmailDetail,
 } from "./notification-policy";
@@ -625,9 +627,12 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
           (review && !eligibleReviewRecipient(user, row.event)) ||
           (isTutorInterviewEvent(row.event) &&
             !canReceiveTutorInterviewNotice(user)) ||
+          (isAnnouncementEvent(row.event) &&
+            !canReceiveAnnouncementNotice(user, row.destination)) ||
           // Generic historical mail retains its safe home-link fallback. Newly
           // detailed staff facts must not follow an account after staff access ends.
           (!essential &&
+            !isAnnouncementEvent(row.event) &&
             notificationEmailDetail(row.event, row.context) &&
             row.destination?.startsWith("/admin") &&
             (user.suspendedAt ||

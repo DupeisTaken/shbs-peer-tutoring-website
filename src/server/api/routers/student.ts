@@ -74,6 +74,7 @@ import {
   planCardAppealDecision,
   type CardAppealDecisionPlan,
 } from "~/lib/discipline";
+import { filterPlanSubjectsForTutees } from "~/server/session-planning/tutee-excuse";
 export { planCardAppealDecision, type CardAppealDecisionPlan };
 const staff = (role: string) => ["HEAD", "ADMIN", "COORDINATOR"].includes(role);
 const text = z.string().trim().min(1).max(2000);
@@ -98,17 +99,30 @@ function shiftDateKey(dateKey: string, days: number) {
 async function fetchFeedbackPage(
   db: DomainDb,
   session: { role: string; tutorId: string | null },
+  portalAccess: { canParticipate: boolean },
   page: number,
 ) {
   return inTransaction(
     db,
     async (tx) => {
-      const shared =
-        (await tx.studentSettings.findUnique({ where: { id: "program" } }))
-          ?.shareFeedbackWithTutors ?? false;
-      if (!staff(session.role) && (!shared || !session.tutorId))
-        throw new TRPCError({ code: "FORBIDDEN" });
-      const rawRows = !staff(session.role)
+      const isStaff = staff(session.role);
+      if (!isStaff) {
+        if (!portalAccess.canParticipate || !session.tutorId) {
+          throw new TRPCError({ code: "FORBIDDEN" });
+        }
+        const [settings, callerTutor] = await Promise.all([
+          tx.studentSettings.findUnique({ where: { id: "program" } }),
+          tx.tutor.findUnique({
+            where: { id: session.tutorId },
+            select: { status: true },
+          }),
+        ]);
+        const shared = settings?.shareFeedbackWithTutors ?? false;
+        if (!shared || callerTutor?.status !== "ACTIVE") {
+          throw new TRPCError({ code: "FORBIDDEN" });
+        }
+      }
+      const rawRows = !isStaff
         ? await tx.$queryRaw<
             {
               id: string;
@@ -712,56 +726,258 @@ export const studentRouter = createTRPCRouter({
             supersededPairingIds(tx, candidates),
             getProgramTimingSettings(tx),
             owned.length && typeof tx.sessionTuteeExcuse?.findMany === "function"
-              ? executionSourceIdsBatch(tx, "TUTEE", owned).then((sourceMap) => {
-                  const excuseTuteeIds = [
-                    ...new Set([...owned, ...[...sourceMap.values()].flat()]),
-                  ];
-                  return tx.sessionTuteeExcuse.findMany({
-                    where: {
-                      tuteeId: { in: excuseTuteeIds },
-                      status: {
-                        in: ["EXCUSED", "APPROVED", "PENDING_TUTOR", "REJECTED"],
-                      },
-                      cohort: {
-                        status: "SCHEDULED",
-                        sessions: { none: {} },
-                        refreshSuppressed: false,
-                        sourceInvalidated: false,
-                        participants: {
-                          some: {
-                            tuteeId: { in: excuseTuteeIds },
-                            status: "SCHEDULED",
-                          },
+              ? executionSourceIdsBatch(tx, "TUTEE", owned).then(
+                  async (sourceMap) => {
+                    const excuseTuteeIds = [
+                      ...new Set([
+                        ...owned,
+                        ...[...sourceMap.values()].flat(),
+                      ]),
+                    ];
+                    const excuseTuteeIdSet = new Set(excuseTuteeIds);
+                    const pinnedParticipants =
+                      typeof tx.sessionParticipantExecution?.findMany ===
+                        "function" &&
+                      typeof tx.sessionPlanParticipant?.findMany === "function"
+                        ? await tx.sessionParticipantExecution
+                            .findMany({
+                              where: { tuteeId: { in: excuseTuteeIds } },
+                              select: { participantId: true },
+                            })
+                            .then(async (rows) => {
+                              if (!rows.length) return [];
+                              const participants =
+                                await tx.sessionPlanParticipant.findMany({
+                                  where: {
+                                    id: {
+                                      in: rows.map((r) => r.participantId),
+                                    },
+                                    status: "SCHEDULED",
+                                    cohortId: { not: null },
+                                  },
+                                  select: {
+                                    id: true,
+                                    cohortId: true,
+                                    tuteeId: true,
+                                  },
+                                });
+                              return participants.filter(
+                                (
+                                  p,
+                                ): p is {
+                                  id: string;
+                                  cohortId: string;
+                                  tuteeId: string;
+                                } => p.cohortId !== null,
+                              );
+                            })
+                        : [];
+                    const pinnedParticipantByKey = new Set(
+                      pinnedParticipants.map(
+                        (p) => `${p.cohortId}\0${p.tuteeId}`,
+                      ),
+                    );
+                    const allParticipantTuteeIds = [
+                      ...new Set([
+                        ...excuseTuteeIds,
+                        ...pinnedParticipants.map((p) => p.tuteeId),
+                      ]),
+                    ];
+                    const rows = await tx.sessionTuteeExcuse.findMany({
+                      where: {
+                        OR: [
+                          { tuteeId: { in: excuseTuteeIds } },
+                          ...pinnedParticipants.map((p) => ({
+                            cohortId: p.cohortId,
+                            tuteeId: p.tuteeId,
+                          })),
+                        ],
+                        status: {
+                          in: [
+                            "EXCUSED",
+                            "APPROVED",
+                            "PENDING_TUTOR",
+                            "REJECTED",
+                          ],
                         },
-                      },
-                    },
-                    orderBy: [{ cohort: { startsAt: "desc" } }, { id: "desc" }],
-                    take: 20,
-                    select: {
-                      id: true,
-                      cohortId: true,
-                      status: true,
-                      isLate: true,
-                      reason: true,
-                      submittedAt: true,
-                      reviewedAt: true,
-                      reviewNote: true,
-                      cohort: {
-                        select: {
-                          date: true,
-                          startsAt: true,
-                          endsAt: true,
-                          plan: {
-                            select: {
-                              assignments: { select: { subject: true } },
-                              tutor: { select: { englishName: true } },
+                        cohort: {
+                          status: "SCHEDULED",
+                          sessions: { none: {} },
+                          refreshSuppressed: false,
+                          sourceInvalidated: false,
+                          participants: {
+                            some: {
+                              tuteeId: { in: allParticipantTuteeIds },
+                              status: "SCHEDULED",
                             },
                           },
                         },
                       },
-                    },
-                  });
-                })
+                      orderBy: [{ cohort: { startsAt: "desc" } }, { id: "desc" }],
+                      take: 20,
+                      select: {
+                        id: true,
+                        cohortId: true,
+                        tuteeId: true,
+                        status: true,
+                        isLate: true,
+                        reason: true,
+                        submittedAt: true,
+                        reviewedAt: true,
+                        reviewNote: true,
+                        cohort: {
+                          select: {
+                            date: true,
+                            startsAt: true,
+                            endsAt: true,
+                            participants: {
+                              where: {
+                                tuteeId: { in: allParticipantTuteeIds },
+                                status: "SCHEDULED",
+                              },
+                              select: { id: true, tuteeId: true },
+                            },
+                            plan: {
+                              select: {
+                                id: true,
+                                tutorId: true,
+                                assignments: {
+                                  select: {
+                                    pairingId: true,
+                                    subject: true,
+                                    tuteeIds: true,
+                                  },
+                                },
+                                continuationMembers: {
+                                  select: {
+                                    pairingId: true,
+                                    tuteeId: true,
+                                    releasedAt: true,
+                                  },
+                                },
+                                tutor: { select: { englishName: true } },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    });
+                    if (rows.length === 0) return [];
+                    const matchedParticipantIds = rows.flatMap((excuse) => {
+                      const matching = excuse.cohort.participants.find(
+                        (p) => p.tuteeId === excuse.tuteeId,
+                      );
+                      return matching ? [matching.id] : [];
+                    });
+                    const [participantOverrides, planExecutions] =
+                      await Promise.all([
+                        matchedParticipantIds.length &&
+                        typeof tx.sessionParticipantExecution?.findMany ===
+                          "function"
+                          ? tx.sessionParticipantExecution.findMany({
+                              where: {
+                                participantId: { in: matchedParticipantIds },
+                              },
+                              select: { participantId: true, tuteeId: true },
+                            })
+                          : Promise.resolve([]),
+                        typeof tx.sessionPlanExecution?.findMany === "function"
+                          ? tx.sessionPlanExecution.findMany({
+                              where: {
+                                planId: {
+                                  in: [
+                                    ...new Set(
+                                      rows.map((e) => e.cohort.plan.id),
+                                    ),
+                                  ],
+                                },
+                              },
+                              select: { planId: true, tutorId: true },
+                            })
+                          : Promise.resolve([]),
+                      ]);
+                    const overrideTuteeByParticipantId = new Map(
+                      participantOverrides.map((o) => [
+                        o.participantId,
+                        o.tuteeId,
+                      ]),
+                    );
+                    const visibleRows = rows.filter((excuse) => {
+                      const matching = excuse.cohort.participants.find(
+                        (p) => p.tuteeId === excuse.tuteeId,
+                      );
+                      if (!matching) return false;
+                      const overrideTuteeId = overrideTuteeByParticipantId.get(
+                        matching.id,
+                      );
+                      if (overrideTuteeId) {
+                        return excuseTuteeIdSet.has(overrideTuteeId);
+                      }
+                      return (
+                        excuseTuteeIdSet.has(excuse.tuteeId) ||
+                        pinnedParticipantByKey.has(
+                          `${excuse.cohortId}\0${excuse.tuteeId}`,
+                        )
+                      );
+                    });
+                    const execTutorIdByPlanId = new Map(
+                      planExecutions.map((row) => [row.planId, row.tutorId]),
+                    );
+                    const overrideTutorIds = [
+                      ...new Set(
+                        visibleRows.flatMap((excuse) => {
+                          const execTutorId = execTutorIdByPlanId.get(
+                            excuse.cohort.plan.id,
+                          );
+                          return execTutorId &&
+                            execTutorId !== excuse.cohort.plan.tutorId
+                            ? [execTutorId]
+                            : [];
+                        }),
+                      ),
+                    ];
+                    const overrideTutors =
+                      overrideTutorIds.length &&
+                      typeof tx.tutor?.findMany === "function"
+                        ? await tx.tutor.findMany({
+                            where: { id: { in: overrideTutorIds } },
+                            select: { id: true, englishName: true },
+                          })
+                        : [];
+                    const overrideTutorNameById = new Map(
+                      overrideTutors.map((t) => [t.id, t.englishName]),
+                    );
+                    return visibleRows.map((excuse) => {
+                      const execTutorId = execTutorIdByPlanId.get(
+                        excuse.cohort.plan.id,
+                      );
+                      const tutorName =
+                        (execTutorId
+                          ? overrideTutorNameById.get(execTutorId)
+                          : undefined) ?? excuse.cohort.plan.tutor.englishName;
+                      const subjects = filterPlanSubjectsForTutees(
+                        excuse.cohort.plan.assignments,
+                        [excuse.tuteeId, ...excuseTuteeIds],
+                        excuse.cohort.plan.continuationMembers,
+                      );
+                      return {
+                        id: excuse.id,
+                        cohortId: excuse.cohortId,
+                        status: excuse.status,
+                        isLate: excuse.isLate,
+                        reason: excuse.reason,
+                        submittedAt: excuse.submittedAt,
+                        reviewedAt: excuse.reviewedAt,
+                        reviewNote: excuse.reviewNote,
+                        date: excuse.cohort.date,
+                        startsAt: excuse.cohort.startsAt,
+                        endsAt: excuse.cohort.endsAt,
+                        subjects,
+                        tutorName,
+                      };
+                    });
+                  },
+                )
               : Promise.resolve([]),
           ]);
         const allBlockSessionIds = [
@@ -811,23 +1027,7 @@ export const studentRouter = createTRPCRouter({
             ),
           })),
           sessionsMore,
-          selfExcuses: selfExcuses.map((excuse) => ({
-            id: excuse.id,
-            cohortId: excuse.cohortId,
-            status: excuse.status,
-            isLate: excuse.isLate,
-            reason: excuse.reason,
-            submittedAt: excuse.submittedAt,
-            reviewedAt: excuse.reviewedAt,
-            reviewNote: excuse.reviewNote,
-            date: excuse.cohort.date,
-            startsAt: excuse.cohort.startsAt,
-            endsAt: excuse.cohort.endsAt,
-            subjects: [
-              ...new Set(excuse.cohort.plan.assignments.map((a) => a.subject)),
-            ],
-            tutorName: excuse.cohort.plan.tutor.englishName,
-          })),
+          selfExcuses,
           cards: cards.map((c) => ({
             ...c,
             deadline: appealDeadline(
@@ -1132,12 +1332,19 @@ export const studentRouter = createTRPCRouter({
   feedbackList: protectedProcedure
     .input(paging)
     .query(async ({ ctx, input }) =>
-      (await fetchFeedbackPage(ctx.db, ctx.session, input.page)).rows,
+      (
+        await fetchFeedbackPage(
+          ctx.db,
+          ctx.session,
+          ctx.portalAccess,
+          input.page,
+        )
+      ).rows,
     ),
   feedbackListPage: protectedProcedure
     .input(paging)
     .query(({ ctx, input }) =>
-      fetchFeedbackPage(ctx.db, ctx.session, input.page),
+      fetchFeedbackPage(ctx.db, ctx.session, ctx.portalAccess, input.page),
     ),
   appeal: protectedProcedure
     .input(z.object({ cardId: z.string(), body: text }))

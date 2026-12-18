@@ -339,3 +339,68 @@ export function selectAutoExcuseCardsToInvalidateOnRevocation(params: {
 
   return [...toInvalidate];
 }
+
+export type PlanAssignmentSubjectSource = {
+  pairingId: string;
+  subject: string;
+  tuteeIds: unknown;
+};
+
+export type PlanContinuationMemberSource = {
+  pairingId: string;
+  tuteeId: string;
+  releasedAt?: Date | null;
+};
+
+/**
+ * Filter a session plan's assignments to only those covering at least one tutee
+ * in `tuteeIds` — checking both immutable `assignment.tuteeIds` and active
+ * `continuationMembers` (`releasedAt == null`), while excluding any member
+ * explicitly released on that pairing (`releasedAt != null`). Returns
+ * deduplicated subject names in assignment order and never falls back to sibling
+ * students' subjects in a shared group cohort.
+ */
+export function filterPlanSubjectsForTutees(
+  assignments: readonly PlanAssignmentSubjectSource[],
+  tuteeIds: ReadonlySet<string> | readonly string[],
+  continuationMembers: readonly PlanContinuationMemberSource[] = [],
+): string[] {
+  const targetIds = tuteeIds instanceof Set ? tuteeIds : new Set(tuteeIds);
+  if (targetIds.size === 0 || assignments.length === 0) return [];
+
+  const subjects: string[] = [];
+  const seenSubjects = new Set<string>();
+
+  for (const assignment of assignments) {
+    const releasedForPairing = new Set<string>();
+    const activeContinuedForPairing: string[] = [];
+    for (const member of continuationMembers) {
+      if (member.pairingId !== assignment.pairingId) continue;
+      if (member.releasedAt != null) {
+        releasedForPairing.add(member.tuteeId);
+      } else {
+        activeContinuedForPairing.push(member.tuteeId);
+      }
+    }
+
+    const originalIds = Array.isArray(assignment.tuteeIds)
+      ? assignment.tuteeIds.filter(
+          (id): id is string =>
+            typeof id === "string" && !releasedForPairing.has(id),
+        )
+      : [];
+
+    const coversTarget =
+      originalIds.some((id) => targetIds.has(id)) ||
+      activeContinuedForPairing.some(
+        (id) => !releasedForPairing.has(id) && targetIds.has(id),
+      );
+
+    if (coversTarget && !seenSubjects.has(assignment.subject)) {
+      seenSubjects.add(assignment.subject);
+      subjects.push(assignment.subject);
+    }
+  }
+
+  return subjects;
+}
