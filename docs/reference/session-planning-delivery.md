@@ -30,9 +30,10 @@ and completion share the scheduling fence and an attempt UUID. SMTP runs outside
 database transactions. Several server instances can claim disjoint batches.
 
 A queued notice does not begin a response window. Recorded SMTP acceptance of the
-current response's essential notice qualifies its 24-hour deadline only when
-automatic agreement is allowed and the complete interval ends before both the
-original and proposed starts. Paused-date offers require affirmative agreement
+current response's essential notice qualifies its response-window deadline
+(`ProgramSettings.sessionResponseWindowHours`, default 24 hours, 1–168 hours)
+only when automatic agreement is allowed and the complete interval ends before
+both the original and proposed starts. Paused-date offers require affirmative agreement
 from the tutor and every affected tutee: delivery records acceptance time without
 starting a silence deadline. Applying a pause clears affected offers' pending
 deadlines; removing the pause does not revive them or turn existing silence into

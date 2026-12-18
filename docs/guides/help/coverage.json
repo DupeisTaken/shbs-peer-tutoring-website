@@ -1161,7 +1161,7 @@
       "edit availability",
       "assigned subject restrictions",
       "single-subject drop",
-      "14-day subject cooldown",
+      "subject drop cooldown",
       "reopen dropped subject",
       "recall unmatched request",
       "priority preservation"
@@ -3434,7 +3434,7 @@
     "covers": [
       "tutor opt-out review",
       "tutor reentry review",
-      "seven-day wait",
+      "membership opt-out cooldown",
       "student requeue",
       "membership decision history"
     ],
@@ -5372,6 +5372,13 @@
       },
       {
         "number": 4,
+        "screenshot": null,
+        "supplementaryScreenshots": [],
+        "views": [],
+        "callouts": []
+      },
+      {
+        "number": 5,
         "screenshot": null,
         "supplementaryScreenshots": [],
         "views": [],

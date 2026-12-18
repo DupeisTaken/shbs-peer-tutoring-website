@@ -60,11 +60,11 @@ Open: `/student?view=requests`
 
 1. **Open Current Request** In Requests review request status, original priority (or Priority reset after reopening a dropped subject), current choices, Your Tutor Assignments, Dropped Subjects and any review notice. Closed contains retained terminal/history entries.
 
-2. **Edit eligible current answers** Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its 14-day cooldown), and availability slots (availability can also be updated from Edit availability on the request card; requests with two or more active subjects require at least as many active availability time slots). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.
+2. **Edit eligible current answers** Choose Edit Signup Answers to update eligible configured name fields, grade level, phone, preferred contact, unassigned subject choices (or a dropped subject after its configured cooldown, default 14 days), and availability slots (availability can also be updated from Edit availability on the request card; requests with two or more active subjects require at least as many active availability time slots). Original login email, signature and policy revision stay read-only. Check the draft, then choose Save signup answers; this saves directly without another confirmation dialog. Read the saved result before editing again. Assigned choices and cooldown-locked dropped choices cannot be changed here: use Drop Subject… to leave one subject while keeping another, tutor schedule-conflict review, or reviewed withdrawal for ordinary changes, and contact Admin/Head for a signup-answer override only as a last resort.
 
 3. **Recall only when you mean to close it** For an eligible unassigned request choose Recall, read permanent-closure consequences, wait for the two-second confirmation and confirm. Cancel leaves it open. Check the saved result rather than submitting again after a refresh warning.
 
-4. **Drop or reopen one assigned subject** When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a 14-day cooldown during which it cannot be reopened or changed in Edit Signup Answers. After 14 days, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject (ensure you have at least as many active available time slots as active subjects first); either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.
+4. **Drop or reopen one assigned subject** When dropping one assigned subject leaves at least one other non-dropped subject on your open request, open Current Request → Your Tutor Assignments and choose Drop Subject… on that subject. Enter a reason, wait through the three-second confirmation and confirm. Sessions continue until staff approve; while pending, it shows Drop pending review. Once approved, only that subject ends (your other subject stays active) and it moves under Dropped Subjects (badged Dropped) with a cooldown period (default 14 days, configurable in Program Settings) during which it cannot be reopened or changed in Edit Signup Answers. After the cooldown ends, choose Reopen… (three-second confirmation) to return it to matching, or choose Change subject… (or Edit Signup Answers) to pick another subject (ensure you have at least as many active available time slots as active subjects first); either action resets your matching queue priority to the current time (Priority reset) while keeping your other active assignment unchanged.
 
 ### What happens next
 
@@ -72,7 +72,7 @@ The current request shows accepted answers or subject-drop status, or the recall
 
 ### How it works
 
-An eligible current open request can be edited after public intake closes. Ordinary editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Reopening or replacing a dropped subject after its 14-day cooldown resets matching queue priority to the current time while retaining the original submission timestamp and other active assignments. Recall permanently closes that request; applying later establishes a new priority.
+An eligible current open request can be edited after public intake closes. Ordinary editing preserves original priority, assignments, sessions and signed evidence and does not change canonical login identity. Reopening or replacing a dropped subject after its configured cooldown (default 14 days) resets matching queue priority to the current time while retaining the original submission timestamp and other active assignments. Recall permanently closes that request; applying later establishes a new priority.
 
 ### Troubleshooting
 
@@ -106,7 +106,7 @@ Approved withdrawal ends participation and blocks another request in the current
 
 ### Troubleshooting
 
-- **You only want to change one subject or date** To drop only one assigned subject while keeping at least one other non-dropped subject, use Drop Subject… under Your Tutor Assignments (approved drops have a 14-day cooldown before Reopen… or Change subject…). Otherwise use Edit Signup Answers for unassigned subjects, tutor schedule-conflict review, or dated rescheduling. Review the displayed scope before choosing whole-period withdrawal.
+- **You only want to change one subject or date** To drop only one assigned subject while keeping at least one other non-dropped subject, use Drop Subject… under Your Tutor Assignments (approved drops have a configurable cooldown, default 14 days, before Reopen… or Change subject…). Otherwise use Edit Signup Answers for unassigned subjects, tutor schedule-conflict review, or dated rescheduling. Review the displayed scope before choosing whole-period withdrawal.
 
 ## Appeal an invalid tutoring request
 
@@ -156,7 +156,7 @@ Open: `/student?view=attendance`
 
 2. **Submit your feedback** Enter the requested feedback and save once. If visibility is being checked or unavailable, use its retry to verify the current setting rather than assuming an older setting applies.
 
-3. **Review and appeal your card** In Support, find your card and read its reason, displayed appeal deadline and status. Submit one reasoned appeal by the end of the fifth school day after its recorded issue date in the program time zone. Return to Support to check the decision.
+3. **Review and appeal your card** In Support, find your card and read its reason, displayed appeal deadline and status. Submit one reasoned appeal by the end of the configured appeal window after its recorded issue date in the program time zone (default 5 school days, configurable in Program Settings). Return to Support to check the decision.
 
 ### What happens next
 
@@ -164,7 +164,7 @@ Feedback or appeal displays its saved state, with the relevant sharing rule or d
 
 ### How it works
 
-Later feedback sharing changes also affect earlier feedback. Pending appeals do not invalidate cards. With discipline enabled, an unexcused absence creates a valid red card, reaching each configured multiple of excused absences (default 3) automatically creates a valid red card, three valid yellows contribute one effective red, and two effective reds can remove active participation automatically.
+Later feedback sharing changes also affect earlier feedback. Pending appeals do not invalidate cards. With discipline enabled, an unexcused absence creates a valid red card, reaching each configured multiple of excused absences (default 3, configurable in Program Settings; 0 disables automatic excuse cards) automatically creates a valid red card, three valid yellows contribute one effective red, and two effective reds can remove active participation automatically.
 
 School holidays and make-up days follow staff's school calendar. An upheld appeal invalidates the card and recalculates standing under the existing restoration rules.
 
@@ -224,7 +224,7 @@ Open: `/student?view=schedule`
 
 3. **Handle a group or cancellation** For an all-tutee proposal everyone must accept the same time. Each may reject once with an alternative; later conflicts use Separate reschedule. For an agreed extra's cancellation choose Accept cancellation or Decline cancellation; no alternative time is required.
 
-4. **Excuse an absence before the cutoff** On a scheduled dated session card, use Excuse Absence to review your total past excused absences and punishment record, then choose either Negotiate Reschedule (when before the session start) or Continue to Excuse and enter your reason. Submitting on or before the configured advance cutoff (default: by 22:00 the day before the session in the program time zone) excuses your absence immediately and notifies your tutor; you can edit or cancel it before the session starts. Late excuses submitted after the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. With discipline enabled, reaching every configured multiple of excused absences (default 3) automatically awards 1 valid red card (which can be appealed). When all tutees in a session are excused, no tutor attendance record is required.
+4. **Excuse an absence before the cutoff** On a scheduled dated session card, use Excuse Absence to review your total past excused absences and punishment record, then choose either Negotiate Reschedule (when before the session start) or Continue to Excuse and enter your reason. Submitting on or before the configured advance cutoff (default: by 22:00 the day before the session in the program time zone, configurable in Program Settings) excuses your absence immediately and notifies your tutor. Late excuses submitted after the cutoff go to your tutor to approve, or they may decline and mark Unexcused Absent in attendance. You can use Edit Excuse to update an active excuse's reason until attendance is recorded (including after the session starts), while Cancel Excuse is only available before the session starts. With discipline enabled, reaching each configured multiple of excused absences (default 3, configurable in Program Settings; 0 disables automatic excuse cards) automatically awards 1 valid red card (which can be appealed). When all tutees in a session are excused, no tutor attendance record is required.
 
 5. **Check the authoritative outcome** After responding, check the session's agreed state and essential notice. A cancellation submission receipt does not cancel the lesson. Refresh failed views using the read-only retry.
 
@@ -234,7 +234,7 @@ The portal records your response and shows whether the dated commitment actually
 
 ### How it works
 
-A valid 24-hour response window begins only after essential email is accepted by the mail server; failure blocks automatic acceptance. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment; rejected extras leave the regular lesson intact.
+The configured response window (default 24 hours, configurable in Program Settings) begins only after essential email is accepted by the mail server; failure blocks automatic acceptance. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment; rejected extras leave the regular lesson intact.
 
 Declined or expired extra-cancellation requests preserve the lesson. Scheduling changes do not create attendance or absence records.
 

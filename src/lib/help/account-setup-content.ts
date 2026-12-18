@@ -292,8 +292,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ),
         workspace: t("/student", "/student 学习伙伴页"),
         keyRule: t(
-          "Fixed 7-day verification deadline from first assignment; queue priority starts on first save.",
-          "首次分配起 7 天固定核验期限（重发不延期）；首次保存即记录排队优先级。",
+          "Verification deadline (default 7 days, configurable in Program Settings) starts at first assignment and is not extended by resends; queue priority starts on first save.",
+          "首次分配起开启核验期限（默认 7 天，可在项目设置中配置；重发不延期）；首次保存即记录排队优先级。",
         ),
       },
       {
@@ -348,8 +348,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "/register-account 或\n「添加权限」",
         ),
         grantMethod: t(
-          "Admin/Head issues 5-char green Coordinator or Admin code. Head transfer ONLY via password-confirmed Make Head.",
-          "管理员或负责人签发协调员/管理员绿色 5 位邀请码；负责人交接仅能通过密码确认的「移交负责人」完成。",
+          "Admin/Head issues 5-char green Coordinator or Admin code. Head transfer ONLY via password-confirmed Make Head on an Admin or Coordinator.",
+          "管理员或负责人签发协调员/管理员绿色 5 位邀请码；负责人交接仅能通过对现有管理员或协调员账号执行密码确认的「设为负责人」完成。",
         ),
         workspace: t("/admin", "/admin 管理区"),
         keyRule: t(
@@ -632,12 +632,12 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "学期切换（待激活）：新学期开始时，留任辅导伙伴会进入「待激活」状态，须主动选择「可参与」或「退出」后才会继续接收新配对。",
           ),
           t(
-            "Mid-Period Opt-Out (Mandatory 7-Day Wait): Requesting an opt-out mid-semester starts a mandatory 7-day wait before staff can approve it — your active participation continues during that wait.",
-            "学期中申请退出（强制 7 天等待期）：学期中提交退出申请后，须等待满 7 天工作人员才可批准；等待期间你的现有辅导职责仍正常继续。",
+            "Mid-Period Opt-Out (Default 7-Day Cooldown): Requesting an opt-out mid-semester starts a waiting period (default 7 days, configurable in Program Settings) before staff can approve it — your active participation continues during that wait.",
+            "学期中申请退出（默认 7 天冷却期）：学期中提交退出申请后，须经过等待期（默认 7 天，可在项目设置中配置）工作人员才可批准；等待期间你的现有辅导职责仍正常继续。",
           ),
           t(
-            "Reentry (No 7-Day Wait) & Auto-Graduation: Returning from Opted Out has no 7-day wait. Graduating seniors auto-graduate at the Q4 / school-year boundary.",
-            "重新加入（无 7 天等待期）与自动毕业：从「已退出」申请重新加入无需 7 天等待。毕业年级在第四季度/学年交界时自动转为「已毕业」。",
+            "Reentry (No Cooldown Wait) & Auto-Graduation: Returning from Opted Out has no cooldown wait. Graduating seniors auto-graduate at the Q4 / school-year boundary.",
+            "重新加入（无冷却等待）与自动毕业：从「已退出」申请重新加入无需冷却等待。毕业年级在第四季度/学年交界时自动转为「已毕业」。",
           ),
         ],
       },
@@ -733,12 +733,12 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "标准课时与私信边界：常规课程计划时长为 45 分钟。站内私信仅用于联系协调，绝不会自动修改配对或课表日期 — 请务必通过课表操作按钮提交变更。",
           ),
           t(
-            "24-Hour Auto-Accept Timer: For ordinary reschedule or extra-session proposals, the 24-hour auto-accept timer starts after mail acceptance. Any proposal sent less than 24 hours before the session start requires explicit agreement (no silent auto-accept).",
-            "24 小时自动确认机制：普通改期或加课提议在邮件送达接收后开始计算 24 小时自动确认倒计时；距开课不足 24 小时的提议必须获得对方明确同意，不会静默自动确认。",
+            "Auto-Accept Response Window (Default 24 Hours): For ordinary reschedule or extra-session proposals, the response window (default 24 hours, configurable in Program Settings) starts after mail acceptance. Any proposal sent less than that response window before the session start requires explicit agreement (no silent auto-accept).",
+            "自动确认回复窗口（默认 24 小时）：普通改期或加课提议在邮件送达接收后开始计算回复窗口（默认 24 小时，可在项目设置中配置）；距开课不足该回复窗口的提议必须获得对方明确同意，不会静默自动确认。",
           ),
           t(
-            "Pause Regular Tutoring (Holidays / Exams): When staff activate Pause regular tutoring, future regular lessons in that window are cancelled and pending auto-accept timers are cleared. Holding a session on a paused date requires Arrange exception with explicit affirmative agreement from everyone involved (no 24-hour silence auto-accept).",
-            "暂停常规辅导（假期或考试周）：工作人员启用「暂停常规辅导」后，暂停期内的未来常规课程会被取消，待定的自动确认倒计时也会清空。若需在暂停日期上课，须通过「安排例外课程」并获得所有参与方明确同意（不适用 24 小时静默自动确认）。",
+            "Pause Regular Tutoring (Holidays / Exams): When staff activate Pause regular tutoring, future regular lessons in that window are cancelled and pending auto-accept timers are cleared. Holding a session on a paused date requires Arrange exception with explicit affirmative agreement from everyone involved (no silence auto-accept).",
+            "暂停常规辅导（假期或考试周）：工作人员启用「暂停常规辅导」后，暂停期内的未来常规课程会被取消，待定的自动确认倒计时也会清空。若需在暂停日期上课，须通过「安排例外课程」并获得所有参与方明确同意（不适用静默自动确认）。",
           ),
         ],
         figureId: "tutor-pairing-time-step-1",
@@ -754,8 +754,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "开放时间与提交预期：考勤于计划上课当日项目时区 00:00 开放提交。项目要求在 24 小时内完成记录（系统不设自动迟交扣分）。",
           ),
           t(
-            "Pre-Submission Review Warnings & Pending Attendance Flags: Five conditions trigger a review warning — overlapping sessions, duration over 135 minutes, a missing room, schedule changes while recording, or schedule time drift. On any held submission of at least 5 minutes (or a non-held 00:00–00:00 submission with non-time warnings), triggering a review warning creates a pending Attendance Flag that temporarily holds service hours at 0 until staff dismiss or resolve it.",
-            "提交前审核警告与待处理考勤标记：五类情况会触发审核警告 — 时段重叠、单次超过 135 分钟、缺少教室、记录期间课表已变更或时间明显偏移。对于时长至少 5 分钟的实际授课（或命中非时间类警告的 00:00–00:00 未实际授课记录），触发警告会生成待处理的考勤标记并将该次服务时数暂计为 0，等待工作人员核查。",
+            "Pre-Submission Review Warnings & Pending Attendance Flags: Eight conditions trigger a review warning — (1) dated session schedule changed while recording, (2) underlying pairing roster or weekly schedule changed, (3) submitted date or pairing differed from the dated session, (4) combined pairing group needed repair, (5) selected room no longer existed (saved without a room), (6) overlaps another saved attendance block for the tutor, (7) unusually long session duration over 135 minutes (3× regular time), or (8) submitted tutee list differed from the current active roster. On any held submission of at least 5 minutes—or a non-held 00:00–00:00 record (such as an unexcused no-show) with non-time warnings—triggering a review warning creates a pending Attendance Flag that temporarily holds service hours at 0 until staff dismiss or resolve it. Held sessions shorter than 5 minutes do not trigger review warnings.",
+            "提交前审核警告与待处理考勤标记：八类情况会触发审核警告——（1）记录期间该次辅导安排发生变化，（2）对应配对名单或每周安排已变更，（3）提交的日期或配对与计划辅导不一致，（4）组合配对存在待修复问题，（5）所选教室已不存在（已按未填教室保存），（6）与该辅导伙伴同日另一条已保存出勤时段重叠，（7）辅导时长异常偏长（超过 135 分钟，即 3 节常规课时长），或（8）提交的学习伙伴名单与当前在册名单不一致。对于时长至少 5 分钟的实际授课（或命中非时间类警告的 00:00–00:00 未实际授课记录，例如学习伙伴无故缺席），触发警告会生成待处理的考勤标记并将该次服务时数暂计为 0，等待工作人员核查。时长不足 5 分钟的实际授课不会触发审核警告。",
           ),
           t(
             "Automatic Restoration on Dismissal: When staff review and dismiss a pending Attendance Flag, your computed service hours restore automatically — you do not need to re-submit.",
@@ -887,8 +887,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         {
           title: t("Tutor Meetings", "辅导伙伴例会"),
           rule: t(
-            "Excuse cutoff is 45 minutes before the meeting starts. The first 3 unexcused meeting absences per semester carry no deduction; each additional unexcused absence deducts 0.25 h.",
-            "请假截止时间为例会开始前 45 分钟。每学期前 3 次无故缺席不扣时数，自第 4 次起每次扣除 0.25 小时。",
+            "Excuse cutoff defaults to 45 minutes before the meeting starts (configurable in Program Settings). The first 3 unexcused meeting absences per semester carry no deduction; each additional unexcused absence deducts 0.25 h.",
+            "请假截止时间默认为例会开始前 45 分钟（可在项目设置中配置）。每学期前 3 次无故缺席不扣时数，自第 4 次起每次扣除 0.25 小时。",
           ),
         },
         {
@@ -926,21 +926,25 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "在 /tutee-signup 查看招募开放窗口预览。申请两门及以上科目时，请至少选择与科目数量相同的可用时间段。你的排队优先级在首次保存提交时即被记录。",
           ),
           t(
-            "Verify your email with the blue 4-digit code and complete registration. Once your first tutor assignment is created, a fixed 7-day verification deadline begins — resends or replacement codes NEVER extend that 7-day deadline.",
-            "使用蓝色 4 位邮箱验证码完成验证并注册。首次分配辅导伙伴后即开启 7 天固定核验期限 — 重发或补发验证码均不会延长该期限。",
+            "Verify your email with the blue 4-digit code and complete registration. Once your first tutor assignment is created, the verification deadline (default 7 days, configurable in Program Settings) begins — once started, resends or replacement codes NEVER extend that deadline.",
+            "使用蓝色 4 位邮箱验证码完成验证并注册。首次分配辅导伙伴后即开启核验期限（默认 7 天，可在项目设置中配置）— 开始计时后，重发或补发验证码均不会延长该期限。",
           ),
           t(
             "At quarter boundaries, watch for the 1-hour quarter continuation window to confirm continuing pairings.",
             "在季度交替时，请留意 1 小时季度续课确认窗口以保留现有配对。",
           ),
           t(
-            "Dropping a single subject starts a 14-day cooldown before re-requesting that subject. Disciplinary cards: an unexcused absence issues an automatic red card; 3 yellow cards equal 1 effective red card; 2 effective red cards deactivate enrollment. Signed-in tutees can appeal a card within 5 school days inside Support (/student?view=support) under My Disciplinary Cards → Appeal This Card (private email appeal links are only for flagged signup or application invalidity appeals — /tutee-signup/appeal or /student?view=requests for current tutee signups, and 90-day /request-appeal links for tutor applications and legacy tutee signups).",
-            "单科退出后有 14 天冷却期。纪律卡规则：无故缺席自动记 1 张红牌；每 3 张黄牌折合 1 张有效红牌；达到 2 张有效红牌将停用辅导资格。已登录的学习伙伴可在 5 个上学日内前往「支持」（/student?view=support），在「我的纪律记录」中点击「对该纪律记录提出申诉」（邮件私密申诉链接仅用于被标记无效的报名或申请申诉 — 当前学习伙伴报名使用 /tutee-signup/appeal 或 /student?view=requests，辅导伙伴申请与旧版学习伙伴报名使用 90 天有效的 /request-appeal 链接）。",
+            "Self-service session absence excuses: from Schedule (/student?view=schedule), tutees can excuse an upcoming dated session before attendance is recorded. Submitting on or before the advance cutoff (default: 1 calendar day before the session by 22:00 in the program timezone, configurable in Program Settings) marks the absence excused automatically without tutor approval; late excuses submitted after the cutoff wait for tutor review.",
+            "自助辅导请假：在「日程」（/student?view=schedule）中，学习伙伴可在考勤记录前为即将到来的单次辅导请假。在提前截止时间之前提交（默认：项目时区下上课前 1 个自然日 22:00 前，可在项目设置中配置）会自动生效且无需辅导伙伴审批；超过截止时间提交的请假则等待辅导伙伴审核。",
+          ),
+          t(
+            "Dropping a single subject starts a cooldown (default 14 days, configurable in Program Settings) before re-requesting that subject. Disciplinary cards: an unexcused absence issues an automatic red card, and reaching every configured multiple of effective excused absences (default 3, configurable in Program Settings; set 0 to disable) also automatically issues 1 valid red card (cancelling an excuse before the session starts or attending the session reconciles any excess automatic excuse red card). Every 3 yellow cards equal 1 effective red card; 2 effective red cards deactivate enrollment. Signed-in tutees can appeal a card within the appeal window (default 5 school days, configurable in Program Settings) inside Support (/student?view=support) under My Disciplinary Cards → Appeal This Card (private email appeal links are only for flagged signup or application invalidity appeals — /tutee-signup/appeal or /student?view=requests for current tutee signups, and 90-day /request-appeal links for tutor applications and legacy tutee signups).",
+            "单科退出后有冷却期（默认 14 天，可在项目设置中配置），期满后方可重新申请该科目。纪律卡规则：无故缺席自动记 1 张红牌，总计有效请假每达到配置次数（默认每 3 次，可在项目设置中配置；设为 0 则关闭）也会自动记 1 张有效红牌（开课前取消请假或实际出席会相应撤回多余的自动请假红牌）。每 3 张黄牌折合 1 张有效红牌；达到 2 张有效红牌将停用辅导资格。已登录的学习伙伴可在申诉期内（默认 5 个上学日，可在项目设置中配置）前往「支持」（/student?view=support），在「我的纪律记录」中点击「对该纪律记录提出申诉」（邮件私密申诉链接仅用于被标记无效的报名或申请申诉 — 当前学习伙伴报名使用 /tutee-signup/appeal 或 /student?view=requests，辅导伙伴申请与旧版学习伙伴报名使用 90 天有效的 /request-appeal 链接）。",
           ),
         ],
         watchOut: t(
-          "Never wait until day 7 to verify after assignment — the deadline is fixed from the original assignment time.",
-          "分配后切勿等到第 7 天才核验 — 7 天期限自首次分配时刻起算且不可顺延。",
+          "Never wait until the last day to verify after assignment — the verification deadline (default 7 days, configurable in Program Settings) runs from the original assignment time and is not extended by resending codes.",
+          "分配后切勿等到最后一天才核验 — 核验期限（默认 7 天，可在项目设置中配置）自首次分配时刻起算，重发验证码不会顺延。",
         ),
       },
       {
@@ -1017,8 +1021,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "协调员与管理员：由现任管理员或负责人签发绿色 5 位邀请码（有效期 7 天，最多尝试 10 次）。若你已有参与者账号，请登录后通过「账号设置 → 使用邀请码添加权限」兑换，切勿新建账号。",
           ),
           t(
-            "Head Transfer: There is NO invitation code for Head. The current Head transfers leadership ONLY through the password-confirmed Make Head action on an existing Admin account.",
-            "负责人交接：系统永不签发负责人邀请码。仅能由现任负责人对现有管理员账号执行需密码确认的「移交负责人」操作。",
+            "Head Transfer: There is NO invitation code for Head. The current Head transfers leadership ONLY through the password-confirmed Make Head action on an existing Admin or Coordinator account.",
+            "负责人交接：系统永不签发负责人邀请码。仅能由现任负责人对现有管理员或协调员账号执行需密码确认的「设为负责人」操作。",
           ),
         ],
         watchOut: t(
@@ -1179,8 +1183,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "截止时间、考勤开放时间与申诉期限会按每位用户个人设备或手机的本地时区计算。",
         ),
         reality: t(
-          "All program deadlines, 00:00 attendance openings, 5-school-day discipline appeal windows, holidays, make-up school days, and PDF download timestamps follow the configured Program Timezone (Asia/Shanghai by default) and the maintained school calendar.",
-          "全部项目截止时间、当日 00:00 考勤开放、5 个上学日纪律申诉期、法定假期、调休补课日及 PDF 下载日期与时间，均统一以配置的「项目时区」（默认 Asia/Shanghai）与校历为准。",
+          "All program deadlines, 00:00 attendance openings, discipline appeal windows (default 5 school days, configurable in Program Settings), holidays, make-up school days, and PDF download timestamps follow the configured Program Timezone (Asia/Shanghai by default) and the maintained school calendar.",
+          "全部项目截止时间、当日 00:00 考勤开放、纪律申诉期（默认 5 个上学日，可在项目设置中配置）、法定假期、调休补课日及 PDF 下载日期与时间，均统一以配置的「项目时区」（默认 Asia/Shanghai）与校历为准。",
         ),
         details: [
           t(

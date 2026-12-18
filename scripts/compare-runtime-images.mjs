@@ -66,7 +66,8 @@ export function pinBase(source, digest) {
   );
 }
 
-const NEXT_BUILD_LINE_RE = /^RUN (?:--mount=type=cache,\S+ )?npm run build$/gm;
+const NEXT_BUILD_LINE_RE =
+  /^RUN (?:--mount=type=cache,\S+ )?(?:NODE_OPTIONS=--max-old-space-size=\d+ )?npm run build$/gm;
 const SHARED_NEXT_LINE = "COPY --from=shared-next /.next /app/.next";
 
 export function withExportNextStage(source) {
@@ -92,7 +93,7 @@ export function withSharedNextBuild(source) {
     "Expected one common Next build",
   );
   return source.replace(
-    /^RUN (?:--mount=type=cache,\S+ )?npm run build$/m,
+    /^RUN (?:--mount=type=cache,\S+ )?(?:NODE_OPTIONS=--max-old-space-size=\d+ )?npm run build$/m,
     SHARED_NEXT_LINE,
   );
 }
@@ -100,7 +101,7 @@ export function withSharedNextBuild(source) {
 export function withAppProbe(source) {
   source = source.replaceAll("\r\n", "\n");
   const buildPattern =
-    /^(?:RUN (?:--mount=type=cache,\S+ )?npm run build|COPY --from=shared-next \/\.next \/app\/\.next)$/gm;
+    /^(?:RUN (?:--mount=type=cache,\S+ )?(?:NODE_OPTIONS=--max-old-space-size=\d+ )?npm run build|COPY --from=shared-next \/\.next \/app\/\.next)$/gm;
   assert.equal(
     source.match(buildPattern)?.length,
     1,
@@ -109,7 +110,7 @@ export function withAppProbe(source) {
   // Only final-stage copies/assembly repeat. The expensive Next build stays a
   // shared cached step, avoiding independently generated BUILD_ID differences.
   return source.replace(
-    /^(?:RUN (?:--mount=type=cache,\S+ )?npm run build|COPY --from=shared-next \/\.next \/app\/\.next)$/m,
+    /^(?:RUN (?:--mount=type=cache,\S+ )?(?:NODE_OPTIONS=--max-old-space-size=\d+ )?npm run build|COPY --from=shared-next \/\.next \/app\/\.next)$/m,
     "$&\nRUN printf '\\n// controlled-image-storage-probe\\n' >> /app/.next/standalone/server.js",
   );
 }

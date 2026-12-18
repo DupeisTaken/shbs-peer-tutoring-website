@@ -1234,8 +1234,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Check eligibility and timing", "核对资格与时间"),
         t(
-          "Opt-out approval requires seven elapsed days; reentry has no seven-day wait. Confirm the request is still pending and membership has not changed since submission.",
-          "退出批准须经过七天；重新加入不需要七天等待。确认申请仍待处理，且成员状态自提交后未改变。",
+          "Opt-out approval requires the configured Membership Opt-Out Cooldown (default 7 days, configurable in Program Settings → Deadlines & Time Intervals); reentry has no cooldown wait. Confirm the request is still pending and membership has not changed since submission.",
+          "退出批准须经过已配置的“退出申请冷却期”（默认 7 天，可在项目设置 → 截止时间与时间间隔中配置）；重新加入无需冷却等待。确认申请仍待处理，且成员状态自提交后未改变。",
         ),
       ],
       [
@@ -1283,7 +1283,7 @@ export const managementArticles: HelpArticle[] = [
     covers: [
       "tutor opt-out review",
       "tutor reentry review",
-      "seven-day wait",
+      "membership opt-out cooldown",
       "student requeue",
       "membership decision history",
     ],
@@ -1308,15 +1308,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review effective timing", "审核生效时间"),
         t(
-          "Read the approval-dependent effective date for a self-request. Tutor relays retain their own seven-day recall window and exact scheduled effective time; staff can cancel a relay before it takes effect.",
-          "阅读本人申请中取决于批准的生效日期。辅导伙伴转达保留独立七天撤回窗口和精确预定生效时间；工作人员可在生效前取消。",
+          "Read the approval-dependent effective date for a self-request. Tutor relays retain their own recall window (default 7 days, configurable via Membership Opt-Out Cooldown in Program Settings) and exact scheduled effective time; staff can cancel a relay before it takes effect.",
+          "阅读本人申请中取决于批准的生效日期。辅导伙伴转达保留独立的撤回窗口（默认 7 天，可在项目设置中通过“退出申请冷却期”配置）和精确预定生效时间；工作人员可在生效前取消。",
         ),
       ],
       [
         t("Decide the exact scope", "决定具体范围"),
         t(
-          "Open the full reason and related participation evidence, review the affected subject or whole-period membership and confirm the appropriate approval, decline or cancellation action. Approving a single-subject drop releases only that subject pairing and locks that choice for 14 days while keeping other subjects active.",
-          "打开完整原因及相关参与证据，审阅受影响的单一科目或整期成员资格，再确认适当批准、拒绝或取消操作。批准单一科目退出仅解除该科目分配并将其锁定 14 天，其余科目保持有效。",
+          "Open the full reason and related participation evidence, review the affected subject or whole-period membership and confirm the appropriate approval, decline or cancellation action. Approving a single-subject drop releases only that subject pairing and locks that choice for the configured Single-Subject Drop Cooldown (default 14 days, configurable in Program Settings) while keeping other subjects active.",
+          "打开完整原因及相关参与证据，审阅受影响的单一科目或整期成员资格，再确认适当批准、拒绝或取消操作。批准单一科目退出仅解除该科目分配，并在已配置的“单科退出冷却期”（默认 14 天，可在项目设置中配置）内锁定该选择，其余科目保持有效。",
         ),
       ],
       [
@@ -1392,8 +1392,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review opt-out or reentry", "审核退出或重新加入"),
         t(
-          "Read membership requests separately in Crew Review. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.",
-          "在巡查队审核中单独阅读成员申请。退出批准需等待七天；重新加入无七天等待。确认前检查撤回及当前成员状态。",
+          "Read membership requests separately in Crew Review. Opt-out approval waits through the configured Membership Opt-Out Cooldown (default 7 days, configurable in Program Settings); reentry has no cooldown wait. Check recalls and the current member status before confirming.",
+          "在巡查队审核中单独阅读成员申请。退出批准须等待已配置的“退出申请冷却期”（默认 7 天，可在项目设置中配置）；重新加入无需冷却等待。确认前检查撤回及当前成员状态。",
         ),
       ],
       [
@@ -1610,8 +1610,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Read all evidence", "阅读全部证据"),
         t(
-          "Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning SessionFlags created when a tutor confirms an attendance submission of at least 5 minutes after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift; service hours are held at 0 pending review). Inspect the lesson, claimed time/location, warning reasons and any Crew observations.",
-          "打开考勤标记（/admin/session-flags）。标记来源包括两类：一是巡查队观察到的学习伙伴人数少于辅导伙伴报告人数；二是辅导伙伴在提交至少 5 分钟的考勤记录并命中提交前审核提示（时段重叠、时长超过 135 分钟、教室缺失、课表版本过期或名单／排期变更）后仍确认提交而生成的考勤标记（服务时数暂记为 0，等待审核）。检查课程、申报时间地点、提示原因及相关巡查观察。",
+          "Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning attendance flags created when a tutor confirms a held attendance submission of at least 5 minutes—or a non-held 00:00–00:00 record (such as an unexcused tutee no-show) with non-time warnings—after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, dated schedule change while recording, underlying pairing roster/schedule change, date or pairing mismatch, combined group needing repair, or tutee roster mismatch; service hours are held at 0 pending review). Held sessions shorter than 5 minutes do not trigger review warnings. Inspect the lesson, claimed time/location, warning reasons and any Crew observations.",
+          "打开考勤标记（/admin/session-flags）。标记来源包括两类：一是巡查队观察到的学习伙伴人数少于辅导伙伴报告人数；二是辅导伙伴在提交至少 5 分钟的实际授课考勤——或命中非时间类警告的 00:00–00:00 未实际授课记录（例如学习伙伴无故缺席）——并收到提交前审核提示（出勤时段重叠、时长超过 135 分钟、所选教室不存在、记录期间单次辅导安排变更、对应配对名单或每周安排变更、提交日期或配对不一致、组合配对需要修复、或学习伙伴名单不一致）后仍确认提交而生成的考勤标记（服务时数暂计为 0，等待审核）。时长不足 5 分钟的实际授课不会触发审核提示。检查课程、申报时间地点、提示原因及相关巡查观察。",
         ),
       ],
       [
@@ -1642,8 +1642,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned submissions of at least 5 minutes until staff decide them (dismissing restores computed hours; sessions under 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.",
-        "巡查观察是支持证据，不是自动裁决。提交提示类标记会将至少 5 分钟且命中提示的考勤服务时数暂记为 0，待管理人员决定（确认有效并撤销后恢复计算时数；不足 5 分钟的课次不触发审核提示）。更正观察可重新考虑相关标记、扣减，但保留已保存巡查时数，不会重新授予巡查时数。",
+        "A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned held submissions of at least 5 minutes and for non-held 00:00–00:00 records (such as an unexcused no-show) with non-time warnings until staff decide them (dismissing restores computed hours; held sessions shorter than 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.",
+        "巡查观察是支持证据，不是自动裁决。提交提示类标记会将至少 5 分钟且命中提示的实际授课记录，以及命中非时间类警告的 00:00–00:00 未实际授课记录（例如学习伙伴无故缺席）的服务时数暂计为 0，待管理人员决定（确认有效并撤销后恢复计算时数；时长不足 5 分钟的实际授课不触发审核提示）。更正观察可重新考虑相关标记、扣减，但保留已保存巡查时数，不会重新授予巡查时数。",
       ),
     ],
     troubleshooting: [
@@ -1721,8 +1721,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Effective cards, not every submitted allegation, determine standing. School-calendar overrides affect the five-school-day disciplinary appeal window. Signup-invalidity appeals use the signup request's separate review.",
-        "有效卡片而非所有已提交指控决定纪律状态。学校日历覆盖会影响五个上课日纪律申诉窗口。报名无效申诉使用报名申请的独立审核。",
+        "Effective cards, not every submitted allegation, determine standing. School-calendar overrides affect the disciplinary appeal window (default 5 school days, configurable via Card Appeal Window in Program Settings). Signup-invalidity appeals use the signup request's separate review.",
+        "有效卡片而非所有已提交指控决定纪律状态。学校日历覆盖会影响纪律申诉窗口（默认 5 个上课日，可在项目设置中通过“纪律卡片申诉期限”配置）。报名无效申诉使用报名申请的独立审核。",
       ),
     ],
     troubleshooting: [
@@ -3824,12 +3824,12 @@ export const managementArticles: HelpArticle[] = [
     slug: "configure-recruitment",
     category: "administration",
     title: t(
-      "Configure recruitment and next-period openings",
-      "配置招募及下一学期开启时间",
+      "Configure recruitment, deadlines, and next-period openings",
+      "配置招募、截止时间与下一学期开启时间",
     ),
     summary: t(
-      "Review current intake, prepare destination-specific openings and publish the correct signup links/QR codes.",
-      "审核当前招募、准备指定目标学期开启时间，并发布正确报名链接及二维码。",
+      "Review current intake, configure operational deadlines and time intervals, prepare destination-specific openings and publish the correct signup links/QR codes.",
+      "审核当前招募、配置业务截止时间与时间间隔、准备指定目标学期开启时间，并发布正确报名链接及二维码。",
     ),
     route: "/admin/program",
     screenshot: "admin-program",
@@ -3838,7 +3838,7 @@ export const managementArticles: HelpArticle[] = [
         t("Inspect the current period", "检查当前学期"),
         t(
           "Open Program Settings → Recruitment and Refresh and read the current period and displayed timezone. Inspect Tutor and Tutee intake separately, including acceptance, opening, closing and setup prerequisites.",
-          "打开项目设置→招募及换期，阅读当前学期及显示时区。分别检查辅导伙伴和学习伙伴招募，包括接受、开启、结束及设置条件。",
+          "打开项目设置 → 招募与刷新，阅读当前学期及显示时区。分别检查辅导伙伴和学习伙伴招募，包括接受、开启、结束及设置条件。",
         ),
       ],
       [
@@ -3862,23 +3862,30 @@ export const managementArticles: HelpArticle[] = [
           "使用报名预览链接及公开二维码控件进入预期辅导伙伴、学习伙伴、巡查队或首页目标。分享前检查显示目标及当前招募通知。正式换期会一并启用已准备下一学期开启时间。",
         ),
       ],
+      [
+        t("Configure deadlines and time intervals", "配置截止时间与时间间隔"),
+        t(
+          "In the Deadlines & Time Intervals card on Program Settings → Recruitment and Refresh, review and adjust any of the 10 configurable program timing settings: (1) Tutee Session Excuse Cutoff (0–7 calendar days before a dated session, default 1; 0 allows self-excuse any time before start), (2) Tutee Session Excuse Cutoff Time toggle (“Use a specific cutoff time on the cutoff day”, enabled by default when cutoff days is at least 1; when off, advance excuses run until 23:59), (3) Tutee Session Excuse Cutoff Time (24-hour HH:MM in the program time zone, default 22:00), (4) Tutor Meeting Excuse Cutoff (0–1440 minutes before a meeting, default 45), (5) Schedule Proposal Response Window (1–168 hours after notice delivery, default 24), (6) Card Appeal Window (1–30 school days after issuance, default 5), (7) Single-Subject Drop Cooldown (0–90 days, default 14), (8) Membership Opt-Out Cooldown (0–90 days for tutor/crew opt-out approval eligibility and tutor-relayed tutee opt-out recall, default 7), (9) Assigned Tutee Verification Window (1–30 days from first assignment, default 7), and (10) Excused Absences per Red Card (0–20 excused absences per automatic valid red card, default 3; set 0 to disable). Admin/Head choose Save Changes to apply directly, Coordinators choose Request Admin Approval to propose changes, and Reload Current Settings refreshes the form if another edit occurred.",
+          "在“项目设置 → 招募与刷新”的“截止时间与时间间隔”卡片中，可查看并调整全部 10 项可配置项目时间参数：（1）“学习伙伴辅导请假提前天数”（0–7 个自然日，默认 1 天；设为 0 表示开课前随时可自助请假），（2）“学习伙伴辅导请假截止时刻”开关（“在截止日启用具体截止时刻”，提前天数至少为 1 天时默认开启；关闭后截止日 23:59 前均可提前请假），（3）“学习伙伴辅导请假截止时刻”（项目时区 24 小时制 HH:MM，默认 22:00），（4）“辅导伙伴会议请假提前截止时间”（0–1440 分钟，默认 45 分钟），（5）“调课与加课方案回复期限”（通知送达后 1–168 小时，默认 24 小时），（6）“纪律卡片申诉期限”（开出后 1–30 个上课日，默认 5 个上课日），（7）“单科退出冷却期”（0–90 天，默认 14 天），（8）“退出申请冷却期”（0–90 天，适用于辅导伙伴与巡查成员退出审批等待期及辅导伙伴转达学习伙伴退出的撤回期，默认 7 天），（9）“已匹配学习伙伴验证期限”（首次分配后 1–30 天，默认 7 天），以及（10）“自动记红牌请假次数”（0–20 次有故缺席自动记 1 张有效红牌，默认 3 次；设为 0 则关闭）。管理员和负责人点击“保存更改”直接生效，协调员点击“申请管理员审批”提交提案；若发生并发变更，可点击“重新加载当前设置”刷新表单。",
+        ),
+      ],
     ],
     expected: t(
-      "Current recruitment and future preparations are distinct saved settings with clear destinations and times.",
-      "当前招募与未来准备是不同已保存设置，具有明确目标及时间。",
+      "Current recruitment, deadlines and time intervals, and future preparations are saved with clear destinations, ranges and times.",
+      "当前招募、截止时间与时间间隔及未来准备均已保存，目标、范围及时间清晰明确。",
     ),
     explanation: [
       t(
-        "Preparing an opening does not refresh the program or bypass closing/acceptance/setup rules. Admin/Head apply preparation and timezone changes; Coordinators may submit permitted requests. Refresh itself remains Head authority.",
-        "准备开启时间不会执行换期，也不会绕过结束、接受或设置规则。管理员、负责人可应用准备及时区变更；协调员可提交允许申请。换期本身仍属负责人权限。",
+        "Preparing an opening does not refresh the program or bypass closing/acceptance/setup rules. Admin/Head apply recruitment, timing-interval, preparation and timezone changes directly; Coordinators may submit permitted proposals for Admin approval. Refresh itself remains Head authority.",
+        "准备开启时间不会执行换期，也不会绕过结束、接受或设置规则。管理员、负责人可直接应用招募、时间间隔、准备及时区变更；协调员可提交允许的提案待管理员审批。换期本身仍属负责人权限。",
       ),
     ],
     troubleshooting: [
       {
-        problem: t("The target or preparation changed", "目标或准备已改变"),
+        problem: t("The target, timing settings, or preparation changed", "目标、时间间隔设置或准备已改变"),
         solution: t(
-          "Use explicit Reload, check the named destination and reread the saved values before reviewing again. After refresh use current-period editors; do not keep editing an obsolete preparation.",
-          "明确重新加载，检查具体目标并重读保存值后再审核。换期后使用当前学期编辑器，不要继续编辑过时准备。",
+          "Use explicit Reload (or Reload Current Settings in Deadlines & Time Intervals), check the named destination and reread the saved values before reviewing again. After refresh use current-period editors; do not keep editing an obsolete preparation.",
+          "明确重新加载（或在“截止时间与时间间隔”中点击“重新加载当前设置”），检查具体目标并重读保存值后再审核。换期后使用当前学期编辑器，不要继续编辑过时准备。",
         ),
       },
     ],
@@ -3938,8 +3945,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Create a notice or pause", "创建通知或暂停"),
         t(
-          "Choose Add tutoring pause or notice and enter the starting date, inclusive ending date and participant-visible reason. A new range defaults to Pause regular tutoring, suppressing future ordinary sessions and clearing pending 24-hour automatic-acceptance deadlines; tutors use Arrange exception for explicit-agreement exceptions. Choose Notice only to inform without changing the schedule.",
-          "选择添加辅导暂停或通知，填写开始日期、含当天的结束日期及对参与者可见的原因。新范围默认选择暂停固定辅导，会停止未来普通课程并清除待处理的24小时自动接受期限；辅导伙伴需使用安排例外经明确同意安排课次。若只提供说明而不改变课表，请改选仅通知。",
+          "Choose Add tutoring pause or notice and enter the starting date, inclusive ending date and participant-visible reason. A new range defaults to Pause regular tutoring, suppressing future ordinary sessions and clearing pending automatic-acceptance deadlines (default 24 hours, configurable via Schedule Proposal Response Window in Program Settings); tutors use Arrange exception for explicit-agreement exceptions. Choose Notice only to inform without changing the schedule.",
+          "选择添加辅导暂停或通知，填写开始日期、含当天的结束日期及对参与者可见的原因。新范围默认选择暂停固定辅导，会停止未来普通课程并清除待处理的自动接受期限（默认 24 小时，可在项目设置中通过“调课与加课方案回复期限”配置）；辅导伙伴需使用安排例外经明确同意安排课次。若只提供说明而不改变课表，请改选仅通知。",
         ),
       ],
       [

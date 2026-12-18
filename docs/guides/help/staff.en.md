@@ -44,7 +44,7 @@ This GitHub training copy includes role-specific instructions. Signing in and cu
 - [Submit and follow a management proposal](#submit-and-follow-a-management-proposal)
 - [Find an audit event and read exact evidence](#find-an-audit-event-and-read-exact-evidence)
 - [Preview and apply supported admission recovery](#preview-and-apply-supported-admission-recovery)
-- [Configure recruitment and next-period openings](#configure-recruitment-and-next-period-openings)
+- [Configure recruitment, deadlines, and next-period openings](#configure-recruitment-deadlines-and-next-period-openings)
 - [Set school days and no-tutoring notices](#set-school-days-and-no-tutoring-notices)
 - [Configure signup fields, contact options, names and academics](#configure-signup-fields-contact-options-names-and-academics)
 - [Configure email, notification and access controls](#configure-email-notification-and-access-controls)
@@ -518,7 +518,7 @@ Open: `/admin/tutor-requests`
 
 1. **Find the pending request** In Tutor Status, check the tutor, request type and reason. An opt-out may show the approval date and number of affected students. Check current membership in Tutor Roster and earlier decisions in the Audit Log if you have access.
 
-2. **Check eligibility and timing** Opt-out approval requires seven elapsed days; reentry has no seven-day wait. Confirm the request is still pending and membership has not changed since submission.
+2. **Check eligibility and timing** Opt-out approval requires the configured Membership Opt-Out Cooldown (default 7 days, configurable in Program Settings → Deadlines & Time Intervals); reentry has no cooldown wait. Confirm the request is still pending and membership has not changed since submission.
 
 3. **Submit the decision** Check the tutor, reason and any affected students, then choose Approve or Deny to open the confirmation dialog. Approving an opt-out requires waiting through a 3-second countdown before confirming Approve; approving a reentry request or choosing Deny confirms in the dialog without a countdown. Verify the updated roster after a direct decision or follow the Coordinator proposal in Management Actions.
 
@@ -550,9 +550,9 @@ Open: `/admin/tutee-requests`
 
 1. **Choose the correct request section** Open Tutee Withdrawals. Separate self-submitted withdrawals (whole-period or single-subject drops) from tutor-relayed requests and read the student, source, scope and submitted time.
 
-2. **Review effective timing** Read the approval-dependent effective date for a self-request. Tutor relays retain their own seven-day recall window and exact scheduled effective time; staff can cancel a relay before it takes effect.
+2. **Review effective timing** Read the approval-dependent effective date for a self-request. Tutor relays retain their own recall window (default 7 days, configurable via Membership Opt-Out Cooldown in Program Settings) and exact scheduled effective time; staff can cancel a relay before it takes effect.
 
-3. **Decide the exact scope** Open the full reason and related participation evidence, review the affected subject or whole-period membership and confirm the appropriate approval, decline or cancellation action. Approving a single-subject drop releases only that subject pairing and locks that choice for 14 days while keeping other subjects active.
+3. **Decide the exact scope** Open the full reason and related participation evidence, review the affected subject or whole-period membership and confirm the appropriate approval, decline or cancellation action. Approving a single-subject drop releases only that subject pairing and locks that choice for the configured Single-Subject Drop Cooldown (default 14 days, configurable in Program Settings) while keeping other subjects active.
 
 4. **Check the retained history** After an applied result, inspect current request status and affected assignments. Use resolved history to verify the source and timing rather than deleting old request evidence.
 
@@ -584,7 +584,7 @@ Open: `/admin/crew-review`
 
 2. **Follow invitation setup** An approved public applicant still completes fresh mailbox verification and the shared invitation/account review before Crew access is added. Check Issued Codes on Crew Review (revoking an unused code in Registration Codes returns the application to pending review) instead of assuming approval created a login.
 
-3. **Review opt-out or reentry** Read membership requests separately in Crew Review. Opt-out approval waits seven days; reentry has no seven-day wait. Check recalls and the current member status before confirming.
+3. **Review opt-out or reentry** Read membership requests separately in Crew Review. Opt-out approval waits through the configured Membership Opt-Out Cooldown (default 7 days, configurable in Program Settings); reentry has no cooldown wait. Check recalls and the current member status before confirming.
 
 4. **Manage roster, patrol order and corrections** Manage active members in Members → Crew Roster (/admin/crew), set room patrol order in Configuration → Rooms (/admin/rooms), and review or correct recorded patrols under Sessions → Attendance Submissions → Patrol Corrections (/admin/attendance).
 
@@ -676,7 +676,7 @@ Open: `/admin/session-flags`
 
 ### Walkthrough
 
-1. **Read all evidence** Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning SessionFlags created when a tutor confirms an attendance submission of at least 5 minutes after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift; service hours are held at 0 pending review). Inspect the lesson, claimed time/location, warning reasons and any Crew observations.
+1. **Read all evidence** Open Attendance Flags (/admin/session-flags). Flags come from either Crew patrol headcount discrepancies (fewer tutees observed than reported) or submission-warning attendance flags created when a tutor confirms a held attendance submission of at least 5 minutes—or a non-held 00:00–00:00 record (such as an unexcused tutee no-show) with non-time warnings—after pre-submission review warnings (overlapping attendance, duration over 135 minutes, missing room, dated schedule change while recording, underlying pairing roster/schedule change, date or pairing mismatch, combined group needing repair, or tutee roster mismatch; service hours are held at 0 pending review). Held sessions shorter than 5 minutes do not trigger review warnings. Inspect the lesson, claimed time/location, warning reasons and any Crew observations.
 
 2. **Record a reasoned decision** Open the flag review, read its prior status and choose Dismiss as Valid, Record Warning, Apply Penalty or Escalate for Removal (penalties and escalations require a note and timed confirmation). Dismissing a submission-warning flag as valid automatically restores the session's computed service hours and notifies the tutor.
 
@@ -690,7 +690,7 @@ The reviewed flag has a recorded outcome, restored hours when a submission-warni
 
 ### How it works
 
-A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned submissions of at least 5 minutes until staff decide them (dismissing restores computed hours; sessions under 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.
+A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned held submissions of at least 5 minutes and for non-held 00:00–00:00 records (such as an unexcused no-show) with non-time warnings until staff decide them (dismissing restores computed hours; held sessions shorter than 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.
 
 ### Troubleshooting
 
@@ -722,7 +722,7 @@ The card and appeal have a reasoned current outcome, with historical evidence re
 
 ### How it works
 
-Effective cards, not every submitted allegation, determine standing. School-calendar overrides affect the five-school-day disciplinary appeal window. Signup-invalidity appeals use the signup request's separate review.
+Effective cards, not every submitted allegation, determine standing. School-calendar overrides affect the disciplinary appeal window (default 5 school days, configurable via Card Appeal Window in Program Settings). Signup-invalidity appeals use the signup request's separate review.
 
 ### Troubleshooting
 
@@ -1208,9 +1208,9 @@ Old one-click audit Undo is unavailable because legacy payloads do not prove the
 
 - **The plan is unsupported or changed** Read the named dependency/blocker and load a fresh plan. Do not selectively undo easy fields. Use the maintained recovery runbook/operator CLI for longer or unsupported chains.
 
-## Configure recruitment and next-period openings
+## Configure recruitment, deadlines, and next-period openings
 
-Review current intake, prepare destination-specific openings and publish the correct signup links/QR codes.
+Review current intake, configure operational deadlines and time intervals, prepare destination-specific openings and publish the correct signup links/QR codes.
 
 Open: `/admin/program`
 
@@ -1228,17 +1228,19 @@ Open: `/admin/program`
 
 4. **Share the correct public entry** Use the signup preview links and public QR controls for the intended Tutor/Tutee/Crew or Home destination. Check the displayed destination and current recruitment notice before sharing. Official refresh activates prepared next-period openings together.
 
+5. **Configure deadlines and time intervals** In the Deadlines & Time Intervals card on Program Settings → Recruitment and Refresh, review and adjust any of the 10 configurable program timing settings: (1) Tutee Session Excuse Cutoff (0–7 calendar days before a dated session, default 1; 0 allows self-excuse any time before start), (2) Tutee Session Excuse Cutoff Time toggle (“Use a specific cutoff time on the cutoff day”, enabled by default when cutoff days is at least 1; when off, advance excuses run until 23:59), (3) Tutee Session Excuse Cutoff Time (24-hour HH:MM in the program time zone, default 22:00), (4) Tutor Meeting Excuse Cutoff (0–1440 minutes before a meeting, default 45), (5) Schedule Proposal Response Window (1–168 hours after notice delivery, default 24), (6) Card Appeal Window (1–30 school days after issuance, default 5), (7) Single-Subject Drop Cooldown (0–90 days, default 14), (8) Membership Opt-Out Cooldown (0–90 days for tutor/crew opt-out approval eligibility and tutor-relayed tutee opt-out recall, default 7), (9) Assigned Tutee Verification Window (1–30 days from first assignment, default 7), and (10) Excused Absences per Red Card (0–20 excused absences per automatic valid red card, default 3; set 0 to disable). Admin/Head choose Save Changes to apply directly, Coordinators choose Request Admin Approval to propose changes, and Reload Current Settings refreshes the form if another edit occurred.
+
 ### What happens next
 
-Current recruitment and future preparations are distinct saved settings with clear destinations and times.
+Current recruitment, deadlines and time intervals, and future preparations are saved with clear destinations, ranges and times.
 
 ### How it works
 
-Preparing an opening does not refresh the program or bypass closing/acceptance/setup rules. Admin/Head apply preparation and timezone changes; Coordinators may submit permitted requests. Refresh itself remains Head authority.
+Preparing an opening does not refresh the program or bypass closing/acceptance/setup rules. Admin/Head apply recruitment, timing-interval, preparation and timezone changes directly; Coordinators may submit permitted proposals for Admin approval. Refresh itself remains Head authority.
 
 ### Troubleshooting
 
-- **The target or preparation changed** Use explicit Reload, check the named destination and reread the saved values before reviewing again. After refresh use current-period editors; do not keep editing an obsolete preparation.
+- **The target, timing settings, or preparation changed** Use explicit Reload (or Reload Current Settings in Deadlines & Time Intervals), check the named destination and reread the saved values before reviewing again. After refresh use current-period editors; do not keep editing an obsolete preparation.
 
 ## Set school days and no-tutoring notices
 
@@ -1258,7 +1260,7 @@ Open: `/admin/program`
 
 3. **Add a holiday range** Choose Add holiday. Enter Start date, End date and a shared Staff note. The range includes both dates and weekends, up to 366 days. Check the No school count and the listed overrides and notes that saving will replace. Choose Save holiday to apply the range or Request Admin Approval to submit one Coordinator proposal.
 
-4. **Create a notice or pause** Choose Add tutoring pause or notice and enter the starting date, inclusive ending date and participant-visible reason. A new range defaults to Pause regular tutoring, suppressing future ordinary sessions and clearing pending 24-hour automatic-acceptance deadlines; tutors use Arrange exception for explicit-agreement exceptions. Choose Notice only to inform without changing the schedule.
+4. **Create a notice or pause** Choose Add tutoring pause or notice and enter the starting date, inclusive ending date and participant-visible reason. A new range defaults to Pause regular tutoring, suppressing future ordinary sessions and clearing pending automatic-acceptance deadlines (default 24 hours, configurable via Schedule Proposal Response Window in Program Settings); tutors use Arrange exception for explicit-agreement exceptions. Choose Notice only to inform without changing the schedule.
 
 5. **Review existing commitments** Use Review impact to inspect affected published commitments before applying or removing a pause. Already confirmed extra lessons and agreed reschedules remain; inspect the impact review rather than assuming every lesson is cancelled. Edit an existing notice to change its ending date/reason; to change its identifying start date, remove it and create a new notice. View details shows the full reason.
 

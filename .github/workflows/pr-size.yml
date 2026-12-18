@@ -126,6 +126,8 @@ jobs:
               ":(glob,exclude)**/*.integration.*",
               ":(glob,exclude)scripts/test-*",
               ":(glob,exclude)scripts/smoke-*",
+              ":(glob,exclude)**/test_*.py",
+              ":(glob,exclude)**/*_test.py",
             ];
             // Exclude supporting material by location, not all Markdown/JSON:
             // prisma/policies is runtime input, and i18n implementation still counts.
