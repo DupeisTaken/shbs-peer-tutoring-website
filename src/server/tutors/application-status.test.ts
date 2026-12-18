@@ -1,24 +1,64 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
-import { reconcileApplicationPrelocked } from "./application-status";
+import {
+  reconcileApplication,
+  reconcileApplicationPrelocked,
+} from "./application-status";
+
+const mocks = vi.hoisted(() => ({
+  events: [] as string[],
+  lockUsernameNamespace: vi.fn(async () => {
+    mocks.events.push("username-namespace");
+  }),
+  lockAccountProfiles: vi.fn(async () => {
+    mocks.events.push("account-profiles");
+  }),
+  lockSessionPlanning: vi.fn(async () => {
+    mocks.events.push("session-planning");
+  }),
+  lockApplicationReview: vi.fn(async () => {
+    mocks.events.push("application-review");
+  }),
+  invalidateSessionPlansForPairings: vi.fn(async () => undefined),
+  resolvePromotionProfileLockIds: vi.fn(async () => []),
+}));
 
 vi.mock("~/server/auth/username", () => ({
-  lockUsernameNamespace: vi.fn(async () => undefined),
+  lockUsernameNamespace: mocks.lockUsernameNamespace,
+}));
+vi.mock("~/server/account-profile-lock", () => ({
+  lockAccountProfiles: mocks.lockAccountProfiles,
+}));
+vi.mock("./promote", () => ({
+  promoteApplicantToTutorPrelocked: vi.fn(async () => undefined),
+  resolvePromotionProfileLockIds: mocks.resolvePromotionProfileLockIds,
 }));
 vi.mock("~/server/request-invalidity", () => ({
-  lockApplicationReview: vi.fn(async () => undefined),
+  lockApplicationReview: mocks.lockApplicationReview,
   assertRequestProcessable: vi.fn(() => undefined),
 }));
 vi.mock("~/server/imported-records", () => ({
   assertMutableProgramRecords: vi.fn(async () => undefined),
 }));
+vi.mock("~/server/session-planning", () => ({
+  lockSessionPlanning: mocks.lockSessionPlanning,
+  invalidateSessionPlansForPairings: mocks.invalidateSessionPlansForPairings,
+}));
 vi.mock("~/server/transactions", () => ({
   inTransaction: async <T>(db: unknown, fn: (tx: unknown) => Promise<T>) =>
     fn(db),
-  lockEntity: vi.fn(async () => undefined),
+  lockEntity: vi.fn(async (_tx: unknown, key: string) => {
+    mocks.events.push(`entity:${key}`);
+  }),
 }));
 
 describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
+  beforeEach(() => {
+    mocks.events.length = 0;
+    mocks.invalidateSessionPlansForPairings.mockClear();
+    mocks.lockSessionPlanning.mockClear();
+    mocks.lockApplicationReview.mockClear();
+  });
   it("releases disbanded pairing reservations and applies the canonical surviving-active-pairing predicate", async () => {
     const pairingTuteeDeleteMany = vi.fn(async () => ({ count: 2 }));
     const pairingUpdateMany = vi.fn(async () => ({ count: 1 }));
@@ -93,7 +133,7 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
       where: { pairingId: { in: ["pairing-1"] } },
     });
 
-    // Disbanded pairing reservations must be released.
+    // Disbanded pairing reservations must be released and future session plans invalidated (#1384).
     expect(pairingUpdateMany).toHaveBeenCalledWith({
       where: { id: { in: ["pairing-1"] } },
       data: {
@@ -105,6 +145,12 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
         roomVersion: { increment: 1 },
       },
     });
+    expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+      tx,
+      ["pairing-1"],
+      expect.any(Date),
+      { prelockedUsers: true },
+    );
 
     // Survivor predicate must exclude superseded pairings, VIEWER users, and departed tutors.
     expect(tuteeUpdateMany).toHaveBeenCalledWith({
@@ -190,6 +236,7 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     expect(deleteMany).not.toHaveBeenCalled();
     expect(pairingUpdateMany).not.toHaveBeenCalled();
     expect(tuteeUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.invalidateSessionPlansForPairings).not.toHaveBeenCalled();
   });
 
   it("excludes invalidated ACCEPTED initial applications when deciding whether to archive the tutor (#1286)", async () => {
@@ -248,5 +295,32 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
     countMock.mockResolvedValueOnce(1);
     await reconcileApplicationPrelocked(tx, "app-3", []);
     expect(tutorUpdate).not.toHaveBeenCalled();
+  });
+
+  it("reconcileApplication acquires lockSessionPlanning strictly before lockApplicationReview (#1384)", async () => {
+    const tx = {
+      tutorApplication: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "app-lock",
+          type: "ADDITIONAL_SUBJECT",
+          status: "PENDING",
+          email: "tutor@example.test",
+          promotedTutorId: null,
+          invalidatedAt: null,
+        })),
+      },
+    } as unknown as DomainDb;
+
+    await reconcileApplication(tx, "app-lock");
+
+    expect(mocks.events.indexOf("account-profiles")).toBeLessThan(
+      mocks.events.indexOf("session-planning"),
+    );
+    expect(mocks.events.indexOf("session-planning")).toBeLessThan(
+      mocks.events.indexOf("application-review"),
+    );
+    expect(mocks.events.indexOf("application-review")).toBeLessThan(
+      mocks.events.indexOf("entity:application:app-lock"),
+    );
   });
 });

@@ -9,6 +9,8 @@ const {
   notifyUsersMock,
   withAutomaticRecoveryCheckpointMock,
   withRecoveryDeliverySourceMock,
+  maybeAwardExcuseRedCardMock,
+  reconcileExcuseAutoRedCardOnRevocationMock,
 } = vi.hoisted(() => ({
   reconsiderSessionFlagMock: vi.fn(async () => undefined),
   syncPunishmentRemovalMock: vi.fn(async () => undefined),
@@ -31,6 +33,13 @@ const {
     async (_tx: unknown, _source: unknown, work: () => Promise<unknown>) =>
       work(),
   ),
+  maybeAwardExcuseRedCardMock: vi.fn(async () => ({
+    redCardAwarded: false,
+    removedByDiscipline: false,
+    totalExcusedCount: 1,
+    canonicalTuteeId: "tutee-1",
+  })),
+  reconcileExcuseAutoRedCardOnRevocationMock: vi.fn(async () => 0),
 }));
 
 vi.mock("~/server/crew/flags", () => ({
@@ -58,7 +67,17 @@ vi.mock("~/server/recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: withRecoveryDeliverySourceMock,
 }));
 
-import { correctAttendance } from "./attendance";
+vi.mock("~/server/session-planning/tutee-excuse", () => ({
+  maybeAwardExcuseRedCard: maybeAwardExcuseRedCardMock,
+  reconcileExcuseAutoRedCardOnRevocation:
+    reconcileExcuseAutoRedCardOnRevocationMock,
+}));
+
+import {
+  buildAttendanceCorrectionOverlapWhere,
+  correctAttendance,
+  planAttendanceAutoCardReconciliation,
+} from "./attendance";
 
 const baseDate = new Date("2026-10-10T00:00:00.000Z");
 const expectedUpdatedAt = new Date("2026-10-10T10:00:00.000Z");
@@ -75,6 +94,8 @@ type CardFixture = {
 type SessionFixture = {
   id: string;
   mergeGroupId: string | null;
+  pairingId: string;
+  planningCohortId: string | null;
   tutorId: string;
   date: Date;
   startMin: number;
@@ -100,7 +121,7 @@ type SessionFixture = {
   flags: { id: string }[];
   planningCohort?: { startMin: number; endMin: number } | null;
   timeSlot?: { startMin: number; endMin: number } | null;
-  pairing?: { startMin: number; endMin: number } | null;
+  pairing?: { startMin: number; endMin: number; subject?: string } | null;
 };
 
 function makeSessionFixture(
@@ -109,6 +130,8 @@ function makeSessionFixture(
   return {
     id: "sess-1",
     mergeGroupId: null,
+    pairingId: "pairing-1",
+    planningCohortId: null,
     tutorId: "tutor-1",
     date: baseDate,
     startMin: 900,
@@ -138,7 +161,13 @@ function makeSessionFixture(
   };
 }
 
-function makeHarness(sessions: SessionFixture[], requestedId?: string) {
+function makeHarness(
+  sessions: SessionFixture[],
+  requestedId?: string,
+  options?: {
+    cohortExcuse?: { id: string } | null;
+  },
+) {
   const requested =
     sessions.find((s) => s.id === (requestedId ?? sessions[0]!.id)) ??
     sessions[0]!;
@@ -164,6 +193,9 @@ function makeHarness(sessions: SessionFixture[], requestedId?: string) {
     },
     sessionTutee: {
       update: vi.fn(async () => ({})),
+    },
+    sessionTuteeExcuse: {
+      findFirst: vi.fn(async () => options?.cohortExcuse ?? null),
     },
     disciplinaryCard: {
       updateMany: vi.fn(async () => ({ count: 1 })),
@@ -574,7 +606,7 @@ describe("correctAttendance (#1040)", () => {
     expect(reconsiderSessionFlagMock).not.toHaveBeenCalled();
   });
 
-  it("allows 00:00–00:00 on non-held corrections, skips overlap checks, preserves 1x planned credit on unexcused no-show, and rejects 00:00–00:00 when held", async () => {
+  it("allows 00:00–00:00 on non-held corrections with pairing-scoped overlap checks, preserves 1x planned credit on unexcused no-show, and rejects 00:00–00:00 when held", async () => {
     const heldSession = makeSessionFixture({
       startMin: 900,
       endMin: 945,
@@ -590,8 +622,8 @@ describe("correctAttendance (#1040)", () => {
       ],
     });
     const { db, tx } = makeHarness([heldSession]);
-    // Simulate another session on the same day; 00:00–00:00 must skip overlap checks completely.
-    tx.session.findFirst.mockResolvedValue({ id: "other-sess" } as never);
+    // No colliding session on the same pairing (a session on a distinct pairing does not match).
+    tx.session.findFirst.mockResolvedValue(null);
 
     await correctAttendance(
       db,
@@ -622,7 +654,18 @@ describe("correctAttendance (#1040)", () => {
       },
       { id: "admin-1" },
     );
-    expect(tx.session.findFirst).not.toHaveBeenCalled();
+    expect(tx.session.findFirst).toHaveBeenCalledWith({
+      where: {
+        tutorId: "tutor-1",
+        id: { notIn: ["sess-1"] },
+        date: {
+          gte: new Date("2026-10-10T00:00:00.000Z"),
+          lt: new Date("2026-10-11T00:00:00.000Z"),
+        },
+        pairingId: { in: ["pairing-1"] },
+      },
+      select: { id: true },
+    });
     const updateArg = (
       tx.session.update.mock.calls[0] as unknown[] | undefined
     )?.[0] as
@@ -708,5 +751,761 @@ describe("correctAttendance (#1040)", () => {
         { id: "admin-1" },
       ),
     ).resolves.toBeDefined();
+  });
+});
+
+describe("correctAttendance excuse auto-red-card reconciliation (#1362)", () => {
+  it("revokes excess excuse-linked RED card BEFORE creating the session-linked unexcused RED card and syncing removal on EXCUSED_ABSENT -> UNEXCUSED_ABSENT", async () => {
+    const order: string[] = [];
+    const session = makeSessionFixture({
+      planningCohortId: "cohort-3",
+      pairing: { startMin: 900, endMin: 960, subject: "AP Physics" },
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "EXCUSED_ABSENT",
+          absenceReason: "Sick",
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([session], undefined, {
+      cohortExcuse: { id: "excuse-3" },
+    });
+    reconcileExcuseAutoRedCardOnRevocationMock.mockImplementationOnce(
+      async () => {
+        order.push("revoke-excuse-card");
+        return 1;
+      },
+    );
+    tx.disciplinaryCard.create.mockImplementationOnce(async () => {
+      order.push("create-unexcused-card");
+      return { id: "card-unexcused" };
+    });
+    syncPunishmentRemovalMock.mockImplementationOnce(async () => {
+      order.push("sync-removal");
+    });
+
+    await correctAttendance(
+      db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "No valid doctor note",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: null,
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "UNEXCUSED_ABSENT",
+            absenceReason: null,
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+
+    expect(order).toEqual([
+      "revoke-excuse-card",
+      "create-unexcused-card",
+      "sync-removal",
+    ]);
+    expect(reconcileExcuseAutoRedCardOnRevocationMock).toHaveBeenCalledWith(
+      tx,
+      {
+        tuteeId: "tutee-1",
+        revokedExcuseId: "excuse-3",
+        reason: "Attendance correction: No valid doctor note",
+        now: expect.any(Date) as Date,
+        excludeCohortId: "cohort-3",
+        excludeBlockKey: undefined,
+        skipRemovalReviewNotice: true,
+      },
+    );
+    expect(tx.disciplinaryCard.create).toHaveBeenCalledTimes(1);
+    expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
+  });
+
+  it("revokes excess excuse-linked RED cards before syncPunishmentRemoval on EXCUSED_ABSENT -> PRESENT and on tutorStatus -> TUTOR_ABSENT", async () => {
+    for (const transition of ["PRESENT", "TUTOR_ABSENT"] as const) {
+      vi.clearAllMocks();
+      const order: string[] = [];
+      const session = makeSessionFixture({
+        planningCohortId: "cohort-3",
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "EXCUSED_ABSENT",
+            absenceReason: "Family trip",
+            tutee: { englishName: "Alice Tutee" },
+          },
+        ],
+      });
+      const { db, tx } = makeHarness([session], undefined, {
+        cohortExcuse: { id: "excuse-3" },
+      });
+      reconcileExcuseAutoRedCardOnRevocationMock.mockImplementationOnce(
+        async () => {
+          order.push("revoke-excuse-card");
+          return 1;
+        },
+      );
+      syncPunishmentRemovalMock.mockImplementationOnce(async () => {
+        order.push("sync-removal");
+      });
+
+      await correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason:
+            transition === "PRESENT"
+              ? "Tutee actually attended"
+              : "Tutor cancelled",
+          date: baseDate,
+          startMin: 900,
+          endMin: 960,
+          tutorStatus: transition === "TUTOR_ABSENT" ? "TUTOR_ABSENT" : "PRESENT",
+          tutorAbsentReason: transition === "TUTOR_ABSENT" ? "Illness" : null,
+          comments: null,
+          online: false,
+          actualRoomId: "room-1",
+          ratingPreparedness: transition === "PRESENT" ? 5 : null,
+          ratingParticipation: transition === "PRESENT" ? 5 : null,
+          ratingUnderstanding: transition === "PRESENT" ? 5 : null,
+          ratingBehavior: transition === "PRESENT" ? 5 : null,
+          ratingProgress: transition === "PRESENT" ? 5 : null,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: transition === "PRESENT" ? "PRESENT" : "EXCUSED_ABSENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1" },
+      );
+
+      expect(order).toEqual(["revoke-excuse-card", "sync-removal"]);
+      expect(reconcileExcuseAutoRedCardOnRevocationMock).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          tuteeId: "tutee-1",
+          revokedExcuseId: "excuse-3",
+          excludeCohortId: "cohort-3",
+          skipRemovalReviewNotice: true,
+        }),
+      );
+      expect(tx.disciplinaryCard.create).not.toHaveBeenCalled();
+      expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("revokes excess excuse-linked RED cards even when a legacy non-cohort EXCUSED_ABSENT session is corrected to PRESENT", async () => {
+    const session = makeSessionFixture({
+      planningCohortId: null,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "EXCUSED_ABSENT",
+          absenceReason: "Legacy excused",
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([session]);
+
+    await correctAttendance(
+      db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Actually attended",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: null,
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: 5,
+        ratingParticipation: 5,
+        ratingUnderstanding: 5,
+        ratingBehavior: 5,
+        ratingProgress: 5,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "PRESENT",
+            absenceReason: null,
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+
+    expect(reconcileExcuseAutoRedCardOnRevocationMock).toHaveBeenCalledWith(
+      tx,
+      {
+        tuteeId: "tutee-1",
+        revokedExcuseId: null,
+        reason: "Attendance correction: Actually attended",
+        now: expect.any(Date) as Date,
+        excludeCohortId: undefined,
+        excludeBlockKey: "block:sess-1",
+        skipRemovalReviewNotice: true,
+      },
+    );
+  });
+
+  it("evaluates maybeAwardExcuseRedCard inside recovery delivery scope on PRESENT/UNEXCUSED_ABSENT -> EXCUSED_ABSENT when a cohort excuse row exists and DISCIPLINE is enabled", async () => {
+    const order: string[] = [];
+    const session = makeSessionFixture({
+      planningCohortId: "cohort-3",
+      pairing: { startMin: 900, endMin: 960, subject: "AP Chemistry" },
+      cards: [
+        {
+          id: "card-unexcused",
+          tuteeId: "tutee-1",
+          source: "AUTO",
+          reviewStatus: "VALID",
+        },
+      ],
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "UNEXCUSED_ABSENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([session], undefined, {
+      cohortExcuse: { id: "excuse-3" },
+    });
+    tx.disciplinaryCard.updateMany.mockImplementationOnce(async () => {
+      order.push("invalidate-unexcused-card");
+      return { count: 1 };
+    });
+    maybeAwardExcuseRedCardMock.mockImplementationOnce(async () => {
+      order.push("maybe-award-excuse-card");
+      return {
+        redCardAwarded: true,
+        removedByDiscipline: false,
+        totalExcusedCount: 3,
+        canonicalTuteeId: "tutee-1",
+      };
+    });
+    syncPunishmentRemovalMock.mockImplementationOnce(async () => {
+      order.push("sync-removal");
+    });
+
+    await correctAttendance(
+      db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Excuse approved on review",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: null,
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "EXCUSED_ABSENT",
+            absenceReason: "Doctor note",
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+
+    expect(order).toEqual([
+      "invalidate-unexcused-card",
+      "maybe-award-excuse-card",
+      "sync-removal",
+    ]);
+    expect(maybeAwardExcuseRedCardMock).toHaveBeenCalledWith(tx, {
+      excuseId: "excuse-3",
+      cohortId: "cohort-3",
+      tuteeId: "tutee-1",
+      subjectLabel: "AP Chemistry",
+      now: expect.any(Date) as Date,
+      deferRemovalSync: true,
+    });
+    expect(withRecoveryDeliverySourceMock).toHaveBeenCalledWith(
+      tx,
+      { entity: "Session", recordId: "sess-1" },
+      expect.any(Function),
+    );
+    expect(reconcileExcuseAutoRedCardOnRevocationMock).not.toHaveBeenCalled();
+  });
+
+  it("skips maybeAwardExcuseRedCard when DISCIPLINE is disabled, when editing comments on an already EXCUSED_ABSENT session, or when no cohort excuse row exists", async () => {
+    // 1. DISCIPLINE disabled
+    getFeaturesMock.mockResolvedValue({
+      DISCIPLINE: false,
+      CREW: true,
+      SERVICE_HOURS: true,
+    });
+    const session1 = makeSessionFixture({
+      planningCohortId: "cohort-3",
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const h1 = makeHarness([session1], undefined, {
+      cohortExcuse: { id: "excuse-3" },
+    });
+    await correctAttendance(
+      h1.db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Excused",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: null,
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "EXCUSED_ABSENT",
+            absenceReason: "Sick",
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+    expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
+
+    // 2. Comments-only edit on already EXCUSED_ABSENT session
+    vi.clearAllMocks();
+    getFeaturesMock.mockResolvedValue({
+      DISCIPLINE: true,
+      CREW: true,
+      SERVICE_HOURS: true,
+    });
+    const session2 = makeSessionFixture({
+      planningCohortId: "cohort-3",
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "EXCUSED_ABSENT",
+          absenceReason: "Sick",
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const h2 = makeHarness([session2], undefined, {
+      cohortExcuse: { id: "excuse-3" },
+    });
+    await correctAttendance(
+      h2.db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Fix note",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: "Typo fixed",
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "EXCUSED_ABSENT",
+            absenceReason: "Sick",
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+    expect(reconcileExcuseAutoRedCardOnRevocationMock).not.toHaveBeenCalled();
+    expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
+
+    // 3. No cohort excuse row
+    vi.clearAllMocks();
+    const h3 = makeHarness([session1], undefined, { cohortExcuse: null });
+    await correctAttendance(
+      h3.db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Admin granted excuse without self-excuse row",
+        date: baseDate,
+        startMin: 900,
+        endMin: 960,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: null,
+        online: false,
+        actualRoomId: "room-1",
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "EXCUSED_ABSENT",
+            absenceReason: "Hospital",
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+    expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
+  });
+
+  it("planAttendanceAutoCardReconciliation projects excuse revocation, unexcused swap, and post-reinstatement cap accurately", () => {
+    const excusedSession = makeSessionFixture({
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "EXCUSED_ABSENT",
+          absenceReason: "Sick",
+          tutee: { englishName: "Alice" },
+        },
+      ],
+    });
+    const validExcuseCard = {
+      id: "card-exc-3",
+      excuseId: "exc-3",
+      createdAt: new Date("2026-10-09T00:00:00Z"),
+    };
+
+    // EXCUSED_ABSENT -> UNEXCUSED_ABSENT swaps 1 excuse card for 1 session card (net 0)
+    const swapPlan = planAttendanceAutoCardReconciliation({
+      tuteeId: "tutee-1",
+      nextTutorStatus: "PRESENT",
+      nextTuteeStatus: "UNEXCUSED_ABSENT",
+      disciplineEnabled: true,
+      beforeSessions: [excusedSession],
+      excusedAbsencesPerRedCard: 3,
+      otherEffectiveExcusedCount: 2,
+      validAutoExcuseCards: [validExcuseCard],
+      cohortExcuseId: "exc-3",
+    });
+    expect(swapPlan).toEqual({
+      unexcusedInvalidateIds: [],
+      createUnexcusedCard: true,
+      excuseInvalidateIds: ["card-exc-3"],
+      createExcuseCard: false,
+      invalidateIds: ["card-exc-3"],
+      addedRed: 1,
+    });
+
+    // PRESENT -> EXCUSED_ABSENT respects post-reinstatement cap (already has 1 valid excuse card for 3 excuses)
+    const presentSession = makeSessionFixture({
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice" },
+        },
+      ],
+    });
+    const cappedPlan = planAttendanceAutoCardReconciliation({
+      tuteeId: "tutee-1",
+      nextTutorStatus: "PRESENT",
+      nextTuteeStatus: "EXCUSED_ABSENT",
+      disciplineEnabled: true,
+      beforeSessions: [presentSession],
+      excusedAbsencesPerRedCard: 3,
+      otherEffectiveExcusedCount: 2,
+      validAutoExcuseCards: [validExcuseCard],
+      cohortExcuseId: "exc-new",
+      alreadyAwardedForCohortExcuse: false,
+    });
+    expect(cappedPlan.createExcuseCard).toBe(false);
+    expect(cappedPlan.addedRed).toBe(0);
+  });
+});
+
+describe("correctAttendance 00:00–00:00 overlap symmetry (#1386)", () => {
+  it("rejects moving a 00:00–00:00 cohort record onto another date that already has a saved session for the same pairing (no cohort carveout across dates)", async () => {
+    const zeroSession = makeSessionFixture({
+      planningCohortId: "cohort-mon",
+      pairingId: "pairing-1",
+      date: new Date("2026-10-12T00:00:00.000Z"),
+      startMin: 0,
+      endMin: 0,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "UNEXCUSED_ABSENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([zeroSession]);
+    tx.session.findFirst.mockResolvedValue({ id: "tuesday-sess" } as never);
+
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Move to Tuesday",
+          date: new Date("2026-10-13T00:00:00.000Z"),
+          startMin: 0,
+          endMin: 0,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: null,
+          online: false,
+          actualRoomId: null,
+          ratingPreparedness: null,
+          ratingParticipation: null,
+          ratingUnderstanding: null,
+          ratingBehavior: null,
+          ratingProgress: null,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "UNEXCUSED_ABSENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1" },
+      ),
+    ).rejects.toThrow(
+      "This correction overlaps another saved attendance block for the tutor.",
+    );
+
+    expect(tx.session.findFirst).toHaveBeenCalledWith({
+      where: {
+        tutorId: "tutor-1",
+        id: { notIn: ["sess-1"] },
+        date: {
+          gte: new Date("2026-10-13T00:00:00.000Z"),
+          lt: new Date("2026-10-14T00:00:00.000Z"),
+        },
+        pairingId: { in: ["pairing-1"] },
+      },
+      select: { id: true },
+    });
+  });
+
+  it("rejects moving a held cohort session onto another date that already has a 00:00–00:00 record for the same pairing (symmetric predicate)", async () => {
+    const heldSession = makeSessionFixture({
+      planningCohortId: "cohort-mon",
+      pairingId: "pairing-1",
+      date: new Date("2026-10-12T00:00:00.000Z"),
+      startMin: 900,
+      endMin: 960,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "PRESENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([heldSession]);
+    tx.session.findFirst.mockResolvedValue({ id: "tuesday-zero-sess" } as never);
+
+    await expect(
+      correctAttendance(
+        db,
+        {
+          id: "sess-1",
+          expectedUpdatedAt,
+          reason: "Move held session to Tuesday",
+          date: new Date("2026-10-13T00:00:00.000Z"),
+          startMin: 900,
+          endMin: 960,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          comments: null,
+          online: false,
+          actualRoomId: "room-1",
+          ratingPreparedness: 5,
+          ratingParticipation: 5,
+          ratingUnderstanding: 5,
+          ratingBehavior: 5,
+          ratingProgress: 5,
+          tutees: [
+            {
+              tuteeId: "tutee-1",
+              status: "PRESENT",
+              absenceReason: null,
+            },
+          ],
+        },
+        { id: "admin-1" },
+      ),
+    ).rejects.toThrow(
+      "This correction overlaps another saved attendance block for the tutor.",
+    );
+
+    expect(tx.session.findFirst).toHaveBeenCalledWith({
+      where: {
+        tutorId: "tutor-1",
+        id: { notIn: ["sess-1"] },
+        date: {
+          gte: new Date("2026-10-13T00:00:00.000Z"),
+          lt: new Date("2026-10-14T00:00:00.000Z"),
+        },
+        OR: [
+          { startMin: { lt: 960 }, endMin: { gt: 900 } },
+          {
+            startMin: 0,
+            endMin: 0,
+            pairingId: { in: ["pairing-1"] },
+          },
+        ],
+      },
+      select: { id: true },
+    });
+  });
+
+  it("keeps same-day cohort carveout on !dateChanged, includes all merged pairings, and skips overlap checks on in-place edits (!timeChanged)", async () => {
+    const sameDayCohortZero = buildAttendanceCorrectionOverlapWhere({
+      tutorId: "tutor-1",
+      excludeSessionIds: ["sess-1", "sess-2"],
+      date: baseDate,
+      dateChanged: false,
+      startMin: 0,
+      endMin: 0,
+      pairingIds: ["pairing-1", "pairing-2"],
+      planningCohortId: "cohort-1",
+    });
+    expect(sameDayCohortZero).toEqual({
+      tutorId: "tutor-1",
+      id: { notIn: ["sess-1", "sess-2"] },
+      date: {
+        gte: new Date("2026-10-10T00:00:00.000Z"),
+        lt: new Date("2026-10-11T00:00:00.000Z"),
+      },
+      pairingId: { in: ["pairing-1", "pairing-2"] },
+      OR: [{ planningCohortId: null }, { planningCohortId: "cohort-1" }],
+    });
+
+    const sameDayCohortHeld = buildAttendanceCorrectionOverlapWhere({
+      tutorId: "tutor-1",
+      excludeSessionIds: ["sess-1"],
+      date: baseDate,
+      dateChanged: false,
+      startMin: 900,
+      endMin: 960,
+      pairingIds: ["pairing-1"],
+      planningCohortId: "cohort-1",
+    });
+    expect(sameDayCohortHeld).toEqual({
+      tutorId: "tutor-1",
+      id: { notIn: ["sess-1"] },
+      date: {
+        gte: new Date("2026-10-10T00:00:00.000Z"),
+        lt: new Date("2026-10-11T00:00:00.000Z"),
+      },
+      OR: [
+        { startMin: { lt: 960 }, endMin: { gt: 900 } },
+        {
+          startMin: 0,
+          endMin: 0,
+          pairingId: { in: ["pairing-1"] },
+          OR: [{ planningCohortId: null }, { planningCohortId: "cohort-1" }],
+        },
+      ],
+    });
+
+    // In-place edit on 00:00–00:00 (!timeChanged) skips overlap check completely
+    const inPlaceZero = makeSessionFixture({
+      startMin: 0,
+      endMin: 0,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          status: "UNEXCUSED_ABSENT",
+          absenceReason: null,
+          tutee: { englishName: "Alice Tutee" },
+        },
+      ],
+    });
+    const { db, tx } = makeHarness([inPlaceZero]);
+    tx.session.findFirst.mockResolvedValue({ id: "legacy-overlap" } as never);
+    await correctAttendance(
+      db,
+      {
+        id: "sess-1",
+        expectedUpdatedAt,
+        reason: "Update comment only",
+        date: baseDate,
+        startMin: 0,
+        endMin: 0,
+        tutorStatus: "PRESENT",
+        tutorAbsentReason: null,
+        comments: "Edited in place",
+        online: false,
+        actualRoomId: null,
+        ratingPreparedness: null,
+        ratingParticipation: null,
+        ratingUnderstanding: null,
+        ratingBehavior: null,
+        ratingProgress: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            status: "UNEXCUSED_ABSENT",
+            absenceReason: null,
+          },
+        ],
+      },
+      { id: "admin-1" },
+    );
+    expect(tx.session.findFirst).not.toHaveBeenCalled();
   });
 });

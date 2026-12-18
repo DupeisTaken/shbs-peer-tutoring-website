@@ -795,6 +795,14 @@ export const tutorRouter = createTRPCRouter({
 
       const dayStart = new Date(`${dateKey}T00:00:00Z`);
       const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      const sameCohortFilter = plannedContext
+        ? {
+            OR: [
+              { planningCohortId: null },
+              { planningCohortId: plannedContext.cohortId },
+            ],
+          }
+        : {};
       const overlapping = await ctx.db.session.findFirst({
         where: noActualSession
           ? {
@@ -803,20 +811,23 @@ export const tutorRouter = createTRPCRouter({
               pairingId: { in: allPairingIds },
               // Distinct dated cohorts on the same pairing/day do not collide,
               // while legacy unlinked (null cohort) records still match symmetrically.
-              ...(plannedContext
-                ? {
-                    OR: [
-                      { planningCohortId: null },
-                      { planningCohortId: plannedContext.cohortId },
-                    ],
-                  }
-                : {}),
+              ...sameCohortFilter,
             }
           : {
               tutorId,
               date: { gte: dayStart, lt: dayEnd },
-              startMin: { lt: endMin },
-              endMin: { gt: startMin },
+              OR: [
+                {
+                  startMin: { lt: endMin },
+                  endMin: { gt: startMin },
+                },
+                {
+                  startMin: 0,
+                  endMin: 0,
+                  pairingId: { in: allPairingIds },
+                  ...sameCohortFilter,
+                },
+              ],
             },
         select: {
           id: true,
@@ -1241,16 +1252,47 @@ export const tutorRouter = createTRPCRouter({
               activePairingCoTuteeIds: coTuteeIds,
               excusedAutoRedTuteeIds,
             });
-            for (const tuteeId of scopePlan.scopeTuteeIds) {
-              if (typeof tx.studentSurvey?.findUnique === "function") {
+            const surveys: Array<{
+              tuteeId: string;
+              id: string;
+              email: string;
+            }> = [];
+            const legacyTuteeIds: string[] = [];
+            if (typeof tx.studentSurvey?.findUnique === "function") {
+              for (const tuteeId of scopePlan.scopeTuteeIds) {
                 const survey = await tx.studentSurvey.findUnique({
                   where: { tuteeId },
                   select: { id: true, email: true },
                 });
-                if (survey) await lockStudentRequestReview(tx, survey);
-                else await lockLegacySignupReview(tx, tuteeId);
+                if (survey) {
+                  surveys.push({
+                    tuteeId,
+                    id: survey.id,
+                    email: survey.email,
+                  });
+                } else {
+                  legacyTuteeIds.push(tuteeId);
+                }
               }
+            }
+            surveys.sort((left, right) => {
+              if (left.email !== right.email)
+                return left.email < right.email ? -1 : 1;
+              if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+              return left.tuteeId < right.tuteeId
+                ? -1
+                : left.tuteeId > right.tuteeId
+                  ? 1
+                  : 0;
+            });
+            for (const survey of surveys) {
+              await lockStudentRequestReview(tx, survey);
+            }
+            for (const tuteeId of scopePlan.scopeTuteeIds) {
               await lockEntity(tx, `tutee:${tuteeId}`);
+            }
+            for (const tuteeId of legacyTuteeIds) {
+              await lockLegacySignupReview(tx, tuteeId);
             }
           }
           if (!input.cohortId) {
@@ -1464,28 +1506,40 @@ export const tutorRouter = createTRPCRouter({
           let overlapDetail: string | null = null;
           const dayStart = new Date(`${dateKey}T00:00:00Z`);
           const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+          const submittedPairingIds = ordered.map((member) => member.id);
+          const sameCohortFilter = plannedContext
+            ? {
+                OR: [
+                  { planningCohortId: null },
+                  { planningCohortId: plannedContext.cohortId },
+                ],
+              }
+            : {};
           const overlapping = await tx.session.findFirst({
             where: noActualSession
               ? {
                   tutorId,
                   date: { gte: dayStart, lt: dayEnd },
-                  pairingId: { in: ordered.map((member) => member.id) },
+                  pairingId: { in: submittedPairingIds },
                   // Distinct dated cohorts on the same pairing/day do not collide,
                   // while legacy unlinked (null cohort) records still match symmetrically.
-                  ...(plannedContext
-                    ? {
-                        OR: [
-                          { planningCohortId: null },
-                          { planningCohortId: plannedContext.cohortId },
-                        ],
-                      }
-                    : {}),
+                  ...sameCohortFilter,
                 }
               : {
                   tutorId,
                   date: { gte: dayStart, lt: dayEnd },
-                  startMin: { lt: endMin },
-                  endMin: { gt: startMin },
+                  OR: [
+                    {
+                      startMin: { lt: endMin },
+                      endMin: { gt: startMin },
+                    },
+                    {
+                      startMin: 0,
+                      endMin: 0,
+                      pairingId: { in: submittedPairingIds },
+                      ...sameCohortFilter,
+                    },
+                  ],
                 },
             select: {
               id: true,
@@ -1512,6 +1566,7 @@ export const tutorRouter = createTRPCRouter({
             }
           }
           const excuseAutoRedSyncTuteeIds: string[] = [];
+          const notifiedRemovalReviewTuteeIds = new Set<string>();
           if (plannedContext && input.tutorStatus === "TUTOR_ABSENT") {
             const tutorAbsentAt = new Date();
             const [effectiveTutorAbsentExcuses, tutorAbsentParticipants] =
@@ -1578,6 +1633,7 @@ export const tutorRouter = createTRPCRouter({
                 reason: "Tutor absent; session did not take place.",
                 now: tutorAbsentAt,
                 excludeCohortId: plannedContext.cohortId,
+                notifiedRemovalReviewTuteeIds,
               });
             }
           }
@@ -1729,6 +1785,7 @@ export const tutorRouter = createTRPCRouter({
                   reason: "Tutee attended session.",
                   now: attendedAt,
                   excludeCohortId: plannedContext.cohortId,
+                  notifiedRemovalReviewTuteeIds,
                 });
               }
             }
@@ -3112,7 +3169,8 @@ export const tutorRouter = createTRPCRouter({
         }
         // Canonical order: username-namespace -> account-profile:* (only on accept, matching
         // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> course-catalogue
-        // (when confirming initial subjects) -> application-review.
+        // (when confirming initial subjects) -> planned-room-schedule -> session-planning
+        // -> application-review.
         const prelockedProfileIds = input.accept
           ? await resolvePromotionProfileLockIds(tx, input.applicationId)
           : [];
@@ -3127,6 +3185,7 @@ export const tutorRouter = createTRPCRouter({
         if (input.accept && (input.approvedSubjectIds?.length ?? 0) > 0) {
           await lockCatalogue(tx);
         }
+        await lockSessionPlanning(tx);
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");
         if (reviewId) {

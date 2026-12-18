@@ -2,11 +2,15 @@ import { z } from "zod";
 import {
   attendanceCorrectionInput,
   correctAttendance,
-  planAutoAbsenceCardReconciliation,
+  planAttendanceAutoCardReconciliation,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/corrections/attendance";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
+import { executionParticipantId } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
+import { countTuteeEffectiveExcusedAbsences } from "~/server/session-planning/tutee-excuse";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
 import {
@@ -109,15 +113,107 @@ async function state(tx: TransactionDb, id: string) {
     quarter: row.quarter,
     roster: row.tutees.map((link) => link.tuteeId),
   }));
+  const primaryCohortId =
+    primary.planningCohortId ??
+    sessions.find((row) => row.planningCohortId)?.planningCohortId ??
+    null;
+  const cohortExcuseByParticipantId: Record<string, string> = {};
+  let cohortExcuses: Array<{ id: string; tuteeId: string; status: string }> =
+    [];
+  if (
+    primaryCohortId &&
+    participants.length > 0 &&
+    typeof tx.sessionTuteeExcuse?.findMany === "function"
+  ) {
+    const pinnedBySource = new Map<string, string>();
+    const sourceByPinned = new Map<string, string>();
+    if (
+      typeof tx.sessionPlanParticipant?.findMany === "function" &&
+      typeof tx.sessionParticipantExecution?.findMany === "function"
+    ) {
+      const planParticipants = await tx.sessionPlanParticipant.findMany({
+        where: { cohortId: primaryCohortId },
+        select: { id: true, tuteeId: true },
+      });
+      if (planParticipants.length > 0) {
+        const pinnedRows = await tx.sessionParticipantExecution.findMany({
+          where: {
+            participantId: { in: planParticipants.map((row) => row.id) },
+          },
+          select: { participantId: true, tuteeId: true },
+        });
+        const pinnedByParticipant = new Map(
+          pinnedRows.map((row) => [row.participantId, row.tuteeId]),
+        );
+        for (const planParticipant of planParticipants) {
+          const pinnedId = pinnedByParticipant.get(planParticipant.id);
+          if (pinnedId) {
+            pinnedBySource.set(planParticipant.tuteeId, pinnedId);
+            sourceByPinned.set(pinnedId, planParticipant.tuteeId);
+          }
+        }
+      }
+    }
+    const lookupIds = new Set<string>();
+    for (const participant of participants) {
+      for (const sourceId of participant.execution.sourceIds) {
+        lookupIds.add(sourceId);
+        const pinned = pinnedBySource.get(sourceId);
+        if (pinned) lookupIds.add(pinned);
+        const rawSource = sourceByPinned.get(sourceId);
+        if (rawSource) lookupIds.add(rawSource);
+      }
+    }
+    cohortExcuses = await tx.sessionTuteeExcuse.findMany({
+      where: {
+        cohortId: primaryCohortId,
+        tuteeId: { in: [...lookupIds] },
+      },
+      select: { id: true, tuteeId: true, status: true },
+      orderBy: { id: "asc" },
+    });
+    for (const participant of participants) {
+      const ownIds = new Set<string>(participant.execution.sourceIds);
+      for (const sourceId of participant.execution.sourceIds) {
+        const pinned = pinnedBySource.get(sourceId);
+        if (pinned) ownIds.add(pinned);
+        const rawSource = sourceByPinned.get(sourceId);
+        if (rawSource) ownIds.add(rawSource);
+      }
+      const matched = cohortExcuses.find((row) => ownIds.has(row.tuteeId));
+      if (matched) cohortExcuseByParticipantId[participant.record.id] = matched.id;
+    }
+  }
+  const cohortExcuseIdSet = new Set(cohortExcuses.map((row) => row.id));
+  const seenCohortExcuseCardIds = new Set<string>();
+  const cohortExcuseCards = participants.flatMap((participant) =>
+    participant.cards.filter((card) => {
+      if (
+        card.source !== "AUTO" ||
+        typeof card.excuseId !== "string" ||
+        !cohortExcuseIdSet.has(card.excuseId) ||
+        seenCohortExcuseCardIds.has(card.id)
+      ) {
+        return false;
+      }
+      seenCohortExcuseCardIds.add(card.id);
+      return true;
+    }),
+  );
   return {
     primary,
+    primaryCohortId,
     sessions,
     tutorIdentity,
     tuteeIds,
     participants,
     deductions,
     structure,
+    cohortExcuses,
+    cohortExcuseByParticipantId,
+    cohortExcuseCards,
     features: await getFeatures(tx),
+    timing: await getProgramTimingSettings(tx),
   };
 }
 function correctionInput(current: Awaited<ReturnType<typeof state>>) {
@@ -177,11 +273,25 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
     ].sort();
     for (const date of dates)
       await lockEntity(tx, `attendance-day:${primary.tutorId}:${date}`);
-    await lockCorrectionTutees(tx, [
-      ...sessions.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
-      ...(saved ? saved.input.tutees.map((entry) => entry.tuteeId) : []),
-      ...(saved ? saved.participants.map((participant) => participant.id) : []),
+    const baseTuteeIds = [
+      ...new Set([
+        ...sessions.flatMap((row) => row.tutees.map((link) => link.tuteeId)),
+        ...(saved ? saved.input.tutees.map((entry) => entry.tuteeId) : []),
+        ...(saved ? saved.participants.map((participant) => participant.id) : []),
+      ]),
+    ];
+    const resolvedBaseTuteeIds = new Set<string>(baseTuteeIds);
+    if (typeof tx.participantConsolidation?.findUnique === "function") {
+      for (const tuteeId of baseTuteeIds) {
+        resolvedBaseTuteeIds.add(
+          await executionParticipantId(tx, "TUTEE", tuteeId),
+        );
+      }
+    }
+    const coTuteeIds = await resolveActivePairingCoTuteeIds(tx, [
+      ...resolvedBaseTuteeIds,
     ]);
+    await lockCorrectionTutees(tx, [...baseTuteeIds, ...coTuteeIds]);
     await lockEntity(tx, `session-flag:${primaryId}`);
   },
   async capture(tx, id) {
@@ -244,12 +354,17 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
             recordId: pairing.id,
           })),
         ),
-        ...current.sessions.flatMap((row) =>
-          row.cards.map((card) => ({
-            entity: "DisciplinaryCard",
-            recordId: card.id,
-          })),
-        ),
+        ...[
+          ...new Set([
+            ...current.sessions.flatMap((row) =>
+              row.cards.map((card) => card.id),
+            ),
+            ...current.cohortExcuseCards.map((card) => card.id),
+          ]),
+        ].map((recordId) => ({
+          entity: "DisciplinaryCard",
+          recordId,
+        })),
       ],
     };
   },
@@ -275,12 +390,63 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
         const desired = saved.input.tutees.find(
           (row) => row.tuteeId === participant.record.id,
         )!;
-        const cardPlan = planAutoAbsenceCardReconciliation({
+        const wasEffectivelyExcused = current.sessions.some(
+          (session) =>
+            session.tutorStatus !== "TUTOR_ABSENT" &&
+            session.tutees.some(
+              (row) =>
+                row.tuteeId === participant.record.id &&
+                row.status === "EXCUSED_ABSENT",
+            ),
+        );
+        const isNowEffectivelyExcused =
+          saved.input.tutorStatus !== "TUTOR_ABSENT" &&
+          desired.status === "EXCUSED_ABSENT";
+        const cohortExcuseId =
+          current.cohortExcuseByParticipantId[participant.record.id] ?? null;
+        const otherEffectiveExcusedCount =
+          wasEffectivelyExcused !== isNowEffectivelyExcused
+            ? await countTuteeEffectiveExcusedAbsences(
+                tx,
+                participant.execution.sourceIds,
+                current.primaryCohortId
+                  ? { excludeCohortId: current.primaryCohortId }
+                  : { excludeBlockKey: `block:${current.primary.id}` },
+              )
+            : 0;
+        const validAutoExcuseCards = participant.cards
+          .filter(
+            (card): card is typeof card & { excuseId: string } =>
+              card.source === "AUTO" &&
+              card.color === "RED" &&
+              card.reviewStatus === "VALID" &&
+              Boolean(card.excuseId),
+          )
+          .map((card) => ({
+            id: card.id,
+            excuseId: card.excuseId,
+            createdAt: card.createdAt,
+          }));
+        const alreadyAwardedForCohortExcuse = Boolean(
+          cohortExcuseId &&
+            participant.cards.some(
+              (card) =>
+                card.excuseId === cohortExcuseId &&
+                (card.reviewStatus !== "INVALID" || card.reviewedById !== null),
+            ),
+        );
+        const cardPlan = planAttendanceAutoCardReconciliation({
           tuteeId: participant.record.id,
           nextTutorStatus: saved.input.tutorStatus,
           nextTuteeStatus: desired.status,
           disciplineEnabled: current.features.DISCIPLINE,
           beforeSessions: current.sessions,
+          excusedAbsencesPerRedCard:
+            current.timing.tuteeExcusedAbsencesPerRedCard,
+          otherEffectiveExcusedCount,
+          validAutoExcuseCards,
+          cohortExcuseId,
+          alreadyAwardedForCohortExcuse,
         });
         const restoration = await inspectCorrectionRestoration(
           tx,
@@ -291,7 +457,7 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
               id: cardId,
               reviewStatus: "INVALID" as const,
             })),
-            addedRed: cardPlan.createCard ? 1 : 0,
+            addedRed: cardPlan.addedRed,
           },
         );
         blockers.push(...restoration.blockers);
@@ -299,6 +465,12 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
       }
     }
     const sessionIds = new Set(current.sessions.map((row) => row.id));
+    const cohortExcuseIds = new Set(current.cohortExcuses.map((row) => row.id));
+    const isOwnAutoCard = (body: Record<string, unknown>) =>
+      body.source === "AUTO" &&
+      ((typeof body.sessionId === "string" && sessionIds.has(body.sessionId)) ||
+        (typeof body.excuseId === "string" &&
+          cohortExcuseIds.has(body.excuseId)));
     const flagIds = new Set([
       ...saved.flagIds,
       ...current.sessions.flatMap((row) => row.flags.map((flag) => flag.id)),
@@ -323,11 +495,7 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
       // Other cards keep their current judgment. A later manual judgment of this
       // block's own automatic card needs its own review before overwriting it.
       if (
-        !(
-          body.source === "AUTO" &&
-          typeof body.sessionId === "string" &&
-          sessionIds.has(body.sessionId)
-        ) &&
+        !isOwnAutoCard(body) &&
         current.tuteeIds.some((tuteeId) => independentCard(change, "", tuteeId))
       )
         return true;
@@ -346,12 +514,7 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
           typeof key.tuteeId === "string" &&
           tuteeIds.has(key.tuteeId)
         );
-      if (
-        change.entity === "DisciplinaryCard" &&
-        body.source === "AUTO" &&
-        typeof body.sessionId === "string" &&
-        sessionIds.has(body.sessionId)
-      )
+      if (change.entity === "DisciplinaryCard" && isOwnAutoCard(body))
         return (
           change.operation === "INSERT" ||
           fieldsOnly(change, "DisciplinaryCard", [

@@ -20,6 +20,10 @@ import {
   requeueStrandedActiveTermTutees,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import {
+  invalidateSessionPlansForPairings,
+  lockSessionPlanning,
+} from "~/server/session-planning";
 
 /** Reconcile an application's grant and its inverse in the same transaction as its status. */
 export async function reconcileApplication(
@@ -34,6 +38,7 @@ export async function reconcileApplication(
       applicationId,
     );
     await lockAccountProfiles(tx, prelockedProfileIds);
+    await lockSessionPlanning(tx);
     await reconcileApplicationPrelocked(
       tx,
       applicationId,
@@ -43,8 +48,9 @@ export async function reconcileApplication(
   });
 }
 
-/** Reconcile an application when the caller ALREADY holds username-namespace and sorted
- * account-profile:* + User FOR UPDATE locks for `prelockedProfileIds` before `lockApplicationReview`. */
+/** Reconcile an application when the caller ALREADY holds username-namespace, sorted
+ * account-profile:* + User FOR UPDATE locks for `prelockedProfileIds`, and `lockSessionPlanning`
+ * before `lockApplicationReview`. */
 export async function reconcileApplicationPrelocked(
   db: DomainDb,
   applicationId: string,
@@ -135,6 +141,12 @@ export async function reconcileApplicationPrelocked(
           where: { pairingId: { in: affectedPairingIds } },
         });
         await releaseDisbandedPairingReservations(tx, affectedPairingIds);
+        await invalidateSessionPlansForPairings(
+          tx,
+          affectedPairingIds,
+          new Date(),
+          { prelockedUsers: true },
+        );
       }
       // Releasing one tutor is not evidence that an independently assigned
       // student stopped participating. Only requeue requests with no eligible survivor.

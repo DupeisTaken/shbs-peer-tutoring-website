@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   assertHeadDiscretionarySignupChange: vi.fn(),
   requireParticipantSourceParticipation: vi.fn(),
   updateAccountProfile: vi.fn(),
+  invalidateSessionPlansForPairings: vi.fn(async () => undefined),
 }));
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -127,6 +128,14 @@ vi.mock("~/server/account-profile", async (importOriginal) => {
   return {
     ...actual,
     updateAccountProfile: mocks.updateAccountProfile,
+  };
+});
+vi.mock("~/server/session-planning", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    invalidateSessionPlansForPairings:
+      mocks.invalidateSessionPlansForPairings,
   };
 });
 
@@ -1402,9 +1411,22 @@ describe("Round-4 lifecycle, assignment, and lock-DAG regression suite (#1319, #
         expect.anything(),
         ["pairing-current"],
       );
+      expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+        expect.anything(),
+        ["pairing-current"],
+        expect.any(Date),
+        { prelockedUsers: true },
+      );
+      expect(h.events.indexOf("advisory:course-catalogue")).toBeLessThan(
+        h.events.indexOf("advisory:session-planning"),
+      );
+      expect(h.events.indexOf("advisory:session-planning")).toBeLessThan(
+        h.events.indexOf("advisory:tutee:tutee-1"),
+      );
     });
 
     it("setTuteeStatus(..., INACTIVE) skips deleteMany and reservation release when only superseded active-term pairings exist", async () => {
+      mocks.invalidateSessionPlansForPairings.mockClear();
       const h = createHarness({
         tutee: {
           id: "tutee-1",
@@ -1436,9 +1458,11 @@ describe("Round-4 lifecycle, assignment, and lock-DAG regression suite (#1319, #
 
       expect(h.deletedPairingTutees).toHaveLength(0);
       expect(mocks.releaseDisbandedPairingReservations).not.toHaveBeenCalled();
+      expect(mocks.invalidateSessionPlansForPairings).not.toHaveBeenCalled();
     });
 
     it("updateTutee(..., status: INACTIVE) detaches only non-superseded active-term pairings", async () => {
+      mocks.invalidateSessionPlansForPairings.mockClear();
       const h = createHarness({
         tutee: {
           id: "tutee-1",
@@ -1485,6 +1509,21 @@ describe("Round-4 lifecycle, assignment, and lock-DAG regression suite (#1319, #
       expect(mocks.releaseDisbandedPairingReservations).toHaveBeenCalledWith(
         expect.anything(),
         ["pairing-current"],
+      );
+      expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+        expect.anything(),
+        ["pairing-current"],
+        expect.any(Date),
+        { prelockedUsers: true },
+      );
+      expect(h.events.indexOf("row:User:user-admin-1:SHARE")).toBeLessThan(
+        h.events.indexOf("advisory:course-catalogue"),
+      );
+      expect(h.events.indexOf("advisory:course-catalogue")).toBeLessThan(
+        h.events.indexOf("advisory:session-planning"),
+      );
+      expect(h.events.indexOf("advisory:session-planning")).toBeLessThan(
+        h.events.indexOf("advisory:tutee:tutee-1"),
       );
     });
   });
@@ -1543,9 +1582,16 @@ describe("Round-4 lifecycle, assignment, and lock-DAG regression suite (#1319, #
         },
       ]);
       expect(h.events).not.toContain("advisory:tutee:tutee-superseded");
+      expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+        expect.anything(),
+        ["pairing-active"],
+        expect.any(Date),
+        { prelockedUsers: true },
+      );
     });
 
     it("setUserCanTutor(canTutor: false) acquires planned-room-schedule -> session-planning -> tutor:<id> -> sorted tutee:* strictly before User/Tutor updates and excludes superseded pairings", async () => {
+      mocks.invalidateSessionPlansForPairings.mockClear();
       const h = createHarness({
         supersededPairingIds: ["pairing-superseded"],
         tutorPairings: [
@@ -1608,6 +1654,12 @@ describe("Round-4 lifecycle, assignment, and lock-DAG regression suite (#1319, #
         },
       ]);
       expect(h.events).not.toContain("advisory:tutee:tutee-superseded");
+      expect(mocks.invalidateSessionPlansForPairings).toHaveBeenCalledWith(
+        expect.anything(),
+        ["pairing-active"],
+        expect.any(Date),
+        { prelockedUsers: true },
+      );
     });
   });
 });

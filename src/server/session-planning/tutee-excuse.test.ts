@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TransactionDb } from "~/server/transactions";
 import {
   DEFAULT_PROGRAM_TIMING_SETTINGS,
   parseCutoffTimeInput,
@@ -19,6 +20,53 @@ import {
 import { canExcusePersonalMeeting } from "~/lib/personal-schedule";
 import { computeSubjectDropReopenEligibleAt } from "~/lib/subject-drop";
 import { responseDeadline } from "~/lib/session-planning";
+
+const {
+  notifyPunishmentRemovalReinstatementReviewMock,
+  syncPunishmentRemovalMock,
+  filterCurrentSessionPlanIdsMock,
+  isSessionPlanSourceCurrentMock,
+  ownedStudentIdsMock,
+  requireSchoolParticipationMock,
+} = vi.hoisted(() => ({
+  notifyPunishmentRemovalReinstatementReviewMock: vi.fn(),
+  syncPunishmentRemovalMock: vi.fn(),
+  filterCurrentSessionPlanIdsMock: vi.fn(),
+  isSessionPlanSourceCurrentMock: vi.fn(),
+  ownedStudentIdsMock: vi.fn(),
+  requireSchoolParticipationMock: vi.fn(),
+}));
+
+vi.mock("~/server/discipline/removal", () => ({
+  notifyPunishmentRemovalReinstatementReview:
+    notifyPunishmentRemovalReinstatementReviewMock,
+  syncPunishmentRemoval: syncPunishmentRemovalMock,
+}));
+
+vi.mock("./index", () => ({
+  filterCurrentSessionPlanIds: filterCurrentSessionPlanIdsMock,
+  isSessionPlanSourceCurrent: isSessionPlanSourceCurrentMock,
+  lockSessionPlanning: vi.fn(async (tx: TransactionDb) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"session-planning"}, 0))`;
+  }),
+}));
+
+vi.mock("~/server/student-ownership", () => ({
+  ownedStudentIds: ownedStudentIdsMock,
+}));
+
+vi.mock("~/server/school-departure", () => ({
+  requireSchoolParticipation: requireSchoolParticipationMock,
+}));
+
+import {
+  countTuteeEffectiveExcusedAbsences,
+  excuseTuteeSession,
+  maybeAwardExcuseRedCard,
+  readTuteeExcuseSummary,
+  reconcileCohortExcusesOnLifecycleChange,
+  reconcileExcuseAutoRedCardOnRevocation,
+} from "./tutee-excuse";
 
 describe("tutee self-excuse, auto red card, and configurable timing rules", () => {
   it("classifies advance excuses using calendar days and optional cutoff time in the session time zone", () => {
@@ -478,5 +526,523 @@ describe("tutee self-excuse, auto red card, and configurable timing rules", () =
         expectedVersion: 0,
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("tutee-excuse server reconciliation, source currency, and double-award cap", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    notifyPunishmentRemovalReinstatementReviewMock.mockResolvedValue(false);
+    syncPunishmentRemovalMock.mockResolvedValue({ removed: false });
+    filterCurrentSessionPlanIdsMock.mockImplementation(
+      async (_tx: unknown, ids: readonly string[]) => new Set(ids),
+    );
+    isSessionPlanSourceCurrentMock.mockResolvedValue(true);
+    ownedStudentIdsMock.mockResolvedValue(["tutee-1"]);
+    requireSchoolParticipationMock.mockResolvedValue(undefined);
+  });
+
+  it("countTuteeEffectiveExcusedAbsences filters non-current active-term unrecorded cohorts while keeping ended-term excuses and honoring excludeBlockKey", async () => {
+    filterCurrentSessionPlanIdsMock.mockResolvedValueOnce(
+      new Set(["plan-active-current"]),
+    );
+    const tx = {
+      sessionTuteeExcuse: {
+        findMany: vi.fn(async () => [
+          {
+            cohortId: "cohort-active-current",
+            cohort: {
+              planId: "plan-active-current",
+              plan: { term: { active: true } },
+              sessions: [],
+            },
+          },
+          {
+            cohortId: "cohort-active-stale",
+            cohort: {
+              planId: "plan-active-stale",
+              plan: { term: { active: true } },
+              sessions: [],
+            },
+          },
+          {
+            cohortId: "cohort-ended-historical",
+            cohort: {
+              planId: "plan-ended",
+              plan: { term: { active: false } },
+              sessions: [],
+            },
+          },
+        ]),
+      },
+      sessionTutee: {
+        findMany: vi.fn(async () => [
+          {
+            status: "EXCUSED_ABSENT",
+            session: {
+              id: "sess-non-cohort",
+              mergeGroupId: null,
+              planningCohortId: null,
+              tutorStatus: "PRESENT",
+            },
+          },
+        ]),
+      },
+    } as unknown as TransactionDb;
+
+    // Active current (1) + ended historical (1) + non-cohort session (1) = 3; stale active cohort excluded.
+    const countAll = await countTuteeEffectiveExcusedAbsences(tx, ["tutee-1"]);
+    expect(countAll).toBe(3);
+    expect(filterCurrentSessionPlanIdsMock).toHaveBeenCalledWith(
+      tx,
+      ["plan-active-current", "plan-active-stale"],
+      { readOnly: true },
+    );
+
+    // Excluding the non-cohort block key drops the count cleanly from 3 -> 2 for checkpoint projection.
+    filterCurrentSessionPlanIdsMock.mockResolvedValueOnce(
+      new Set(["plan-active-current"]),
+    );
+    const countExcludingBlock = await countTuteeEffectiveExcusedAbsences(
+      tx,
+      ["tutee-1"],
+      { excludeBlockKey: "block:sess-non-cohort" },
+    );
+    expect(countExcludingBlock).toBe(2);
+  });
+
+  it("caps maybeAwardExcuseRedCard and readTuteeExcuseSummary against existing VALID auto excuse cards after punishment reinstatement", async () => {
+    const createCard = vi.fn(async () => ({ id: "card-new" }));
+    const makeTx = (pastExcusedCount: number, validAutoCount: number) =>
+      ({
+        $transaction: vi.fn(
+          async (fn: (inner: TransactionDb) => Promise<unknown>) =>
+            fn(makeTx(pastExcusedCount, validAutoCount)),
+        ),
+        programFeature: {
+          findMany: vi.fn(async () => [{ key: "DISCIPLINE", enabled: true }]),
+        },
+        programSettings: {
+          findUnique: vi.fn(async () => ({
+            tuteeExcusedAbsencesPerRedCard: 3,
+          })),
+        },
+        participantConsolidation: {
+          findUnique: vi.fn(async () => null),
+          findMany: vi.fn(async () => []),
+        },
+        user: {
+          findUnique: vi.fn(async () => ({
+            id: "user-1",
+            role: "STUDENT",
+            tuteeMember: true,
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+          })),
+          findMany: vi.fn(async () => []),
+        },
+        studentProfileOwnership: {
+          findMany: vi.fn(async () => []),
+        },
+        sessionPlanCohort: {
+          findUnique: vi.fn(async () => null),
+        },
+        sessionTuteeExcuse: {
+          findMany: vi.fn(async () =>
+            Array.from({ length: pastExcusedCount }, (_, idx) => ({
+              cohortId: `cohort-${idx + 1}`,
+              cohort: {
+                planId: `plan-${idx + 1}`,
+                plan: { term: { active: false } },
+                sessions: [],
+              },
+            })),
+          ),
+        },
+        sessionTutee: {
+          findMany: vi.fn(async () => []),
+        },
+        disciplinaryCard: {
+          findFirst: vi.fn(async () => null),
+          findMany: vi.fn(async () => []),
+          groupBy: vi.fn(async () => [
+            {
+              color: "RED",
+              reviewStatus: "VALID",
+              _count: { _all: validAutoCount },
+            },
+          ]),
+          count: vi.fn(async () => validAutoCount),
+          create: createCard,
+        },
+        notification: {
+          createMany: vi.fn(async () => ({ count: 0 })),
+        },
+      }) as unknown as TransactionDb;
+
+    // 2 past excuses + 1 preserved VALID auto red card -> 3rd excuse MUST NOT double-award.
+    const blocked = await maybeAwardExcuseRedCard(makeTx(2, 1), {
+      excuseId: "excuse-3",
+      cohortId: "cohort-new",
+      tuteeId: "tutee-1",
+      subjectLabel: "Math",
+      now: new Date("2026-10-20T00:00:00Z"),
+    });
+    expect(blocked.redCardAwarded).toBe(false);
+    expect(createCard).not.toHaveBeenCalled();
+
+    // Summary reflects cap accurately: willAwardRedCard=false and excusesUntilNextRedCard=4 (until 6th excuse).
+    const summary = await readTuteeExcuseSummary(makeTx(2, 1), {
+      id: "user-1",
+    });
+    expect(summary.willAwardRedCard).toBe(false);
+    expect(summary.excusesUntilNextRedCard).toBe(4);
+
+    // Reaching 6th excuse (5 -> 6) with 1 existing VALID auto red card DOES award the 2nd card.
+    const allowed = await maybeAwardExcuseRedCard(makeTx(5, 1), {
+      excuseId: "excuse-6",
+      cohortId: "cohort-6",
+      tuteeId: "tutee-1",
+      subjectLabel: "Math",
+      now: new Date("2026-10-25T00:00:00Z"),
+    });
+    expect(allowed.redCardAwarded).toBe(true);
+    expect(createCard).toHaveBeenCalledTimes(1);
+  });
+
+  it("deduplicates punishment removal review notifications across multi-cohort revocations and honors skipRemovalReviewNotice", async () => {
+    const now = new Date("2026-10-20T00:00:00Z");
+    const makeTx = () =>
+      ({
+        programSettings: {
+          findUnique: vi.fn(async () => ({
+            tuteeExcusedAbsencesPerRedCard: 3,
+          })),
+        },
+        participantConsolidation: {
+          findUnique: vi.fn(async () => null),
+          findMany: vi.fn(async () => []),
+        },
+        sessionTuteeExcuse: { findMany: vi.fn(async () => []) },
+        sessionTutee: { findMany: vi.fn(async () => []) },
+        disciplinaryCard: {
+          findMany: vi.fn(async () => [
+            { id: "card-1", excuseId: "ex-1", createdAt: now },
+          ]),
+          updateMany: vi.fn(async () => ({ count: 1 })),
+        },
+      }) as unknown as TransactionDb;
+
+    // skipRemovalReviewNotice: true suppresses notification (Admin/Head runs syncPunishmentRemoval directly).
+    await reconcileExcuseAutoRedCardOnRevocation(makeTx(), {
+      tuteeId: "tutee-1",
+      revokedExcuseId: "ex-1",
+      reason: "Admin correction",
+      now,
+      skipRemovalReviewNotice: true,
+    });
+    expect(notifyPunishmentRemovalReinstatementReviewMock).not.toHaveBeenCalled();
+
+    // First cohort returns false (e.g. still >= 2 reds), second returns true -> notifies once, third deduped.
+    const notifiedSet = new Set<string>();
+    notifyPunishmentRemovalReinstatementReviewMock
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true);
+
+    await reconcileExcuseAutoRedCardOnRevocation(makeTx(), {
+      tuteeId: "tutee-1",
+      revokedExcuseId: "ex-1",
+      reason: "Cohort 1 cancelled",
+      now,
+      notifiedRemovalReviewTuteeIds: notifiedSet,
+    });
+    await reconcileExcuseAutoRedCardOnRevocation(makeTx(), {
+      tuteeId: "tutee-1",
+      revokedExcuseId: "ex-1",
+      reason: "Cohort 2 cancelled",
+      now,
+      notifiedRemovalReviewTuteeIds: notifiedSet,
+    });
+    await reconcileExcuseAutoRedCardOnRevocation(makeTx(), {
+      tuteeId: "tutee-1",
+      revokedExcuseId: "ex-1",
+      reason: "Cohort 3 cancelled",
+      now,
+      notifiedRemovalReviewTuteeIds: notifiedSet,
+    });
+
+    expect(notifyPunishmentRemovalReinstatementReviewMock).toHaveBeenCalledTimes(2);
+    expect(notifiedSet.has("tutee-1")).toBe(true);
+  });
+
+  it("reconcileCohortExcusesOnLifecycleChange resolves consolidated preserveExcuseCardsForTuteeIds and resets REJECTED without deleting rows", async () => {
+    const now = new Date("2026-10-20T00:00:00Z");
+    const updateManyExcuses = vi.fn(async () => ({ count: 3 }));
+    const invalidatedCards: string[] = [];
+
+    const tx = {
+      programSettings: {
+        findUnique: vi.fn(async () => ({
+          tuteeExcusedAbsencesPerRedCard: 3,
+        })),
+      },
+      participantConsolidation: {
+        findUnique: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { kind_sourceId: { kind: string; sourceId: string } };
+          }) =>
+            where.kind_sourceId.sourceId === "tutee-a-source"
+              ? { active: true, targetId: "tutee-a-canonical" }
+              : null,
+        ),
+        findMany: vi.fn(async () => []),
+      },
+      sessionTuteeExcuse: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([
+            { id: "ex-a", tuteeId: "tutee-a-source", status: "EXCUSED" },
+            { id: "ex-b", tuteeId: "tutee-b", status: "APPROVED" },
+            { id: "ex-c", tuteeId: "tutee-c", status: "REJECTED" },
+          ])
+          .mockResolvedValue([]),
+        updateMany: updateManyExcuses,
+      },
+      sessionPlanCohort: {
+        findUnique: vi.fn(async () => ({ planId: "plan-1" })),
+      },
+      sessionPlanParticipant: {
+        findMany: vi.fn(async () => [
+          { id: "part-a", tuteeId: "tutee-a-source" },
+          { id: "part-b", tuteeId: "tutee-b" },
+        ]),
+      },
+      sessionParticipantExecution: {
+        findUnique: vi.fn(async () => null),
+      },
+      sessionTutee: {
+        findMany: vi.fn(async () => []),
+      },
+      disciplinaryCard: {
+        findMany: vi.fn(
+          async ({ where }: { where: { tuteeId: { in: string[] } } }) =>
+            where.tuteeId.in.includes("tutee-b")
+              ? [{ id: "card-b", excuseId: "ex-b", createdAt: now }]
+              : [{ id: "card-a", excuseId: "ex-a", createdAt: now }],
+        ),
+        updateMany: vi.fn(
+          async ({ where }: { where: { id: { in: string[] } } }) => {
+            invalidatedCards.push(...where.id.in);
+            return { count: where.id.in.length };
+          },
+        ),
+      },
+    } as unknown as TransactionDb;
+
+    const result = await reconcileCohortExcusesOnLifecycleChange(tx, {
+      cohortId: "cohort-1",
+      includeRejected: true,
+      preserveExcuseCardsForTuteeIds: ["tutee-a-canonical"],
+      reason: "Rescheduled",
+      now,
+    });
+
+    expect(result).toEqual({ cancelledCount: 3, invalidatedCardCount: 1 });
+    expect(updateManyExcuses).toHaveBeenCalledWith({
+      where: { id: { in: ["ex-a", "ex-b", "ex-c"] } },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: now,
+        reviewedAt: null,
+        reviewedById: null,
+        reviewNote: null,
+        version: { increment: 1 },
+      },
+    });
+    // Consolidated tutee-a-source resolved to tutee-a-canonical -> card-a preserved; innocent co-tutee card-b revoked.
+    expect(invalidatedCards).toEqual(["card-b"]);
+  });
+
+  it("countTuteeEffectiveExcusedAbsences excludes active unrecorded cohorts suppressed by an unpersisted ScheduledProgramRefresh", async () => {
+    const now = new Date("2026-10-26T00:00:00Z");
+    const tx = {
+      sessionTuteeExcuse: {
+        findMany: vi.fn(async () => [
+          {
+            cohortId: "cohort-before-refresh",
+            cohort: {
+              planId: "plan-before",
+              startsAt: new Date("2026-10-27T07:00:00Z"),
+              endsAt: new Date("2026-10-27T07:45:00Z"),
+              plan: { termId: "term-1", term: { active: true } },
+              sessions: [],
+            },
+          },
+          {
+            cohortId: "cohort-after-refresh",
+            cohort: {
+              planId: "plan-after",
+              startsAt: new Date("2026-11-02T07:00:00Z"),
+              endsAt: new Date("2026-11-02T07:45:00Z"),
+              plan: { termId: "term-1", term: { active: true } },
+              sessions: [],
+            },
+          },
+          {
+            cohortId: "cohort-ended-term",
+            cohort: {
+              planId: "plan-ended",
+              startsAt: new Date("2026-09-10T07:00:00Z"),
+              endsAt: new Date("2026-09-10T07:45:00Z"),
+              plan: { termId: "term-0", term: { active: false } },
+              sessions: [],
+            },
+          },
+        ]),
+      },
+      sessionTutee: {
+        findMany: vi.fn(async () => []),
+      },
+      scheduledProgramRefresh: {
+        findMany: vi.fn(async () => [
+          {
+            sourceTermId: "term-1",
+            state: "SCHEDULED",
+            executeAt: new Date("2026-11-01T00:00:00Z"),
+            version: 1,
+            updatedAt: new Date("2026-10-25T00:00:00Z"),
+          },
+        ]),
+      },
+    } as unknown as TransactionDb;
+
+    // cohort-after-refresh (endsAt > executeAt, startsAt > now) is excluded even though refreshSuppressed=false in DB.
+    const count = await countTuteeEffectiveExcusedAbsences(tx, ["tutee-1"], {
+      now,
+    });
+    expect(count).toBe(2);
+  });
+
+  it("lockExcuseMutationEntry acquires all student-survey:* locks sorted by email BEFORE all tutee:* / Tutee FOR UPDATE locks sorted by tuteeId", async () => {
+    const events: string[] = [];
+    ownedStudentIdsMock.mockResolvedValue(["tutee-a"]);
+
+    const tx = {
+      $transaction: vi.fn(
+        async (fn: (inner: TransactionDb) => Promise<unknown>) =>
+          fn(tx as unknown as TransactionDb),
+      ),
+      $executeRaw: vi.fn(
+        async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sql = strings.join("?");
+          if (
+            sql.includes("pg_advisory_xact_lock") &&
+            typeof values[0] === "string"
+          ) {
+            events.push(`lock:${values[0]}`);
+          }
+          return 0;
+        },
+      ),
+      $queryRaw: vi.fn(
+        async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sql = strings.join("?");
+          const id = typeof values[0] === "string" ? values[0] : "";
+          if (sql.includes('"StudentSurvey"')) {
+            events.push(`row:StudentSurvey:${id}`);
+          } else if (sql.includes('"Tutee"')) {
+            events.push(`row:Tutee:${id}`);
+          }
+          return [{ id }];
+        },
+      ),
+      sessionPlanParticipant: {
+        findMany: vi.fn(async () => []),
+      },
+      participantConsolidation: {
+        findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+      },
+      term: {
+        findFirst: vi.fn(async () => null),
+      },
+      tutee: {
+        findUnique: vi.fn(async () => null),
+      },
+      studentProfileOwnership: {
+        findUnique: vi.fn(async () => null),
+      },
+      historyRowOwnership: {
+        findUnique: vi.fn(async () => null),
+      },
+      personCombineReceipt: {
+        findMany: vi.fn(async () => []),
+      },
+      personPartitionReceipt: {
+        findMany: vi.fn(async () => []),
+      },
+      personParticipationTransferReceipt: {
+        findMany: vi.fn(async () => []),
+      },
+      personHistoryCorrectionReceipt: {
+        findMany: vi.fn(async () => []),
+      },
+      pairingTutee: {
+        findMany: vi
+          .fn()
+          .mockResolvedValueOnce([{ pairingId: "pairing-1" }])
+          .mockResolvedValueOnce([
+            { tuteeId: "tutee-a" },
+            { tuteeId: "tutee-b" },
+            { tuteeId: "tutee-c" },
+          ]),
+      },
+      studentSurvey: {
+        findUnique: vi.fn(
+          async ({ where }: { where: { tuteeId: string } }) => {
+            // Deliberately invert email order vs tuteeId order: tutee-a -> z@, tutee-b -> a@, tutee-c -> null.
+            if (where.tuteeId === "tutee-a") {
+              return { id: "survey-z", email: "z@example.test" };
+            }
+            if (where.tuteeId === "tutee-b") {
+              return { id: "survey-a", email: "a@example.test" };
+            }
+            return null;
+          },
+        ),
+      },
+      user: {
+        // Return null after locks so excuseTuteeSession exits cleanly with FORBIDDEN right after lockExcuseMutationEntry.
+        findUnique: vi.fn(async () => null),
+      },
+    };
+
+    await expect(
+      excuseTuteeSession(
+        tx as unknown as TransactionDb,
+        { id: "actor-1" },
+        { cohortId: "cohort-1", reason: "Illness" },
+        new Date("2026-10-26T00:00:00Z"),
+      ),
+    ).rejects.toThrow("cannot update session absences");
+
+    const planningIdx = events.indexOf("lock:session-planning");
+    expect(planningIdx).toBeGreaterThanOrEqual(0);
+    const postPlanning = events.slice(planningIdx + 1);
+    expect(postPlanning).toEqual([
+      "lock:student-survey:a@example.test",
+      "row:StudentSurvey:survey-a",
+      "lock:student-survey:z@example.test",
+      "row:StudentSurvey:survey-z",
+      "lock:tutee:tutee-a",
+      "row:Tutee:tutee-a",
+      "lock:tutee:tutee-b",
+      "row:Tutee:tutee-b",
+      "lock:tutee:tutee-c",
+      "row:Tutee:tutee-c",
+    ]);
   });
 });

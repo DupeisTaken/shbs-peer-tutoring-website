@@ -40,6 +40,12 @@ import {
 } from "~/server/participant-execution";
 import { notifyAdmins, notifyUsers } from "~/server/notifications/create";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
+import {
+  filterCurrentSessionPlanIds,
+  readSessionRefreshSchedules,
+  sessionRefreshSuppressed,
+} from "~/server/session-planning";
+import type { SessionRefreshSchedule } from "~/server/session-planning/refresh-boundary";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 import {
@@ -712,56 +718,87 @@ export const studentRouter = createTRPCRouter({
             supersededPairingIds(tx, candidates),
             getProgramTimingSettings(tx),
             owned.length && typeof tx.sessionTuteeExcuse?.findMany === "function"
-              ? executionSourceIdsBatch(tx, "TUTEE", owned).then((sourceMap) => {
-                  const excuseTuteeIds = [
-                    ...new Set([...owned, ...[...sourceMap.values()].flat()]),
-                  ];
-                  return tx.sessionTuteeExcuse.findMany({
-                    where: {
-                      tuteeId: { in: excuseTuteeIds },
-                      status: {
-                        in: ["EXCUSED", "APPROVED", "PENDING_TUTOR", "REJECTED"],
-                      },
-                      cohort: {
-                        status: "SCHEDULED",
-                        sessions: { none: {} },
-                        refreshSuppressed: false,
-                        sourceInvalidated: false,
-                        participants: {
-                          some: {
-                            tuteeId: { in: excuseTuteeIds },
-                            status: "SCHEDULED",
-                          },
+              ? executionSourceIdsBatch(tx, "TUTEE", owned).then(
+                  async (sourceMap) => {
+                    const excuseTuteeIds = [
+                      ...new Set([...owned, ...[...sourceMap.values()].flat()]),
+                    ];
+                    const candidates = await tx.sessionTuteeExcuse.findMany({
+                      where: {
+                        tuteeId: { in: excuseTuteeIds },
+                        status: {
+                          in: ["EXCUSED", "APPROVED", "PENDING_TUTOR", "REJECTED"],
                         },
-                      },
-                    },
-                    orderBy: [{ cohort: { startsAt: "desc" } }, { id: "desc" }],
-                    take: 20,
-                    select: {
-                      id: true,
-                      cohortId: true,
-                      status: true,
-                      isLate: true,
-                      reason: true,
-                      submittedAt: true,
-                      reviewedAt: true,
-                      reviewNote: true,
-                      cohort: {
-                        select: {
-                          date: true,
-                          startsAt: true,
-                          endsAt: true,
-                          plan: {
-                            select: {
-                              assignments: { select: { subject: true } },
-                              tutor: { select: { englishName: true } },
+                        cohort: {
+                          status: "SCHEDULED",
+                          sessions: { none: {} },
+                          refreshSuppressed: false,
+                          sourceInvalidated: false,
+                          participants: {
+                            some: {
+                              tuteeId: { in: excuseTuteeIds },
+                              status: "SCHEDULED",
                             },
                           },
                         },
                       },
-                    },
-                  });
-                })
+                      orderBy: [{ cohort: { startsAt: "desc" } }, { id: "desc" }],
+                      take: 200,
+                      select: {
+                        id: true,
+                        cohortId: true,
+                        status: true,
+                        isLate: true,
+                        reason: true,
+                        submittedAt: true,
+                        reviewedAt: true,
+                        reviewNote: true,
+                        cohort: {
+                          select: {
+                            planId: true,
+                            date: true,
+                            startsAt: true,
+                            endsAt: true,
+                            plan: {
+                              select: {
+                                termId: true,
+                                assignments: { select: { subject: true } },
+                                tutor: { select: { englishName: true } },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    });
+                    if (candidates.length === 0) return [];
+                    const now = new Date();
+                    const [currentPlanIds, refreshSchedules] =
+                      await Promise.all([
+                        filterCurrentSessionPlanIds(
+                          tx,
+                          candidates.map((row) => row.cohort.planId),
+                          { readOnly: true },
+                        ),
+                        typeof tx.scheduledProgramRefresh?.findMany ===
+                        "function"
+                          ? readSessionRefreshSchedules(tx)
+                          : Promise.resolve(
+                              new Map<string, SessionRefreshSchedule>(),
+                            ),
+                      ]);
+                    return candidates
+                      .filter(
+                        (row) =>
+                          currentPlanIds.has(row.cohort.planId) &&
+                          !sessionRefreshSuppressed(
+                            row.cohort,
+                            refreshSchedules.get(row.cohort.plan.termId),
+                            now,
+                          ),
+                      )
+                      .slice(0, 20);
+                  },
+                )
               : Promise.resolve([]),
           ]);
         const allBlockSessionIds = [

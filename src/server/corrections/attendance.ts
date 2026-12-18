@@ -19,20 +19,32 @@ import {
   resolvePlannedSessionDurationMin,
 } from "~/lib/attendance-submission";
 import {
+  planExcuseAutoRedCard,
+  selectAutoExcuseCardsToInvalidateOnRevocation,
+} from "~/lib/tutee-excuse";
+import {
   inTransaction,
   lockEntity,
   type DomainDb,
+  type TransactionDb,
 } from "~/server/transactions";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
-import { executionParticipantId } from "~/server/participant-execution";
+import {
+  executionParticipantId,
+  executionSourceIds,
+} from "~/server/participant-execution";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import {
   lockLegacySignupReview,
   lockStudentRequestReview,
 } from "~/server/request-review";
+import {
+  maybeAwardExcuseRedCard,
+  reconcileExcuseAutoRedCardOnRevocation,
+} from "~/server/session-planning/tutee-excuse";
 import { resolveAndLockTuteeProfiles } from "./card";
 import { getFeatures } from "~/server/program/features";
 import { withRecoveryDeliverySource } from "~/server/recovery/delivery-effects";
@@ -135,6 +147,27 @@ export type AutoAbsenceCardPlan = {
   createCard: boolean;
 };
 
+export type ValidAutoExcuseCardSnapshot = {
+  id: string;
+  excuseId: string;
+  createdAt: Date;
+};
+
+export type AttendanceAutoCardReconciliationPlan = {
+  /** Session-linked non-INVALID AUTO unexcused-absence cards to mark INVALID. */
+  unexcusedInvalidateIds: string[];
+  /** Whether to issue a new VALID RED AUTO unexcused-absence card on the primary session. */
+  createUnexcusedCard: boolean;
+  /** Excuse-linked VALID RED AUTO cards to system-invalidate (`reviewedById: null`). */
+  excuseInvalidateIds: string[];
+  /** Whether to issue a new VALID RED AUTO excuse-threshold card linked to `cohortExcuseId`. */
+  createExcuseCard: boolean;
+  /** Combined deduplicated card IDs invalidated by this correction. */
+  invalidateIds: string[];
+  /** Total new VALID RED AUTO cards created by this correction (0 or 1). */
+  addedRed: number;
+};
+
 /** Determine whether any attendance evidence read by `reconcileFlag` changed so
  * `reconsiderSessionFlag` runs (clearing stale flags/deductions or re-evaluating patrols). */
 export function attendanceEvidenceChanged(args: {
@@ -214,6 +247,238 @@ export function planAutoAbsenceCardReconciliation(args: {
     createCard:
       disciplineEnabled && !wasPreviouslyCardableUnexcused && !hasValidAutoCard,
   };
+}
+
+/** Pure combined reconciliation plan for one tutee's session-linked unexcused AUTO
+ * cards AND excuse-linked threshold AUTO red cards during `correctAttendance` and
+ * `attendanceCheckpointAdapter.inspect`. */
+export function planAttendanceAutoCardReconciliation(args: {
+  tuteeId: string;
+  nextTutorStatus: SessionTutorStatus;
+  nextTuteeStatus: TuteeAttendanceStatus;
+  disciplineEnabled: boolean;
+  beforeSessions: readonly PriorBlockSessionSnapshot[];
+  excusedAbsencesPerRedCard: number;
+  otherEffectiveExcusedCount: number;
+  validAutoExcuseCards: readonly ValidAutoExcuseCardSnapshot[];
+  cohortExcuseId?: string | null;
+  alreadyAwardedForCohortExcuse?: boolean;
+}): AttendanceAutoCardReconciliationPlan {
+  const unexcusedPlan = planAutoAbsenceCardReconciliation({
+    tuteeId: args.tuteeId,
+    nextTutorStatus: args.nextTutorStatus,
+    nextTuteeStatus: args.nextTuteeStatus,
+    disciplineEnabled: args.disciplineEnabled,
+    beforeSessions: args.beforeSessions,
+  });
+
+  const wasEffectivelyExcused = args.beforeSessions.some(
+    (session) =>
+      session.tutorStatus !== "TUTOR_ABSENT" &&
+      session.tutees.some(
+        (row) => row.tuteeId === args.tuteeId && row.status === "EXCUSED_ABSENT",
+      ),
+  );
+  const isNowEffectivelyExcused =
+    args.nextTutorStatus !== "TUTOR_ABSENT" &&
+    args.nextTuteeStatus === "EXCUSED_ABSENT";
+
+  let excuseInvalidateIds: string[] = [];
+  let createExcuseCard = false;
+
+  if (wasEffectivelyExcused && !isNowEffectivelyExcused) {
+    excuseInvalidateIds = selectAutoExcuseCardsToInvalidateOnRevocation({
+      remainingExcusedCount: args.otherEffectiveExcusedCount,
+      threshold: args.excusedAbsencesPerRedCard,
+      validAutoExcuseCards: args.validAutoExcuseCards,
+      revokedExcuseId: args.cohortExcuseId ?? null,
+    });
+  } else if (!wasEffectivelyExcused && isNowEffectivelyExcused) {
+    if (args.cohortExcuseId) {
+      const excusePlan = planExcuseAutoRedCard({
+        previousExcusedCount: args.otherEffectiveExcusedCount,
+        threshold: args.excusedAbsencesPerRedCard,
+        disciplineEnabled: args.disciplineEnabled,
+        alreadyEffective: false,
+        alreadyAwardedForExcuse: Boolean(args.alreadyAwardedForCohortExcuse),
+      });
+      const threshold = Math.floor(args.excusedAbsencesPerRedCard);
+      const belowCap =
+        threshold > 0 &&
+        args.validAutoExcuseCards.length <
+          Math.floor(excusePlan.nextExcusedCount / threshold);
+      createExcuseCard = excusePlan.shouldAwardRedCard && belowCap;
+    }
+  }
+
+  const invalidateIds = [
+    ...new Set([...unexcusedPlan.invalidateIds, ...excuseInvalidateIds]),
+  ];
+  const addedRed =
+    (unexcusedPlan.createCard ? 1 : 0) + (createExcuseCard ? 1 : 0);
+
+  return {
+    unexcusedInvalidateIds: unexcusedPlan.invalidateIds,
+    createUnexcusedCard: unexcusedPlan.createCard,
+    excuseInvalidateIds,
+    createExcuseCard,
+    invalidateIds,
+    addedRed,
+  };
+}
+
+/** Build the symmetric same-day overlap predicate for `correctAttendance` (#1386):
+ * - Held windows collide with any overlapping held window for the tutor OR any
+ *   `00:00–00:00` record for the same pairing.
+ * - `00:00–00:00` windows collide with any saved session for the same pairing.
+ * - Distinct dated cohorts on the same pairing/day only coexist when staying on the
+ *   same calendar date (`!dateChanged`); moving onto a different date rejects any
+ *   same-pairing `00:00–00:00` collision regardless of cohort. */
+export function buildAttendanceCorrectionOverlapWhere(params: {
+  tutorId: string;
+  excludeSessionIds: readonly string[];
+  date: Date;
+  dateChanged: boolean;
+  startMin: number;
+  endMin: number;
+  pairingIds: readonly string[];
+  planningCohortId: string | null;
+}) {
+  const dayStart = new Date(
+    `${params.date.toISOString().slice(0, 10)}T00:00:00Z`,
+  );
+  const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+  const zeroWindow = params.startMin === 0 && params.endMin === 0;
+  const cohortMatch =
+    !params.dateChanged && params.planningCohortId
+      ? {
+          OR: [
+            { planningCohortId: null },
+            { planningCohortId: params.planningCohortId },
+          ],
+        }
+      : {};
+  const base = {
+    tutorId: params.tutorId,
+    id: { notIn: [...params.excludeSessionIds] },
+    date: { gte: dayStart, lt: dayEnd },
+  };
+  if (zeroWindow) {
+    if (params.pairingIds.length === 0) return null;
+    return {
+      ...base,
+      pairingId: { in: [...params.pairingIds] },
+      ...cohortMatch,
+    };
+  }
+  return {
+    ...base,
+    OR: [
+      {
+        startMin: { lt: params.endMin },
+        endMin: { gt: params.startMin },
+      },
+      ...(params.pairingIds.length > 0
+        ? [
+            {
+              startMin: 0,
+              endMin: 0,
+              pairingId: { in: [...params.pairingIds] },
+              ...cohortMatch,
+            },
+          ]
+        : []),
+    ],
+  };
+}
+
+/** Resolve active-term pairing co-tutees (including consolidated execution targets)
+ * so every `student-survey:*` and `tutee:*` lock is acquired before `syncPunishmentRemoval`. */
+export async function resolveActivePairingCoTuteeIds(
+  tx: TransactionDb,
+  tuteeIds: readonly string[],
+): Promise<string[]> {
+  if (
+    tuteeIds.length === 0 ||
+    typeof tx.pairingTutee?.findMany !== "function"
+  ) {
+    return [];
+  }
+  const ownMemberships = await tx.pairingTutee.findMany({
+    where: {
+      tuteeId: { in: [...new Set(tuteeIds)] },
+      pairing: { term: { active: true } },
+    },
+    select: { pairingId: true },
+  });
+  const pairingIds = [...new Set(ownMemberships.map((m) => m.pairingId))];
+  if (pairingIds.length === 0) return [];
+  const coMembers = await tx.pairingTutee.findMany({
+    where: { pairingId: { in: pairingIds } },
+    select: { tuteeId: true },
+  });
+  const ids = new Set(coMembers.map((m) => m.tuteeId));
+  if (typeof tx.participantConsolidation?.findUnique === "function") {
+    for (const member of coMembers) {
+      ids.add(await executionParticipantId(tx, "TUTEE", member.tuteeId));
+    }
+  }
+  return [...ids].sort();
+}
+
+async function resolveCohortExcuseIdForTutee(
+  tx: TransactionDb,
+  cohortId: string,
+  tuteeId: string,
+): Promise<string | null> {
+  if (typeof tx.sessionTuteeExcuse?.findFirst !== "function") return null;
+  const canonicalTuteeId =
+    typeof tx.participantConsolidation?.findUnique === "function"
+      ? await executionParticipantId(tx, "TUTEE", tuteeId)
+      : tuteeId;
+  const lookupIds = new Set<string>(
+    typeof tx.participantConsolidation?.findMany === "function"
+      ? await executionSourceIds(tx, "TUTEE", canonicalTuteeId)
+      : [tuteeId, canonicalTuteeId],
+  );
+  lookupIds.add(tuteeId);
+  if (
+    typeof tx.sessionPlanParticipant?.findMany === "function" &&
+    typeof tx.sessionParticipantExecution?.findMany === "function"
+  ) {
+    const participants = await tx.sessionPlanParticipant.findMany({
+      where: { cohortId },
+      select: { id: true, tuteeId: true },
+    });
+    if (participants.length > 0) {
+      const pinned = await tx.sessionParticipantExecution.findMany({
+        where: { participantId: { in: participants.map((p) => p.id) } },
+        select: { participantId: true, tuteeId: true },
+      });
+      const pinnedByParticipant = new Map(
+        pinned.map((row) => [row.participantId, row.tuteeId]),
+      );
+      for (const participant of participants) {
+        const pinnedId = pinnedByParticipant.get(participant.id);
+        if (
+          lookupIds.has(participant.tuteeId) ||
+          (pinnedId && lookupIds.has(pinnedId))
+        ) {
+          lookupIds.add(participant.tuteeId);
+          if (pinnedId) lookupIds.add(pinnedId);
+        }
+      }
+    }
+  }
+  const excuse = await tx.sessionTuteeExcuse.findFirst({
+    where: {
+      cohortId,
+      tuteeId: { in: [...lookupIds] },
+    },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+  return excuse?.id ?? null;
 }
 
 /** Shared correction writer: caller supplies current management authority; this
@@ -299,7 +564,7 @@ export async function correctAttendance(
         flags: true,
         planningCohort: { select: { startMin: true, endMin: true } },
         timeSlot: { select: { startMin: true, endMin: true } },
-        pairing: { select: { startMin: true, endMin: true } },
+        pairing: { select: { startMin: true, endMin: true, subject: true } },
       },
     });
     const primary = before.find((s) => s.id === primaryId)!;
@@ -363,30 +628,44 @@ export async function correctAttendance(
         tutees,
       },
     });
+    const dateChanged =
+      primary.date.toISOString().slice(0, 10) !==
+      input.date.toISOString().slice(0, 10);
     const timeChanged =
       primary.date.getTime() !== input.date.getTime() ||
       primary.startMin !== input.startMin ||
       primary.endMin !== input.endMin;
+    const primaryCohortId =
+      primary.planningCohortId ??
+      before.find((session) => session.planningCohortId)?.planningCohortId ??
+      null;
+    const blockPairingIds = [
+      ...new Set(
+        before
+          .map((session) => session.pairingId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
     // Preserve the ability to correct old overlapping data without moving its window;
-    // new overlaps need the existing block corrected rather than another credit.
-    // Non-held 00:00–00:00 records never collide with other sessions on the day.
-    if (timeChanged && !(input.startMin === 0 && input.endMin === 0)) {
-      const dayStart = new Date(
-        `${input.date.toISOString().slice(0, 10)}T00:00:00Z`,
-      );
-      const overlap = await tx.session.findFirst({
-        where: {
-          tutorId: primary.tutorId,
-          id: { notIn: before.map((session) => session.id) },
-          date: {
-            gte: dayStart,
-            lt: new Date(dayStart.getTime() + 24 * 60 * 60 * 1000),
-          },
-          startMin: { lt: input.endMin },
-          endMin: { gt: input.startMin },
-        },
-        select: { id: true },
+    // new overlaps (including symmetric 00:00–00:00 same-pairing collisions) need the
+    // existing block corrected rather than another credit.
+    if (timeChanged) {
+      const overlapWhere = buildAttendanceCorrectionOverlapWhere({
+        tutorId: primary.tutorId,
+        excludeSessionIds: before.map((session) => session.id),
+        date: input.date,
+        dateChanged,
+        startMin: input.startMin,
+        endMin: input.endMin,
+        pairingIds: blockPairingIds,
+        planningCohortId: primaryCohortId,
       });
+      const overlap = overlapWhere
+        ? await tx.session.findFirst({
+            where: overlapWhere,
+            select: { id: true },
+          })
+        : null;
       if (overlap)
         throw new TRPCError({
           code: "CONFLICT",
@@ -402,14 +681,44 @@ export async function correctAttendance(
         }
       }
     }
-    for (const tuteeId of [...lockTutees].sort()) {
-      if (typeof tx.studentSurvey?.findUnique === "function") {
+    for (const coTuteeId of await resolveActivePairingCoTuteeIds(tx, [
+      ...lockTutees,
+    ])) {
+      lockTutees.add(coTuteeId);
+    }
+    const sortedLockTutees = [...lockTutees].sort();
+    const surveys: Array<{ tuteeId: string; id: string; email: string }> = [];
+    const surveyTuteeIds = new Set<string>();
+    if (typeof tx.studentSurvey?.findUnique === "function") {
+      for (const tuteeId of sortedLockTutees) {
         const survey = await tx.studentSurvey.findUnique({
           where: { tuteeId },
           select: { id: true, email: true },
         });
-        if (survey) await lockStudentRequestReview(tx, survey);
-        else await lockLegacySignupReview(tx, tuteeId);
+        if (survey) {
+          surveys.push({ tuteeId, id: survey.id, email: survey.email });
+          surveyTuteeIds.add(tuteeId);
+        }
+      }
+    }
+    surveys.sort((left, right) =>
+      left.email !== right.email
+        ? left.email < right.email
+          ? -1
+          : 1
+        : left.id !== right.id
+          ? left.id < right.id
+            ? -1
+            : 1
+          : left.tuteeId.localeCompare(right.tuteeId),
+    );
+    for (const survey of surveys) await lockStudentRequestReview(tx, survey);
+    for (const tuteeId of sortedLockTutees) {
+      if (
+        typeof tx.studentSurvey?.findUnique === "function" &&
+        !surveyTuteeIds.has(tuteeId)
+      ) {
+        await lockLegacySignupReview(tx, tuteeId);
       }
       await lockEntity(tx, `tutee:${tuteeId}`);
     }
@@ -458,9 +767,53 @@ export async function correctAttendance(
         }
         const features = await getFeatures(tx);
         const reviewedAt = new Date();
+        const subjectLabel =
+          [
+            ...new Set(
+              before
+                .map((session) => session.pairing?.subject)
+                .filter((subject): subject is string => Boolean(subject)),
+            ),
+          ].join(" + ") || "Tutoring";
         for (const tt of [...tutees].sort((a, b) =>
           a.tuteeId.localeCompare(b.tuteeId),
         )) {
+          const wasEffectivelyExcused = before.some(
+            (session) =>
+              session.tutorStatus !== "TUTOR_ABSENT" &&
+              session.tutees.some(
+                (row) =>
+                  row.tuteeId === tt.tuteeId && row.status === "EXCUSED_ABSENT",
+              ),
+          );
+          const isNowEffectivelyExcused =
+            input.tutorStatus !== "TUTOR_ABSENT" &&
+            tt.status === "EXCUSED_ABSENT";
+          const cohortExcuseId =
+            primaryCohortId && wasEffectivelyExcused !== isNowEffectivelyExcused
+              ? await resolveCohortExcuseIdForTutee(
+                  tx,
+                  primaryCohortId,
+                  tt.tuteeId,
+                )
+              : null;
+
+          // System-invalidate excess excuse-linked AUTO red cards before creating
+          // any session-linked unexcused card or syncing punishment removal (#1362).
+          if (wasEffectivelyExcused && !isNowEffectivelyExcused) {
+            await reconcileExcuseAutoRedCardOnRevocation(tx, {
+              tuteeId: tt.tuteeId,
+              revokedExcuseId: cohortExcuseId,
+              reason: `Attendance correction: ${explanation}`,
+              now: reviewedAt,
+              excludeCohortId: primaryCohortId ?? undefined,
+              excludeBlockKey: primaryCohortId
+                ? undefined
+                : `block:${primaryId}`,
+              skipRemovalReviewNotice: true,
+            });
+          }
+
           const cardPlan = planAutoAbsenceCardReconciliation({
             tuteeId: tt.tuteeId,
             nextTutorStatus: input.tutorStatus,
@@ -495,6 +848,31 @@ export async function correctAttendance(
                 issuedByTutorId: primary.tutorId,
               },
             });
+
+          // Evaluate excuse-threshold auto red-card awarding when a cohort session
+          // with a tutee excuse row transitions into an effective excused absence.
+          if (
+            !wasEffectivelyExcused &&
+            isNowEffectivelyExcused &&
+            features.DISCIPLINE &&
+            primaryCohortId &&
+            cohortExcuseId
+          ) {
+            await withRecoveryDeliverySource(
+              tx,
+              { entity: "Session", recordId: primaryId },
+              () =>
+                maybeAwardExcuseRedCard(tx, {
+                  excuseId: cohortExcuseId,
+                  cohortId: primaryCohortId,
+                  tuteeId: tt.tuteeId,
+                  subjectLabel,
+                  now: reviewedAt,
+                  deferRemovalSync: true,
+                }),
+            );
+          }
+
           await syncPunishmentRemoval(tx, tt.tuteeId, {
             prelockedProfiles: true,
           });

@@ -45,6 +45,7 @@ import {
 import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
 import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
+import { invalidateSessionPlansForPairings } from "~/server/session-planning";
 
 import {
   AUDIT_LOG_SUMMARY_SELECT,
@@ -630,6 +631,12 @@ export async function applyUndo(
               },
             });
             await releaseDisbandedPairingReservations(tx, affectedPairingIds);
+            await invalidateSessionPlansForPairings(
+              tx,
+              affectedPairingIds,
+              new Date(),
+              { prelockedUsers: true },
+            );
           }
         }
         return true;
