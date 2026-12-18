@@ -309,6 +309,20 @@ describe("sessionPlanning.pollFingerprint live-poll rate-limit gating", () => {
     expect(capturedSql).not.toContain("retiredUserId");
     expect(capturedSql).not.toContain("ownerUserId");
 
+    // #1374: cohortPastTuteeExcuseCutoffCount must compare timestamptz against a single
+    // resolved cutoff instant (`AT TIME ZONE sp."timeZone"`), never projecting `${now}`
+    // into a naive local wall-clock timestamp that jumps backwards on DST fall-back.
+    expect(capturedSql).not.toMatch(
+      /::timestamptz\s+AT\s+TIME\s+ZONE\s+sp\."timeZone"/i,
+    );
+    expect(capturedSql).toContain(
+      '>= ((c.date::date - tc."tuteeSessionExcuseCutoffDays" + 1)::timestamp',
+    );
+    expect(capturedSql).toContain(
+      '+ make_interval(mins => tc."tuteeSessionExcuseCutoffMinutes"))',
+    );
+    expect(capturedSql).toContain('AT TIME ZONE sp."timeZone"');
+
     // Parse every Prisma model and its fields from prisma/schema.prisma.
     const schema = readFileSync(
       resolve(process.cwd(), "prisma/schema.prisma"),

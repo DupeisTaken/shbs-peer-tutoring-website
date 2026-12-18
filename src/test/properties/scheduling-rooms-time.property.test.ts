@@ -46,6 +46,8 @@ import {
   defaultTutorAttendanceStatus,
   isEffectiveTuteeExcuse,
   planExcuseAutoRedCard,
+  resolveLocalWallClockToUtc,
+  resolveTuteeExcuseCutoff,
   selectAutoExcuseCardsToInvalidateOnRevocation,
   tuteeExcuseCutoffDateKey,
   type TuteeExcuseCountRecord,
@@ -5004,23 +5006,25 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
             now,
             policy,
           );
+          const resolved = resolveTuteeExcuseCutoff(startsAt, policy);
           if (cutoffDays === 0) {
+            expect(resolved.inclusive).toBe(false);
+            expect(resolved.cutoffAt.getTime()).toBe(startsAt.getTime());
             expect(onTime).toBe(now.getTime() < startsAt.getTime());
           } else {
-            const wall = programWallClock(now, timeZone);
-            if (wall.dateKey < cutoffDate) {
-              expect(onTime).toBe(true);
-            } else if (wall.dateKey > cutoffDate) {
-              expect(onTime).toBe(false);
-            } else if (!cutoffTimeEnabled) {
-              expect(onTime).toBe(true);
-            } else {
-              const expectedOnTime =
-                wall.minuteOfDay < cutoffMinutes ||
-                (wall.minuteOfDay === cutoffMinutes &&
-                  wall.second === 0 &&
-                  wall.millisecond === 0);
-              expect(onTime).toBe(expectedOnTime);
+            expect(resolved.inclusive).toBe(cutoffTimeEnabled);
+            expect(onTime).toBe(
+              resolved.inclusive
+                ? now.getTime() <= resolved.cutoffAt.getTime()
+                : now.getTime() < resolved.cutoffAt.getTime(),
+            );
+            // Cutoff instant matches the local cutoff date/time (or next-day 00:00) outside DST gaps.
+            if (!cutoffTimeEnabled) {
+              const wallBefore = programWallClock(
+                new Date(resolved.cutoffAt.getTime() - 1),
+                timeZone,
+              );
+              expect(wallBefore.dateKey <= cutoffDate || wallBefore.dateKey === addPlanningDays(cutoffDate, 1)).toBe(true);
             }
           }
           expect(classified).toEqual(
@@ -5157,6 +5161,74 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
           expect(cardCount - revokedSet.size).toBeLessThanOrEqual(
             Math.floor(remaining / threshold),
           );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // #1374: DST monotonicity & PostgreSQL AT TIME ZONE parity across spring-forward gaps,
+    // fall-back repeated hours, midnight-DST zones, and negative-DST zones.
+    const dstTransitionCases = [
+      { timeZone: "America/New_York", cutoffDate: "2026-11-01", anchorUtc: "2026-11-01T06:00:00.000Z" },
+      { timeZone: "America/New_York", cutoffDate: "2026-03-08", anchorUtc: "2026-03-08T07:00:00.000Z" },
+      { timeZone: "Europe/London", cutoffDate: "2026-10-25", anchorUtc: "2026-10-25T01:00:00.000Z" },
+      { timeZone: "Europe/Dublin", cutoffDate: "2026-10-25", anchorUtc: "2026-10-25T01:00:00.000Z" },
+      { timeZone: "Europe/Dublin", cutoffDate: "2026-03-29", anchorUtc: "2026-03-29T01:00:00.000Z" },
+      { timeZone: "America/Havana", cutoffDate: "2026-10-31", anchorUtc: "2026-11-01T05:00:00.000Z" },
+      { timeZone: "America/Santiago", cutoffDate: "2026-09-05", anchorUtc: "2026-09-06T04:00:00.000Z" },
+      { timeZone: "America/Santiago", cutoffDate: "2026-04-04", anchorUtc: "2026-04-05T03:00:00.000Z" },
+      { timeZone: "Pacific/Chatham", cutoffDate: "2026-09-27", anchorUtc: "2026-09-26T14:00:00.000Z" },
+      { timeZone: "Pacific/Chatham", cutoffDate: "2026-04-05", anchorUtc: "2026-04-04T14:00:00.000Z" },
+    ] as const;
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...dstTransitionCases),
+        fc.integer({ min: 0, max: 3 }),
+        fc.boolean(),
+        fc.integer({ min: 0, max: 1439 }),
+        fc.integer({ min: -4 * 3_600_000, max: 4 * 3_600_000 }),
+        fc.integer({ min: 0, max: 4 * 3_600_000 }),
+        (scenario, cutoffDays, cutoffTimeEnabled, cutoffMinutes, offset1Ms, deltaMs) => {
+          const sessionDate = addPlanningDays(scenario.cutoffDate, Math.max(1, cutoffDays));
+          const startsAt = new Date(Date.parse(scenario.anchorUtc) + Math.max(1, cutoffDays) * 86_400_000);
+          const policy = {
+            cutoffDays,
+            cutoffTimeEnabled,
+            cutoffMinutes,
+            timeZone: scenario.timeZone,
+            sessionDate,
+          };
+          const t1 = new Date(Date.parse(scenario.anchorUtc) + offset1Ms);
+          const t2 = new Date(t1.getTime() + deltaMs);
+
+          const before1 = canSelfExcuseBeforeCutoff(startsAt, t1, policy);
+          const before2 = canSelfExcuseBeforeCutoff(startsAt, t2, policy);
+          // Strict monotonicity in UTC: once past cutoff, never flips back to on-time.
+          if (!before1) {
+            expect(before2).toBe(false);
+          }
+
+          // Exact single-instant boundary flip around resolveTuteeExcuseCutoff.
+          const { cutoffAt, inclusive } = resolveTuteeExcuseCutoff(startsAt, policy);
+          expect(
+            canSelfExcuseBeforeCutoff(startsAt, new Date(cutoffAt.getTime() - 1), policy),
+          ).toBe(true);
+          expect(canSelfExcuseBeforeCutoff(startsAt, cutoffAt, policy)).toBe(inclusive);
+          expect(
+            canSelfExcuseBeforeCutoff(startsAt, new Date(cutoffAt.getTime() + 1), policy),
+          ).toBe(false);
+
+          // resolveLocalWallClockToUtc produces a valid finite instant for every minute of a DST day.
+          if (cutoffDays > 0 && cutoffTimeEnabled) {
+            const resolved = resolveLocalWallClockToUtc(
+              scenario.cutoffDate,
+              cutoffMinutes,
+              scenario.timeZone,
+            );
+            expect(Number.isFinite(resolved.getTime())).toBe(true);
+            expect(resolved.getTime()).toBe(cutoffAt.getTime());
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

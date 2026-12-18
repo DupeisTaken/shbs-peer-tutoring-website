@@ -251,15 +251,17 @@ export async function readSchedulePollFingerprint(
               OR (
                 tc."tuteeSessionExcuseCutoffDays" > 0
                 AND NOT tc."tuteeSessionExcuseCutoffTimeEnabled"
-                AND (${now}::timestamptz AT TIME ZONE sp."timeZone")::date
-                    > (c.date::date - tc."tuteeSessionExcuseCutoffDays")
+                AND ${now}::timestamptz
+                    >= ((c.date::date - tc."tuteeSessionExcuseCutoffDays" + 1)::timestamp
+                        AT TIME ZONE sp."timeZone")
               )
               OR (
                 tc."tuteeSessionExcuseCutoffDays" > 0
                 AND tc."tuteeSessionExcuseCutoffTimeEnabled"
-                AND (${now}::timestamptz AT TIME ZONE sp."timeZone")
-                    > ((c.date::date - tc."tuteeSessionExcuseCutoffDays")::timestamp
-                       + make_interval(mins => tc."tuteeSessionExcuseCutoffMinutes"))
+                AND ${now}::timestamptz
+                    > (((c.date::date - tc."tuteeSessionExcuseCutoffDays")::timestamp
+                        + make_interval(mins => tc."tuteeSessionExcuseCutoffMinutes"))
+                       AT TIME ZONE sp."timeZone")
               )
             )
         )::bigint AS "cohortPastTuteeExcuseCutoffCount"

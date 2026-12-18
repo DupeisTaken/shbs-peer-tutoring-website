@@ -393,6 +393,7 @@ it("strips previously selected ratings and excused-absence state when switching 
               name: "Remaining Learner",
               excuse: {
                 id: "ex-1",
+                version: 1,
                 status: "EXCUSED",
                 isLate: false,
                 reason: "Family trip",
