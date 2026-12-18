@@ -1393,7 +1393,8 @@ describe("R5 regression tests: #1384 detachment invalidation, #1386 overlap symm
           color: "RED",
           source: "AUTO",
           reviewStatus: "VALID",
-          reason: "Alias auto red card",
+          reason:
+            "Reached 3 excused absences (auto-issued red card per 3 excused absences).",
           excuseId: secondExcuse.id,
         },
       });
@@ -1443,15 +1444,21 @@ describe("R5 regression tests: #1384 detachment invalidation, #1386 overlap symm
         comments: "Tutor absent",
       });
 
-      // Both loop iterations invalidated one auto RED card each (both now INVALID).
+      // Under milestone-exact accounting (#1388), milestone 6 is invalidated while milestone 3
+      // (earned by the 5 remaining excused absences) stays VALID; valid reds drop 2 -> 1.
       const cardsAfter = await db.disciplinaryCard.findMany({
         where: { excuseId: { in: [firstExcuse.id, secondExcuse.id] } },
-        select: { reviewStatus: true },
+        select: { excuseId: true, reviewStatus: true },
       });
       expect(cardsAfter).toHaveLength(2);
-      expect(cardsAfter.every((c) => c.reviewStatus === "INVALID")).toBe(true);
+      expect(
+        cardsAfter.find((c) => c.excuseId === firstExcuse.id)?.reviewStatus,
+      ).toBe("INVALID");
+      expect(
+        cardsAfter.find((c) => c.excuseId === secondExcuse.id)?.reviewStatus,
+      ).toBe("VALID");
 
-      // Reinstatement review notice & audit were deduplicated to exactly 1 despite 2 invalidations.
+      // Reinstatement review notice & audit were emitted once across both consolidated aliases.
       const adminNotices = await db.notification.findMany({
         where: {
           userId: "user-admin",
