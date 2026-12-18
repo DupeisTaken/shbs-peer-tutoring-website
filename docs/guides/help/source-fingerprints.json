@@ -1,7 +1,7 @@
 {
   "baselineRevision": "8540496ad9f7c9e64c436270e5e466724c58bb81",
-  "reviewedAt": "2026-12-18T15:01:52.718Z",
-  "reviewNote": "Reviewed Help guides for Round-5 docs/help fixes (#1352, #1353, #1354, #1355, #1397) and PR #1408 UI hardening",
+  "reviewedAt": "2026-12-18T15:32:49.717Z",
+  "reviewNote": "Reviewed Help guides for Round-5 docs/help fixes (#1352, #1353, #1354, #1355, #1397) and PR #1409 admin lock hardening",
   "files": {
     "messages/en.json": "fd21771d91e15d118459120d885bb1d68b07a70362c44e69745602d181726fe1",
     "messages/zh.json": "88d2f22f2455df9128c7f5f01c3bdb221cdc11f4a8fb3f454a847a7952217243",
@@ -222,7 +222,7 @@
     "src/server/account-directory.ts": "b25868c0855cb31f116cdd268f213c5f08c3bfd20c8a6295de767407a13b7b4b",
     "src/server/account-profile.ts": "4139a9bd22049ac66f22684c9f79e26b9a6f0e8b1ac49c3feb95cdc3493af545",
     "src/server/api/routers/account.ts": "50bc6e82fea2e3e7a48efbd3873cb687e804b969d8eae5ba740c0bca21b4b114",
-    "src/server/api/routers/admin.ts": "bfa8747b51c44b5fc643bd2a3759719f2d33469393b648372deb82db32c25e20",
+    "src/server/api/routers/admin.ts": "ec54fc38b0e704f08defeed7239e33a0db0edabf7e02bd6ec70ae86c3df6898b",
     "src/server/api/routers/application.ts": "31d1dbf40885d73df51035f2f39d7c859de9ebe5d4b64423182d23fc4787e7b7",
     "src/server/api/routers/corrections.ts": "bd28861e669cd27abe4730686c7608ac8662c71b695f4cfad17c9b7400052e16",
     "src/server/api/routers/crew.ts": "ee2fa4ba488daf46f2536a60aa3b0bd4547d03a6eeb4306d1af26f0b6af708e4",
@@ -239,7 +239,7 @@
     "src/server/api/routers/student.ts": "29d4e90f495412fff78c35829323245c6268c7d9b68d4373150d9343f1658bcd",
     "src/server/api/routers/tutor.ts": "d3fb72305cd86e5b9e114de0e9dd9dbaa9012113c1a0f5ec65ab1edb224f3e5b",
     "src/server/api/routers/viewer.ts": "9ca52295138a18878fa87cdb896eb3a3b944e08d6861522a2180e07ad018f2a9",
-    "src/server/approvals.ts": "38df5b7104d90b2768ef9ed97220782e20be5834332b7142a968ddf188eb4843",
+    "src/server/approvals.ts": "3c13be582ddf51edbdee19ca387c7fb2a253448dd908b599895294bca01575ba",
     "src/server/help/account-setup-pdf.ts": "eb7013d9cff925a26611599798013cfe35ed1c1d0bf1230dff190eaec8588b72",
     "src/server/help/assets.ts": "67b7b911bff60fa1db35dede898bcbad711cff031cbfa77b93fcdf521031217c",
     "src/server/help/pdf.ts": "b131333d631bdea9aac60e929a75ac175832d94ef9708009fc9ed1767a695028",
