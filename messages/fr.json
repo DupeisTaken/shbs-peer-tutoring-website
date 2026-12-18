@@ -20,7 +20,7 @@
     "allFlow": "Tous doivent accepter le dernier horaire. Chaque personne peut refuser une fois en proposant une alternative. Un ancien accord ne vaut pas pour un nouvel horaire. Une reprogrammation individuelle est ensuite possible.",
     "viewSessions": "Voir les séances datées",
     "explicitBy": "Un accord explicite est requis avant le {deadline}. Le silence ne vaut pas acceptation de cette proposition.",
-    "reload": "Recharger les données actuelles et abandonner ce brouillon",
+    "reload": "Recharger et abandonner ce brouillon",
     "messageUnavailable": "La messagerie directe est indisponible pour cette séance. Vérifiez vos droits ou contactez la gestion.",
     "calendarSubscription": "Abonnement au calendrier",
     "calendarHelp": "Abonnez-vous aux séances en lecture seule dans votre calendrier. Les mises à jour peuvent être retardées ; ce portail fait foi.",
