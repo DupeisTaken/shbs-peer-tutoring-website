@@ -315,6 +315,144 @@ it("includes every client translation namespace reachable from signed-in non-adm
     reach: en.admin.requests.reach,
     missingPhoneHint: en.admin.requests.missingPhoneHint,
   });
+
+  // Retain the tiny admin.meetings status leaves used by TutorMeetings on /dashboard and /schedule (#1363).
+  const signedInMeetings = (
+    signedIn.admin as Record<string, Record<string, unknown>> | undefined
+  )?.meetings;
+  expect(signedInMeetings).toEqual({
+    exempt: en.admin.meetings.exempt,
+    status: en.admin.meetings.status,
+  });
+});
+
+it("retains all admin.meetings and sibling non-admin signed-in admin.* leaves across all 8 bundled catalogs while stripping admin-only meeting keys (#1363)", () => {
+  const requiredSignedInAdminPaths = [
+    "admin.meetings.exempt",
+    "admin.meetings.status.present",
+    "admin.meetings.status.excusedAbsent",
+    "admin.meetings.status.unexcusedAbsent",
+    "admin.meetings.status.exempt",
+    "admin.users.roles.ADMIN",
+    "admin.cards.reviewStatus.VALID",
+    "admin.adjustments.typeLabel.EXTRA",
+    "admin.interventions.confirmOverturnTitle",
+    "admin.interventions.confirmOverturn",
+    "admin.interventions.confirmRejectAppealTitle",
+    "admin.interventions.confirmRejectAppeal",
+    "admin.requests.contactHeading",
+    "admin.requests.phone",
+    "admin.requests.reach",
+    "admin.requests.missingPhoneHint",
+  ] as const;
+
+  const strippedMeetingPaths = [
+    "admin.meetings.title",
+    "admin.meetings.create",
+    "admin.meetings.delete",
+    "admin.meetings.saveAttendance",
+    "admin.meetings.correctAttendance",
+    "admin.meetings.markAllPresent",
+  ] as const;
+
+  for (const [locale, catalog] of ALL_BUNDLED_CATALOGS) {
+    const full = catalog as unknown as AbstractIntlMessages;
+    const signedIn = pickSignedInClientMessages(full);
+
+    for (const keyPath of requiredSignedInAdminPaths) {
+      const expected = getNestedMessage(full, keyPath);
+      expect(expected, `${locale}: expected ${keyPath} in catalog`).toBeDefined();
+      expect(
+        getNestedMessage(signedIn, keyPath),
+        `${locale}: missing ${keyPath} in signed-in bundle`,
+      ).toEqual(expected);
+    }
+
+    for (const strippedPath of strippedMeetingPaths) {
+      expect(
+        getNestedMessage(signedIn, strippedPath),
+        `${locale}: ${strippedPath} must stay stripped`,
+      ).toBeUndefined();
+    }
+  }
+
+  // Static import-graph check: every `admin.*` leaf or scoped prefix referenced by a non-admin
+  // signed-in client component must resolve inside `pickSignedInClientMessages(en)`.
+  const nonAdminEntries = walkAppEntries(
+    path.join(ROOT, "src/app"),
+    new Set(["(admin)", "my-account", "ui-gallery", "api"]),
+  );
+  const skipFiles = new Set([
+    "src/app/student/personal-view.tsx",
+    "src/app/_components/save-notifications.tsx",
+    "src/app/_components/management-actions.tsx",
+  ]);
+  const visited = new Set<string>();
+  const queue = nonAdminEntries.filter((entry) =>
+    fs.existsSync(path.join(ROOT, entry)),
+  );
+  const referencedAdminPaths = new Set<string>();
+
+  while (queue.length > 0) {
+    const file = queue.shift()!;
+    if (visited.has(file) || skipFiles.has(file)) continue;
+    visited.add(file);
+    const src = fs.readFileSync(path.join(ROOT, file), "utf8");
+    const isClient = /^["']use client["']/m.test(src.slice(0, 200));
+
+    if (isClient) {
+      for (const match of src.matchAll(
+        /(\w+)\s*=\s*useTranslations\(([^)]*)\)/g,
+      )) {
+        const varName = match[1]!;
+        const arg = match[2]!.trim().replace(/^["']|["']$/g, "");
+        if (arg === "admin" || arg.startsWith("admin.")) {
+          referencedAdminPaths.add(arg);
+          const callRe = new RegExp(
+            `\\b${varName}(?:\\.\\w+)?\\(\\s*([^)]+)\\)`,
+            "g",
+          );
+          for (const call of src.matchAll(callRe)) {
+            for (const lit of call[1]!.matchAll(
+              /["'`]([a-zA-Z0-9_.-]+)["'`]/g,
+            )) {
+              const candidate = `${arg}.${lit[1]!}`;
+              if (getNestedMessage(en, candidate) !== undefined) {
+                referencedAdminPaths.add(candidate);
+              }
+            }
+          }
+        } else if (!arg) {
+          const callRe = new RegExp(
+            `\\b${varName}(?:\\.\\w+)?\\(\\s*([^)]+)\\)`,
+            "g",
+          );
+          for (const call of src.matchAll(callRe)) {
+            for (const lit of call[1]!.matchAll(
+              /["'`](admin\.[a-zA-Z0-9_.-]+)["'`]/g,
+            )) {
+              referencedAdminPaths.add(lit[1]!);
+            }
+          }
+        }
+      }
+    }
+
+    for (const imp of src.matchAll(
+      /(?:from|import)\s*\(?\s*["']([^"']+)["']/g,
+    )) {
+      const target = resolveImport(file, imp[1]!);
+      if (target && !visited.has(target) && !skipFiles.has(target)) {
+        queue.push(target);
+      }
+    }
+  }
+
+  const signedInEn = pickSignedInClientMessages(en);
+  const missingAdminPaths = [...referencedAdminPaths]
+    .filter((keyPath) => getNestedMessage(signedInEn, keyPath) === undefined)
+    .sort();
+  expect(missingAdminPaths).toEqual([]);
 });
 
 it("reconstructs the full catalog in AdminLayout and keeps TuteeLayout semester override tiny", () => {

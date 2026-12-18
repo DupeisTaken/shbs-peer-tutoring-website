@@ -1,6 +1,7 @@
 "use client";
 import { useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { isNoActualSession } from "~/lib/attendance-submission";
 import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
@@ -39,6 +40,7 @@ const minutes = (value: string) => {
 
 /** A merged block is corrected as one unit. Server derives totals and reconciles consequences. */
 export function AttendanceCorrection({ id }: { id: string }) {
+  const locale = useLocale();
   const t = useTranslations("corrections");
   const [open, setOpen] = useState(true);
   const [closeRequested, setCloseRequested] = useState(false);
@@ -146,7 +148,11 @@ export function AttendanceCorrection({ id }: { id: string }) {
           }}
         />
       )}
-      {expanded && records.error && <p role="alert">{records.error.message}</p>}
+      {expanded && records.error && (
+        <p role="alert" className="mt-2 text-sm text-red-600">
+          {localizeAccountError(records.error.message, locale)}
+        </p>
+      )}
     </details>
   );
 }
@@ -181,6 +187,7 @@ function AttendanceCorrectionForm({
   onSubmit: (payload: AttendanceMutationInput) => void;
   onReload: () => Promise<void>;
 }) {
+  const locale = useLocale();
   const t = useTranslations("corrections");
   const attendanceText = useTranslations("tutor.attendance");
   const common = useTranslations();
@@ -644,7 +651,7 @@ function AttendanceCorrectionForm({
               </p>
             ) : (
               <p role="alert" className="text-sm text-red-600">
-                {saveError.message}
+                {localizeAccountError(saveError.message, locale)}
               </p>
             ))}
         </div>
