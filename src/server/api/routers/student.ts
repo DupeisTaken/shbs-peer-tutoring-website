@@ -52,6 +52,11 @@ import { safeAuditSnapshot } from "~/server/audit/evidence";
 
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { getProgramTimingSettings } from "~/server/program/timing-settings";
+import {
+  readSessionRefreshSchedules,
+  sessionRefreshSuppressed,
+  type SessionRefreshSchedule,
+} from "~/server/session-planning/refresh-boundary";
 import { programDateKey, programDayEnd } from "~/lib/program-time";
 import { DEFAULT_TIME_ZONE } from "~/i18n/config";
 import {
@@ -712,11 +717,16 @@ export const studentRouter = createTRPCRouter({
             supersededPairingIds(tx, candidates),
             getProgramTimingSettings(tx),
             owned.length && typeof tx.sessionTuteeExcuse?.findMany === "function"
-              ? executionSourceIdsBatch(tx, "TUTEE", owned).then((sourceMap) => {
+              ? Promise.all([
+                  executionSourceIdsBatch(tx, "TUTEE", owned),
+                  typeof tx.scheduledProgramRefresh?.findMany === "function"
+                    ? readSessionRefreshSchedules(tx)
+                    : Promise.resolve(new Map<string, SessionRefreshSchedule>()),
+                ]).then(async ([sourceMap, refreshSchedules]) => {
                   const excuseTuteeIds = [
                     ...new Set([...owned, ...[...sourceMap.values()].flat()]),
                   ];
-                  return tx.sessionTuteeExcuse.findMany({
+                  const rows = await tx.sessionTuteeExcuse.findMany({
                     where: {
                       tuteeId: { in: excuseTuteeIds },
                       status: {
@@ -736,7 +746,6 @@ export const studentRouter = createTRPCRouter({
                       },
                     },
                     orderBy: [{ cohort: { startsAt: "desc" } }, { id: "desc" }],
-                    take: 20,
                     select: {
                       id: true,
                       cohortId: true,
@@ -753,6 +762,7 @@ export const studentRouter = createTRPCRouter({
                           endsAt: true,
                           plan: {
                             select: {
+                              termId: true,
                               assignments: { select: { subject: true } },
                               tutor: { select: { englishName: true } },
                             },
@@ -761,6 +771,17 @@ export const studentRouter = createTRPCRouter({
                       },
                     },
                   });
+                  const now = new Date();
+                  return rows
+                    .filter(
+                      (row) =>
+                        !sessionRefreshSuppressed(
+                          row.cohort,
+                          refreshSchedules.get(row.cohort.plan.termId),
+                          now,
+                        ),
+                    )
+                    .slice(0, 20);
                 })
               : Promise.resolve([]),
           ]);

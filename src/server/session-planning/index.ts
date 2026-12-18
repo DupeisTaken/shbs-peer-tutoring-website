@@ -4902,6 +4902,7 @@ function projectAgendaCohort(
     if (!excuse || excuse.status === "CANCELLED") return null;
     return {
       id: excuse.id,
+      version: excuse.version,
       status: excuse.status,
       isLate: excuse.isLate,
       reason: excuse.reason,
