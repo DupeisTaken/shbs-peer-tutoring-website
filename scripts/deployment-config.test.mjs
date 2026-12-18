@@ -268,6 +268,11 @@ test("runner stage stays consolidated to 3 layers with zero duplicate overlays",
     3,
     `Expected exactly 3 runner filesystem layers (OS setup, dependencies, consolidated app), got ${layerCommands.length}`,
   );
+  assert.match(
+    layerCommands[0],
+    /^RUN\s+apk\s+upgrade\s+--no-cache\s+&&\s+apk\s+add\s+--no-cache\s+openssl(?:\s|$)/,
+    "runner OS setup layer must apply upstream Alpine security upgrades before installing OpenSSL in one layer",
+  );
   assert.ok(!runner.includes("/app/src/server/history-row-ownership.ts"));
   assert.doesNotMatch(runner, /^COPY\s+--from=build\b[^\r\n]*\/app\/(?:src|scripts)\//m);
   assert.ok(!runner.includes("chmod +x ./entrypoint.sh"));
