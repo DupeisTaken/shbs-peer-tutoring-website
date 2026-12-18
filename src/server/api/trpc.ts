@@ -592,6 +592,9 @@ export const protectedProcedure = t.procedure
         "crew.requestReentry",
         "student.acceptPolicy",
         "studentWorkflow.acceptPolicy",
+        "sessionPlanning.excuseTuteeSession",
+        "sessionPlanning.cancelTuteeSessionExcuse",
+        "sessionPlanning.reviewTuteeSessionExcuse",
       ].includes(path)
     )
       throw new TRPCError({ code: "FORBIDDEN", message: "School departure is confirmed. Ask Admin or Head to review your return." });
@@ -617,6 +620,9 @@ export const protectedProcedure = t.procedure
       "studentWorkflow.abortReceipt",
       "studentWorkflow.applySubjectDrop",
       "studentWorkflow.reopenDroppedSubject",
+      "sessionPlanning.tuteeExcuseSummary",
+      "sessionPlanning.excuseTuteeSession",
+      "sessionPlanning.cancelTuteeSessionExcuse",
     ]);
     if (tuteeOperations.has(path)) {
       if (account.role === "VIEWER" || (!account.tuteeMember && !access.departed))

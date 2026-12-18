@@ -269,13 +269,21 @@ export const sessionPlanningRouter = createTRPCRouter({
       z.object({
         cohortId: z.string().min(1),
         reason: z.string().trim().min(1).max(500),
+        expectedCohortVersion: z.number().int().positive(),
+        expectedExcuseVersion: z.number().int().positive().nullable(),
       }),
     )
     .mutation(({ ctx, input }) =>
       excuseTuteeSession(ctx.db, { id: ctx.session.user.id }, input),
     ),
   cancelTuteeSessionExcuse: protectedProcedure
-    .input(z.object({ cohortId: z.string().min(1) }))
+    .input(
+      z.object({
+        cohortId: z.string().min(1),
+        expectedCohortVersion: z.number().int().positive(),
+        expectedExcuseVersion: z.number().int().positive(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       cancelTuteeSessionExcuse(ctx.db, { id: ctx.session.user.id }, input),
     ),
@@ -285,6 +293,8 @@ export const sessionPlanningRouter = createTRPCRouter({
         excuseId: z.string().min(1),
         decision: z.enum(["APPROVE", "REJECT"]),
         note: z.string().trim().max(500).optional(),
+        expectedVersion: z.number().int().positive(),
+        expectedCohortVersion: z.number().int().positive(),
       }),
     )
     .mutation(({ ctx, input }) =>

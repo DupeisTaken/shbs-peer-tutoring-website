@@ -3,10 +3,12 @@ import {
   classifyTuteeExcuseSubmission,
   countEffectiveExcusedAbsenceKeys,
   filterPlanSubjectsForTutees,
+  formatExcuseAutoRedCardReason,
   isActiveTuteeExcuse,
   isEffectiveTuteeExcuse,
   planExcuseAutoRedCard,
   selectAutoExcuseCardsToInvalidateOnRevocation,
+  type AutoExcuseCardSnapshot,
   type PlanAssignmentSubjectSource,
   type PlanContinuationMemberSource,
   type TuteeExcuseCountRecord,
@@ -28,12 +30,19 @@ import {
   notifyTutors,
   notifyUsers,
 } from "~/server/notifications/create";
-import { lockPolicy, requirePolicy } from "~/server/policy-acceptance";
+import {
+  findAccountPolicy,
+  lockPolicy,
+  requirePolicy,
+} from "~/server/policy-acceptance";
 import { getFeatures } from "~/server/program/features";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { requireSchoolParticipation } from "~/server/school-departure";
-import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
+import {
+  participantSourceRestrictions,
+  requireParticipantSourceParticipation,
+} from "~/server/participant-source-restrictions";
 import { ownedStudentIds } from "~/server/student-ownership";
 import {
   executionParticipantId,
@@ -59,9 +68,28 @@ import { notificationTuteeRecipients } from "./notification-recipients";
 import {
   readSessionRefreshSchedules,
   sessionRefreshSuppressed,
+  type SessionRefreshSchedule,
 } from "./refresh-boundary";
 
 type Actor = { id: string; tutorId?: string | null };
+
+const STALE_SESSION_CONFLICT_MESSAGE =
+  "The session changed. Reload before continuing.";
+const EXCUSE_NOT_FOUND_MESSAGE = "Excuse request not found.";
+
+function staleSessionConflict(): never {
+  throw new TRPCError({
+    code: "CONFLICT",
+    message: STALE_SESSION_CONFLICT_MESSAGE,
+  });
+}
+
+function excuseNotFound(): never {
+  throw new TRPCError({
+    code: "NOT_FOUND",
+    message: EXCUSE_NOT_FOUND_MESSAGE,
+  });
+}
 
 async function resolveParticipantExecutionTuteeId(
   tx: TransactionDb,
@@ -193,12 +221,17 @@ async function resolveCohortTuteeCandidates(
 export async function countTuteeEffectiveExcusedAbsences(
   tx: TransactionDb,
   tuteeIds: readonly string[],
-  options?: { excludeCohortId?: string },
+  options?: {
+    excludeCohortId?: string;
+    now?: Date;
+    refreshSchedules?: ReadonlyMap<string, SessionRefreshSchedule>;
+  },
 ): Promise<number> {
   const uniqueIds = [...new Set(tuteeIds)];
   if (uniqueIds.length === 0) return 0;
 
-  const [excuses, sessions] = await Promise.all([
+  const now = options?.now ?? new Date();
+  const [excuses, sessions, refreshSchedules] = await Promise.all([
     typeof tx.sessionTuteeExcuse?.findMany === "function"
       ? tx.sessionTuteeExcuse.findMany({
           where: {
@@ -221,6 +254,13 @@ export async function countTuteeEffectiveExcusedAbsences(
           },
           select: {
             cohortId: true,
+            cohort: {
+              select: {
+                startsAt: true,
+                endsAt: true,
+                plan: { select: { termId: true } },
+              },
+            },
           },
         })
       : Promise.resolve([]),
@@ -252,10 +292,25 @@ export async function countTuteeEffectiveExcusedAbsences(
           },
         })
       : Promise.resolve([]),
+    options?.refreshSchedules
+      ? Promise.resolve(options.refreshSchedules)
+      : typeof tx.scheduledProgramRefresh?.findMany === "function"
+        ? readSessionRefreshSchedules(tx)
+        : Promise.resolve(new Map<string, SessionRefreshSchedule>()),
   ]);
 
   const records: TuteeExcuseCountRecord[] = [];
   for (const row of excuses) {
+    if (
+      row.cohort &&
+      sessionRefreshSuppressed(
+        row.cohort,
+        refreshSchedules.get(row.cohort.plan.termId),
+        now,
+      )
+    ) {
+      continue;
+    }
     records.push({
       key: `cohort:${row.cohortId}`,
       kind: "EXCUSED",
@@ -279,6 +334,49 @@ export async function countTuteeEffectiveExcusedAbsences(
 }
 
 /**
+ * Load all relevant auto-issued excuse red cards across `tuteeIds` (excluding
+ * system-invalidated cards and unrelated unexcused-absence auto cards where `excuseId` is null).
+ */
+async function readAutoExcuseCardSnapshots(
+  tx: TransactionDb,
+  tuteeIds: readonly string[],
+): Promise<AutoExcuseCardSnapshot[]> {
+  const uniqueIds = [...new Set(tuteeIds)];
+  if (
+    uniqueIds.length === 0 ||
+    typeof tx.disciplinaryCard?.findMany !== "function"
+  ) {
+    return [];
+  }
+  const rows = await tx.disciplinaryCard.findMany({
+    where: {
+      tuteeId: { in: uniqueIds },
+      source: "AUTO",
+      color: "RED",
+      excuseId: { not: null },
+      OR: [
+        { reviewStatus: { not: "INVALID" } },
+        { reviewedById: { not: null } },
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: {
+      id: true,
+      excuseId: true,
+      reviewStatus: true,
+      reviewedById: true,
+      reason: true,
+      createdAt: true,
+    },
+  });
+  return rows.flatMap((row) =>
+    typeof row.excuseId === "string"
+      ? [{ ...row, excuseId: row.excuseId }]
+      : [],
+  );
+}
+
+/**
  * Evaluate whether a newly effective tutee self-excuse crossed a configured multiple
  * of excused absences (default 3) and, if so, auto-issue 1 VALID RED DisciplinaryCard
  * linked to `excuseId`, notify the tutee, and optionally run `syncPunishmentRemoval`.
@@ -293,6 +391,7 @@ export async function maybeAwardExcuseRedCard(
     now: Date;
     /** Set true when caller runs `syncPunishmentRemoval` later in the same transaction. */
     deferRemovalSync?: boolean;
+    refreshSchedules?: ReadonlyMap<string, SessionRefreshSchedule>;
   },
 ): Promise<{
   redCardAwarded: boolean;
@@ -312,34 +411,21 @@ export async function maybeAwardExcuseRedCard(
   );
   const tuteeIds = await executionSourceIds(tx, "TUTEE", canonicalTuteeId);
 
-  const previousExcusedCount = await countTuteeEffectiveExcusedAbsences(
-    tx,
-    tuteeIds,
-    { excludeCohortId: params.cohortId },
-  );
-
-  // An existing card for this excuse counts as already awarded unless it was
-  // system-invalidated (reviewedById === null) when a prior excuse was cancelled.
-  const existingForExcuse =
-    typeof tx.disciplinaryCard?.findFirst === "function"
-      ? await tx.disciplinaryCard.findFirst({
-          where: {
-            excuseId: params.excuseId,
-            OR: [
-              { reviewStatus: { not: "INVALID" } },
-              { reviewedById: { not: null } },
-            ],
-          },
-          select: { id: true },
-        })
-      : null;
+  const [previousExcusedCount, existingAutoExcuseCards] = await Promise.all([
+    countTuteeEffectiveExcusedAbsences(tx, tuteeIds, {
+      excludeCohortId: params.cohortId,
+      now: params.now,
+      refreshSchedules: params.refreshSchedules,
+    }),
+    readAutoExcuseCardSnapshots(tx, tuteeIds),
+  ]);
 
   const plan = planExcuseAutoRedCard({
     previousExcusedCount,
     threshold,
     disciplineEnabled: features.DISCIPLINE,
     alreadyEffective: false,
-    alreadyAwardedForExcuse: Boolean(existingForExcuse),
+    existingAutoExcuseCards,
   });
 
   if (!plan.shouldAwardRedCard) {
@@ -357,7 +443,7 @@ export async function maybeAwardExcuseRedCard(
       color: "RED",
       source: "AUTO",
       reviewStatus: "VALID",
-      reason: `Reached ${plan.nextExcusedCount} excused absences (auto-issued red card per ${threshold} excused absences).`,
+      reason: formatExcuseAutoRedCardReason(plan.nextExcusedCount, threshold),
       excuseId: params.excuseId,
       sessionId: null,
       issuedByTutorId: null,
@@ -413,6 +499,7 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
     reason: string;
     now: Date;
     excludeCohortId?: string;
+    refreshSchedules?: ReadonlyMap<string, SessionRefreshSchedule>;
   },
 ): Promise<number> {
   if (typeof tx.disciplinaryCard?.findMany !== "function") return 0;
@@ -427,34 +514,54 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
   );
   const tuteeIds = await executionSourceIds(tx, "TUTEE", canonicalTuteeId);
 
-  const [remainingExcusedCount, validAutoCards] = await Promise.all([
-    countTuteeEffectiveExcusedAbsences(tx, tuteeIds, {
-      excludeCohortId: params.excludeCohortId,
-    }),
-    tx.disciplinaryCard.findMany({
-      where: {
-        tuteeId: { in: tuteeIds },
-        source: "AUTO",
-        color: "RED",
-        reviewStatus: "VALID",
-        excuseId: { not: null },
-      },
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      select: {
-        id: true,
-        excuseId: true,
-        createdAt: true,
-      },
-    }),
-  ]);
+  const [remainingExcusedCount, validAutoCards, staffReviewedValidCards] =
+    await Promise.all([
+      countTuteeEffectiveExcusedAbsences(tx, tuteeIds, {
+        excludeCohortId: params.excludeCohortId,
+        now: params.now,
+        refreshSchedules: params.refreshSchedules,
+      }),
+      tx.disciplinaryCard.findMany({
+        where: {
+          tuteeId: { in: tuteeIds },
+          source: "AUTO",
+          color: "RED",
+          reviewStatus: "VALID",
+          reviewedById: null,
+          excuseId: { not: null },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: {
+          id: true,
+          excuseId: true,
+          reviewStatus: true,
+          reviewedById: true,
+          reason: true,
+          createdAt: true,
+        },
+      }),
+      tx.disciplinaryCard.findMany({
+        where: {
+          tuteeId: { in: tuteeIds },
+          source: "AUTO",
+          color: "RED",
+          reviewStatus: "VALID",
+          reviewedById: { not: null },
+          excuseId: { not: null },
+        },
+        select: {
+          reason: true,
+        },
+      }),
+    ]);
 
   const idsToInvalidate = selectAutoExcuseCardsToInvalidateOnRevocation({
     remainingExcusedCount,
     threshold,
-    validAutoExcuseCards: validAutoCards
-      .filter((c): c is { id: string; excuseId: string; createdAt: Date } =>
-        Boolean(c.excuseId),
-      ),
+    validAutoExcuseCards: validAutoCards.flatMap((c) =>
+      typeof c.excuseId === "string" ? [{ ...c, excuseId: c.excuseId }] : [],
+    ),
+    staffReviewedValidCards,
     revokedExcuseId: params.revokedExcuseId,
   });
 
@@ -464,6 +571,7 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
     where: {
       id: { in: idsToInvalidate },
       reviewStatus: "VALID",
+      reviewedById: null,
     },
     data: {
       reviewStatus: "INVALID",
@@ -503,6 +611,7 @@ export async function readTuteeExcuseSummary(
   db: DomainDb,
   actor: Actor,
   input?: { cohortId?: string },
+  now = new Date(),
 ): Promise<TuteeExcuseSummary> {
   return inTransaction(
     db,
@@ -514,12 +623,20 @@ export async function readTuteeExcuseSummary(
           message: "Only active tutees can view absence excuse standing.",
         });
       }
+      if (
+        account.tutorId &&
+        !(await findAccountPolicy(tx, actor.id, "tutee-policy"))
+      ) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "Accept the tutee policy before participating.",
+        });
+      }
       const owned = await ownedStudentIds(tx, actor.id);
       const ownedSet = new Set(owned);
 
       let scopedTuteeIds: string[] = [];
       let alreadyEffectiveOnCohort = false;
-      let existingExcuseId: string | null = null;
 
       if (input?.cohortId) {
         const cohort = await tx.sessionPlanCohort.findUnique({
@@ -543,7 +660,6 @@ export async function readTuteeExcuseSummary(
               alreadyEffectiveOnCohort = isEffectiveTuteeExcuse(
                 existingExcuse?.status,
               );
-              existingExcuseId = existingExcuse?.id ?? null;
               const canonicalId = await executionParticipantId(
                 tx,
                 "TUTEE",
@@ -573,12 +689,13 @@ export async function readTuteeExcuseSummary(
         pastExcusedCount,
         cardGroups,
         recentCards,
-        existingForExcuse,
+        existingAutoExcuseCards,
       ] = await Promise.all([
         getFeatures(tx),
         getProgramTimingSettings(tx),
         countTuteeEffectiveExcusedAbsences(tx, scopedTuteeIds, {
           excludeCohortId: input?.cohortId,
+          now,
         }),
         scopedTuteeIds.length
           ? tx.disciplinaryCard.groupBy({
@@ -608,18 +725,7 @@ export async function readTuteeExcuseSummary(
               },
             })
           : Promise.resolve([]),
-        existingExcuseId && typeof tx.disciplinaryCard?.findFirst === "function"
-          ? tx.disciplinaryCard.findFirst({
-              where: {
-                excuseId: existingExcuseId,
-                OR: [
-                  { reviewStatus: { not: "INVALID" } },
-                  { reviewedById: { not: null } },
-                ],
-              },
-              select: { id: true },
-            })
-          : Promise.resolve(null),
+        readAutoExcuseCardSnapshots(tx, scopedTuteeIds),
       ]);
 
       const counts = {
@@ -645,7 +751,7 @@ export async function readTuteeExcuseSummary(
         threshold,
         disciplineEnabled: features.DISCIPLINE,
         alreadyEffective: alreadyEffectiveOnCohort,
-        alreadyAwardedForExcuse: Boolean(existingForExcuse),
+        existingAutoExcuseCards,
       });
 
       const willAwardRedCard = plan.shouldAwardRedCard;
@@ -678,7 +784,12 @@ export async function readTuteeExcuseSummary(
 export async function excuseTuteeSession(
   db: DomainDb,
   actor: Actor,
-  input: { cohortId: string; reason: string },
+  input: {
+    cohortId: string;
+    reason: string;
+    expectedCohortVersion: number;
+    expectedExcuseVersion: number | null;
+  },
   now = new Date(),
 ) {
   const reason = input.reason.trim();
@@ -735,27 +846,6 @@ export async function excuseTuteeSession(
         message: "Scheduled session not found.",
       });
     }
-    const refreshSchedule = (await readSessionRefreshSchedules(tx)).get(
-      cohort.plan.termId,
-    );
-    if (
-      !cohort.plan.term.active ||
-      cohort.status !== "SCHEDULED" ||
-      cohort.refreshSuppressed ||
-      cohort.sourceInvalidated ||
-      sessionRefreshSuppressed(cohort, refreshSchedule, now)
-    ) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "This session is no longer scheduled.",
-      });
-    }
-    if (cohort.sessions.length > 0) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "Attendance has already been recorded for this session.",
-      });
-    }
 
     const owned = new Set(await ownedStudentIds(tx, actor.id));
     let matchedParticipant: (typeof cohort.participants)[number] | null = null;
@@ -790,6 +880,45 @@ export async function excuseTuteeSession(
     }
     await requireParticipantSourceParticipation(tx, "TUTEE", execTuteeId);
 
+    const existing = cohort.tuteeExcuses.find(
+      (e) => e.tuteeId === matchedParticipant.tuteeId,
+    );
+    if (cohort.version !== input.expectedCohortVersion) {
+      staleSessionConflict();
+    }
+    if (input.expectedExcuseVersion === null) {
+      if (existing && existing.status !== "CANCELLED") {
+        staleSessionConflict();
+      }
+    } else if (
+      !existing ||
+      existing.status === "CANCELLED" ||
+      existing.version !== input.expectedExcuseVersion
+    ) {
+      staleSessionConflict();
+    }
+
+    const refreshSchedules = await readSessionRefreshSchedules(tx);
+    const refreshSchedule = refreshSchedules.get(cohort.plan.termId);
+    if (
+      !cohort.plan.term.active ||
+      cohort.status !== "SCHEDULED" ||
+      cohort.refreshSuppressed ||
+      cohort.sourceInvalidated ||
+      sessionRefreshSuppressed(cohort, refreshSchedule, now)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This session is no longer scheduled.",
+      });
+    }
+    if (cohort.sessions.length > 0) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Attendance has already been recorded for this session.",
+      });
+    }
+
     const timing = await getProgramTimingSettings(tx);
     const classification = classifyTuteeExcuseSubmission(
       cohort.startsAt,
@@ -801,9 +930,6 @@ export async function excuseTuteeSession(
         timeZone: cohort.plan.timeZone,
         sessionDate: cohort.date,
       },
-    );
-    const existing = cohort.tuteeExcuses.find(
-      (e) => e.tuteeId === matchedParticipant.tuteeId,
     );
     if (existing?.status === "REJECTED") {
       throw new TRPCError({
@@ -925,6 +1051,7 @@ export async function excuseTuteeSession(
         tuteeId: execTuteeId,
         subjectLabel: subjects,
         now,
+        refreshSchedules,
       });
       redCardAwarded = cardOutcome.redCardAwarded;
       removedByDiscipline = cardOutcome.removedByDiscipline;
@@ -932,6 +1059,7 @@ export async function excuseTuteeSession(
 
     return {
       id: saved.id,
+      version: saved.version,
       status: saved.status,
       isLate: saved.isLate,
       reason: saved.reason,
@@ -950,7 +1078,11 @@ export async function excuseTuteeSession(
 export async function cancelTuteeSessionExcuse(
   db: DomainDb,
   actor: Actor,
-  input: { cohortId: string },
+  input: {
+    cohortId: string;
+    expectedCohortVersion: number;
+    expectedExcuseVersion: number;
+  },
   now = new Date(),
 ) {
   return inTransaction(db, async (tx) => {
@@ -999,33 +1131,6 @@ export async function cancelTuteeSessionExcuse(
         message: "Scheduled session not found.",
       });
     }
-    const refreshSchedule = (await readSessionRefreshSchedules(tx)).get(
-      cohort.plan.termId,
-    );
-    if (
-      !cohort.plan.term.active ||
-      cohort.status !== "SCHEDULED" ||
-      cohort.refreshSuppressed ||
-      cohort.sourceInvalidated ||
-      sessionRefreshSuppressed(cohort, refreshSchedule, now)
-    ) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "This session is no longer scheduled.",
-      });
-    }
-    if (cohort.sessions.length > 0) {
-      throw new TRPCError({
-        code: "CONFLICT",
-        message: "Attendance has already been recorded for this session.",
-      });
-    }
-    if (now.getTime() >= cohort.startsAt.getTime()) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
-        message: "An excuse cannot be cancelled after the session has started.",
-      });
-    }
 
     const owned = new Set(await ownedStudentIds(tx, actor.id));
     let matchedParticipant: (typeof cohort.participants)[number] | null = null;
@@ -1063,8 +1168,40 @@ export async function cancelTuteeSessionExcuse(
     const existing = cohort.tuteeExcuses.find(
       (e) => e.tuteeId === matchedParticipant.tuteeId,
     );
-    if (!existing || existing.status === "CANCELLED") {
-      return { ok: true };
+    if (
+      cohort.version !== input.expectedCohortVersion ||
+      !existing ||
+      existing.status === "CANCELLED" ||
+      existing.version !== input.expectedExcuseVersion
+    ) {
+      staleSessionConflict();
+    }
+
+    const refreshSchedules = await readSessionRefreshSchedules(tx);
+    const refreshSchedule = refreshSchedules.get(cohort.plan.termId);
+    if (
+      !cohort.plan.term.active ||
+      cohort.status !== "SCHEDULED" ||
+      cohort.refreshSuppressed ||
+      cohort.sourceInvalidated ||
+      sessionRefreshSuppressed(cohort, refreshSchedule, now)
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This session is no longer scheduled.",
+      });
+    }
+    if (cohort.sessions.length > 0) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "Attendance has already been recorded for this session.",
+      });
+    }
+    if (now.getTime() >= cohort.startsAt.getTime()) {
+      throw new TRPCError({
+        code: "BAD_REQUEST",
+        message: "An excuse cannot be cancelled after the session has started.",
+      });
     }
     if (!isActiveTuteeExcuse(existing.status)) {
       throw new TRPCError({
@@ -1094,6 +1231,7 @@ export async function cancelTuteeSessionExcuse(
         revokedExcuseId: existing.id,
         reason: "Excuse cancelled before session.",
         now,
+        refreshSchedules,
       });
     }
 
@@ -1136,6 +1274,70 @@ export async function cancelTuteeSessionExcuse(
   });
 }
 
+async function assertEligibleActiveTutor(tx: TransactionDb, actorId: string) {
+  const account = await assertLiveActorAccount(tx, actorId);
+  if (!account.tutorId || account.tutorAccessRevoked) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Active tutor access is required.",
+    });
+  }
+  const callerTutor = await tx.tutor.findUnique({
+    where: { id: account.tutorId },
+    select: { status: true },
+  });
+  if (callerTutor?.status !== "ACTIVE") {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Active tutor access is required.",
+    });
+  }
+  await requireParticipantSourceParticipation(tx, "TUTOR", account.tutorId);
+  await requirePolicy(tx, actorId, "tutor-policy");
+  return account as typeof account & { tutorId: string };
+}
+
+/**
+ * Resolve the live `SCHEDULED` participant on `cohortId` matching `excuseTuteeId`
+ * directly or across consolidated/pinned execution aliases.
+ */
+async function resolveReviewScheduledParticipant(
+  tx: TransactionDb,
+  cohortId: string,
+  excuseTuteeId: string,
+) {
+  const canonicalId = await executionParticipantId(tx, "TUTEE", excuseTuteeId);
+  const sourceIds = new Set(
+    await executionSourceIds(tx, "TUTEE", canonicalId),
+  );
+  sourceIds.add(excuseTuteeId);
+  sourceIds.add(canonicalId);
+
+  const participants =
+    typeof tx.sessionPlanParticipant?.findMany === "function"
+      ? await tx.sessionPlanParticipant.findMany({
+          where: { cohortId, status: "SCHEDULED" },
+          include: { tutee: true },
+        })
+      : [];
+
+  const exact = participants.find((p) => p.tuteeId === excuseTuteeId);
+  if (exact) {
+    const execTuteeId = await resolveParticipantExecutionTuteeId(tx, exact);
+    return { participant: exact, execTuteeId };
+  }
+  for (const participant of participants) {
+    const execTuteeId = await resolveParticipantExecutionTuteeId(
+      tx,
+      participant,
+    );
+    if (sourceIds.has(participant.tuteeId) || sourceIds.has(execTuteeId)) {
+      return { participant, execTuteeId };
+    }
+  }
+  return null;
+}
+
 /**
  * Tutor approves or rejects a tutee's late absence excuse (`PENDING_TUTOR`).
  * Approving evaluates the auto red-card threshold; rejecting clears the excuse so
@@ -1148,6 +1350,8 @@ export async function reviewTuteeSessionExcuse(
     excuseId: string;
     decision: "APPROVE" | "REJECT";
     note?: string;
+    expectedVersion: number;
+    expectedCohortVersion: number;
   },
   now = new Date(),
 ) {
@@ -1160,33 +1364,82 @@ export async function reviewTuteeSessionExcuse(
   const note = input.note?.trim() ? input.note.trim() : null;
 
   return inTransaction(db, async (tx) => {
+    // Pre-lock authorization gate (zero locks held): reject ineligible callers
+    // before touching `input.excuseId`, and return a uniform NOT_FOUND for both
+    // nonexistent and foreign excuses so unauthorized tutors never acquire
+    // target/co-tutee exclusive locks or learn whether an excuse ID exists.
+    const preAccount = await assertEligibleActiveTutor(tx, actor.id);
+    const preExcuse = await tx.sessionTuteeExcuse.findUnique({
+      where: { id: input.excuseId },
+      select: {
+        id: true,
+        cohort: {
+          select: {
+            plan: { select: { id: true, tutorId: true } },
+          },
+        },
+      },
+    });
+    if (!preExcuse) excuseNotFound();
+    const preLiveTutorId = await executionPlanTutorId(
+      tx,
+      preExcuse.cohort.plan.id,
+      preExcuse.cohort.plan.tutorId,
+    );
+    if (preLiveTutorId !== preAccount.tutorId) excuseNotFound();
+
     await lockExcuseMutationEntry(
       tx,
       actor.id,
       async () => {
-        const preExcuse = await tx.sessionTuteeExcuse.findUnique({
-          where: { id: input.excuseId },
-          select: { cohortId: true, tuteeId: true },
+        const lockedAccount = await tx.user.findUnique({
+          where: { id: actor.id },
+          select: { tutorId: true, tutorAccessRevoked: true },
         });
-        if (!preExcuse) return [];
-        const ids = new Set<string>([preExcuse.tuteeId]);
-        if (typeof tx.sessionPlanParticipant?.findFirst === "function") {
-          const participant = await tx.sessionPlanParticipant.findFirst({
-            where: {
-              cohortId: preExcuse.cohortId,
-              tuteeId: preExcuse.tuteeId,
-            },
-            select: { id: true, tuteeId: true },
+        if (!lockedAccount?.tutorId || lockedAccount.tutorAccessRevoked) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: "Active tutor access is required.",
           });
-          if (participant) {
-            ids.add(await resolveParticipantExecutionTuteeId(tx, participant));
-          }
+        }
+        const candidateExcuse = await tx.sessionTuteeExcuse.findUnique({
+          where: { id: input.excuseId },
+          select: {
+            cohortId: true,
+            tuteeId: true,
+            cohort: {
+              select: {
+                plan: { select: { id: true, tutorId: true } },
+              },
+            },
+          },
+        });
+        if (!candidateExcuse) excuseNotFound();
+        const candidateTutorId = await executionPlanTutorId(
+          tx,
+          candidateExcuse.cohort.plan.id,
+          candidateExcuse.cohort.plan.tutorId,
+        );
+        if (candidateTutorId !== lockedAccount.tutorId) excuseNotFound();
+
+        const ids = new Set<string>([candidateExcuse.tuteeId]);
+        const matched = await resolveReviewScheduledParticipant(
+          tx,
+          candidateExcuse.cohortId,
+          candidateExcuse.tuteeId,
+        );
+        if (matched) {
+          ids.add(matched.participant.tuteeId);
+          ids.add(matched.execTuteeId);
         }
         return [...ids].sort();
       },
       "tutor-policy",
     );
-    const account = await assertLiveActorAccount(tx, actor.id);
+
+    // Post-lock re-verification eliminates TOCTOU races on tutor/plan transfer
+    // and caller eligibility before inspecting versions or mutating state.
+    const account = await assertEligibleActiveTutor(tx, actor.id);
 
     const excuse = await tx.sessionTuteeExcuse.findUnique({
       where: { id: input.excuseId },
@@ -1215,35 +1468,23 @@ export async function reviewTuteeSessionExcuse(
         },
       },
     });
-    if (!excuse) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "Excuse request not found.",
-      });
-    }
+    if (!excuse) excuseNotFound();
     const liveTutorId = await executionPlanTutorId(
       tx,
       excuse.cohort.plan.id,
       excuse.cohort.plan.tutorId,
     );
-    const liveTutor = await tx.tutor.findUnique({
-      where: { id: liveTutorId },
-      select: { status: true },
-    });
-    if (
-      account.tutorId !== liveTutorId ||
-      account.tutorAccessRevoked ||
-      liveTutor?.status !== "ACTIVE"
-    ) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Only the assigned active tutor can review this excuse request.",
-      });
-    }
-    await requireParticipantSourceParticipation(tx, "TUTOR", liveTutorId);
-    await requirePolicy(tx, actor.id, "tutor-policy");
+    if (account.tutorId !== liveTutorId) excuseNotFound();
 
-    const reviewRefreshSchedule = (await readSessionRefreshSchedules(tx)).get(
+    if (
+      excuse.version !== input.expectedVersion ||
+      excuse.cohort.version !== input.expectedCohortVersion
+    ) {
+      staleSessionConflict();
+    }
+
+    const reviewRefreshSchedules = await readSessionRefreshSchedules(tx);
+    const reviewRefreshSchedule = reviewRefreshSchedules.get(
       excuse.cohort.plan.termId,
     );
     if (
@@ -1271,6 +1512,42 @@ export async function reviewTuteeSessionExcuse(
       });
     }
 
+    // Verify live scheduled participation, active tutee status, and source
+    // participation before mutating the excuse or awarding disciplinary cards.
+    const matchedReviewParticipant = await resolveReviewScheduledParticipant(
+      tx,
+      excuse.cohortId,
+      excuse.tuteeId,
+    );
+    if (!matchedReviewParticipant) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This learner is no longer scheduled for this session.",
+      });
+    }
+    const execTuteeId = matchedReviewParticipant.execTuteeId;
+    const liveTutee =
+      execTuteeId === matchedReviewParticipant.participant.tuteeId
+        ? matchedReviewParticipant.participant.tutee
+        : await tx.tutee.findUnique({ where: { id: execTuteeId } });
+    if (liveTutee?.status !== "ACTIVE") {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This learner is no longer active in the program.",
+      });
+    }
+    const tuteeRestrictions = await participantSourceRestrictions(
+      tx,
+      "TUTEE",
+      execTuteeId,
+    );
+    if (tuteeRestrictions.blockers.length > 0) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "This learner is no longer eligible for this session.",
+      });
+    }
+
     const nextStatus =
       input.decision === "APPROVE" ? "APPROVED" : "REJECTED";
     const updated = await tx.sessionTuteeExcuse.update({
@@ -1291,22 +1568,10 @@ export async function reviewTuteeSessionExcuse(
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(excuse.cohort.startsAt, timeZone, "en");
     const whenZh = notificationInstant(excuse.cohort.startsAt, timeZone, "zh");
-    const matchedReviewParticipant =
-      typeof tx.sessionPlanParticipant?.findFirst === "function"
-        ? await tx.sessionPlanParticipant.findFirst({
-            where: {
-              cohortId: excuse.cohortId,
-              tuteeId: excuse.tuteeId,
-            },
-            select: { id: true, tuteeId: true },
-          })
-        : null;
-    const execTuteeId = matchedReviewParticipant
-      ? await resolveParticipantExecutionTuteeId(tx, matchedReviewParticipant)
-      : await executionParticipantId(tx, "TUTEE", excuse.tuteeId);
     const subjectTuteeIds = [
       ...new Set([
         excuse.tuteeId,
+        matchedReviewParticipant.participant.tuteeId,
         ...(await executionSourceIds(tx, "TUTEE", execTuteeId)),
       ]),
     ];
@@ -1317,7 +1582,11 @@ export async function reviewTuteeSessionExcuse(
         excuse.cohort.plan.continuationMembers,
       ).join(" + ") || "Tutoring";
     const recipients = await notificationTuteeRecipients(tx, [
-      ...new Set([excuse.tuteeId, execTuteeId]),
+      ...new Set([
+        excuse.tuteeId,
+        matchedReviewParticipant.participant.tuteeId,
+        execTuteeId,
+      ]),
     ]);
     const recipientUserIds = [...new Set(recipients.map((r) => r.user.id))];
 
@@ -1362,6 +1631,7 @@ export async function reviewTuteeSessionExcuse(
         tuteeId: execTuteeId,
         subjectLabel: subjects,
         now,
+        refreshSchedules: reviewRefreshSchedules,
       });
       redCardAwarded = cardOutcome.redCardAwarded;
       removedByDiscipline = cardOutcome.removedByDiscipline;
@@ -1369,6 +1639,7 @@ export async function reviewTuteeSessionExcuse(
 
     return {
       id: updated.id,
+      version: updated.version,
       status: updated.status,
       reviewedAt: updated.reviewedAt,
       reviewNote: updated.reviewNote,

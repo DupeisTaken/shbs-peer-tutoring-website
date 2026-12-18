@@ -402,12 +402,25 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
       ],
     });
 
+    const cohortVersion = async (cohortId: string) =>
+      (
+        await db.sessionPlanCohort.findUniqueOrThrow({
+          where: { id: cohortId },
+          select: { version: true },
+        })
+      ).version;
+
     // 1. Alice submits an advance excuse on cohort-group-1 (crosses 3-excuse auto red card threshold)
     const advanceNow = new Date("2026-10-20T12:00:00+08:00");
     const aliceResult = await excuseTuteeSession(
       db,
       { id: "user-tutee-a" },
-      { cohortId: "cohort-group-1", reason: "Medical appointment" },
+      {
+        cohortId: "cohort-group-1",
+        reason: "Medical appointment",
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+        expectedExcuseVersion: null,
+      },
       advanceNow,
     );
     expect(aliceResult.status).toBe("EXCUSED");
@@ -447,7 +460,12 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
     const carolApproveReq = await excuseTuteeSession(
       db,
       { id: "user-tutee-c" },
-      { cohortId: "cohort-group-1", reason: "Sudden fever" },
+      {
+        cohortId: "cohort-group-1",
+        reason: "Sudden fever",
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+        expectedExcuseVersion: null,
+      },
       lateNow1,
     );
     expect(carolApproveReq.status).toBe("PENDING_TUTOR");
@@ -455,7 +473,12 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
     await reviewTuteeSessionExcuse(
       db,
       { id: "user-tutor-orig", tutorId: "tutor-orig" },
-      { excuseId: carolApproveReq.id, decision: "APPROVE" },
+      {
+        excuseId: carolApproveReq.id,
+        decision: "APPROVE",
+        expectedVersion: carolApproveReq.version,
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+      },
       lateNow1,
     );
 
@@ -474,7 +497,12 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
     const carolRejectReq = await excuseTuteeSession(
       db,
       { id: "user-tutee-c" },
-      { cohortId: "cohort-group-2", reason: "Missed bus" },
+      {
+        cohortId: "cohort-group-2",
+        reason: "Missed bus",
+        expectedCohortVersion: await cohortVersion("cohort-group-2"),
+        expectedExcuseVersion: null,
+      },
       lateNow2,
     );
     expect(carolRejectReq.status).toBe("PENDING_TUTOR");
@@ -482,7 +510,13 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
     await reviewTuteeSessionExcuse(
       db,
       { id: "user-tutor-orig", tutorId: "tutor-orig" },
-      { excuseId: carolRejectReq.id, decision: "REJECT", note: "Too late" },
+      {
+        excuseId: carolRejectReq.id,
+        decision: "REJECT",
+        note: "Too late",
+        expectedVersion: carolRejectReq.version,
+        expectedCohortVersion: await cohortVersion("cohort-group-2"),
+      },
       lateNow2,
     );
 
@@ -505,16 +539,25 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
     }
 
     // 4. Bob submits advance excuse and cancels -> Tutor's cancel notice excludes Mathematics
-    await excuseTuteeSession(
+    const bobExcuse = await excuseTuteeSession(
       db,
       { id: "user-tutee-b" },
-      { cohortId: "cohort-group-1", reason: "Family event" },
+      {
+        cohortId: "cohort-group-1",
+        reason: "Family event",
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+        expectedExcuseVersion: null,
+      },
       advanceNow,
     );
     await cancelTuteeSessionExcuse(
       db,
       { id: "user-tutee-b" },
-      { cohortId: "cohort-group-1" },
+      {
+        cohortId: "cohort-group-1",
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+        expectedExcuseVersion: bobExcuse.version,
+      },
       advanceNow,
     );
     const cancelNotices = await db.notification.findMany({
@@ -576,12 +619,25 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
       },
     });
 
+    const cohortVersion = async (cohortId: string) =>
+      (
+        await db.sessionPlanCohort.findUniqueOrThrow({
+          where: { id: cohortId },
+          select: { version: true },
+        })
+      ).version;
+
     // Target user excuses the transferred session
     const advanceNow = new Date("2026-10-20T12:00:00+08:00");
     await excuseTuteeSession(
       db,
       { id: "user-tutee-a-target" },
-      { cohortId: "cohort-group-1", reason: "Transferred excuse" },
+      {
+        cohortId: "cohort-group-1",
+        reason: "Transferred excuse",
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+        expectedExcuseVersion: null,
+      },
       advanceNow,
     );
 
@@ -601,7 +657,12 @@ describe("Issue #1367 — tutee excuse subject isolation & post-transfer tutor a
     await excuseTuteeSession(
       db,
       { id: "user-tutee-c" },
-      { cohortId: "cohort-group-1", reason: "Carol excuse" },
+      {
+        cohortId: "cohort-group-1",
+        reason: "Carol excuse",
+        expectedCohortVersion: await cohortVersion("cohort-group-1"),
+        expectedExcuseVersion: null,
+      },
       advanceNow,
     );
     const carolCaller = await callerFor("user-tutee-c");
