@@ -3449,4 +3449,7 @@ export const reviewFieldKeys = [
   "excuseId",
   "excuse",
   "disciplinaryCards",
+  "message",
+  "studentId",
+  "entityId",
 ] as const;

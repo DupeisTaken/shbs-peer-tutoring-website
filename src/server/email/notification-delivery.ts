@@ -552,6 +552,8 @@ export async function deliverNotifications(limit = 10, deadline?: number) {
               locale: admitted.evaluation.locale,
               unsubscribeUrl,
               requiredByProgram: admitted.requiredByProgram,
+              sessionResponseWindowHours: admitted.sessionResponseWindowHours,
+              meetingExcuseCutoffMinutes: admitted.meetingExcuseCutoffMinutes,
             }),
           });
           accepted = true;

@@ -2876,6 +2876,10 @@ type CompareRuntimeImagesModule = {
     candidate: string,
     requiredFiles: Set<string>,
   ) => { source: string; addedFiles: string[] };
+  withCommonRuntimeOsUpgrades: (
+    baseline: string,
+    candidate: string,
+  ) => { source: string; normalizedRuntimeOsUpgrade: boolean };
 };
 
 const compareRuntimeImagesUrl = pathToFileURL(
@@ -3116,6 +3120,118 @@ describe("10. Pure CI shard sequencer, runtime image comparison & scheduling par
         requiredSet,
       ),
     ).toThrow(/outside the required operator graph/);
+  });
+
+  it("withCommonRuntimeOsUpgrades is CRLF/LF invariant, idempotent, scoped to runner, and never leaks extra candidate packages", () => {
+    const makeRunnerDockerfile = (
+      mode: "pre" | "single-line" | "multi-line" | "separate-layer" | "extra-flag",
+      extraPackages: readonly string[],
+      eol: "\n" | "\r\n",
+    ) => {
+      const pkgs = ["openssl", ...extraPackages].join(" ");
+      let runLines: string[];
+      if (mode === "pre") {
+        runLines = [
+          `RUN apk add --no-cache ${pkgs} \\`,
+          "    && addgroup -S nodejs -g 1001 \\",
+          "    && adduser -S nextjs -u 1001 -G nodejs",
+        ];
+      } else if (mode === "single-line") {
+        runLines = [
+          `RUN apk upgrade --no-cache && apk add --no-cache ${pkgs} && addgroup -S nodejs -g 1001 && adduser -S nextjs -u 1001 -G nodejs`,
+        ];
+      } else if (mode === "multi-line") {
+        runLines = [
+          "RUN apk upgrade --no-cache \\",
+          `    && apk add --no-cache ${pkgs} \\`,
+          "    && addgroup -S nodejs -g 1001 \\",
+          "    && adduser -S nextjs -u 1001 -G nodejs",
+        ];
+      } else if (mode === "separate-layer") {
+        runLines = [
+          "RUN apk upgrade --no-cache",
+          `RUN apk add --no-cache ${pkgs} && addgroup -S nodejs -g 1001`,
+        ];
+      } else {
+        runLines = [
+          `RUN apk upgrade --no-cache --available && apk add --no-cache ${pkgs} && addgroup -S nodejs -g 1001`,
+        ];
+      }
+      return [
+        "FROM node:22-alpine AS base",
+        "RUN apk add --no-cache libc6-compat openssl",
+        "FROM node:22-alpine AS runner",
+        "WORKDIR /app",
+        ...runLines,
+        "COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./",
+        "",
+      ].join(eol);
+    };
+
+    const extraPkgArb = fc.uniqueArray(
+      fc.constantFrom("curl", "ca-certificates", "tzdata"),
+      { maxLength: 2 },
+    );
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom<"pre" | "single-line" | "multi-line">(
+          "pre",
+          "single-line",
+          "multi-line",
+        ),
+        fc.constantFrom<
+          "pre" | "single-line" | "multi-line" | "separate-layer" | "extra-flag"
+        >("pre", "single-line", "multi-line", "separate-layer", "extra-flag"),
+        extraPkgArb,
+        extraPkgArb,
+        (baseMode, candMode, baseExtra, candExtra) => {
+          const baseLf = makeRunnerDockerfile(baseMode, baseExtra, "\n");
+          const candLf = makeRunnerDockerfile(candMode, candExtra, "\n");
+          const baseCrlf = makeRunnerDockerfile(baseMode, baseExtra, "\r\n");
+          const candCrlf = makeRunnerDockerfile(candMode, candExtra, "\r\n");
+
+          const resLf = compareImagesMod.withCommonRuntimeOsUpgrades(
+            baseLf,
+            candLf,
+          );
+          const resCrlf = compareImagesMod.withCommonRuntimeOsUpgrades(
+            baseCrlf,
+            candCrlf,
+          );
+
+          // CRLF / LF invariance
+          expect(resCrlf).toEqual(resLf);
+
+          const shouldNormalize =
+            baseMode === "pre" &&
+            (candMode === "single-line" || candMode === "multi-line");
+          expect(resLf.normalizedRuntimeOsUpgrade).toBe(shouldNormalize);
+
+          // Idempotence
+          const second = compareImagesMod.withCommonRuntimeOsUpgrades(
+            resLf.source,
+            candLf,
+          );
+          expect(second).toEqual({
+            source: resLf.source,
+            normalizedRuntimeOsUpgrade: false,
+          });
+
+          // Never leaks candidate-only extra packages into normalized baseline
+          for (const pkg of candExtra) {
+            if (!baseExtra.includes(pkg)) {
+              expect(resLf.source).not.toContain(` ${pkg}`);
+            }
+          }
+
+          // Base stage is never rewritten
+          const [baseStage] = resLf.source.split("FROM node:22-alpine AS runner");
+          expect(baseStage).not.toContain("apk upgrade");
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 
   it("createParityAliasRewriter matches the naive longest-first escaped regex oracle, keeps short IDs exact-only, and never rescans replacements", () => {

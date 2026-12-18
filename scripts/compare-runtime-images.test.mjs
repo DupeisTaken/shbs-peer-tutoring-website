@@ -16,6 +16,7 @@ import {
   runtimeConfig,
   withAppProbe,
   withCommonOperatorPayload,
+  withCommonRuntimeOsUpgrades,
   withExportNextStage,
   withSharedNextBuild,
 } from "./compare-runtime-images.mjs";
@@ -632,6 +633,184 @@ test("current Dockerfile passes pinBase, withAppProbe and automated operator pay
     requiredOperatorFiles(path.resolve(import.meta.dirname, "..")),
   );
   assert.deepEqual(normalized.addedFiles, []);
+  const runtimeOs = withCommonRuntimeOsUpgrades(
+    currentDockerfile,
+    currentDockerfile,
+  );
+  assert.equal(runtimeOs.normalizedRuntimeOsUpgrade, false);
+  const preUpgradeBaseline = currentDockerfile.replace(
+    /RUN apk upgrade --no-cache \\\r?\n\s*&& apk add --no-cache openssl/,
+    "RUN apk add --no-cache openssl",
+  );
+  assert.notEqual(preUpgradeBaseline, currentDockerfile);
+  const normalizedOs = withCommonRuntimeOsUpgrades(
+    preUpgradeBaseline,
+    currentDockerfile,
+  );
+  assert.equal(normalizedOs.normalizedRuntimeOsUpgrade, true);
+  assert.equal(normalizedOs.source, currentDockerfile.replaceAll("\r\n", "\n"));
+  assert.deepEqual(
+    withCommonRuntimeOsUpgrades(normalizedOs.source, currentDockerfile),
+    { source: normalizedOs.source, normalizedRuntimeOsUpgrade: false },
+  );
+});
+
+test("withCommonRuntimeOsUpgrades normalizes only an exact single-layer runner OS upgrade onto a pre-upgrade baseline", () => {
+  const preUpgrade = `FROM node:22-alpine AS base
+RUN apk add --no-cache libc6-compat openssl
+FROM node:22-alpine AS runner
+WORKDIR /app
+# RUN apk add --no-cache openssl
+RUN apk add --no-cache openssl \\
+    && addgroup -S nodejs -g 1001 \\
+    && adduser -S nextjs -u 1001 -G nodejs
+COPY --from=runtime-files --chown=nextjs:nodejs /runtime-output/app ./
+`;
+  const upgraded = preUpgrade.replace(
+    "RUN apk add --no-cache openssl \\",
+    "RUN apk upgrade --no-cache \\\n    && apk add --no-cache openssl \\",
+  );
+  const result = withCommonRuntimeOsUpgrades(preUpgrade, upgraded);
+  assert.equal(result.normalizedRuntimeOsUpgrade, true);
+  assert.equal(result.source, upgraded);
+  // Base stage and commented lines remain untouched.
+  assert.equal(result.source.match(/apk upgrade --no-cache/g)?.length, 1);
+  // Idempotent on normalized baseline and no-op when candidate has no upgrade or removes it.
+  assert.deepEqual(withCommonRuntimeOsUpgrades(result.source, upgraded), {
+    source: result.source,
+    normalizedRuntimeOsUpgrade: false,
+  });
+  assert.deepEqual(withCommonRuntimeOsUpgrades(preUpgrade, preUpgrade), {
+    source: preUpgrade,
+    normalizedRuntimeOsUpgrade: false,
+  });
+  assert.deepEqual(withCommonRuntimeOsUpgrades(upgraded, preUpgrade), {
+    source: upgraded,
+    normalizedRuntimeOsUpgrade: false,
+  });
+  // Extra packages added by candidate are NOT copied onto baseline so storage gates still catch them.
+  const upgradedWithExtraPkg = upgraded.replace(
+    "apk add --no-cache openssl",
+    "apk add --no-cache openssl curl",
+  );
+  const partial = withCommonRuntimeOsUpgrades(preUpgrade, upgradedWithExtraPkg);
+  assert.equal(partial.normalizedRuntimeOsUpgrade, true);
+  assert.equal(partial.source.includes("curl"), false);
+  // Trailing `&& \` continuation style is supported cleanly.
+  const trailingAndUpgraded = preUpgrade.replace(
+    "RUN apk add --no-cache openssl \\",
+    "RUN apk upgrade --no-cache && \\\n    apk add --no-cache openssl \\",
+  );
+  assert.deepEqual(
+    withCommonRuntimeOsUpgrades(preUpgrade, trailingAndUpgraded),
+    { source: trailingAndUpgraded, normalizedRuntimeOsUpgrade: true },
+  );
+  // Interleaved # comment mentioning apk upgrade inside a baseline continuation does not poison collapsed parsing.
+  const commentedBaseline = preUpgrade.replace(
+    "RUN apk add --no-cache openssl \\",
+    "RUN apk add --no-cache openssl \\\n    # historical layer before apk upgrade was added",
+  );
+  const normalizedCommented = withCommonRuntimeOsUpgrades(
+    commentedBaseline,
+    upgraded,
+  );
+  assert.equal(normalizedCommented.normalizedRuntimeOsUpgrade, true);
+  assert.ok(
+    normalizedCommented.source.includes(
+      "RUN apk upgrade --no-cache \\\n    && apk add --no-cache openssl \\",
+    ),
+  );
+  // Baseline without a matching `RUN apk add --no-cache openssl` target is a safe no-op.
+  const opensslDevBaseline = preUpgrade.replace(
+    "RUN apk add --no-cache openssl \\",
+    "RUN apk add --no-cache openssl-dev \\",
+  );
+  assert.deepEqual(
+    withCommonRuntimeOsUpgrades(opensslDevBaseline, upgraded),
+    { source: opensslDevBaseline, normalizedRuntimeOsUpgrade: false },
+  );
+  // Separate upgrade layer, extra flags, chained extra commands, continuation tricks, or multiple upgrades do not authorize normalization.
+  for (const unauthorized of [
+    preUpgrade.replace(
+      "RUN apk add --no-cache openssl \\",
+      "RUN apk upgrade --no-cache\nRUN apk add --no-cache openssl \\",
+    ),
+    preUpgrade.replace(
+      "RUN apk add --no-cache openssl \\",
+      "RUN apk upgrade --no-cache --available \\\n    && apk add --no-cache openssl \\",
+    ),
+    preUpgrade.replace(
+      "RUN apk add --no-cache openssl \\",
+      "RUN apk upgrade --no-cache && echo extra \\\n    && apk add --no-cache openssl \\",
+    ),
+    preUpgrade.replace(
+      "RUN apk add --no-cache openssl \\",
+      "RUN --mount=type=cache,target=/var/cache/apk apk upgrade --no-cache && apk add --no-cache openssl \\",
+    ),
+    preUpgrade.replace(
+      "RUN apk add --no-cache openssl \\",
+      "RUN apk upgrade --no-cache && apk add --no-cache openssl-dev \\",
+    ),
+    preUpgrade.replace(
+      "RUN apk add --no-cache openssl \\",
+      "run apk upgrade --no-cache && apk add --no-cache openssl \\",
+    ),
+    upgraded + "RUN apk upgrade --no-cache\n",
+    upgraded + "run apk upgrade --no-cache\n",
+    upgraded.replace(
+      "adduser -S nextjs -u 1001 -G nodejs",
+      "adduser -S nextjs -u 1001 -G nodejs && apk upgrade --no-cache",
+    ),
+    upgraded.replace(
+      "adduser -S nextjs -u 1001 -G nodejs",
+      "adduser -S nextjs -u 1001 -G nodejs \\   \n    && apk upgrade --no-cache",
+    ),
+    upgraded.replace(
+      "adduser -S nextjs -u 1001 -G nodejs",
+      "adduser -S nextjs -u 1001 -G nodejs \\\n\n    && apk upgrade --no-cache",
+    ),
+    upgraded.replace(
+      "adduser -S nextjs -u 1001 -G nodejs",
+      "adduser -S nextjs -u 1001 -G nodejs && apk up\\\ngrade --no-cache",
+    ),
+    preUpgrade.replace(
+      "RUN apk add --no-cache libc6-compat openssl",
+      "RUN apk upgrade --no-cache && apk add --no-cache libc6-compat openssl",
+    ),
+  ]) {
+    assert.deepEqual(
+      withCommonRuntimeOsUpgrades(preUpgrade, unauthorized),
+      { source: preUpgrade, normalizedRuntimeOsUpgrade: false },
+      unauthorized,
+    );
+  }
+  // Baseline that already has an apk upgrade hidden behind continuation whitespace or blank line is not re-upgraded.
+  for (const alreadyUpgradedBaseline of [
+    preUpgrade.replace(
+      "adduser -S nextjs -u 1001 -G nodejs",
+      "adduser -S nextjs -u 1001 -G nodejs \\  \n    && apk upgrade --no-cache",
+    ),
+    preUpgrade.replace(
+      "adduser -S nextjs -u 1001 -G nodejs",
+      "adduser -S nextjs -u 1001 -G nodejs \\\n   \n    && apk upgrade --no-cache",
+    ),
+  ]) {
+    assert.deepEqual(
+      withCommonRuntimeOsUpgrades(alreadyUpgradedBaseline, upgraded),
+      { source: alreadyUpgradedBaseline, normalizedRuntimeOsUpgrade: false },
+    );
+  }
+  // Missing runner stage or ambiguous duplicate baseline OS setup fails closed.
+  assert.throws(() =>
+    withCommonRuntimeOsUpgrades("FROM node:22-alpine AS base\n", upgraded),
+  );
+  assert.throws(() =>
+    withCommonRuntimeOsUpgrades(
+      preUpgrade + "RUN apk add --no-cache openssl\n",
+      upgraded,
+    ),
+    /Ambiguous baseline runner OS package setup/,
+  );
 });
 
 test("withExportNextStage and withSharedNextBuild share one Next build across refactored build stages", () => {
