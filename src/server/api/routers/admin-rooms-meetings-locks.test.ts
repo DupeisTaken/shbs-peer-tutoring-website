@@ -308,16 +308,18 @@ beforeEach(() => {
 });
 
 describe("#1320 admin.deleteRoom canonical locks and reference guards", () => {
-  it("acquires program:room-catalog -> planned-room-schedule -> session-planning -> Room FOR UPDATE before counting all 6 references", async () => {
+  it("acquires identity:username-namespace -> User FOR SHARE -> program:room-catalog -> planned-room-schedule -> session-planning -> Room FOR UPDATE before counting all 6 references", async () => {
     await makeCaller().admin.deleteRoom({ id: ROOM_ID });
 
-    expect(state.events.slice(0, 4)).toEqual([
+    expect(state.events.slice(0, 6)).toEqual([
+      "lock:identity:username-namespace",
+      `row:User:FOR SHARE:${ADMIN_ID}`,
       "lock:program:room-catalog",
       "lock:planned-room-schedule",
       "lock:session-planning",
       `row:Room:FOR UPDATE:${ROOM_ID}`,
     ]);
-    expect(state.events.slice(4).sort()).toEqual([
+    expect(state.events.slice(6).sort()).toEqual([
       "count:pairing",
       "count:patrolObservation",
       "count:session",
