@@ -1,11 +1,22 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import en from "../../messages/en.json";
+import zh from "../../messages/zh.json";
+import de from "../../messages/de.json";
+import el from "../../messages/el.json";
+import es from "../../messages/es.json";
+import fr from "../../messages/fr.json";
+import ja from "../../messages/ja.json";
+import ko from "../../messages/ko.json";
 import { APPROVAL_OPERATIONS } from "./approval-policy";
 import { approvalPresentation } from "./approval-presentation";
 import {
   approvalReferences,
   approvalSummaryContexts,
+  identityFields,
   isReviewReference,
 } from "./approval-summary";
+import { auditFieldLabelKey } from "./review-vocabulary";
 
 it("summarizes a holiday's inclusive boundaries and closed-school effect without exposing version assertions as changes", () => {
   const payload = {
@@ -1267,4 +1278,353 @@ it("explains announcement publication and reports only the captured recipient co
       {},
     ).summary.facts.some((fact) => fact.key === "recipientCount"),
   ).toBe(false);
+});
+
+it("keeps every identityFields entry aligned with real scalar/enum columns in prisma/schema.prisma", () => {
+  const schema = readFileSync(
+    new URL("../../prisma/schema.prisma", import.meta.url),
+    "utf8",
+  );
+  const enumNames = new Set(
+    [...schema.matchAll(/^enum (\w+) \{/gm)].map((match) => match[1]!),
+  );
+  const scalarTypes = new Set([
+    "String",
+    "Int",
+    "BigInt",
+    "Float",
+    "Decimal",
+    "Boolean",
+    "DateTime",
+    "Json",
+    "Bytes",
+  ]);
+  const modelColumns = new Map<string, Set<string>>();
+  for (const match of schema.matchAll(/^model (\w+) \{([\s\S]*?)^\}/gm)) {
+    const columns = new Set<string>();
+    for (const line of match[2]!.split(/\r?\n/)) {
+      const clean = line.split("//")[0]!.trim();
+      if (!clean || clean.startsWith("@@")) continue;
+      const field = /^(\w+)\s+(\w+)(?:\[\]|\?)?/.exec(clean);
+      if (field && (scalarTypes.has(field[2]!) || enumNames.has(field[2]!))) {
+        columns.add(field[1]!);
+      }
+    }
+    modelColumns.set(match[1]!, columns);
+  }
+
+  expect(Object.keys(identityFields).length).toBeGreaterThan(0);
+  expect(identityFields).toHaveProperty("SessionTuteeExcuse");
+
+  for (const [entity, fields] of Object.entries(identityFields)) {
+    const columns = modelColumns.get(entity);
+    expect(columns, `Prisma model ${entity} must exist`).toBeDefined();
+    expect(fields.length, `${entity} should declare at least one identity field`).toBeGreaterThan(0);
+    expect(new Set(fields).size, `${entity} should not repeat identity fields`).toBe(fields.length);
+    for (const field of fields) {
+      expect(
+        columns?.has(field),
+        `identityFields.${entity} column "${field}" must exist as a scalar/enum field in prisma/schema.prisma`,
+      ).toBe(true);
+    }
+  }
+});
+
+it("resolves every identityFields entry to a localized label across all bundled locales (never hits unknownField)", () => {
+  const catalogs = { en, zh, de, el, es, fr, ja, ko } as const;
+  const at = (catalog: unknown, path: string): unknown =>
+    path
+      .split(".")
+      .reduce<unknown>(
+        (value, key) =>
+          value && typeof value === "object"
+            ? (value as Record<string, unknown>)[key]
+            : undefined,
+        catalog,
+      );
+
+  for (const [entity, fields] of Object.entries(identityFields)) {
+    for (const field of fields) {
+      const auditKey = auditFieldLabelKey(entity, field);
+      for (const [locale, catalog] of Object.entries(catalogs)) {
+        const approvalFields = catalog.approvals.review.fields as Record<
+          string,
+          unknown
+        >;
+        const directLabel = Object.hasOwn(approvalFields, field)
+          ? approvalFields[field]
+          : undefined;
+        const auditLabel = auditKey ? at(catalog, auditKey) : undefined;
+        const resolved = directLabel ?? auditLabel;
+        expect(
+          typeof resolved === "string" && resolved.trim().length > 0,
+          `${locale}: identityFields.${entity}.${field} must have a localized label in approvals.review.fields or ${auditKey ?? "auditEventDetails.presentation.fields"}`,
+        ).toBe(true);
+      }
+    }
+  }
+});
+
+it("surfaces real Prisma identity facts for DisciplinaryCard, SessionTuteeExcuse, appeals and TutorMeeting", () => {
+  const cardTargets = {
+    DisciplinaryCard: [
+      {
+        record: {
+          id: "card-1",
+          tuteeId: "tutee-1",
+          color: "RED",
+          source: "AUTO",
+          reason: "Three excused absences",
+          reviewStatus: "VALID",
+          excuseId: "excuse-1",
+          createdAt: "2026-10-01T08:00:00.000Z",
+        },
+      },
+    ],
+    SessionTuteeExcuse: [
+      {
+        record: {
+          id: "excuse-1",
+          tuteeId: "tutee-1",
+          cohortId: "cohort-1",
+          status: "EXCUSED",
+          isLate: false,
+          reason: "Medical appointment",
+          submittedAt: "2026-09-30T10:00:00.000Z",
+        },
+      },
+    ],
+    SessionPlanCohort: [
+      {
+        record: {
+          id: "cohort-1",
+          date: "2026-10-01",
+          startMin: 900,
+          endMin: 960,
+          roomId: "room-1",
+          online: false,
+          status: "SCHEDULED",
+        },
+      },
+    ],
+    Tutee: [{ record: { id: "tutee-1", englishName: "Alex Student" } }],
+    Room: [{ record: { id: "room-1", name: "Room 201" } }],
+  };
+  const cardOriginal = structuredClone(cardTargets);
+  const cardModel = approvalPresentation(
+    "admin.reviewCard",
+    { id: "card-1", reviewStatus: "INVALID", reviewNote: "Excused by dean" },
+    cardTargets,
+  );
+  const cardRef = cardModel.summary.facts.find((fact) => fact.key === "id")?.value;
+  expect(isReviewReference(cardRef)).toBe(true);
+  if (!isReviewReference(cardRef)) throw new Error("Expected card reference");
+  expect(cardRef).toMatchObject({
+    entity: "DisciplinaryCard",
+    id: "card-1",
+    state: "recorded",
+    facts: [
+      {
+        key: "tuteeId",
+        value: expect.objectContaining({
+          entity: "Tutee",
+          id: "tutee-1",
+          name: "Alex Student",
+          state: "recorded",
+        }) as unknown,
+      },
+      { key: "color", value: "RED" },
+      { key: "source", value: "AUTO" },
+      { key: "reason", value: "Three excused absences" },
+      { key: "createdAt", value: "2026-10-01T08:00:00.000Z" },
+    ],
+  });
+  expect(cardModel.summary.facts).toEqual(
+    expect.arrayContaining([
+      { key: "color", value: "RED" },
+      { key: "source", value: "AUTO" },
+      { key: "createdAt", value: "2026-10-01T08:00:00.000Z" },
+      { key: "originalReason", value: "Three excused absences" },
+    ]),
+  );
+  for (const excuseRef of [
+    cardModel.referenceFor("excuseId", "excuse-1", "DisciplinaryCard"),
+    cardModel.referenceFor("excuseId", "excuse-1"),
+  ]) {
+    expect(excuseRef).toMatchObject({
+      entity: "SessionTuteeExcuse",
+      id: "excuse-1",
+      state: "recorded",
+      facts: [
+        {
+          key: "tuteeId",
+          value: expect.objectContaining({
+            entity: "Tutee",
+            id: "tutee-1",
+            name: "Alex Student",
+            state: "recorded",
+          }) as unknown,
+        },
+        {
+          key: "cohortId",
+          value: expect.objectContaining({
+            entity: "SessionPlanCohort",
+            id: "cohort-1",
+            state: "recorded",
+            facts: [
+              { key: "date", value: "2026-10-01" },
+              { key: "startMin", value: 900 },
+              { key: "endMin", value: 960 },
+              {
+                key: "roomId",
+                value: expect.objectContaining({
+                  entity: "Room",
+                  id: "room-1",
+                  name: "Room 201",
+                }) as unknown,
+              },
+              { key: "online", value: false },
+              { key: "status", value: "SCHEDULED" },
+            ],
+          }) as unknown,
+        },
+        { key: "status", value: "EXCUSED" },
+        { key: "isLate", value: false },
+        { key: "reason", value: "Medical appointment" },
+        { key: "submittedAt", value: "2026-09-30T10:00:00.000Z" },
+      ],
+    });
+  }
+  expect(
+    cardModel.referenceFor("excuseId", "missing-excuse", "DisciplinaryCard"),
+  ).toMatchObject({
+    entity: "SessionTuteeExcuse",
+    id: "missing-excuse",
+    state: "missing",
+    facts: [],
+  });
+  expect(cardTargets).toEqual(cardOriginal);
+
+  const studentAppealModel = approvalPresentation(
+    "student.decideAppeal",
+    { id: "student-appeal-1", overturn: true },
+    {
+      StudentAppeal: [
+        {
+          record: {
+            id: "student-appeal-1",
+            studentId: "tutee-1",
+            cardId: "card-1",
+            body: "Attached doctor's note for the missed session",
+          },
+        },
+      ],
+      DisciplinaryCard: cardTargets.DisciplinaryCard,
+      Tutee: cardTargets.Tutee,
+    },
+  );
+  const studentAppealRef = studentAppealModel.summary.facts.find(
+    (fact) => fact.key === "id",
+  )?.value;
+  expect(studentAppealRef).toMatchObject({
+    entity: "StudentAppeal",
+    id: "student-appeal-1",
+    state: "recorded",
+    facts: [
+      {
+        key: "studentId",
+        value: expect.objectContaining({
+          entity: "Tutee",
+          name: "Alex Student",
+        }) as unknown,
+      },
+      {
+        key: "cardId",
+        value: expect.objectContaining({
+          entity: "DisciplinaryCard",
+          state: "recorded",
+          facts: expect.arrayContaining([
+            { key: "color", value: "RED" },
+            { key: "source", value: "AUTO" },
+            { key: "createdAt", value: "2026-10-01T08:00:00.000Z" },
+          ]) as unknown,
+        }) as unknown,
+      },
+      {
+        key: "body",
+        value: "Attached doctor's note for the missed session",
+      },
+    ],
+  });
+  expect(studentAppealModel.summary.facts).toContainEqual({
+    key: "originalReason",
+    value: "Attached doctor's note for the missed session",
+  });
+
+  const accountAppealModel = approvalPresentation(
+    "admin.decideAppeal",
+    { appealId: "account-appeal-1", action: "APPROVE" },
+    {
+      AccountAppeal: [
+        {
+          record: {
+            id: "account-appeal-1",
+            userId: "user-1",
+            message: "I am a parent of a current student",
+          },
+        },
+      ],
+      User: [{ record: { id: "user-1", name: "Parent Observer" } }],
+    },
+  );
+  expect(
+    accountAppealModel.summary.facts.find((fact) => fact.key === "appealId")
+      ?.value,
+  ).toMatchObject({
+    entity: "AccountAppeal",
+    id: "account-appeal-1",
+    state: "recorded",
+    facts: [
+      {
+        key: "userId",
+        value: expect.objectContaining({
+          entity: "User",
+          name: "Parent Observer",
+        }) as unknown,
+      },
+      { key: "message", value: "I am a parent of a current student" },
+    ],
+  });
+  expect(accountAppealModel.summary.facts).toContainEqual({
+    key: "originalReason",
+    value: "I am a parent of a current student",
+  });
+
+  const meetingModel = approvalPresentation(
+    "admin.deleteMeeting",
+    { id: "meeting-1" },
+    {
+      TutorMeeting: [
+        {
+          record: {
+            id: "meeting-1",
+            title: "Fall Kickoff",
+            date: "2026-10-10T08:00:00.000Z",
+          },
+        },
+      ],
+    },
+  );
+  expect(
+    meetingModel.summary.facts.find((fact) => fact.key === "id")?.value,
+  ).toMatchObject({
+    entity: "TutorMeeting",
+    id: "meeting-1",
+    name: "Fall Kickoff",
+    state: "recorded",
+    facts: [
+      { key: "title", value: "Fall Kickoff" },
+      { key: "date", value: "2026-10-10T08:00:00.000Z" },
+    ],
+  });
 });

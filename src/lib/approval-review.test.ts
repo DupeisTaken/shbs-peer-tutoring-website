@@ -576,4 +576,142 @@ describe("immutable approval presentation", () => {
     );
     expect(block.context).toEqual([{ key: "id", value: "r" }]);
   });
+
+  it("surfaces real appeal text and disciplinary card issuance facts in approval context with safe legacy fallbacks", () => {
+    const studentAppeal = approvalReview(
+      "student.decideAppeal",
+      { id: "sa-1", overturn: true },
+      {
+        StudentAppeal: [
+          {
+            record: {
+              id: "sa-1",
+              studentId: "t-1",
+              cardId: "c-1",
+              body: "Submitted medical note on time",
+              reason: "Legacy fallback ignored when body exists",
+            },
+          },
+        ],
+      },
+    );
+    expect(studentAppeal.context).toEqual([
+      { key: "id", value: "sa-1" },
+      { key: "originalReason", value: "Submitted medical note on time" },
+    ]);
+
+    const legacyStudentAppeal = approvalReview(
+      "student.decideAppeal",
+      { id: "sa-legacy", overturn: false },
+      {
+        StudentAppeal: [
+          { record: { id: "sa-legacy", reason: "Legacy appeal reason" } },
+        ],
+      },
+    );
+    expect(legacyStudentAppeal.context).toEqual([
+      { key: "id", value: "sa-legacy" },
+      { key: "originalReason", value: "Legacy appeal reason" },
+    ]);
+
+    const accountAppeal = approvalReview(
+      "admin.decideAppeal",
+      { appealId: "aa-1", action: "APPROVE" },
+      {
+        AccountAppeal: [
+          {
+            record: {
+              id: "aa-1",
+              userId: "u-1",
+              message: "Parent of enrolled student",
+              reason: "Legacy fallback ignored when message exists",
+            },
+          },
+        ],
+      },
+    );
+    expect(accountAppeal.context).toEqual([
+      { key: "appealId", value: "aa-1" },
+      { key: "originalReason", value: "Parent of enrolled student" },
+    ]);
+
+    const legacyAccountAppeal = approvalReview(
+      "admin.decideAppeal",
+      { appealId: "aa-legacy", action: "DENY" },
+      {
+        AccountAppeal: [
+          { record: { id: "aa-legacy", reason: "Legacy account reason" } },
+        ],
+      },
+    );
+    expect(legacyAccountAppeal.context).toEqual([
+      { key: "appealId", value: "aa-legacy" },
+      { key: "originalReason", value: "Legacy account reason" },
+    ]);
+
+    const cardReview = approvalReview(
+      "admin.reviewCard",
+      { id: "c-1", reviewStatus: "INVALID", reviewNote: "Overturned" },
+      {
+        DisciplinaryCard: [
+          {
+            record: {
+              id: "c-1",
+              tuteeId: "t-1",
+              color: "YELLOW",
+              source: "TUTOR",
+              reason: "Arrived 20 minutes late",
+              reviewStatus: "PENDING",
+              reviewNote: null,
+              createdAt: "2026-10-05T09:00:00.000Z",
+            },
+          },
+        ],
+      },
+    );
+    expect(cardReview.kind).toBe("update");
+    expect(cardReview.context).toEqual([
+      { key: "id", value: "c-1" },
+      { key: "color", value: "YELLOW" },
+      { key: "source", value: "TUTOR" },
+      { key: "createdAt", value: "2026-10-05T09:00:00.000Z" },
+      { key: "originalReason", value: "Arrived 20 minutes late" },
+    ]);
+    expect(cardReview.changes).toEqual([
+      {
+        key: "reviewStatus",
+        before: "PENDING",
+        requested: "INVALID",
+        hasBefore: true,
+      },
+      {
+        key: "reviewNote",
+        before: null,
+        requested: "Overturned",
+        hasBefore: true,
+      },
+    ]);
+
+    const legacyCardReview = approvalReview(
+      "admin.reviewCard",
+      { id: "c-legacy", reviewStatus: "VALID" },
+      {
+        DisciplinaryCard: [
+          {
+            record: {
+              id: "c-legacy",
+              kind: "RED",
+              issuedAt: "2026-09-01T00:00:00.000Z",
+              reviewStatus: "PENDING",
+            },
+          },
+        ],
+      },
+    );
+    expect(legacyCardReview.context).toEqual([
+      { key: "id", value: "c-legacy" },
+      { key: "kind", value: "RED" },
+      { key: "createdAt", value: "2026-09-01T00:00:00.000Z" },
+    ]);
+  });
 });

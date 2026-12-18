@@ -984,3 +984,220 @@ it("enforces EmailDelivery_request_source_check cross-category isolation after r
     }),
   ).rejects.toThrow();
 });
+
+async function seedExcuseCohort(suffix: string) {
+  const term = await db.term.create({
+    data: {
+      name: `Excuse Term ${suffix}`,
+      schoolYear: "26-27",
+      quarter: "Q1",
+      active: true,
+    },
+  });
+  const tutor = await db.tutor.create({
+    data: { englishName: `Excuse Tutor ${suffix}`, status: "ACTIVE" },
+  });
+  const tutee = await db.tutee.create({
+    data: { englishName: `Excuse Tutee ${suffix}`, status: "ACTIVE" },
+  });
+  const plan = await db.sessionPlan.create({
+    data: {
+      generationKey: `delete-account-excuse-plan-${suffix}`,
+      tutorId: tutor.id,
+      termId: term.id,
+      originalDate: "2026-10-20",
+      timeZone: "Asia/Shanghai",
+      sourceFingerprint: `fp-${suffix}`,
+    },
+  });
+  const cohort = await db.sessionPlanCohort.create({
+    data: {
+      planId: plan.id,
+      date: "2026-10-20",
+      startMin: 900,
+      endMin: 945,
+      startsAt: new Date("2026-10-20T07:00:00.000Z"),
+      endsAt: new Date("2026-10-20T07:45:00.000Z"),
+    },
+  });
+  return { cohort, tutee };
+}
+
+it("counts SessionTuteeExcuse submitter provenance, updates fingerprint, and blocks deletion (#1404)", async () => {
+  const { cohort, tutee } = await seedExcuseCohort("submitter");
+  const before = await previewDeleteAccount(db, headId, targetId);
+  expect(before.blockers).toEqual([]);
+  expect(before.retained.sessionExcuses).toBe(0);
+
+  await db.sessionTuteeExcuse.create({
+    data: {
+      cohortId: cohort.id,
+      tuteeId: tutee.id,
+      submittedById: targetId,
+      status: "EXCUSED",
+      reason: "Family appointment",
+    },
+  });
+
+  const after = await previewDeleteAccount(db, headId, targetId);
+  expect(after.retained.sessionExcuses).toBe(1);
+  expect(after.blockers).toEqual(["schedulingHistory"]);
+  expect(after.fingerprint).not.toBe(before.fingerprint);
+
+  await expect(
+    caller().admin.deleteUser({
+      userId: targetId,
+      confirmPassword: password,
+      fingerprint: before.fingerprint,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(
+    caller().admin.deleteUser({
+      userId: targetId,
+      confirmPassword: password,
+      fingerprint: after.fingerprint,
+    }),
+  ).rejects.toThrow(/Scheduling notices must be retained/);
+
+  expect(await db.user.findUnique({ where: { id: targetId } })).not.toBeNull();
+  expect(
+    await db.sessionTuteeExcuse.count({ where: { submittedById: targetId } }),
+  ).toBe(1);
+});
+
+it("counts SessionTuteeExcuse reviewer provenance, updates fingerprint, deduplicates combined provenance, and blocks deletion (#1404)", async () => {
+  const { cohort, tutee } = await seedExcuseCohort("reviewer");
+  const before = await previewDeleteAccount(db, headId, targetId);
+  expect(before.blockers).toEqual([]);
+  expect(before.retained.sessionExcuses).toBe(0);
+
+  const excuse = await db.sessionTuteeExcuse.create({
+    data: {
+      cohortId: cohort.id,
+      tuteeId: tutee.id,
+      submittedById: headId,
+      reviewedById: targetId,
+      reviewedAt: new Date(),
+      status: "APPROVED",
+      isLate: true,
+      reason: "Late clinic visit",
+    },
+  });
+
+  const after = await previewDeleteAccount(db, headId, targetId);
+  expect(after.retained.sessionExcuses).toBe(1);
+  expect(after.blockers).toEqual(["schedulingHistory"]);
+  expect(after.fingerprint).not.toBe(before.fingerprint);
+
+  await expect(
+    caller().admin.deleteUser({
+      userId: targetId,
+      confirmPassword: password,
+      fingerprint: before.fingerprint,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(
+    caller().admin.deleteUser({
+      userId: targetId,
+      confirmPassword: password,
+      fingerprint: after.fingerprint,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // A single row referencing the account as both submitter and reviewer counts once,
+  // and combining with SessionNotice emits the schedulingHistory blocker once.
+  await db.sessionTuteeExcuse.update({
+    where: { id: excuse.id },
+    data: { submittedById: targetId },
+  });
+  expect(
+    (await previewDeleteAccount(db, headId, targetId)).retained.sessionExcuses,
+  ).toBe(1);
+
+  await db.sessionNotice.create({
+    data: {
+      dedupeKey: "delete-account-excuse-and-notice",
+      recipientUserId: targetId,
+      recipientEmail: "casey375@example.test",
+      event: "accepted",
+      context: {},
+    },
+  });
+  const combined = await previewDeleteAccount(db, headId, targetId);
+  expect(combined.retained.sessionNotices).toBe(1);
+  expect(combined.retained.sessionExcuses).toBe(1);
+  expect(combined.blockers).toEqual(["schedulingHistory"]);
+  expect(combined.fingerprint).not.toBe(after.fingerprint);
+
+  expect(await db.user.findUnique({ where: { id: targetId } })).not.toBeNull();
+  expect(
+    await db.sessionTuteeExcuse.count({ where: { reviewedById: targetId } }),
+  ).toBe(1);
+});
+
+it("locks SessionTuteeExcuse in SHARE ROW EXCLUSIVE MODE and rejects concurrent excuse writes (#1404)", async () => {
+  const { cohort, tutee } = await seedExcuseCohort("lock");
+  const reviewed = await input();
+  let release!: () => void;
+  let enteredWrite!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    enteredWrite = resolve;
+  });
+
+  const excuseWriter = db.$transaction(
+    async (tx) => {
+      await tx.sessionTuteeExcuse.create({
+        data: {
+          cohortId: cohort.id,
+          tuteeId: tutee.id,
+          submittedById: targetId,
+          status: "EXCUSED",
+          reason: "Concurrent excuse submission",
+        },
+      });
+      enteredWrite();
+      await gate;
+    },
+    { timeout: 10000 },
+  );
+
+  await entered;
+  const deleting = deleteAccount(db, headId, reviewed).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  let observedWaitingOnExcuseTable = false;
+  try {
+    for (let attempt = 0; attempt < 300; attempt++) {
+      const rows = await db.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1
+          FROM pg_locks l
+          JOIN pg_class c ON c.oid = l.relation
+          WHERE l.locktype = 'relation'
+            AND c.relname = 'SessionTuteeExcuse'
+            AND l.mode = 'ShareRowExclusiveLock'
+            AND NOT l.granted
+        ) AS waiting
+      `;
+      if (rows[0]?.waiting) {
+        observedWaitingOnExcuseTable = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  } finally {
+    release();
+  }
+
+  await excuseWriter;
+  expect(await deleting).toMatchObject({ code: "CONFLICT" });
+  expect(observedWaitingOnExcuseTable).toBe(true);
+  expect(await db.user.findUnique({ where: { id: targetId } })).not.toBeNull();
+  expect(
+    await db.sessionTuteeExcuse.count({ where: { submittedById: targetId } }),
+  ).toBe(1);
+});
