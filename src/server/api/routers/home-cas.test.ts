@@ -22,7 +22,9 @@ vi.mock("~/server/program/time-zone", () => ({
   getProgramTimeZone: vi.fn(async () => "UTC"),
 }));
 
-import { homeRouter } from "./home";
+import { extractReferencedImageIds, homeRouter } from "./home";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { lockEntity } from "~/server/transactions";
 
 const headSession: Session = {
   user: { id: "head-1", name: "Head", email: "head@example.test" },
@@ -32,10 +34,12 @@ const headSession: Session = {
 };
 
 const mocks = vi.hoisted(() => ({
+  queryRaw: vi.fn(),
   findUser: vi.fn(),
   newsFindUnique: vi.fn(),
   newsUpdate: vi.fn(),
   imageFindUnique: vi.fn(),
+  imageFindMany: vi.fn(),
   imageUpdate: vi.fn(),
   sectionFindUnique: vi.fn(),
   sectionFindMany: vi.fn(),
@@ -48,10 +52,12 @@ const mocks = vi.hoisted(() => ({
   homeContentFindUnique: vi.fn(),
   homeContentUpsert: vi.fn(),
   homeContentDeleteMany: vi.fn(),
+  languageFindMany: vi.fn(),
 }));
 
 function makeCaller() {
   const db = {
+    $queryRaw: mocks.queryRaw,
     user: { findUnique: mocks.findUser },
     auditLog: { create: vi.fn().mockResolvedValue({ id: "audit-1" }) },
     newsPost: {
@@ -60,6 +66,7 @@ function makeCaller() {
     },
     homeImage: {
       findUnique: mocks.imageFindUnique,
+      findMany: mocks.imageFindMany,
       update: mocks.imageUpdate,
     },
     landingSection: {
@@ -84,6 +91,9 @@ function makeCaller() {
       upsert: mocks.homeContentUpsert,
       deleteMany: mocks.homeContentDeleteMany,
     },
+    language: {
+      findMany: mocks.languageFindMany,
+    },
   } as unknown as typeof DbClient;
 
   return homeRouter.createCaller({
@@ -95,6 +105,9 @@ function makeCaller() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.queryRaw.mockResolvedValue([]);
+  mocks.imageFindMany.mockResolvedValue([]);
+  mocks.languageFindMany.mockResolvedValue([]);
   mocks.findUser.mockResolvedValue({
     id: "head-1",
     role: "HEAD",
@@ -425,5 +438,84 @@ describe("home.layout metadata & CAS across all 8 home mutations (#1280)", () =>
       created: false,
     });
     expect(mocks.homeContentDeleteMany).toHaveBeenCalledOnce();
+  });
+
+  it("extracts referenced image IDs across IMAGE blocks, nested COLUMNS, and /api/images URLs (#1381)", () => {
+    expect(
+      extractReferencedImageIds([
+        { id: "empty-img", type: "IMAGE", imageId: "" },
+        {
+          id: "top-img",
+          type: "IMAGE",
+          imageId: "img-top",
+          caption: { en: "See /api/images/img-cap?v=1" },
+        },
+        {
+          id: "rt",
+          type: "RICH_TEXT",
+          text: { en: "![a](/api/images/img-10) and \\/api\\/images\\/img%2Denc" },
+        },
+        {
+          id: "btns",
+          type: "BUTTONS",
+          buttons: [
+            {
+              label: { en: "Open /api/images/img-lbl" },
+              href: "/api/images/img-href",
+              style: "primary",
+            },
+          ],
+        },
+        {
+          id: "cols",
+          type: "COLUMNS",
+          columns: [
+            [
+              { id: "col-img", type: "IMAGE", imageId: "img-nested" },
+              { id: "col-empty", type: "IMAGE", imageId: "" },
+            ],
+          ],
+        },
+      ]).sort(),
+    ).toEqual([
+      "img-10",
+      "img-cap",
+      "img-enc",
+      "img-href",
+      "img-lbl",
+      "img-nested",
+      "img-top",
+    ]);
+  });
+
+  it("acquires canonical locks in order for home.setLayout and home.reorderSections (#1381, #1382)", async () => {
+    const order: string[] = [];
+    vi.mocked(lockUsernameNamespace).mockImplementation(async () => {
+      order.push("identity:username-namespace");
+    });
+    vi.mocked(lockEntity).mockImplementation(async (_tx, key) => {
+      order.push(key);
+    });
+    mocks.queryRaw.mockImplementation(async () => {
+      order.push("user:FOR SHARE");
+      return [{ id: "head-1" }];
+    });
+
+    await makeCaller().setLayout({ owner: "landing", blocks: [] });
+    expect(order).toEqual([
+      "identity:username-namespace",
+      "translation:destinations",
+      "user:FOR SHARE",
+      "home:images",
+      "home:layout:landing",
+    ]);
+
+    order.length = 0;
+    await makeCaller().reorderSections({ ids: ["s1"] });
+    expect(order).toEqual([
+      "identity:username-namespace",
+      "user:FOR SHARE",
+      "home:sections",
+    ]);
   });
 });
