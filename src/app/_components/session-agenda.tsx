@@ -45,7 +45,10 @@ import {
   SESSION_REFRESH_BOUNDARY_ERROR,
 } from "~/lib/session-planning";
 import { CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR } from "~/lib/policy-evidence";
-import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  localizeAccountError,
+  localizeAccountErrorOrFallback,
+} from "~/lib/account-error-message";
 import { pairingScheduleText } from "~/lib/pairing-schedule";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
@@ -159,6 +162,13 @@ function cohortLabel(cohort: AgendaCohort, fallback: string) {
   return cohort.subjects.join(" + ") || fallback;
 }
 
+function isConflictError(failure: unknown): boolean {
+  if (!failure || typeof failure !== "object") return false;
+  const data = (failure as { data?: { code?: unknown } }).data;
+  if (data?.code === "CONFLICT") return true;
+  return failure instanceof Error && failure.message === "CONFLICT";
+}
+
 /** Parse a stored YYYY-MM-DD program calendar date in UTC so display never shifts days. */
 function parseCalendarDate(dateKey: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return null;
@@ -245,6 +255,7 @@ export function SessionAgenda({
     "redCard" | "removed" | null
   >(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorIsConflict, setErrorIsConflict] = useState(false);
   const [errorSeq, setErrorSeq] = useState(0);
   const [working, setWorking] = useState(false);
   const [editorGeneration, setEditorGeneration] = useState(0);
@@ -260,6 +271,8 @@ export function SessionAgenda({
   } | null>(null);
   const [excuseEditor, setExcuseEditor] = useState<{
     cohort: AgendaCohort;
+    expectedCohortVersion: number;
+    expectedExcuseVersion: number | null;
     step: "summary" | "form";
     reason: string;
     attempted: boolean;
@@ -281,6 +294,8 @@ export function SessionAgenda({
     cohort: AgendaCohort;
     tuteeName: string;
     excuseId: string;
+    expectedVersion: number;
+    expectedCohortVersion: number;
     reason: string;
     decision: "APPROVE" | "REJECT";
     note: string;
@@ -408,26 +423,39 @@ export function SessionAgenda({
     working ||
     receipt === "savedRefreshFailed" ||
     receipt === "refreshedRefreshFailed";
-  function openEditor(next: Editor) {
+  function clearError() {
     setError(null);
+    setErrorIsConflict(false);
+  }
+  function openEditor(next: Editor) {
+    clearError();
     setEditor(next);
   }
   function formatActionError(failure: unknown, fallback: string) {
-    if (!(failure instanceof Error)) return fallback;
+    const conflictFallback = localizeAccountError("CONFLICT", locale);
+    const effectiveFallback =
+      isConflictError(failure) && conflictFallback !== "CONFLICT"
+        ? conflictFallback
+        : fallback;
+    if (!(failure instanceof Error)) return effectiveFallback;
     if (failure.message === SESSION_REFRESH_BOUNDARY_ERROR) {
       return t("refreshBoundary");
     }
     if (failure.message === t("refreshFailed")) {
       return failure.message;
     }
-    return localizeAccountErrorOrFallback(failure.message, locale, fallback);
+    return localizeAccountErrorOrFallback(
+      failure.message,
+      locale,
+      effectiveFallback,
+    );
   }
   function beginDecision(
     request: PlanningRequest,
     decision: "ACCEPT" | "REJECT" | "SPLIT" | "FORMALIZE_SPLIT",
   ) {
     if (blocked) return;
-    setError(null);
+    clearError();
     setDecisionReview({ request, decision, clientKey: crypto.randomUUID() });
   }
   async function reloadEditor() {
@@ -455,10 +483,120 @@ export function SessionAgenda({
           request,
         });
         setEditorGeneration((value) => value + 1);
-        setError(null);
+        clearError();
       }
     } catch {
       /* A failed read preserves the captured editor and its version. */
+    }
+  }
+  async function reloadExcuseEditor() {
+    if (admission.current || working || !excuseEditor) return;
+    const targetCohortId = excuseEditor.cohort.id;
+    admission.current = true;
+    setWorking(true);
+    try {
+      const result = await agenda.refetch({ throwOnError: true });
+      if (!result.data) return;
+      const latest = result.data.cohorts.find(
+        (item) => item.id === targetCohortId,
+      );
+      const canStillExcuse = Boolean(
+        latest &&
+          !latest.tutoringPaused &&
+          !latest.unavailable &&
+          latest.status === "SCHEDULED" &&
+          latest.myExcuse?.status !== "REJECTED",
+      );
+      if (!latest || !canStillExcuse) {
+        setExcuseEditor(null);
+        clearError();
+        return;
+      }
+      const editingLatest = isActiveTuteeExcuse(latest.myExcuse?.status);
+      if (!editingLatest) {
+        await excuseSummary.refetch({ throwOnError: true });
+      }
+      setExcuseEditor({
+        cohort: latest,
+        expectedCohortVersion: latest.version,
+        expectedExcuseVersion: latest.myExcuse?.version ?? null,
+        step: editingLatest ? "form" : "summary",
+        reason: latest.myExcuse?.reason ?? "",
+        attempted: false,
+      });
+      clearError();
+    } catch {
+      /* A failed read preserves the captured excuse draft and its versions. */
+    } finally {
+      admission.current = false;
+      setWorking(false);
+    }
+  }
+  async function reloadExcuseReview() {
+    if (admission.current || working || !excuseReview) return;
+    const targetCohortId = excuseReview.cohort.id;
+    const targetExcuseId = excuseReview.excuseId;
+    const decision = excuseReview.decision;
+    admission.current = true;
+    setWorking(true);
+    try {
+      const result = await agenda.refetch({ throwOnError: true });
+      if (!result.data) return;
+      const latestCohort = result.data.cohorts.find(
+        (item) => item.id === targetCohortId,
+      );
+      const latestLearner = latestCohort?.tutees.find(
+        (person) => person.excuse?.id === targetExcuseId,
+      );
+      const latestExcuse = latestLearner?.excuse ?? null;
+      if (
+        !result.data.canTutorWrite ||
+        latestCohort?.status !== "SCHEDULED" ||
+        !latestLearner ||
+        latestExcuse?.status !== "PENDING_TUTOR"
+      ) {
+        setExcuseReview(null);
+        clearError();
+        return;
+      }
+      setExcuseReview({
+        cohort: latestCohort,
+        tuteeName: latestLearner.name,
+        excuseId: latestExcuse.id,
+        expectedVersion: latestExcuse.version,
+        expectedCohortVersion: latestCohort.version,
+        reason: latestExcuse.reason,
+        decision,
+        note: "",
+      });
+      clearError();
+    } catch {
+      /* A failed read preserves the captured review draft and its versions. */
+    } finally {
+      admission.current = false;
+      setWorking(false);
+    }
+  }
+  async function reloadAgendaAfterConflict() {
+    if (admission.current || working) return;
+    admission.current = true;
+    setWorking(true);
+    try {
+      await settleRefreshes([
+        () => agenda.refetch({ throwOnError: true }).then(() => undefined),
+        ...(role === "tutee" && utils?.student?.me
+          ? [() => invalidateAndReport(utils.student.me)]
+          : []),
+        ...(role === "tutee" && utils?.sessionPlanning?.tuteeExcuseSummary
+          ? [() => invalidateAndReport(utils.sessionPlanning.tuteeExcuseSummary)]
+          : []),
+      ]);
+      clearError();
+    } catch {
+      /* Keep the conflict notice visible until a refresh succeeds. */
+    } finally {
+      admission.current = false;
+      setWorking(false);
     }
   }
   async function refreshAccepted(target: "agenda" | "applied" = savedRefreshTarget) {
@@ -543,7 +681,7 @@ export function SessionAgenda({
       return;
     admission.current = true;
     setWorking(true);
-    setError(null);
+    clearError();
     setReceipt(null);
     setCancellationReceipt(false);
     try {
@@ -553,6 +691,7 @@ export function SessionAgenda({
       await refreshScheduleQueries();
     } catch (failure) {
       setErrorSeq((value) => value + 1);
+      setErrorIsConflict(isConflictError(failure));
       setError(formatActionError(failure, t("refreshSchedulingFailed")));
     } finally {
       admission.current = false;
@@ -567,7 +706,7 @@ export function SessionAgenda({
     if (admission.current || blocked) return false;
     admission.current = true;
     setWorking(true);
-    setError(null);
+    clearError();
     setReceipt(null);
     setExcuseCardNotice(null);
     try {
@@ -603,6 +742,7 @@ export function SessionAgenda({
       return true;
     } catch (failure) {
       setErrorSeq((value) => value + 1);
+      setErrorIsConflict(isConflictError(failure));
       setError(formatActionError(failure, t("loadFailed")));
       return false;
     } finally {
@@ -984,14 +1124,20 @@ export function SessionAgenda({
   function closeExcuseModal() {
     if (!working) {
       setExcuseEditor(null);
-      setError(null);
+      clearError();
+    }
+  }
+  function closeExcuseReviewModal() {
+    if (!working) {
+      setExcuseReview(null);
+      clearError();
     }
   }
   function startExcuseRescheduleNegotiation() {
     if (!excuseEditor || blocked) return;
     const target = excuseEditor.cohort;
     setExcuseEditor(null);
-    setError(null);
+    clearError();
     openEditor({
       mode: "suggest",
       cohort: target.tutoringPaused
@@ -1007,17 +1153,21 @@ export function SessionAgenda({
     });
   }
   function submitExcuseForm() {
-    if (!excuseEditor) return;
+    if (!excuseEditor || blocked || admission.current) return;
     const trimmed = excuseEditor.reason.trim();
     if (!trimmed) {
       setExcuseEditor((prev) => (prev ? { ...prev, attempted: true } : null));
       document.getElementById(excuseReasonId)?.focus();
       return;
     }
+    const { cohort, expectedCohortVersion, expectedExcuseVersion } =
+      excuseEditor;
     void commit(() =>
       excuseTuteeSession.mutateAsync({
-        cohortId: excuseEditor.cohort.id,
+        cohortId: cohort.id,
         reason: trimmed,
+        expectedCohortVersion,
+        expectedExcuseVersion,
       }),
     );
   }
@@ -1173,16 +1323,33 @@ export function SessionAgenda({
           !decisionReview &&
           !newScheduleReview &&
           !excuseEditor &&
-          !excuseReview && (
-          <StatusToast
-            key={`agenda-error-${errorSeq}`}
-            tone="error"
-            announcement="alert"
-            onDismiss={() => setError(null)}
-          >
-            {error}
-          </StatusToast>
-        )}
+          !excuseReview &&
+          (errorIsConflict ? (
+            <InlineNotice
+              tone="error"
+              announcement="alert"
+              action={
+                <Button
+                  size="compact"
+                  disabled={working || agenda.isFetching}
+                  onClick={() => void reloadAgendaAfterConflict()}
+                >
+                  {t("retry")}
+                </Button>
+              }
+            >
+              {error}
+            </InlineNotice>
+          ) : (
+            <StatusToast
+              key={`agenda-error-${errorSeq}`}
+              tone="error"
+              announcement="alert"
+              onDismiss={clearError}
+            >
+              {error}
+            </StatusToast>
+          ))}
         {filters}
         <AgendaTabs
           unified={!!onViewChange}
@@ -1405,11 +1572,15 @@ export function SessionAgenda({
                                         size="compact"
                                         disabled={blocked}
                                         onClick={() => {
-                                          setError(null);
+                                          if (blocked) return;
+                                          clearError();
                                           setExcuseReview({
                                             cohort,
                                             tuteeName: learner.name,
                                             excuseId: ex.id,
+                                            expectedVersion: ex.version,
+                                            expectedCohortVersion:
+                                              cohort.version,
                                             reason: ex.reason,
                                             decision: "APPROVE",
                                             note: "",
@@ -1423,11 +1594,15 @@ export function SessionAgenda({
                                         variant="danger"
                                         disabled={blocked}
                                         onClick={() => {
-                                          setError(null);
+                                          if (blocked) return;
+                                          clearError();
                                           setExcuseReview({
                                             cohort,
                                             tuteeName: learner.name,
                                             excuseId: ex.id,
+                                            expectedVersion: ex.version,
+                                            expectedCohortVersion:
+                                              cohort.version,
                                             reason: ex.reason,
                                             decision: "REJECT",
                                             note: "",
@@ -1490,7 +1665,7 @@ export function SessionAgenda({
                                     cohort.unavailable
                                   }
                                   onClick={() => {
-                                    setError(null);
+                                    clearError();
                                     setNewScheduleReview({
                                       cohort,
                                       move: cohort.newScheduleMove!,
@@ -1592,9 +1767,13 @@ export function SessionAgenda({
                                     size="compact"
                                     disabled={blocked}
                                     onClick={() => {
-                                      setError(null);
+                                      if (blocked) return;
+                                      clearError();
                                       setExcuseEditor({
                                         cohort,
+                                        expectedCohortVersion: cohort.version,
+                                        expectedExcuseVersion:
+                                          cohort.myExcuse?.version ?? null,
                                         step: isActiveTuteeExcuse(
                                           cohort.myExcuse?.status,
                                         )
@@ -1614,17 +1793,26 @@ export function SessionAgenda({
                                 !cohort.unavailable &&
                                 cohort.status === "SCHEDULED" &&
                                 cohort.startsAt > now &&
-                                isActiveTuteeExcuse(cohort.myExcuse?.status) && (
+                                cohort.myExcuse &&
+                                isActiveTuteeExcuse(cohort.myExcuse.status) && (
                                   <Button
                                     size="compact"
                                     disabled={blocked}
-                                    onClick={() =>
+                                    onClick={() => {
+                                      const activeExcuse = cohort.myExcuse;
+                                      if (!activeExcuse) return;
+                                      const expectedCohortVersion =
+                                        cohort.version;
+                                      const expectedExcuseVersion =
+                                        activeExcuse.version;
                                       void commit(() =>
                                         cancelTuteeSessionExcuse.mutateAsync({
                                           cohortId: cohort.id,
+                                          expectedCohortVersion,
+                                          expectedExcuseVersion,
                                         }),
-                                      )
-                                    }
+                                      );
+                                    }}
                                   >
                                     {t("cancelExcuse")}
                                   </Button>
@@ -2019,13 +2207,13 @@ export function SessionAgenda({
             working={working}
             error={error}
             readFailed={!!agenda.error}
-            onClearError={() => setError(null)}
+            onClearError={clearError}
             onRetry={() => void agenda.refetch()}
             onReload={() => void reloadEditor()}
             onClose={() => {
               if (!working) {
                 setEditor(null);
-                setError(null);
+                clearError();
               }
             }}
             onCommit={(value) =>
@@ -2105,7 +2293,7 @@ export function SessionAgenda({
             onClose={() => {
               if (!working) {
                 setDecisionReview(null);
-                setError(null);
+                clearError();
               }
             }}
             footer={
@@ -2114,7 +2302,7 @@ export function SessionAgenda({
                   disabled={working}
                   onClick={() => {
                     setDecisionReview(null);
-                    setError(null);
+                    clearError();
                   }}
                 >
                   {t("cancel")}
@@ -2216,7 +2404,7 @@ export function SessionAgenda({
                 key={`agenda-error-${errorSeq}`}
                 tone="error"
                 announcement="alert"
-                onDismiss={() => setError(null)}
+                onDismiss={clearError}
               >
                 {error}
               </StatusToast>
@@ -2242,7 +2430,7 @@ export function SessionAgenda({
             onClose={() => {
               if (!working) {
                 setNewScheduleReview(null);
-                setError(null);
+                clearError();
               }
             }}
             footer={
@@ -2251,7 +2439,7 @@ export function SessionAgenda({
                   disabled={working}
                   onClick={() => {
                     setNewScheduleReview(null);
-                    setError(null);
+                    clearError();
                   }}
                 >
                   {t("cancel")}
@@ -2327,7 +2515,7 @@ export function SessionAgenda({
                 key={`agenda-error-${errorSeq}`}
                 tone="error"
                 announcement="alert"
-                onDismiss={() => setError(null)}
+                onDismiss={clearError}
               >
                 {error}
               </StatusToast>
@@ -2426,6 +2614,33 @@ export function SessionAgenda({
                   )}
                 </p>
               </div>
+              {error &&
+                (errorIsConflict ? (
+                  <InlineNotice
+                    tone="error"
+                    announcement="alert"
+                    action={
+                      <Button
+                        size="compact"
+                        disabled={working}
+                        onClick={() => void reloadExcuseEditor()}
+                      >
+                        {t("reload")}
+                      </Button>
+                    }
+                  >
+                    {error}
+                  </InlineNotice>
+                ) : (
+                  <StatusToast
+                    key={`excuse-error-${errorSeq}`}
+                    tone="error"
+                    announcement="alert"
+                    onDismiss={clearError}
+                  >
+                    {error}
+                  </StatusToast>
+                ))}
 
               {excuseEditor.step === "summary" ? (
                 <>
@@ -2690,17 +2905,6 @@ export function SessionAgenda({
                   </div>
                 </>
               )}
-
-              {error && (
-                <StatusToast
-                  key={`excuse-error-${errorSeq}`}
-                  tone="error"
-                  announcement="alert"
-                  onDismiss={() => setError(null)}
-                >
-                  {error}
-                </StatusToast>
-              )}
             </div>
           </Modal>
         )}
@@ -2712,37 +2916,42 @@ export function SessionAgenda({
                 : t("rejectExcuseTitle")
             }
             busy={working}
-            onClose={() => {
-              if (!working) {
-                setExcuseReview(null);
-                setError(null);
-              }
-            }}
+            onClose={closeExcuseReviewModal}
             footer={
               <>
-                <Button
-                  disabled={working}
-                  onClick={() => {
-                    setExcuseReview(null);
-                    setError(null);
-                  }}
-                >
+                <Button disabled={working} onClick={closeExcuseReviewModal}>
                   {t("cancel")}
                 </Button>
                 <Button
                   variant={
                     excuseReview.decision === "REJECT" ? "danger" : "primary"
                   }
-                  disabled={blocked}
-                  onClick={() =>
+                  disabled={blocked || !data.canTutorWrite}
+                  onClick={() => {
+                    if (
+                      !excuseReview ||
+                      blocked ||
+                      !data.canTutorWrite ||
+                      admission.current
+                    )
+                      return;
+                    const {
+                      excuseId,
+                      decision,
+                      note,
+                      expectedVersion,
+                      expectedCohortVersion,
+                    } = excuseReview;
                     void commit(() =>
                       reviewTuteeSessionExcuse.mutateAsync({
-                        excuseId: excuseReview.excuseId,
-                        decision: excuseReview.decision,
-                        note: excuseReview.note.trim() || undefined,
+                        excuseId,
+                        decision,
+                        note: note.trim() || undefined,
+                        expectedVersion,
+                        expectedCohortVersion,
                       }),
-                    )
-                  }
+                    );
+                  }}
                 >
                   {excuseReview.decision === "APPROVE"
                     ? t("approveExcuse")
@@ -2752,6 +2961,33 @@ export function SessionAgenda({
             }
           >
             <div className="space-y-3">
+              {error &&
+                (errorIsConflict ? (
+                  <InlineNotice
+                    tone="error"
+                    announcement="alert"
+                    action={
+                      <Button
+                        size="compact"
+                        disabled={working}
+                        onClick={() => void reloadExcuseReview()}
+                      >
+                        {t("reload")}
+                      </Button>
+                    }
+                  >
+                    {error}
+                  </InlineNotice>
+                ) : (
+                  <StatusToast
+                    key={`excuse-review-error-${errorSeq}`}
+                    tone="error"
+                    announcement="alert"
+                    onDismiss={clearError}
+                  >
+                    {error}
+                  </StatusToast>
+                ))}
               <p className="font-medium text-slate-900">
                 {excuseReview.tuteeName} ·{" "}
                 {cohortLabel(excuseReview.cohort, t("scheduleUnavailable"))}
@@ -2783,16 +3019,6 @@ export function SessionAgenda({
                   }
                 />
               </label>
-              {error && (
-                <StatusToast
-                  key={`excuse-review-error-${errorSeq}`}
-                  tone="error"
-                  announcement="alert"
-                  onDismiss={() => setError(null)}
-                >
-                  {error}
-                </StatusToast>
-              )}
             </div>
           </Modal>
         )}

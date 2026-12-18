@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
+import { pickSignedInClientMessages } from "~/i18n/public-namespaces";
 import messages from "../../../../messages/en.json";
 import zh from "../../../../messages/zh.json";
 import { TutorMeetings } from "./tutor-meetings";
@@ -457,5 +458,45 @@ it.each([
     fireEvent.click(dismiss);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(state.mutate).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  { locale: "en", catalog: messages },
+  { locale: "zh", catalog: zh },
+])(
+  "renders all staff-recorded meeting statuses under RootLayout pickSignedInClientMessages without MISSING_MESSAGE ($locale, #1363)",
+  ({ locale, catalog }) => {
+    const scopedMessages = pickSignedInClientMessages(catalog);
+    const onError = vi.fn();
+    const cases: ReadonlyArray<
+      ["EXEMPT" | "PRESENT" | "EXCUSED_ABSENT" | "UNEXCUSED_ABSENT", string]
+    > = [
+      ["EXEMPT", catalog.admin.meetings.exempt],
+      ["PRESENT", catalog.admin.meetings.status.present],
+      ["EXCUSED_ABSENT", catalog.admin.meetings.status.excusedAbsent],
+      ["UNEXCUSED_ABSENT", catalog.admin.meetings.status.unexcusedAbsent],
+    ];
+
+    for (const [status, expectedLabel] of cases) {
+      state.status = status;
+      state.excused = false;
+      state.canExcuse = false;
+      const view = render(
+        <NextIntlClientProvider
+          locale={locale}
+          timeZone="Asia/Shanghai"
+          messages={scopedMessages}
+          onError={onError}
+        >
+          <TutorMeetings />
+        </NextIntlClientProvider>,
+      );
+      expect(screen.getByText(expectedLabel)).toBeTruthy();
+      expect(screen.queryByText(/admin\.meetings\./)).toBeNull();
+      view.unmount();
+    }
+
+    expect(onError).not.toHaveBeenCalled();
   },
 );

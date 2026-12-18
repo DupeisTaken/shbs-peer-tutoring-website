@@ -20,7 +20,7 @@
     "allFlow": "Everyone in the group must agree to the new time. Each person can suggest one alternative; if the group can't agree, reschedule individually instead.",
     "viewSessions": "View dated sessions",
     "explicitBy": "Explicit agreement is required before {deadline}. Silence does not accept this offer.",
-    "reload": "Reload current details and discard this draft",
+    "reload": "Reload and discard this draft",
     "messageUnavailable": "Direct messaging is unavailable for this session. Check your messaging access or contact management.",
     "calendarSubscription": "Calendar Subscription",
     "calendarHelp": "Subscribe in your calendar app for read-only session updates. Calendar apps may refresh late; use this portal for the latest agreement.",

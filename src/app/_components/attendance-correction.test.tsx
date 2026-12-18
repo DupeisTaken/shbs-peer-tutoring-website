@@ -60,7 +60,10 @@ const state = vi.hoisted((): {
     pairing: { subject: "Math", startMin: 900, endMin: 945 },
   },
 }));
-vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
+vi.mock("next-intl", () => ({
+  useLocale: () => "en",
+  useTranslations: () => (key: string) => key,
+}));
 vi.mock("~/trpc/react", () => ({
   api: {
     useUtils: () => ({

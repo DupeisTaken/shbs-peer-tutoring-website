@@ -20,7 +20,7 @@
     "allFlow": "Alle müssen derselben neuesten Zeit zustimmen. Jede Person darf einmal mit einer Alternative ablehnen. Alte Zustimmung gilt nicht für neue Zeiten. Danach ist getrennte Verschiebung möglich.",
     "viewSessions": "Datierte Sitzungen anzeigen",
     "explicitBy": "Ausdrückliche Zustimmung ist vor {deadline} erforderlich. Schweigen bestätigt dieses Angebot nicht.",
-    "reload": "Aktuelle Details laden und diesen Entwurf verwerfen",
+    "reload": "Neu laden und diesen Entwurf verwerfen",
     "messageUnavailable": "Direktnachrichten sind für diese Sitzung nicht verfügbar. Prüfen Sie Ihren Nachrichtenzugriff oder kontaktieren Sie die Verwaltung.",
     "calendarSubscription": "Kalenderabonnement",
     "calendarHelp": "Abonnieren Sie schreibgeschützte Sitzungsupdates in Ihrer Kalender-App. Updates können verzögert sein; maßgeblich ist dieses Portal.",
