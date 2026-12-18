@@ -1408,6 +1408,21 @@ describe("UI copy regressions (#1056)", () => {
         m.workflows.appealDeadlinePassed,
         `${locale}: appealDeadlinePassed`,
       ).toContain("{date}");
+      const t = createTranslator({ locale, messages: m });
+      const noSessionIntro = t("sessionPlanning.warningPopupIntroNoSession", {
+        subjects: "Math",
+        date: "2026-10-26",
+      });
+      expect(noSessionIntro, `${locale}: warningPopupIntroNoSession`).toContain(
+        "Math",
+      );
+      expect(noSessionIntro, `${locale}: warningPopupIntroNoSession`).toContain(
+        "2026-10-26",
+      );
+      expect(
+        m.sessionPlanning.warningPopupIntroNoSession,
+        `${locale}: warningPopupIntroNoSession omits time placeholders`,
+      ).not.toMatch(/\{start\}|\{end\}/);
     }
   });
 });

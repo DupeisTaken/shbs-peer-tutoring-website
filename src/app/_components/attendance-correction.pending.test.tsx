@@ -480,3 +480,120 @@ it("localizes inline saveError and query error alerts in non-English locales (#1
   expect(queryAlert.textContent).toBe("需要管理员权限。");
   expect(queryAlert.className).toContain("text-red-600");
 });
+
+it("resets save error and hides the stale CONFLICT Reload button when collapsing and reopening details (#1377)", async () => {
+  const inline = () => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <AttendanceCorrection id="session" />
+    </NextIntlClientProvider>
+  );
+  state.reset.mockImplementation(() => {
+    state.error = null;
+  });
+  const view = render(inline());
+  state.error = { message: "Session changed", data: { code: "CONFLICT" } };
+  view.rerender(inline());
+
+  expect(screen.getByRole("alert").textContent).toBe("Session changed");
+  expect(
+    screen.getByRole("button", { name: en.academics.reload }),
+  ).toBeTruthy();
+
+  // While busy/pending, collapsing is blocked and save.reset() must not fire.
+  state.pending = true;
+  view.rerender(inline());
+  const details = view.container.querySelector("details")!;
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+  expect(details.open).toBe(true);
+  expect(state.reset).not.toHaveBeenCalled();
+
+  // Once settled/idle, collapsing resets the stale error and clears the snapshot.
+  state.pending = false;
+  state.version = new Date("2026-09-09");
+  state.comments = "Fresh comment after reopen";
+  view.rerender(inline());
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+  expect(state.reset).toHaveBeenCalledTimes(1);
+
+  // Reopening mounts a clean form with fresh data and no stale error or Reload button.
+  view.rerender(inline());
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  view.rerender(inline());
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: en.academics.reload })).toBeNull();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: en.corrections.comments,
+    }).value,
+  ).toBe("Fresh comment after reopen");
+  expect(state.reset).toHaveBeenCalledTimes(1);
+});
+
+it("ignores a late-resolving reload if details was collapsed while refetch was in flight (#1377)", async () => {
+  const inline = () => (
+    <NextIntlClientProvider locale="en" messages={en}>
+      <AttendanceCorrection id="session" />
+    </NextIntlClientProvider>
+  );
+  state.error = { message: "Conflict", data: { code: "CONFLICT" } };
+  let release!: (result: {
+    isSuccess: boolean;
+    data?: unknown[];
+  }) => void;
+  state.refetch.mockReturnValue(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  const view = render(inline());
+  fireEvent.click(screen.getByRole("button", { name: en.academics.reload }));
+
+  // Collapse while reload refetch is still in flight.
+  const details = view.container.querySelector("details")!;
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+  expect(state.reset).toHaveBeenCalledTimes(1);
+
+  // Resolving the stale reload must not repopulate snapshot or call reset again.
+  await act(async () => {
+    release({
+      isSuccess: true,
+      data: [
+        {
+          id: "session",
+          mergeGroupId: null,
+          updatedAt: new Date("2026-09-07"),
+          date: new Date("2026-09-07"),
+          startMin: 930,
+          endMin: 990,
+          tutorStatus: "PRESENT",
+          tutorAbsentReason: null,
+          online: false,
+          actualRoomId: "room",
+          tutees: [],
+          comments: "Stale in-flight reload",
+          ratingPreparedness: 4,
+          ratingParticipation: 4,
+          ratingUnderstanding: 4,
+          ratingBehavior: 4,
+          ratingProgress: 4,
+        },
+      ],
+    });
+  });
+  expect(state.reset).toHaveBeenCalledTimes(1);
+
+  state.comments = "Latest record on reopen";
+  view.rerender(inline());
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  view.rerender(inline());
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox", {
+      name: en.corrections.comments,
+    }).value,
+  ).toBe("Latest record on reopen");
+});

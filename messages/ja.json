@@ -185,6 +185,7 @@
     "cancellationExplicitHelp": "このセッションのキャンセルには、開始前に参加者全員の明示的な同意が必要です。未回答はキャンセルへの同意とみなされません。",
     "warningPopupTitle": "出席提出の確認",
     "warningPopupIntro": "{subjects}（{date} {start}–{end}）の出席を提出しようとしています。",
+    "warningPopupIntroNoSession": "{subjects}（{date}）の出席を提出しようとしています。",
     "warningPopupHoldNote": "提出すると、管理者の確認が完了するまでこのセッションの奉仕時間は 0 に設定され、あなたと管理者の双方に通知されます。",
     "warningPopupQuestion": "本当に提出しますか？",
     "warningPopupEdit": "編集",
