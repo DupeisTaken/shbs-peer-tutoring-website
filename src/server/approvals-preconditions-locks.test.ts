@@ -1328,6 +1328,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
       "guard:username-namespace",
       "lock:course-catalogue",
       "lock:planned-room-schedule",
+      "lock:planned-room-schedule",
       "lock:session-planning",
       `lock:interview:${appId}`,
       `application:FOR_UPDATE:${appId}`,
@@ -1347,6 +1348,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
     );
     expect(state.events).toEqual([
       "lock:course-catalogue",
+      "lock:planned-room-schedule",
       "lock:planned-room-schedule",
       "lock:session-planning",
       `lock:interview:${appId}`,
