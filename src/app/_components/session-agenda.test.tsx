@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   data: undefined as Agenda | undefined,
   error: null as null | { data?: { code: string } },
   isFetching: false,
+  historyCohorts: [] as Agenda["cohorts"],
   historyError: null as null | { data: { code: string } },
   historyRetry: vi.fn(),
   agendaQuery: vi.fn(),
@@ -72,7 +73,7 @@ vi.mock("~/trpc/react", () => ({
     sessionPlanning: {
       history: {
         useInfiniteQuery: () => ({
-          data: { pages: [{ cohorts: [], nextCursor: null }] },
+          data: { pages: [{ cohorts: state.historyCohorts, nextCursor: null }] },
           isFetching: false,
           isLoading: false,
           isSuccess: !state.historyError,
@@ -249,6 +250,7 @@ beforeEach(() => {
   state.data = sample();
   state.error = null;
   state.isFetching = false;
+  state.historyCohorts = [];
   state.historyError = null;
   state.historyRetry.mockReset();
   state.agendaQuery.mockReset();
@@ -3719,4 +3721,177 @@ it("clears stale submission and validation errors when clicking Back in excuseEd
     dialog.getByLabelText<HTMLTextAreaElement>(messages.excuseReasonLabel)
       .value,
   ).toBe("Medical appointment");
+});
+
+it("moves an early-recorded future-ended exception out of Upcoming, into History, and routes its deep link to History", () => {
+  const previousUrl = window.location.href;
+  try {
+    const earlyRecorded = {
+      ...attendanceOccurrence,
+      id: "early-exception-recorded",
+      subjects: ["Early Recorded Exception"],
+      kind: "EXTRA" as const,
+      date: "2099-01-01",
+      startsAt: new Date("2099-01-01T10:00:00Z"),
+      endsAt: new Date("2099-01-01T10:45:00Z"),
+      status: "RECORDED",
+      needsAttendance: false,
+      canRecordAttendance: false,
+    };
+    state.data!.windowStart = "2098-12-28";
+    state.data!.windowEnd = "2099-01-10";
+    state.data!.cohorts = [earlyRecorded];
+    state.historyCohorts = [earlyRecorded];
+
+    render(
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <UnifiedAgenda />
+      </NextIntlClientProvider>,
+    );
+
+    // Must not linger in Upcoming even though endsAt > now.
+    expect(screen.queryByText("Early Recorded Exception")).toBeNull();
+
+    // Must appear immediately in History with the Completed badge.
+    fireEvent.click(
+      screen.getByRole("button", { name: en.unifiedSchedule.filter.history }),
+    );
+    const card = document.getElementById("session-early-exception-recorded");
+    expect(card).toBeTruthy();
+    expect(card!.className).toContain("border-l-green-400");
+    expect(within(card!).getByText(en.agendaEvents.completed)).toBeTruthy();
+
+    // Switching back to Upcoming and arriving via #session-<id> switches to History (not All).
+    fireEvent.click(
+      screen.getByRole("button", { name: en.unifiedSchedule.filter.upcoming }),
+    );
+    window.history.replaceState(null, "", "#session-early-exception-recorded");
+    fireEvent(window, new HashChangeEvent("hashchange"));
+    expect(
+      screen
+        .getByRole("button", { name: en.unifiedSchedule.filter.history })
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  } finally {
+    window.history.replaceState(null, "", previousUrl);
+  }
+});
+
+it("transitions an early-recorded exception out of Upcoming and immediately into History even with stale pre-submission history cache", () => {
+  const scheduledException = {
+    ...attendanceOccurrence,
+    id: "live-early-exception",
+    subjects: ["Live Early Exception"],
+    kind: "EXTRA" as const,
+    date: "2099-01-01",
+    startsAt: new Date("2099-01-01T10:00:00Z"),
+    endsAt: new Date("2099-01-01T10:45:00Z"),
+    status: "SCHEDULED",
+    needsAttendance: false,
+    canRecordAttendance: true,
+  };
+  state.data!.windowStart = "2098-12-28";
+  state.data!.windowEnd = "2099-01-10";
+  state.data!.cohorts = [scheduledException];
+  state.historyCohorts = [];
+
+  const view = render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+
+  // Visit History first (empty cache), then return to Upcoming where the exception is actionable.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.unifiedSchedule.filter.history }),
+  );
+  expect(document.getElementById("session-live-early-exception")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.unifiedSchedule.filter.upcoming }),
+  );
+  expect(document.getElementById("session-live-early-exception")).toBeTruthy();
+
+  // Simulate agenda refresh after early attendance submission while history cache is still pre-submission.
+  state.data = {
+    ...state.data!,
+    cohorts: [
+      {
+        ...scheduledException,
+        status: "RECORDED",
+        needsAttendance: false,
+        canRecordAttendance: false,
+      },
+    ],
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+
+  expect(document.getElementById("session-live-early-exception")).toBeNull();
+  expect(screen.queryByText("Live Early Exception")).toBeNull();
+
+  // Switching to History must surface the recorded exception immediately via merged agenda data.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.unifiedSchedule.filter.history }),
+  );
+  const card = document.getElementById("session-live-early-exception");
+  expect(card).toBeTruthy();
+  expect(within(card!).getByText(en.agendaEvents.completed)).toBeTruthy();
+});
+
+it("hides recorded sessions from tutee dashboard preview while keeping them in the full tutee week agenda", () => {
+  const recorded = {
+    ...attendanceOccurrence,
+    id: "tutee-early-recorded",
+    subjects: ["Tutee Early Recorded"],
+    date: "2099-01-01",
+    startsAt: new Date("2099-01-01T10:00:00Z"),
+    endsAt: new Date("2099-01-01T10:45:00Z"),
+    status: "RECORDED",
+    needsAttendance: false,
+    canRecordAttendance: false,
+  };
+  state.data!.windowStart = "2098-12-28";
+  state.data!.windowEnd = "2099-01-10";
+  state.data!.cohorts = [recorded];
+
+  const previewRender = render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" preview />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByText("Tutee Early Recorded")).toBeNull();
+  previewRender.unmount();
+
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByText("Tutee Early Recorded")).toBeTruthy();
+});
+
+it("does not keep a stale cached history entry visible in Upcoming after live agenda removes it", () => {
+  state.data!.cohorts = [];
+  state.historyCohorts = [
+    {
+      ...attendanceOccurrence,
+      id: "stale-overdue-history",
+      subjects: ["Stale Overdue Cached Session"],
+      date: "2020-01-01",
+      startsAt: new Date("2020-01-01T07:00:00Z"),
+      endsAt: new Date("2020-01-01T07:45:00Z"),
+      status: "SCHEDULED",
+      needsAttendance: true,
+      canRecordAttendance: true,
+    },
+  ];
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.queryByText("Stale Overdue Cached Session")).toBeNull();
 });

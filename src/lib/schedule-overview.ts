@@ -1,5 +1,50 @@
 export type ScheduleView = "upcoming" | "all" | "history";
 
+export type AgendaCohortVisibilityInput = {
+  status: string;
+  tutoringPaused?: boolean;
+  needsAttendance: boolean;
+  endsAt: Date;
+  date: string;
+};
+
+/** Whether a dated session belongs in the unified Upcoming agenda view.
+ * Recorded sessions leave Upcoming immediately, including same-day early submissions
+ * recorded before `endsAt`. */
+export function isCohortInUpcomingAgenda(
+  cohort: AgendaCohortVisibilityInput,
+  now: Date,
+  window: { start: string; end: string },
+): boolean {
+  if (cohort.tutoringPaused || cohort.status !== "SCHEDULED") return false;
+  return (
+    cohort.needsAttendance ||
+    (cohort.endsAt > now &&
+      cohort.date >= window.start &&
+      cohort.date <= window.end)
+  );
+}
+
+/** Whether a dated session belongs in the unified History agenda view.
+ * Sessions move into History once ended or as soon as attendance is recorded,
+ * including early same-day attendance submitted before `endsAt`. */
+export function isCohortInHistoryAgenda(
+  cohort: Pick<AgendaCohortVisibilityInput, "status" | "endsAt">,
+  now: Date,
+): boolean {
+  return cohort.endsAt <= now || cohort.status === "RECORDED";
+}
+
+/** Target unified schedule view for a `#session-<id>` deep link. */
+export function sessionDeepLinkView(
+  cohort: AgendaCohortVisibilityInput,
+  now: Date,
+  window: { start: string; end: string },
+): ScheduleView {
+  if (isCohortInUpcomingAgenda(cohort, now, window)) return "upcoming";
+  return isCohortInHistoryAgenda(cohort, now) ? "history" : "all";
+}
+
 export type SchedulePreviewItem = {
   id: string;
   startsAt: Date | null;

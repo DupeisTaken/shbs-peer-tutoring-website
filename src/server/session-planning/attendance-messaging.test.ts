@@ -6,7 +6,14 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
-import { ensureSessionPlanningWindow } from ".";
+import {
+  ensureSessionPlanningWindow,
+  proposeSession,
+  readSessionAgenda,
+  readSessionAgendaHistory,
+  respondSession,
+  suggestSessionTime,
+} from ".";
 import { resetTestDatabase } from "~/test/db-reset";
 
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -352,4 +359,342 @@ it("limits coordination contacts to current assigned counterparts and preserves 
   await expect(
     caller().messaging.send({ ...send, clientKey: randomUUID() }),
   ).rejects.toMatchObject({ code: "FORBIDDEN" });
+});
+
+it("records early same-day attendance for an arranged pause exception, surfaces it in History before endsAt, settles open negotiations, and tolerates deleted non-binding rooms", async () => {
+  const tutorActor = { id: "bridge-tutor", tutorId: "bridge-tutor-profile" };
+  const tuteeActor = { id: "bridge-one-user" };
+
+  // Pause regular tutoring on 2026-10-26 and re-sync the planned window before session start.
+  vi.setSystemTime(new Date("2026-10-26T00:05:00Z")); // 08:05 Asia/Shanghai (session is 15:00–15:45)
+  const room = await db.room.create({
+    data: { name: "Temporary Exception Room" },
+  });
+  const pauseOne = await db.programCalendarDay.create({
+    data: {
+      date: "2026-10-26",
+      endDate: "2026-10-26",
+      reason: "Synthetic holiday pause",
+      schedulingEffect: "PAUSE_REGULAR",
+    },
+  });
+  await db.programCalendarPolicyRevision.create({
+    data: {
+      date: pauseOne.date,
+      endDate: pauseOne.endDate,
+      schedulingEffect: pauseOne.schedulingEffect,
+      active: true,
+      version: pauseOne.version,
+      effectiveAt: new Date(),
+    },
+  });
+  await ensureSessionPlanningWindow(db, new Date("2026-10-26T00:05:00Z"));
+  const pausedSource = await cohort();
+  expect(pausedSource.status).toBe("CANCELLED");
+
+  // 1. Arrange a RESCHEDULE exception on the paused date using a room that is deleted before acceptance.
+  const rescheduledProposal = await proposeSession(db, tutorActor, {
+    cohortId: pausedSource.id,
+    expectedVersion: pausedSource.version,
+    clientKey: randomUUID(),
+    kind: "RESCHEDULE",
+    scope: "ALL",
+    pausedOnly: true,
+    date: "2026-10-26",
+    startMin: 900, // 15:00 Asia/Shanghai
+    roomId: room.id,
+    online: false,
+  });
+  const reqBeforeAccept = await db.sessionPlanningRequest.findUniqueOrThrow({
+    where: { id: rescheduledProposal.id },
+  });
+  // Delete the non-binding room before acceptance so finishAgreement falls back to roomId = null.
+  await db.room.delete({ where: { id: room.id } });
+  await respondSession(db, tuteeActor, {
+    requestId: reqBeforeAccept.id,
+    offerId: reqBeforeAccept.currentOfferId!,
+    expectedVersion: reqBeforeAccept.version,
+    decision: "ACCEPT",
+    clientKey: randomUUID(),
+  });
+  const agreedReschedule = await db.sessionPlanCohort.findUniqueOrThrow({
+    where: { id: pausedSource.id },
+  });
+  expect(agreedReschedule.status).toBe("SCHEDULED");
+  expect(agreedReschedule.roomId).toBeNull();
+
+  // Open a competing reschedule request and suggestion before recording attendance early.
+  await suggestSessionTime(db, tuteeActor, {
+    cohortId: agreedReschedule.id,
+    expectedVersion: agreedReschedule.version,
+    clientKey: randomUUID(),
+    date: "2026-10-26",
+    startMin: 960,
+    roomId: null,
+    online: true,
+  });
+  const pendingFollowup = await proposeSession(db, tutorActor, {
+    cohortId: agreedReschedule.id,
+    expectedVersion: agreedReschedule.version,
+    clientKey: randomUUID(),
+    kind: "RESCHEDULE",
+    scope: "ALL",
+    date: "2026-10-26",
+    startMin: 960,
+    roomId: null,
+    online: true,
+  });
+
+  // Submit attendance BEFORE the session time (08:10 Asia/Shanghai vs 15:00–15:45 planned).
+  vi.setSystemTime(new Date("2026-10-26T00:10:00Z"));
+  const beforeSessionTime = new Date("2026-10-26T00:10:00Z");
+  await caller().tutor.submitAttendance({
+    cohortId: agreedReschedule.id,
+    expectedCohortVersion: agreedReschedule.version,
+    pairingId: "bridge-pairing",
+    date: new Date("2026-10-26T00:00:00Z"),
+    tutorStatus: "PRESENT",
+    startMin: 900,
+    endMin: 945,
+    online: true,
+    comments: "Early exception attendance",
+    ratingPreparedness: 5,
+    ratingParticipation: 5,
+    ratingUnderstanding: 5,
+    ratingBehavior: 5,
+    ratingProgress: 5,
+    tutees: [{ tuteeId: "bridge-one", status: "PRESENT" }],
+  });
+
+  // Live agenda marks the cohort RECORDED and clears pending requests/suggestions.
+  const tutorAgenda = await readSessionAgenda(
+    db,
+    tutorActor,
+    "tutor",
+    beforeSessionTime,
+  );
+  const recordedEntry = tutorAgenda.cohorts.find(
+    (row) => row.id === agreedReschedule.id,
+  );
+  expect(recordedEntry).toMatchObject({
+    status: "RECORDED",
+    needsAttendance: false,
+    canRecordAttendance: false,
+  });
+  expect(
+    tutorAgenda.requests.some((row) => row.id === pendingFollowup.id),
+  ).toBe(false);
+  expect(
+    tutorAgenda.suggestions.some((row) => row.cohortId === agreedReschedule.id),
+  ).toBe(false);
+  expect(
+    (
+      await db.sessionPlanningRequest.findUniqueOrThrow({
+        where: { id: pendingFollowup.id },
+      })
+    ).status,
+  ).toBe("STALE");
+
+  // History view MUST immediately include the early-recorded exception before endsAt,
+  // for both tutor and tutee, and preserve cursor pagination without leaking future
+  // unrecorded cohorts.
+  const tutorHistory = await readSessionAgendaHistory(
+    db,
+    tutorActor,
+    { role: "tutor", view: "history", limit: 10 },
+    beforeSessionTime,
+  );
+  expect(tutorHistory.cohorts.map((row) => row.id)).toEqual([
+    agreedReschedule.id,
+  ]);
+  expect(tutorHistory.cohorts[0]).toMatchObject({
+    status: "RECORDED",
+    needsAttendance: false,
+  });
+
+  // Cursor pagination must compose with the history filter via AND so future
+  // unrecorded cohorts (e.g. next week's 2026-11-02 session) never leak into History.
+  const pagedTutorHistory = await readSessionAgendaHistory(
+    db,
+    tutorActor,
+    {
+      role: "tutor",
+      view: "history",
+      cursor: { startsAt: new Date("2026-12-01T00:00:00Z"), id: "zzz" },
+      limit: 10,
+    },
+    beforeSessionTime,
+  );
+  expect(pagedTutorHistory.cohorts.map((row) => row.id)).toEqual([
+    agreedReschedule.id,
+  ]);
+
+  const tuteeHistory = await readSessionAgendaHistory(
+    db,
+    tuteeActor,
+    { role: "tutee", view: "history", limit: 10 },
+    beforeSessionTime,
+  );
+  expect(tuteeHistory.cohorts.map((row) => row.id)).toEqual([
+    agreedReschedule.id,
+  ]);
+
+  // Suggestions are rejected once attendance is recorded, even before startsAt.
+  const recordedRow = await db.sessionPlanCohort.findUniqueOrThrow({
+    where: { id: agreedReschedule.id },
+  });
+  await expect(
+    suggestSessionTime(db, tuteeActor, {
+      cohortId: recordedRow.id,
+      expectedVersion: recordedRow.version,
+      clientKey: randomUUID(),
+      date: "2026-10-26",
+      startMin: 1020,
+      roomId: null,
+      online: true,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // 2. Also verify the EXTRA pause-exception path (separate EXTRA SessionPlan)
+  // recorded before session time, plus cancelled-peer isolation in tutee history.
+  vi.setSystemTime(new Date("2026-11-02T00:05:00Z"));
+  const nextWeekPaused = await db.sessionPlanCohort.findFirstOrThrow({
+    where: { date: "2026-11-02" },
+  });
+  const pauseTwo = await db.programCalendarDay.create({
+    data: {
+      date: "2026-11-02",
+      endDate: "2026-11-02",
+      reason: "Synthetic second holiday pause",
+      schedulingEffect: "PAUSE_REGULAR",
+    },
+  });
+  await db.programCalendarPolicyRevision.create({
+    data: {
+      date: pauseTwo.date,
+      endDate: pauseTwo.endDate,
+      schedulingEffect: pauseTwo.schedulingEffect,
+      active: true,
+      version: pauseTwo.version,
+      effectiveAt: new Date(),
+    },
+  });
+  await ensureSessionPlanningWindow(db, new Date("2026-11-02T00:05:00Z"));
+  const pausedNextWeek = await db.sessionPlanCohort.findUniqueOrThrow({
+    where: { id: nextWeekPaused.id },
+  });
+  expect(pausedNextWeek.status).toBe("CANCELLED");
+
+  const extraProposal = await proposeSession(db, tutorActor, {
+    cohortId: pausedNextWeek.id,
+    expectedVersion: pausedNextWeek.version,
+    clientKey: randomUUID(),
+    kind: "EXTRA",
+    scope: "ONE",
+    tuteeId: "bridge-one",
+    pausedOnly: true,
+    date: "2026-11-02",
+    startMin: 960, // 16:00 Asia/Shanghai
+    roomId: null,
+    online: true,
+  });
+  const extraReq = await db.sessionPlanningRequest.findUniqueOrThrow({
+    where: { id: extraProposal.id },
+  });
+  await respondSession(db, tuteeActor, {
+    requestId: extraReq.id,
+    offerId: extraReq.currentOfferId!,
+    expectedVersion: extraReq.version,
+    decision: "ACCEPT",
+    clientKey: randomUUID(),
+  });
+  const extraCohort = await db.sessionPlanCohort.findFirstOrThrow({
+    where: { plan: { kind: "EXTRA" }, date: "2026-11-02" },
+  });
+  // Attach a cancelled peer participant to ensure future cancelled participation
+  // does not leak into that peer's History before endsAt.
+  await db.sessionPlanParticipant.create({
+    data: {
+      planId: extraCohort.planId,
+      cohortId: extraCohort.id,
+      tuteeId: "bridge-two",
+      status: "CANCELLED",
+    },
+  });
+
+  vi.setSystemTime(new Date("2026-11-02T00:10:00Z"));
+  const beforeExtraTime = new Date("2026-11-02T00:10:00Z");
+  await caller().tutor.submitAttendance({
+    cohortId: extraCohort.id,
+    expectedCohortVersion: extraCohort.version,
+    pairingId: "bridge-pairing",
+    date: new Date("2026-11-02T00:00:00Z"),
+    tutorStatus: "PRESENT",
+    startMin: 960,
+    endMin: 1005,
+    online: true,
+    comments: "Early extra exception attendance",
+    ratingPreparedness: 5,
+    ratingParticipation: 5,
+    ratingUnderstanding: 5,
+    ratingBehavior: 5,
+    ratingProgress: 5,
+    tutees: [{ tuteeId: "bridge-one", status: "PRESENT" }],
+  });
+
+  const tutorExtraHistory = await readSessionAgendaHistory(
+    db,
+    tutorActor,
+    { role: "tutor", view: "history", limit: 10 },
+    beforeExtraTime,
+  );
+  expect(tutorExtraHistory.cohorts.map((row) => row.id)).toContain(
+    extraCohort.id,
+  );
+  expect(
+    tutorExtraHistory.cohorts.find((row) => row.id === extraCohort.id),
+  ).toMatchObject({ status: "RECORDED", kind: "EXTRA" });
+
+  // Verify real multi-page cursor pagination across the early-recorded -> past boundary.
+  const page1 = await readSessionAgendaHistory(
+    db,
+    tutorActor,
+    { role: "tutor", view: "history", limit: 1 },
+    beforeExtraTime,
+  );
+  expect(page1.cohorts.map((row) => row.id)).toEqual([extraCohort.id]);
+  expect(page1.nextCursor).not.toBeNull();
+  const page2 = await readSessionAgendaHistory(
+    db,
+    tutorActor,
+    {
+      role: "tutor",
+      view: "history",
+      cursor: page1.nextCursor ?? undefined,
+      limit: 1,
+    },
+    beforeExtraTime,
+  );
+  expect(page2.cohorts.map((row) => row.id)).toEqual([agreedReschedule.id]);
+
+  const attendedTuteeHistory = await readSessionAgendaHistory(
+    db,
+    tuteeActor,
+    { role: "tutee", view: "history", limit: 10 },
+    beforeExtraTime,
+  );
+  expect(attendedTuteeHistory.cohorts.map((row) => row.id)).toContain(
+    extraCohort.id,
+  );
+
+  // Cancelled peer must NOT see the future cancelled extra cohort in History before endsAt.
+  const cancelledPeerHistory = await readSessionAgendaHistory(
+    db,
+    { id: "bridge-two-user" },
+    { role: "tutee", view: "history", limit: 10 },
+    beforeExtraTime,
+  );
+  expect(cancelledPeerHistory.cohorts.map((row) => row.id)).not.toContain(
+    extraCohort.id,
+  );
 });

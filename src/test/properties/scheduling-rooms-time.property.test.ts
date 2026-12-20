@@ -111,6 +111,9 @@ import {
 } from "~/lib/room-blocks";
 import { roomReference } from "~/lib/room-reference";
 import {
+  isCohortInHistoryAgenda,
+  isCohortInUpcomingAgenda,
+  sessionDeepLinkView,
   upcomingPreview,
   type SchedulePreviewItem,
 } from "~/lib/schedule-overview";
@@ -5903,6 +5906,71 @@ describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar
               onlyNonEffective,
             ),
           ).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("classifies early-recorded sessions out of Upcoming, into History, and deep-links every cohort to a view where it is visible", () => {
+    const statusArb = fc.constantFrom("SCHEDULED", "RECORDED", "CANCELLED");
+    const dayKeyArb = fc.integer({ min: 1, max: 28 }).map(
+      (day) => `2026-12-${String(day).padStart(2, "0")}`,
+    );
+
+    fc.assert(
+      fc.property(
+        statusArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.integer({ min: -7_200_000, max: 7_200_000 }),
+        dayKeyArb,
+        dayKeyArb,
+        dayKeyArb,
+        (status, tutoringPaused, needsAttendance, endsDeltaMs, date, w1, w2) => {
+          const now = new Date("2026-12-15T12:00:00Z");
+          const endsAt = new Date(now.getTime() + endsDeltaMs);
+          const window = w1 <= w2 ? { start: w1, end: w2 } : { start: w2, end: w1 };
+          const cohort = {
+            status,
+            tutoringPaused,
+            needsAttendance,
+            endsAt,
+            date,
+          };
+
+          const inUpcoming = isCohortInUpcomingAgenda(cohort, now, window);
+          const inHistory = isCohortInHistoryAgenda(cohort, now);
+          const targetView = sessionDeepLinkView(cohort, now, window);
+
+          // Recorded sessions always leave Upcoming and appear in History,
+          // even when submitted early before endsAt.
+          if (status === "RECORDED") {
+            expect(inUpcoming).toBe(false);
+            expect(inHistory).toBe(true);
+            expect(targetView).toBe("history");
+          }
+
+          // Paused or cancelled sessions never belong in Upcoming; they appear
+          // in History iff they have already ended.
+          if (tutoringPaused || status === "CANCELLED") {
+            expect(inUpcoming).toBe(false);
+            if (status !== "RECORDED") {
+              expect(inHistory).toBe(endsDeltaMs <= 0);
+              expect(targetView).toBe(endsDeltaMs <= 0 ? "history" : "all");
+            }
+          }
+
+          // Deep-link routing always lands on a view that renders the cohort.
+          if (targetView === "upcoming") {
+            expect(inUpcoming).toBe(true);
+          } else if (targetView === "history") {
+            expect(inUpcoming).toBe(false);
+            expect(inHistory).toBe(true);
+          } else {
+            expect(inUpcoming).toBe(false);
+            expect(inHistory).toBe(false);
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },
