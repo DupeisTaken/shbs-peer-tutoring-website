@@ -863,7 +863,11 @@ async function ensureWritable(
   const pausedSource = cohort.plan.participants.some((person) =>
     person.cohortId === cohort.id && person.tutoringPauseSuppressed) &&
     isRegularTutoringPaused(cohort.date, await pauseRanges(tx));
-  if ((cohort.status !== "SCHEDULED" && !pausedSource) || cohort.startsAt <= now)
+  if (
+    cohort.status === "RECORDED" ||
+    (cohort.status !== "SCHEDULED" && !pausedSource) ||
+    cohort.startsAt <= now
+  )
     fail(
       "This session has started or is no longer available for scheduling.",
       "CONFLICT",
@@ -1499,6 +1503,29 @@ async function notifyPlanChange(
 
 const affirmativeAcceptance = new Set(["AUTHOR", "MATCHED", "EXPLICIT"]);
 
+/** Room assignments are non-binding: a room deleted between offer creation and
+ * acceptance/split falls back to roomId = null without invalidating explicit consent. */
+async function nonBindingRoomMatches(
+  tx: TransactionDb,
+  offer: { roomId: string | null; online: boolean },
+  target: { roomId: string | null; online: boolean },
+): Promise<boolean> {
+  if (offer.online !== target.online) return false;
+  if (offer.roomId === target.roomId) return true;
+  if (
+    offer.online ||
+    target.roomId !== null ||
+    offer.roomId === null ||
+    typeof tx.room?.findUnique !== "function"
+  ) {
+    return false;
+  }
+  return !(await tx.room.findUnique({
+    where: { id: offer.roomId },
+    select: { id: true },
+  }));
+}
+
 async function affirmativeResponseProvenance(
   tx: TransactionDb,
   request: Request,
@@ -1513,8 +1540,8 @@ async function affirmativeResponseProvenance(
   const parent = await reloadRequest(tx, request.parentRequestId);
   const prior = parent.offers.find((row) => row.id === parent.currentOfferId);
   if (prior?.date !== offer.date || prior.startMin !== offer.startMin || prior.endMin !== offer.endMin ||
-      prior.roomId !== offer.roomId || prior.online !== offer.online ||
       prior.startsAt.getTime() !== offer.startsAt.getTime() || prior.endsAt.getTime() !== offer.endsAt.getTime()) return false;
+  if (!(await nonBindingRoomMatches(tx, prior, offer))) return false;
   const evidence = prior.responses.find((row) => row.actorKey === response.actorKey);
   return !!evidence && affirmativeResponseProvenance(tx, parent, prior, evidence, depth + 1);
 }
@@ -1536,8 +1563,9 @@ async function affirmativePauseParticipants(tx: TransactionDb, plan: Plan, cohor
   for (const request of requests) {
     const offer = request.offers.find((row) => row.id === request.currentOfferId);
     if (offer?.date !== cohort.date || offer.startMin !== cohort.startMin ||
-        offer.endMin !== cohort.endMin || offer.roomId !== cohort.roomId || offer.online !== cohort.online ||
+        offer.endMin !== cohort.endMin ||
         offer.startsAt.getTime() !== cohort.startsAt.getTime() || offer.endsAt.getTime() !== cohort.endsAt.getTime()) continue;
+    if (!(await nonBindingRoomMatches(tx, offer, cohort))) continue;
     const owners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
     const affirmative = new Set<string>();
     for (const response of offer.responses)
@@ -2725,7 +2753,7 @@ async function sourceStatusAllowsRequest(
   requestKind: string,
 ): Promise<boolean> {
   if (source.status === "SCHEDULED") return true;
-  if (requestKind === "CANCEL") return false;
+  if (source.status === "RECORDED" || requestKind === "CANCEL") return false;
   const sourceCalendar = resolvePlanningTimetableDay(
     source.plan.originalDate,
     await tx.schoolCalendarDay.findMany(),
@@ -2777,7 +2805,6 @@ async function reconcileCohortPendingRequests(
   now: Date,
   excludeRequestId?: string,
 ) {
-  const cohort = await loadCohort(tx, cohortId);
   const pending = await tx.sessionPlanningRequest.findMany({
     where: {
       cohortId,
@@ -2786,6 +2813,8 @@ async function reconcileCohortPendingRequests(
     },
     include: requestInclude,
   });
+  if (!pending.length) return;
+  const cohort = await loadCohort(tx, cohortId);
   for (const req of pending) {
     if (!(await sourceStatusAllowsRequest(tx, cohort, req.kind))) {
       await closeRequest(tx, req, "STALE", "stale", now);
@@ -5213,8 +5242,8 @@ export type SessionAgendaHistoryInput = {
   limit?: number;
 };
 
-/** Planned commitments, ended by default. This read never publishes plans, settles
- * responses or rebuilds historical attendance from mutable recurring Pairings. */
+/** Planned commitments, ended or recorded by default. This read never publishes
+ * plans, settles responses or rebuilds historical attendance from mutable recurring Pairings. */
 export async function readSessionAgendaHistory(
   db: DomainDb,
   actor: Actor,
@@ -5226,57 +5255,78 @@ export async function readSessionAgendaHistory(
     async (tx) => {
       const context = await agendaActorContext(tx, actor, input.role, true);
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
+      const filters: Prisma.SessionPlanCohortWhereInput[] = [];
+      if (input.view !== "all") {
+        // Include same-day attendance recorded before the planned end time so
+        // early submissions move immediately into History instead of vanishing.
+        // Exclude refresh-suppressed cohorts and (for tutees) cohorts where the
+        // learner's own participation was cancelled, so future CANCELLED cards
+        // never leak into History before endsAt.
+        const earlyRecorded: Prisma.SessionPlanCohortWhereInput = {
+          refreshSuppressed: false,
+          OR: [{ status: "RECORDED" }, { sessions: { some: {} } }],
+          ...(input.role === "tutee"
+            ? {
+                participants: {
+                  some: {
+                    tuteeId: { in: context.owned },
+                    status: { not: "CANCELLED" },
+                  },
+                },
+              }
+            : {}),
+        };
+        filters.push({
+          OR: [{ endsAt: { lte: now } }, earlyRecorded],
+        });
+      }
+      if (input.role === "tutee") {
+        filters.push({
+          OR: [
+            {
+              participants: {
+                some: { tuteeId: { in: context.owned } },
+              },
+            },
+            {
+              participants: { none: {} },
+              plan: {
+                OR: [
+                  {
+                    assignments: {
+                      some: {
+                        OR: context.owned.map((id) => ({
+                          tuteeIds: { array_contains: [id] },
+                        })),
+                      },
+                    },
+                  },
+                  {
+                    continuationMembers: {
+                      some: { tuteeId: { in: context.owned } },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      if (input.cursor) {
+        filters.push({
+          OR: [
+            { startsAt: { lt: input.cursor.startsAt } },
+            {
+              startsAt: input.cursor.startsAt,
+              id: { lt: input.cursor.id },
+            },
+          ],
+        });
+      }
       const rows = await tx.sessionPlanCohort.findMany({
         where: {
           plan: context.visibility,
-          ...(input.view === "all" ? {} : { endsAt: { lte: now } }),
-          ...(input.role === "tutee"
-            ? {
-                AND: [
-                  {
-                    OR: [
-                      {
-                        participants: {
-                          some: { tuteeId: { in: context.owned } },
-                        },
-                      },
-                      {
-                        participants: { none: {} },
-                        plan: {
-                          OR: [
-                            {
-                              assignments: {
-                                some: {
-                                  OR: context.owned.map((id) => ({
-                                    tuteeIds: { array_contains: [id] },
-                                  })),
-                                },
-                              },
-                            },
-                            {
-                              continuationMembers: {
-                                some: { tuteeId: { in: context.owned } },
-                              },
-                            },
-                          ],
-                        },
-                      },
-                    ],
-                  },
-                ],
-              }
-            : {}),
-          ...(input.cursor
-            ? {
-                OR: [
-                  { startsAt: { lt: input.cursor.startsAt } },
-                  {
-                    startsAt: input.cursor.startsAt,
-                    id: { lt: input.cursor.id },
-                  },
-                ],
-              }
-            : {}),
+          ...(filters.length ? { AND: filters } : {}),
         },
         include: agendaCohortInclude,
         orderBy: [{ startsAt: "desc" }, { id: "desc" }],
@@ -5967,16 +6017,31 @@ export async function sessionAttendanceContext(
   };
 }
 
-/** Called inside the attendance transaction after actual evidence has been saved. */
+/** Called inside the attendance transaction after actual evidence has been saved.
+ * Callers must already hold the canonical planning prerequisites (`program:period` /
+ * `username-namespace` or `lockActivePlanningUsers`) before `lockSessionPlanning`,
+ * because settling pending requests can insert `SessionNotice` rows referencing `User`. */
 export async function markSessionCohortRecorded(
   tx: TransactionDb,
   cohortId: string,
+  now = new Date(),
 ) {
   await lockSessionPlanning(tx);
   await tx.sessionPlanCohort.update({
     where: { id: cohortId },
     data: { status: "RECORDED", version: { increment: 1 } },
   });
+  // Recording attendance before the planned start closes open negotiations and
+  // unused suggestions on this cohort so stale request/suggestion cards clear.
+  if (typeof tx.sessionPlanningRequest?.findMany === "function") {
+    await reconcileCohortPendingRequests(tx, cohortId, now);
+  }
+  if (typeof tx.sessionPlanningSuggestion?.updateMany === "function") {
+    await tx.sessionPlanningSuggestion.updateMany({
+      where: { cohortId, usedAt: null },
+      data: { usedAt: now },
+    });
+  }
 }
 
 /** Continuation enrollment changes only that learner's future commitments. Original

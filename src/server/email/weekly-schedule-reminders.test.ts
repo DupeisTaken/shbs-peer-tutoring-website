@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
   WEEKLY_SCHEDULE_EVENT,
@@ -2923,6 +2923,15 @@ describe("queueWeeklyScheduleReminders", () => {
 });
 
 describe("admitWeeklyScheduleDelivery", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(SUNDAY_1610_SHANGHAI);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("defers delivery by 30s without spending an attempt when a shared protocol lock is contended", async () => {
     const leaseUntil = new Date("2026-12-20T08:15:00.000Z");
     const updateMany = vi.fn().mockResolvedValue({ count: 1 });

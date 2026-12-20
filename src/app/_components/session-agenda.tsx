@@ -14,9 +14,12 @@ import { AttendanceForm } from "~/app/(tutor)/_components/attendance-form";
 import { ProfileDialog } from "./profile-dialog";
 import { Button, ChoiceButton } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
-import type {
-  ScheduleView,
-  SchedulePreviewItem,
+import {
+  isCohortInHistoryAgenda,
+  isCohortInUpcomingAgenda,
+  sessionDeepLinkView,
+  type ScheduleView,
+  type SchedulePreviewItem,
 } from "~/lib/schedule-overview";
 import { Modal } from "./ui/modal";
 import {
@@ -357,22 +360,18 @@ export function SessionAgenda({
                 .find((row) => `#session-${row.id}` === hash)
             : undefined);
         if (!cohort) return;
-        const cancelled = cohort.status === "CANCELLED" || cohort.tutoringPaused;
-        const inUpcoming =
-          !cancelled &&
-          (cohort.needsAttendance ||
-            (cohort.status === "SCHEDULED" &&
-              cohort.endsAt > now &&
-              cohort.date >= agenda.data.windowStart &&
-              cohort.date <= agenda.data.windowEnd));
-        // A saved link must still reveal cancellation evidence or out-of-window
-        // commitments by switching to the view that renders the target card
-        // (or pinning the linked cohort in standalone mounts without onViewChange).
+        // A saved link must still reveal cancellation evidence, early-recorded
+        // attendance or out-of-window commitments by switching to the view that
+        // renders the target card (or pinning the linked cohort in standalone
+        // mounts without onViewChange).
         if (!onViewChange && !preview) {
           setLinkedCohortId(cohort.id);
         }
         onViewChange?.(
-          inUpcoming ? "upcoming" : cohort.endsAt <= now ? "history" : "all",
+          sessionDeepLinkView(cohort, now, {
+            start: agenda.data.windowStart,
+            end: agenda.data.windowEnd,
+          }),
         );
         if (role === "tutor") {
           const outOfWindow =
@@ -817,8 +816,9 @@ export function SessionAgenda({
   const overviewItems: SessionOverview["items"] = safeCohorts
     .filter(
       (cohort) =>
-        cohort.needsAttendance ||
-        (cohort.status === "SCHEDULED" && cohort.endsAt > now),
+        !cohort.tutoringPaused &&
+        cohort.status === "SCHEDULED" &&
+        (cohort.needsAttendance || cohort.endsAt > now),
     )
     .map((cohort) => ({
       id: `session:${cohort.id}`,
@@ -952,9 +952,12 @@ export function SessionAgenda({
       : offer.roomId === null
         ? t("noRoom")
         : data.rooms.find((room) => room.id === offer.roomId)?.name ?? t("locationUnavailable");
-  const pastCohorts = !historyDenied
-    ? (history.data?.pages.flatMap((page) => page.cohorts) ?? [])
-    : [];
+  // Keep inactive cached history pages out of Upcoming so a previously loaded
+  // overdue session cannot stay visible after attendance is recorded.
+  const pastCohorts =
+    onViewChange && view !== "upcoming" && !historyDenied
+      ? (history.data?.pages.flatMap((page) => page.cohorts) ?? [])
+      : [];
   const allCohorts = [
     ...new Map(
       [
@@ -980,14 +983,11 @@ export function SessionAgenda({
         (cohort) =>
           view === "all" ||
           (view === "history"
-            ? cohort.endsAt <= now
-            : !cohort.tutoringPaused &&
-              (cohort.status === "SCHEDULED" || cohort.status === "RECORDED") &&
-              (cohort.needsAttendance ||
-                (cohort.status === "SCHEDULED" &&
-                  cohort.endsAt > now &&
-                  cohort.date >= data.windowStart &&
-                  cohort.date <= data.windowEnd))),
+            ? isCohortInHistoryAgenda(cohort, now)
+            : isCohortInUpcomingAgenda(cohort, now, {
+                start: data.windowStart,
+                end: data.windowEnd,
+              })),
       )
     : data.cohorts.filter(
         (cohort) =>
@@ -995,7 +995,8 @@ export function SessionAgenda({
           // Suppressed sources still support extras and retained history, but do
           // not represent a confirmed lesson or an attendance duty in this list.
           (!cohort.tutoringPaused &&
-            (cohort.status === "SCHEDULED" || cohort.status === "RECORDED") &&
+            (cohort.status === "SCHEDULED" ||
+              (!preview && cohort.status === "RECORDED")) &&
             (tab === "needsAttendance"
               ? cohort.needsAttendance
               : cohort.needsAttendance ||
