@@ -1005,7 +1005,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 ### student_subject_drop_approved
 
 - Recipient: Active Admin/Head, the tutee owner, and the dropped pairing's tutor only.
-- Trigger: Authorized review approves a single-subject drop, detaches only that pairing, and locks that subject choice for the 14-day (2-week) cooldown. [Emitter](../../src/server/student-workflow.ts).
+- Trigger: Authorized review approves a single-subject drop, detaches only that pairing, and locks that subject choice for the configured `ProgramSettings.subjectDropCooldownDays` cooldown (default 14 days, 0–90). [Emitter](../../src/server/student-workflow.ts).
 - Authorized destination: Management: `/admin/requests#request-survey-<id>`; tutee: `/student`; affected tutor: `/dashboard`.
 
 | Language | Title | Description | Action |
@@ -1027,7 +1027,7 @@ In-app detail and any eligible detailed email use that captured outcome.
 ### student_subject_reopened
 
 - Recipient: Active Admin/Head and the tutee owner only (no tutors are notified).
-- Trigger: Tutee reopens a previously dropped subject after its 14-day (2-week) cooldown, returning it to matching and resetting queue priority to now. [Emitter](../../src/server/student-workflow.ts).
+- Trigger: Tutee reopens a previously dropped subject after its configured `ProgramSettings.subjectDropCooldownDays` cooldown (default 14 days, 0–90), returning it to matching and resetting queue priority to now. [Emitter](../../src/server/student-workflow.ts).
 - Authorized destination: Management: `/admin/requests#request-survey-<id>`; tutee: `/student`.
 
 | Language | Title | Description | Action |
