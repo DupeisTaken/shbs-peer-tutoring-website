@@ -971,7 +971,7 @@ it.each(["second-source", null])(
     directoryArrival("synthetic-tutor");
     const page = mount();
     const opener = screen.getByRole("button", {
-      name: "View user details for Combined account",
+      name: "View User Details for Combined account",
     });
     opener.focus();
     fireEvent.click(opener);
@@ -1012,7 +1012,7 @@ it.each(["second-source", null])(
       );
       fireEvent.click(
         screen.getByRole("button", {
-          name: "View user details for Other source",
+          name: "View User Details for Other source",
         }),
       );
       expect(

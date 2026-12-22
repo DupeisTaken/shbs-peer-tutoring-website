@@ -292,11 +292,11 @@ Open: `/admin/tutors`
 
 ### Walkthrough
 
-1. **Choose current or past records** Search the tutor's saved names and use Show past tutors when searching past rosters. Read status and academic summary before opening View user details.
+1. **Choose current or past records** Search the tutor's saved names and use Show Past Tutors when searching past rosters. Read status and academic summary before opening View User Details.
 
-2. **Read or edit the profile** View details shows grouped subjects, qualification sources, willingness, login status and account policy history. Use Edit profile for permitted changes and review old enrollment academics separately from current account academics.
+2. **Read or edit the profile** View User Details shows grouped subjects, qualification sources, willingness, login status and account policy history. Use Edit Profile for permitted changes and review old enrollment academics separately from current account academics.
 
-3. **Change roster status deliberately** Open Edit profile and use Status to choose a permitted roster state, then save that section. Review account access separately in Users & Roles. An archived roster, a revoked Tutor badge and an opted-out member represent different states.
+3. **Change roster status deliberately** Open Edit Profile and use Status to choose a permitted roster state, then save that section. Review account access separately in Users & Roles. An archived roster, a revoked Tutor badge and an opted-out member represent different states.
 
 4. **Create only when normal intake cannot** Choose Add Tutor, read the warning, check the acknowledgement and Continue. Complete the name fields marked required by the current form policy and optional Email/Grade, then choose Add Tutor. Read the saved or submitted-for-review result and inspect whether a separate account-setup step is needed.
 
@@ -612,7 +612,7 @@ Open: `/admin/meetings`
 
 ### Walkthrough
 
-1. **Choose the period and meeting** Meetings starts in the current program period, including meetings already held. Open Meeting History and a labelled period for earlier records; Show past tutors changes people, not meeting periods.
+1. **Choose the period and meeting** Meetings starts in the current program period, including meetings already held. Open Meeting History and a labelled period for earlier records; Show Past Tutors changes people, not meeting periods.
 
 2. **Create a meeting or review deletion** In the current period, enter Meeting title, Date and Time, check the date and program timezone, then choose Create. Use a meeting's Delete action for its separate named confirmation; Cancel returns without deleting it.
 
@@ -804,7 +804,7 @@ Open: `/admin/hour-adjustments`
 
 ### Walkthrough
 
-1. **Check existing adjustments** Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.
+1. **Check existing adjustments** Open Hour Adjustments and locate the tutor/month. Show Past Tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.
 
 2. **Enter the adjustment** Choose New Hour Adjustment, read the manual-entry warning, check the acknowledgement and choose Continue to form. Select Tutor, Month and Type, enter a positive amount in the form's half-hour increments, such as 0.5, and give a specific reason. Check whether the type adds or deducts hours, wait through the 3-second review countdown, then choose Add.
 
@@ -1060,7 +1060,7 @@ Open: `/admin/users`
 
 ### Walkthrough
 
-1. **Choose the exact source** Find the account or unlinked participant and open Edit profile. Compare current account academics with the participant's original enrollment evidence before deciding which profile needs correction.
+1. **Choose the exact source** Find the account or unlinked participant and open Edit Profile. Compare current account academics with the participant's original enrollment evidence before deciding which profile needs correction.
 
 2. **Edit one section** Update the named fields in that section. For academic records, confirm grade and reference school year or explicit graduation/departure state; do not use the username's suffix as academic evidence.
 
@@ -1294,7 +1294,7 @@ Open: `/admin/signup-forms`
 
 2. **Configure tutee contact methods and samples** On the Tutee signup tab, scroll to Contact Methods and Samples. Customize Phone Sample and Default Contact Sample—leave either blank to keep each language's built-in example. Under Selectable Contact Methods, edit built-in choices (Email, Text / SMS, Phone Call, Other) or choose Add Method (up to 12 methods; at least 1 must remain) to add custom options with a Method Name and optional Sample Placeholder. Toggle Requires phone number on any method that needs a student's phone number, reorder with Move up / Move down, remove extras with Remove, or choose Restore Defaults. Admin/Head choose Save Contact Options to apply immediately to new submissions; Coordinators choose Submit for Approval.
 
-3. **Review name and grade policy** Review Name Field Requirements below the signup tabs (or open Program Settings → Account Settings → Names and Grades). Check the name options in Display preview, review Offered grades for future confirmations, and verify Latin-letter and other name rules for each account type.
+3. **Review name and grade policy** Review Name Field Requirements below the signup tabs (or open Program Settings → Account Settings → Names and Grades). Check the name options in Display Preview, review Offered Grades for future confirmations, and verify Latin-letter and other name rules for each account type.
 
 4. **Preview actual signup** Open the affected public form after settings apply. Check field labels, required markers, selectable contact methods, sample placeholders and phone-number validation. For a shared account policy change, check the relevant account-profile editor too.
 

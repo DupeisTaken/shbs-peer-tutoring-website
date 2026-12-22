@@ -441,8 +441,8 @@
     "takesEffectOn": "Starts {date}"
   },
   "tutorDetails": {
-    "open": "View user details",
-    "openFor": "View user details for {name}",
+    "open": "View User Details",
+    "openFor": "View User Details for {name}",
     "title": "User Details · {name}",
     "loading": "Loading user details…",
     "error": "User details could not be loaded. Please try again.",
@@ -589,9 +589,9 @@
     "findUser": "Find an account by name or username",
     "effectiveSource": "Effective permission source: {source}",
     "sources": {
-      "USER": "user override",
-      "ROLE": "role policy",
-      "DEFAULT": "default policy"
+      "USER": "User override",
+      "ROLE": "Role policy",
+      "DEFAULT": "Default policy"
     },
     "effectivePermission": "Effective allowed groups",
     "allowAccess": "Restore messaging access",
@@ -1009,7 +1009,7 @@
       "colDayTime": "Day / Time",
       "colTimeSlot": "Time Slot",
       "colPairedTutees": "Paired Tutees",
-      "noPairings": "no pairings",
+      "noPairings": "No pairings",
       "colName": "Name",
       "colGrade": "Grade",
       "colCourses": "Subjects",
@@ -1017,14 +1017,14 @@
       "colDiscipline": "Discipline",
       "colContact": "Contact",
       "colStatus": "Status",
-      "removalBadge": "removal",
+      "removalBadge": "Removal",
       "deleteBtn": "Delete",
       "emptyTutees": "No active tutees yet.",
       "tbd": "TBD",
       "status": {
-        "PENDING": "pending",
-        "ACTIVE": "active",
-        "INACTIVE": "inactive"
+        "PENDING": "Pending",
+        "ACTIVE": "Active",
+        "INACTIVE": "Inactive"
       },
       "searchTutorsPairings": "Search tutors, subjects, or tutees",
       "pairingSummary": "{tutees, plural, one {# paired tutee} other {# paired tutees}} across {sessions, plural, one {# pairing} other {# pairings}}",
@@ -1055,7 +1055,7 @@
       "reach": "Reach: {contact}",
       "signed": "Signed: ✓ {name}",
       "notSigned": "Not signed",
-      "banFlag": "possible re-signup",
+      "banFlag": "Possible re-signup",
       "banFlagTitle": "Matches a tutee removed this period ({fields}). Vet before assigning.",
       "banField": {
         "name": "name",
@@ -1450,7 +1450,7 @@
         "action": "Recorded operation",
         "actions": "Row actions"
       },
-      "undone": "undone",
+      "undone": "Undone",
       "undo": "Undo",
       "empty": "No actions recorded yet."
     },
@@ -1490,8 +1490,8 @@
       "canTranslateLabel": "Can Translate",
       "translateDefault": "Default",
       "translateDefaultHint": "Editing translations requires explicit Translator access, even for management roles. Admins and Head can review and publish drafts; Coordinators can request review.",
-      "tutorActive": "active",
-      "tutorInactive": "inactive",
+      "tutorActive": "Active",
+      "tutorInactive": "Inactive",
       "empty": "No users or tutors yet.",
       "delete": "Delete",
       "confirm": {
@@ -1888,9 +1888,9 @@
       "subtitle": "Send announcements to all current tutors or a selected audience. Pinned announcements stay visible after dismissal.",
       "empty": "No announcements yet.",
       "badge": {
-        "pinned": "pinned",
-        "active": "active",
-        "inactive": "inactive"
+        "pinned": "Pinned",
+        "active": "Active",
+        "inactive": "Inactive"
       },
       "card": {
         "save": "Save",
@@ -1908,7 +1908,7 @@
         "messagePlaceholder": "Message…",
         "pinLabel": "Pin (Stays Visible After Dismissal)",
         "posting": "Posting…",
-        "broadcast": "Publish announcement"
+        "broadcast": "Publish Announcement"
       },
       "recipients": {
         "button": "Recipients",
@@ -1948,7 +1948,7 @@
         }
       },
       "messageLabel": "Message",
-      "create": "New announcement"
+      "create": "New Announcement"
     },
     "policies": {
       "title": "Policy Documents",
@@ -2033,13 +2033,13 @@
       "panelRangeIntro": "Review applicants and assign an interview panel of {min}–{max} tutors, with one chair. Click a row to expand. The chair schedules the interview and records the decision from their own dashboard.",
       "empty": "No applications yet.",
       "status": {
-        "PENDING": "pending",
-        "INTERVIEW": "interview",
-        "ACCEPTED": "accepted",
-        "REJECTED": "rejected",
+        "PENDING": "Pending",
+        "INTERVIEW": "Interview",
+        "ACCEPTED": "Accepted",
+        "REJECTED": "Rejected",
         "RECALLED": "Recalled"
       },
-      "noCourses": "no subjects",
+      "noCourses": "No subjects",
       "panelSummary": "panel {n}/{total}",
       "panelCount": "panel {n} (minimum {min})",
       "votesSummary": "votes {accepts}/{total}",
@@ -2059,7 +2059,7 @@
       "panelRangeHeading": "Interview Panel ({min}–{max} Tutors, One Chair)",
       "scheduled": "Scheduled: {when} (set by the chair)",
       "panelistSlot": "— Panelist {n} —",
-      "head": "chair",
+      "head": "Chair",
       "saving": "Saving…",
       "savePanel": "Save Panel",
       "saved": "Saved.",
@@ -2138,7 +2138,7 @@
     "cards": {
       "title": "Tutee Discipline",
       "intro": "Yellow/red cards issued to tutees. Recheck tutor-requested cards and flag each valid or invalid. Standing counts only valid cards (3 yellow = 1 red; 2 reds = removal-pending).",
-      "autoIssued": "auto-issued",
+      "autoIssued": "Auto-issued",
       "issuedBy": "by {name}",
       "tutor": "tutor",
       "auto": "auto",
@@ -2150,15 +2150,15 @@
       "standingHeading": "Tutee Standing",
       "standingHelp": "🟥 fills 3 slots, 🟨 fills 1 (only valid cards). A full 6 = removal pending. Use the details link in the rightmost column to view cards.",
       "standing": {
-        "removalPending": "removal pending",
-        "onWarning": "on warning",
-        "ok": "ok"
+        "removalPending": "Removal pending",
+        "onWarning": "On warning",
+        "ok": "OK"
       },
       "pendingCount": "{n} Pending Review",
       "reviewStatus": {
-        "PENDING": "pending",
-        "VALID": "valid",
-        "INVALID": "invalid"
+        "PENDING": "Pending",
+        "VALID": "Valid",
+        "INVALID": "Invalid"
       },
       "noCardsOnRecord": "No cards on record.",
       "historyHeading": "Card History",
@@ -2321,7 +2321,7 @@
         "status": "Status",
         "actions": "Actions"
       },
-      "alsoTutor": "also a tutor",
+      "alsoTutor": "Also a tutor",
       "yes": "Yes",
       "no": "No",
       "applicationsHeading": "Crew Applications",
@@ -2335,7 +2335,7 @@
       "deny": "Deny",
       "cooldownUntil": "Approvable {date}",
       "cooldownDone": "Ready to approve",
-      "crewOnly": "crew only",
+      "crewOnly": "Crew only",
       "enable": "Reactivate",
       "softRemove": "Remove",
       "delete": "Delete",
@@ -2865,7 +2865,7 @@
       "loading": "Loading…",
       "empty": "No pairings yet. A coordinator will assign you tutees.",
       "tutees": "Tutees: {names}",
-      "noTuteesYet": "none yet",
+      "noTuteesYet": "None yet",
       "room": " · Room {room}",
       "noRoom": " · No Room Assigned",
       "defaultSlotLabel": "Default time slot:",
@@ -2881,7 +2881,7 @@
       "mergeSelectPrimary": "Select a session in the attendance form to merge others into it.",
       "mergeNone": "There are no other pairings to add.",
       "roomOnly": "Room {room}",
-      "removalPending": "withdrawal pending",
+      "removalPending": "Withdrawal pending",
       "removalRecall": "Recall",
       "requestRemoval": "Relay Withdrawal",
       "removalHelp": "The tutee asked to leave? Relay their withdrawal. There's a 7-day window where you (or an admin) can recall it; after that it's automatic.",
@@ -2923,11 +2923,11 @@
       "decisionCommentPlaceholder": "Brief comment on your decision",
       "decisionCommentLabel": "Decision comment",
       "approve": "Approve",
-      "statusAccepted": "accepted",
-      "statusRejected": "rejected",
-      "youAreHead": "you are chair",
-      "taken": "taken",
-      "notTaken": "not taken",
+      "statusAccepted": "Accepted",
+      "statusRejected": "Rejected",
+      "youAreHead": "You are chair",
+      "taken": "Taken",
+      "notTaken": "Not taken",
       "panel": "Panel: {members}",
       "headSuffix": "(Chair)",
       "scheduled": "Scheduled: {time}",
@@ -2939,7 +2939,7 @@
     },
     "announcements": {
       "label": "Announcements",
-      "pinned": "pinned",
+      "pinned": "Pinned",
       "dismissedTitle": "Dismissed Announcements ({count})"
     },
     "settings": {
@@ -3013,14 +3013,14 @@
       "title": "Tutee Conduct",
       "help": "Card standing for your tutees. The team keeps the specific reasons.",
       "removalPending": "At the Removal Threshold",
-      "removalBadge": "removal pending",
+      "removalBadge": "Removal pending",
       "standingTitle": "{red} Red, {yellow} Yellow",
       "onWarning": "On warning",
       "ok": "Clear",
       "pendingCount": "{n} Under Review",
       "cardStatus": {
-        "VALID": "valid",
-        "PENDING": "under review"
+        "VALID": "Valid",
+        "PENDING": "Under review"
       }
     },
     "navigation": {
@@ -3384,10 +3384,10 @@
     "languagesHeading": "Languages",
     "languagesHelp": "Only enabled languages appear in public language menus. Hidden languages stay editable here while their translations are polished.",
     "languagesReadFailed": "Language settings could not be loaded.",
-    "builtIn": "built-in",
-    "enabled": "enabled",
-    "disabled": "hidden",
-    "required": "required fallback",
+    "builtIn": "Built-in",
+    "enabled": "Enabled",
+    "disabled": "Hidden",
+    "required": "Required fallback",
     "enableLanguage": "Enable",
     "disableLanguage": "Hide",
     "moveUp": "Move Up",
@@ -4173,7 +4173,7 @@
         "enabled": "Enabled",
         "usePreferredNames": "Display preferred names",
         "showAlternateNames": "Display alternative names",
-        "offeredGrades": "Offered grades",
+        "offeredGrades": "Offered Grades",
         "form": "Signup form",
         "field": "Signup field",
         "timeZone": "Program time zone",
@@ -4964,7 +4964,7 @@
         "observations": "Patrol observations",
         "observed": "Observed attendance",
         "observedAt": "Observation time",
-        "offeredGrades": "Offered grades",
+        "offeredGrades": "Offered Grades",
         "online": "Online session",
         "openByDefault": "Expanded by default",
         "opensAt": "Recruitment opens",
@@ -5623,7 +5623,7 @@
     "alternativeHelp": "Your name in another language or writing system, such as 张小明.",
     "canonicalHelp": "This is the account profile. Name changes update the linked tutor and tutee profiles together. Past signatures and submitted forms remain unchanged.",
     "save": "Save profile",
-    "showEmail": "Show email",
+    "showEmail": "Show Email",
     "emailTitle": "Email · {name}",
     "noEmail": "No email",
     "verified": "Email verified",
@@ -6136,7 +6136,7 @@
     "requireLatinNames": "Require Latin letters for preferred names",
     "nameHint": "First, last and preferred names use Latin letters. Accents, spaces, apostrophes and hyphens are allowed.",
     "existingNames": "Display settings do not remove saved names. Previously recorded names are preserved until explicitly updated.",
-    "offeredGrades": "Offered grades",
+    "offeredGrades": "Offered Grades",
     "gradesHelp": "Choose at least one grade. Existing academic and enrollment records remain unchanged; future confirmations use these choices.",
     "grade": "Grade {grade}",
     "atLeastOne": "Select at least one offered grade.",
@@ -6158,12 +6158,12 @@
     "requireLatinLegalNames": "Require Latin letters for legal names",
     "legalNameHint": "Use Latin letters for the legal name when provided. Accented letters, spaces, apostrophes and hyphens are welcome.",
     "latinLegalRequired": "Use Latin letters for the legal name, including accented letters, spaces, apostrophes or hyphens.",
-    "usePreferredNames": "Use preferred names",
+    "usePreferredNames": "Use Preferred Names",
     "preferredDisplayHint": "Use a preferred name in place of the first name when provided. Keep the last name.",
-    "showAlternateNames": "Show names in another language",
+    "showAlternateNames": "Show Names in Another Language",
     "alternateDisplayHint": "Show the additional name alongside the main name when provided.",
     "latinRule": "First, last and preferred names use Latin letters. Accents, spaces, apostrophes and hyphens are allowed.",
-    "displayPreview": "Display preview",
+    "displayPreview": "Display Preview",
     "nameFieldsRequired": "Complete the currently required name fields. Refresh the form if requirements changed."
   },
   "recordTransfer": {
@@ -6219,8 +6219,8 @@
     "privacyLink": "Privacy Notice"
   },
   "pastTutors": {
-    "show": "Show past tutors",
-    "hide": "Hide past tutors"
+    "show": "Show Past Tutors",
+    "hide": "Hide Past Tutors"
   },
   "combineAccounts": {
     "title": "Combine Accounts",
@@ -7863,12 +7863,12 @@
   },
   "interviewReview": {
     "record": "Record completion & award hours",
-    "correct": "Correct completion & hours",
+    "correct": "Correct Completion & Hours",
     "review": "Review Credits",
     "back": "Edit evidence",
     "confirmAward": "Confirm completion & award hours",
     "confirmCorrection": "Confirm correction & replace hours",
-    "reason": "Required reason",
+    "reason": "Required Reason",
     "evidence": "Completion Evidence",
     "decision": "Application decision: {status}",
     "decisionPending": "Decision awaiting approval; acceptance is not applied.",
@@ -7919,7 +7919,7 @@
       "missingEvidence": "Load the recorded interview participants and current source credits before reviewing this change.",
       "historyHelp": "Attendance and credits belong to the recorded interview. Replacing the decision panel does not make its new members interview attendees.",
       "decisionPanel": "Current decision panel: {names}",
-      "participants": "Attendance from the recorded interview panel",
+      "participants": "Attendance from the Recorded Interview Panel",
       "formerPanelist": "Former panelist",
       "loading": "Loading completion evidence…",
       "totalChange": "Total credit: {before} → {after} hours (change {delta})",

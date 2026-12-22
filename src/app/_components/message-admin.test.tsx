@@ -436,7 +436,7 @@ it("shows effective user permissions, saves an empty override, and explicitly re
   );
   fireEvent.click(screen.getByRole("button", { name: /Alex · @alex/ }));
   expect(
-    screen.getByText("Effective permission source: role policy"),
+    screen.getByText("Effective permission source: Role policy"),
   ).toBeTruthy();
   const form = screen
     .getByRole("heading", { name: en.messaging.effectivePermission })

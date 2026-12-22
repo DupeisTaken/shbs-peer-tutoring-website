@@ -449,7 +449,7 @@ it("reveals past choices and retains a selected past tutor after hiding the othe
   expect(
     screen.queryByRole("option", { name: "Past Archived Tutor" }),
   ).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Past Tutors" }));
   expect(
     screen.getByRole("option", { name: "Past Graduated Tutor" }),
   ).toBeTruthy();
@@ -457,7 +457,7 @@ it("reveals past choices and retains a selected past tutor after hiding the othe
     name: en.admin.adjustments.table.tutor,
   });
   fireEvent.change(select, { target: { value: "synthetic-archived" } });
-  fireEvent.click(screen.getByRole("button", { name: "Hide past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Hide Past Tutors" }));
   expect(select.value).toBe("synthetic-archived");
   expect(
     screen.getByRole("option", { name: "Past Archived Tutor" }),

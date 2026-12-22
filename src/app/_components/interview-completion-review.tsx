@@ -454,6 +454,8 @@ export function InterviewCompletionReview({
       {evidenceAvailable &&
         !error &&
         (step === "edit" || step === "review") &&
+        application.updatedAt instanceof Date &&
+        draft.version instanceof Date &&
         application.updatedAt.getTime() > draft.version.getTime() && (
           <InlineNotice
             tone="warning"

@@ -148,7 +148,7 @@ it("restores roster search, past visibility and sorting without remembering an e
     </SessionViewProvider>
   );
   const first = render(page());
-  fireEvent.click(screen.getByRole("button", { name: "Show past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Past Tutors" }));
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "historical" },
   });
@@ -213,7 +213,7 @@ it("groups details and edit actions at the right of a concise academic row", () 
   expect(within(cells[0]!).queryByRole("button")).toBeNull();
   expect(
     actions.getByRole("button", {
-      name: "View user details for Example Tutor",
+      name: "View User Details for Example Tutor",
     }),
   ).toBeTruthy();
   expect(within(row).getByText("Grade 12")).toBeTruthy();
@@ -288,7 +288,7 @@ it("offers Unknown and Graduated when adding a tutor", () => {
 it("shows archived accountless tutors without a current academic or setup requirement", () => {
   mount();
   expect(screen.queryByText("Historical Tutor")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Past Tutors" }));
   const row = screen.getByText("Historical Tutor").closest("tr")!;
   expect(within(row).getByText(en.tuteeHistory.noAccount)).toBeTruthy();
   expect(within(row).getByText(en.tuteeHistory.notRecorded)).toBeTruthy();

@@ -476,6 +476,8 @@ it.each([
       ["HISTORY_STALE", catalog.tuteeHistory.HISTORY_STALE],
       ["FORBIDDEN", locale === "zh" ? "你没有权限执行此操作。" : "You don't have permission to do this."],
       ["TOO_MANY_REQUESTS", locale === "zh" ? "短时间内请求过多，请稍后再试。" : "Too many requests in a short time. Wait a moment and try again."],
+      ["signal is aborted without reason", catalog.errorRecovery.network],
+      ["Failed to fetch", catalog.errorRecovery.network],
     ];
     act(() => {
       for (const [code] of cases) {

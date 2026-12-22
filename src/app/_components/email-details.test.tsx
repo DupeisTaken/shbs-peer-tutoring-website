@@ -157,7 +157,7 @@ it("keeps long emails and mutation observers out of the closed roster cell, open
   show();
   expect(screen.queryByText(address)).toBeNull();
   expect(mocks.mounted).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(screen.getByRole("dialog", { name: "Email · Alice" })).toBeTruthy();
   expect(screen.getByText(address)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -167,7 +167,7 @@ it("keeps long emails and mutation observers out of the closed roster cell, open
 
 it("copies the exact address and handles missing or synchronously denied clipboard APIs", async () => {
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   fireEvent.click(screen.getByRole("button", { name: "Copy email" }));
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toBe("Email copied."),
@@ -197,7 +197,7 @@ it("copies the exact address and handles missing or synchronously denied clipboa
 
 it("only sends verification on click and sends the account ID instead of a client-chosen address", () => {
   show({ linked: true, userId: "person-id", canSendSetup: true });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(mocks.verify).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", { name: "Send verification & setup link" }),
@@ -208,7 +208,7 @@ it("only sends verification on click and sends the account ID instead of a clien
 
 it("does not create links or send verification for an unlinked tutor contact", () => {
   show({ tutorId: "unlinked-tutor", canSendSetup: true });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(screen.getByText("Participant record · no login")).toBeTruthy();
   expect(
     screen
@@ -226,7 +226,7 @@ it("does not create links or send verification for an unlinked tutor contact", (
 
 it("treats historical contact addresses neutrally and hides verification for verified/read-only identities", () => {
   show({ contactOnly: true, canSendSetup: true, userId: "person-id" });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(
     screen.getByText("Contact address recorded with this entry"),
   ).toBeTruthy();
@@ -240,7 +240,7 @@ it("treats historical contact addresses neutrally and hides verification for ver
     verifiedAt: new Date(),
     canSendSetup: true,
   });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(screen.getByText("Email verified")).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Send verification & setup link" }),

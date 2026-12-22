@@ -589,9 +589,9 @@
     "findUser": "Trouver un compte par nom ou nom d'utilisateur",
     "effectiveSource": "Source de permission effective : {source}",
     "sources": {
-      "USER": "exception utilisateur",
-      "ROLE": "politique de rôle",
-      "DEFAULT": "politique par défaut"
+      "USER": "Exception utilisateur",
+      "ROLE": "Politique de rôle",
+      "DEFAULT": "Politique par défaut"
     },
     "effectivePermission": "Groupes autorisés effectifs",
     "allowAccess": "Restaurer l'accès à la messagerie",
@@ -1009,7 +1009,7 @@
       "colDayTime": "Jour / heure",
       "colTimeSlot": "Créneau horaire",
       "colPairedTutees": "Élèves pairés",
-      "noPairings": "aucun pairage",
+      "noPairings": "Aucun pairage",
       "colName": "Nom",
       "colGrade": "Niveau",
       "colCourses": "Matières",
@@ -1017,14 +1017,14 @@
       "colDiscipline": "Discipline",
       "colContact": "Contact",
       "colStatus": "Statut",
-      "removalBadge": "retrait",
+      "removalBadge": "Retrait",
       "deleteBtn": "Supprimer",
       "emptyTutees": "Aucun élève actif pour l'instant.",
       "tbd": "À déterminer",
       "status": {
-        "PENDING": "en attente",
-        "ACTIVE": "actif",
-        "INACTIVE": "inactif"
+        "PENDING": "En attente",
+        "ACTIVE": "Actif",
+        "INACTIVE": "Inactif"
       },
       "searchTutorsPairings": "Rechercher des tuteurs, matières ou élèves",
       "pairingSummary": "{tutees, plural, one {# élève associé} other {# élèves associés}} sur {sessions, plural, one {# association} other {# associations}}",
@@ -1055,7 +1055,7 @@
       "reach": "Contact : {contact}",
       "signed": "Signé : ✓ {name}",
       "notSigned": "Non signé",
-      "banFlag": "réinscription possible",
+      "banFlag": "Réinscription possible",
       "banFlagTitle": "Correspond à un élève retiré durant cette période ({fields}). Vérifiez avant d’affecter.",
       "banField": {
         "name": "nom",
@@ -1450,7 +1450,7 @@
         "action": "Opération enregistrée",
         "actions": "Actions de ligne"
       },
-      "undone": "annulé",
+      "undone": "Annulé",
       "undo": "Annuler",
       "empty": "Aucune action enregistrée pour l'instant."
     },
@@ -1490,8 +1490,8 @@
       "canTranslateLabel": "Peut traduire",
       "translateDefault": "Défaut",
       "translateDefaultHint": "La modification des traductions nécessite un accès explicite de Traducteur, même pour les rôles de gestion. Les administrateurs et le Responsable peuvent examiner et publier les brouillons ; les coordinateurs peuvent demander un examen.",
-      "tutorActive": "actif",
-      "tutorInactive": "inactif",
+      "tutorActive": "Actif",
+      "tutorInactive": "Inactif",
       "empty": "Aucun utilisateur ni tuteur pour l'instant.",
       "delete": "Supprimer",
       "confirm": {
@@ -1888,9 +1888,9 @@
       "subtitle": "Envoyez des annonces à tous les tuteurs actuels ou à un public sélectionné. Les annonces épinglées restent visibles après fermeture.",
       "empty": "Aucune annonce pour l'instant.",
       "badge": {
-        "pinned": "épinglée",
-        "active": "active",
-        "inactive": "inactive"
+        "pinned": "Épinglée",
+        "active": "Active",
+        "inactive": "Inactive"
       },
       "card": {
         "save": "Enregistrer",
@@ -2033,13 +2033,13 @@
       "panelRangeIntro": "Examinez les candidats et constituez un jury d'entretien de {min} à {max} tuteurs, dont un président. Cliquez sur une ligne pour développer. Le président planifie l'entretien et enregistre la décision depuis son propre tableau de bord.",
       "empty": "Aucune candidature pour l'instant.",
       "status": {
-        "PENDING": "en attente",
-        "INTERVIEW": "entretien",
-        "ACCEPTED": "accepté",
-        "REJECTED": "refusé",
+        "PENDING": "En attente",
+        "INTERVIEW": "Entretien",
+        "ACCEPTED": "Accepté",
+        "REJECTED": "Refusé",
         "RECALLED": "Retirée"
       },
-      "noCourses": "aucune matière",
+      "noCourses": "Aucune matière",
       "panelSummary": "jury {n}/{total}",
       "panelCount": "jury de {n} personnes (minimum {min})",
       "votesSummary": "votes {accepts}/{total}",
@@ -2059,7 +2059,7 @@
       "panelRangeHeading": "Jury d'entretien (de {min} à {max} tuteurs, un président)",
       "scheduled": "Planifié : {when} (défini par le président)",
       "panelistSlot": "— membre du jury {n} —",
-      "head": "président",
+      "head": "Président",
       "saving": "Enregistrement…",
       "savePanel": "Enregistrer le jury",
       "saved": "Enregistré.",
@@ -2138,7 +2138,7 @@
     "cards": {
       "title": "Discipline des élèves",
       "intro": "Cartes jaunes/rouges émises aux élèves. Vérifiez les cartes demandées par les tuteurs et marquez chacune comme valide ou invalide. Le bilan ne compte que les cartes valides (3 jaunes = 1 rouge ; 2 rouges = retrait en attente).",
-      "autoIssued": "émise automatiquement",
+      "autoIssued": "Émise automatiquement",
       "issuedBy": "par {name}",
       "tutor": "tuteur",
       "auto": "auto",
@@ -2150,15 +2150,15 @@
       "standingHeading": "Bilan des élèves",
       "standingHelp": "🟥 occupe 3 cases et 🟨 en occupe 1 (cartes valides uniquement). Lorsque les 6 cases sont remplies, le retrait du programme est en attente. Utilisez le lien de détails dans la colonne tout à droite pour consulter les cartes.",
       "standing": {
-        "removalPending": "retrait en attente",
-        "onWarning": "en avertissement",
-        "ok": "ok"
+        "removalPending": "Retrait en attente",
+        "onWarning": "En avertissement",
+        "ok": "OK"
       },
       "pendingCount": "{n} en attente de révision",
       "reviewStatus": {
-        "PENDING": "en attente",
-        "VALID": "valide",
-        "INVALID": "invalide"
+        "PENDING": "En attente",
+        "VALID": "Valide",
+        "INVALID": "Invalide"
       },
       "noCardsOnRecord": "Aucune carte enregistrée.",
       "historyHeading": "Historique des cartes",
@@ -2321,7 +2321,7 @@
         "status": "Statut",
         "actions": "Actions"
       },
-      "alsoTutor": "aussi tuteur",
+      "alsoTutor": "Aussi tuteur",
       "yes": "Oui",
       "no": "Non",
       "applicationsHeading": "Candidatures à la Ronde",
@@ -2335,7 +2335,7 @@
       "deny": "Refuser",
       "cooldownUntil": "Approuvable le {date}",
       "cooldownDone": "Prêt à approuver",
-      "crewOnly": "ronde uniquement",
+      "crewOnly": "Ronde uniquement",
       "enable": "Réactiver",
       "softRemove": "Retirer",
       "delete": "Supprimer",
@@ -2865,7 +2865,7 @@
       "loading": "Chargement…",
       "empty": "Aucun pairage pour l'instant. Un coordinateur vous assignera des élèves.",
       "tutees": "Élèves : {names}",
-      "noTuteesYet": "aucun pour l'instant",
+      "noTuteesYet": "Aucun pour l'instant",
       "room": " · Salle {room}",
       "noRoom": " · Aucune salle assignée",
       "defaultSlotLabel": "Créneau par défaut :",
@@ -2881,7 +2881,7 @@
       "mergeSelectPrimary": "Sélectionnez une séance dans le formulaire de présence pour en fusionner d'autres.",
       "mergeNone": "Aucun autre binôme à ajouter.",
       "roomOnly": "Salle {room}",
-      "removalPending": "départ en attente",
+      "removalPending": "Départ en attente",
       "removalRecall": "Rétracter",
       "requestRemoval": "Relayer le départ",
       "removalHelp": "L'élève souhaite partir ? Relayez sa demande. Vous (ou un administrateur) avez 7 jours pour la rétracter ; ensuite c'est automatique.",
@@ -2923,11 +2923,11 @@
       "decisionCommentPlaceholder": "Bref commentaire sur votre décision",
       "decisionCommentLabel": "Commentaire de décision",
       "approve": "Approuver",
-      "statusAccepted": "accepté",
-      "statusRejected": "refusé",
-      "youAreHead": "vous êtes président",
-      "taken": "suivi",
-      "notTaken": "non suivi",
+      "statusAccepted": "Accepté",
+      "statusRejected": "Refusé",
+      "youAreHead": "Vous êtes président",
+      "taken": "Suivi",
+      "notTaken": "Non suivi",
       "panel": "Jury : {members}",
       "headSuffix": "(président)",
       "scheduled": "Planifié : {time}",
@@ -2939,7 +2939,7 @@
     },
     "announcements": {
       "label": "Annonces",
-      "pinned": "épinglée",
+      "pinned": "Épinglée",
       "dismissedTitle": "Annonces fermées ({count})"
     },
     "settings": {
@@ -3013,14 +3013,14 @@
       "title": "Conduite de l'élève",
       "help": "État des cartons de vos élèves. L'équipe conserve les motifs précis.",
       "removalPending": "Au seuil de retrait",
-      "removalBadge": "retrait en attente",
+      "removalBadge": "Retrait en attente",
       "standingTitle": "{red} rouges, {yellow} jaunes",
       "onWarning": "Sous avertissement",
       "ok": "Aucun",
       "pendingCount": "{n} en révision",
       "cardStatus": {
-        "VALID": "valide",
-        "PENDING": "en révision"
+        "VALID": "Valide",
+        "PENDING": "En révision"
       }
     },
     "navigation": {
@@ -3384,10 +3384,10 @@
     "languagesHeading": "Langues",
     "languagesHelp": "Seules les langues activées apparaissent dans les menus publics. Les langues masquées restent modifiables ici jusqu’à ce que leurs traductions soient prêtes.",
     "languagesReadFailed": "Les paramètres de langue n’ont pas pu être chargés.",
-    "builtIn": "intégré",
-    "enabled": "activée",
-    "disabled": "masquée",
-    "required": "langue de secours obligatoire",
+    "builtIn": "Intégré",
+    "enabled": "Activée",
+    "disabled": "Masquée",
+    "required": "Langue de secours obligatoire",
     "enableLanguage": "Activer",
     "disableLanguage": "Masquer",
     "moveUp": "Monter",
