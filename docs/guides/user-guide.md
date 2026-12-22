@@ -144,7 +144,7 @@ After confirmation:
 **Key rules:**
 
 - **One account per email:** use your existing account email or verified secondary address (including tutor accounts). Re-submitting with your verified email stages a replacement for your current **OPEN** request: after email verification, sign-in/2FA, and explicit review, the accepted answers replace your open request while keeping original priority, assignments, attendance, and original signed agreement (while recording the new consent).
-- **Fixed 7-day verification deadline:** staff may assign a tutor before you finish confirming. That first assignment starts a fixed **7-day** verification deadline; resends, reassignments, and replacements never extend it. Missing the deadline closes the request and releases its assignments.
+- **Non-extendable verification deadline:** staff may assign a tutor before you finish confirming. That first assignment starts a verification deadline based on the program's configured verification window (default **7 days**, configurable in Program Settings); once set, resends, reassignments, and replacements never extend it. Missing the deadline closes the request and releases its assignments.
 - **Staged challenges & links** last up to **24 hours**. A successful resend replaces only that proof; a failed delivery keeps the previous usable proof.
 - **Status labels on Signup Requests:** **Signup incomplete** means email verification or final account review is still pending; **Request confirmed** means final review completed.
 - **Window & withdrawal guards:** opening/closing times and approved whole-period withdrawals apply even when signed in.
@@ -187,7 +187,7 @@ After an official **Q1 → Q2** or **Q3 → Q4** refresh (quarter mode only), el
 | Correct details or unassigned subjects | Open the current request's signup editor | Updates answers on that open request (available even after signup closes); marks the request **Edited** only when answers actually change; keeps original priority, original verified request email, login identity, and signed evidence |
 | Change an assigned subject | Use ordinary paths first; Admin/Head override only as a last resort | Owners cannot edit or remove assigned subjects in the signup editor. Prefer student self-edits for details/unassigned choices, **Drop Subject…** to leave one assigned subject while keeping another, tutor schedule-conflict review for scheduling mismatches, or reviewed withdrawal to exit the period. Admin/Head **Edit signup answers** is a last-resort override requiring a 5-second consequence review and releases affected assignments while retaining recorded sessions |
 | Cancel an unmatched request | Recall and confirm | Permanently closes the request; reapplying gets a new priority timestamp |
-| Drop one assigned subject (keep another) | **Drop Subject…** beside that assignment with a reason | Sessions continue until staff approval; approval ends only that pairing, keeps your other subject active, and locks the dropped subject on your signup choices for a **14-day (2-week) cooldown**. After 14 days you can **Reopen…** that subject or change it in **Edit signup answers**, either of which returns the slot to matching and resets your matching priority to now |
+| Drop one assigned subject (keep another) | **Drop Subject…** beside that assignment with a reason | Sessions continue until staff approval; approval ends only that pairing, keeps your other subject active, and locks the dropped subject on your signup choices for the configured cooldown (default **14 days**, configurable in Program Settings). Once the cooldown ends, you can **Reopen…** that subject or change it in **Edit signup answers**, either of which returns the slot to matching and resets your matching priority to now |
 | Leave after assignment | **Request withdrawal…** with a reason | Participation continues until approval; approval ends all tutoring for the current period |
 | Appeal an invalid request | Submit a reasoned appeal before period rollover | Request stays invalid during review; Admin/Head acceptance clears the flag with original priority; final rejection closes the request permanently |
 
@@ -440,7 +440,7 @@ In **Configuration → Subjects & Levels**, use the **Offered Course Catalogue**
 
 - **Program Settings** (`Configuration → Program Settings`) groups controls into **Recruitment and Refresh**, **Account Settings**, **Deployment Configurations**, and **Optional Features** (full reference in [program configuration](program-configuration.md)):
   - **Program Refresh** (under Recruitment and Refresh): one unified card to stage/schedule or run refresh (**Authorize Refresh** defaults to **Schedule for later**, with a **Refresh now** switch, **Effects & full refresh details** disclosure, and embedded **Next-Period Recruitment** opening editors). Admin can stage/prepare and request refresh; **Head** authorizes and applies it.
-  - **Holidays & Tutoring Pauses**: unified calendar editor with inclusive start/end dates, reason, **Pause regular tutoring** (default) vs. **Notice only**, and **Review impact** before applying. Pauses cancel future automatic regular sessions and clear 24-hour auto-accept deadlines (requiring **Arrange exception**); confirmed extras and agreed reschedules stay in place, and school-day appeal deadlines stay separate.
+  - **Holidays & Tutoring Pauses**: unified calendar editor with inclusive start/end dates, reason, **Pause regular tutoring** (default) vs. **Notice only**, and **Review impact** before applying. Pauses cancel future automatic regular sessions and clear pending auto-accept deadlines (default 24 hours, configurable in Program Settings; requiring **Arrange exception**); confirmed extras and agreed reschedules stay in place, and school-day appeal deadlines stay separate.
 - **Last-resort manual creation & direct interventions:** Outside program settings and manual assignments, direct staff interventions are last-resort tools. **New Pairing**, **Add a Tutee**, and **Add Tutor** each require acknowledging a risk warning on every opening (unchecked by default) before revealing fields, so staff prefer normal signup/matching flows when possible.
 - **Tutee Roster** (`Members → Tutee Roster`): switch **Current**, **History**, or **All Records** and open **View details** for enrollment summary, subjects, email/account controls, and paginated tutoring history in one dialog.
 - **Tutor Roster & Subject Availability** (`Members`): **Tutor Roster → View user details** shows grouped approved/inherited qualifications, three-state willingness, linked login state, and policy acceptance history (staff only). **Subject Availability** lets staff filter each tutor by **Qualified**, **Pending Review**, or **Willing to tutor**, approve/remove qualification sources, or record willingness.
@@ -494,8 +494,8 @@ The **Pairings** table displays **Tutor, Subject, When, Room, Tutees, Actions**:
 
 ### Review withdrawals and membership
 
-- **Action Queue → Tutee Withdrawals:** review self-submitted whole-period withdrawals (approval ends all current-period enrollments for that account) and separate tutor-relayed withdrawals (7-day recall window; staff can cancel before effective time). Decline stale proposals if enrollment ownership or scope changed.
-- **Action Queue → Tutor Status** & **Action Queue → Crew Review**: review opt-out requests (approvable only after 7 days) and reentry requests (no wait). After approving a tutor opt-out, use the explicit student-requeue action to return affected tutees for matching.
+- **Action Queue → Tutee Withdrawals:** review self-submitted whole-period withdrawals (approval ends all current-period enrollments for that account) and separate tutor-relayed withdrawals (configured recall window, default 7 days; staff can cancel before effective time). Decline stale proposals if enrollment ownership or scope changed.
+- **Action Queue → Tutor Status** & **Action Queue → Crew Review**: review opt-out requests (approvable only after the configured waiting period, default 7 days) and reentry requests (no wait). After approving a tutor opt-out, use the explicit student-requeue action to return affected tutees for matching.
 
 ### Review records and reports
 
@@ -597,7 +597,7 @@ Any verified address can sign in or trigger password recovery (recovery by usern
 | --- | --- |
 | Intake has not opened | Check the displayed opening time or preview; creating an account does not change survey priority |
 | Confirmation link expired | Request a new link and use the most recent successfully sent link |
-| Verification deadline passed | Submit a new request if eligible; resending cannot extend the fixed 7-day deadline |
+| Verification deadline passed | Submit a new request if eligible; resending cannot extend the verification deadline once set (default 7 days, configurable in Program Settings) |
 | New policy required | Scroll through and accept the displayed revision; history and private support remain accessible |
 | Change is pending | Open **Management Actions**; live records stay unchanged until approval |
 | Affected records changed | Reviewer rejects the stale proposal; requester submits a fresh proposal against current records |
