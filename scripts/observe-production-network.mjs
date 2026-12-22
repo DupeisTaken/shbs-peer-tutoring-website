@@ -9,15 +9,32 @@ export const HOST = "pt.shbs.org.cn";
 export const PORTS = [22, 80, 443, 3000, 5432, 2019, 5555, 8080];
 const HTTP = new Set([80, 443, 3000, 2019, 5555, 8080]);
 
+export function requestOrigin(port, host = HOST) {
+  const formattedHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  if (port === 443) return `https://${formattedHost}`;
+  if (Number.isInteger(port) && port >= 1 && port <= 65535 && port !== 80) {
+    return `http://${formattedHost}:${port}`;
+  }
+  return `http://${formattedHost}`;
+}
+
+const CANONICAL_HTTPS_ORIGIN = new URL(requestOrigin(443)).origin;
+
 export function httpSummary(text, port) {
   const status = /^HTTP\/\d(?:\.\d)? (\d{3})/.exec(text);
-  if (!status || !text.includes("\r\n\r\n")) return null;
-  const location = /^location:\s*([^\r\n]+)/im.exec(text)?.[1];
+  const headerEnd = text.indexOf("\r\n\r\n");
+  if (!status || headerEnd === -1) return null;
+  const headers = text.slice(0, headerEnd);
+  const locations = [...headers.matchAll(/^location:[ \t]*([^\r\n]*)/gim)].map((match) =>
+    match[1].replace(/[ \t]+$/, ""),
+  );
   let redirect = null;
-  if (location) {
+  if (locations.length > 1) {
+    redirect = "invalid-location";
+  } else if (locations.length === 1 && locations[0]) {
     try {
-      const url = new URL(location, `https://${HOST}`);
-      redirect = url.origin === `https://${HOST}` ? "canonical-https-origin" : "other-origin";
+      const url = new URL(locations[0], requestOrigin(port));
+      redirect = url.origin === CANONICAL_HTTPS_ORIGIN ? "canonical-https-origin" : "other-origin";
     } catch { redirect = "invalid-location"; }
   }
   // Never export paths, queries, fragments, usernames or arbitrary response headers.

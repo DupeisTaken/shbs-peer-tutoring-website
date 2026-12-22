@@ -90,17 +90,57 @@ ownership on every fetch. It publishes confirmed dated commitments and retained
 cancellation tombstones; pending negotiation and unconfirmed extras are excluded.
 Fetching cannot change a proposal, publish plans, submit attendance or decide a
 response. Suspended, merged, departed and unlinked participant access is denied.
-Responses are private and non-cacheable with referrer and indexing protections.
+Dual-role accounts with a linked tutor profile (`user.tutorId != null`, even if
+tutor access is revoked or the tutor profile is inactive) must accept
+`tutee-policy` (directly or through a valid retired-account ownership chain;
+`tutor-policy` alone is insufficient) before receiving tutee events or
+qualifying for calendar tokens through tutee membership. While `tutee-policy` is
+unaccepted, an active tutor still qualifies for a subscription containing only
+tutor events, whereas an account whose tutor access is revoked or inactive is
+denied feed reads (`404`), status availability and token rotation until
+`tutee-policy` is accepted (a signed-in verified owner may still revoke existing
+tokens). Responses are private and non-cacheable with referrer and indexing
+protections.
 
-Tutee UIDs use immutable participant-commitment IDs. Their sequence advances when
-the effective commitment changes, so moving one student cannot move peers who
-kept their original commitment. Tutor UIDs use immutable dated-cohort IDs. Empty
-or cancelled cohorts must remain as versioned cancellation evidence; splitting
-uses distinct cohort identities. Every effective participant clock/room/cohort
-change must advance the participant version, even when the participant ID stays
-the same. The feed includes no peer rosters, attendee addresses or subject-level
-private details. Times are explicit UTC instants, text is escaped and UTF-8 lines
-are folded by octets.
+Tutee UIDs use immutable participant-commitment IDs
+(`commitment-<participantId>@shbs-session`), and their sequence advances when
+the effective commitment changes so moving one student cannot move peers who
+kept their original commitment. Tutor UIDs use immutable dated-cohort IDs
+(`cohort-<cohortId>@shbs-session`). Empty or cancelled cohorts must remain as
+versioned cancellation evidence; splitting uses distinct cohort identities.
+Every effective participant clock/room/cohort change must advance the
+participant version, even when the participant ID stays the same.
+
+Effective tutee self-excuses (`EXCUSED` or `APPROVED`, matched against either
+the participant's original `tuteeId` or an execution-transferred `tuteeId`)
+project `STATUS:CANCELLED` tombstones without mutating underlying schedule
+status; non-effective excuse states (`PENDING_TUTOR`, `REJECTED`, `CANCELLED`)
+do not cancel the event. For a tutee, an effective excuse cancels only that
+tutee's own `VEVENT`, leaving unexcused peers in a multi-tutee cohort
+unaffected (staying `STATUS:CONFIRMED` with their `SEQUENCE` unchanged). For a
+tutor, an otherwise active cohort `VEVENT` stays `STATUS:CONFIRMED` while any
+`SCHEDULED` participant lacks an effective excuse and flips to
+`STATUS:CANCELLED` only when the cohort has at least one `SCHEDULED` participant
+and every `SCHEDULED` participant is effectively excused (ignoring `CANCELLED`
+participants). If an effective excuse is later cancelled or rejected so the
+tutee or at least one `SCHEDULED` participant is no longer effectively excused,
+the event reverts to `STATUS:CONFIRMED` with a higher `SEQUENCE` on the next
+fetch.
+
+`SEQUENCE` is computed monotonically by `computeSessionCalendarRevision` as the
+sum of non-negative integer versions — `baseVersion` (`cohort.version` for tutor
+events, `participant.version` for tutee events), the term's scheduled-refresh
+`refreshVersion`, and all positive retained `SessionTuteeExcuse.version` values
+— saturated at RFC 5545's 32-bit signed ceiling (`2,147,483,647`), while
+`DTSTAMP` and `LAST-MODIFIED` take the latest `updatedAt` across the event's
+cohort/participant, scheduled-refresh and retained-excuse inputs. Tutor events
+fold excuse versions for their cohort; tutee events fold that participant's
+excuse versions (original and execution-transferred `tuteeId`s) across every
+cohort in the same plan so moving or splitting a tutee onto a fresh cohort never
+drops prior excuse-version contributions or regresses `SEQUENCE`. The feed
+includes no peer rosters, attendee addresses or subject-level private details.
+Times are explicit UTC instants, text is escaped and UTF-8 lines are folded by
+octets.
 
 The feed retains 120 days of recent events/cancellation changes. Larger feeds
 fail safely instead of silently truncating events. Revoking a URL blocks future
@@ -119,8 +159,10 @@ describes snapshot imports and delayed subscription updates.
 
 Focused suites cover queued versus accepted delivery, missing SMTP, ownership
 loss, stale leases/completions, failed retries, superseded offers, safe copy,
-hashed token rotation/revocation, private ownership-scoped reads, stable moved
-UIDs, cancellation tombstones, pending-extra exclusion and UTF-8 escaping/folding.
+hashed token rotation/revocation, private ownership-scoped reads, dual-role
+`tutee-policy` consent gating, stable moved UIDs, cancellation and
+excused-absence tombstones, monotonic `SEQUENCE` folding across excuse and split
+transitions, pending-extra exclusion and UTF-8 escaping/folding.
 These mocked transport tests do not establish inbox placement or external
 calendar-client interoperability. Rehearse supported calendar subscriptions and
 captured synthetic emails before deployment; never send real participant mail
