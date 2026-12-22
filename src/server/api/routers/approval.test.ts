@@ -16,7 +16,7 @@ import { databaseScope } from "~/server/db-scope";
 import { notifyAdmins } from "~/server/notifications/create";
 import { APPROVAL_OPERATIONS } from "~/lib/approval-policy";
 import { appRouter } from "../root";
-import type { AnyTRPCProcedure } from "@trpc/server";
+import { TRPCError, type AnyTRPCProcedure } from "@trpc/server";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const actor = (id: string, role: Session["role"] = "COORDINATOR") =>
@@ -1359,4 +1359,129 @@ it("uses Head fallback when no other active Admin is eligible, without notifying
   expect((await db.notification.findMany({ where: { link: `/admin/approvals?request=${request.id}` } })).map((row) => row.userId)).toEqual(["approval-head"]);
   await head().approval.decide({ id: request.id, approve: true, note: "Head retains Admin review" });
   expect(await db.room.count()).toBe(1);
+});
+
+it("#1459: approval.cancel avoids existence oracles and advisory-lock contention for non-requesters while preserving requester cancellation", async () => {
+  await db.user.create({
+    data: {
+      emailVerifiedAt: new Date(),
+      id: "approval-student",
+      role: "STUDENT",
+      name: "Sam Student",
+      email: "approval-student@example.test",
+    },
+  });
+
+  const pendingRequest = await queued(() =>
+    trainee().admin.createRoom({ name: "Pending oracle room" }),
+  );
+  const approvedRequest = await queued(() =>
+    trainee().admin.createRoom({ name: "Approved oracle room" }),
+  );
+  await head().approval.decide({
+    id: approvedRequest.id,
+    approve: true,
+    note: "Approved before probe",
+  });
+
+  const captureError = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+    } catch (error) {
+      expect(error).toBeInstanceOf(TRPCError);
+      const trpcError = error as TRPCError;
+      return { code: trpcError.code, message: trpcError.message };
+    }
+    throw new Error("Expected approval.cancel to reject with TRPCError");
+  };
+
+  // Wrap db in a local non-mutating Proxy for probers so we prove zero transactions
+  // and zero raw/advisory-lock calls without mutating the shared db Proxy or parking
+  // an interactive transaction across single-backend PGlite queries.
+  const observedOps: string[] = [];
+  const observedDb = new Proxy(db, {
+    get(target, prop) {
+      if (
+        prop === "$transaction" ||
+        prop === "$executeRaw" ||
+        prop === "$queryRaw"
+      ) {
+        observedOps.push(prop);
+      }
+      return Reflect.get(target, prop, target) as unknown;
+    },
+  });
+  const proberCaller = (id: string, role: Session["role"]) =>
+    createCaller({
+      db: observedDb,
+      headers: new Headers(),
+      session: {
+        user: { id, name: "Cookie name", email: `${id}@example.test` },
+        role,
+        tutorId: null,
+        sessionVersion: 0,
+        historyAccessRevision: 0,
+        expires: "2099-01-01T00:00:00Z",
+      },
+    });
+
+  const probers = [
+    proberCaller("approval-student", "STUDENT"),
+    proberCaller("approval-viewer", "VIEWER"),
+    proberCaller("approval-other", "COORDINATOR"),
+    proberCaller("approval-admin", "ADMIN"),
+  ];
+
+  for (const prober of probers) {
+    observedOps.length = 0;
+    const missingErr = await captureError(() =>
+      prober.approval.cancel({ id: "nonexistent-approval-id" }),
+    );
+    const pendingErr = await captureError(() =>
+      prober.approval.cancel({ id: pendingRequest.id }),
+    );
+    const approvedErr = await captureError(() =>
+      prober.approval.cancel({ id: approvedRequest.id }),
+    );
+    expect(missingErr.code).toBe("FORBIDDEN");
+    expect(pendingErr).toEqual(missingErr);
+    expect(approvedErr).toEqual(missingErr);
+    expect(observedOps).toEqual([]);
+  }
+
+  expect(
+    await db.approvalRequest.findUnique({ where: { id: pendingRequest.id } }),
+  ).toMatchObject({ state: "PENDING" });
+
+  // Legitimate requester cancellation (both Coordinator and self-service Student) works cleanly.
+  await expect(
+    trainee().approval.cancel({ id: pendingRequest.id }),
+  ).resolves.toEqual({ ok: true });
+  expect(
+    await db.approvalRequest.findUnique({ where: { id: pendingRequest.id } }),
+  ).toMatchObject({ state: "CANCELLED" });
+  await expect(
+    trainee().approval.cancel({ id: pendingRequest.id }),
+  ).rejects.toMatchObject({
+    code: "CONFLICT",
+    message: "This request has already been decided.",
+  });
+
+  const studentCaller = actor("approval-student", "STUDENT");
+  const studentMembershipReq = await studentCaller.account.requestMemberships({
+    rank: "NONE",
+    viewer: false,
+    tutor: false,
+    tutee: false,
+    translator: true,
+    crew: false,
+  });
+  await expect(
+    studentCaller.approval.cancel({ id: studentMembershipReq.id }),
+  ).resolves.toEqual({ ok: true });
+  expect(
+    await db.approvalRequest.findUnique({
+      where: { id: studentMembershipReq.id },
+    }),
+  ).toMatchObject({ state: "CANCELLED" });
 });

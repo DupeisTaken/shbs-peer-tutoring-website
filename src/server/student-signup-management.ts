@@ -9,7 +9,6 @@ import {
 import { lockUsernameNamespace } from "./auth/username";
 import { lockCatalogue } from "./qualifications";
 import { lockStudentRequestReview } from "./request-invalidity";
-import { lockAccountProfile } from "./account-profile";
 import { assertSignupEditPeriod } from "./student-signup-editor";
 import { consumeStudentAction } from "./student-workflow";
 import { pairingEvidenceIds } from "./participant-execution";
@@ -253,34 +252,77 @@ export async function unassignStudentSignup(
   input: z.infer<typeof headSignupUnassignInput>,
 ) {
   return inTransaction(db, async (tx) => {
-    const { withAutomaticRecoveryCheckpoint } =
-      await import("~/server/recovery/checkpoint");
+    const readActor = () =>
+      typeof tx.user?.findUnique === "function"
+        ? tx.user.findUnique({
+            where: { id: userId },
+            include: { schoolDeparture: { select: { reason: true } } },
+          })
+        : tx.user.findUniqueOrThrow({
+            where: { id: userId },
+            include: { schoolDeparture: { select: { reason: true } } },
+          });
+    const assertManagementActor = (
+      candidate: Awaited<ReturnType<typeof readActor>>,
+    ) => {
+      if (
+        !candidate ||
+        !["ADMIN", "HEAD"].includes(candidate.role) ||
+        candidate.suspendedAt ||
+        candidate.mergedIntoId ||
+        candidate.recoveryVoidedAt ||
+        candidate.schoolDeparture?.reason
+      )
+        throw new TRPCError({ code: "FORBIDDEN" });
+      return candidate;
+    };
+    // Verify live ADMIN/HEAD authority BEFORE acquiring any foreign profile or
+    // survey locks or entering checkpoint capture, eliminating pre-auth locks
+    // and nonexistent-vs-existing survey existence oracles.
+    assertManagementActor(await readActor());
+    const {
+      withAutomaticRecoveryCheckpoint,
+      resolveCheckpointProfileLockIds,
+      lockCheckpointActorAndProfiles,
+    } = await import("~/server/recovery/checkpoint");
+    // Canonical lock order: program:period -> username-namespace ->
+    // account-profile:* + User FOR UPDATE (owner + actor sorted) ->
+    // course-catalogue -> session-planning -> student-survey:*.
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    const targetOwnerIds = await resolveCheckpointProfileLockIds(
+      tx,
+      "STUDENT_WORKFLOW",
+      input.id,
+      undefined,
+      userId,
+    );
+    await lockCheckpointActorAndProfiles(tx, userId, targetOwnerIds);
+    // Re-verify live authority under actor lock BEFORE checking survey existence
+    // or entering checkpoint capture so concurrent demotion fails with FORBIDDEN
+    // and missing surveys return clean NOT_FOUND instead of raw P2025.
+    assertManagementActor(await readActor());
+    const preflight = await tx.studentSurvey.findUnique({
+      where: { id: input.id },
+      select: { id: true },
+    });
+    if (!preflight) throw new TRPCError({ code: "NOT_FOUND" });
     return withAutomaticRecoveryCheckpoint(
       tx,
       { adapter: "STUDENT_WORKFLOW", sourceId: input.id },
       { id: userId },
       async () => {
-        await lockEntity(tx, "program:period");
-        await lockUsernameNamespace(tx);
         await lockCatalogue(tx);
-        const source = await tx.studentSurvey.findUniqueOrThrow({
+        const source = await tx.studentSurvey.findUnique({
           where: { id: input.id },
         });
+        if (!source) throw new TRPCError({ code: "NOT_FOUND" });
         await lockStudentRequestReview(tx, source);
-        const row = await tx.studentSurvey.findUniqueOrThrow({
+        const row = await tx.studentSurvey.findUnique({
           where: { id: input.id },
         });
-        await lockAccountProfile(tx, userId);
-        const actor = await tx.user.findUniqueOrThrow({
-          where: { id: userId },
-        });
-        if (
-          !["ADMIN", "HEAD"].includes(actor.role) ||
-          actor.suspendedAt ||
-          actor.mergedIntoId ||
-          actor.recoveryVoidedAt
-        )
-          throw new TRPCError({ code: "FORBIDDEN" });
+        if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+        const actor = assertManagementActor(await readActor());
         const inputHash = studentSignupIntentDigest({
           operation: "headUnassign",
           id: input.id,
@@ -383,6 +425,7 @@ export async function unassignStudentSignup(
         });
         return { ok: true, version };
       },
+      { allowedRoles: ["ADMIN", "HEAD"], prelockedProfiles: true },
     );
   });
 }
