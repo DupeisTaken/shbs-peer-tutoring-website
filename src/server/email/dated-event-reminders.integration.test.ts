@@ -750,3 +750,115 @@ it("matches effective SessionTuteeExcuse across execution-transferred participan
     expect(await f.queued()).toHaveLength(0);
   });
 });
+
+it("scopes tutee subjects and preserves unaffected sibling fingerprints on excuse in a multi-subject cohort (#1418)", async () => {
+  await fixture(async (tx, f) => {
+    const { plan, cohort } = await f.publish();
+    const peer = await tx.tutee.create({
+      data: { englishName: "Casey Synthetic", status: "ACTIVE" },
+    });
+    const peerUser = await tx.user.create({
+      data: {
+        email: `${randomUUID()}@example.test`,
+        role: "STUDENT",
+        studentId: peer.id,
+        tuteeMember: true,
+        emailVerifiedAt: now,
+        emailEventReminders: true,
+      },
+    });
+    f.users.push(peerUser.id);
+    const peerPairing = await tx.pairing.create({
+      data: {
+        tutorId: f.tutor.id,
+        termId: f.pairing.termId,
+        subject: "Physics",
+        scheduleConfirmed: true,
+        dayOfWeek: f.pairing.dayOfWeek,
+        startMin: 930,
+        endMin: 975,
+        tutees: { create: { tuteeId: peer.id } },
+      },
+    });
+    await tx.sessionPlanAssignment.create({
+      data: {
+        planId: plan.id,
+        pairingId: peerPairing.id,
+        subject: "Physics",
+        tuteeIds: [peer.id],
+        primary: false,
+      },
+    });
+    await tx.sessionPlanParticipant.create({
+      data: { planId: plan.id, cohortId: cohort.id, tuteeId: peer.id },
+    });
+
+    await queueEventReminders(tx, now);
+    const rows = await f.queued();
+    expect(rows).toHaveLength(3);
+
+    const tutorRow = rows.find((r) => r.userId === f.tutorUser.id)!;
+    const studentRow = rows.find((r) => r.userId === f.studentUser.id)!;
+    const peerRow = rows.find((r) => r.userId === peerUser.id)!;
+
+    expect(JSON.stringify(tutorRow.context)).toContain("Mathematics / Physics");
+    expect(JSON.stringify(studentRow.context)).toContain("Mathematics");
+    expect(JSON.stringify(studentRow.context)).not.toContain("Physics");
+    expect(JSON.stringify(peerRow.context)).toContain("Physics");
+    expect(JSON.stringify(peerRow.context)).not.toContain("Mathematics");
+
+    // Peer becomes excused and cohort.version increments (matching tutee-excuse.ts):
+    await tx.sessionTuteeExcuse.create({
+      data: {
+        cohortId: cohort.id,
+        tuteeId: peer.id,
+        submittedById: peerUser.id,
+        status: "EXCUSED",
+        reason: "Sibling excused",
+      },
+    });
+    await tx.sessionPlanCohort.update({
+      where: { id: cohort.id },
+      data: { version: { increment: 1 } },
+    });
+
+    expect(await validateEventReminder(tx, peerRow, now)).toBe(false);
+    expect(await validateEventReminder(tx, tutorRow, now)).toBe(false);
+    expect(await validateEventReminder(tx, studentRow, now)).toBe(true);
+  });
+});
+
+it("enforces dual-role tutee-policy consent on published SessionPlanCohort reminders (#1419)", async () => {
+  await fixture(async (tx, f) => {
+    await f.publish();
+    const otherTutor = await tx.tutor.create({
+      data: { englishName: "Other Dual Tutor", status: "OPTED_OUT" },
+    });
+    await tx.user.update({
+      where: { id: f.studentUser.id },
+      data: { tutorId: otherTutor.id },
+    });
+
+    await queueEventReminders(tx, now);
+    expect((await f.queued()).map((r) => r.userId)).toEqual([f.tutorUser.id]);
+
+    await tx.policyAcceptance.create({
+      data: {
+        userId: f.studentUser.id,
+        slug: "tutee-policy",
+        revision: "rev-1",
+        snapshot: {},
+        signature: "Morgan Synthetic",
+        acceptedAt: now,
+      },
+    });
+    await queueEventReminders(tx, now);
+    const rows = await f.queued();
+    expect(rows.map((r) => r.userId).sort()).toEqual(
+      [f.tutorUser.id, f.studentUser.id].sort(),
+    );
+    for (const row of rows) {
+      expect(await validateEventReminder(tx, row, now)).toBe(true);
+    }
+  });
+});
