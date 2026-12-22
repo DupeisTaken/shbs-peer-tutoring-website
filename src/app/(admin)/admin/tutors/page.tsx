@@ -12,6 +12,8 @@ import { StatusToast } from "~/app/_components/ui/top-toast";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
   hasPersonNameErrors,
@@ -50,6 +52,16 @@ import { GRADUATED_GRADE } from "~/lib/academics";
 import { EnrollmentGrade } from "~/app/_components/tutee-history";
 import { isPastTutor, visibleTutors } from "~/lib/tutor-visibility";
 import { PastTutorsToggle } from "~/app/_components/past-tutors-toggle";
+
+const PROFILE_POLICY_ERROR_KEYS = new Set([
+  "PROFILE_LATIN_NAME_REQUIRED",
+  "PROFILE_NAME_FIELDS_REQUIRED",
+  "PROFILE_LATIN_LEGAL_NAME_REQUIRED",
+  "PROFILE_GRADE_NOT_OFFERED",
+  "PROFILE_POLICY_CHANGED",
+  "PROFILE_PROGRAM_YEAR_CHANGED",
+  "PROFILE_NO_CURRENT_YEAR",
+]);
 
 export default function TutorsPage() {
   const t = useTranslations();
@@ -117,6 +129,7 @@ export default function TutorsPage() {
       setEmail("");
       setGrade("");
       setReason("");
+      resetCreateValidation();
       setCreateOpen(false);
       setCreated(true);
       restoreCreateFocus.current = true;
@@ -133,6 +146,8 @@ export default function TutorsPage() {
   }, [createOpen, create.isPending]);
   const closeCreate = () => {
     if (create.isPending) return;
+    create.reset();
+    resetCreateValidation();
     restoreCreateFocus.current = true;
     setCreateOpen(false);
   };
@@ -199,6 +214,8 @@ export default function TutorsPage() {
             disabled={create.isPending}
             onClick={() => {
               if (create.isPending) return;
+              create.reset();
+              resetCreateValidation();
               setCreated(false);
               setCreationRiskOpen(true);
             }}
@@ -225,6 +242,8 @@ export default function TutorsPage() {
           onCancel={() => setCreationRiskOpen(false)}
           onContinue={() => {
             if (create.isPending) return false;
+            create.reset();
+            resetCreateValidation();
             setCreationRiskOpen(false);
             setCreateOpen(true);
           }}
@@ -387,8 +406,16 @@ export default function TutorsPage() {
               </div>
             ) : (
               create.error && (
-                <p role="alert" className="mt-4 text-sm text-red-600">
-                  <ProfilePolicyError message={create.error.message} />
+                <p role="alert" className="mt-4 text-sm text-red-700">
+                  {PROFILE_POLICY_ERROR_KEYS.has(create.error.message) ? (
+                    <ProfilePolicyError message={create.error.message} />
+                  ) : (
+                    localizeAccountErrorOrFallback(
+                      create.error.message,
+                      locale,
+                      formatClientError(create.error, (key) => t(key)),
+                    )
+                  )}
                 </p>
               )
             )}

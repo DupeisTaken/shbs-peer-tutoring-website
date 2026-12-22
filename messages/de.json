@@ -9508,6 +9508,7 @@
     "confirmReview": "Bestätige, dass du die obigen Angaben geprüft hast.",
     "enterReason": "Gib einen Grund ein.",
     "minCharacters": "Gib mindestens {min} Zeichen ein.",
+    "maxCharacters": "Gib höchstens {max} Zeichen ein.",
     "titleRequired": "Gib einen Titel ein.",
     "enterName": "Gib einen Namen ein.",
     "selectRecipient": "Wähle mindestens einen Empfänger aus.",

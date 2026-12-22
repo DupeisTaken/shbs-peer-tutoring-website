@@ -1,15 +1,53 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { ALL_GRADES, type ProfilePolicy } from "~/lib/profile-policy";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { ProfilePolicyError } from "./profile-policy";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { Button } from "./ui/button";
-import { StatePanel } from "./ui/patterns";
+import { FieldError, useFormValidation } from "./ui/form-validation";
+import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useProgramWriteAdmission } from "./program-write-admission";
+import { useSafeLocale } from "./use-safe-locale";
+
+const PROFILE_POLICY_ERROR_CODES = new Set([
+  "PROFILE_LATIN_NAME_REQUIRED",
+  "PROFILE_NAME_FIELDS_REQUIRED",
+  "PROFILE_LATIN_LEGAL_NAME_REQUIRED",
+  "PROFILE_GRADE_NOT_OFFERED",
+  "PROFILE_POLICY_CHANGED",
+  "PROFILE_PROGRAM_YEAR_CHANGED",
+  "PROFILE_NO_CURRENT_YEAR",
+]);
+
+function LocalizedProfilePolicyError({ error }: { error: ClientErrorLike }) {
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
+  const message = error?.message ?? "";
+  if (PROFILE_POLICY_ERROR_CODES.has(message)) {
+    return <ProfilePolicyError message={message} />;
+  }
+  return (
+    <>
+      {localizeAccountErrorOrFallback(
+        message,
+        locale,
+        formatClientError(error, (key) =>
+          errorRecovery(key.replace(/^errorRecovery\./, "")),
+        ),
+      )}
+    </>
+  );
+}
 
 export function ProgramProfileSettings() {
   const t = useTranslations("profilePolicy");
@@ -28,7 +66,7 @@ export function ProgramProfileSettings() {
         </Button>
       }
     >
-      <ProfilePolicyError message={query.error.message} />
+      <LocalizedProfilePolicyError error={query.error} />
     </StatePanel>
   ) : null;
   if (!query.data)
@@ -79,6 +117,9 @@ export function ProfilePolicyEditor({
   const approvals = useTranslations("approvals");
   const utils = api.useUtils();
   const router = useRouter();
+  const baseId = useId();
+  const { formRef, attempted, markAttempted, resetValidation } =
+    useFormValidation<HTMLFormElement>();
   const admission = useProgramWriteAdmission(canEdit && !readFailed);
   const [expectedPolicy, setExpectedPolicy] = useState<ProfilePolicy>(() => ({
     requireLatinNames: true,
@@ -98,6 +139,7 @@ export function ProfilePolicyEditor({
   const save = api.program.setProfilePolicy.useMutation({
     onSuccess: async (result) => {
       setExpectedPolicy(result);
+      resetValidation();
       setSaved(true);
       // Refresh profile, roster, workspace, and signup readers affected by display/grade policy.
       await Promise.all([
@@ -117,6 +159,9 @@ export function ProfilePolicyEditor({
       router.refresh();
     },
   });
+  const gradesHelpId = `${baseId}-grades-help`;
+  const gradesErrorId = `${baseId}-grades-error`;
+  const gradesInvalid = attempted && offeredGrades.length === 0;
   return (
     <section className="card space-y-4 p-5 sm:p-6">
       <div>
@@ -128,18 +173,25 @@ export function ProfilePolicyEditor({
       )}
       {!canEdit && <p className="muted text-sm">{t("readOnly")}</p>}
       <form
+        ref={formRef}
+        noValidate
         className="space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (admission.isAllowed() && offeredGrades.length && !save.isPending)
-            save.mutate({
-              requireLatinNames: true,
-              requireLatinLegalNames: false,
-              usePreferredNames,
-              showAlternateNames,
-              offeredGrades,
-              expectedPolicy,
-            });
+          if (!admission.isAllowed() || save.isPending) return;
+          if (!offeredGrades.length) {
+            markAttempted();
+            return;
+          }
+          resetValidation();
+          save.mutate({
+            requireLatinNames: true,
+            requireLatinLegalNames: false,
+            usePreferredNames,
+            showAlternateNames,
+            offeredGrades,
+            expectedPolicy,
+          });
         }}
       >
         {/* Anchor the clipped absolute legend here rather than to the document. */}
@@ -188,41 +240,57 @@ export function ProfilePolicyEditor({
           </div>
           <p className="muted text-sm">{t("latinRule")}</p>
           <p className="muted text-sm">{t("existingNames")}</p>
-          <fieldset>
+          <fieldset
+            aria-invalid={gradesInvalid || undefined}
+            aria-describedby={
+              gradesInvalid ? `${gradesHelpId} ${gradesErrorId}` : gradesHelpId
+            }
+            className="min-w-0 space-y-2"
+          >
             <legend className="label">{t("offeredGrades")}</legend>
-            <p className="muted mb-2 text-sm">{t("gradesHelp")}</p>
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {ALL_GRADES.map((grade) => (
-                <label
-                  key={grade}
-                  className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 px-3 lg:min-h-10"
-                >
-                  <input
-                    type="checkbox"
-                    checked={offeredGrades.includes(grade)}
-                    onChange={(event) => {
-                      setOfferedGrades((values) =>
-                        event.target.checked
-                          ? [...values, grade].sort((a, b) => a - b)
-                          : values.filter((value) => value !== grade),
-                      );
-                      setSaved(false);
-                    }}
-                  />
-                  <span>{t("grade", { grade })}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          {!offeredGrades.length && (
-            <p role="alert" className="text-sm text-red-700">
-              {t("atLeastOne")}
+            <p id={gradesHelpId} className="muted text-sm">
+              {t("gradesHelp")}
             </p>
-          )}
+            <div
+              data-invalid={gradesInvalid ? "true" : undefined}
+              className={
+                gradesInvalid ? "field-group-invalid" : "field-group-surface"
+              }
+            >
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                {ALL_GRADES.map((grade) => (
+                  <label
+                    key={grade}
+                    className="flex min-h-11 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 lg:min-h-10"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={offeredGrades.includes(grade)}
+                      aria-invalid={gradesInvalid || undefined}
+                      aria-describedby={gradesInvalid ? gradesErrorId : undefined}
+                      onChange={(event) => {
+                        setOfferedGrades((values) =>
+                          event.target.checked
+                            ? [...values, grade].sort((a, b) => a - b)
+                            : values.filter((value) => value !== grade),
+                        );
+                        setSaved(false);
+                      }}
+                    />
+                    <span>{t("grade", { grade })}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <FieldError id={gradesErrorId}>
+              {gradesInvalid ? t("atLeastOne") : null}
+            </FieldError>
+          </fieldset>
           {canEdit && (
             <button
+              type="submit"
+              disabled={!admission.allowed || save.isPending}
               className="btn-primary min-h-11 lg:min-h-10"
-              disabled={!offeredGrades.length}
             >
               {save.isPending
                 ? t("saving")
@@ -233,23 +301,26 @@ export function ProfilePolicyEditor({
           )}
         </fieldset>
         {save.error?.data?.approvalId && (
-          <StatusToast tone="warning" announcement="status">
-            {approvals("queuedBody")}
-          </StatusToast>
+          <QueuedApprovalNotice approvalId={save.error.data.approvalId} />
         )}
         {save.error && !save.error.data?.approvalId && (
-          <StatusToast tone="error" announcement="alert">
-            <ProfilePolicyError message={save.error.message} />
-          </StatusToast>
-        )}
-        {save.error?.data?.code === "CONFLICT" && (
-          <button
-            type="button"
-            className="btn-secondary min-h-11 lg:min-h-10"
-            onClick={() => void onReload()}
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              save.error.data?.code === "CONFLICT" ? (
+                <Button
+                  type="button"
+                  size="compact"
+                  onClick={() => void onReload()}
+                >
+                  {t("reload")}
+                </Button>
+              ) : undefined
+            }
           >
-            {t("reload")}
-          </button>
+            <LocalizedProfilePolicyError error={save.error} />
+          </InlineNotice>
         )}
         {saved && (
           <StatusToast tone="success" announcement="status">

@@ -9508,6 +9508,7 @@
     "confirmReview": "Confirm that you have reviewed the details above.",
     "enterReason": "Enter a reason.",
     "minCharacters": "Enter at least {min} characters.",
+    "maxCharacters": "Enter at most {max} characters.",
     "titleRequired": "Enter a title.",
     "enterName": "Enter a name.",
     "selectRecipient": "Select at least one recipient.",

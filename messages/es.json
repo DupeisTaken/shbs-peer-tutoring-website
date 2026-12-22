@@ -9508,6 +9508,7 @@
     "confirmReview": "Confirma que revisaste los detalles anteriores.",
     "enterReason": "Ingresa un motivo.",
     "minCharacters": "Ingresa al menos {min} caracteres.",
+    "maxCharacters": "Ingresa como máximo {max} caracteres.",
     "titleRequired": "Ingresa un título.",
     "enterName": "Ingresa un nombre.",
     "selectRecipient": "Selecciona al menos un destinatario.",

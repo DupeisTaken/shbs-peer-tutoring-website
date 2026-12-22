@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
+import zh from "../../../messages/zh.json";
+import { localizeAccountError } from "~/lib/account-error-message";
 import {
   DEFAULT_PROGRAM_TIMING_SETTINGS,
   type SetProgramTimingSettingsInput,
@@ -10,6 +12,7 @@ import {
 } from "~/lib/program-timing";
 import { ProgramWriteAdmissionProvider } from "./program-write-admission";
 import { ProgramTimingSettings } from "./program-timing-settings";
+import { NotificationViewport } from "./ui/top-toast";
 
 const state = vi.hoisted(() => ({
   data: {
@@ -83,9 +86,11 @@ vi.mock("~/trpc/react", () => ({
   },
 }));
 
-function renderSettings() {
+function renderSettings(locale: "en" | "zh" = "en", withViewport = false) {
+  const messages = locale === "zh" ? zh : en;
   const ui = () => (
-    <NextIntlClientProvider locale="en" messages={en}>
+    <NextIntlClientProvider locale={locale} messages={messages}>
+      {withViewport ? <NotificationViewport /> : null}
       <ProgramWriteAdmissionProvider allowed>
         <ProgramTimingSettings />
       </ProgramWriteAdmissionProvider>
@@ -570,5 +575,70 @@ describe("ProgramTimingSettings", () => {
     // Clearing again should not immediately flag invalid before a new submit attempt.
     fireEvent.change(meetingInput, { target: { value: "" } });
     expect(meetingInput.getAttribute("aria-invalid")).toBeNull();
+  });
+
+  it("renders queued approvals and save errors in-card without emitting duplicate StatusToasts and localizes errors in zh (#1431, #1435)", () => {
+    state.mutationError = {
+      message: "Approval required",
+      data: { approvalId: "approval-timing-1" },
+    };
+    const { rerenderSettings } = renderSettings("zh", true);
+
+    const toastStack = document.querySelector("[data-toast-stack]")!;
+    expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+    expect(screen.getByText(zh.approvals.queuedBody)).toBeTruthy();
+    const link = screen.getByRole<HTMLAnchorElement>("link", {
+      name: zh.approvals.viewRequest,
+    });
+    expect(link.getAttribute("href")).toBe(
+      "/admin/approvals?request=approval-timing-1",
+    );
+
+    // Ordinary cataloged mutation error renders localized inline notice with zero StatusToast.
+    const conflictMsg = "Time interval settings changed. Reload and try again.";
+    state.mutationError = {
+      message: conflictMsg,
+      data: { code: "CONFLICT" },
+    };
+    rerenderSettings();
+    expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+    expect(screen.getByRole("alert").textContent).toContain(
+      localizeAccountError(conflictMsg, "zh"),
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain(conflictMsg);
+
+    // Background query error localizes raw tRPC code without hiding the retained editor.
+    state.mutationError = null;
+    state.queryError = {
+      message: "INTERNAL_SERVER_ERROR",
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    };
+    rerenderSettings();
+    expect(screen.getByRole("alert").textContent).toContain(
+      localizeAccountError("INTERNAL_SERVER_ERROR", "zh"),
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain(
+      "INTERNAL_SERVER_ERROR",
+    );
+
+    // Authoritative denial localizes FORBIDDEN on StatePanel(kind="denied").
+    state.queryError = { message: "FORBIDDEN", data: { code: "FORBIDDEN" } };
+    rerenderSettings();
+    expect(screen.getByRole("status").textContent).toContain(
+      localizeAccountError("FORBIDDEN", "zh"),
+    );
+    expect(screen.getByRole("status").textContent).not.toContain("FORBIDDEN");
+
+    // Initial load error with unmapped English string falls back to localized recovery copy.
+    cleanup();
+    state.data = undefined as unknown as typeof state.data;
+    state.queryError = { message: "Raw transport outage" };
+    renderSettings("zh", true);
+    expect(screen.getByRole("alert").textContent).toContain(
+      zh.errorRecovery.generic,
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain(
+      "Raw transport outage",
+    );
   });
 });

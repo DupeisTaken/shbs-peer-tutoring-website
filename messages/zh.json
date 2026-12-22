@@ -9508,6 +9508,7 @@
     "confirmReview": "请确认你已核对以上信息。",
     "enterReason": "请输入原因。",
     "minCharacters": "请至少输入 {min} 个字符。",
+    "maxCharacters": "最多可输入 {max} 个字符。",
     "titleRequired": "请输入标题。",
     "enterName": "请输入名称。",
     "selectRecipient": "请至少选择一位收件人。",

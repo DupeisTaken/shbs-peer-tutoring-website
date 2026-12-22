@@ -1,11 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ApplicationAccountSetupButton } from "./application-account-setup";
 import { useFormatter, useTimeZone, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { parseProgramDateTime, programDateTimeInput } from "~/lib/program-time";
+import { useSafeLocale } from "./use-safe-locale";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal } from "./ui/modal";
 import { FormSection, InlineNotice } from "./ui/patterns";
 
@@ -95,8 +102,11 @@ export function InterviewCompletionReview({
 }) {
   const t = useTranslations("interviewReview");
   const all = useTranslations();
+  const validationText = useTranslations("formValidation");
   const format = useFormatter();
   const timeZone = useTimeZone();
+  const locale = useSafeLocale();
+  const fieldId = useId();
   const correctionT = useTranslations("interviewReview.correctionEvidence");
   const [evidence, setEvidence] = useState(
     initialDraft?.evidence ?? application,
@@ -127,13 +137,36 @@ export function InterviewCompletionReview({
   const [readRecoveryFailed, setReadRecoveryFailed] = useState(false);
   const writing = useRef(false);
   const reading = useRef(false);
-  const editor = useRef<HTMLFormElement>(null);
+  const {
+    formRef: editor,
+    attempted: validationAttempted,
+    markAttempted: markValidationAttempted,
+    resetValidation,
+  } = useFormValidation<HTMLFormElement>();
   const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const localizeError = (caught: unknown, fallback: string) => {
+    const clientError = caught as ClientErrorLike;
+    const rawMessage =
+      caught instanceof Error
+        ? caught.message
+        : typeof clientError?.message === "string"
+          ? clientError.message
+          : undefined;
+    const resolvedFallback =
+      clientError?.data?.code ||
+      (rawMessage &&
+        /failed to fetch|networkerror|load failed|network request failed/i.test(
+          rawMessage,
+        ))
+        ? formatClientError(clientError, all)
+        : fallback;
+    return localizeAccountErrorOrFallback(rawMessage, locale, resolvedFallback);
+  };
   // Replacing editor/review controls must leave keyboard focus inside the dialog.
   useEffect(() => {
     if (step === "review") reviewHeading.current?.focus();
     else if (step === "edit") editor.current?.querySelector("input")?.focus();
-  }, [step]);
+  }, [step, editor]);
   const mutation = api.interviewManagement.complete.useMutation();
   const busy = mutation.isPending || refreshing || submitting;
   const correction = !!evidence.interviewCompletedAt;
@@ -154,6 +187,54 @@ export function InterviewCompletionReview({
     draft.date === programDateTimeInput(evidence.interviewCompletedAt, timeZone)
       ? evidence.interviewCompletedAt
       : parseProgramDateTime(draft.date, timeZone);
+  const validateDate = () => {
+    if (!draft.date.trim()) return validationText("selectDate");
+    try {
+      const parsed = completionDate();
+      if (!Number.isFinite(parsed.getTime()) || parsed > new Date()) {
+        return validationText("enterPastDate");
+      }
+      return null;
+    } catch (caught) {
+      if (
+        caught instanceof Error &&
+        /daylight saving/i.test(caught.message)
+      ) {
+        return localizeAccountErrorOrFallback(
+          caught.message,
+          locale,
+          validationText("enterPastDate"),
+        );
+      }
+      return validationText("enterPastDate");
+    }
+  };
+  const dateError = validateDate();
+  const durationTrimmed = draft.duration.trim();
+  const durationNum = Number(durationTrimmed);
+  const durationError = !durationTrimmed
+    ? validationText("requiredField")
+    : !Number.isInteger(durationNum) || durationNum < 1 || durationNum > 480
+      ? validationText("enterDurationRange", { min: 1, max: 480 })
+      : null;
+  const attendedError =
+    draft.attended.length === 0 ||
+    new Set(draft.attended).size !== draft.attended.length ||
+    draft.attended.some(
+      (id) => !participants.some((person) => person.tutorId === id),
+    )
+      ? validationText("selectOption")
+      : null;
+  const trimmedReason = draft.reason.trim();
+  const reasonError = !trimmedReason
+    ? validationText("enterReason")
+    : trimmedReason.length > 1000
+      ? validationText("maxCharacters", { max: 1000 })
+      : null;
+  const showDateError = validationAttempted && !!dateError;
+  const showDurationError = validationAttempted && !!durationError;
+  const showAttendedError = validationAttempted && !!attendedError;
+  const showReasonError = validationAttempted && !!reasonError;
   const number = (value: number) =>
     format.number(value, { maximumFractionDigits: 4 });
   const update = (values: Partial<CompletionDraft>) =>
@@ -215,8 +296,7 @@ export function InterviewCompletionReview({
       if (queued) {
         setStep("queued");
         await sync();
-      } else
-        setError(caught instanceof Error ? caught.message : t("saveFailed"));
+      } else setError(localizeError(caught, t("saveFailed")));
       writing.current = false;
       setSubmitting(false);
       return;
@@ -245,8 +325,10 @@ export function InterviewCompletionReview({
       if (
         current.id !== application.id ||
         !current.completionParticipants?.length
-      )
-        throw new Error(correctionT("missingEvidence"));
+      ) {
+        setError(correctionT("missingEvidence"));
+        return;
+      }
       setEvidence(current);
       setDraft({
         date: current.interviewCompletedAt
@@ -260,12 +342,13 @@ export function InterviewCompletionReview({
         version: current.updatedAt,
       });
       setError("");
+      resetValidation();
       setReadRecoveryFailed(false);
       setStep("edit");
     } catch (caught) {
       const code = (caught as { data?: { code?: string } }).data?.code;
       if (code === "FORBIDDEN" || code === "UNAUTHORIZED") onAccessDenied?.();
-      else setError(caught instanceof Error ? caught.message : t("saveFailed"));
+      else setError(localizeError(caught, t("saveFailed")));
     } finally {
       reading.current = false;
       setRefreshing(false);
@@ -301,7 +384,10 @@ export function InterviewCompletionReview({
               <Button
                 disabled={busy}
                 onClick={() => {
-                  if (!writing.current && !busy) setStep("edit");
+                  if (!writing.current && !busy) {
+                    setError("");
+                    setStep("edit");
+                  }
                 }}
               >
                 {t("back")}
@@ -365,66 +451,92 @@ export function InterviewCompletionReview({
           {correctionT("missingEvidence")}
         </InlineNotice>
       )}
+      {evidenceAvailable &&
+        !error &&
+        (step === "edit" || step === "review") &&
+        application.updatedAt.getTime() > draft.version.getTime() && (
+          <InlineNotice
+            tone="warning"
+            announcement="status"
+            action={
+              <Button disabled={busy} onClick={() => void reloadEvidence()}>
+                {t("reloadEvidence")}
+              </Button>
+            }
+          >
+            {all("interviewApproval.changed")}
+          </InlineNotice>
+        )}
       {step === "edit" && (
         <form
           ref={editor}
           id="interview-completion-editor"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             if (busy || !canReview) return;
             setError("");
-            try {
-              const date = completionDate();
-              if (
-                date > new Date() ||
-                draft.attended.length === 0 ||
-                new Set(draft.attended).size !== draft.attended.length ||
-                draft.attended.some(
-                  (id) => !participants.some((person) => person.tutorId === id),
-                ) ||
-                !draft.reason.trim() ||
-                draft.reason.trim().length > 1000 ||
-                !Number.isInteger(Number(draft.duration)) ||
-                Number(draft.duration) < 1 ||
-                Number(draft.duration) > 480
-              )
-                throw new Error(t("invalidEvidence"));
-              setStep("review");
-            } catch (caught) {
-              setError(
-                caught instanceof Error ? caught.message : t("invalidEvidence"),
-              );
+            if (
+              validateDate() ||
+              durationError ||
+              attendedError ||
+              reasonError
+            ) {
+              markValidationAttempted();
+              return;
             }
+            resetValidation();
+            setStep("review");
           }}
         >
           <FormSection title={t("evidence")} busy={busy}>
             <div className="grid gap-4 sm:grid-cols-2">
-              <label>
-                <span className="label">
-                  {all("workflows.interviewComplete")}
-                </span>
-                <input
-                  data-dialog-autofocus
-                  required
-                  type="datetime-local"
-                  className="input w-full"
-                  value={draft.date}
-                  onChange={(event) => update({ date: event.target.value })}
-                />
-              </label>
-              <label>
-                <span className="label">{all("workflows.duration")}</span>
-                <input
-                  required
-                  type="number"
-                  min={1}
-                  max={480}
-                  step={1}
-                  className="input w-full"
-                  value={draft.duration}
-                  onChange={(event) => update({ duration: event.target.value })}
-                />
-              </label>
+              <div>
+                <label className="block">
+                  <span className="label">
+                    {all("workflows.interviewComplete")}
+                  </span>
+                  <input
+                    data-dialog-autofocus
+                    required
+                    type="datetime-local"
+                    className="input w-full"
+                    aria-invalid={showDateError ? true : undefined}
+                    aria-describedby={
+                      showDateError ? `${fieldId}-date-err` : undefined
+                    }
+                    value={draft.date}
+                    onChange={(event) => update({ date: event.target.value })}
+                  />
+                </label>
+                <FieldError id={`${fieldId}-date-err`}>
+                  {showDateError ? dateError : null}
+                </FieldError>
+              </div>
+              <div>
+                <label className="block">
+                  <span className="label">{all("workflows.duration")}</span>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    max={480}
+                    step={1}
+                    className="input w-full"
+                    aria-invalid={showDurationError ? true : undefined}
+                    aria-describedby={
+                      showDurationError ? `${fieldId}-duration-err` : undefined
+                    }
+                    value={draft.duration}
+                    onChange={(event) =>
+                      update({ duration: event.target.value })
+                    }
+                  />
+                </label>
+                <FieldError id={`${fieldId}-duration-err`}>
+                  {showDurationError ? durationError : null}
+                </FieldError>
+              </div>
             </div>
             {correction && (
               <InlineNotice>
@@ -439,7 +551,13 @@ export function InterviewCompletionReview({
                 </p>
               </InlineNotice>
             )}
-            <fieldset>
+            <fieldset
+              data-invalid={showAttendedError ? "true" : undefined}
+              aria-describedby={
+                showAttendedError ? `${fieldId}-attended-err` : undefined
+              }
+              className={showAttendedError ? "field-group-invalid" : undefined}
+            >
               <legend className="label">
                 {correction
                   ? correctionT("participants")
@@ -454,6 +572,11 @@ export function InterviewCompletionReview({
                     <label className="flex min-h-11 items-center gap-2 lg:min-h-8">
                       <input
                         type="checkbox"
+                        aria-describedby={
+                          showAttendedError
+                            ? `${fieldId}-attended-err`
+                            : undefined
+                        }
                         checked={draft.attended.includes(panelist.tutorId)}
                         onChange={(event) =>
                           update({
@@ -480,17 +603,29 @@ export function InterviewCompletionReview({
                   </div>
                 ))}
               </div>
+              <FieldError id={`${fieldId}-attended-err`}>
+                {showAttendedError ? attendedError : null}
+              </FieldError>
             </fieldset>
-            <label className="block">
-              <span className="label">{t("reason")}</span>
-              <textarea
-                required
-                maxLength={1000}
-                className="textarea w-full"
-                value={draft.reason}
-                onChange={(event) => update({ reason: event.target.value })}
-              />
-            </label>
+            <div>
+              <label className="block">
+                <span className="label">{t("reason")}</span>
+                <textarea
+                  required
+                  maxLength={1000}
+                  className="textarea w-full"
+                  aria-invalid={showReasonError ? true : undefined}
+                  aria-describedby={
+                    showReasonError ? `${fieldId}-reason-err` : undefined
+                  }
+                  value={draft.reason}
+                  onChange={(event) => update({ reason: event.target.value })}
+                />
+              </label>
+              <FieldError id={`${fieldId}-reason-err`}>
+                {showReasonError ? reasonError : null}
+              </FieldError>
+            </div>
           </FormSection>
         </form>
       )}

@@ -17,8 +17,12 @@ import { Button, Switch } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 type NumericTimingFieldKey = Exclude<
   keyof TimingValues,
@@ -54,6 +58,8 @@ export function ProgramTimingSettings() {
   const queryClient = useContext(QueryClientContext);
   const t = useTranslations("programTiming");
   const common = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const [generation, setGeneration] = useState(0);
   const [saveRefreshFailed, setSaveRefreshFailed] = useState(false);
   const denied = useSessionAccessDenied({
@@ -76,6 +82,18 @@ export function ProgramTimingSettings() {
     });
   }, [denied, queryClient]);
 
+  const queryErrorMessage = settings.error
+    ? localizeAccountErrorOrFallback(
+        settings.error.message,
+        locale,
+        formatClientError(settings.error, (key) =>
+          errorRecovery(key.replace(/^errorRecovery\./, "")),
+        ),
+      )
+    : denied
+      ? errorRecovery("forbidden")
+      : common("loadFailed");
+
   if (denied || ((settings.error || settings.isSuccess) && !settings.data)) {
     return (
       <StatePanel
@@ -90,7 +108,7 @@ export function ProgramTimingSettings() {
           </Button>
         }
       >
-        {settings.error?.message ?? common("loadFailed")}
+        {queryErrorMessage}
       </StatePanel>
     );
   }
@@ -112,7 +130,7 @@ export function ProgramTimingSettings() {
             </Button>
           }
         >
-          {settings.error.message}
+          {queryErrorMessage}
         </InlineNotice>
       )}
       <TimingSettingsEditor
@@ -176,6 +194,8 @@ function TimingSettingsEditor({
   const profile = useTranslations("profilePolicy");
   const common = useTranslations("uiPatterns");
   const recovery = useTranslations("managementRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const baseId = useId();
   const { formRef, attempted, markAttempted, resetValidation } =
@@ -532,22 +552,18 @@ function TimingSettingsEditor({
       </form>
 
       {save.error?.data?.approvalId && (
-        <StatusToast
-          tone="warning"
-          announcement="status"
-          onDismiss={() => save.reset()}
-        >
-          {approvals("queuedBody")}
-        </StatusToast>
+        <QueuedApprovalNotice approvalId={save.error.data.approvalId} />
       )}
       {save.error && !save.error.data?.approvalId && (
-        <StatusToast
-          tone="error"
-          announcement="alert"
-          onDismiss={() => save.reset()}
-        >
-          {save.error.message}
-        </StatusToast>
+        <InlineNotice tone="error" announcement="alert">
+          {localizeAccountErrorOrFallback(
+            save.error.message,
+            locale,
+            formatClientError(save.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
+        </InlineNotice>
       )}
       {savedSeq > 0 && (
         <StatusToast

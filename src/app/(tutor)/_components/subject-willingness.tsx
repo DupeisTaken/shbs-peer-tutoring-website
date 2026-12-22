@@ -3,7 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { useDialogPending } from "~/app/_components/ui/modal";
 import { Button } from "~/app/_components/ui/button";
@@ -64,6 +70,16 @@ function WillingnessEditor() {
   const t = useTranslations("subjectAvailability");
   const workflow = useTranslations("workflows");
   const recovery = useTranslations("participantRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
+  const localizeError = (err: ClientErrorLike) =>
+    localizeAccountErrorOrFallback(
+      err?.message,
+      locale,
+      formatClientError(err, (key) =>
+        errorRecovery(key.replace(/^errorRecovery\./, "")),
+      ),
+    );
   const [deniedState, setDeniedState] = useState(false);
   const query = api.subjectAvailability.mySubjects.useQuery(undefined, {
     enabled: !deniedState,
@@ -125,7 +141,7 @@ function WillingnessEditor() {
   if (query.error)
     return (
       <div role="alert">
-        <p>{query.error.message}</p>
+        <p>{localizeError(query.error)}</p>
         <button
           className="btn-secondary mt-3 min-h-11 lg:min-h-10"
           disabled={busy}
@@ -182,7 +198,7 @@ function WillingnessEditor() {
           announcement="alert"
           onDismiss={() => save.reset?.()}
         >
-          {save.error.message}
+          {localizeError(save.error)}
         </StatusToast>
       )}
       {save.isSuccess && !save.isPending && !save.error && (

@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import type { RouterOutputs } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { Button, ChoiceButton } from "~/app/_components/ui/button";
 import {
@@ -183,6 +185,7 @@ function GroupActionDraft({
 }) {
   const t = useTranslations("pairingGroups");
   const common = useTranslations("common");
+  const errorRecovery = useTranslations("errorRecovery");
   const locale = useLocale();
   const utils = api.useUtils();
   const query = api.pairingGroups.mine.useQuery(undefined, {
@@ -878,7 +881,13 @@ function GroupActionDraft({
                 </Button>
               }
             >
-              {save.error.message}
+              {localizeAccountErrorOrFallback(
+                save.error.message,
+                locale,
+                formatClientError(save.error, (key) =>
+                  errorRecovery(key.replace(/^errorRecovery\./, "")),
+                ),
+              )}
             </InlineNotice>
           )}
         </>

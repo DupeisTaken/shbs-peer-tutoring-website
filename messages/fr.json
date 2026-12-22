@@ -9508,6 +9508,7 @@
     "confirmReview": "Confirmez que vous avez vérifié les informations ci-dessus.",
     "enterReason": "Saisissez un motif.",
     "minCharacters": "Saisissez au moins {min} caractères.",
+    "maxCharacters": "Saisissez au maximum {max} caractères.",
     "titleRequired": "Saisissez un titre.",
     "enterName": "Saisissez un nom.",
     "selectRecipient": "Sélectionnez au moins un destinataire.",
