@@ -399,3 +399,72 @@ it("keeps in-flight backoff pinned across keystrokes/re-renders, steps only on c
   });
   expect(mocks.refresh).toHaveBeenCalledTimes(1);
 });
+
+it("keeps Decline enabled when reason is empty, shows inline FieldError + aria-invalid + focuses textarea on submit, and preserves busy/stale/error disabled guards (#1434)", async () => {
+  query.data = { ...receipt, requestAppeal: appeal };
+  const view = render(wrapper());
+
+  const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
+  const declineButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.requestEmail.decline,
+  });
+
+  // Enabled at rest even when reason is empty, with no premature error shown.
+  expect(declineButton.disabled).toBe(false);
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
+  expect(screen.queryByText(en.formValidation.enterReason)).toBeNull();
+  expect(declineButton.closest("form")?.noValidate).toBe(true);
+
+  // Clicking Decline with empty reason reveals FieldError, links aria-describedby, focuses textarea, and blocks mutation.
+  fireEvent.click(declineButton);
+  expect(mocks.decline).not.toHaveBeenCalled();
+  const errorEl = screen
+    .getByText(en.formValidation.enterReason)
+    .closest("p")!;
+  expect(errorEl.id).toBeTruthy();
+  expect(textarea.getAttribute("aria-invalid")).toBe("true");
+  expect(textarea.getAttribute("aria-describedby")).toBe(errorEl.id);
+  expect(document.activeElement).toBe(textarea);
+
+  // Whitespace-only reason remains invalid and keeps mutation blocked.
+  fireEvent.change(textarea, { target: { value: "   " } });
+  fireEvent.click(declineButton);
+  expect(mocks.decline).not.toHaveBeenCalled();
+  expect(textarea.getAttribute("aria-invalid")).toBe("true");
+
+  // Entering a valid reason clears FieldError and aria-invalid.
+  fireEvent.change(textarea, { target: { value: "Clear explanation." } });
+  expect(screen.queryByText(en.formValidation.enterReason)).toBeNull();
+  expect(textarea.getAttribute("aria-invalid")).toBeNull();
+
+  // Read error disables Decline.
+  query.error = new Error("Offline");
+  view.rerender(wrapper());
+  expect(declineButton.disabled).toBe(true);
+  query.error = null;
+  view.rerender(wrapper());
+  expect(declineButton.disabled).toBe(false);
+
+  // Stale draft disables Decline.
+  query.data = {
+    ...receipt,
+    requestAppeal: { ...appeal, reviewVersion: appeal.reviewVersion + 1 },
+  };
+  view.rerender(wrapper());
+  expect(declineButton.disabled).toBe(true);
+
+  // Reloading current appeal clears stale draft and restores enabled Decline.
+  mocks.refresh.mockResolvedValueOnce({ data: query.data, error: null });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.requestEmail.reloadAppeal }),
+  );
+  await waitFor(() => expect(declineButton.disabled).toBe(false));
+
+  // Pending write disables Decline.
+  const pending = deferred<{ ok: boolean }>();
+  mocks.decline.mockImplementationOnce(() => pending.promise);
+  fireEvent.change(textarea, { target: { value: "Valid decline reason." } });
+  fireEvent.click(declineButton);
+  expect(declineButton.disabled).toBe(true);
+  await act(async () => pending.resolve({ ok: true }));
+});

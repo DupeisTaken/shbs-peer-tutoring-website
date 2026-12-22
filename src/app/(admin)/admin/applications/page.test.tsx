@@ -112,15 +112,17 @@ vi.mock("~/trpc/react", () => ({
     },
     qualificationApplication: {
       decide: {
-        useMutation: (callbacks: {
-          onSuccess: () => Promise<void>;
-          onSettled: () => void;
+        useMutation: (callbacks?: {
+          onSuccess?: () => Promise<void>;
+          onSettled?: () => void;
         }) => {
-          mocks.success = async () => {
-            await callbacks.onSuccess();
-            callbacks.onSettled();
-          };
-          return { mutate: mocks.decide };
+          if (callbacks?.onSuccess) {
+            mocks.success = async () => {
+              await callbacks.onSuccess?.();
+              callbacks.onSettled?.();
+            };
+          }
+          return { mutate: mocks.decide, mutateAsync: mocks.decide, reset: vi.fn() };
         },
       },
     },
@@ -814,14 +816,14 @@ it.each([true, false])(
     expect(
       screen.getByRole("button", { name: "Approve without Interview" }),
     ).toBeTruthy();
-    expect(screen.queryByLabelText("Decision note")).toBeNull();
+    expect(screen.queryByLabelText(/^Decision note/)).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Approve without Interview" }),
     );
     expect(
       screen.getByRole("dialog", { name: "Review Qualification Request" }),
     ).toBeTruthy();
-    expect(screen.getByLabelText("Decision note")).toBeTruthy();
+    expect(screen.getByLabelText(/^Decision note/)).toBeTruthy();
     expect(mocks.decide).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
     expect(screen.queryByRole("link", { name: /account/i })).toBeNull();
@@ -894,7 +896,7 @@ it("keeps an open interview approval draft mounted when its application leaves t
   mocks.interview = true;
   show();
   fireEvent.click(screen.getByRole("button", { name: /Candidate One/ }));
-  fireEvent.change(screen.getByLabelText("Decision note"), {
+  fireEvent.change(screen.getByLabelText(/^Decision note/), {
     target: { value: "Ready for the next subject" },
   });
   fireEvent.click(
@@ -992,7 +994,7 @@ it.each([
       fireEvent.click(
         screen.getByRole("button", { name: "Approve without Interview" }),
       );
-      fireEvent.change(screen.getByLabelText("Decision note"), {
+      fireEvent.change(screen.getByLabelText(/^Decision note/), {
         target: { value: "Reviewed synthetic evidence" },
       });
       fireEvent.click(

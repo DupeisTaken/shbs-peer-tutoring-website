@@ -19,9 +19,17 @@ import { createTestQueryClient } from "~/test/query-client";
 
 const auditMutations = vi.hoisted(() => ({
   create: vi.fn(),
+  createReset: vi.fn(),
   update: vi.fn(),
   del: vi.fn(),
-  createError: null as { message: string; data?: { approvalId?: string } } | null,
+  createError: null as {
+    message: string;
+    data?: { code?: string; approvalId?: string };
+  } | null,
+  updateError: null as {
+    message: string;
+    data?: { code?: string; approvalId?: string };
+  } | null,
   createOnSuccess: undefined as undefined | (() => Promise<void> | void),
   updateOnSuccess: undefined as undefined | (() => Promise<void> | void),
   invalidateRooms: vi.fn<() => Promise<void>>(),
@@ -89,6 +97,7 @@ vi.mock("~/trpc/react", () => ({
           auditMutations.createOnSuccess = opts?.onSuccess;
           return {
             mutate: auditMutations.create,
+            reset: auditMutations.createReset,
             isPending: false,
             error: auditMutations.createError,
           };
@@ -98,10 +107,12 @@ vi.mock("~/trpc/react", () => ({
         useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => {
           auditMutations.updateOnSuccess = opts?.onSuccess;
           return {
-            reset: vi.fn(),
+            reset: vi.fn(() => {
+              auditMutations.updateError = null;
+            }),
             mutate: auditMutations.update,
             isPending: false,
-            error: null,
+            error: auditMutations.updateError,
           };
         },
       },
@@ -119,6 +130,10 @@ beforeEach(() => {
   auditMutations.endMin = 990;
   auditMutations.secondSlot = false;
   auditMutations.createError = null;
+  auditMutations.updateError = null;
+  auditMutations.createReset.mockReset().mockImplementation(() => {
+    auditMutations.createError = null;
+  });
   auditMutations.createOnSuccess = undefined;
   auditMutations.updateOnSuccess = undefined;
   auditMutations.invalidateRooms.mockResolvedValue(undefined);
@@ -506,4 +521,156 @@ it("announces create/update errors with role=alert, locks dialog while synchroni
     expect(auditMutations.invalidateRooms).toHaveBeenCalledTimes(2),
   );
   expect(auditMutations.invalidateAgenda).toHaveBeenCalledTimes(2);
+});
+
+it("renders create.error and queued-approval notices inside Add Slot modal without duplicating behind it, and resets on close/reopen (#1429)", () => {
+  const client = createTestQueryClient();
+  const renderTree = () => (
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider locale="en" messages={en}>
+        <ReadOnlyProvider value={false}>
+          <TimeSlotsPage />
+        </ReadOnlyProvider>
+      </NextIntlClientProvider>
+    </QueryClientProvider>
+  );
+  const view = render(renderTree());
+
+  // 1. Ordinary create error renders inside the Add Slot modal only (not on background page).
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.timeslots.addSlot }),
+  );
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText(en.admin.timeslots.label), {
+    target: { value: "Retained draft" },
+  });
+  auditMutations.createError = { message: "Overlapping time slot" };
+  view.rerender(renderTree());
+
+  const alerts = screen.getAllByRole("alert");
+  expect(alerts).toHaveLength(1);
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "Overlapping time slot",
+  );
+
+  // Closing resets mutation state so nothing leaks onto the background page or reopen,
+  // while preserving the user's draft.
+  fireEvent.click(within(dialog).getByRole("button", { name: en.common.close }));
+  expect(auditMutations.createReset).toHaveBeenCalled();
+  view.rerender(renderTree());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // 2. Queued approval renders inside the Add Slot modal only, and clears on close/reopen.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.timeslots.addSlot }),
+  );
+  const reopened = screen.getByRole("dialog");
+  expect(
+    within(reopened).getByLabelText<HTMLInputElement>(en.admin.timeslots.label)
+      .value,
+  ).toBe("Retained draft");
+  expect(within(reopened).queryByRole("alert")).toBeNull();
+
+  auditMutations.createError = {
+    message: "ApprovalQueued:appr-slot-42",
+    data: { code: "PRECONDITION_FAILED", approvalId: "appr-slot-42" },
+  };
+  view.rerender(renderTree());
+
+  expect(screen.queryByRole("alert")).toBeNull();
+  const statuses = screen
+    .getAllByRole("status")
+    .filter((node) => node.textContent?.includes(en.approvals.queuedBody));
+  expect(statuses).toHaveLength(1);
+  expect(within(reopened).getByRole("status").textContent).toContain(
+    en.approvals.queuedBody,
+  );
+  expect(
+    within(reopened)
+      .getByRole("link", { name: en.approvals.viewRequest })
+      .getAttribute("href"),
+  ).toBe("/admin/approvals?request=appr-slot-42");
+
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: en.common.close }),
+  );
+  view.rerender(renderTree());
+  expect(screen.queryByText(en.approvals.queuedBody)).toBeNull();
+
+  // Reopen starts clean even if an error existed prior to opening.
+  auditMutations.createError = { message: "Stale error" };
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.timeslots.addSlot }),
+  );
+  view.rerender(renderTree());
+  expect(within(screen.getByRole("dialog")).queryByRole("alert")).toBeNull();
+});
+
+it("localizes create.error, pageError, and update.error in zh without exposing raw English or tRPC codes (#1429)", () => {
+  const client = createTestQueryClient();
+  const renderTree = () => (
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider locale="zh" messages={zh}>
+        <ReadOnlyProvider value={false}>
+          <TimeSlotsPage />
+        </ReadOnlyProvider>
+      </NextIntlClientProvider>
+    </QueryClientProvider>
+  );
+
+  // 1. Cataloged tRPC code on background pageError
+  auditMutations.createError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  const view = render(renderTree());
+  expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
+  expect(screen.getByRole("alert").textContent).not.toContain("FORBIDDEN");
+
+  // 2. Unmapped English error inside Add Slot modal falls back to zh errorRecovery copy
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.admin.timeslots.addSlot }),
+  );
+  const createDialog = screen.getByRole("dialog");
+  auditMutations.createError = {
+    message: "End must be after start.",
+    data: { code: "BAD_REQUEST" },
+  };
+  view.rerender(renderTree());
+  expect(within(createDialog).getByRole("alert").textContent).toBe(
+    zh.errorRecovery.badRequest,
+  );
+  expect(within(createDialog).getByRole("alert").textContent).not.toContain(
+    "End must be after start.",
+  );
+  fireEvent.click(
+    within(createDialog).getByRole("button", { name: zh.common.close }),
+  );
+  view.rerender(renderTree());
+
+  // 3. Edit modal update.error localizes cataloged and unmapped errors in zh
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${zh.admin.timeslots.edit}: Synthetic slot`,
+    }),
+  );
+  const editDialog = screen.getByRole("dialog");
+  auditMutations.updateError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  view.rerender(renderTree());
+  expect(within(editDialog).getByRole("alert").textContent).toBe(
+    "你没有权限执行此操作。",
+  );
+
+  auditMutations.updateError = {
+    message: "Raw English server error",
+    data: { code: "BAD_REQUEST" },
+  };
+  view.rerender(renderTree());
+  expect(within(editDialog).getByRole("alert").textContent).toBe(
+    zh.errorRecovery.badRequest,
+  );
 });

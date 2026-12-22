@@ -589,9 +589,9 @@
     "findUser": "Buscar una cuenta por nombre o nombre de usuario",
     "effectiveSource": "Fuente del permiso vigente: {source}",
     "sources": {
-      "USER": "excepción de usuario",
-      "ROLE": "política de rol",
-      "DEFAULT": "política predeterminada"
+      "USER": "Excepción de usuario",
+      "ROLE": "Política de rol",
+      "DEFAULT": "Política predeterminada"
     },
     "effectivePermission": "Grupos permitidos vigentes",
     "allowAccess": "Restaurar acceso a mensajería",
@@ -1009,7 +1009,7 @@
       "colDayTime": "Día / hora",
       "colTimeSlot": "Horario",
       "colPairedTutees": "Estudiantes emparejados",
-      "noPairings": "sin emparejamientos",
+      "noPairings": "Sin emparejamientos",
       "colName": "Nombre",
       "colGrade": "Grado",
       "colCourses": "Materias",
@@ -1017,14 +1017,14 @@
       "colDiscipline": "Disciplina",
       "colContact": "Contacto",
       "colStatus": "Estado",
-      "removalBadge": "expulsión",
+      "removalBadge": "Expulsión",
       "deleteBtn": "Eliminar",
       "emptyTutees": "Aún no hay estudiantes activos.",
       "tbd": "Por definir",
       "status": {
-        "PENDING": "pendiente",
-        "ACTIVE": "activo",
-        "INACTIVE": "inactivo"
+        "PENDING": "Pendiente",
+        "ACTIVE": "Activo",
+        "INACTIVE": "Inactivo"
       },
       "searchTutorsPairings": "Buscar tutores, materias o estudiantes",
       "pairingSummary": "{tutees, plural, one {# estudiante emparejado} other {# estudiantes emparejados}} en {sessions, plural, one {# emparejamiento} other {# emparejamientos}}",
@@ -1055,7 +1055,7 @@
       "reach": "Contacto: {contact}",
       "signed": "Firmado: ✓ {name}",
       "notSigned": "Sin firmar",
-      "banFlag": "posible reinscripción",
+      "banFlag": "Posible reinscripción",
       "banFlagTitle": "Coincide con un estudiante retirado en este período ({fields}). Verifica antes de asignar.",
       "banField": {
         "name": "nombre",
@@ -1450,7 +1450,7 @@
         "action": "Operación registrada",
         "actions": "Acciones de fila"
       },
-      "undone": "deshecha",
+      "undone": "Deshecha",
       "undo": "Deshacer",
       "empty": "Aún no se han registrado acciones."
     },
@@ -1490,8 +1490,8 @@
       "canTranslateLabel": "Puede traducir",
       "translateDefault": "Predeterminado",
       "translateDefaultHint": "Editar traducciones requiere acceso explícito de Traductor, incluso para los roles de gestión. Los administradores y el Responsable pueden revisar y publicar borradores; los coordinadores pueden solicitar revisión.",
-      "tutorActive": "activo",
-      "tutorInactive": "inactivo",
+      "tutorActive": "Activo",
+      "tutorInactive": "Inactivo",
       "empty": "Aún no hay usuarios ni tutores.",
       "delete": "Eliminar",
       "confirm": {
@@ -1888,9 +1888,9 @@
       "subtitle": "Envía anuncios a todos los tutores actuales o a una audiencia seleccionada. Los anuncios fijados permanecen visibles después de descartarlos.",
       "empty": "Aún no hay anuncios.",
       "badge": {
-        "pinned": "fijado",
-        "active": "activo",
-        "inactive": "inactivo"
+        "pinned": "Fijado",
+        "active": "Activo",
+        "inactive": "Inactivo"
       },
       "card": {
         "save": "Guardar",
@@ -2033,13 +2033,13 @@
       "panelRangeIntro": "Revisa a los solicitantes y asigna un panel de entrevista de {min} a {max} tutores, con uno de ellos como presidente. Haz clic en una fila para expandirla. El presidente programa la entrevista y registra la decisión desde su propio panel.",
       "empty": "Aún no hay solicitudes.",
       "status": {
-        "PENDING": "pendiente",
-        "INTERVIEW": "entrevista",
-        "ACCEPTED": "aceptada",
-        "REJECTED": "rechazada",
+        "PENDING": "Pendiente",
+        "INTERVIEW": "Entrevista",
+        "ACCEPTED": "Aceptada",
+        "REJECTED": "Rechazada",
         "RECALLED": "Retirada"
       },
-      "noCourses": "sin materias",
+      "noCourses": "Sin materias",
       "panelSummary": "panel {n}/{total}",
       "panelCount": "panel de {n} (mínimo {min})",
       "votesSummary": "votos {accepts}/{total}",
@@ -2059,7 +2059,7 @@
       "panelRangeHeading": "Panel de entrevista (de {min} a {max} tutores, un presidente)",
       "scheduled": "Programada: {when} (fijada por el presidente)",
       "panelistSlot": "— panelista {n} —",
-      "head": "presidente",
+      "head": "Presidente",
       "saving": "Guardando…",
       "savePanel": "Guardar panel",
       "saved": "Guardado.",
@@ -2138,7 +2138,7 @@
     "cards": {
       "title": "Disciplina de estudiantes",
       "intro": "Tarjetas amarillas/rojas emitidas a estudiantes. Revisa las tarjetas solicitadas por tutores y marca cada una como válida o no válida. La situación cuenta solo las tarjetas válidas (3 amarillas = 1 roja; 2 rojas = expulsión pendiente).",
-      "autoIssued": "emitida automáticamente",
+      "autoIssued": "Emitida automáticamente",
       "issuedBy": "por {name}",
       "tutor": "tutor",
       "auto": "auto",
@@ -2150,15 +2150,15 @@
       "standingHeading": "Situación del estudiante",
       "standingHelp": "🟥 ocupa 3 casillas y 🟨 ocupa 1 (solo tarjetas válidas). Si se llenan las 6, la expulsión queda pendiente. Usa el enlace de detalles de la última columna a la derecha para ver las tarjetas.",
       "standing": {
-        "removalPending": "expulsión pendiente",
-        "onWarning": "en advertencia",
-        "ok": "ok"
+        "removalPending": "Expulsión pendiente",
+        "onWarning": "En advertencia",
+        "ok": "OK"
       },
       "pendingCount": "{n} pendientes de revisión",
       "reviewStatus": {
-        "PENDING": "pendiente",
-        "VALID": "válida",
-        "INVALID": "no válida"
+        "PENDING": "Pendiente",
+        "VALID": "Válida",
+        "INVALID": "No válida"
       },
       "noCardsOnRecord": "No hay tarjetas registradas.",
       "historyHeading": "Historial de tarjetas",
@@ -2321,7 +2321,7 @@
         "status": "Estado",
         "actions": "Acciones"
       },
-      "alsoTutor": "también tutor",
+      "alsoTutor": "También tutor",
       "yes": "Sí",
       "no": "No",
       "applicationsHeading": "Solicitudes de Ronda",
@@ -2335,7 +2335,7 @@
       "deny": "Denegar",
       "cooldownUntil": "Aprobable el {date}",
       "cooldownDone": "Lista para aprobar",
-      "crewOnly": "solo ronda",
+      "crewOnly": "Solo ronda",
       "enable": "Reactivar",
       "softRemove": "Quitar",
       "delete": "Eliminar",
@@ -2865,7 +2865,7 @@
       "loading": "Cargando…",
       "empty": "Aún no hay emparejamientos. Un coordinador te asignará estudiantes.",
       "tutees": "Estudiantes: {names}",
-      "noTuteesYet": "ninguno aún",
+      "noTuteesYet": "Ninguno aún",
       "room": " · Aula {room}",
       "noRoom": " · Sin aula asignada",
       "defaultSlotLabel": "Horario predeterminado:",
@@ -2881,7 +2881,7 @@
       "mergeSelectPrimary": "Selecciona una sesión en el formulario de asistencia para combinar otras en ella.",
       "mergeNone": "No hay otros emparejamientos para añadir.",
       "roomOnly": "Aula {room}",
-      "removalPending": "baja pendiente",
+      "removalPending": "Baja pendiente",
       "removalRecall": "Retirar",
       "requestRemoval": "Transmitir baja",
       "removalHelp": "¿El estudiante pidió darse de baja? Transmítela. Hay 7 días para que tú (o un administrador) la retiren; luego es automática.",
@@ -2923,11 +2923,11 @@
       "decisionCommentPlaceholder": "Comentario breve sobre tu decisión",
       "decisionCommentLabel": "Comentario de la decisión",
       "approve": "Aprobar",
-      "statusAccepted": "aceptada",
-      "statusRejected": "rechazada",
-      "youAreHead": "eres el presidente",
-      "taken": "tomada",
-      "notTaken": "no tomada",
+      "statusAccepted": "Aceptada",
+      "statusRejected": "Rechazada",
+      "youAreHead": "Eres el presidente",
+      "taken": "Tomada",
+      "notTaken": "No tomada",
       "panel": "Panel: {members}",
       "headSuffix": "(presidente)",
       "scheduled": "Programada: {time}",
@@ -2939,7 +2939,7 @@
     },
     "announcements": {
       "label": "Anuncios",
-      "pinned": "fijado",
+      "pinned": "Fijado",
       "dismissedTitle": "Anuncios descartados ({count})"
     },
     "settings": {
@@ -3013,14 +3013,14 @@
       "title": "Conducta del estudiante",
       "help": "Estado de tarjetas de tus estudiantes. El equipo guarda los motivos concretos.",
       "removalPending": "En el umbral de baja",
-      "removalBadge": "baja pendiente",
+      "removalBadge": "Baja pendiente",
       "standingTitle": "{red} rojas, {yellow} amarillas",
       "onWarning": "En aviso",
       "ok": "Sin tarjetas",
       "pendingCount": "{n} en revisión",
       "cardStatus": {
-        "VALID": "válida",
-        "PENDING": "en revisión"
+        "VALID": "Válida",
+        "PENDING": "En revisión"
       }
     },
     "navigation": {
@@ -3384,10 +3384,10 @@
     "languagesHeading": "Idiomas",
     "languagesHelp": "Solo los idiomas habilitados aparecen en los menús públicos. Los idiomas ocultos se pueden seguir editando aquí hasta completar sus traducciones.",
     "languagesReadFailed": "No se pudieron cargar los ajustes de idioma.",
-    "builtIn": "integrado",
-    "enabled": "habilitado",
-    "disabled": "oculto",
-    "required": "idioma de respaldo obligatorio",
+    "builtIn": "Integrado",
+    "enabled": "Habilitado",
+    "disabled": "Oculto",
+    "required": "Idioma de respaldo obligatorio",
     "enableLanguage": "Habilitar",
     "disableLanguage": "Ocultar",
     "moveUp": "Subir",
@@ -9524,6 +9524,7 @@
     "confirmReview": "Confirma que revisaste los detalles anteriores.",
     "enterReason": "Ingresa un motivo.",
     "minCharacters": "Ingresa al menos {min} caracteres.",
+    "maxCharacters": "Ingresa como máximo {max} caracteres.",
     "titleRequired": "Ingresa un título.",
     "enterName": "Ingresa un nombre.",
     "selectRecipient": "Selecciona al menos un destinatario.",

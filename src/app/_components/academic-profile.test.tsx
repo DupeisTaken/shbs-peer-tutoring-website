@@ -30,6 +30,8 @@ const mock = vi.hoisted(() => ({
     message: string;
     data: { code?: string; approvalId?: string };
   },
+  queryError: null as null | { message: string; data?: { code?: string } },
+  historyError: null as null | { message: string; data?: { code?: string } },
   role: "STUDENT",
   version: 3,
   policyLoaded: true,
@@ -57,7 +59,8 @@ vi.mock("~/trpc/react", () => {
     useQuery: (_input: unknown, options: { enabled: boolean }) => {
       (staff ? mock.staffQuery : mock.selfQuery)(options);
       return {
-        data: { ...data(), history: [] },
+        data: mock.queryError ? undefined : { ...data(), history: [] },
+        error: mock.queryError,
         isLoading: false,
         refetch: async () => ({ data: data() }),
       };
@@ -105,7 +108,12 @@ vi.mock("~/trpc/react", () => {
       }),
       account: {
         me: query(false),
-        academicHistory: { useQuery: () => ({ data: [] }) },
+        academicHistory: {
+          useQuery: () => ({
+            data: mock.historyError ? undefined : [],
+            error: mock.historyError,
+          }),
+        },
         updateAcademics: mutation(false),
       },
       admin: {
@@ -136,6 +144,8 @@ const wrap = (child: React.ReactNode, chinese = false) => (
 beforeEach(() => {
   vi.clearAllMocks();
   mock.error = null;
+  mock.queryError = null;
+  mock.historyError = null;
   mock.role = "STUDENT";
   mock.version = 3;
   mock.policyLoaded = true;
@@ -616,4 +626,26 @@ it("keeps the related account action inside Academic Details alongside its indep
   expect(screen.getByLabelText(en.academics.grade)).toBeTruthy();
   expect(transfer.isConnected).toBe(true);
   expect(mock.own).not.toHaveBeenCalled();
+});
+
+it("localizes query and academicHistory errors and raw tRPC codes in zh", () => {
+  mock.queryError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  const view = render(wrap(<AcademicPanel />, true));
+  expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
+
+  mock.queryError = null;
+  mock.historyError = {
+    message: "UNAUTHORIZED",
+    data: { code: "UNAUTHORIZED" },
+  };
+  view.rerender(wrap(<AcademicPanel />, true));
+  const details = screen
+    .getByText(zh.academics.history)
+    .closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByRole("alert").textContent).toBe("请重新登录以继续。");
 });

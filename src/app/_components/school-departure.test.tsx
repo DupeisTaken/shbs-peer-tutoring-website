@@ -15,6 +15,7 @@ import {
 } from "@tanstack/react-query";
 import messages from "../../../messages/en.json";
 import zhMessages from "../../../messages/zh.json";
+import esMessages from "../../../messages/es.json";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { installSessionReadReceipts } from "~/lib/session-read-receipts";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -851,3 +852,49 @@ it("resets selectedAction away from disabled RETURN when clean revision adoption
   });
   expect(reviewButton.disabled).toBe(false);
 });
+
+it.each([
+  [
+    "zh",
+    zhMessages,
+    "离校记录已变更，请刷新并查看当前记录。",
+    "无法更新因恢复作废账号的离校状态。",
+  ],
+  [
+    "es",
+    esMessages,
+    "El estado de salida ha cambiado. Recarga la página y revisa el registro actual.",
+    "No se puede actualizar la salida escolar de una cuenta anulada por recuperación.",
+  ],
+] as const)(
+  "localizes cataloged conflict and non-conflict departure errors in %s",
+  (locale, copy, expectedConflict, expectedBadRequest) => {
+    fixture.data.role = "HEAD";
+    fixture.data.departure.revision = 2;
+    fixture.saveError = {
+      message: "Departure changed. Reload and review the current record.",
+      data: { code: "CONFLICT" },
+    };
+    const ui = () => (
+      <NextIntlClientProvider locale={locale} messages={copy}>
+        <SchoolDeparturePanel userId="target-user" />
+      </NextIntlClientProvider>
+    );
+    const view = render(ui());
+    expect(screen.getByText(expectedConflict)).toBeTruthy();
+    expect(
+      screen.queryByText(
+        "Departure changed. Reload and review the current record.",
+      ),
+    ).toBeNull();
+
+    fixture.saveError = {
+      message: "Cannot update school departure for a recovery-voided account.",
+      data: { code: "BAD_REQUEST" },
+    };
+    view.rerender(ui());
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(expectedBadRequest);
+    expect(alert.textContent).not.toContain("recovery-voided");
+  },
+);

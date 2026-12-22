@@ -11,6 +11,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../messages/en.json";
+import zhMessages from "../../../messages/zh.json";
+import esMessages from "../../../messages/es.json";
 import { AccountDeletion } from "./account-deletion";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 
@@ -654,3 +656,58 @@ it("uses deleteCrewMember and refreshes crewRoster + crewSummary in crew mode", 
   expect(state.crewRefresh).toHaveBeenCalledOnce();
   expect(state.crewSummaryRefresh).toHaveBeenCalledOnce();
 });
+
+it.each([
+  ["zh", zhMessages, "当前密码不正确。", "你没有权限执行此操作。"],
+  [
+    "es",
+    esMessages,
+    "La contraseña actual es incorrecta.",
+    "No tienes permiso para realizar esta acción.",
+  ],
+] as const)(
+  "localizes cataloged password errors and raw tRPC codes in %s",
+  (locale, copy, expectedPassword, expectedForbidden) => {
+    render(
+      <NextIntlClientProvider locale={locale} messages={copy}>
+        <AccountDeletion
+          target={{ id: "login", name: "Casey Brook" }}
+          onClose={vi.fn()}
+          onDeleted={vi.fn()}
+        />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.change(
+      screen.getByLabelText(copy.admin.users.confirm.passwordLabel),
+      { target: { value: "wrong-password" } },
+    );
+    fireEvent.change(
+      screen.getByLabelText(new RegExp(copy.actionReview.reasonLabel)),
+      { target: { value: "Duplicate account cleanup" } },
+    );
+    advanceDelay();
+    fireEvent.submit(
+      screen.getByLabelText(copy.admin.users.confirm.passwordLabel).closest("form")!,
+    );
+
+    act(() => {
+      state.callbacks!.onError({
+        message: "Current password is incorrect.",
+        data: { code: "BAD_REQUEST" },
+      });
+      state.callbacks!.onSettled();
+    });
+    expect(screen.getByRole("alert").textContent).toBe(expectedPassword);
+    expect(screen.queryByText("Current password is incorrect.")).toBeNull();
+
+    act(() => {
+      state.callbacks!.onError({
+        message: "FORBIDDEN",
+        data: { code: "FORBIDDEN" },
+      });
+      state.callbacks!.onSettled();
+    });
+    expect(screen.getByRole("alert").textContent).toBe(expectedForbidden);
+    expect(screen.queryByText("FORBIDDEN")).toBeNull();
+  },
+);
