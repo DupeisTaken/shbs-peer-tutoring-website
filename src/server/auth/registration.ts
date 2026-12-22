@@ -85,6 +85,7 @@ import {
   trackRecoveryEntity,
 } from "~/server/recovery/capture";
 import { participantSourceRestrictions } from "~/server/participant-source-restrictions";
+import { findSchoolHoursTutorLinkConflict } from "~/server/school-hours";
 
 export type EmailMatchedTutorBlockReason =
   | "LINKED_TO_OTHER_USER"
@@ -92,7 +93,8 @@ export type EmailMatchedTutorBlockReason =
   | "HISTORY_OWNERSHIP_CONFLICT"
   | "HISTORY_QUARANTINED"
   | "CONSOLIDATED_SOURCE"
-  | "SOURCE_RESTRICTION";
+  | "SOURCE_RESTRICTION"
+  | "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT";
 
 /** Pure guard for email-matched Tutor reuse (mirrors src/server/auth/tutor-link.ts
  * plus source participation restrictions). Email is only a linking hint and must
@@ -112,6 +114,7 @@ export function emailMatchedTutorBlockReason(input: {
     reason: "MISSING_SOURCE" | "SUSPENDED" | "VOIDED" | "SCHOOL_DEPARTURE";
   }[];
   allowVoidedUserId?: string | null;
+  schoolHoursConflict?: boolean;
 }): EmailMatchedTutorBlockReason | null {
   const {
     targetUserId,
@@ -142,6 +145,7 @@ export function emailMatchedTutorBlockReason(input: {
       ),
   );
   if (effectiveBlockers.length > 0) return "SOURCE_RESTRICTION";
+  if (input.schoolHoursConflict) return "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT";
   return null;
 }
 
@@ -152,24 +156,31 @@ export async function assertEmailMatchedTutorReusable(
   targetUserId: string | null,
   options?: { allowVoidedUserId?: string | null },
 ) {
-  const [tutor, ownership, consolidation, restrictions] = await Promise.all([
-    tx.tutor.findUnique({
-      where: { id: tutorId },
-      select: {
-        user: { select: { id: true } },
-        retainedOwner: { select: { userId: true } },
-      },
-    }),
-    tx.historyRowOwnership.findUnique({
-      where: { entity_recordId: { entity: "Tutor", recordId: tutorId } },
-      select: { readerUserId: true, quarantineUserIds: true },
-    }),
-    tx.participantConsolidation.findUnique({
-      where: { kind_sourceId: { kind: "TUTOR", sourceId: tutorId } },
-      select: { active: true },
-    }),
-    participantSourceRestrictions(tx, "TUTOR", tutorId),
-  ]);
+  const [tutor, ownership, consolidation, restrictions, schoolHoursConflict] =
+    await Promise.all([
+      tx.tutor.findUnique({
+        where: { id: tutorId },
+        select: {
+          user: { select: { id: true } },
+          retainedOwner: { select: { userId: true } },
+        },
+      }),
+      tx.historyRowOwnership.findUnique({
+        where: { entity_recordId: { entity: "Tutor", recordId: tutorId } },
+        select: { readerUserId: true, quarantineUserIds: true },
+      }),
+      tx.participantConsolidation.findUnique({
+        where: { kind_sourceId: { kind: "TUTOR", sourceId: tutorId } },
+        select: { active: true },
+      }),
+      participantSourceRestrictions(tx, "TUTOR", tutorId),
+      targetUserId
+        ? findSchoolHoursTutorLinkConflict(tx, {
+            userId: targetUserId,
+            tutorId,
+          })
+        : Promise.resolve(null),
+    ]);
   const reason = emailMatchedTutorBlockReason({
     targetUserId,
     linkedUserId: tutor?.user?.id ?? null,
@@ -178,6 +189,7 @@ export async function assertEmailMatchedTutorReusable(
     consolidationActive: consolidation?.active === true,
     restrictionBlockers: restrictions.blockers,
     allowVoidedUserId: options?.allowVoidedUserId ?? null,
+    schoolHoursConflict: Boolean(schoolHoursConflict),
   });
   if (!reason) return;
   if (reason === "SOURCE_RESTRICTION") {
@@ -185,6 +197,13 @@ export async function assertEmailMatchedTutorReusable(
       code: "FORBIDDEN",
       message:
         "Resolve this participation source's original account suspension or school departure through its owning workflow before activating or assigning it.",
+    });
+  }
+  if (reason === "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "This account and tutor record have different school service-hours identifiers. Ask Admin or Head to resolve their school-hours account mapping before linking.",
     });
   }
   throw new TRPCError({

@@ -12,6 +12,7 @@ import { inTransaction, lockEntity, type DomainDb } from "./transactions";
 import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { previewCombine } from "./combine-accounts";
+import { findSchoolHoursIdentityCollapseConflict } from "./school-hours";
 import { accountSafetyReason, personReviewItem, type PersonReviewItem } from "./person-operational-review";
 import {
   linkTutorHistory,
@@ -405,6 +406,55 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
       }
     }
   }
+  const autoLinkedTutors =
+    retained &&
+    ready(retained) &&
+    !retained.schoolDeparture?.reason &&
+    !retained.schoolDeparture?.observerRevoked
+      ? graph.tutors.filter(
+          (r) => !liveUser(r.user) && !r.retainedOwner && isHistoricalTutor(r),
+        )
+      : [];
+  let hasAutoLinkedTutorSchoolHoursConflict = false;
+  if (retained && (live.length > 2 || autoLinkedTutors.length > 0)) {
+    const collapseConflict = await findSchoolHoursIdentityCollapseConflict(db, {
+      userIds: [
+        retained.id,
+        ...(live.length > 1
+          ? live.filter((r) => r.id !== retained.id).map((r) => r.id)
+          : []),
+      ],
+      tutorIds: autoLinkedTutors.map((r) => r.id),
+    });
+    if (collapseConflict) {
+      if (autoLinkedTutors.length > 0) {
+        hasAutoLinkedTutorSchoolHoursConflict = true;
+      }
+      conflicts.push(
+        "Selected records have different school service-hours identifiers. Resolve their school-hours account mapping before combining.",
+      );
+      blockers.push(
+        personReviewItem(
+          "ACCOUNT_SAFETY_REVIEW",
+          [
+            ...(live.length > 1
+              ? live.map((r) => userSource(r.id))
+              : [userSource(retained.id)]),
+            ...autoLinkedTutors.map((r) => ({
+              kind: "TUTOR" as const,
+              id: r.id,
+            })),
+          ],
+          "/admin/users",
+          {
+            blocksFinalization:
+              autoLinkedTutors.length > 0 || input.retireDuplicateLogins,
+            blocksRetirement: true,
+          },
+        ),
+      );
+    }
+  }
   const canRetireLogins =
     live.length > 1 && !!retained && conflicts.length === 0 && !blockers.some((item) => item.blocksRetirement);
   if (live.length > 1) blockers.push(personReviewItem(
@@ -509,7 +559,17 @@ async function plan(db: DomainDb, raw: Selection, reviewingGroup = false) {
       ? "Admin or Head review and current password are required."
       : "Admin or Head may confirm these unowned historical records.",
   };
-  return { input, graph, live, liveUser, retained, ready, historicalTutee, preview };
+  return {
+    input,
+    graph,
+    live,
+    liveUser,
+    retained,
+    ready,
+    historicalTutee,
+    hasAutoLinkedTutorSchoolHoursConflict,
+    preview,
+  };
 }
 
 /** Standalone previews take a RepeatableRead snapshot so multi-table identity,
@@ -822,25 +882,27 @@ async function commitPersonReview(
       ready(retained) &&
       !retained.schoolDeparture?.reason && !retained.schoolDeparture?.observerRevoked
     ) {
-      for (const row of graph.tutors.filter(
-        (r) => !liveUser(r.user) && !r.retainedOwner && isHistoricalTutor(r),
-      )) {
-        const review = await previewTutorHistoryInTransaction(tx, {
-          tutorId: row.id,
-          userId: retained.id,
-        });
-        await linkTutorHistory(
-          tx,
-          actorId,
-          {
+      if (!planned.hasAutoLinkedTutorSchoolHoursConflict) {
+        for (const row of graph.tutors.filter(
+          (r) => !liveUser(r.user) && !r.retainedOwner && isHistoricalTutor(r),
+        )) {
+          const review = await previewTutorHistoryInTransaction(tx, {
             tutorId: row.id,
             userId: retained.id,
-            fingerprint: review.fingerprint,
-            reason: input.reason,
-            acknowledged: true,
-          },
-          { skipLock: true },
-        );
+          });
+          await linkTutorHistory(
+            tx,
+            actorId,
+            {
+              tutorId: row.id,
+              userId: retained.id,
+              fingerprint: review.fingerprint,
+              reason: input.reason,
+              acknowledged: true,
+            },
+            { skipLock: true },
+          );
+        }
       }
       for (const row of graph.tutees.filter(
         (r) =>

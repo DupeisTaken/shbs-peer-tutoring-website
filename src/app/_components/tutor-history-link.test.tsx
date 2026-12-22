@@ -396,7 +396,7 @@ it("retains the draft through collapse, refresh errors and failed writes; new re
   ).toBe(false);
 });
 
-it.each(["current", "retained", "owned"])(
+it.each(["current", "retained", "owned", "schoolHours"])(
   "blocks an unsupported %s ownership action",
   async (kind) => {
     mock.permissions.data = { canLink: true, canCorrectOwnership: false };
@@ -405,6 +405,7 @@ it.each(["current", "retained", "owned"])(
       currentConflict: kind === "current",
       conflict: kind === "retained",
       alreadyLinked: kind === "owned",
+      schoolHoursConflict: kind === "schoolHours",
     });
     render(ui());
     await review();
@@ -417,7 +418,9 @@ it.each(["current", "retained", "owned"])(
           ? en.tutorHistory.HISTORY_USE_MERGE
           : kind === "retained"
             ? en.tutorHistory.HISTORY_HEAD_REQUIRED
-            : en.tutorHistory.alreadyLinked,
+            : kind === "schoolHours"
+              ? en.tutorHistory.HISTORY_SCHOOL_HOURS_CONFLICT
+              : en.tutorHistory.alreadyLinked,
       ),
     ).toBeTruthy();
   },

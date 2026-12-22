@@ -6297,6 +6297,7 @@
     "HISTORY_MANAGER_REQUIRED": "需要有效权限的管理员或负责人审批。",
     "HISTORY_STALE": "记录或账号已发生变化，请刷新后重新审核。",
     "HISTORY_USE_MERGE": "此学习记录目前归另一账号所有。请管理员使用合并账号流程。",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "此账号与辅导伙伴记录的学校服务时数账号标识不同，请先由管理员或负责人处理学校服务时数账号映射。",
     "HISTORY_HEAD_REQUIRED": "此记录归另一人所有。须由管理员或负责人解决冲突。",
     "HISTORY_EMAIL_UNAVAILABLE": "邮件暂时无法发送，请稍后重试或由工作人员审核关联。",
     "HISTORY_ALREADY_OWNED": "此记录已关联账号，请检查现有关联。",
@@ -6627,6 +6628,7 @@
     "HISTORY_MANAGER_REQUIRED": "此关联必须由有效的管理员或负责人批准。",
     "HISTORY_STALE": "记录或账号已更改。请重新审核关联后再确认。",
     "HISTORY_USE_MERGE": "此辅导伙伴资料归另一登录账号所有。请使用管理员审核的合并账号流程；仍须通过冲突检查。",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "此账号与辅导伙伴记录的学校服务时数账号标识不同，请先处理学校服务时数账号映射后再关联。",
     "HISTORY_HEAD_REQUIRED": "此历史记录归另一人所有。须由管理员或负责人更正归属。",
     "HISTORY_RATE_LIMIT": "尝试次数过多。请在 15 分钟后重试。"
   },
@@ -9302,7 +9304,8 @@
       "QUALIFICATION_CONFLICT": "此已批准资格与所选当前记录的审核决定冲突。请先审核原始资格。",
       "DUPLICATE_COMMITMENT": "这些独立的已发布承诺会归于同一学习伙伴。转移前请先处理这些具体承诺。",
       "HISTORY_ACCESS_REVIEW": "请明确同意所示原始记录的历史读取权限更正，并重新读取审核结果后再转移参与记录。",
-      "SOURCE_RESTRICTION": "请先在相应账号管理流程中处理所列原始账号限制，再转移参与记录。"
+      "SOURCE_RESTRICTION": "请先在相应账号管理流程中处理所列原始账号限制，再转移参与记录。",
+      "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT": "所选记录的学校服务时数账号标识不同，请先处理学校服务时数账号映射后再转移参与记录。"
     },
     "assignments": "固定辅导安排",
     "noAssignments": "没有需要建立后续执行记录的固定安排。",
