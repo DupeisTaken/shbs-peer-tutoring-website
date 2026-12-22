@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Prisma } from "../../../../generated/prisma";
 import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { lockCatalogue } from "~/server/qualifications";
 import { lockSessionPlanning } from "~/server/session-planning";
@@ -119,12 +120,25 @@ export async function studentWorkflowOwnerIds(
   }
   return [...ownerIds].sort();
 }
-export const studentWorkflowCheckpointAdapter: CheckpointAdapter = {
+export type StudentWorkflowCheckpointAdapter = Omit<
+  CheckpointAdapter,
+  "lock"
+> & {
+  lock(
+    tx: TransactionDb,
+    sourceId: string,
+    snapshot?: Prisma.JsonValue,
+    options?: { prelockedProfiles?: boolean },
+  ): Promise<void>;
+};
+export const studentWorkflowCheckpointAdapter: StudentWorkflowCheckpointAdapter = {
   id: "STUDENT_WORKFLOW", version: 1, sourceEntity: "StudentSurvey", directRoles: ["ADMIN", "HEAD"],
-  async lock(tx, id, raw) {
+  async lock(tx, id, raw, options) {
     const saved = raw ? savedSchema.parse(raw) : null;
-    const ownerIds = await studentWorkflowOwnerIds(tx, id, raw);
-    await lockAccountProfiles(tx, ownerIds);
+    if (!options?.prelockedProfiles) {
+      const ownerIds = await studentWorkflowOwnerIds(tx, id, raw);
+      await lockAccountProfiles(tx, ownerIds);
+    }
     const current = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
     if (current.tuteeId) {
       await lockParticipantDomain(tx, "TUTEE", current.tuteeId, saved?.participant ?? undefined);

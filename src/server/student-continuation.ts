@@ -20,6 +20,10 @@ import { lockAccountProfile, updateAccountProfile } from "./account-profile";
 import { ownedStudentIds, retainStudentOwnership } from "./student-ownership";
 import { requireSchoolParticipation } from "./school-departure";
 import { assertIntakeEligibility } from "./student-survey";
+import {
+  assertSignupTuteeActive,
+  isSignupTuteeInactive,
+} from "./student-signup-state";
 import { expireStudentRequests } from "./student-request-state";
 import {
   lockStudentRequestReview,
@@ -351,6 +355,8 @@ async function continuationContext(
   if (requests.length > 1 || foreignRequest)
     fieldsRequired.push("requestReview");
   if (request?.invalidatedAt) fieldsRequired.push("requestReview");
+  if (request?.tuteeId && (await isSignupTuteeInactive(tx, request.tuteeId)))
+    fieldsRequired.push("requestReview");
   if (
     request &&
     !request.confirmedAt &&
@@ -670,7 +676,10 @@ export async function joinContinuation(
       ctx.user,
       ctx.request?.id,
     );
-    if (ctx.request) assertRequestProcessable(ctx.request);
+    if (ctx.request) {
+      assertRequestProcessable(ctx.request);
+      await assertSignupTuteeActive(tx, ctx.request.tuteeId);
+    }
     const now = new Date();
     // Match normal request processing even if the deadline crosses during this transaction.
     if (

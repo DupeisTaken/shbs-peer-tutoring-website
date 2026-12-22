@@ -81,7 +81,10 @@ import {
   studentScheduleDetail,
   stampStudentAssignment,
 } from "./student-request-state";
-import { droppedSignupSubjects } from "./student-signup-state";
+import {
+  assertSignupTuteeActive,
+  droppedSignupSubjects,
+} from "./student-signup-state";
 import { getSignupSettings } from "./program/signup-fields";
 import {
   INSUFFICIENT_AVAILABILITY_SLOTS_ERROR,
@@ -257,6 +260,11 @@ async function ownedRequest(tx: TransactionDb, userId: string, id: string) {
     fail(
       "This request is processed or belongs to an ended quarter. It cannot be reactivated.",
     );
+  await assertSignupTuteeActive(
+    tx,
+    row.tuteeId,
+    "This request is processed or belongs to an ended quarter. It cannot be reactivated.",
+  );
   await requirePolicy(tx, userId, "tutee-policy");
   return row;
 }
@@ -1208,6 +1216,7 @@ export async function reopenDroppedSubject(
       async () => {
         const row = await ownedRequest(tx, userId, id);
         await requireSchoolParticipation(tx, userId);
+        assertRequestProcessable(row);
         await consumeStudentAction(
           tx,
           ticket,

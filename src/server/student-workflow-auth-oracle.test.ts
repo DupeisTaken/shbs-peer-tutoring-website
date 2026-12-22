@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TRPCError } from "@trpc/server";
 import type { TransactionDb } from "./transactions";
 
 const mocks = vi.hoisted(() => ({
@@ -46,7 +47,15 @@ vi.mock("./recovery/delivery-effects", () => ({
 }));
 
 vi.mock("./request-invalidity", () => ({
-  assertRequestProcessable: vi.fn(),
+  assertRequestProcessable: vi.fn((row: { invalidatedAt: Date | null }) => {
+    if (row.invalidatedAt) {
+      throw new TRPCError({
+        code: "PRECONDITION_FAILED",
+        message:
+          "This request is flagged as invalid. Clear its flag before processing it.",
+      });
+    }
+  }),
   lockStudentRequestReview: mocks.lockStudentRequestReview,
   requestInvalidity: vi.fn(() => ({ isInvalid: false })),
 }));
@@ -329,6 +338,12 @@ function makeOracleFixture() {
     ],
   ]);
 
+  const tutees = new Map<string, { id: string; status: "PENDING" | "ACTIVE" | "INACTIVE" }>([
+    ["tutee-victim", { id: "tutee-victim", status: "ACTIVE" }],
+    ["tutee-attacker", { id: "tutee-attacker", status: "ACTIVE" }],
+  ]);
+
+  const confirmUpdateMany = vi.fn(async () => ({ count: 1 }));
   const rawQueries: string[] = [];
   const tx = {
     $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...vals: unknown[]) => {
@@ -342,6 +357,14 @@ function makeOracleFixture() {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
         users.get(where.id) ?? null,
       ),
+    },
+    tutee: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+        tutees.get(where.id) ?? null,
+      ),
+    },
+    participantConsolidation: {
+      findUnique: vi.fn(async () => null),
     },
     studentSurvey: {
       findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
@@ -363,7 +386,7 @@ function makeOracleFixture() {
     },
     studentActionConfirmation: {
       findUnique: vi.fn(async () => null),
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      updateMany: confirmUpdateMany,
     },
   } as unknown as TransactionDb;
 
@@ -373,7 +396,7 @@ function makeOracleFixture() {
     return ["tutee-victim"];
   });
 
-  return { tx, rawQueries, surveys };
+  return { tx, rawQueries, surveys, tutees, confirmUpdateMany };
 }
 
 beforeEach(() => {
@@ -801,5 +824,72 @@ describe("Issue #1295: resolveStudentReview legacy SCHEDULE_CONFLICT approval cl
     expect(f.getDeletedMembershipCount()).toBe(0);
     expect(mocks.releaseSessionLegacyParticipation).not.toHaveBeenCalled();
     expect(mocks.releaseDisbandedPairingReservations).not.toHaveBeenCalled();
+  });
+});
+
+describe("Issue #1466: INACTIVE removed tutees & flagged-invalid surveys on owned student-workflow mutations", () => {
+  it("rejects an INACTIVE tutee with PRECONDITION_FAILED on editStudentAvailability, applyStudentAbort, recallStudentRequest, applySubjectDrop, and reopenDroppedSubject while foreign callers still get uniform FORBIDDEN", async () => {
+    const f = makeOracleFixture();
+    f.tutees.set("tutee-victim", { id: "tutee-victim", status: "INACTIVE" });
+
+    // Owner with INACTIVE tutee receives PRECONDITION_FAILED across all ownedRequest mutations.
+    await expect(
+      editStudentAvailability(f.tx, "victim", "survey-foreign-open", ["slot-1"], 1),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(
+      applyStudentAbort(f.tx, "victim", "survey-foreign-open", "Leave", "ticket-1"),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(
+      recallStudentRequest(f.tx, "victim", "survey-foreign-open", "ticket-1"),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(
+      applySubjectDrop(f.tx, "victim", "survey-foreign-open", "pair-1", "Drop", "ticket-1"),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    await expect(
+      reopenDroppedSubject(f.tx, "victim", "survey-foreign-open", "rev-1", "ticket-1"),
+    ).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+
+    // Foreign caller probing the same INACTIVE survey MUST still receive uniform FORBIDDEN (no PRECONDITION_FAILED oracle).
+    vi.clearAllMocks();
+    const f2 = makeOracleFixture();
+    f2.tutees.set("tutee-victim", { id: "tutee-victim", status: "INACTIVE" });
+    for (const run of [
+      () => editStudentAvailability(f2.tx, "attacker", "survey-foreign-open", ["slot-1"], 1),
+      () => applyStudentAbort(f2.tx, "attacker", "survey-foreign-open", "Leave", "ticket-1"),
+      () => recallStudentRequest(f2.tx, "attacker", "survey-foreign-open", "ticket-1"),
+      () => applySubjectDrop(f2.tx, "attacker", "survey-foreign-open", "pair-1", "Drop", "ticket-1"),
+      () => reopenDroppedSubject(f2.tx, "attacker", "survey-foreign-open", "rev-1", "ticket-1"),
+    ]) {
+      await expect(run()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "FORBIDDEN",
+      });
+    }
+    expect(mocks.lockStudentRequestReview).not.toHaveBeenCalled();
+    expect(mocks.resolveCheckpointProfileLockIds).not.toHaveBeenCalled();
+  });
+
+  it("rejects flagged-invalid surveys (invalidatedAt != null) on reopenDroppedSubject before consuming ticket, while foreign callers still get uniform FORBIDDEN", async () => {
+    const f = makeOracleFixture();
+    f.surveys.get("survey-foreign-open")!.invalidatedAt = new Date("2026-10-01T00:00:00Z");
+
+    await expect(
+      reopenDroppedSubject(f.tx, "victim", "survey-foreign-open", "rev-1", "ticket-1"),
+    ).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      message:
+        "This request is flagged as invalid. Clear its flag before processing it.",
+    });
+    expect(f.confirmUpdateMany).not.toHaveBeenCalled();
+
+    // Foreign caller probing the flagged-invalid survey still gets uniform FORBIDDEN with zero foreign locks.
+    vi.clearAllMocks();
+    const f2 = makeOracleFixture();
+    f2.surveys.get("survey-foreign-open")!.invalidatedAt = new Date("2026-10-01T00:00:00Z");
+    await expect(
+      reopenDroppedSubject(f2.tx, "attacker", "survey-foreign-open", "rev-1", "ticket-1"),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "FORBIDDEN" });
+    expect(mocks.lockStudentRequestReview).not.toHaveBeenCalled();
+    expect(mocks.resolveCheckpointProfileLockIds).not.toHaveBeenCalled();
   });
 });

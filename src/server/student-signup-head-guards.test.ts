@@ -339,3 +339,139 @@ it("rechecks an assignment committed while an owner's captured draft waits for t
     spy.mockRestore();
   }
 });
+
+it("unassignStudentSignup rejects unauthorized callers before acquiring foreign locks/checkpoints, returns clean NOT_FOUND for authorized missing IDs, and follows canonical lock order (#1465)", async () => {
+  const data = await fixture();
+
+  const spyLocks = () => {
+    const keys: string[] = [];
+    const originalLock = transactions.lockEntity;
+    const spy = vi
+      .spyOn(transactions, "lockEntity")
+      .mockImplementation(async (tx, key) => {
+        keys.push(key);
+        await originalLock(tx, key);
+      });
+    return { keys, restore: () => spy.mockRestore() };
+  };
+
+  // 1. Unauthorized callers (COORDINATOR, STUDENT owner, departed HEAD, suspended ADMIN, recovery-voided ADMIN)
+  //    get uniform FORBIDDEN on nonexistent vs existing survey IDs with ZERO locks.
+  await db.user.createMany({
+    data: [
+      {
+        id: "departed-head",
+        email: "departed-head@example.test",
+        name: "Departed Head",
+        role: "HEAD",
+        emailVerifiedAt: new Date(),
+      },
+      {
+        id: "suspended-admin",
+        email: "suspended-admin@example.test",
+        name: "Suspended Admin",
+        role: "ADMIN",
+        suspendedAt: new Date(),
+        emailVerifiedAt: new Date(),
+      },
+      {
+        id: "voided-admin",
+        email: "voided-admin@example.test",
+        name: "Voided Admin",
+        role: "ADMIN",
+        recoveryVoidedAt: new Date(),
+        emailVerifiedAt: new Date(),
+      },
+    ],
+  });
+  await db.schoolDeparture.create({
+    data: { userId: "departed-head", reason: "GRADUATED", source: "HEAD" },
+  });
+
+  for (const callerId of [
+    "coordinator",
+    "owner",
+    "departed-head",
+    "suspended-admin",
+    "voided-admin",
+  ]) {
+    const errors: Array<{ code?: unknown; message?: unknown }> = [];
+    for (const surveyId of ["missing-survey-id", data.survey.id]) {
+      const locks = spyLocks();
+      try {
+        let caught: { code?: unknown; message?: unknown } | null = null;
+        try {
+          await unassignStudentSignup(db, callerId, {
+            id: surveyId,
+            pairingId: data.pairing.id,
+            expectedVersion: 0,
+            clientKey: randomUUID(),
+            signedTicket: "unused-ticket",
+          });
+        } catch (error) {
+          caught = error as { code?: unknown; message?: unknown };
+        }
+        expect(caught).toMatchObject({ code: "FORBIDDEN", message: "FORBIDDEN" });
+        errors.push({ code: caught?.code, message: caught?.message });
+        expect(locks.keys).toEqual([]);
+      } finally {
+        locks.restore();
+      }
+    }
+    expect(errors[0]).toEqual(errors[1]);
+  }
+
+  // 2. Authorized HEAD on nonexistent survey returns clean NOT_FOUND (not raw P2025) and never acquires foreign profile/survey locks.
+  const missingLocks = spyLocks();
+  try {
+    await expect(
+      unassignStudentSignup(db, "head", {
+        id: "missing-survey-id",
+        pairingId: data.pairing.id,
+        expectedVersion: 0,
+        clientKey: randomUUID(),
+        signedTicket: "unused-ticket",
+      }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(missingLocks.keys.some((k) => k.startsWith("student-survey:"))).toBe(false);
+    expect(missingLocks.keys).not.toContain(`account-profile:${data.user.id}`);
+  } finally {
+    missingLocks.restore();
+  }
+
+  // 3. Valid HEAD unassign acquires all account-profile:* locks (actor + owner) in sorted order BEFORE course-catalogue and student-survey:*, with NO post-catalogue or post-survey account-profile lock!
+  const signedTicket = await readyTicket(
+    "head",
+    "SIGNUP_UNASSIGN",
+    `${data.survey.id}:${data.pairing.id}`,
+  );
+  const validLocks = spyLocks();
+  try {
+    await expect(
+      unassignStudentSignup(db, "head", {
+        id: data.survey.id,
+        pairingId: data.pairing.id,
+        expectedVersion: 0,
+        clientKey: randomUUID(),
+        signedTicket,
+      }),
+    ).resolves.toEqual({ ok: true, version: 1 });
+  } finally {
+    validLocks.restore();
+  }
+  const idxPeriod = validLocks.keys.indexOf("program:period");
+  const idxNs = validLocks.keys.indexOf("identity:username-namespace");
+  const idxHeadProfile = validLocks.keys.indexOf("account-profile:head");
+  const idxOwnerProfile = validLocks.keys.indexOf(`account-profile:${data.user.id}`);
+  const idxCatalogue = validLocks.keys.indexOf("course-catalogue");
+  const idxSurvey = validLocks.keys.indexOf(`student-survey:${data.survey.email}`);
+  expect(idxPeriod).toBeGreaterThanOrEqual(0);
+  expect(idxNs).toBeGreaterThan(idxPeriod);
+  expect(idxHeadProfile).toBeGreaterThan(idxNs);
+  expect(idxOwnerProfile).toBeGreaterThan(idxHeadProfile); // "head" < "owner"
+  expect(idxCatalogue).toBeGreaterThan(idxOwnerProfile);
+  expect(idxSurvey).toBeGreaterThan(idxCatalogue);
+  // Ensure no inverted post-catalogue or post-survey account-profile lock on head (or any profile)
+  const postCatalogueKeys = validLocks.keys.slice(idxCatalogue + 1);
+  expect(postCatalogueKeys.some((k) => k.startsWith("account-profile:"))).toBe(false);
+});

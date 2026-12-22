@@ -382,6 +382,25 @@ async function studentOwner(
   return account;
 }
 
+async function precheckPlanningReceipt(
+  tx: TransactionDb,
+  actorId: string,
+  clientKey: string,
+  input: unknown,
+) {
+  const previous = await tx.sessionPlanningReceipt.findUnique({
+    where: { actorId_clientKey: { actorId, clientKey } },
+    select: { payloadHash: true },
+  });
+  if (!previous) return false;
+  if (previous.payloadHash !== fingerprint(input))
+    fail(
+      "This request key was already used with different choices.",
+      "CONFLICT",
+    );
+  return true;
+}
+
 async function receipt<T extends { id: string }>(
   tx: TransactionDb,
   actor: Actor,
@@ -423,13 +442,65 @@ async function audit(
   });
 }
 
-async function loadCohort(tx: TransactionDb, id: string) {
-  const cohort = await tx.sessionPlanCohort.findUnique({
+async function findCohort(tx: TransactionDb, id: string) {
+  return tx.sessionPlanCohort.findUnique({
     where: { id },
     include: { plan: { include: planInclude } },
   });
+}
+
+async function loadCohort(tx: TransactionDb, id: string) {
+  const cohort = await findCohort(tx, id);
   if (!cohort) fail("This dated session no longer exists.", "NOT_FOUND");
   return cohort;
+}
+
+async function loadOwnedTutorCohort(
+  tx: TransactionDb,
+  actor: Actor,
+  cohortId: string,
+  readOnly = false,
+) {
+  await actorAccount(tx, actor, readOnly);
+  const cohort = await findCohort(tx, cohortId);
+  if (!cohort)
+    fail("Only this active tutor can file the formal request.", "FORBIDDEN");
+  await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id, readOnly);
+  return cohort;
+}
+
+async function loadOwnedSuggestionCohort(
+  tx: TransactionDb,
+  actor: Actor,
+  cohortId: string,
+  pausedOnly = false,
+  readOnly = false,
+) {
+  await actorAccount(tx, actor, readOnly);
+  const cohort = await findCohort(tx, cohortId);
+  if (!cohort)
+    fail("Only this session's tutee can suggest a change.", "FORBIDDEN");
+  const roster = cohort.plan.participants
+    .filter(
+      (row) =>
+        row.cohortId === cohort.id &&
+        (pausedOnly
+          ? row.tutoringPauseSuppressed
+          : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
+    )
+    .map((row) => row.tuteeId)
+    .sort();
+  const owned = await operationalStudentSources(
+    tx,
+    cohort.plan,
+    await ownedStudentIds(tx, actor.id),
+  );
+  const tuteeId = roster.find((id) => owned.includes(id));
+  if (!tuteeId)
+    fail("Only this session's tutee can suggest a change.", "FORBIDDEN");
+  if ((await studentOwner(tx, tuteeId)).id !== actor.id)
+    fail("This profile's owner changed.", "FORBIDDEN");
+  return { cohort, tuteeId };
 }
 
 /** Optional reminders read published commitments through the same source and
@@ -1124,13 +1195,45 @@ async function notice(
   }
 }
 
-async function reloadRequest(tx: TransactionDb, id: string) {
-  const request = await tx.sessionPlanningRequest.findUnique({
+async function findRequest(tx: TransactionDb, id: string) {
+  return tx.sessionPlanningRequest.findUnique({
     where: { id },
     include: requestInclude,
   });
+}
+
+async function reloadRequest(tx: TransactionDb, id: string) {
+  const request = await findRequest(tx, id);
   if (!request) fail("Scheduling request not found.", "NOT_FOUND");
   return request;
+}
+
+async function loadOwnedTutorRequest(
+  tx: TransactionDb,
+  actor: Actor,
+  requestId: string,
+  readOnly = false,
+) {
+  await actorAccount(tx, actor, readOnly);
+  const request = await findRequest(tx, requestId);
+  if (!request)
+    fail("Only this active tutor can file the formal request.", "FORBIDDEN");
+  await requireTutor(tx, actor, request.plan.tutorId, request.plan.id, readOnly);
+  return request;
+}
+
+async function loadParticipantRequest(
+  tx: TransactionDb,
+  actor: Actor,
+  requestId: string,
+  readOnly = false,
+) {
+  await actorAccount(tx, actor, readOnly);
+  const request = await findRequest(tx, requestId);
+  if (!request)
+    fail("This request does not belong to your session.", "FORBIDDEN");
+  const key = await respondingActor(tx, actor, request, readOnly);
+  return { request, key };
 }
 
 async function resolveExecutionPairingIds(
@@ -4066,26 +4169,32 @@ export async function previewSessionLocation(
     async (tx) => {
       await actorAccount(tx, actor, true);
       const now = new Date();
-      const cohort = await loadCohort(tx, input.cohortId);
+      let cohort: Awaited<ReturnType<typeof loadCohort>>;
       let scope = input.scope;
       let kind = input.kind;
       let requestId: string | undefined;
       let people: string[];
-      const roster = cohort.plan.participants
-        .filter(
-          (row) =>
-            row.cohortId === cohort.id &&
-            (input.pausedOnly
-              ? row.tutoringPauseSuppressed
-              : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
-        )
-        .map((row) => row.tuteeId)
-        .sort();
       if (input.mode === "alternative") {
         if (!input.requestId)
           return fail("Select the current scheduling request.");
-        const request = await reloadRequest(tx, input.requestId);
-        const key = await respondingActor(tx, actor, request, true);
+        // Authorize request ownership before inspecting cohortId so unrelated callers
+        // receive a uniform FORBIDDEN for nonexistent vs foreign request/cohort IDs,
+        // and authorized callers with mismatched cohortId never probe foreign cohorts.
+        const { request, key } = await loadParticipantRequest(
+          tx,
+          actor,
+          input.requestId,
+          true,
+        );
+        if (request.cohortId !== input.cohortId)
+          return fail(
+            "This offer is no longer available for a counteroffer.",
+            "CONFLICT",
+          );
+        const foundCohort = await findCohort(tx, request.cohortId);
+        if (!foundCohort)
+          return fail("This request does not belong to your session.", "FORBIDDEN");
+        cohort = foundCohort;
         const offer = request.offers.find(
           (row) => row.id === request.currentOfferId,
         );
@@ -4096,7 +4205,6 @@ export async function previewSessionLocation(
             )
           : new Map<string, string>();
         if (
-          request.cohortId !== cohort.id ||
           request.status !== "PENDING" ||
           request.version !== input.requestVersion ||
           offer?.id !== input.offerId ||
@@ -4122,30 +4230,29 @@ export async function previewSessionLocation(
         kind = request.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
         requestId = request.id;
       } else if (input.mode === "suggest") {
-        const owned = await operationalStudentSources(
+        const ownedSuggestion = await loadOwnedSuggestionCohort(
           tx,
-          cohort.plan,
-          await ownedStudentIds(tx, actor.id),
+          actor,
+          input.cohortId,
+          Boolean(input.pausedOnly),
+          true,
         );
-        const person = roster.find((id) => owned.includes(id));
-        if (!person)
-          return fail(
-            "Only this session's tutee can suggest a change.",
-            "FORBIDDEN",
-          );
-        if ((await studentOwner(tx, person)).id !== actor.id)
-          return fail("This profile's owner changed.", "FORBIDDEN");
-        people = [person];
+        cohort = ownedSuggestion.cohort;
+        people = [ownedSuggestion.tuteeId];
         scope = "ONE";
         kind = "RESCHEDULE";
       } else {
-        await requireTutor(
-          tx,
-          actor,
-          cohort.plan.tutorId,
-          cohort.plan.id,
-          true,
-        );
+        cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+        const roster = cohort.plan.participants
+          .filter(
+            (row) =>
+              row.cohortId === cohort.id &&
+              (input.pausedOnly
+                ? row.tutoringPauseSuppressed
+                : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
+          )
+          .map((row) => row.tuteeId)
+          .sort();
         const requestedSources = input.tuteeId
           ? await operationalStudentSources(tx, cohort.plan, [input.tuteeId])
           : [];
@@ -4251,30 +4358,34 @@ export async function suggestSessionTime(
   input: PlanningTime & Versioned & { cohortId: string },
 ) {
   return inTransaction(db, async (tx) => {
+    // Pre-lock authorization gate (zero locks held): verify caller eligibility and
+    // participant ownership before acquiring global planning locks or running ensureWritable,
+    // while still allowing idempotent receipt replays for previously accepted clientKeys.
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "suggest",
+        input,
+      ]))
+    ) {
+      await loadOwnedSuggestionCohort(tx, actor, input.cohortId, false, true);
+    }
     await lockPlanningEntry(tx, [actor.id], { policies: ["tutee-policy"] });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["suggest", input], async () => {
-      const cohort = await loadCohort(tx, input.cohortId);
-      await ensureWritable(tx, cohort, input.expectedVersion, new Date());
-      const owned = await operationalStudentSources(tx, cohort.plan, await ownedStudentIds(tx, actor.id));
-      const participant = cohort.plan.participants.find(
-        (row) =>
-          row.cohortId === cohort.id &&
-          (row.status === "SCHEDULED" || row.tutoringPauseSuppressed) &&
-          owned.includes(row.tuteeId),
+      // Re-verify participant ownership strictly BEFORE ensureWritable so version,
+      // status, or refresh-suppression state never leaks to unauthorized callers.
+      const { cohort, tuteeId } = await loadOwnedSuggestionCohort(
+        tx,
+        actor,
+        input.cohortId,
       );
-      if (!participant)
-        return fail(
-          "Only this session's tutee can suggest a change.",
-          "FORBIDDEN",
-        );
-      if ((await studentOwner(tx, participant.tuteeId)).id !== actor.id)
-        return fail("This profile's owner changed.", "FORBIDDEN");
+      await ensureWritable(tx, cohort, input.expectedVersion, new Date());
       const window = await validateTarget(
         tx,
         cohort.plan,
         input,
-        [participant.tuteeId],
+        [tuteeId],
         cohort,
         "ONE",
       );
@@ -4282,7 +4393,7 @@ export async function suggestSessionTime(
         data: {
           planId: cohort.planId,
           cohortId: cohort.id,
-          tuteeId: participant.tuteeId,
+          tuteeId,
           actorUserId: actor.id,
           sourceVersion: cohort.version,
           date: input.date,
@@ -4291,7 +4402,7 @@ export async function suggestSessionTime(
           online: input.online,
         },
       });
-      const audience = await recipients(tx, cohort.plan, [participant.tuteeId]);
+      const audience = await recipients(tx, cohort.plan, [tuteeId]);
       const cohortActiveTuteeIds = cohort.plan.participants
         .filter(
           (row) =>
@@ -4303,7 +4414,7 @@ export async function suggestSessionTime(
         .map((row) => row.tuteeId);
       const tutorSubjectTuteeIds = cohortActiveTuteeIds.length
         ? cohortActiveTuteeIds
-        : [participant.tuteeId];
+        : [tuteeId];
       const room = window.roomId
         ? await tx.room.findUnique({
             where: { id: window.roomId },
@@ -4355,6 +4466,15 @@ export async function proposeSessionCancellation(
   },
 ) {
   return inTransaction(db, async (tx) => {
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "proposeCancellation",
+        input,
+      ]))
+    ) {
+      await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+    }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
     });
@@ -4366,8 +4486,7 @@ export async function proposeSessionCancellation(
       ["proposeCancellation", input],
       async () => {
         const now = new Date();
-        const cohort = await loadCohort(tx, input.cohortId);
-        await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id);
+        const cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId);
         await ensureWritable(tx, cohort, input.expectedVersion, now);
         if (
           cohort.plan.kind !== "EXTRA" ||
@@ -4440,14 +4559,22 @@ export async function proposeSession(
   input: Proposed,
 ) {
   return inTransaction(db, async (tx) => {
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "propose",
+        input,
+      ]))
+    ) {
+      await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+    }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
     });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["propose", input], async () => {
-      const now = new Date(),
-        cohort = await loadCohort(tx, input.cohortId);
-      await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id);
+      const now = new Date();
+      const cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId);
       await ensureWritable(tx, cohort, input.expectedVersion, now);
       const roster = cohort.plan.participants
         .filter(
@@ -4507,11 +4634,10 @@ export async function proposeSession(
         const suggestion = await tx.sessionPlanningSuggestion.findUnique({
           where: { id: input.suggestionId },
         });
-        if (!suggestion)
+        if (suggestion?.cohortId !== cohort.id)
           return fail("The suggestion no longer exists.", "CONFLICT");
         if (
           suggestion.usedAt ||
-          suggestion.cohortId !== cohort.id ||
           suggestion.sourceVersion !== cohort.version ||
           !people.includes(suggestion.tuteeId) ||
           suggestion.date !== input.date ||
@@ -4686,14 +4812,24 @@ export async function respondSession(
   },
 ) {
   return inTransaction(db, async (tx) => {
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "respond",
+        input,
+      ]))
+    ) {
+      await loadParticipantRequest(tx, actor, input.requestId, true);
+    }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
     });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["respond", input], async () => {
       const now = new Date();
-      let request = await reloadRequest(tx, input.requestId);
-      const key = await respondingActor(tx, actor, request);
+      const initial = await loadParticipantRequest(tx, actor, input.requestId);
+      const { key } = initial;
+      let request = initial.request;
       await settleRequest(tx, request, now);
       request = await reloadRequest(tx, request.id);
       if (
@@ -4832,13 +4968,23 @@ export async function requestSeparateSession(
   input: Versioned & { requestId: string },
 ) {
   return inTransaction(db, async (tx) => {
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "split",
+        input,
+      ]))
+    ) {
+      await loadParticipantRequest(tx, actor, input.requestId, true);
+    }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
     });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["split", input], async () => {
-      let request = await reloadRequest(tx, input.requestId);
-      const key = await respondingActor(tx, actor, request);
+      const initial = await loadParticipantRequest(tx, actor, input.requestId);
+      const { key } = initial;
+      let request = initial.request;
       await settleRequest(tx, request, new Date());
       request = await reloadRequest(tx, request.id);
       if (
@@ -4875,6 +5021,15 @@ export async function formalizeSeparateSessions(
   },
 ) {
   return inTransaction(db, async (tx) => {
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "formalizeSplit",
+        input,
+      ]))
+    ) {
+      await loadOwnedTutorRequest(tx, actor, input.requestId, true);
+    }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
     });
@@ -4886,8 +5041,7 @@ export async function formalizeSeparateSessions(
       ["formalizeSplit", input],
       async () => {
         const now = new Date();
-        let parent = await reloadRequest(tx, input.requestId);
-        await requireTutor(tx, actor, parent.plan.tutorId, parent.plan.id);
+        let parent = await loadOwnedTutorRequest(tx, actor, input.requestId);
         await settleRequest(tx, parent, now);
         parent = await reloadRequest(tx, parent.id);
         if (
@@ -6219,12 +6373,12 @@ export async function sessionAttendanceContext(
   prelocked = false,
 ) {
   if (lock && !prelocked) {
+    await loadOwnedTutorCohort(tx, actor, cohortId, true);
     await lockPolicy(tx, "tutor-policy");
     await lockSessionPlanning(tx);
   }
   const readOnlySource = !lock || prelocked;
-  const cohort = await loadCohort(tx, cohortId);
-  await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id, readOnlySource);
+  const cohort = await loadOwnedTutorCohort(tx, actor, cohortId, readOnlySource);
   if (
     cohort.status !== "SCHEDULED" ||
     cohort.refreshSuppressed ||
@@ -7461,11 +7615,19 @@ export async function applyNewSessionSchedule(
   now = new Date(),
 ) {
   return inTransaction(db, async (tx) => {
+    await actorAccount(tx, actor, true);
+    if (
+      !(await precheckPlanningReceipt(tx, actor.id, input.clientKey, [
+        "applyNewSchedule",
+        input,
+      ]))
+    ) {
+      await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+    }
     await lockPlanningEntry(tx, [actor.id], { policies: ["tutor-policy"] });
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["applyNewSchedule", input], async () => {
-      const cohort = await loadCohort(tx, input.cohortId);
-      await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id);
+      const cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId);
       await ensureWritable(tx, cohort, input.expectedVersion, now);
       if (
         cohort.plan.kind !== "REGULAR" ||
