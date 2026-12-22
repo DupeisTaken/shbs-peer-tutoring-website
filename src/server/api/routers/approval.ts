@@ -2119,8 +2119,19 @@ export const approvalRouter = createTRPCRouter({
     }),
   cancel: protectedProcedure
     .input(z.object({ id: z.string() }))
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
+    .mutation(async ({ ctx, input }) => {
+      // Pre-check requester ownership before opening a transaction or acquiring any
+      // advisory/row locks so unauthorized or nonexistent ID probes never contend on
+      // identity:username-namespace or approval:<id> and cannot distinguish missing IDs
+      // from another user's requests (no existence or lock-contention oracle).
+      const previewClient = databaseScope.getStore() ?? ctx.db;
+      const preview = await previewClient.approvalRequest.findUnique({
+        where: { id: input.id },
+        select: { requesterId: true },
+      });
+      if (preview?.requesterId !== ctx.session.user.id)
+        throw new TRPCError({ code: "FORBIDDEN" });
+      return inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         const actor = await tx.user.findUnique({
@@ -2144,9 +2155,10 @@ export const approvalRouter = createTRPCRouter({
             message: "Your account can no longer cancel requests.",
           });
         await lockEntity(tx, `approval:${input.id}`);
-        const request = await tx.approvalRequest.findUniqueOrThrow({
+        const request = await tx.approvalRequest.findUnique({
           where: { id: input.id },
         });
+        if (!request) throw new TRPCError({ code: "FORBIDDEN" });
         if (request.requesterId !== ctx.session.user.id)
           throw new TRPCError({ code: "FORBIDDEN" });
         if (request.state !== "PENDING")
@@ -2175,8 +2187,8 @@ export const approvalRouter = createTRPCRouter({
           },
         });
         return { ok: true };
-      }),
-    ),
+      });
+    }),
 });
 import {
   accountHistoryIds,

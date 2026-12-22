@@ -41,6 +41,7 @@ import {
 } from "~/server/auth/username";
 import { applyAcademicIntake, accountAcademics } from "~/server/academics";
 import { validateChoices } from "./student-signup-validation";
+import { assertSignupTuteeActive } from "./student-signup-state";
 import { lockCatalogue } from "./qualifications";
 import { getSignupSettings } from "~/server/program/signup-fields";
 import { normalizeTuteeFields, missingTuteeFields } from "~/lib/signup-fields";
@@ -841,6 +842,7 @@ export async function confirmSurvey(
         code: "FORBIDDEN",
         message: "Contact the team about your account.",
       });
+    await assertSignupTuteeActive(tx, row.tuteeId);
     if (!user) {
       if (!password)
         throw new TRPCError({

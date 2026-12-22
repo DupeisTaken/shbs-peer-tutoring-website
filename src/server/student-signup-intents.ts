@@ -19,6 +19,7 @@ import {
   assignedSignupSubjects,
   droppedSignupSubjects,
   assertSignupEditPeriod,
+  assertSignupTuteeActive,
 } from "./student-signup-editor";
 import { ownedStudentIds } from "./student-ownership";
 import { currentPolicy, lockPolicy } from "./policy-acceptance";
@@ -295,6 +296,7 @@ export async function stageStudentSignupIntent(
       },
     });
     await assertSignupEditPeriod(tx, row);
+    await assertSignupTuteeActive(tx, row.tuteeId);
     const expiresAt = studentSignupIntentExpiresAt(receivedAt, row);
     const intent = await tx.studentSignupIntent.create({
       data: {
@@ -547,6 +549,7 @@ export async function completeStudentSignupIntent(
     owner,
     row.id,
   );
+  await assertSignupTuteeActive(tx, row.tuteeId);
   const posted = surveyInput.parse(intent.payload);
   const assigned = row.tuteeId
     ? await assignedSignupSubjects(tx, row)

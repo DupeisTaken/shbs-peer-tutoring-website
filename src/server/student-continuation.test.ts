@@ -1678,3 +1678,42 @@ it("re-checks actor eligibility after waiting on the per-key lock in continuatio
 
   await expect(receiptPromise).rejects.toMatchObject({ code: "FORBIDDEN" });
 });
+
+it("blocks an INACTIVE removed tutee from mutating an existing continuation OPEN survey while preserving exact receipt replay (#1466)", async () => {
+  const posted = await input(["old-math"]);
+  const first = await joinContinuation(db, "owner", posted);
+  const surveyBefore = await db.studentSurvey.findUniqueOrThrow({
+    where: { id: first.requestId },
+  });
+  expect(surveyBefore.tuteeId).toBeTruthy();
+
+  // Remove the current-quarter tutee (status -> INACTIVE, survey stays OPEN).
+  await db.tutee.update({
+    where: { id: surveyBefore.tuteeId! },
+    data: { status: "INACTIVE" },
+  });
+
+  // continuationStatus flags requestReview so the UI stops offering additions.
+  const status = await continuationStatus(db, "owner");
+  expect(status.prerequisites.fieldsRequired).toContain("requestReview");
+
+  // joinContinuation rejects adding a second subject with PRECONDITION_FAILED and zero mutations.
+  const secondInput = await input(["old-science"]);
+  await expect(
+    joinContinuation(db, "owner", secondInput),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+  });
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: first.requestId } }))
+      .currentVersion,
+  ).toBe(surveyBefore.currentVersion);
+  expect(
+    await db.studentContinuationAssignment.count({
+      where: { surveyId: first.requestId },
+    }),
+  ).toBe(1);
+
+  // Exact idempotent replay of the already-committed first join still returns its receipt.
+  expect(await joinContinuation(db, "owner", posted)).toEqual(first);
+});

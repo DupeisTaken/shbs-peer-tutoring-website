@@ -2410,6 +2410,63 @@ it("serializes concurrent resends so no competing code arrives dead-on-arrival (
     ok: true,
   });
 });
+
+it("confirmSurvey rejects confirming an unconfirmed OPEN survey whose materialized Tutee is INACTIVE without confirming or promoting a VIEWER user (#1466)", async () => {
+  await submitSurvey(db, input());
+  const row = await db.studentSurvey.findFirstOrThrow();
+  const tutee = await db.tutee.create({
+    data: {
+      englishName: "Removed Unconfirmed Tutee",
+      email,
+      preferredContact: "Email",
+      firstChoiceId: "survey-math",
+      intakeTermId: row.intakeTermId,
+      signupSource: "SELF_SERVICE",
+      status: "INACTIVE",
+    },
+  });
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { tuteeId: tutee.id },
+  });
+  const viewer = await db.user.create({
+    data: {
+      id: "viewer-inactive-confirm",
+      email,
+      name: "Viewer User",
+      role: "VIEWER",
+      tuteeMember: false,
+      emailVerifiedAt: new Date(),
+      passwordHash: "existing-hash",
+    },
+  });
+
+  await expect(
+    confirmSurvey(db, row.tokenHash, undefined, {
+      tokenIsDigest: true,
+      authenticatedUserId: viewer.id,
+    }),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "SIGNUP_EDIT_CLOSED",
+  });
+
+  const afterSurvey = await db.studentSurvey.findUniqueOrThrow({
+    where: { id: row.id },
+  });
+  expect(afterSurvey.confirmedAt).toBeNull();
+  const afterViewer = await db.user.findUniqueOrThrow({
+    where: { id: viewer.id },
+  });
+  expect(afterViewer).toMatchObject({
+    role: "VIEWER",
+    studentId: null,
+    tuteeMember: false,
+  });
+  expect(
+    await db.policyAcceptance.count({ where: { userId: viewer.id } }),
+  ).toBe(0);
+});
 import { emailDeadline } from "./email/direct-email-copy";
 import { getProgramTimeZone } from "./program/time-zone-reader";
 import { resetTestDatabase } from "~/test/db-reset";

@@ -83,6 +83,7 @@ type Actor = { id: string; tutorId?: string | null };
 const STALE_SESSION_CONFLICT_MESSAGE =
   "The session changed. Reload before continuing.";
 const EXCUSE_NOT_FOUND_MESSAGE = "Excuse request not found.";
+const SCHEDULED_SESSION_NOT_FOUND_MESSAGE = "Scheduled session not found.";
 
 function staleSessionConflict(): never {
   throw new TRPCError({
@@ -95,6 +96,13 @@ function excuseNotFound(): never {
   throw new TRPCError({
     code: "NOT_FOUND",
     message: EXCUSE_NOT_FOUND_MESSAGE,
+  });
+}
+
+function scheduledSessionNotFound(): never {
+  throw new TRPCError({
+    code: "NOT_FOUND",
+    message: SCHEDULED_SESSION_NOT_FOUND_MESSAGE,
   });
 }
 
@@ -220,27 +228,75 @@ async function lockExcuseMutationEntry(
   return profilePlan;
 }
 
-/** Collect owned tutee IDs plus any scheduled/pinned participant IDs on `cohortId`. */
+async function assertEligibleTuteeActor(
+  tx: TransactionDb,
+  actorId: string,
+  nonTuteeMessage: string,
+) {
+  const account = await assertLiveActorAccount(tx, actorId);
+  if (!account.tuteeMember) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: nonTuteeMessage,
+    });
+  }
+  await requirePolicy(tx, actorId, "tutee-policy");
+  return account;
+}
+
+async function findOwnedScheduledParticipant<
+  TParticipant extends { id: string; tuteeId: string; status: string },
+>(
+  tx: TransactionDb,
+  actorId: string,
+  participants: readonly TParticipant[],
+): Promise<{ participant: TParticipant; execTuteeId: string } | null> {
+  const owned = new Set(await ownedStudentIds(tx, actorId));
+  for (const participant of participants) {
+    if (participant.status !== "SCHEDULED") continue;
+    const resolvedId = await resolveParticipantExecutionTuteeId(
+      tx,
+      participant,
+    );
+    if (owned.has(participant.tuteeId) || owned.has(resolvedId)) {
+      return { participant, execTuteeId: resolvedId };
+    }
+  }
+  return null;
+}
+
+/** Collect owned tutee IDs plus any scheduled/pinned participant IDs on `cohortId`,
+ * failing closed with uniform NOT_FOUND if the cohort does not exist or has no
+ * live scheduled participant owned by `actorId`. */
 async function resolveCohortTuteeCandidates(
   tx: TransactionDb,
   actorId: string,
   cohortId: string,
 ): Promise<string[]> {
   const owned = await ownedStudentIds(tx, actorId);
+  const ownedSet = new Set<string>(owned);
   const candidates = new Set<string>(owned);
-  if (typeof tx.sessionPlanParticipant?.findMany === "function") {
-    const participants = await tx.sessionPlanParticipant.findMany({
-      where: { cohortId, status: "SCHEDULED" },
-      select: { id: true, tuteeId: true },
-    });
-    for (const participant of participants) {
-      const execId = await resolveParticipantExecutionTuteeId(tx, participant);
-      if (candidates.has(participant.tuteeId) || candidates.has(execId)) {
-        candidates.add(participant.tuteeId);
-        candidates.add(execId);
-      }
+  const cohort = await tx.sessionPlanCohort.findUnique({
+    where: { id: cohortId },
+    select: {
+      id: true,
+      participants: {
+        select: { id: true, tuteeId: true, status: true },
+      },
+    },
+  });
+  if (!cohort) scheduledSessionNotFound();
+  let matched = false;
+  for (const participant of cohort.participants) {
+    if (participant.status !== "SCHEDULED") continue;
+    const execId = await resolveParticipantExecutionTuteeId(tx, participant);
+    if (ownedSet.has(participant.tuteeId) || ownedSet.has(execId)) {
+      matched = true;
+      candidates.add(participant.tuteeId);
+      candidates.add(execId);
     }
   }
+  if (!matched) scheduledSessionNotFound();
   return [...candidates].sort();
 }
 
@@ -1030,20 +1086,28 @@ export async function excuseTuteeSession(
   }
 
   return inTransaction(db, async (tx) => {
+    // Pre-lock authorization gate (zero locks held): reject ineligible callers
+    // before touching `input.cohortId`, and return uniform NOT_FOUND for both
+    // nonexistent and foreign sessions so unauthorized tutees never acquire
+    // advisory/profile/co-tutee locks or enumerate cohort IDs.
+    await assertEligibleTuteeActor(
+      tx,
+      actor.id,
+      "Only active tutees can excuse a scheduled session.",
+    );
+    await resolveCohortTuteeCandidates(tx, actor.id, input.cohortId);
+
     await lockExcuseMutationEntry(
       tx,
       actor.id,
       () => resolveCohortTuteeCandidates(tx, actor.id, input.cohortId),
       "tutee-policy",
     );
-    const account = await assertLiveActorAccount(tx, actor.id);
-    if (!account.tuteeMember) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Only active tutees can excuse a scheduled session.",
-      });
-    }
-    await requirePolicy(tx, actor.id, "tutee-policy");
+    await assertEligibleTuteeActor(
+      tx,
+      actor.id,
+      "Only active tutees can excuse a scheduled session.",
+    );
 
     const cohort = await tx.sessionPlanCohort.findUnique({
       where: { id: input.cohortId },
@@ -1069,34 +1133,15 @@ export async function excuseTuteeSession(
         tuteeExcuses: true,
       },
     });
-    if (!cohort) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "Scheduled session not found.",
-      });
-    }
+    if (!cohort) scheduledSessionNotFound();
 
-    const owned = new Set(await ownedStudentIds(tx, actor.id));
-    let matchedParticipant: (typeof cohort.participants)[number] | null = null;
-    let execTuteeId: string | null = null;
-    for (const participant of cohort.participants) {
-      if (participant.status !== "SCHEDULED") continue;
-      const resolvedId = await resolveParticipantExecutionTuteeId(
-        tx,
-        participant,
-      );
-      if (owned.has(participant.tuteeId) || owned.has(resolvedId)) {
-        matchedParticipant = participant;
-        execTuteeId = resolvedId;
-        break;
-      }
-    }
-    if (!matchedParticipant || !execTuteeId) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "You are not scheduled for this session.",
-      });
-    }
+    const matched = await findOwnedScheduledParticipant(
+      tx,
+      actor.id,
+      cohort.participants,
+    );
+    if (!matched) scheduledSessionNotFound();
+    const { participant: matchedParticipant, execTuteeId } = matched;
     const liveTutee =
       execTuteeId === matchedParticipant.tuteeId
         ? matchedParticipant.tutee
@@ -1318,20 +1363,28 @@ export async function cancelTuteeSessionExcuse(
   now = new Date(),
 ) {
   return inTransaction(db, async (tx) => {
+    // Pre-lock authorization gate (zero locks held): reject ineligible callers
+    // before touching `input.cohortId`, and return uniform NOT_FOUND for both
+    // nonexistent and foreign sessions so unauthorized tutees never acquire
+    // advisory/profile/co-tutee locks or enumerate cohort IDs.
+    await assertEligibleTuteeActor(
+      tx,
+      actor.id,
+      "Only active tutees can cancel an absence excuse.",
+    );
+    await resolveCohortTuteeCandidates(tx, actor.id, input.cohortId);
+
     await lockExcuseMutationEntry(
       tx,
       actor.id,
       () => resolveCohortTuteeCandidates(tx, actor.id, input.cohortId),
       "tutee-policy",
     );
-    const account = await assertLiveActorAccount(tx, actor.id);
-    if (!account.tuteeMember) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "Only active tutees can cancel an absence excuse.",
-      });
-    }
-    await requirePolicy(tx, actor.id, "tutee-policy");
+    await assertEligibleTuteeActor(
+      tx,
+      actor.id,
+      "Only active tutees can cancel an absence excuse.",
+    );
 
     const cohort = await tx.sessionPlanCohort.findUnique({
       where: { id: input.cohortId },
@@ -1357,34 +1410,15 @@ export async function cancelTuteeSessionExcuse(
         tuteeExcuses: true,
       },
     });
-    if (!cohort) {
-      throw new TRPCError({
-        code: "NOT_FOUND",
-        message: "Scheduled session not found.",
-      });
-    }
+    if (!cohort) scheduledSessionNotFound();
 
-    const owned = new Set(await ownedStudentIds(tx, actor.id));
-    let matchedParticipant: (typeof cohort.participants)[number] | null = null;
-    let execTuteeId: string | null = null;
-    for (const participant of cohort.participants) {
-      if (participant.status !== "SCHEDULED") continue;
-      const resolvedId = await resolveParticipantExecutionTuteeId(
-        tx,
-        participant,
-      );
-      if (owned.has(participant.tuteeId) || owned.has(resolvedId)) {
-        matchedParticipant = participant;
-        execTuteeId = resolvedId;
-        break;
-      }
-    }
-    if (!matchedParticipant || !execTuteeId) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: "You are not scheduled for this session.",
-      });
-    }
+    const matched = await findOwnedScheduledParticipant(
+      tx,
+      actor.id,
+      cohort.participants,
+    );
+    if (!matched) scheduledSessionNotFound();
+    const { participant: matchedParticipant, execTuteeId } = matched;
     const liveTutee =
       execTuteeId === matchedParticipant.tuteeId
         ? matchedParticipant.tutee

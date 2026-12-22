@@ -7,7 +7,11 @@ import {
   restoreStudentSignupAnswers,
   studentSignupAnswersInput,
 } from "./student-signup-state";
-import { withAutomaticRecoveryCheckpoint } from "./recovery/checkpoint";
+import {
+  lockCheckpointActorAndProfiles,
+  resolveCheckpointProfileLockIds,
+  withAutomaticRecoveryCheckpoint,
+} from "./recovery/checkpoint";
 
 const lockMocks = vi.hoisted(() => ({
   lockAccountProfile: vi.fn(),
@@ -571,4 +575,253 @@ it("preserveVerifiedAccountName allows legacy unsplit and grandfathered non-Lati
     preferredName: "明明",
     englishName: "小明 王",
   });
+});
+
+it("editStudentSignupAnswers and lockedOwnedSignup reject nonexistent, foreign, and unauthorized probes with uniform FORBIDDEN before acquiring foreign locks or checkpoints (#1465)", async () => {
+  const foreignRow = {
+    id: "victim-survey",
+    email: "victim@example.test",
+    tuteeId: "tutee-victim",
+    state: "OPEN",
+    intakeTermId: "term-1",
+    confirmedAt: new Date("2026-10-01T00:00:00Z"),
+    verificationDueAt: null,
+    currentVersion: 0,
+  };
+  const users: Record<string, Record<string, unknown>> = {
+    attacker: {
+      id: "attacker",
+      name: "Attacker",
+      role: "STUDENT",
+      studentId: "tutee-attacker",
+      tuteeMember: true,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      schoolDeparture: null,
+    },
+    coordinator: {
+      id: "coordinator",
+      name: "Coordinator",
+      role: "COORDINATOR",
+      studentId: null,
+      tuteeMember: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      schoolDeparture: null,
+    },
+    head: {
+      id: "head",
+      name: "Head",
+      role: "HEAD",
+      studentId: null,
+      tuteeMember: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      schoolDeparture: null,
+    },
+  };
+  const makeProbeTx = () => {
+    const executeRaw = vi.fn(async () => 1);
+    const queryRaw = vi.fn(async () => []);
+    const tx = {
+      $executeRaw: executeRaw,
+      $queryRaw: queryRaw,
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          users[where.id] ?? null,
+        ),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const u = users[where.id];
+          if (!u) throw new Error("P2025");
+          return u;
+        }),
+      },
+      studentSurvey: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === foreignRow.id ? foreignRow : null,
+        ),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
+          if (where.id !== foreignRow.id) throw new Error("P2025");
+          return foreignRow;
+        }),
+      },
+      studentProfileOwnership: {
+        findMany: vi.fn(async ({ where }: { where: { userId: string } }) =>
+          where.userId === "attacker" ? [{ tuteeId: "tutee-attacker" }] : [],
+        ),
+      },
+    } as unknown as TransactionDb;
+    return { tx, executeRaw, queryRaw };
+  };
+
+  const captureError = async (work: () => Promise<unknown>) => {
+    try {
+      await work();
+      return null;
+    } catch (error) {
+      return error as { code?: unknown; message?: unknown };
+    }
+  };
+
+  // 1. Non-management editStudentSignupAnswers: nonexistent vs foreign survey IDs
+  const editErrors: Array<{ code?: unknown; message?: unknown }> = [];
+  for (const surveyId of ["missing-survey", foreignRow.id]) {
+    vi.clearAllMocks();
+    const { tx, executeRaw, queryRaw } = makeProbeTx();
+    const err = await captureError(() =>
+      editStudentSignupAnswers(tx, "attacker", {
+        id: surveyId,
+        expectedVersion: 0,
+        clientKey: "00000000-0000-4000-8000-000000000010",
+        answers: answers(),
+      }),
+    );
+    expect(err).toMatchObject({ code: "FORBIDDEN", message: "FORBIDDEN" });
+    editErrors.push({ code: err?.code, message: err?.message });
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
+    expect(resolveCheckpointProfileLockIds).not.toHaveBeenCalled();
+    expect(lockCheckpointActorAndProfiles).not.toHaveBeenCalled();
+    expect(withAutomaticRecoveryCheckpoint).not.toHaveBeenCalled();
+    expect(lockMocks.lockAccountProfile).not.toHaveBeenCalled();
+    expect(lockMocks.lockPolicy).not.toHaveBeenCalled();
+    expect(lockMocks.lockCatalogue).not.toHaveBeenCalled();
+    expect(lockMocks.lockStudentRequestReview).not.toHaveBeenCalled();
+  }
+  expect(editErrors[0]).toEqual(editErrors[1]);
+
+  // 2. Direct lockedOwnedSignup (!management): nonexistent vs foreign survey IDs never acquire foreign survey/catalogue/policy locks
+  const lockErrors: Array<{ code?: unknown; message?: unknown }> = [];
+  for (const surveyId of ["missing-survey", foreignRow.id]) {
+    vi.clearAllMocks();
+    const { tx } = makeProbeTx();
+    const err = await captureError(() =>
+      lockedOwnedSignup(tx, "attacker", surveyId, false),
+    );
+    expect(err).toMatchObject({ code: "FORBIDDEN", message: "FORBIDDEN" });
+    lockErrors.push({ code: err?.code, message: err?.message });
+    expect(lockMocks.lockAccountProfile).toHaveBeenCalledWith(tx, "attacker");
+    expect(lockMocks.lockPolicy).not.toHaveBeenCalled();
+    expect(lockMocks.lockCatalogue).not.toHaveBeenCalled();
+    expect(lockMocks.lockStudentRequestReview).not.toHaveBeenCalled();
+  }
+  expect(lockErrors[0]).toEqual(lockErrors[1]);
+
+  // 3. Management editStudentSignupAnswers: unauthorized COORDINATOR gets uniform FORBIDDEN before any lock or checkpoint
+  const mgmtErrors: Array<{ code?: unknown; message?: unknown }> = [];
+  for (const surveyId of ["missing-survey", foreignRow.id]) {
+    vi.clearAllMocks();
+    const { tx, executeRaw, queryRaw } = makeProbeTx();
+    const err = await captureError(() =>
+      editStudentSignupAnswers(
+        tx,
+        "coordinator",
+        {
+          id: surveyId,
+          expectedVersion: 0,
+          clientKey: "00000000-0000-4000-8000-000000000011",
+          answers: answers(),
+        },
+        { signedTicket: "ticket-1", releaseChangedAssignments: true },
+        vi.fn(async () => undefined),
+      ),
+    );
+    expect(err).toMatchObject({
+      code: "FORBIDDEN",
+      message: "Only Admin or Head can change assigned signup subjects.",
+    });
+    mgmtErrors.push({ code: err?.code, message: err?.message });
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
+    expect(resolveCheckpointProfileLockIds).not.toHaveBeenCalled();
+    expect(lockCheckpointActorAndProfiles).not.toHaveBeenCalled();
+    expect(withAutomaticRecoveryCheckpoint).not.toHaveBeenCalled();
+    expect(lockMocks.lockStudentRequestReview).not.toHaveBeenCalled();
+  }
+  expect(mgmtErrors[0]).toEqual(mgmtErrors[1]);
+
+  // 4. Authorized HEAD calling management editStudentSignupAnswers on missing survey gets clean NOT_FOUND before checkpoint (no raw P2025)
+  vi.clearAllMocks();
+  const headProbe = makeProbeTx();
+  await expect(
+    editStudentSignupAnswers(
+      headProbe.tx,
+      "head",
+      {
+        id: "missing-survey",
+        expectedVersion: 0,
+        clientKey: "00000000-0000-4000-8000-000000000012",
+        answers: answers(),
+      },
+      { signedTicket: "ticket-1", releaseChangedAssignments: true },
+      vi.fn(async () => undefined),
+    ),
+  ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  expect(withAutomaticRecoveryCheckpoint).not.toHaveBeenCalled();
+});
+
+it("editStudentSignupAnswers rejects non-management edits when the linked tutee is INACTIVE (#1466)", async () => {
+  const row = {
+    id: "inactive-survey",
+    email: "inactive@example.test",
+    tuteeId: "tutee-inactive",
+    state: "OPEN",
+    intakeTermId: "term-active",
+    confirmedAt: new Date("2026-10-01T00:00:00Z"),
+    verificationDueAt: null,
+    currentVersion: 0,
+  };
+  const revisionCreate = vi.fn();
+  const tx = {
+    $executeRaw: vi.fn(async () => 1),
+    $queryRaw: vi.fn(async () => []),
+    user: {
+      findUnique: vi.fn(async () => ({
+        id: "owner-inactive",
+        name: "Removed Student",
+        role: "STUDENT",
+        studentId: "tutee-inactive",
+        tuteeMember: true,
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        schoolDeparture: null,
+      })),
+    },
+    studentSurvey: {
+      findUnique: vi.fn(async () => row),
+    },
+    studentProfileOwnership: {
+      findMany: vi.fn(async () => [{ tuteeId: "tutee-inactive" }]),
+    },
+    studentSignupRevision: {
+      findUnique: vi.fn(async () => null),
+      create: revisionCreate,
+    },
+    term: {
+      findUnique: vi.fn(async () => ({ active: true })),
+    },
+    tutee: {
+      findUnique: vi.fn(async () => ({ status: "INACTIVE" })),
+    },
+    participantConsolidation: {
+      findUnique: vi.fn(async () => null),
+    },
+  } as unknown as TransactionDb;
+
+  await expect(
+    editStudentSignupAnswers(tx, "owner-inactive", {
+      id: row.id,
+      expectedVersion: 0,
+      clientKey: "00000000-0000-4000-8000-000000000013",
+      answers: answers(),
+    }),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "SIGNUP_EDIT_CLOSED",
+  });
+  expect(revisionCreate).not.toHaveBeenCalled();
 });
