@@ -1112,7 +1112,48 @@ describe("tutee-excuse server reconciliation, source currency, and double-award 
           return [{ id }];
         },
       ),
+      sessionPlanCohort: {
+        findUnique: vi.fn(async () => ({
+          id: "cohort-1",
+          version: 1,
+          participants: [
+            {
+              id: "part-a",
+              tuteeId: "tutee-a",
+              status: "SCHEDULED",
+              tutee: { id: "tutee-a", status: "OPTED_OUT", englishName: "Alice" },
+            },
+          ],
+          tuteeExcuses: [],
+          sessions: [],
+        })),
+      },
+      sessionParticipantExecution: {
+        findUnique: vi.fn(async () => null),
+      },
       sessionPlanParticipant: {
+        findMany: vi.fn(async () => [
+          { id: "part-a", tuteeId: "tutee-a", status: "SCHEDULED" },
+        ]),
+      },
+      schoolDeparture: {
+        findUnique: vi.fn(async () => null),
+      },
+      policyDocument: {
+        findMany: vi.fn(async ({ where }: { where: { slug: string } }) => [
+          {
+            slug: where.slug,
+            locale: "en",
+            title: "Policy",
+            body: "Synthetic policy body",
+            version: "1",
+          },
+        ]),
+      },
+      policyAcceptance: {
+        findFirst: vi.fn(async () => ({ id: "acc-1" })),
+      },
+      retiredHistoryOwnership: {
         findMany: vi.fn(async () => []),
       },
       participantConsolidation: {
@@ -1124,6 +1165,12 @@ describe("tutee-excuse server reconciliation, source currency, and double-award 
       },
       tutee: {
         findUnique: vi.fn(async () => null),
+        findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => ({
+          id: where.id,
+          status: "OPTED_OUT",
+          personId: null,
+          historyIdentityRevision: 0,
+        })),
       },
       studentProfileOwnership: {
         findUnique: vi.fn(async () => null),
@@ -1131,6 +1178,7 @@ describe("tutee-excuse server reconciliation, source currency, and double-award 
       },
       historyRowOwnership: {
         findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
       },
       personCombineReceipt: {
         findMany: vi.fn(async () => []),
@@ -1169,16 +1217,22 @@ describe("tutee-excuse server reconciliation, source currency, and double-award 
         ),
       },
       user: {
-        // VIEWER role satisfies ownedStudentIds (via studentId) while exiting with FORBIDDEN in assertLiveActorAccount right after lockExcuseMutationEntry.
+        // Eligible tutee scheduled on cohort-1 passes pre-lock authorization, acquires
+        // the full canonical lock chain, and exits cleanly on inactive liveTutee right after locks.
         findUnique: vi.fn(async () => ({
           id: "actor-1",
-          role: "VIEWER",
+          role: "STUDENT",
           studentId: "tutee-a",
-          tuteeMember: false,
+          tuteeMember: true,
           suspendedAt: null,
           mergedIntoId: null,
           recoveryVoidedAt: null,
         })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "actor-1",
+          mergedIntoId: null,
+        })),
+        findMany: vi.fn(async () => []),
       },
     };
 
@@ -1194,7 +1248,7 @@ describe("tutee-excuse server reconciliation, source currency, and double-award 
         },
         new Date("2026-10-26T00:00:00Z"),
       ),
-    ).rejects.toThrow("cannot update session absences");
+    ).rejects.toThrow("Only active tutees can excuse a scheduled session.");
 
     const planningIdx = events.indexOf("lock:session-planning");
     expect(planningIdx).toBeGreaterThanOrEqual(0);
@@ -2599,5 +2653,201 @@ describe("tutee excuse server lifecycle, auth/lock ordering, refresh boundary, r
       code: "CONFLICT",
       message: "The session changed. Reload before continuing.",
     });
+  });
+
+  it("#1458: excuseTuteeSession and cancelTuteeSessionExcuse return uniform NOT_FOUND with zero locks for nonexistent vs foreign cohorts and block TOCTOU participant removal", async () => {
+    const now = new Date("2026-10-10T10:00:00+08:00");
+    const f = createStatefulExcuseDb();
+
+    // Seed an unrelated active tutee with accepted tutee-policy who is NOT on victim cohorts.
+    f.users.set("user-tutee-foreign", {
+      id: "user-tutee-foreign",
+      role: "STUDENT",
+      tutorId: null,
+      studentId: "tutee-foreign",
+      tuteeMember: true,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      email: "foreign@example.test",
+    });
+    f.tutees.set("tutee-foreign", {
+      id: "tutee-foreign",
+      status: "ACTIVE",
+      englishName: "Foreign Learner",
+    });
+    f.policies.add("user-tutee-foreign:tutee-policy");
+
+    f.addCohort("cohort-active", "2026-10-15", { version: 3 });
+    f.addCohort("cohort-cancelled", "2026-10-16", {
+      cohortStatus: "CANCELLED",
+      participantStatus: "CANCELLED",
+      version: 2,
+    });
+    f.addCohort("cohort-suppressed", "2026-10-17", { version: 1 });
+    f.cohorts.get("cohort-suppressed")!.refreshSuppressed = true;
+    f.addCohort("cohort-recorded", "2026-10-18", { version: 1 });
+    f.sessionTutees.push({
+      tuteeId: "tutee-1",
+      status: "PRESENT",
+      session: {
+        id: "sess-rec-1",
+        mergeGroupId: null,
+        planningCohortId: "cohort-recorded",
+        tutorStatus: "PRESENT",
+      },
+    });
+    f.excuses.set("excuse-active", {
+      id: "excuse-active",
+      cohortId: "cohort-active",
+      tuteeId: "tutee-1",
+      submittedById: "user-tutee-1",
+      status: "EXCUSED",
+      isLate: false,
+      reason: "Existing excuse",
+      submittedAt: now,
+      reviewedAt: null,
+      reviewedById: null,
+      reviewNote: null,
+      cancelledAt: null,
+      version: 2,
+    });
+
+    const foreignTutee = { id: "user-tutee-foreign" };
+    const captureError = async (fn: () => Promise<unknown>) => {
+      f.locks.length = 0;
+      try {
+        await fn();
+      } catch (err) {
+        const trpc = err as { code?: string; message?: string };
+        return {
+          code: trpc.code ?? "",
+          message: trpc.message ?? "",
+          locks: [...f.locks],
+        };
+      }
+      throw new Error("Expected probe to reject");
+    };
+
+    const cohortProbes = [
+      "cohort-does-not-exist",
+      "cohort-active",
+      "cohort-cancelled",
+      "cohort-suppressed",
+      "cohort-recorded",
+    ];
+
+    const excuseResults = [];
+    for (const cohortId of cohortProbes) {
+      excuseResults.push(
+        await captureError(() =>
+          excuseTuteeSession(
+            f.db,
+            foreignTutee,
+            {
+              cohortId,
+              reason: "Probe",
+              expectedCohortVersion: 999,
+              expectedExcuseVersion: null,
+            },
+            now,
+          ),
+        ),
+      );
+    }
+    for (const res of excuseResults) {
+      expect(res).toEqual({
+        code: "NOT_FOUND",
+        message: "Scheduled session not found.",
+        locks: [],
+      });
+    }
+
+    const cancelResults = [];
+    for (const cohortId of cohortProbes) {
+      cancelResults.push(
+        await captureError(() =>
+          cancelTuteeSessionExcuse(
+            f.db,
+            foreignTutee,
+            {
+              cohortId,
+              expectedCohortVersion: 999,
+              expectedExcuseVersion: 999,
+            },
+            now,
+          ),
+        ),
+      );
+    }
+    for (const res of cancelResults) {
+      expect(res).toEqual({
+        code: "NOT_FOUND",
+        message: "Scheduled session not found.",
+        locks: [],
+      });
+    }
+
+    // TOCTOU: participant unscheduled between pre-lock gate and lock acquisition ->
+    // uniform NOT_FOUND BEFORE acquiring profile/survey/tutee locks!
+    f.locks.length = 0;
+    f.setOnBeforeLockEntry(() => {
+      f.participants.get("part-cohort-active-tutee-1")!.status = "CANCELLED";
+    });
+    await expect(
+      excuseTuteeSession(
+        f.db,
+        { id: "user-tutee-1" },
+        {
+          cohortId: "cohort-active",
+          reason: "Race",
+          expectedCohortVersion: 3,
+          expectedExcuseVersion: 2,
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Scheduled session not found.",
+    });
+    expect(
+      f.locks.some(
+        (l) =>
+          l.includes("account-profile:") ||
+          l.includes("tutee:") ||
+          l.includes("student-survey:"),
+      ),
+    ).toBe(false);
+
+    // Same TOCTOU protection for cancelTuteeSessionExcuse
+    f.participants.get("part-cohort-active-tutee-1")!.status = "SCHEDULED";
+    f.locks.length = 0;
+    f.setOnBeforeLockEntry(() => {
+      f.participants.get("part-cohort-active-tutee-1")!.status = "CANCELLED";
+    });
+    await expect(
+      cancelTuteeSessionExcuse(
+        f.db,
+        { id: "user-tutee-1" },
+        {
+          cohortId: "cohort-active",
+          expectedCohortVersion: 3,
+          expectedExcuseVersion: 2,
+        },
+        now,
+      ),
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      message: "Scheduled session not found.",
+    });
+    expect(
+      f.locks.some(
+        (l) =>
+          l.includes("account-profile:") ||
+          l.includes("tutee:") ||
+          l.includes("student-survey:"),
+      ),
+    ).toBe(false);
   });
 });
