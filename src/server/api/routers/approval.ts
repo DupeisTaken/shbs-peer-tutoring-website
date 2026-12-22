@@ -320,6 +320,7 @@ const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "tutor.decideInterview",
   "admin.reviewCard",
   "admin.decideSessionFlag",
+  "admin.createAnnouncement",
   "admin.undoAudit",
   "student.decideAppeal",
   "studentWorkflow.assign",

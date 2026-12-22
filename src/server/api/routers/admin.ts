@@ -1162,7 +1162,18 @@ export const adminRouter = createTRPCRouter({
   saveCourseGroup: adminProcedure
     .input(courseGroupInput)
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, (tx) => saveCourseGroup(tx, input)),
+      inTransaction(ctx.db, async (tx) => {
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue;
+        // avoid double-bumping UsernameNamespaceGuard (#1186) while re-checking live authority.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
+        return saveCourseGroup(tx, input);
+      }),
     ),
   reorderCatalogue: adminProcedure
     .input(
@@ -1173,9 +1184,11 @@ export const adminRouter = createTRPCRouter({
       }),
     )
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, (tx) =>
-        reorderCatalogue(tx, input.kind, input.ids, input.expectedIds),
-      ),
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        return reorderCatalogue(tx, input.kind, input.ids, input.expectedIds);
+      }),
     ),
   subjectLevels: viewerProcedure.query(({ ctx }) =>
     ctx.db.subjectLevel.findMany({
@@ -1193,6 +1206,8 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         return tx.subjectLevel.create({
           data: {
@@ -1226,6 +1241,14 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         await lockCatalogue(tx);
         const { id, expectedLevel, ...data } = input;
         if (expectedLevel) {
@@ -1272,6 +1295,8 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ id: cuid }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         if (await tx.subject.count({ where: { levelId: input.id } }))
           throw new TRPCError({
@@ -4080,6 +4105,12 @@ export const adminRouter = createTRPCRouter({
           async () => {
             // Keep status, current roster removal and audit atomic; historical assignments survive.
             await lockEntity(tx, "program:period");
+            const actor = await activeManagementActor(
+              tx,
+              ctx.session.user.id,
+              false,
+              { prelocked: true },
+            );
             await lockCatalogue(tx);
             await lockSessionPlanning(tx);
             // Acquire student-survey:* -> tutee:* / Tutee FOR UPDATE in canonical order even
@@ -4148,8 +4179,10 @@ export const adminRouter = createTRPCRouter({
               });
               await recordAudit(
                 {
-                  userId: ctx.session.user.id,
-                  userName: ctx.session.user.name,
+                  userId: actor.id,
+                  userName:
+                    actor.name ?? actor.username ?? ctx.session.user.name,
+                  role: actor.role,
                   action: `Set ${prev.englishName} to ${input.status.toLowerCase()}`,
                   entity: "Tutee",
                   entityId: input.id,
@@ -4338,6 +4371,8 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         const group = await saveCourseGroup(tx, {
           name: input.name,
           offerings: [{ baseName: input.name, levelId: input.levelId ?? null }],
@@ -4363,6 +4398,14 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         await lockCatalogue(tx);
         const before = input.expectedSubject
           ? await tx.subject.findUnique({ where: { id: input.id } })
@@ -4393,6 +4436,8 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ id: cuid }))
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         return tx.subject.update({
           where: { id: input.id },
@@ -4420,6 +4465,14 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         await lockCatalogue(tx);
         const uniqueIds = [...new Set(input.ids)];
         const variants = await tx.subject.findMany({
@@ -4464,7 +4517,11 @@ export const adminRouter = createTRPCRouter({
   importCourseGroups: adminProcedure
     .input(courseImportInput)
     .mutation(({ ctx, input }) =>
-      inTransaction(ctx.db, (tx) => importCourseGroups(tx, input)),
+      inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
+        return importCourseGroups(tx, input);
+      }),
     ),
   importSubjects: adminProcedure
     .input(
@@ -4482,6 +4539,8 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockCatalogue(tx);
         const levels = await tx.subjectLevel.findMany();
         let created = 0;
@@ -6722,6 +6781,8 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockProgramRooms(tx);
         if (input.expectedRoomIds !== undefined) {
           const rooms = await tx.room.findMany({
@@ -7535,58 +7596,76 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) => {
       // If bound to a tutor, default the label/email from that tutor for the menu.
-      let label = input.label?.trim() ? input.label.trim() : null;
-      let email = input.email?.trim() ? input.email.trim().toLowerCase() : null;
       const kind = input.kind ?? "TUTOR";
-      if (kind === "TUTOR" && input.tutorId) {
-        const tutor = await ctx.db.tutor.findUnique({
-          where: { id: input.tutorId },
-          select: { englishName: true, email: true },
-        });
-        if (!tutor)
+      const issued = await inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        if (isManagementCode(kind) && input.tutorId)
           throw new TRPCError({
-            code: "NOT_FOUND",
-            message: "Tutor not found.",
+            code: "BAD_REQUEST",
+            message: "Management invitations cannot link a tutor.",
           });
-        label ??= tutor.englishName;
-        email ??= tutor.email?.toLowerCase() ?? null;
-      }
-      if (isManagementCode(kind) && input.tutorId)
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message: "Management invitations cannot link a tutor.",
-        });
-      const result = await issueRegistrationCode({
-        email,
-        tutorId: kind === "TUTOR" ? (input.tutorId ?? null) : null,
-        kind,
-        label,
-        issuedById: ctx.session.user.id,
-        issuedByName: ctx.session.user.name,
+        let label = input.label?.trim() ? input.label.trim() : null;
+        let email = input.email?.trim()
+          ? input.email.trim().toLowerCase()
+          : null;
+        if (kind === "TUTOR" && input.tutorId) {
+          const tutor = await tx.tutor.findUnique({
+            where: { id: input.tutorId },
+            select: { englishName: true, email: true },
+          });
+          if (!tutor)
+            throw new TRPCError({
+              code: "NOT_FOUND",
+              message: "Tutor not found.",
+            });
+          label ??= tutor.englishName;
+          email ??= tutor.email?.toLowerCase() ?? null;
+        }
+        const liveActorName =
+          actor.name ?? actor.username ?? ctx.session.user.name;
+        const result = await issueRegistrationCode(
+          {
+            email,
+            tutorId: kind === "TUTOR" ? (input.tutorId ?? null) : null,
+            kind,
+            label,
+            issuedById: actor.id,
+            issuedByName: liveActorName,
+            skipLock: true,
+          },
+          tx,
+        );
+        await recordAudit(
+          {
+            userId: actor.id,
+            userName: liveActorName,
+            role: actor.role,
+            action: `Issued a registration code${label ? ` for ${label}` : ""}`,
+            entity: "RegistrationCode",
+            entityId: result.id,
+            reason: input.reason,
+          },
+          tx,
+        );
+        return { ...result, email };
       });
-      await recordAudit({
-        userId: ctx.session.user.id,
-        userName: ctx.session.user.name,
-        action: `Issued a registration code${label ? ` for ${label}` : ""}`,
-        entity: "RegistrationCode",
-        entityId: result.id,
-        reason: input.reason,
-      });
-      const emailed = email
+      // Send SMTP invitation email best-effort after commit so mail I/O never holds DB locks.
+      const emailed = issued.email
         ? await deliverRegistrationCodeEmail(
             {
-              email,
-              code: result.code,
+              email: issued.email,
+              code: issued.code,
               kind,
-              expiresAt: result.expiresAt,
+              expiresAt: issued.expiresAt,
             },
             ctx.db,
           )
         : false;
       return {
-        id: result.id,
-        code: result.code,
-        expiresAt: result.expiresAt,
+        id: issued.id,
+        code: issued.code,
+        expiresAt: issued.expiresAt,
         serverNow: new Date(),
         kind,
         emailed,
@@ -7597,16 +7676,15 @@ export const adminRouter = createTRPCRouter({
   revokeRegistrationCode: adminProcedure
     .input(z.object({ id: cuid, reason: optionalReason }))
     .mutation(async ({ ctx, input }) => {
-      return ctx.db.$transaction(async (tx) => {
-        // Redemption claims this same row. A concurrent revoke must not delete used history.
+      return inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: username-namespace -> User FOR SHARE (live actor check)
+        // -> RegistrationCode FOR UPDATE so revoked actors get FORBIDDEN without an existence oracle.
         await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
         await tx.$queryRaw`SELECT id FROM "RegistrationCode" WHERE id = ${input.id} FOR UPDATE`;
         const code = await tx.registrationCode.findUniqueOrThrow({
           where: { id: input.id },
         });
-        if (isManagementCode(code.kind)) {
-          await activeManagementActor(tx, ctx.session.user.id);
-        }
         if (code.usedAt)
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -7635,15 +7713,15 @@ export const adminRouter = createTRPCRouter({
         });
         await tx.auditLog.create({
           data: {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
+            userId: actor.id,
+            userName: actor.name ?? actor.username ?? ctx.session.user.name,
             entity: "RegistrationCode",
             entityId: code.id,
             operation: "admin.revokeRegistrationCode",
             action: "Revoked unused registration invitation",
             approvalId: approvalScope.getStore(),
             details: {
-              actorRole: ctx.session.role,
+              actorRole: actor.role,
               outcome: "APPLIED",
               kind: code.kind,
               issuedById: code.issuedById,
@@ -9387,6 +9465,10 @@ export const adminRouter = createTRPCRouter({
       // Resolve once at publication (or approval execution). Subsequent roster changes never
       // broaden readership. Tutor identities never match by mutable names or email addresses.
       return inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockEntity(tx, "announcements");
         const candidates = await announcementCandidates(tx);
         const knownIds = new Set(candidates.map((candidate) => candidate.id));
         if (
@@ -9428,7 +9510,7 @@ export const adminRouter = createTRPCRouter({
             title: input.title,
             body: input.body,
             pinned: input.pinned,
-            createdById: ctx.session.user.id,
+            createdById: actor.id,
             audienceRestricted: true,
             recipientTutorIds,
           },
@@ -9441,7 +9523,7 @@ export const adminRouter = createTRPCRouter({
         };
         const users = await tx.user.findMany({
           where: {
-            id: { not: ctx.session.user.id },
+            id: { not: actor.id },
             suspendedAt: null,
             mergedIntoId: null,
             recoveryVoidedAt: null,
@@ -9557,6 +9639,7 @@ export const adminRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         await lockUsernameNamespace(tx);
+        await activeManagementActor(tx, ctx.session.user.id);
         await lockEntity(tx, "announcements");
         const { id, expectedAnnouncement, ...rest } = input;
         if (expectedAnnouncement) {
@@ -9587,6 +9670,9 @@ export const adminRouter = createTRPCRouter({
     .input(z.object({ id: cuid }))
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockUsernameNamespace(tx);
+        const actor = await activeManagementActor(tx, ctx.session.user.id);
+        await lockEntity(tx, "announcements");
         const a = await tx.announcement.findUniqueOrThrow({
           where: { id: input.id },
           select: {
@@ -9607,8 +9693,9 @@ export const adminRouter = createTRPCRouter({
         });
         await recordAudit(
           {
-            userId: ctx.session.user.id,
-            userName: ctx.session.user.name,
+            userId: actor.id,
+            userName: actor.name ?? actor.username ?? ctx.session.user.name,
+            role: actor.role,
             action: `Deleted announcement "${a.title}"`,
             entity: "Announcement",
             entityId: a.id,

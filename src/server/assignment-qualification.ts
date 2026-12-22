@@ -8,6 +8,7 @@ import {
   isAssignmentOperation,
   isAssignableTutor,
 } from "~/lib/assignment-qualification";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { lockCatalogue } from "~/server/qualifications";
 import { type TransactionDb, lockEntity } from "~/server/transactions";
 
@@ -43,9 +44,10 @@ export async function assignmentMismatches(
   tx: TransactionDb,
   operation: string,
   value: unknown,
+  options?: { prelockedCatalogue?: boolean },
 ) {
   if (!isAssignmentOperation(operation)) return [];
-  await lockCatalogue(tx);
+  if (!options?.prelockedCatalogue) await lockCatalogue(tx);
   const input = inputShape.parse(value);
   if (operation === "admin.updatePairing") {
     const current = await tx.pairing.findUniqueOrThrow({
@@ -163,8 +165,36 @@ export async function prepareAssignmentOverride(
   operation: string,
   input: unknown,
 ) {
+  // Canonical lock order: username-namespace -> User FOR SHARE -> live staff check
+  // -> course-catalogue -> assignment-confirmation:*.
+  await lockUsernameNamespace(tx);
+  await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
+  const actor = await tx.user.findUnique({
+    where: { id: userId },
+    select: {
+      role: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+    },
+  });
+  if (
+    !actor ||
+    !["COORDINATOR", "ADMIN", "HEAD"].includes(actor.role) ||
+    actor.suspendedAt ||
+    actor.mergedIntoId ||
+    actor.recoveryVoidedAt
+  ) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: "Admin access required.",
+    });
+  }
+  await lockCatalogue(tx);
   await lockEntity(tx, `assignment-confirmation:${userId}`);
-  const mismatches = await assignmentMismatches(tx, operation, input);
+  const mismatches = await assignmentMismatches(tx, operation, input, {
+    prelockedCatalogue: true,
+  });
   // Every new opening invalidates earlier unused acknowledgements, including a cancelled popup.
   await tx.studentActionConfirmation.deleteMany({
     where: { userId, action: ACTION, usedAt: null },

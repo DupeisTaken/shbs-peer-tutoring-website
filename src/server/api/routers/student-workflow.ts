@@ -42,6 +42,8 @@ import {
   batchStudentScheduleRequestSources,
 } from "~/server/student-workflow";
 import { resendSurveyResult, surveyLimit } from "~/server/student-survey";
+import { inTransaction, lockEntity } from "~/server/transactions";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { expireStudentRequests } from "~/server/student-request-state";
 import { getSignupSettingsBundle } from "~/server/program/signup-fields";
 import { missingPhoneForStoredContact } from "~/lib/signup-contact-config";
@@ -449,25 +451,50 @@ export const studentWorkflowRouter = createTRPCRouter({
   resend: adminProcedure
     .input(z.object({ id }))
     .mutation(async ({ ctx, input }) => {
-      const row = await ctx.db.studentSurvey.findUniqueOrThrow({
-        where: { id: input.id },
-      });
-      assertRequestProcessable(row);
-      const term = await ctx.db.term.findUnique({
-        where: { id: row.intakeTermId },
-      });
-      if (
-        row.state !== "OPEN" ||
-        row.confirmedAt ||
-        !term?.active ||
-        (row.verificationDueAt && row.verificationDueAt <= new Date())
-      )
-        throw new TRPCError({
-          code: "PRECONDITION_FAILED",
-          message:
-            "Only current unverified requests can receive a signup link.",
+      // Canonical lock order: program:period -> username-namespace -> User FOR SHARE
+      // -> live staff verification before querying StudentSurvey; deliver post-commit.
+      const { email } = await inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const actor = await tx.user.findUnique({
+          where: { id: ctx.session.user.id },
+          select: {
+            role: true,
+            suspendedAt: true,
+            mergedIntoId: true,
+            recoveryVoidedAt: true,
+          },
         });
-      return resendSurveyResult(ctx.db, row.email);
+        if (
+          !actor ||
+          !["HEAD", "ADMIN", "COORDINATOR"].includes(actor.role) ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
+        const row = await tx.studentSurvey.findUniqueOrThrow({
+          where: { id: input.id },
+        });
+        assertRequestProcessable(row);
+        const term = await tx.term.findUnique({
+          where: { id: row.intakeTermId },
+        });
+        if (
+          row.state !== "OPEN" ||
+          row.confirmedAt ||
+          !term?.active ||
+          (row.verificationDueAt && row.verificationDueAt <= new Date())
+        )
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message:
+              "Only current unverified requests can receive a signup link.",
+          });
+        return { email: row.email };
+      });
+      return resendSurveyResult(ctx.db, email);
     }),
   resolveReview: adminProcedure
     .input(z.object({ id, approve: z.boolean(), ticket }))

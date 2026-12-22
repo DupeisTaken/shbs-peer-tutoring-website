@@ -12,16 +12,27 @@ function fixture(
   role: Session["role"] = "ADMIN",
   tutorId: string | null = null,
 ) {
+  const actorRow = {
+    id: "actor",
+    role,
+    tutorId,
+    suspendedAt: null,
+    name: "Test",
+    username: "test",
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    historyAccessRevision: 7,
+    tutorAccessRevoked: false,
+    schoolDeparture: null,
+    tutor: tutorId ? { status: "ACTIVE" } : null,
+  };
   const mock = {
     $executeRaw: vi.fn().mockResolvedValue(1),
+    $queryRaw: vi.fn().mockResolvedValue([{ id: "actor" }]),
     importedRecordProvenance: { findFirst: vi.fn().mockResolvedValue(null) },
     user: {
-      findUnique: vi
-        .fn()
-        .mockImplementation(() => Promise.resolve({
-          id: "actor", role, tutorId, suspendedAt: null, name: "Test",
-          mergedIntoId: null, recoveryVoidedAt: null, historyAccessRevision: 7,
-        })),
+      findUnique: vi.fn().mockImplementation(() => Promise.resolve({ ...actorRow })),
+      findUniqueOrThrow: vi.fn().mockImplementation(() => Promise.resolve({ ...actorRow })),
       findMany: vi.fn().mockResolvedValue([
         {
           id: "student-a",
@@ -36,6 +47,13 @@ function fixture(
         },
       ]),
     },
+    retiredHistoryOwnership: { findMany: vi.fn().mockResolvedValue([]) },
+    policyDocument: {
+      findMany: vi.fn().mockResolvedValue([
+        { locale: "en", title: "Tutor Policy", body: "Terms", version: "1" },
+      ]),
+    },
+    policyAcceptance: { findFirst: vi.fn().mockResolvedValue({ id: "acc-1" }) },
     tutor: {
       findUnique: vi.fn().mockResolvedValue({ status: "ACTIVE" }),
       findMany: vi.fn().mockResolvedValue([

@@ -303,9 +303,14 @@ export async function issueRegistrationCode(
     // Share the database fence with displayed invitations, even for callers that
     // issue participation codes outside a surrounding transaction.
     await lockUsernameNamespace(tx);
-    // Management invitations are durable Admin/Head authorization. Check the issuer even
-    // when called outside the admin router, and never attach participation records.
-    if (isManagementCode(opts.kind ?? "TUTOR")) {
+    const kind = opts.kind ?? "TUTOR";
+    const management = isManagementCode(kind);
+    // Management invitations always require an active Admin/Head issuer.
+    // Participation invitations (TUTOR/CREW) issued on behalf of a staff actor
+    // (issuedById present) must likewise verify live active Admin/Head authority
+    // under User FOR SHARE; system/automated promotion flows without issuedById
+    // remain permitted only for non-management kinds.
+    if (management || opts.issuedById != null) {
       if (opts.issuedById && !opts.skipLock)
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${opts.issuedById} FOR SHARE`;
       const issuer = opts.issuedById
@@ -320,9 +325,14 @@ export async function issueRegistrationCode(
       )
         throw new TRPCError({
           code: "FORBIDDEN",
-          message: "Only Admin or Head may issue management invitations.",
+          message: management
+            ? "Only Admin or Head may issue management invitations."
+            : "Administrator access required.",
         });
-      if (opts.tutorId || opts.applicationId || opts.crewApplicationId)
+      if (
+        management &&
+        (opts.tutorId || opts.applicationId || opts.crewApplicationId)
+      )
         throw new TRPCError({
           code: "BAD_REQUEST",
           message: "Management invitations cannot grant participation.",

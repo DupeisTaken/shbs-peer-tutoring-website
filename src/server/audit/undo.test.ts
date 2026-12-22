@@ -556,7 +556,7 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
     expect(ok.lockLog).toEqual([
       "lock:identity:username-namespace",
       "namespace-guard",
-      "lock:announcement:ann-1",
+      "lock:announcements",
     ]);
     expect(ok.createdAnnouncements[0]).toMatchObject({
       id: "ann-1",
