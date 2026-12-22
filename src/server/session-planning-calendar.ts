@@ -2,12 +2,13 @@ import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { Prisma } from "../../generated/prisma";
 import {
-  areAllScheduledCohortParticipantsExcused,
   computeSessionCalendarRevision,
   isParticipantEffectivelyExcused,
+  MAX_ICS_SEQUENCE,
   renderSessionCalendar,
   type SessionCalendarEvent,
 } from "~/lib/session-calendar";
+import type { TuteeExcuseStatus } from "~/lib/tutee-excuse";
 import { portalAccess } from "~/lib/portal-access";
 import { emailOrigin } from "~/server/email/urls";
 import { findAccountPolicy } from "~/server/policy-acceptance";
@@ -40,6 +41,129 @@ function latestTimestamp(base: Date, others: readonly (Date | undefined)[]) {
     }
   }
   return new Date(max);
+}
+
+export interface CalendarRecordedSessionSnapshot {
+  id: string;
+  mergeGroupId?: string | null;
+  tutorStatus?: string | null;
+  updatedAt?: Date;
+  tutees?: readonly {
+    tuteeId: string;
+    status: string;
+  }[];
+}
+
+/** Expand participant tutee IDs across active consolidation chains (including
+ * intermediate hops such as tutee1 -> tutee2 -> tutee3) so excuses and recorded
+ * SessionTutee rows match regardless of which hop in the chain they were keyed on. */
+export function expandConsolidatedTuteeIds(
+  seedIds: readonly string[],
+  consolidations: readonly { sourceId: string; targetId: string }[],
+): string[] {
+  const expanded = new Set<string>(seedIds);
+  if (expanded.size === 0 || consolidations.length === 0) {
+    return [...expanded];
+  }
+  const neighbors = new Map<string, string[]>();
+  const link = (from: string, to: string) => {
+    const list = neighbors.get(from);
+    if (list) list.push(to);
+    else neighbors.set(from, [to]);
+  };
+  for (const row of consolidations) {
+    link(row.sourceId, row.targetId);
+    link(row.targetId, row.sourceId);
+  }
+  const queue = [...expanded];
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    for (const next of neighbors.get(current) ?? []) {
+      if (!expanded.has(next)) {
+        expanded.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return [...expanded];
+}
+
+/** Tutee IDs recorded PRESENT on a held (non-TUTOR_ABSENT) session for a cohort. */
+export function recordedPresentTuteeIds(
+  sessions: readonly CalendarRecordedSessionSnapshot[],
+): Set<string> {
+  const present = new Set<string>();
+  for (const session of sessions) {
+    if (session.tutorStatus === "TUTOR_ABSENT") continue;
+    for (const row of session.tutees ?? []) {
+      if (row.status === "PRESENT") {
+        present.add(row.tuteeId);
+      }
+    }
+  }
+  return present;
+}
+
+/** True when a participant has an effective excuse on the cohort and was NOT
+ * recorded PRESENT on a held session for that cohort. */
+export function isParticipantExcusedWithoutPresentAttendance(
+  participantTuteeIds: readonly string[],
+  cohortExcuses: readonly { tuteeId: string; status: TuteeExcuseStatus }[],
+  presentTuteeIds: ReadonlySet<string>,
+): boolean {
+  if (participantTuteeIds.some((id) => presentTuteeIds.has(id))) {
+    return false;
+  }
+  return isParticipantEffectivelyExcused(participantTuteeIds, cohortExcuses);
+}
+
+/** True when a cohort has at least one scheduled participant and every scheduled
+ * participant is effectively excused without being recorded PRESENT on a held session. */
+export function areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+  scheduledParticipants: readonly { tuteeIds: readonly string[] }[],
+  cohortExcuses: readonly { tuteeId: string; status: TuteeExcuseStatus }[],
+  presentTuteeIds: ReadonlySet<string>,
+): boolean {
+  if (scheduledParticipants.length === 0) return false;
+  return scheduledParticipants.every((participant) =>
+    isParticipantExcusedWithoutPresentAttendance(
+      participant.tuteeIds,
+      cohortExcuses,
+      presentTuteeIds,
+    ),
+  );
+}
+
+/** Monotonic revision contribution from recorded attendance on a cohort.
+ * Returns 0 when no matching recorded session exists, 1 on initial recording,
+ * and strictly increments by 1 for each append-only attendance correction
+ * (keyed by primary block ID `mergeGroupId ?? id`), independent of wall-clock
+ * timestamps, sub-second quantization, or cross-server clock skew. */
+export function computeRecordedAttendanceRevision(
+  sessions: readonly CalendarRecordedSessionSnapshot[],
+  participantTuteeIds?: readonly string[],
+  correctionCountByBlockId?: ReadonlyMap<string, number>,
+): number {
+  const idSet = participantTuteeIds ? new Set(participantTuteeIds) : null;
+  const relevant = idSet
+    ? sessions.filter((session) =>
+        (session.tutees ?? []).some((row) => idSet.has(row.tuteeId)),
+      )
+    : sessions;
+  if (relevant.length === 0) return 0;
+  const blockIds = new Set(
+    relevant.map((session) => session.mergeGroupId ?? session.id),
+  );
+  let totalCorrections = 0;
+  if (correctionCountByBlockId) {
+    for (const blockId of blockIds) {
+      const count = correctionCountByBlockId.get(blockId) ?? 0;
+      if (Number.isFinite(count) && count > 0) {
+        totalCorrections += Math.floor(count);
+      }
+    }
+  }
+  return Math.min(MAX_ICS_SEQUENCE, 1 + totalCorrections);
 }
 
 async function calendarAudience(database: DomainDb, userId: string) {
@@ -245,7 +369,20 @@ export async function sessionCalendarFeed(
             orderBy: [{ startsAt: "asc" }, { id: "asc" }],
             include: {
               plan: { select: { termId: true } },
-              sessions: { select: { id: true } },
+              sessions: {
+                select: {
+                  id: true,
+                  mergeGroupId: true,
+                  tutorStatus: true,
+                  updatedAt: true,
+                  tutees: {
+                    select: {
+                      tuteeId: true,
+                      status: true,
+                    },
+                  },
+                },
+              },
               participants: {
                 where: { status: "SCHEDULED" },
                 select: { id: true, tuteeId: true, status: true },
@@ -299,7 +436,20 @@ export async function sessionCalendarFeed(
               cohort: {
                 include: {
                   plan: { select: { termId: true } },
-                  sessions: { select: { id: true } },
+                  sessions: {
+                    select: {
+                      id: true,
+                      mergeGroupId: true,
+                      tutorStatus: true,
+                      updatedAt: true,
+                      tutees: {
+                        select: {
+                          tuteeId: true,
+                          status: true,
+                        },
+                      },
+                    },
+                  },
                 },
               },
             },
@@ -382,34 +532,83 @@ export async function sessionCalendarFeed(
           ].filter((id): id is string => !!id),
         ),
       ];
-      const [rooms, cohortParticipantAuthorities, tuteeExcuses] =
-        await Promise.all([
-          roomIds.length
-            ? tx.room.findMany({
-                where: { id: { in: roomIds } },
-                select: { id: true, name: true },
-              })
-            : Promise.resolve([]),
-          cohortParticipantIds.length
-            ? tx.sessionParticipantExecution.findMany({
-                where: { participantId: { in: cohortParticipantIds } },
-                select: { participantId: true, tuteeId: true },
-              })
-            : Promise.resolve([]),
-          planIds.length
-            ? tx.sessionTuteeExcuse.findMany({
-                where: { cohort: { planId: { in: planIds } } },
-                select: {
-                  cohortId: true,
-                  tuteeId: true,
-                  status: true,
-                  version: true,
-                  updatedAt: true,
-                  cohort: { select: { planId: true } },
-                },
-              })
-            : Promise.resolve([]),
-        ]);
+      const recordedSessionBlockIds = [
+        ...new Set(
+          [
+            ...visibleCohorts.flatMap((cohort) => cohort.sessions),
+            ...visibleParticipants.flatMap(
+              (participant) => participant.cohort?.sessions ?? [],
+            ),
+          ].map((session) => session.mergeGroupId ?? session.id),
+        ),
+      ];
+      const [
+        rooms,
+        cohortParticipantAuthorities,
+        tuteeExcuses,
+        attendanceCorrectionLogs,
+        tuteeConsolidations,
+      ] = await Promise.all([
+        roomIds.length
+          ? tx.room.findMany({
+              where: { id: { in: roomIds } },
+              select: { id: true, name: true },
+            })
+          : Promise.resolve([]),
+        cohortParticipantIds.length
+          ? tx.sessionParticipantExecution.findMany({
+              where: { participantId: { in: cohortParticipantIds } },
+              select: { participantId: true, tuteeId: true },
+            })
+          : Promise.resolve([]),
+        planIds.length
+          ? tx.sessionTuteeExcuse.findMany({
+              where: { cohort: { planId: { in: planIds } } },
+              select: {
+                cohortId: true,
+                tuteeId: true,
+                status: true,
+                version: true,
+                updatedAt: true,
+                cohort: { select: { planId: true } },
+              },
+            })
+          : Promise.resolve([]),
+        recordedSessionBlockIds.length &&
+        typeof tx.auditLog?.findMany === "function"
+          ? tx.auditLog.findMany({
+              where: {
+                entity: "Session",
+                operation: "corrections.correctAttendance",
+                entityId: { in: recordedSessionBlockIds },
+              },
+              select: {
+                entityId: true,
+                createdAt: true,
+              },
+            })
+          : Promise.resolve([]),
+        (visibleCohorts.length || visibleParticipants.length) &&
+        typeof tx.participantConsolidation?.findMany === "function"
+          ? tx.participantConsolidation.findMany({
+              where: { kind: "TUTEE", active: true },
+              select: { sourceId: true, targetId: true },
+            })
+          : Promise.resolve([]),
+      ]);
+      const correctionCountByBlockId = new Map<string, number>();
+      const latestCorrectionAtByBlockId = new Map<string, Date>();
+      for (const entry of attendanceCorrectionLogs) {
+        if (!entry.entityId) continue;
+        correctionCountByBlockId.set(
+          entry.entityId,
+          (correctionCountByBlockId.get(entry.entityId) ?? 0) + 1,
+        );
+        const existing = latestCorrectionAtByBlockId.get(entry.entityId);
+        if (!existing || entry.createdAt.getTime() > existing.getTime()) {
+          latestCorrectionAtByBlockId.set(entry.entityId, entry.createdAt);
+        }
+      }
       for (const mapping of cohortParticipantAuthorities) {
         participantAuthorityById.set(mapping.participantId, mapping.tuteeId);
       }
@@ -434,38 +633,57 @@ export async function sessionCalendarFeed(
       const events: SessionCalendarEvent[] = visibleCohorts.map((cohort) => {
         const refreshSchedule = refreshSchedules.get(cohort.plan.termId);
         const cohortExcuses = excusesByCohortId.get(cohort.id) ?? [];
+        const presentTuteeIds = recordedPresentTuteeIds(cohort.sessions);
+        const attendanceRevision = computeRecordedAttendanceRevision(
+          cohort.sessions,
+          undefined,
+          correctionCountByBlockId,
+        );
+        const cohortCorrectionDates = [
+          ...new Set(
+            cohort.sessions.map((session) => session.mergeGroupId ?? session.id),
+          ),
+        ].map((blockId) => latestCorrectionAtByBlockId.get(blockId));
         const scheduledParticipants = (cohort.participants ?? [])
           .filter((participant) => participant.status === "SCHEDULED")
           .map((participant) => {
             const authorityTuteeId = participantAuthorityById.get(
               participant.id,
             );
+            const seedIds =
+              authorityTuteeId && authorityTuteeId !== participant.tuteeId
+                ? [participant.tuteeId, authorityTuteeId]
+                : [participant.tuteeId];
             return {
-              tuteeIds:
-                authorityTuteeId && authorityTuteeId !== participant.tuteeId
-                  ? [participant.tuteeId, authorityTuteeId]
-                  : [participant.tuteeId],
+              tuteeIds: expandConsolidatedTuteeIds(seedIds, tuteeConsolidations),
             };
           });
-        const allTuteesExcused = areAllScheduledCohortParticipantsExcused(
-          scheduledParticipants,
-          cohortExcuses,
-        );
+        const allTuteesExcused =
+          areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+            scheduledParticipants,
+            cohortExcuses,
+            presentTuteeIds,
+          );
         return {
           uid: `cohort-${cohort.id}@shbs-session`,
           // Source versions also advance before maintenance catches up; cancellation,
-          // excuse transitions, or replacement never send an older SEQUENCE for the
-          // same stable UID.
+          // excuse transitions, recorded attendance, or replacement never send an
+          // older SEQUENCE for the same stable UID.
           revision: computeSessionCalendarRevision({
             baseVersion: cohort.version,
             refreshVersion: refreshSchedule?.version ?? 0,
-            excuseVersions: cohortExcuses.map((excuse) => excuse.version),
+            excuseVersions: [
+              ...cohortExcuses.map((excuse) => excuse.version),
+              ...(attendanceRevision > 0 ? [attendanceRevision] : []),
+            ],
           }),
           startsAt: cohort.startsAt,
           endsAt: cohort.endsAt,
           updatedAt: latestTimestamp(cohort.updatedAt, [
             refreshSchedule?.updatedAt,
             ...cohortExcuses.map((excuse) => excuse.updatedAt),
+            ...cohort.sessions.map((session) => session.updatedAt),
+            ...cohortCorrectionDates,
           ]),
           cancelled:
             cohort.status === "CANCELLED" ||
@@ -488,15 +706,38 @@ export async function sessionCalendarFeed(
           continue;
         const refreshSchedule = refreshSchedules.get(cohort.plan.termId);
         const authorityTuteeId = participantAuthorityById.get(participant.id);
-        const participantTuteeIds =
+        const seedTuteeIds =
           authorityTuteeId && authorityTuteeId !== participant.tuteeId
             ? [participant.tuteeId, authorityTuteeId]
             : [participant.tuteeId];
+        const participantTuteeIds = expandConsolidatedTuteeIds(
+          seedTuteeIds,
+          tuteeConsolidations,
+        );
         const participantTuteeIdSet = new Set(participantTuteeIds);
         const cohortExcuses = excusesByCohortId.get(cohort.id) ?? [];
-        const participantExcused = isParticipantEffectivelyExcused(
+        const presentTuteeIds = recordedPresentTuteeIds(cohort.sessions);
+        const participantExcused = isParticipantExcusedWithoutPresentAttendance(
           participantTuteeIds,
           cohortExcuses,
+          presentTuteeIds,
+        );
+        const participantSessions = cohort.sessions.filter((session) =>
+          (session.tutees ?? []).some((row) =>
+            participantTuteeIdSet.has(row.tuteeId),
+          ),
+        );
+        const participantCorrectionDates = [
+          ...new Set(
+            participantSessions.map(
+              (session) => session.mergeGroupId ?? session.id,
+            ),
+          ),
+        ].map((blockId) => latestCorrectionAtByBlockId.get(blockId));
+        const attendanceRevision = computeRecordedAttendanceRevision(
+          cohort.sessions,
+          participantTuteeIds,
+          correctionCountByBlockId,
         );
         // Retain excuse version contributions across every cohort in the same plan so
         // moving/splitting a participant onto a fresh cohort never regresses SEQUENCE.
@@ -508,9 +749,10 @@ export async function sessionCalendarFeed(
           revision: computeSessionCalendarRevision({
             baseVersion: participant.version,
             refreshVersion: refreshSchedule?.version ?? 0,
-            excuseVersions: participantPlanExcuses.map(
-              (excuse) => excuse.version,
-            ),
+            excuseVersions: [
+              ...participantPlanExcuses.map((excuse) => excuse.version),
+              ...(attendanceRevision > 0 ? [attendanceRevision] : []),
+            ],
           }),
           startsAt: cohort.startsAt,
           endsAt: cohort.endsAt,
@@ -518,6 +760,8 @@ export async function sessionCalendarFeed(
             cohort.updatedAt,
             refreshSchedule?.updatedAt,
             ...participantPlanExcuses.map((excuse) => excuse.updatedAt),
+            ...participantSessions.map((session) => session.updatedAt),
+            ...participantCorrectionDates,
           ]),
           cancelled:
             participant.status === "CANCELLED" ||

@@ -121,7 +121,10 @@ import {
   baselineCalendarWeekday,
   timetableWeekdayMatchesPlan,
 } from "~/server/session-planning/room-occupancy";
-import { expectedAssignmentRoster } from "~/server/session-planning";
+import {
+  expectedAssignmentRoster,
+  resolveSessionNoticeSubjectLabel,
+} from "~/server/session-planning";
 import {
   findParticipantScheduleConflict,
   resolvePairingGroupPrimaryAfterRemoval,
@@ -228,9 +231,19 @@ import {
   WRITE_METHODS,
 } from "~/server/realtime/model-channels";
 import {
+  areAllScheduledParticipantsExcusedWithoutPresentAttendance,
+  computeRecordedAttendanceRevision,
+  expandConsolidatedTuteeIds,
+  isParticipantExcusedWithoutPresentAttendance,
+  recordedPresentTuteeIds,
+  type CalendarRecordedSessionSnapshot,
+} from "~/server/session-planning-calendar";
+import {
+  canDeliverSessionNoticeToAccount,
   resolveSessionNoticeDestination,
   resolveSessionNoticeRecipientRole,
   resolveSessionPlanningWakeAfterTick,
+  type SessionNoticeRecipientRole,
 } from "~/server/session-planning-delivery";
 import {
   SESSION_NOTICE_PRIORITY,
@@ -251,6 +264,9 @@ import {
 } from "~/server/session-planning/participants";
 import {
   capturePublicationNotice,
+  queuePublicationNotices,
+  type PublicationAssignmentSubject,
+  type PublicationContinuationMember,
   type PublicationNoticeInput,
 } from "~/server/session-planning/publication-notices";
 import {
@@ -2786,6 +2802,109 @@ describe("7. Tutoring pause policy history & session notice copy sanitization (b
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("sessionNoticeContext and sessionPlanningNoticeCopy interpolate arbitrary responseWindowHours (1..168) across all 4 auto-accept/actionable templates with default-24 fallback (#1464)", () => {
+    const validHoursArb = fc.integer({
+      min: PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.min,
+      max: PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.max,
+    });
+    const invalidHoursArb = fc.oneof(
+      fc.constant(0),
+      fc.integer({ min: -100, max: -1 }),
+      fc.integer({
+        min: PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.max + 1,
+        max: 500,
+      }),
+      fc.constant(1.5),
+      fc.constant(Number.NaN),
+      fc.constant(Number.POSITIVE_INFINITY),
+      fc.constant("24" as unknown as number),
+      fc.constant(null as unknown as number),
+    );
+    const templateCaseArb = fc.constantFrom(
+      { event: "response_autoaccepted", baseContext: { kind: "CANCEL" } },
+      { event: "response_autoaccepted", baseContext: {} },
+      { event: "autoaccepted", baseContext: {} },
+      {
+        event: "proposed",
+        baseContext: { isActionable: true, requiresExplicitAcceptance: false },
+      },
+      {
+        event: "countered",
+        baseContext: { isActionable: true, requiresExplicitAcceptance: false },
+      },
+      {
+        event: "cancellation_proposed",
+        baseContext: { isActionable: true, requiresExplicitAcceptance: false },
+      },
+    );
+
+    fc.assert(
+      fc.property(
+        validHoursArb,
+        validHoursArb,
+        invalidHoursArb,
+        templateCaseArb,
+        fc.constantFrom<"en" | "zh">("en", "zh"),
+        (ctxHours, fallbackHours, badHours, tpl, locale) => {
+          const defaultHours =
+            DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours;
+          expect(
+            sessionNoticeContext({ responseWindowHours: ctxHours })
+              .responseWindowHours,
+          ).toBe(ctxHours);
+          expect(
+            sessionNoticeContext({ responseWindowHours: badHours })
+              .responseWindowHours,
+          ).toBeUndefined();
+
+          const expectedPattern = (h: number) =>
+            locale === "en"
+              ? new RegExp(`(?<!\\d)${h}-hour`)
+              : new RegExp(`(?<!\\d)${h} 小时`);
+
+          // 1. Valid context.responseWindowHours wins over fallback arg.
+          const fromContext = sessionPlanningNoticeCopy(
+            tpl.event,
+            { ...tpl.baseContext, responseWindowHours: ctxHours },
+            false,
+            locale,
+            fallbackHours,
+          );
+          expect(fromContext.text).toMatch(expectedPattern(ctxHours));
+          if (ctxHours !== defaultHours) {
+            expect(fromContext.text).not.toMatch(expectedPattern(defaultHours));
+          }
+
+          // 2. Omitted/invalid context.responseWindowHours uses valid 5th arg.
+          const fromFallback = sessionPlanningNoticeCopy(
+            tpl.event,
+            { ...tpl.baseContext, responseWindowHours: badHours },
+            false,
+            locale,
+            fallbackHours,
+          );
+          expect(fromFallback.text).toMatch(expectedPattern(fallbackHours));
+          if (fallbackHours !== defaultHours) {
+            expect(fromFallback.text).not.toMatch(
+              expectedPattern(defaultHours),
+            );
+          }
+
+          // 3. Both omitted/invalid fall back cleanly to default 24.
+          const fromDefault = sessionPlanningNoticeCopy(
+            tpl.event,
+            { ...tpl.baseContext, responseWindowHours: badHours },
+            false,
+            locale,
+            badHours,
+          );
+          expect(fromDefault.text).toMatch(expectedPattern(defaultHours));
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });
@@ -5940,6 +6059,420 @@ describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar
     );
   });
 
+  it("recorded PRESENT attendance on held sessions overrides effective excuses for single/multi-tutee cohorts while TUTOR_ABSENT never un-cancels (#1456)", () => {
+    const tuteeIdArb = fc.constantFrom(
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "e1",
+      "e2",
+      "e3",
+      "e4",
+    );
+    const tutorStatusArb = fc.constantFrom(
+      "PRESENT",
+      "RESCHEDULED",
+      "EXTRA",
+      "TUTOR_ABSENT",
+      null,
+      undefined,
+    );
+    const attendanceStatusArb = fc.constantFrom(
+      "PRESENT",
+      "EXCUSED_ABSENT",
+      "UNEXCUSED_ABSENT",
+    );
+    const sessionSnapArb: fc.Arbitrary<CalendarRecordedSessionSnapshot> =
+      fc.record({
+        id: safeIdArb(2, 10),
+        tutorStatus: tutorStatusArb,
+        tutees: fc.array(
+          fc.record({
+            tuteeId: tuteeIdArb,
+            status: attendanceStatusArb,
+          }),
+          { maxLength: 6 },
+        ),
+      });
+    const participantSpecArb = fc.record({
+      orig: fc.constantFrom("t1", "t2", "t3", "t4"),
+      exec: fc.option(fc.constantFrom("e1", "e2", "e3", "e4"), { nil: null }),
+    });
+    const excuseRowArb = fc.record({
+      tuteeId: tuteeIdArb,
+      status: excuseStatusArb,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(participantSpecArb, { maxLength: 5 }),
+        fc.array(excuseRowArb, { maxLength: 8 }),
+        fc.array(sessionSnapArb, { maxLength: 5 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 16,
+          maxLength: 16,
+        }),
+        (participantSpecs, cohortExcuses, sessions, permKeys) => {
+          const presentIds = recordedPresentTuteeIds(sessions);
+          const presentIdsPerm = recordedPresentTuteeIds(
+            permuteWithKeys(sessions, permKeys),
+          );
+          expect(presentIdsPerm).toEqual(presentIds);
+
+          // Held sessions contribute PRESENT tutee IDs; TUTOR_ABSENT never does.
+          const expectedPresent = new Set<string>();
+          for (const session of sessions) {
+            if (session.tutorStatus === "TUTOR_ABSENT") continue;
+            for (const row of session.tutees ?? []) {
+              if (row.status === "PRESENT") {
+                expectedPresent.add(row.tuteeId);
+              }
+            }
+          }
+          expect(presentIds).toEqual(expectedPresent);
+
+          const scheduled = participantSpecs.map((spec) => ({
+            tuteeIds: spec.exec ? [spec.orig, spec.exec] : [spec.orig],
+          }));
+
+          for (const participant of scheduled) {
+            const attended = participant.tuteeIds.some((id) =>
+              presentIds.has(id),
+            );
+            const excusedWithoutPresent =
+              isParticipantExcusedWithoutPresentAttendance(
+                participant.tuteeIds,
+                cohortExcuses,
+                presentIds,
+              );
+            if (attended) {
+              expect(excusedWithoutPresent).toBe(false);
+            } else {
+              expect(excusedWithoutPresent).toBe(
+                isParticipantEffectivelyExcused(
+                  participant.tuteeIds,
+                  cohortExcuses,
+                ),
+              );
+            }
+          }
+
+          const allExcused =
+            areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+              scheduled,
+              cohortExcuses,
+              presentIds,
+            );
+          const allExcusedPerm =
+            areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+              permuteWithKeys(scheduled, permKeys),
+              permuteWithKeys(cohortExcuses, permKeys),
+              presentIds,
+            );
+          expect(allExcusedPerm).toBe(allExcused);
+
+          if (scheduled.length === 0) {
+            expect(allExcused).toBe(false);
+          } else {
+            const anyScheduledPresent = scheduled.some((p) =>
+              p.tuteeIds.some((id) => presentIds.has(id)),
+            );
+            if (anyScheduledPresent) {
+              expect(allExcused).toBe(false);
+            }
+            const expectedAllExcused = scheduled.every(
+              (p) =>
+                !p.tuteeIds.some((id) => presentIds.has(id)) &&
+                isParticipantEffectivelyExcused(p.tuteeIds, cohortExcuses),
+            );
+            expect(allExcused).toBe(expectedAllExcused);
+          }
+
+          // Unscheduled peer PRESENT rows never alter scheduled cohort outcome.
+          const withPeerPresent = new Set(presentIds);
+          withPeerPresent.add("unscheduled-peer");
+          expect(
+            areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+              scheduled,
+              cohortExcuses,
+              withPeerPresent,
+            ),
+          ).toBe(allExcused);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("computeRecordedAttendanceRevision and expandConsolidatedTuteeIds preserve peer isolation, merge-block deduplication, cycle-safe multi-hop closure, and strict clock-independent RFC 5545 SEQUENCE monotonicity (#1456)", () => {
+    const correctionStepArb = fc.record({
+      clockDeltaSec: fc.integer({ min: -300, max: 3600 }),
+      tuteeAStatus: fc.constantFrom("PRESENT", "EXCUSED_ABSENT", "UNEXCUSED_ABSENT"),
+      tuteeBStatus: fc.constantFrom("PRESENT", "EXCUSED_ABSENT", "UNEXCUSED_ABSENT"),
+      tutorStatus: fc.constantFrom("PRESENT", "RESCHEDULED", "TUTOR_ABSENT"),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 10 }),
+        fc.integer({ min: 0, max: 5 }),
+        fc.constantFrom<TuteeExcuseStatus>("EXCUSED", "APPROVED"),
+        fc.boolean(),
+        fc.array(correctionStepArb, { minLength: 1, maxLength: 6 }),
+        (baseVersion, refreshVersion, excuseStatus, useExecId, steps) => {
+          const tuteeAIds = useExecId ? ["orig-a", "exec-a"] : ["orig-a"];
+          const tuteeBIds = ["orig-b"];
+          const scheduled = [{ tuteeIds: tuteeAIds }, { tuteeIds: tuteeBIds }];
+          const cohortExcuses = [
+            { tuteeId: useExecId ? "exec-a" : "orig-a", status: excuseStatus, version: 1 },
+            { tuteeId: "orig-b", status: excuseStatus, version: 1 },
+          ];
+
+          const startsAt = new Date("2026-11-10T07:00:00Z");
+          const endsAt = new Date("2026-11-10T07:45:00Z");
+          const createdAt = new Date("2026-11-10T08:00:00Z");
+
+          const buildState = (
+            sessions: readonly CalendarRecordedSessionSnapshot[],
+            correctionCountByBlockId: ReadonlyMap<string, number>,
+            at: Date,
+          ) => {
+            const presentIds = recordedPresentTuteeIds(sessions);
+            const tutorAttendanceRev = computeRecordedAttendanceRevision(
+              sessions,
+              undefined,
+              correctionCountByBlockId,
+            );
+            const tuteeAAttendanceRev = computeRecordedAttendanceRevision(
+              sessions,
+              tuteeAIds,
+              correctionCountByBlockId,
+            );
+            const tuteeBAttendanceRev = computeRecordedAttendanceRevision(
+              sessions,
+              tuteeBIds,
+              correctionCountByBlockId,
+            );
+            const tutorRev = computeSessionCalendarRevision({
+              baseVersion,
+              refreshVersion,
+              excuseVersions: [
+                ...cohortExcuses.map((e) => e.version),
+                ...(tutorAttendanceRev > 0 ? [tutorAttendanceRev] : []),
+              ],
+            });
+            const tuteeARev = computeSessionCalendarRevision({
+              baseVersion,
+              refreshVersion,
+              excuseVersions: [
+                cohortExcuses[0]!.version,
+                ...(tuteeAAttendanceRev > 0 ? [tuteeAAttendanceRev] : []),
+              ],
+            });
+            const tuteeBRev = computeSessionCalendarRevision({
+              baseVersion,
+              refreshVersion,
+              excuseVersions: [
+                cohortExcuses[1]!.version,
+                ...(tuteeBAttendanceRev > 0 ? [tuteeBAttendanceRev] : []),
+              ],
+            });
+            return {
+              tutorRev,
+              tuteeARev,
+              tuteeBRev,
+              tutorCancelled:
+                areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+                  scheduled,
+                  cohortExcuses,
+                  presentIds,
+                ),
+              tuteeACancelled: isParticipantExcusedWithoutPresentAttendance(
+                tuteeAIds,
+                cohortExcuses,
+                presentIds,
+              ),
+              tuteeBCancelled: isParticipantExcusedWithoutPresentAttendance(
+                tuteeBIds,
+                cohortExcuses,
+                presentIds,
+              ),
+              ics: renderSessionCalendar([
+                {
+                  uid: "cohort-c1@shbs-session",
+                  revision: tutorRev,
+                  startsAt,
+                  endsAt,
+                  updatedAt: at,
+                  cancelled:
+                    areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+                      scheduled,
+                      cohortExcuses,
+                      presentIds,
+                    ),
+                },
+                {
+                  uid: "commitment-pa@shbs-session",
+                  revision: tuteeARev,
+                  startsAt,
+                  endsAt,
+                  updatedAt: at,
+                  cancelled: isParticipantExcusedWithoutPresentAttendance(
+                    tuteeAIds,
+                    cohortExcuses,
+                    presentIds,
+                  ),
+                },
+              ]),
+            };
+          };
+
+          // Phase 1: Both tutees excused, no recorded session yet -> CANCELLED
+          const excusedState = buildState(
+            [],
+            new Map(),
+            new Date("2026-11-09T12:00:00Z"),
+          );
+          expect(excusedState.tutorCancelled).toBe(true);
+          expect(excusedState.tuteeACancelled).toBe(true);
+          expect(excusedState.tuteeBCancelled).toBe(true);
+          expect(computeRecordedAttendanceRevision([])).toBe(0);
+
+          // Phase 2: Initial recording with merged primary+sibling block for Tutee A only
+          const initialSessions: CalendarRecordedSessionSnapshot[] = [
+            {
+              id: "sess-a",
+              mergeGroupId: "sess-a",
+              tutorStatus: "PRESENT",
+              updatedAt: new Date(createdAt.getTime() + 45),
+              tutees: [
+                {
+                  tuteeId: useExecId ? "exec-a" : "orig-a",
+                  status: "PRESENT",
+                },
+              ],
+            },
+            {
+              id: "sess-a-sib",
+              mergeGroupId: "sess-a",
+              tutorStatus: "PRESENT",
+              updatedAt: new Date(createdAt.getTime() + 50),
+              tutees: [
+                {
+                  tuteeId: useExecId ? "exec-a" : "orig-a",
+                  status: "PRESENT",
+                },
+              ],
+            },
+          ];
+          const recordedState = buildState(
+            initialSessions,
+            new Map(),
+            createdAt,
+          );
+          expect(recordedState.tutorCancelled).toBe(false);
+          expect(recordedState.tuteeACancelled).toBe(false);
+          expect(recordedState.tuteeBCancelled).toBe(true);
+          expect(recordedState.tutorRev).toBe(excusedState.tutorRev + 1);
+          expect(recordedState.tuteeARev).toBe(excusedState.tuteeARev + 1);
+          // Peer isolation: Tutee B has no row in sess-a, so Tutee B's revision does not change
+          expect(recordedState.tuteeBRev).toBe(excusedState.tuteeBRev);
+          expect(recordedState.ics).toContain("STATUS:CONFIRMED\r\n");
+
+          // Phase 3: Append-only corrections strictly increment SEQUENCE by 1 per correction
+          // regardless of rapid sub-second updates or backwards clock skew, deduplicating merged blocks.
+          let prev = recordedState;
+          let correctionCount = 0;
+          for (const step of steps) {
+            correctionCount += 1;
+            const updatedAt = new Date(
+              createdAt.getTime() + step.clockDeltaSec * 1000,
+            );
+            const corrected: CalendarRecordedSessionSnapshot[] = [
+              {
+                id: "sess-a",
+                mergeGroupId: "sess-a",
+                tutorStatus: step.tutorStatus,
+                updatedAt,
+                tutees: [
+                  {
+                    tuteeId: useExecId ? "exec-a" : "orig-a",
+                    status: step.tuteeAStatus,
+                  },
+                  { tuteeId: "orig-b", status: step.tuteeBStatus },
+                ],
+              },
+              {
+                id: "sess-a-sib",
+                mergeGroupId: "sess-a",
+                tutorStatus: step.tutorStatus,
+                updatedAt,
+                tutees: [
+                  {
+                    tuteeId: useExecId ? "exec-a" : "orig-a",
+                    status: step.tuteeAStatus,
+                  },
+                  { tuteeId: "orig-b", status: step.tuteeBStatus },
+                ],
+              },
+            ];
+            const counts = new Map([["sess-a", correctionCount]]);
+            const next = buildState(corrected, counts, updatedAt);
+            expect(next.tutorRev).toBe(prev.tutorRev + 1);
+            expect(next.tuteeARev).toBe(prev.tuteeARev + 1);
+            expect(next.tuteeBRev).toBeGreaterThan(prev.tuteeBRev);
+            expect(next.tutorRev).toBeLessThanOrEqual(MAX_ICS_SEQUENCE);
+            expect(next.tuteeARev).toBeLessThanOrEqual(MAX_ICS_SEQUENCE);
+            expect(next.tuteeBRev).toBeLessThanOrEqual(MAX_ICS_SEQUENCE);
+
+            const held = step.tutorStatus !== "TUTOR_ABSENT";
+            expect(next.tuteeACancelled).toBe(
+              !(held && step.tuteeAStatus === "PRESENT"),
+            );
+            expect(next.tuteeBCancelled).toBe(
+              !(held && step.tuteeBStatus === "PRESENT"),
+            );
+            expect(next.tutorCancelled).toBe(
+              next.tuteeACancelled && next.tuteeBCancelled,
+            );
+            prev = next;
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Cycle-safe multi-hop consolidation closure invariants
+    const nodeArb = fc.constantFrom("n1", "n2", "n3", "n4", "n5", "n6");
+    fc.assert(
+      fc.property(
+        fc.array(nodeArb, { maxLength: 3 }),
+        fc.array(fc.record({ sourceId: nodeArb, targetId: nodeArb }), {
+          maxLength: 8,
+        }),
+        (seeds, edges) => {
+          const expanded = new Set(expandConsolidatedTuteeIds(seeds, edges));
+          for (const seed of seeds) {
+            expect(expanded.has(seed)).toBe(true);
+          }
+          // Closure property: no edge crosses between expanded and unexpanded
+          for (const edge of edges) {
+            expect(expanded.has(edge.sourceId)).toBe(
+              expanded.has(edge.targetId),
+            );
+          }
+          // Idempotence
+          const twice = new Set(
+            expandConsolidatedTuteeIds([...expanded], edges),
+          );
+          expect(twice).toEqual(expanded);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
   it("classifies early-recorded sessions out of Upcoming, into History, and deep-links every cohort to a view where it is visible", () => {
     const statusArb = fc.constantFrom("SCHEDULED", "RECORDED", "CANCELLED");
     const dayKeyArb = fc.integer({ min: 1, max: 28 }).map(
@@ -6002,6 +6535,353 @@ describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("canDeliverSessionNoticeToAccount enforces unconditional participation and role-appropriate consent across all account states and transfer dedupe suffixes (#1457)", () => {
+    const accountRoleArb = fc.constantFrom(
+      "HEAD",
+      "ADMIN",
+      "COORDINATOR",
+      "TUTOR",
+      "STUDENT",
+      "CREW",
+      "VIEWER",
+    );
+    const tutorStatusArb = fc.constantFrom(
+      "ACTIVE",
+      "OPTED_OUT",
+      "ARCHIVED",
+      "PENDING",
+      null,
+    );
+    const noticeRoleArb = fc.constantFrom<SessionNoticeRecipientRole | null>(
+      "tutor",
+      "tutee",
+      null,
+    );
+
+    fc.assert(
+      fc.property(
+        accountRoleArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        fc.option(fc.constantFrom("GRADUATED", "TRANSFERRED"), { nil: null }),
+        fc.boolean(),
+        tutorStatusArb,
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        noticeRoleArb,
+        (
+          role,
+          suspended,
+          merged,
+          voided,
+          tutorAccessRevoked,
+          departureReason,
+          hasTutorId,
+          tutorStatus,
+          tuteeMember,
+          hasTuteePolicy,
+          hasTransferSuffix,
+          noticeRole,
+        ) => {
+          const now = new Date("2026-11-01T00:00:00Z");
+          const account = {
+            role,
+            suspendedAt: suspended ? now : null,
+            mergedIntoId: merged ? "survivor-user" : null,
+            recoveryVoidedAt: voided ? now : null,
+            tutorAccessRevoked,
+            tutorId: hasTutorId ? "tutor-1" : null,
+            tutor: tutorStatus ? { status: tutorStatus } : null,
+            tuteeMember,
+            schoolDeparture: departureReason
+              ? {
+                  reason: departureReason,
+                  observerRevoked: false,
+                  tutorDerived: false,
+                }
+              : null,
+          };
+
+          const allowed = canDeliverSessionNoticeToAccount({
+            account,
+            role: noticeRole,
+            hasTuteePolicy,
+          });
+
+          const canParticipate =
+            role !== "VIEWER" &&
+            !suspended &&
+            !merged &&
+            !voided &&
+            !departureReason;
+          const canActAsTutor =
+            hasTutorId && tutorStatus === "ACTIVE" && !tutorAccessRevoked;
+          const canActAsTutee =
+            tuteeMember && (!hasTutorId || hasTuteePolicy);
+
+          const expected =
+            canParticipate &&
+            (noticeRole === "tutor"
+              ? canActAsTutor
+              : noticeRole === "tutee"
+                ? canActAsTutee
+                : canActAsTutor || canActAsTutee);
+
+          expect(allowed).toBe(expected);
+
+          // Any suspension, departure, merge, void, or VIEWER role must fail closed.
+          if (!canParticipate) {
+            expect(allowed).toBe(false);
+          }
+          // Dual-role account without tutee-policy is always blocked for tutee notices,
+          // even when tutor is inactive or tutor access is revoked.
+          if (noticeRole === "tutee" && hasTutorId && !hasTuteePolicy) {
+            expect(allowed).toBe(false);
+          }
+
+          // Dedupe-key role resolution handles optional :transfer:<opId> suffixes.
+          if (noticeRole) {
+            const dedupeKey = hasTransferSuffix
+              ? `cohort:c1:1:cancelled:${noticeRole}:p1:transfer:op-1:transfer:op-2`
+              : `cohort:c1:1:cancelled:${noticeRole}:p1`;
+            expect(
+              resolveSessionNoticeRecipientRole({ dedupeKey }),
+            ).toBe(noticeRole);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("resolveSessionNoticeSubjectLabel and queuePublicationNotices strictly isolate per-tutee active non-released subjects without leaking sibling subjects (#1463)", async () => {
+    const tuteePool = ["t1", "t2", "t3", "t4"] as const;
+    const distinctSubjects = [
+      "Algebra",
+      "Geometry",
+      "Chemistry",
+      "Biology",
+      "Literature",
+      "Economics",
+    ] as const;
+
+    const assignmentArb: fc.Arbitrary<PublicationAssignmentSubject> = fc.record({
+      pairingId: fc.constantFrom("p1", "p2", "p3", "p4", "p5"),
+      subject: fc.constantFrom(...distinctSubjects),
+      tuteeIds: fc.uniqueArray(fc.constantFrom(...tuteePool), {
+        minLength: 1,
+        maxLength: 3,
+      }),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(assignmentArb, {
+          minLength: 1,
+          maxLength: 5,
+          selector: (a) => a.pairingId,
+        }),
+        fc.array(
+          fc.record({
+            pairingId: fc.constantFrom("p1", "p2", "p3", "p4", "p5"),
+            tuteeId: fc.constantFrom(...tuteePool),
+            released: fc.boolean(),
+          }),
+          { maxLength: 6 },
+        ),
+        fc.uniqueArray(fc.constantFrom(...tuteePool), {
+          minLength: 1,
+          maxLength: 4,
+        }),
+        async (assignments, rawContinuations, affectedTuteeIds) => {
+          const seenCont = new Set<string>();
+          const continuationMembers: PublicationContinuationMember[] = [];
+          for (const c of rawContinuations) {
+            const key = `${c.pairingId}:${c.tuteeId}`;
+            if (seenCont.has(key)) continue;
+            seenCont.add(key);
+            continuationMembers.push({
+              pairingId: c.pairingId,
+              tuteeId: c.tuteeId,
+              releasedAt: c.released ? new Date("2026-10-01T00:00:00Z") : null,
+            });
+          }
+
+          const releasedPairs = new Set(
+            continuationMembers
+              .filter((m) => m.releasedAt !== null)
+              .map((m) => `${m.pairingId}:${m.tuteeId}`),
+          );
+          const activeContByPairing = new Map<string, Set<string>>();
+          for (const m of continuationMembers) {
+            if (m.releasedAt !== null) continue;
+            let set = activeContByPairing.get(m.pairingId);
+            if (!set) {
+              set = new Set<string>();
+              activeContByPairing.set(m.pairingId, set);
+            }
+            set.add(m.tuteeId);
+          }
+
+          const expectedSubjectsFor = (targetIds: readonly string[]) => {
+            const targetSet = new Set(targetIds);
+            const seen = new Set<string>();
+            const out: string[] = [];
+            for (const a of assignments) {
+              const activeOrig = a.tuteeIds.some(
+                (tid) =>
+                  targetSet.has(tid) &&
+                  !releasedPairs.has(`${a.pairingId}:${tid}`),
+              );
+              const activeCont = [
+                ...(activeContByPairing.get(a.pairingId) ?? []),
+              ].some(
+                (tid) =>
+                  targetSet.has(tid) &&
+                  !releasedPairs.has(`${a.pairingId}:${tid}`),
+              );
+              if ((activeOrig || activeCont) && !seen.has(a.subject)) {
+                seen.add(a.subject);
+                out.push(a.subject);
+              }
+            }
+            return out.join(" / ").slice(0, 200);
+          };
+
+          // 1. Direct helper: tutor gets active union; each tutee gets strictly own active subjects.
+          expect(
+            resolveSessionNoticeSubjectLabel(
+              { assignments, continuationMembers },
+              "tutor:tutor-1",
+              affectedTuteeIds,
+            ),
+          ).toBe(expectedSubjectsFor(affectedTuteeIds));
+
+          for (const tuteeId of affectedTuteeIds) {
+            const ownLabel = resolveSessionNoticeSubjectLabel(
+              { assignments, continuationMembers },
+              `tutee:${tuteeId}`,
+              affectedTuteeIds,
+            );
+            const expectedOwn = expectedSubjectsFor([tuteeId]);
+            expect(ownLabel).toBe(expectedOwn);
+
+            const ownSubjectSet = new Set(
+              expectedOwn ? expectedOwn.split(" / ") : [],
+            );
+            for (const a of assignments) {
+              if (!ownSubjectSet.has(a.subject)) {
+                expect(ownLabel).not.toContain(a.subject);
+              }
+            }
+          }
+
+          // 2. capturePublicationNotice deeply freezes assignments & continuationMembers,
+          // and queuePublicationNotices emits isolated per-tutee subjectLabels.
+          const mutableAssignments = assignments.map((a) => ({
+            pairingId: a.pairingId,
+            subject: a.subject,
+            tuteeIds: [...a.tuteeIds],
+          }));
+          const mutableContinuations = continuationMembers.map((m) => ({
+            pairingId: m.pairingId,
+            tuteeId: m.tuteeId,
+            releasedAt: m.releasedAt ? new Date(m.releasedAt.getTime()) : null,
+          }));
+          const captured = capturePublicationNotice({
+            tutorId: "tutor-1",
+            timeZone: "Asia/Shanghai",
+            subjects: assignments.map((a) => a.subject),
+            assignments: mutableAssignments,
+            continuationMembers: mutableContinuations,
+            cohort: {
+              id: "cohort-1",
+              version: 1,
+              startsAt: new Date("2026-11-02T07:00:00Z"),
+              endsAt: new Date("2026-11-02T07:45:00Z"),
+              roomId: null,
+              online: true,
+            },
+            tuteeIds: [...affectedTuteeIds],
+            event: "schedule_updated",
+          });
+
+          // Mutate caller inputs after capture to verify deep freeze.
+          mutableAssignments[0]!.tuteeIds.push("mutated-tutee");
+          if (mutableContinuations[0]?.releasedAt) {
+            mutableContinuations[0].releasedAt.setUTCFullYear(2099);
+          }
+
+          const inserted: Array<{
+            dedupeKey: string;
+            context: Record<string, unknown>;
+          }> = [];
+          const mockTx = {
+            user: {
+              findMany: async (args: {
+                where?: { tutorId?: unknown; studentId?: unknown };
+              }) => {
+                if (args.where && "tutorId" in args.where) {
+                  return [
+                    {
+                      id: "u-tutor",
+                      email: "tutor@example.test",
+                      tutorId: "tutor-1",
+                    },
+                  ];
+                }
+                return affectedTuteeIds.map((tid) => ({
+                  id: `u-${tid}`,
+                  email: `${tid}@example.test`,
+                  studentId: tid,
+                }));
+              },
+            },
+            studentProfileOwnership: {
+              findMany: async () => [],
+            },
+            room: {
+              findMany: async () => [],
+            },
+            sessionNotice: {
+              findMany: async () => [],
+              createMany: async (args: {
+                data: Array<{
+                  dedupeKey: string;
+                  context: Record<string, unknown>;
+                }>;
+              }) => {
+                inserted.push(...args.data);
+                return { count: args.data.length };
+              },
+            },
+          };
+
+          await queuePublicationNotices(mockTx as never, [captured]);
+
+          const tutorIntent = inserted.find((row) =>
+            row.dedupeKey.endsWith(":tutor:tutor-1"),
+          );
+          expect(tutorIntent?.context.subjectLabel).toBe(
+            expectedSubjectsFor(affectedTuteeIds),
+          );
+          for (const tuteeId of affectedTuteeIds) {
+            const tuteeIntent = inserted.find((row) =>
+              row.dedupeKey.endsWith(`:tutee:${tuteeId}`),
+            );
+            expect(tuteeIntent?.context.subjectLabel).toBe(
+              expectedSubjectsFor([tuteeId]),
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });

@@ -1,4 +1,5 @@
 import type { Prisma, SessionPlanCohort } from "../../../generated/prisma";
+import { filterPlanSubjectsForTutees } from "~/lib/tutee-excuse";
 import type { TransactionDb } from "~/server/transactions";
 import { insertSessionNotices } from "./notice-inserts";
 import { sessionNoticePriority } from "./notice-priority";
@@ -10,10 +11,22 @@ type PublicationCohort = Pick<
   "id" | "version" | "startsAt" | "endsAt" | "roomId" | "online"
 >;
 type TutoringPauseNotice = Readonly<{ pauseStartDate: string; pauseEndDate: string }>;
+export type PublicationAssignmentSubject = Readonly<{
+  pairingId: string;
+  subject: string;
+  tuteeIds: readonly string[];
+}>;
+export type PublicationContinuationMember = Readonly<{
+  pairingId: string;
+  tuteeId: string;
+  releasedAt?: Date | null;
+}>;
 export type PublicationNoticeInput = Readonly<{
   tutorId: string;
   timeZone: string;
   subjects: readonly string[];
+  assignments?: readonly PublicationAssignmentSubject[];
+  continuationMembers?: readonly PublicationContinuationMember[];
   cohort: Readonly<PublicationCohort>;
   tuteeIds: readonly string[];
   event: "schedule_updated" | "cancelled";
@@ -23,6 +36,8 @@ export type PublicationNotice = Readonly<{
   tutorId: string;
   timeZone: string;
   subjects: readonly string[];
+  assignments?: readonly PublicationAssignmentSubject[];
+  continuationMembers?: readonly PublicationContinuationMember[];
   cohort: Readonly<
     Omit<PublicationCohort, "startsAt" | "endsAt"> & {
       startsAt: string;
@@ -44,6 +59,35 @@ export function capturePublicationNotice(
     tutorId: input.tutorId,
     timeZone: input.timeZone,
     subjects: Object.freeze([...input.subjects]),
+    ...(input.assignments
+      ? {
+          assignments: Object.freeze(
+            input.assignments.map((assignment) =>
+              Object.freeze({
+                pairingId: assignment.pairingId,
+                subject: assignment.subject,
+                tuteeIds: Object.freeze([...assignment.tuteeIds]),
+              }),
+            ),
+          ),
+        }
+      : {}),
+    ...(input.continuationMembers
+      ? {
+          continuationMembers: Object.freeze(
+            input.continuationMembers.map((member) =>
+              Object.freeze({
+                pairingId: member.pairingId,
+                tuteeId: member.tuteeId,
+                releasedAt:
+                  member.releasedAt instanceof Date
+                    ? new Date(member.releasedAt.getTime())
+                    : (member.releasedAt ?? null),
+              }),
+            ),
+          ),
+        }
+      : {}),
     cohort: Object.freeze({
       id: input.cohort.id,
       version: input.cohort.version,
@@ -126,22 +170,42 @@ export async function queuePublicationNotices(
     const { cohort } = notice;
     // Preserve the legacy stored context verbatim, including null room labels,
     // leading whitespace and clipping. Rendering owns sessionNoticeContext.
-    const context = {
+    // Scope subjectLabel per tutee when assignment ownership is available so
+    // shared group cohorts never leak sibling tutees' subjects.
+    const baseContext = {
       isActionable: false,
       startsAt: cohort.startsAt,
       endsAt: cohort.endsAt,
       timeZone: notice.timeZone,
       originalStartsAt: cohort.startsAt,
-      subjectLabel: [...new Set(notice.subjects)].join(" / ").slice(0, 200),
       roomLabel: cohort.roomId
         ? (roomNames.get(cohort.roomId)?.slice(0, 120) ?? null)
         : null,
       online: cohort.online,
     };
+    const continuationMembers = notice.continuationMembers ?? [];
     for (const person of audience) {
-      const recipientRole = person.actorKey.startsWith("tutor:")
-        ? "tutor"
-        : "tutee";
+      const isTutor = person.actorKey.startsWith("tutor:");
+      const recipientRole = isTutor ? "tutor" : "tutee";
+      const recipientSubjects = notice.assignments
+        ? isTutor
+          ? notice.tuteeIds.length
+            ? filterPlanSubjectsForTutees(
+                notice.assignments,
+                notice.tuteeIds,
+                continuationMembers,
+              )
+            : notice.subjects
+          : filterPlanSubjectsForTutees(
+              notice.assignments,
+              [person.actorKey.slice(6)],
+              continuationMembers,
+            )
+        : notice.subjects;
+      const context = {
+        ...baseContext,
+        subjectLabel: [...new Set(recipientSubjects)].join(" / ").slice(0, 200),
+      };
       intents.push({
         dedupeKey: `cohort:${cohort.id}:${cohort.version}:${notice.event}:${person.actorKey}`,
         recipientUserId: person.user.id,
