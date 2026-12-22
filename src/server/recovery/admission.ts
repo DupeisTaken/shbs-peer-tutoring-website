@@ -108,7 +108,7 @@ const assignmentTables = new Set([
   "Tutee",
   "MessageTutorAssignment",
 ]);
-const unsupportedDependentTables = new Set([
+export const unsupportedDependentTables: ReadonlySet<string> = new Set([
   "MonthlyHoursSchedule",
   "MonthlyHoursReport",
   "SchoolHoursSchedule",
@@ -121,6 +121,7 @@ const unsupportedDependentTables = new Set([
   "SessionPlanAssignment",
   "SessionPlanCohort",
   "SessionPlanParticipant",
+  "SessionTuteeExcuse",
   "SessionPlanningSuggestion",
   "SessionPlanningRequest",
   "SessionPlanningOffer",

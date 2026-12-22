@@ -21,12 +21,13 @@ export const WRITE_METHODS = new Set([
   "deleteMany",
 ]);
 
-const SCHEDULE_MODELS = new Set([
+export const SCHEDULE_MODELS: ReadonlySet<string> = new Set([
   "sessionPlan",
   "sessionPlanAssignment",
   "sessionPlanCohort",
   "sessionPlanParticipant",
   "sessionPlanContinuationMember",
+  "sessionTuteeExcuse",
   "sessionPlanningSuggestion",
   "sessionPlanningRequest",
   "sessionPlanningOffer",

@@ -62,6 +62,8 @@ function fixture() {
     recoveryChange: { findMany: vi.fn().mockResolvedValue([]) },
     recoveryCheckpoint: { findMany: vi.fn().mockResolvedValue([]) },
     programFeature: { findMany: vi.fn().mockResolvedValue([]) },
+    programSettings: { findMany: vi.fn().mockResolvedValue([]) },
+    disciplinaryCard: { findMany: vi.fn().mockResolvedValue([]) },
     recoveryFence: { findMany: vi.fn().mockResolvedValue([]) },
     scheduledProgramRefresh: { findMany: vi.fn().mockResolvedValue([]) },
     monthlyHoursSchedule: { findMany: vi.fn() },
@@ -538,6 +540,130 @@ describe("read-only database inspector", () => {
       table: "RecoveryFence",
       key: { actionId: "admission-root" },
     });
+  });
+  it("exposes DisciplinaryCard.excuseId while keeping free-text reason and reviewNote restricted (#1449)", async () => {
+    const { db, client } = fixture();
+    db.disciplinaryCard.findMany.mockResolvedValue([
+      {
+        id: "card-1",
+        tuteeId: "tutee-1",
+        color: "RED",
+        source: "AUTO",
+        reviewStatus: "VALID",
+        reviewedAt: null,
+        reviewedById: null,
+        issuedByTutorId: null,
+        sessionId: null,
+        excuseId: "excuse-1",
+        reason: "PRIVATE-CARD-REASON",
+        reviewNote: "PRIVATE-REVIEW-NOTE",
+        createdAt: new Date("2026-12-18T00:00:00.000Z"),
+        updatedAt: new Date("2026-12-18T00:00:00.000Z"),
+      },
+    ]);
+    const website = await inspectRecords(client, web, {
+      table: "DisciplinaryCard",
+      key: { id: "card-1" },
+    });
+    const host = await inspectRecords(client, operator, {
+      table: "DisciplinaryCard",
+      key: { id: "card-1" },
+    });
+    expect(website).toEqual(host);
+    const args = db.disciplinaryCard.findMany.mock.calls[0]?.[0] as unknown as {
+      select: Record<string, boolean>;
+    };
+    expect(args.select.excuseId).toBe(true);
+    expect(args.select.reason).toBeUndefined();
+    expect(args.select.reviewNote).toBeUndefined();
+    expect(website.rows[0]?.fields.excuseId).toBe("excuse-1");
+    expect(website.rows[0]?.fields).not.toHaveProperty("reason");
+    expect(website.rows[0]?.fields).not.toHaveProperty("reviewNote");
+    expect(website.rows[0]?.omitted).toContainEqual({
+      field: "reason",
+      reason: "restricted",
+    });
+    expect(website.rows[0]?.omitted).toContainEqual({
+      field: "reviewNote",
+      reason: "restricted",
+    });
+    expect(JSON.stringify(website.rows)).not.toContain("PRIVATE-CARD-REASON");
+    expect(JSON.stringify(website.rows)).not.toContain("PRIVATE-REVIEW-NOTE");
+  });
+  it("exposes all 11 ProgramSettings timing-interval columns while keeping JSON and legacy columns restricted (#1449)", async () => {
+    const { db, client } = fixture();
+    const timingFields = {
+      tuteeSessionExcuseCutoffDays: 2,
+      tuteeSessionExcuseCutoffTimeEnabled: true,
+      tuteeSessionExcuseCutoffMinutes: 1320,
+      meetingExcuseCutoffMinutes: 45,
+      sessionResponseWindowHours: 24,
+      cardAppealWindowSchoolDays: 5,
+      subjectDropCooldownDays: 14,
+      optOutCooldownDays: 7,
+      signupVerificationWindowDays: 7,
+      tuteeExcusedAbsencesPerRedCard: 3,
+      timingIntervalsVersion: 4,
+    };
+    db.programSettings.findMany.mockResolvedValue([
+      {
+        id: "program",
+        timeZone: "Asia/Shanghai",
+        captchaEnabled: false,
+        captchaVersion: 0,
+        nameFieldsVersion: 1,
+        requireLatinNames: false,
+        requireLatinLegalNames: false,
+        usePreferredNames: true,
+        showAlternateNames: false,
+        offeredGrades: [9, 10, 11, 12],
+        emailNotificationsEnabled: true,
+        secondaryEmailBindingEnabled: true,
+        ...timingFields,
+        updatedAt: new Date("2026-12-18T00:00:00.000Z"),
+        signupFields: { secret: "PRIVATE-SIGNUP-JSON" },
+        nameFields: { secret: "PRIVATE-NAME-JSON" },
+        notificationLocks: { secret: "PRIVATE-LOCKS-JSON" },
+        tuteeSessionExcuseCutoffHours: 24,
+        tuteeConsecutiveExcuseAlertThreshold: 4,
+      },
+    ]);
+    const website = await inspectRecords(client, web, {
+      table: "ProgramSettings",
+      key: { id: "program" },
+    });
+    const host = await inspectRecords(client, operator, {
+      table: "ProgramSettings",
+      key: { id: "program" },
+    });
+    expect(website).toEqual(host);
+    const args = db.programSettings.findMany.mock.calls[0]?.[0] as unknown as {
+      select: Record<string, boolean>;
+    };
+    for (const name of Object.keys(timingFields)) {
+      expect(args.select[name], `ProgramSettings.${name} selected`).toBe(true);
+    }
+    for (const restrictedName of [
+      "signupFields",
+      "nameFields",
+      "notificationLocks",
+      "tuteeSessionExcuseCutoffHours",
+      "tuteeConsecutiveExcuseAlertThreshold",
+    ]) {
+      expect(
+        args.select[restrictedName],
+        `ProgramSettings.${restrictedName} restricted`,
+      ).toBeUndefined();
+      expect(website.rows[0]?.fields).not.toHaveProperty(restrictedName);
+      expect(website.rows[0]?.omitted).toContainEqual({
+        field: restrictedName,
+        reason: "restricted",
+      });
+    }
+    expect(website.rows[0]?.fields).toMatchObject(timingFields);
+    expect(JSON.stringify(website.rows)).not.toContain("PRIVATE-SIGNUP-JSON");
+    expect(JSON.stringify(website.rows)).not.toContain("PRIVATE-NAME-JSON");
+    expect(JSON.stringify(website.rows)).not.toContain("PRIVATE-LOCKS-JSON");
   });
 });
 
@@ -1350,16 +1476,58 @@ describe("field policy schema alignment", () => {
       restricted: ["grade", "apScore", "selfStudyNote"],
     },
     {
+      model: "DisciplinaryCard",
+      readable: [
+        "id",
+        "tuteeId",
+        "color",
+        "source",
+        "reviewStatus",
+        "reviewedAt",
+        "reviewedById",
+        "issuedByTutorId",
+        "sessionId",
+        "excuseId",
+        "createdAt",
+        "updatedAt",
+      ],
+      restricted: ["reason", "reviewNote"],
+    },
+    {
       model: "ProgramSettings",
       readable: [
         "id",
         "timeZone",
         "captchaEnabled",
+        "captchaVersion",
+        "nameFieldsVersion",
+        "requireLatinNames",
+        "requireLatinLegalNames",
+        "usePreferredNames",
+        "showAlternateNames",
         "offeredGrades",
         "emailNotificationsEnabled",
         "secondaryEmailBindingEnabled",
+        "tuteeSessionExcuseCutoffDays",
+        "tuteeSessionExcuseCutoffTimeEnabled",
+        "tuteeSessionExcuseCutoffMinutes",
+        "meetingExcuseCutoffMinutes",
+        "sessionResponseWindowHours",
+        "cardAppealWindowSchoolDays",
+        "subjectDropCooldownDays",
+        "optOutCooldownDays",
+        "signupVerificationWindowDays",
+        "tuteeExcusedAbsencesPerRedCard",
+        "timingIntervalsVersion",
+        "updatedAt",
       ],
-      restricted: ["signupFields", "nameFields", "notificationLocks"],
+      restricted: [
+        "signupFields",
+        "nameFields",
+        "notificationLocks",
+        "tuteeSessionExcuseCutoffHours",
+        "tuteeConsecutiveExcuseAlertThreshold",
+      ],
     },
     {
       model: "HomeImage",

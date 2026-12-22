@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "Disciplinary cards",
         "message": "Message",
         "studentId": "Tutee",
-        "entityId": "Target record ID"
+        "entityId": "Target record ID",
+        "isSchoolDay": "School day",
+        "patrolOrder": "Patrol order",
+        "shareFeedbackWithTutors": "Share tutee feedback with tutors",
+        "notificationLocks": "Required notifications",
+        "phone": "Phone",
+        "preferredContact": "Preferred contact method",
+        "signupFields": "Signup form fields",
+        "nameFields": "Name field requirements",
+        "decisionNote": "Decision note",
+        "decision": "Decision",
+        "decisionComment": "Decision comment",
+        "decidedByName": "Decided by",
+        "decidedAt": "Decision time"
       },
       "enums": {
         "Role": {

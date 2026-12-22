@@ -65,7 +65,9 @@ vi.mock("~/server/recovery/receipt", async (importOriginal) => {
 import {
   applyAdmissionRecovery,
   inspectAdmissionRecovery,
+  unsupportedDependentTables,
 } from "./admission";
+import { recoveryEventPrefix } from "~/lib/recovery-evidence";
 import { recoveryRouter } from "~/server/api/routers/recovery";
 
 const validClientKey = "dd2fb7bb-268a-4d7e-aeea-c81b7b534888";
@@ -527,6 +529,53 @@ describe("applyAdmissionRecovery (#1098)", () => {
     expect(resetIdx).toBeGreaterThan(appUpdateIdx);
     expect(receiptIdx).toBeGreaterThan(resetIdx);
     expect(auditIdx).toBeGreaterThan(receiptIdx);
+  });
+
+  it("blocks admission recovery when SessionTuteeExcuse appears in dependent changes (#1447)", async () => {
+    expect(unsupportedDependentTables.has("SessionTuteeExcuse")).toBe(true);
+    const fixture = makeAdmissionTx();
+    fixture.rawTx.recoveryChange.findMany.mockImplementation(
+      async (args?: { where?: { entity?: string } }) =>
+        args?.where?.entity === "User"
+          ? []
+          : [
+              {
+                id: 1n,
+                actionId: "action-1",
+                eventId: "ev-admission-1",
+                entity: "SessionTuteeExcuse",
+                operation: "INSERT",
+                recordKey: {
+                  id: "excuse-1",
+                  cohortId: "cohort-1",
+                  tuteeId: "tutee-1",
+                  submittedById: "user-1",
+                  reviewedById: null,
+                },
+                before: null,
+                after: {
+                  id: "excuse-1",
+                  cohortId: "cohort-1",
+                  tuteeId: "tutee-1",
+                  submittedById: "user-1",
+                  status: "EXCUSED",
+                  isLate: false,
+                  version: 1,
+                },
+                changedFields: null,
+                createdAt: new Date("2026-09-01T00:00:00Z"),
+              },
+            ],
+    );
+
+    const plan = await inspectAdmissionRecovery(fixture.tx, {
+      actionId: "action-1",
+    });
+    expect(plan).toMatchObject({
+      coverage: "UNKNOWN",
+      websiteEligible: false,
+    });
+    expect(plan.blockers).toContain(recoveryEventPrefix + "UNSUPPORTED.");
   });
 });
 
