@@ -2415,9 +2415,11 @@ export async function proposalTargets(
         : {}),
     });
   }
-  // A tutor may update intent while a staff proposal is pending. Lock the same
-  // compound record as live writes before capturing/rechecking review evidence.
+  // A tutor may update intent while a staff proposal is pending. Lock catalogue
+  // before the compound record to match live recordSubjectWillingness lock order.
   if (operation === "subjectAvailability.setWillingness") {
+    const { lockCatalogue } = await import("./qualifications");
+    await lockCatalogue(client);
     await lockEntity(
       client,
       `subject-willingness:${z.string().parse(fields.tutorId)}:${z.string().parse(fields.subjectId)}`,
@@ -3589,6 +3591,7 @@ const QUEUE_PERIOD_LOCK_OPERATIONS = new Set([
   "admin.cancelTuteeOptOut",
   "admin.reinstateTutee",
   "admin.setTuteeStatus",
+  "admin.createAnnouncement",
   "admin.decideSessionFlag",
   "admin.createMeeting",
   "admin.deleteMeeting",

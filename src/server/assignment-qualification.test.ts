@@ -34,6 +34,16 @@ const tutorFindUnique = vi.fn(async () => ({
   status: "ACTIVE",
 }));
 const tx = {
+  $executeRaw: vi.fn(async () => 1),
+  $queryRaw: vi.fn(async () => [{ id: "actor" }]),
+  user: {
+    findUnique: vi.fn(async () => ({
+      role: "ADMIN",
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    })),
+  },
   tutor: {
     findUnique: tutorFindUnique,
   },

@@ -346,7 +346,7 @@ export async function applyUndo(
           );
           options.onActorVerified?.(liveActor);
         }
-        await lockEntity(tx, `announcement:${undo.payload.id}`);
+        await lockEntity(tx, "announcements");
         if (options?.onLocksAcquired) await options.onLocksAcquired(tx);
         await assertMutableProgramRecords(tx, [
           { entity: "Announcement", recordId: undo.payload.id },

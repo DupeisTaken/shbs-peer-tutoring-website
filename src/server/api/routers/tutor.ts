@@ -285,7 +285,7 @@ async function assertLiveActiveTutor(
   tx: Parameters<typeof requirePolicy>[0],
   userId: string,
   tutorId: string,
-) {
+): Promise<string> {
   const account = await tx.user.findUnique({
     where: { id: userId },
     select: {
@@ -315,6 +315,7 @@ async function assertLiveActiveTutor(
       message: "This action requires an active tutor account.",
     });
   }
+  return account.tutorId;
 }
 
 /** Collect all active-term co-tutee IDs linked to any of the candidate tutees so
@@ -2437,35 +2438,49 @@ export const tutorRouter = createTRPCRouter({
   /** Mark an announcement acknowledged for the signed-in user (idempotent). */
   acknowledgeAnnouncement: activeTutorProcedure
     .input(z.object({ announcementId: z.string().min(1) }))
-    .mutation(async ({ ctx, input }) => {
-      const visible = await ctx.db.announcement.findFirst({
-        where: {
-          id: input.announcementId,
-          active: true,
-          ...announcementVisibility(ctx.session.tutorId),
-        },
-        select: { id: true },
-      });
-      if (!visible)
-        throw new TRPCError({
-          code: "NOT_FOUND",
-          message: "Announcement not found.",
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: username-namespace -> User FOR SHARE
+        // -> policy:tutor-policy -> announcements.
+        await lockUsernameNamespace(tx);
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
+        const liveTutorId = await assertLiveActiveTutor(
+          tx,
+          ctx.session.user.id,
+          ctx.session.tutorId,
+        );
+        await lockPolicy(tx, "tutor-policy");
+        await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
+        await lockEntity(tx, "announcements");
+        const visible = await tx.announcement.findFirst({
+          where: {
+            id: input.announcementId,
+            active: true,
+            ...announcementVisibility(liveTutorId),
+          },
+          select: { id: true },
         });
-      await ctx.db.announcementAck.upsert({
-        where: {
-          announcementId_userId: {
+        if (!visible)
+          throw new TRPCError({
+            code: "NOT_FOUND",
+            message: "Announcement not found.",
+          });
+        await tx.announcementAck.upsert({
+          where: {
+            announcementId_userId: {
+              announcementId: input.announcementId,
+              userId: ctx.session.user.id,
+            },
+          },
+          update: {},
+          create: {
             announcementId: input.announcementId,
             userId: ctx.session.user.id,
           },
-        },
-        update: {},
-        create: {
-          announcementId: input.announcementId,
-          userId: ctx.session.user.id,
-        },
-      });
-      return { ok: true };
-    }),
+        });
+        return { ok: true };
+      }),
+    ),
 
   /**
    * Set (or clear) the default reference time slot for one of the caller's pairings.

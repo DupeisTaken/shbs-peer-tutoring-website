@@ -156,6 +156,7 @@ export async function writeVariant(
   }
 }
 
+/** Callers must acquire `lockUsernameNamespace` and verify the live management actor before entering `lockCatalogue`. */
 export async function saveCourseGroup(
   tx: TransactionDb,
   input: z.infer<typeof courseGroupInput>,
@@ -226,6 +227,7 @@ export async function saveCourseGroup(
   return group;
 }
 
+/** Callers must acquire `lockUsernameNamespace` and verify the live management actor before entering `lockCatalogue`. */
 export async function reorderCatalogue(
   tx: TransactionDb,
   kind: "levels" | "groups",

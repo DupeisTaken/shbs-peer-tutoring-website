@@ -760,6 +760,7 @@ export async function issueTutorSetupLink(
           label: currentTutor.englishName?.trim() || null,
           issuedById: currentActor.id,
           issuedByName: liveActorName,
+          skipLock: true,
         },
         tx,
       );

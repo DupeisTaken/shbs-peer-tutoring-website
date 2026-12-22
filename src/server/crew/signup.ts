@@ -550,6 +550,7 @@ export async function decideCrewApplication(
               label: `${application.name} (crew)`,
               issuedById: actor.id,
               issuedByName: actor.name,
+              skipLock: true,
             },
             tx,
           )

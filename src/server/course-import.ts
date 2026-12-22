@@ -6,7 +6,8 @@ import { saveCourseGroup } from "~/server/course-catalogue";
 import { lockCatalogue } from "~/server/qualifications";
 import type { TransactionDb } from "~/server/transactions";
 
-/** Add complete groups atomically. Conflicts require explicit editing, never inferred merging. */
+/** Add complete groups atomically. Conflicts require explicit editing, never inferred merging.
+ * Callers must acquire `lockUsernameNamespace` and verify the live management actor before entering `lockCatalogue`. */
 export async function importCourseGroups(
   tx: TransactionDb,
   input: z.infer<typeof courseImportInput>,
