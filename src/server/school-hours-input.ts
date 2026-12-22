@@ -122,6 +122,19 @@ export const schoolHoursBaselineInput = z
   })
   .strict();
 export type SchoolHoursBaselineInput = z.infer<typeof schoolHoursBaselineInput>;
+export const schoolHoursReconcileAccountMappingInput = z
+  .object({
+    expectedContentHash: z.string().regex(/^[a-f0-9]{64}$/),
+    expectedBaselineVersion: z.number().int().nonnegative(),
+    beneficiaryId: z.string().min(1).max(200),
+    schoolAccountKey: z.string().trim().min(1).max(200),
+    acknowledged: z.literal(true),
+    reason: z.string().trim().min(1).max(1000),
+  })
+  .strict();
+export type SchoolHoursReconcileAccountMappingInput = z.infer<
+  typeof schoolHoursReconcileAccountMappingInput
+>;
 export const schoolHoursGenerateInput = z
   .object({
     month: schoolHoursMonth,

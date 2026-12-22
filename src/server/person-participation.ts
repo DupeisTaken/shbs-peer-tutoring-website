@@ -20,6 +20,7 @@ import { standingFromCounts } from "~/lib/discipline";
 import { quarterBlockAccountWhere } from "./history-row-ownership";
 import { lockStudentRequestExecution, recordStudentRequestExecution, studentRequestExecutionAssignments } from "./student-request-execution";
 import { isLiveUnconfirmedSurvey } from "./live-unconfirmed-survey";
+import { findSchoolHoursIdentityCollapseConflict } from "./school-hours";
 
 const id = z.string().min(1).max(128);
 const ids = z.array(id).max(100).refine((rows) => new Set(rows).size === rows.length, "Select distinct sources.");
@@ -135,7 +136,7 @@ async function plan(db: DomainDb, raw: Selection) {
   // Resolve exact request authority before any successor exists. Released maps
   // suppress fallback even if another request retains the canonical roster row.
   const requestAssignments = (await Promise.all(surveys.filter((survey) => survey.state === "OPEN").map((survey) => studentRequestExecutionAssignments(db, survey)))).flat();
-  const blockers: { code: "INACTIVE_SOURCE" | "TUTOR_REQUEST" | "TUTEE_REMOVAL_REQUEST" | "STUDENT_QUARTER_BLOCK" | "UNCONFIRMED_SURVEY" | "ALREADY_CONSOLIDATED" | "QUALIFICATION_CONFLICT" | "DUPLICATE_COMMITMENT" | "HISTORY_ACCESS_REVIEW" | "SOURCE_RESTRICTION"; kind: string; id: string; reason: string }[] = [];
+  const blockers: { code: "INACTIVE_SOURCE" | "TUTOR_REQUEST" | "TUTEE_REMOVAL_REQUEST" | "STUDENT_QUARTER_BLOCK" | "UNCONFIRMED_SURVEY" | "ALREADY_CONSOLIDATED" | "QUALIFICATION_CONFLICT" | "DUPLICATE_COMMITMENT" | "HISTORY_ACCESS_REVIEW" | "SOURCE_RESTRICTION" | "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT"; kind: string; id: string; reason: string }[] = [];
   for (const source of sourceRestrictions) for (const restriction of source.blockers) blockers.push({ code: "SOURCE_RESTRICTION", kind: source.kind, id: source.sourceId, reason: `${restriction.reason}: ${restriction.userId}` });
   for (const row of accessChanges) if (!input.acknowledgeHistoryAccessCorrection) blockers.push({ code: "HISTORY_ACCESS_REVIEW", kind: row.kind, id: row.id, reason: "Explicitly acknowledge the displayed history access correction before moving operational ownership." });
   for (const kind of ["TUTOR", "TUTEE"] as const) {
@@ -170,7 +171,23 @@ async function plan(db: DomainDb, raw: Selection) {
     const a = commitments[left]!, b = commitments[right]!;
     if (a.planId !== b.planId && a.startsAt < b.endsAt && b.startsAt < a.endsAt && [...a.people].some((person) => b.people.has(person))) blockers.push({ code: "DUPLICATE_COMMITMENT", kind: "SESSION_PLAN", id: b.planId, reason: "The selected identity has overlapping published commitments. Resolve the exact schedules through their existing consent workflow." });
   }
-  const state = { person, users, tutors, tutees, pairings, qualifications, grants, mappings, surveys, ownerships, plans, pendingTutor, pendingRemoval, restrictions, continuations, planExecutions, participantExecutions, responseExecutions, historyAccess, previousReaders, cards, requestExecutions, requestAssignments, sourceRestrictions };
+  const schoolHoursConflict =
+    input.tutorIds.length > 0
+      ? await findSchoolHoursIdentityCollapseConflict(db, {
+          userIds: [retained.id],
+          tutorIds: input.tutorIds,
+        })
+      : null;
+  if (schoolHoursConflict) {
+    blockers.push({
+      code: "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT",
+      kind: "TUTOR",
+      id: input.activeTutorId ?? input.tutorIds[0]!,
+      reason:
+        "Selected records have different school service-hours identifiers. Resolve their school-hours account mapping before transferring participation.",
+    });
+  }
+  const state = { person, users, tutors, tutees, pairings, qualifications, grants, mappings, surveys, ownerships, plans, pendingTutor, pendingRemoval, restrictions, continuations, planExecutions, participantExecutions, responseExecutions, historyAccess, previousReaders, cards, requestExecutions, requestAssignments, sourceRestrictions, schoolHoursConflict };
   return { input, retained, sourceTutors, sourceTutees, ...state, preview: {
     personId: person.id, retainedUserId: retained.id, activeTutorId: input.activeTutorId, activeTuteeId: input.activeTuteeId,
     discipline: { validYellow: discipline.validYellow, validRed: discipline.validRed, willRemove: discipline.removalPending },

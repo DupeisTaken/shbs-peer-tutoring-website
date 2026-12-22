@@ -161,6 +161,7 @@ import {
   studentSignupIntentDigest,
   studentSignupIntentExpiresAt,
 } from "~/server/student-signup-answers";
+import { resolveSurveyAcademicIntake } from "~/server/student-survey";
 import {
   bySignupPriority,
   isCurrentManualSignup,
@@ -4751,6 +4752,91 @@ describe("Cluster 7: Edge/proxy security boundaries (c385067c0, 6de9e2a9d, 7702b
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("#1445 resolveSurveyAcademicIntake uses projected currentPayload gradeLevel while preserving source-owned academicSnapshot version and original submittedAt", () => {
+    const gradeArb = fc.option(
+      fc.constantFrom("9", "10", "11", "12", "Grade 9", "Grade 11", "G10"),
+      { nil: undefined },
+    );
+    const baseFields = {
+      englishName: "Student Example",
+      email: "student@example.test",
+      preferredContact: "student@example.test",
+      firstChoiceId: "math",
+      slotIds: ["slot-1"],
+      signatureName: "Student Example",
+      agreed: true,
+      policyRevision: "rev-1",
+    };
+
+    fc.assert(
+      fc.property(
+        gradeArb,
+        fc.boolean(),
+        gradeArb,
+        fc.option(safeIdArb(3, 12), { nil: null }),
+        fc.option(fc.integer({ min: 0, max: 20 }), { nil: null }),
+        safeIdArb(3, 12),
+        fc.boolean(),
+        fc.option(safeIdArb(3, 12), { nil: null }),
+        fc.option(fc.integer({ min: 0, max: 20 }), { nil: null }),
+        boundedDateArb,
+        (
+          originalGrade,
+          hasReplacement,
+          replacementGrade,
+          payloadAccountId,
+          payloadProfileVersion,
+          otherUserId,
+          matchAccountId,
+          spoofedAccountId,
+          spoofedProfileVersion,
+          submittedAt,
+        ) => {
+          const userId =
+            matchAccountId && payloadAccountId !== null
+              ? payloadAccountId
+              : otherUserId;
+          const payload = {
+            ...baseFields,
+            ...(originalGrade !== undefined ? { gradeLevel: originalGrade } : {}),
+            academicAccountId: payloadAccountId,
+            academicProfileVersion: payloadProfileVersion,
+          };
+          const currentPayload = hasReplacement
+            ? {
+                englishName: "Updated Student",
+                preferredContact: "updated@example.test",
+                firstChoiceId: "math",
+                slotIds: ["slot-1"],
+                ...(replacementGrade !== undefined
+                  ? { gradeLevel: replacementGrade }
+                  : {}),
+                // Attempted spoofing in currentPayload must never override row.payload metadata.
+                academicAccountId: spoofedAccountId,
+                academicProfileVersion: spoofedProfileVersion,
+              }
+            : null;
+
+          const resolved = resolveSurveyAcademicIntake(
+            { payload, currentPayload, submittedAt },
+            userId,
+          );
+
+          expect(resolved.gradeLevel).toBe(
+            hasReplacement ? replacementGrade : originalGrade,
+          );
+          expect(resolved.submittedAt).toBe(submittedAt);
+          expect(resolved.expectedProfileVersion).toBe(
+            payloadAccountId === userId
+              ? (payloadProfileVersion ?? undefined)
+              : undefined,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

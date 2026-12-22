@@ -543,6 +543,15 @@ it("does not turn Coordinator baseline, generation, retries or link management i
   const opening = await baselineInput();
   for (const mutation of [
     () => api.reviewBaseline(opening),
+    () =>
+      api.reconcileAccountMapping({
+        expectedContentHash: opening.expectedContentHash,
+        expectedBaselineVersion: opening.expectedBaselineVersion,
+        beneficiaryId: opening.participants[0]!.beneficiaryId,
+        schoolAccountKey: "school:reconciled",
+        acknowledged: true,
+        reason: "Coordinator cannot reconcile account mappings",
+      }),
     () => api.generate(generationInput()),
     () => api.retry({ id: reportId }),
     () => api.revokeLink({ id: reportId, expectedLinkVersion: 1 }),

@@ -13,6 +13,7 @@ import { historyInvitationScope } from "./email/required-notice-details";
 import { historyInvitationEmailCopy } from "./email/direct-email-copy";
 import { personGraph, syncParticipantPerson } from "./person-identity";
 import { historyInvitationReceipt, historyTokenDigest as digest, requireHistoryManager, supersedeHistoryInvitationAttempts, type HistoryInvitationReceipt } from "./tutee-history";
+import { findSchoolHoursIdentityCollapseConflict } from "./school-hours";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "./transactions";
 
 const exactSource = z.object({ kind: z.enum(["TUTOR", "TUTEE"]), id: z.string().min(1).max(128) }).strict();
@@ -96,7 +97,19 @@ async function invitationPreview(db: DomainDb, actorId: string, input: PreviewIn
   if (source.live.some((r) => r.id !== recipient.user?.id)) source.blocked.add("ACCOUNT_CONFLICT");
   if (recipient.conflict) source.blocked.add("ACCOUNT_CONFLICT");
   if (recipient.user?.person?.resolutionState === "REVIEW_REQUIRED" || recipient.user?.person?.mergedIntoId) source.blocked.add("GROUP_REVIEW_REQUIRED");
-  return { source, recipient, actor, fingerprint: digest(JSON.stringify([source.fingerprint, input.email, recipient.evidence, actor.id, actor.role, actor.sessionVersion])) };
+  const tutorIds = input.sources
+    .filter((entry) => entry.kind === "TUTOR")
+    .map((entry) => entry.id);
+  const schoolHoursConflict =
+    tutorIds.length > 0 &&
+    Boolean(
+      await findSchoolHoursIdentityCollapseConflict(db, {
+        userIds: recipient.user ? [recipient.user.id] : [],
+        tutorIds,
+      }),
+    );
+  if (schoolHoursConflict) source.blocked.add("ACCOUNT_CONFLICT");
+  return { source, recipient, actor, fingerprint: digest(JSON.stringify([source.fingerprint, input.email, recipient.evidence, actor.id, actor.role, actor.sessionVersion, schoolHoursConflict])) };
 }
 
 export async function previewExactHistoryInvitation(db: DomainDb, actorId: string, input: PreviewInput) {
@@ -438,6 +451,21 @@ export async function claimExactHistory(db: DomainDb, userId: string, tokenHash:
     const value = await exactSetupInvitation(tx, tokenHash, before.email, { skipLock: true });
     if (!value) throw invalid();
     if ((value.invite.recipientId ?? value.invite.setupUserId) !== userId) throw new TRPCError({ code: "FORBIDDEN", message: "HISTORY_EMAIL_MISMATCH" });
+    const tutorIds = value.sources
+      .filter((source) => source.kind === "TUTOR")
+      .map((source) => source.id);
+    if (
+      tutorIds.length > 0 &&
+      (await findSchoolHoursIdentityCollapseConflict(tx, {
+        userIds: [userId],
+        tutorIds,
+      }))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "HISTORY_SCHOOL_HOURS_CONFLICT",
+      });
+    }
     // Validate the complete scope before its first ownership write. Later writes
     // intentionally advance the same fences, so no partially revalidated grant.
     for (const source of value.sources) {

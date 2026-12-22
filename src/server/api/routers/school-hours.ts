@@ -5,6 +5,7 @@ import {
   schoolHoursBaselineInput,
   schoolHoursGenerateInput,
   schoolHoursMonth,
+  schoolHoursReconcileAccountMappingInput,
   schoolHoursSettingsInput,
 } from "~/server/school-hours-input";
 import {
@@ -13,6 +14,7 @@ import {
   getSchoolHoursReport,
   getSchoolHoursSettings,
   previewSchoolHours,
+  reconcileSchoolHoursAccountMapping,
   retrySchoolHoursReport,
   reviewSchoolHoursBaseline,
   saveSchoolHoursSettings,
@@ -38,6 +40,11 @@ export const schoolHoursRouter = createTRPCRouter({
     .input(schoolHoursBaselineInput)
     .mutation(({ ctx, input }) =>
       reviewSchoolHoursBaseline(ctx.db, input, ctx.session.user.id),
+    ),
+  reconcileAccountMapping: adminOnlyProcedure
+    .input(schoolHoursReconcileAccountMappingInput)
+    .mutation(({ ctx, input }) =>
+      reconcileSchoolHoursAccountMapping(ctx.db, input, ctx.session.user.id),
     ),
   save: adminOnlyProcedure
     .input(schoolHoursSettingsInput)

@@ -6297,6 +6297,7 @@
     "HISTORY_MANAGER_REQUIRED": "An active Admin or Head must approve this link.",
     "HISTORY_STALE": "The record or account changed. Refresh and review it again.",
     "HISTORY_USE_MERGE": "Another account currently owns this enrollment. Ask an Admin to use Merge accounts.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "This account and tutor record have different school service-hours identifiers. Ask an Admin or Head to resolve their school-hours account mapping first.",
     "HISTORY_HEAD_REQUIRED": "This record has a different owner. An Admin or Head must resolve this conflict.",
     "HISTORY_EMAIL_UNAVAILABLE": "Email delivery is unavailable. Try again later or use a reviewed staff link.",
     "HISTORY_ALREADY_OWNED": "This record already has an account owner. Review the existing link.",
@@ -6627,6 +6628,7 @@
     "HISTORY_MANAGER_REQUIRED": "An active Admin or Head must approve this link.",
     "HISTORY_STALE": "The record or account changed. Review the link again before confirming.",
     "HISTORY_USE_MERGE": "Another login owns this tutor profile. Use Admin-reviewed Combine accounts; its conflict checks still apply.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "This account and tutor record have different school service-hours identifiers. Resolve their school-hours account mapping before linking.",
     "HISTORY_HEAD_REQUIRED": "This history has a different owner. An Admin or Head must correct its ownership.",
     "HISTORY_RATE_LIMIT": "Too many attempts. Try again in 15 minutes."
   },
@@ -9302,7 +9304,8 @@
       "QUALIFICATION_CONFLICT": "This approved qualification conflicts with the chosen active record’s decision. Review the original qualification first.",
       "DUPLICATE_COMMITMENT": "These separate published commitments would become one learner. Resolve the exact commitments before transferring them.",
       "HISTORY_ACCESS_REVIEW": "Explicitly include the displayed original-record history access changes, then load a fresh review before transferring participation.",
-      "SOURCE_RESTRICTION": "Resolve the displayed original account restrictions in their owning account workflow before transferring participation."
+      "SOURCE_RESTRICTION": "Resolve the displayed original account restrictions in their owning account workflow before transferring participation.",
+      "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT": "Selected records have different school service-hours identifiers. Resolve their school-hours account mapping before transferring participation."
     },
     "assignments": "Recurring Assignments",
     "noAssignments": "No recurring assignments need a successor.",
