@@ -40,6 +40,7 @@ import {
 } from "./student-signup-answers";
 import {
   assertSignupEditPeriod,
+  assertSignupTuteeActive,
   assignedSignupSubjects,
   normalizeStudentSignupAnswers,
 } from "./student-signup-editor";
@@ -217,6 +218,7 @@ export async function submitSignedInStudentSignup(
         });
       }
       await assertSignupEditPeriod(tx, row);
+      await assertSignupTuteeActive(tx, row.tuteeId);
     }
 
     await assertIntakeEligibility(tx, term.id, canonicalEmail, user, row?.id);

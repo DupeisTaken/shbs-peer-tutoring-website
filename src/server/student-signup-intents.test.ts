@@ -50,6 +50,7 @@ import { getProgramTimeZone } from "./program/time-zone";
 import { verifySignupCaptcha } from "./captcha";
 import { withSignupLease } from "./signup-admission";
 import { studentRequestRows } from "./student-workflow";
+import { submitSignedInStudentSignup } from "./student-signup-signed-in";
 import { participantIdentity } from "./recovery/adapters/shared";
 import { recoveryHash, recoveryJson } from "./recovery/capture";
 import { consumeRecoveryWorkflowDraft, readRecoveryWorkflowDraft } from "./recovery/workflow-draft";
@@ -1363,3 +1364,77 @@ it.each([false, true])(
     });
   },
 );
+
+it("rejects INACTIVE removed tutees in stageStudentSignupIntent, completeStudentSignupIntent, and submitSignedInStudentSignup (#1466)", async () => {
+  const { user, tutee, row, payload } = await existing();
+  // Stage and verify an intent while the tutee is still ACTIVE, then mark Tutee INACTIVE before completion.
+  const preRemoval = await staged({
+    ...payload,
+    preferredContact: "Attempted update after removal",
+  });
+  const preRemovalInvite = await invitation(preRemoval.intent.id);
+  await db.tutee.update({
+    where: { id: tutee.id },
+    data: { status: "INACTIVE" },
+  });
+
+  // 1. completeStudentSignupIntent rejects completion once tutee is INACTIVE.
+  await expect(
+    redeemAccountInvitation(db, { ...profile, ...preRemovalInvite }, user.id),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "SIGNUP_EDIT_CLOSED",
+  });
+  expect(await db.studentSignupRevision.count()).toBe(0);
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } }))
+      .currentVersion,
+  ).toBe(0);
+
+  // 2. stageStudentSignupIntent rejects staging a new replacement intent for an INACTIVE tutee.
+  await expect(
+    stageStudentSignupIntent(
+      db,
+      { ...payload, preferredContact: "Second attempt while inactive" },
+      randomUUID(),
+    ),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "SIGNUP_EDIT_CLOSED",
+  });
+
+  // 3. submitSignedInStudentSignup rejects confirming/mutating an unconfirmed materialized survey whose tutee is INACTIVE.
+  await db.user.update({
+    where: { id: user.id },
+    data: { mustChangePassword: false },
+  });
+  await db.studentSurvey.update({
+    where: { id: row.id },
+    data: { confirmedAt: null },
+  });
+  await expect(
+    submitSignedInStudentSignup(
+      db,
+      user.id,
+      {
+        expectedTermId: termId,
+        preferredContact: "Signed-in attempt while inactive",
+        firstChoiceId: payload.firstChoiceId,
+        secondChoiceId: payload.secondChoiceId,
+        slotIds: payload.slotIds,
+        signatureName: payload.signatureName,
+        agreed: true,
+        policyRevision: payload.policyRevision,
+      },
+      randomUUID(),
+    ),
+  ).rejects.toMatchObject({
+    code: "PRECONDITION_FAILED",
+    message: "SIGNUP_EDIT_CLOSED",
+  });
+  expect(
+    (await db.studentSurvey.findUniqueOrThrow({ where: { id: row.id } }))
+      .confirmedAt,
+  ).toBeNull();
+  expect(await db.studentSignupRevision.count()).toBe(0);
+});

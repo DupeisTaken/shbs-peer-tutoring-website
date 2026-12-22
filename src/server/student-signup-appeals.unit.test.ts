@@ -183,12 +183,73 @@ describe("student-signup-appeals actor guards and locking (#1115)", () => {
       ),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(tx.studentSurvey.findUnique).not.toHaveBeenCalled();
+    expect(events).toEqual(["user.findUnique"]);
+  });
+
+  it("appealStudentSignup owned path rejects foreign/nonexistent probes with zero locks and locks canonically for owned appeals (#1465)", async () => {
+    const activeStudent = {
+      id: "u1",
+      role: "STUDENT",
+      tuteeMember: true,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    };
+    const foreignTx = makeTx({
+      actor: activeStudent,
+      survey: { id: "survey-foreign", tuteeId: "tutee-other", email: "other@example.test", invalidityVersion: 1 },
+    });
+    await expect(
+      appealStudentSignup(
+        foreignTx as unknown as DomainDb,
+        {
+          id: "survey-foreign",
+          expectedInvalidityVersion: 1,
+          reason: "Probe",
+          clientKey: validKey,
+        },
+        "u1",
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN", message: "FORBIDDEN" });
     expect(events).toEqual([
-      "lockEntity:program:period",
-      "lockUsernameNamespace",
-      "User:FOR_SHARE",
       "user.findUnique",
+      "requireSchoolParticipation",
+      "requirePolicy",
+      "studentSurvey.findUnique",
     ]);
+
+    events.length = 0;
+    const ownedTx = makeTx({
+      actor: activeStudent,
+      survey: { id: "survey-1", tuteeId: "tutee-1", email: "u1@example.test", invalidityVersion: 2 },
+    });
+    await expect(
+      appealStudentSignup(
+        ownedTx as unknown as DomainDb,
+        {
+          id: "survey-1",
+          expectedInvalidityVersion: 1,
+          reason: "Valid owned appeal (stale version stops after lock)",
+          clientKey: validKey,
+        },
+        "u1",
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(events.indexOf("lockEntity:program:period")).toBeGreaterThan(
+      events.indexOf("studentSurvey.findUnique"),
+    );
+    expect(events.indexOf("lockUsernameNamespace")).toBeGreaterThan(
+      events.indexOf("lockEntity:program:period"),
+    );
+    expect(events.indexOf("User:FOR_SHARE")).toBeGreaterThan(
+      events.indexOf("lockUsernameNamespace"),
+    );
+    expect(events.indexOf("lockCatalogue")).toBeGreaterThan(
+      events.indexOf("User:FOR_SHARE"),
+    );
+    expect(events.indexOf("lockStudentRequestReview")).toBeGreaterThan(
+      events.indexOf("lockCatalogue"),
+    );
   });
 
   it("appealStudentSignup owned path enforces school participation and tutee-policy before lockedSource", async () => {

@@ -165,19 +165,39 @@ function noticeToken(
 async function lockedSource(
   tx: TransactionDb,
   sourceId: string,
-  options?: { skipPrefixLocks?: boolean },
+  options?: { skipPrefixLocks?: boolean; ownerUserId?: string },
 ) {
   if (!options?.skipPrefixLocks) {
     await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
   }
-  await lockCatalogue(tx);
   const initial = await tx.studentSurvey.findUnique({
     where: { id: sourceId },
   });
-  if (!initial) throw invalid();
+  if (options?.ownerUserId !== undefined) {
+    if (
+      !initial?.tuteeId ||
+      !(await ownedStudentIds(tx, options.ownerUserId)).includes(
+        initial.tuteeId,
+      )
+    )
+      throw new TRPCError({ code: "FORBIDDEN" });
+  } else if (!initial) {
+    throw invalid();
+  }
+  await lockCatalogue(tx);
   await lockStudentRequestReview(tx, initial);
-  return tx.studentSurvey.findUniqueOrThrow({ where: { id: sourceId } });
+  const row = await tx.studentSurvey.findUnique({ where: { id: sourceId } });
+  if (options?.ownerUserId !== undefined) {
+    if (
+      !row?.tuteeId ||
+      !(await ownedStudentIds(tx, options.ownerUserId)).includes(row.tuteeId)
+    )
+      throw new TRPCError({ code: "FORBIDDEN" });
+  } else if (!row) {
+    throw invalid();
+  }
+  return row;
 }
 
 /** Durable source-specific outbox, also used inside Coordinator approval transactions.
@@ -641,27 +661,43 @@ export async function appealStudentSignup(
       row = await sourceFromToken(tx, input.token);
     } else {
       if (!userId) throw new TRPCError({ code: "FORBIDDEN" });
+      const assertOwnedAppealActor = async () => {
+        const actor = await tx.user.findUnique({ where: { id: userId } });
+        if (
+          !actor ||
+          actor.role === "VIEWER" ||
+          actor.suspendedAt ||
+          actor.mergedIntoId ||
+          actor.recoveryVoidedAt ||
+          !actor.tuteeMember
+        )
+          throw new TRPCError({ code: "FORBIDDEN" });
+        await requireSchoolParticipation(tx, actor.id);
+        await requirePolicy(tx, actor.id, "tutee-policy");
+        return actor;
+      };
+      // Zero-lock preflight before program:period / username-namespace / User FOR SHARE
+      // so unauthorized, departed, unaccepted-policy, or foreign/nonexistent probes
+      // acquire zero locks and return uniform FORBIDDEN without contending on global locks.
+      const preflightActor = await assertOwnedAppealActor();
+      const preflightSurvey = await tx.studentSurvey.findUnique({
+        where: { id: input.id },
+      });
+      if (
+        !preflightSurvey?.tuteeId ||
+        !(await ownedStudentIds(tx, preflightActor.id)).includes(
+          preflightSurvey.tuteeId,
+        )
+      )
+        throw new TRPCError({ code: "FORBIDDEN" });
       await lockEntity(tx, "program:period");
       await lockUsernameNamespace(tx);
       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
-      const actor = await tx.user.findUnique({ where: { id: userId } });
-      if (
-        !actor ||
-        actor.role === "VIEWER" ||
-        actor.suspendedAt ||
-        actor.mergedIntoId ||
-        actor.recoveryVoidedAt ||
-        !actor.tuteeMember
-      )
-        throw new TRPCError({ code: "FORBIDDEN" });
-      await requireSchoolParticipation(tx, actor.id);
-      await requirePolicy(tx, actor.id, "tutee-policy");
-      row = await lockedSource(tx, input.id, { skipPrefixLocks: true });
-      if (
-        !row.tuteeId ||
-        !(await ownedStudentIds(tx, actor.id)).includes(row.tuteeId)
-      )
-        throw new TRPCError({ code: "FORBIDDEN" });
+      const actor = await assertOwnedAppealActor();
+      row = await lockedSource(tx, input.id, {
+        skipPrefixLocks: true,
+        ownerUserId: actor.id,
+      });
       if (input.expectedInvalidityVersion !== row.invalidityVersion)
         throw new TRPCError({
           code: "CONFLICT",
