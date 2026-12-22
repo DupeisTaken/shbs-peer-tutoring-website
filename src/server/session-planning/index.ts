@@ -981,6 +981,16 @@ async function resolveNoticeResponseWindowHours(
   offer: Request["offers"][number] | undefined,
 ): Promise<number | undefined> {
   if (!RESPONSE_WINDOW_NOTICE_EVENTS.has(event)) return undefined;
+  const liveHours = (await getProgramTimingSettings(tx)).sessionResponseWindowHours;
+  // Omit the key when the governing window is the default 24h and matches live
+  // ProgramTimingSettings so default-settings notices preserve exact baseline
+  // SessionNotice.context shape (while still recording non-default windows and
+  // any 24h auto-accept whose live setting has since changed).
+  const persistWindowHours = (hours: number) =>
+    hours === DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours &&
+    hours === liveHours
+      ? undefined
+      : hours;
   if (AUTOACCEPTED_NOTICE_EVENTS.has(event) && offer) {
     // Prefer the exact response window admitted on this offer's delivered proposal/counteroffer.
     const admittedOfferNotice = await tx.sessionNotice.findFirst({
@@ -995,7 +1005,9 @@ async function resolveNoticeResponseWindowHours(
     const admittedHours = sessionNoticeContext(
       admittedOfferNotice?.context,
     ).responseWindowHours;
-    if (admittedHours !== undefined) return admittedHours;
+    if (admittedHours !== undefined) {
+      return persistWindowHours(admittedHours);
+    }
 
     // Fallback for legacy offers without a stored window: recover unclamped TIMEOUT span.
     const timedOut = offer.responses.find(
@@ -1010,11 +1022,13 @@ async function resolveNoticeResponseWindowHours(
         timedOut.deadline.getTime() - timedOut.deliveredAt.getTime();
       if (diffMs > 0 && diffMs % HOUR_MS === 0) {
         const derivedHours = diffMs / HOUR_MS;
-        if (isValidResponseWindowHours(derivedHours)) return derivedHours;
+        if (isValidResponseWindowHours(derivedHours)) {
+          return persistWindowHours(derivedHours);
+        }
       }
     }
   }
-  return (await getProgramTimingSettings(tx)).sessionResponseWindowHours;
+  return persistWindowHours(liveHours);
 }
 
 async function notice(

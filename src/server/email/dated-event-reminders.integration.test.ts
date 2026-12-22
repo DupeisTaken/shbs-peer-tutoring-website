@@ -522,15 +522,19 @@ it("excludes effective SessionTuteeExcuse tutees, omits them from tutor labels, 
       }
     }
 
-    // Effective EXCUSED on first tutee: stale queued deliveries fail admission,
-    // fresh enqueue omits excused tutee and drops them from tutor's partner label.
+    // Effective EXCUSED on first tutee: tutor and excused tutee's stale queued
+    // deliveries fail admission, while the unaffected sibling's queued reminder
+    // stays valid without disclosing the sibling's excuse (#1418); fresh enqueue
+    // omits the excused tutee and drops them from the tutor's partner label.
     const preExcuseRows = await f.queued();
     await tx.sessionTuteeExcuse.update({
       where: { id: excuse.id },
       data: { status: "EXCUSED", isLate: false },
     });
     for (const row of preExcuseRows) {
-      expect(await validateEventReminder(tx, row, now)).toBe(false);
+      expect(await validateEventReminder(tx, row, now)).toBe(
+        row.userId === peerUser.id,
+      );
     }
     await tx.emailDelivery.deleteMany({
       where: { userId: { in: f.users }, category: "reminder" },
@@ -768,10 +772,22 @@ it("scopes tutee subjects and preserves unaffected sibling fingerprints on excus
       },
     });
     f.users.push(peerUser.id);
+    const peerGroup = await tx.pairingGroup.create({
+      data: {
+        tutorId: f.tutor.id,
+        termId: f.pairing.termId,
+        primaryPairingId: f.pairing.id,
+      },
+    });
+    await tx.pairing.update({
+      where: { id: f.pairing.id },
+      data: { groupId: peerGroup.id },
+    });
     const peerPairing = await tx.pairing.create({
       data: {
         tutorId: f.tutor.id,
         termId: f.pairing.termId,
+        groupId: peerGroup.id,
         subject: "Physics",
         scheduleConfirmed: true,
         dayOfWeek: f.pairing.dayOfWeek,

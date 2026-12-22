@@ -621,9 +621,16 @@ it("suppresses single and grouped recurring reminders before Pairing.scheduleEff
   expect(await queueEventReminders(db, now)).toBe(0);
   expect(await queued()).toHaveLength(0);
 
+  // Updating scheduleEffectiveFrom on a grouped pairing triggers
+  // enforce_pairing_group_owner (which clears groupId on independent edits),
+  // so re-attach the groupId afterward just like a synchronized group edit.
   await db.pairing.update({
     where: { id: second.id },
     data: { scheduleEffectiveFrom: schoolDate },
+  });
+  await db.pairing.update({
+    where: { id: second.id },
+    data: { groupId },
   });
   await queueEventReminders(db, now);
   const groupRows = await queued();
