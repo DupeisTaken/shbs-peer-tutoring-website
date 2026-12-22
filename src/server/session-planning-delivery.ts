@@ -23,6 +23,7 @@ import {
 } from "./observability/worker-monitor";
 import { sessionNoticeContext, sessionPlanningNoticeCopy } from "./session-planning-notice-copy";
 import { executionParticipantId, executionResponseActor } from "./participant-execution";
+import { getProgramTimingSettings } from "./program/timing-settings-reader";
 import { readSessionRefreshSchedules, sessionExceedsRefresh, sessionRefreshSuppressed } from "./session-planning/refresh-boundary";
 
 const failure = "Essential session email failed. Check PROGRAM delivery and retry this notice.";
@@ -35,7 +36,16 @@ export type SessionNoticeDestination =
   | "/schedule#sessions"
   | "/student?view=schedule#sessions";
 
-const DEDUPE_ROLE_SUFFIX = /(?:^|:)(tutor|tutee):[^:]+$/;
+const DEDUPE_ACTOR_KEY_SUFFIX =
+  /(?:^|:)((tutor|tutee):[^:]+)(?::transfer:[^:]+)*$/;
+
+function extractActorKeyFromDedupeKey(
+  dedupeKey: string | null | undefined,
+): string | null {
+  if (typeof dedupeKey !== "string") return null;
+  const match = DEDUPE_ACTOR_KEY_SUFFIX.exec(dedupeKey);
+  return match?.[1] ?? null;
+}
 
 /**
  * Derive a session notice's intended recipient role from notice evidence rather
@@ -60,8 +70,8 @@ export function resolveSessionNoticeRecipientRole(input: {
   }
 
   if (typeof input.dedupeKey === "string") {
-    const match = DEDUPE_ROLE_SUFFIX.exec(input.dedupeKey);
-    if (match?.[1] === "tutor" || match?.[1] === "tutee") return match[1];
+    const match = DEDUPE_ACTOR_KEY_SUFFIX.exec(input.dedupeKey);
+    if (match?.[2] === "tutor" || match?.[2] === "tutee") return match[2];
   }
 
   return null;
@@ -151,29 +161,193 @@ async function actionableState(tx: TransactionDb, row: SessionNotice) {
   };
 }
 
+type RecipientAccountSnapshot = {
+  id: string;
+  email: string;
+  emailLocale: string | null;
+  role: string;
+  suspendedAt: Date | null;
+  mergedIntoId: string | null;
+  recoveryVoidedAt: Date | null;
+  tutorAccessRevoked: boolean;
+  tutorId: string | null;
+  tuteeMember: boolean;
+  tutor: { status: string } | null;
+  schoolDeparture: {
+    reason: string | null;
+    observerRevoked?: boolean;
+    tutorDerived?: boolean;
+  } | null;
+  emails: readonly { email: string; verifiedAt: Date | null }[];
+};
+
+/**
+ * Pure participation and consent eligibility check for non-actionable and
+ * obsolete `SessionNotice` delivery. Actionable notices layer exact actor
+ * ownership and active-profile checks on top of this invariant.
+ */
+export function canDeliverSessionNoticeToAccount(input: {
+  account: {
+    role: string;
+    suspendedAt?: Date | null;
+    mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | null;
+    tutorAccessRevoked?: boolean;
+    tutorId?: string | null;
+    tutor?: { status: string } | null;
+    tuteeMember?: boolean;
+    schoolDeparture?: {
+      reason: string | null;
+      observerRevoked?: boolean;
+      tutorDerived?: boolean;
+    } | null;
+  };
+  role: SessionNoticeRecipientRole | null;
+  hasTuteePolicy: boolean;
+}): boolean {
+  const departure = input.account.schoolDeparture
+    ? {
+        reason: input.account.schoolDeparture.reason,
+        observerRevoked: input.account.schoolDeparture.observerRevoked ?? false,
+        tutorDerived: input.account.schoolDeparture.tutorDerived ?? false,
+      }
+    : null;
+  if (!portalAccess({ ...input.account, schoolDeparture: departure }).canParticipate) {
+    return false;
+  }
+  const canActAsTutor =
+    !!input.account.tutorId &&
+    input.account.tutor?.status === "ACTIVE" &&
+    !input.account.tutorAccessRevoked;
+  const canActAsTutee =
+    Boolean(input.account.tuteeMember) &&
+    (!input.account.tutorId || input.hasTuteePolicy);
+  if (input.role === "tutor") return canActAsTutor;
+  if (input.role === "tutee") return canActAsTutee;
+  return canActAsTutor || canActAsTutee;
+}
+
+async function evaluateRecipientState<T extends RecipientAccountSnapshot>(
+  tx: TransactionDb,
+  user: T | null,
+  row: SessionNotice,
+  options: {
+    actorKey?: string;
+    canonicalActorKey?: string | null;
+    responseActorUserId?: string | null;
+    role?: SessionNoticeRecipientRole | null;
+  } = {},
+): Promise<T | null> {
+  if (!user) return null;
+  if (
+    options.responseActorUserId &&
+    options.responseActorUserId !== row.recipientUserId
+  ) {
+    return null;
+  }
+  const departure = user.schoolDeparture
+    ? {
+        reason: user.schoolDeparture.reason,
+        observerRevoked: user.schoolDeparture.observerRevoked ?? false,
+        tutorDerived: user.schoolDeparture.tutorDerived ?? false,
+      }
+    : null;
+  const owned =
+    !user.suspendedAt &&
+    !user.mergedIntoId &&
+    !user.recoveryVoidedAt &&
+    portalAccess({ ...user, schoolDeparture: departure }).canParticipate &&
+    user.emails.some(
+      (address) => address.email === row.recipientEmail && !!address.verifiedAt,
+    );
+  if (!owned) return null;
+
+  const { actorKey } = options;
+  if (actorKey) {
+    if (actorKey.startsWith("tutor:")) {
+      if (
+        user.tutorId !== (await executionParticipantId(tx, "TUTOR", actorKey.slice(6))) ||
+        user.tutor?.status !== "ACTIVE" ||
+        user.tutorAccessRevoked
+      ) {
+        return null;
+      }
+    } else if (actorKey.startsWith("tutee:")) {
+      const tuteeId = await executionParticipantId(tx, "TUTEE", actorKey.slice(6));
+      if (!user.tuteeMember || !(await ownedStudentIds(tx, user.id)).includes(tuteeId)) {
+        return null;
+      }
+      const tutee = await tx.tutee.findUnique({ where: { id: tuteeId }, select: { status: true } });
+      if (tutee?.status !== "ACTIVE") return null;
+      if (user.tutorId && !(await findAccountPolicy(tx, user.id, "tutee-policy"))) return null;
+    } else {
+      return null;
+    }
+    return user;
+  }
+
+  const role =
+    options.role !== undefined
+      ? options.role
+      : resolveSessionNoticeRecipientRole({
+          context: row.context,
+          dedupeKey: row.dedupeKey,
+        });
+  const canActAsTutor =
+    !!user.tutorId && user.tutor?.status === "ACTIVE" && !user.tutorAccessRevoked;
+  const needsTuteePolicyCheck =
+    !!user.tutorId &&
+    user.tuteeMember &&
+    (role === "tutee" || (role === null && !canActAsTutor));
+  const hasTuteePolicy = needsTuteePolicyCheck
+    ? !!(await findAccountPolicy(tx, user.id, "tutee-policy"))
+    : true;
+  if (!canDeliverSessionNoticeToAccount({ account: user, role, hasTuteePolicy })) {
+    return null;
+  }
+  const canonicalActorKey =
+    options.canonicalActorKey !== undefined
+      ? options.canonicalActorKey
+      : extractActorKeyFromDedupeKey(row.dedupeKey);
+  if (canonicalActorKey) {
+    if (canonicalActorKey.startsWith("tutor:") && role === "tutor") {
+      if (
+        user.tutorId !==
+        (await executionParticipantId(tx, "TUTOR", canonicalActorKey.slice(6)))
+      ) {
+        return null;
+      }
+    } else if (canonicalActorKey.startsWith("tutee:") && role === "tutee") {
+      const tuteeId = await executionParticipantId(
+        tx,
+        "TUTEE",
+        canonicalActorKey.slice(6),
+      );
+      if (!(await ownedStudentIds(tx, user.id)).includes(tuteeId)) {
+        return null;
+      }
+    }
+  }
+  return user;
+}
+
 /** Dispatch authority is current explicit ownership, never an email/name match.
  * Optional information switches are deliberately absent: these are essential PROGRAM notices. */
-async function recipientState(tx: TransactionDb, row: SessionNotice, actorKey?: string) {
+async function recipientState(
+  tx: TransactionDb,
+  row: SessionNotice,
+  options: {
+    actorKey?: string;
+    canonicalActorKey?: string | null;
+    responseActorUserId?: string | null;
+    role?: SessionNoticeRecipientRole | null;
+  } = {},
+) {
   const user = await tx.user.findUnique({
     where: { id: row.recipientUserId },
     include: { emails: true, schoolDeparture: true, tutor: { select: { status: true } } },
   });
-  const owned = !!user && !user.mergedIntoId && !user.recoveryVoidedAt && user.emails.some(address =>
-    address.email === row.recipientEmail && !!address.verifiedAt);
-  if (!user || !owned) return null;
-  if (actorKey) {
-    if (!portalAccess(user).canParticipate) return null;
-    if (actorKey.startsWith("tutor:")) {
-      if (user.tutorId !== await executionParticipantId(tx, "TUTOR", actorKey.slice(6)) || user.tutor?.status !== "ACTIVE" || user.tutorAccessRevoked) return null;
-    } else if (actorKey.startsWith("tutee:")) {
-      const tuteeId = await executionParticipantId(tx, "TUTEE", actorKey.slice(6));
-      if (!user.tuteeMember || !(await ownedStudentIds(tx, user.id)).includes(tuteeId)) return null;
-      const tutee = await tx.tutee.findUnique({ where: { id: tuteeId }, select: { status: true } });
-      if (tutee?.status !== "ACTIVE") return null;
-      if (user.tutorId && !(await findAccountPolicy(tx, user.id, "tutee-policy"))) return null;
-    } else return null;
-  }
-  return user;
+  return evaluateRecipientState(tx, user, row, options);
 }
 
 /** Claiming is not sending. Admission rechecks the exact lease and current offer under
@@ -204,7 +378,19 @@ export async function admitSessionNotice(
     }));
     if (context.requiresExplicitAcceptance !== true) delete context.requiresExplicitAcceptance;
     const actionable = context.isActionable === true && state.current;
-    const user = await recipientState(tx, row, actionable ? state.response?.actorKey : undefined);
+    const recipientRole = resolveSessionNoticeRecipientRole({
+      responseActorKey: state.response?.actorKey,
+      context: row.context,
+      dedupeKey: row.dedupeKey,
+    });
+    const canonicalActorKey =
+      state.response?.actorKey ?? extractActorKeyFromDedupeKey(row.dedupeKey);
+    const user = await recipientState(tx, row, {
+      actorKey: actionable ? state.response?.actorKey : undefined,
+      canonicalActorKey,
+      responseActorUserId: state.response?.actorUserId ?? null,
+      role: recipientRole,
+    });
     if (!user) {
       await tx.sessionNotice.update({ where: { id }, data: { status: "BLOCKED", completedAt: new Date(), leaseUntil: null, lastError: missingOwner } });
       return null;
@@ -215,12 +401,17 @@ export async function admitSessionNotice(
       await tx.sessionNotice.update({ where: { id }, data: { leaseUntil: null, availableAt: new Date(Date.now() + 60_000), lastError: unavailable } });
       return null;
     }
-    // Admission changes only the stricter-guidance flag. Keep stored schedule
-    // context extensions intact; rendering continues to use its own allowlist.
+    const responseWindowHours =
+      context.responseWindowHours ??
+      (await getProgramTimingSettings(tx)).sessionResponseWindowHours;
+    // Admission pins only the stricter-guidance flag and the admitted response
+    // window for actionable offers so retries and deadline clocks honor the exact
+    // terms emailed. Keep stored schedule context extensions intact.
     const admittedContext = row.context && typeof row.context === "object" && !Array.isArray(row.context)
       ? { ...row.context } : {};
     if (context.requiresExplicitAcceptance === true) admittedContext.requiresExplicitAcceptance = true;
     else delete admittedContext.requiresExplicitAcceptance;
+    if (actionable) admittedContext.responseWindowHours = responseWindowHours;
     const admitted = await tx.sessionNotice.update({
       where: { id }, data: { status: "SENDING", attemptId: randomUUID(), attemptStartedAt: new Date(), attempts: { increment: 1 }, lastError: null, context: admittedContext },
     });
@@ -228,6 +419,7 @@ export async function admitSessionNotice(
       row: admitted,
       locale: normalizeEmailLocale(user.emailLocale),
       obsolete: context.isActionable === true && !state.current,
+      responseWindowHours,
       destination: resolveSessionNoticeDestination({
         responseActorKey: state.response?.actorKey,
         context: admitted.context,
@@ -249,10 +441,19 @@ export async function finishSessionNotice(database: DomainDb, id: string, attemp
     if (acceptedAt) {
       await tx.sessionNotice.update({ where: { id }, data: { status: "SENT", acceptedAt, completedAt: new Date(), leaseUntil: null, lastError: null } });
       const state = await actionableState(tx, row);
-      if (state.current && row.responseId && sessionNoticeContext(row.context).isActionable &&
-          await recipientState(tx, row, state.response?.actorKey)) {
-        await markSessionResponseDelivered(tx, row.responseId, acceptedAt,
-          sessionNoticeContext(row.context).requiresExplicitAcceptance === true);
+      const finishedContext = sessionNoticeContext(row.context);
+      if (state.current && row.responseId && finishedContext.isActionable &&
+          await recipientState(tx, row, {
+            actorKey: state.response?.actorKey,
+            responseActorUserId: state.response?.actorUserId ?? null,
+          })) {
+        await markSessionResponseDelivered(
+          tx,
+          row.responseId,
+          acceptedAt,
+          finishedContext.requiresExplicitAcceptance === true,
+          finishedContext.responseWindowHours,
+        );
       }
     } else {
       await tx.sessionNotice.update({ where: { id }, data: {
@@ -328,7 +529,13 @@ export async function deliverSessionNotices(
         processed.add(row.id);
         let acceptedAt: Date | null = null;
         try {
-          const copy = sessionPlanningNoticeCopy(admitted.row.event, admitted.row.context, admitted.obsolete, admitted.locale);
+          const copy = sessionPlanningNoticeCopy(
+            admitted.row.event,
+            admitted.row.context,
+            admitted.obsolete,
+            admitted.locale,
+            admitted.responseWindowHours,
+          );
           const link = emailUrl(admitted.destination);
           await emailSender.send({
             category: "PROGRAM", to: admitted.row.recipientEmail,
@@ -451,27 +658,42 @@ export async function retrySessionNotice(database: DomainDb, id: string, actorId
       return { queued: false, status: row.status };
     }
     const context = sessionNoticeContext(row.context);
-    const state = context.isActionable === true ? await actionableState(tx, row) : null;
+    const state = row.responseId ? await actionableState(tx, row) : null;
     if (context.isActionable === true && !state?.current) {
       return { queued: false, status: row.status };
     }
     const owner = await tx.user.findUnique({
       where: { id: row.recipientUserId },
-      include: { emails: true, schoolDeparture: true },
+      include: { emails: true, schoolDeparture: true, tutor: { select: { status: true } } },
     });
     const destination =
-      !owner ||
-      owner.role === "VIEWER" ||
-      owner.mergedIntoId ||
-      owner.recoveryVoidedAt ||
-      owner.schoolDeparture?.reason
+      !owner || !portalAccess(owner).canParticipate
         ? null
         : owner.emails.find(address => address.email === owner.email && !!address.verifiedAt);
     if (!destination) {
       await tx.sessionNotice.update({ where: { id }, data: { status: "BLOCKED", leaseUntil: null, lastError: missingOwner } });
       return { queued: false, status: "BLOCKED" };
     }
-    if (context.isActionable === true && !(await recipientState(tx, { ...row, recipientEmail: destination.email }, state?.response?.actorKey))) {
+    const recipientRole = resolveSessionNoticeRecipientRole({
+      responseActorKey: state?.response?.actorKey,
+      context: row.context,
+      dedupeKey: row.dedupeKey,
+    });
+    const canonicalActorKey =
+      state?.response?.actorKey ?? extractActorKeyFromDedupeKey(row.dedupeKey);
+    if (
+      !(await evaluateRecipientState(
+        tx,
+        owner,
+        { ...row, recipientEmail: destination.email },
+        {
+          actorKey: context.isActionable === true ? state?.response?.actorKey : undefined,
+          canonicalActorKey,
+          responseActorUserId: state?.response?.actorUserId ?? null,
+          role: recipientRole,
+        },
+      ))
+    ) {
       await tx.sessionNotice.update({ where: { id }, data: { status: "BLOCKED", leaseUntil: null, lastError: missingOwner } });
       return { queued: false, status: "BLOCKED" };
     }

@@ -35,6 +35,7 @@ vi.mock("~/server/policy-acceptance", () => ({
 }));
 import {
   admitSessionNotice,
+  canDeliverSessionNoticeToAccount,
   deliverSessionNotices,
   drainSessionNoticeQueue,
   finishSessionNotice,
@@ -139,7 +140,7 @@ function fixture() {
     emailLocale: "en",
     id: "user-1", email: notice.recipientEmail, role: "STUDENT", tuteeMember: true,
     tutorId: null as string | null, tutor: null as { status: string } | null,
-    tutorAccessRevoked: false, suspendedAt: null, mergedIntoId: null,
+    tutorAccessRevoked: false, suspendedAt: null as Date | null, mergedIntoId: null,
     recoveryVoidedAt: null as Date | null,
     schoolDeparture: null as { reason: string } | null,
     // Essential delivery must ignore all of these optional settings.
@@ -188,7 +189,7 @@ it.each(["en", "zh"] as const)("composes queued essential notices using the curr
     subject: locale === "en" ? "Reply Needed: Time Proposal" : "请回复辅导时间提议",
     presentation: expect.objectContaining({ locale, action: expect.objectContaining({ label: locale === "en" ? "Respond to proposal" : "回复时间提议" }) as unknown }) as unknown,
   }));
-  expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false, 24);
 });
 
 it("records SMTP acceptance before qualifying a responder, despite optional mail being off", async () => {
@@ -203,7 +204,7 @@ it("records SMTP acceptance before qualifying a responder, despite optional mail
   }));
   expect(f.notice).toMatchObject({ status: "SENT", attempts: 1, acceptedAt: now });
   expect(f.notice.context).not.toHaveProperty("requiresExplicitAcceptance");
-  expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false, 24);
 });
 
 it("treats a queued offer as obsolete after refresh cutoff without waiting for publication or settlement", async () => {
@@ -232,7 +233,7 @@ it("preserves ordinary stored context extensions while rendering only the safe n
     extension: { synthetic: "UNRENDERED SYNTHETIC FIELD" } };
   const original = structuredClone(f.notice.context);
   await deliverSessionNotices(10, f.database);
-  expect(f.notice.context).toEqual(original);
+  expect(f.notice.context).toEqual({ ...original, responseWindowHours: 24 });
   expect(f.notice.context).not.toHaveProperty("requiresExplicitAcceptance");
   const sent: unknown = transport.send.mock.calls[0]?.[0];
   expect(typeof sent === "object" && sent !== null && "text" in sent ? sent.text : null).not.toContain("UNRENDERED SYNTHETIC FIELD");
@@ -257,7 +258,7 @@ it("retains explicit-only SMTP admission guidance when the pause is removed befo
   expect(admitted?.row.context).toMatchObject({ requiresExplicitAcceptance: true });
   f.raw.programCalendarDay.count.mockResolvedValue(0);
   await finishSessionNotice(f.database, f.notice.id, admitted!.row.attemptId!, now);
-  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, true);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, true, 24);
   await finishSessionNotice(f.database, f.notice.id, admitted!.row.attemptId!, now);
   expect(transport.mark).toHaveBeenCalledTimes(1);
 });
@@ -272,7 +273,7 @@ it("keeps earlier explicit-only guidance across a failed provider attempt and a 
   const retry = await admitSessionNotice(f.database, f.notice.id, f.notice.leaseUntil, f.notice.attemptId);
   expect(retry?.row.context).toMatchObject({ requiresExplicitAcceptance: true });
   await finishSessionNotice(f.database, f.notice.id, retry!.row.attemptId!, now);
-  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, true);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, true, 24);
 });
 
 it("keeps another already-admitted receipt's explicit-only guidance when composing the same offer", async () => {
@@ -281,7 +282,7 @@ it("keeps another already-admitted receipt's explicit-only guidance when composi
   const admitted = await admitSessionNotice(f.database, f.notice.id, f.notice.leaseUntil!, null);
   expect(admitted?.row.context).toMatchObject({ requiresExplicitAcceptance: true });
   await finishSessionNotice(f.database, f.notice.id, admitted!.row.attemptId!, now);
-  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, true);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, true, 24);
 });
 
 it("queued, unconfigured and failed mail cannot start a response clock", async () => {
@@ -343,7 +344,7 @@ it("qualifies the tutor's B response only through that tutor's delivery receipt"
   f.user.role = "TUTOR";
   f.notice.context = { isActionable: true, stage: "B" };
   await deliverSessionNotices(10, f.database);
-  expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, "response-1", now, false, 24);
   expect(transport.send).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("%2Fschedule%23sessions") as unknown }));
   expect(transport.owned).not.toHaveBeenCalled();
 });
@@ -431,6 +432,7 @@ it("blocks dual-role tutee delivery and response qualification until tutee-polic
     allowed.response.id,
     now,
     false,
+    24,
   );
 });
 
@@ -493,7 +495,7 @@ it.each([false, true])("preserves actual explicit admission across manual retry 
     expect(transport.mark).not.toHaveBeenCalled();
   }
   await finishSessionNotice(f.database, f.notice.id, retry!.row.attemptId!, now);
-  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, attempted);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, attempted, 24);
 });
 
 it("retains visible retry blockers and prevents another participant from retrying", async () => {
@@ -521,7 +523,7 @@ it("uses reviewed response execution for delivery while retaining the original a
   await deliverSessionNotices(10, f.database);
   expect(f.notice).toMatchObject({ status: "SENT", acceptedAt: now });
   expect(f.raw.tutee.findUnique).toHaveBeenCalledWith({ where: { id: "tutee-1" }, select: { status: true } });
-  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, false);
+  expect(transport.mark).toHaveBeenCalledWith(f.database, f.response.id, now, false, 24);
   expect(f.response).toEqual(original);
 });
 
@@ -1370,5 +1372,632 @@ describe("session notice drain loop, wake-race arbitration, and stale-source gua
       null,
     );
     expect(admittedSuppressedCancel?.obsolete).toBe(true);
+  });
+});
+
+describe("non-actionable, obsolete, and retried recipient eligibility (#1457)", () => {
+  it("blocks suspended, departed, VIEWER, inactive/revoked-tutor, and unconsented dual-role recipients on non-actionable notices", async () => {
+    const scenarios = [
+      {
+        label: "suspended tutee on schedule_updated",
+        event: "schedule_updated",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.suspendedAt = now;
+        },
+      },
+      {
+        label: "departed tutee on cancelled",
+        event: "cancelled",
+        dedupeKey: "cohort:c1:1:cancelled:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.schoolDeparture = { reason: "GRADUATED" };
+        },
+      },
+      {
+        label: "VIEWER on accepted",
+        event: "accepted",
+        dedupeKey: "req-1:2:accepted:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "VIEWER";
+        },
+      },
+      {
+        label: "inactive tutor on tutor suggestion notice",
+        event: "suggestion",
+        dedupeKey: "suggestion:sug-1:tutor:tutor-1",
+        context: { isActionable: false, recipientRole: "tutor" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "tutor-1";
+          f.user.tutor = { status: "INACTIVE" };
+        },
+      },
+      {
+        label: "revoked tutor on legacy tutor notice lacking context.recipientRole",
+        event: "accepted",
+        dedupeKey: "req-1:2:accepted:tutor:tutor-1",
+        context: { isActionable: false },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "tutor-1";
+          f.user.tutor = { status: "ACTIVE" };
+          f.user.tutorAccessRevoked = true;
+        },
+      },
+      {
+        label: "tutee without tuteeMember on non-actionable tutee notice",
+        event: "schedule_updated",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.tuteeMember = false;
+        },
+      },
+      {
+        label: "unconsented dual-role active tutor on non-actionable tutee notice",
+        event: "schedule_updated",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "tutor-1";
+          f.user.tutor = { status: "ACTIVE" };
+          f.user.tuteeMember = true;
+          transport.findAccountPolicy.mockResolvedValueOnce(null);
+        },
+      },
+      {
+        label: "unconsented dual-role revoked/inactive tutor on non-actionable tutee notice",
+        event: "cancelled",
+        dedupeKey: "cohort:c1:1:cancelled:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "former-tutor-1";
+          f.user.tutor = { status: "INACTIVE" };
+          f.user.tutorAccessRevoked = true;
+          f.user.tuteeMember = true;
+          transport.findAccountPolicy.mockResolvedValueOnce(null);
+        },
+      },
+      {
+        label: "inactive/revoked tutor without tutee-policy on legacy opaque notice",
+        event: "stale",
+        dedupeKey: "legacy-opaque-key",
+        context: { isActionable: false },
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "former-tutor-1";
+          f.user.tutor = { status: "INACTIVE" };
+          f.user.tutorAccessRevoked = true;
+          f.user.tuteeMember = true;
+          transport.findAccountPolicy.mockResolvedValueOnce(null);
+        },
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      transport.send.mockClear();
+      const f = fixture();
+      f.notice.responseId = null;
+      f.notice.event = scenario.event;
+      f.notice.dedupeKey = scenario.dedupeKey;
+      f.notice.context = scenario.context;
+      scenario.mutate(f);
+
+      await deliverSessionNotices(10, f.database);
+      expect(f.notice.status, scenario.label).toBe("BLOCKED");
+      expect(transport.send, scenario.label).not.toHaveBeenCalled();
+    }
+  });
+
+  it("blocks ineligible recipients on obsolete offer notices while still delivering to eligible recipients", async () => {
+    const blockedCases = [
+      {
+        label: "suspended recipient on obsolete offer",
+        actorKey: "tutee:tutee-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.suspendedAt = now;
+        },
+      },
+      {
+        label: "departed recipient on obsolete offer",
+        actorKey: "tutee:tutee-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.schoolDeparture = { reason: "TRANSFERRED" };
+        },
+      },
+      {
+        label: "VIEWER recipient on obsolete offer",
+        actorKey: "tutee:tutee-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "VIEWER";
+        },
+      },
+      {
+        label: "inactive tutor on obsolete tutor offer",
+        actorKey: "tutor:tutor-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "tutor-1";
+          f.user.tutor = { status: "INACTIVE" };
+        },
+      },
+      {
+        label: "revoked tutor on obsolete tutor offer",
+        actorKey: "tutor:tutor-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "tutor-1";
+          f.user.tutor = { status: "ACTIVE" };
+          f.user.tutorAccessRevoked = true;
+        },
+      },
+      {
+        label: "unconsented dual-role active tutor on obsolete tutee offer",
+        actorKey: "tutee:tutee-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "tutor-other";
+          f.user.tutor = { status: "ACTIVE" };
+          f.user.tuteeMember = true;
+          transport.findAccountPolicy.mockResolvedValueOnce(null);
+        },
+      },
+      {
+        label: "unconsented dual-role revoked tutor on obsolete tutee offer",
+        actorKey: "tutee:tutee-1",
+        mutate: (f: ReturnType<typeof fixture>) => {
+          f.user.role = "TUTOR";
+          f.user.tutorId = "former-tutor-1";
+          f.user.tutor = { status: "INACTIVE" };
+          f.user.tutorAccessRevoked = true;
+          f.user.tuteeMember = true;
+          transport.findAccountPolicy.mockResolvedValueOnce(null);
+        },
+      },
+    ];
+
+    for (const c of blockedCases) {
+      transport.send.mockClear();
+      const f = fixture();
+      f.response.actorKey = c.actorKey;
+      f.response.offer.request.status = "CANCELLED"; // forces obsolete (!state.current)
+      c.mutate(f);
+
+      await deliverSessionNotices(10, f.database);
+      expect(f.notice.status, c.label).toBe("BLOCKED");
+      expect(transport.send, c.label).not.toHaveBeenCalled();
+    }
+
+    // Eligible dual-role account WITH tutee-policy still receives obsolete offer notice cleanly.
+    transport.send.mockClear();
+    const eligible = fixture();
+    eligible.response.actorKey = "tutee:tutee-1";
+    eligible.response.offer.request.status = "CANCELLED";
+    eligible.user.role = "TUTOR";
+    eligible.user.tutorId = "former-tutor-1";
+    eligible.user.tutor = { status: "INACTIVE" };
+    eligible.user.tutorAccessRevoked = true;
+    eligible.user.tuteeMember = true;
+    transport.findAccountPolicy.mockResolvedValueOnce({ id: "pa-1" });
+
+    await deliverSessionNotices(10, eligible.database);
+    expect(eligible.notice.status).toBe("SENT");
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(transport.mark).not.toHaveBeenCalled();
+  });
+
+  it("blocks admin retrySessionNotice for suspended, departed, VIEWER, inactive/revoked-tutor, and unconsented dual-role owners on non-actionable notices", async () => {
+    const blockedRetryCases = [
+      {
+        label: "suspended owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        ownerPatch: { suspendedAt: now },
+      },
+      {
+        label: "departed owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        ownerPatch: { schoolDeparture: { reason: "GRADUATED" } },
+      },
+      {
+        label: "VIEWER owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        ownerPatch: { role: "VIEWER" },
+      },
+      {
+        label: "inactive tutor owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutor:tutor-1",
+        context: { isActionable: false, recipientRole: "tutor" },
+        ownerPatch: { role: "TUTOR", tutorId: "tutor-1", tutor: { status: "INACTIVE" } },
+      },
+      {
+        label: "revoked tutor owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutor:tutor-1",
+        context: { isActionable: false, recipientRole: "tutor" },
+        ownerPatch: {
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tutor: { status: "ACTIVE" },
+          tutorAccessRevoked: true,
+        },
+      },
+      {
+        label: "unconsented dual-role active tutor owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        ownerPatch: {
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tutor: { status: "ACTIVE" },
+          tuteeMember: true,
+        },
+        policyNull: true,
+      },
+      {
+        label: "unconsented dual-role revoked tutor owner",
+        dedupeKey: "cohort:c1:1:schedule_updated:tutee:tutee-1",
+        context: { isActionable: false, recipientRole: "tutee" },
+        ownerPatch: {
+          role: "TUTOR",
+          tutorId: "former-tutor-1",
+          tutor: { status: "INACTIVE" },
+          tutorAccessRevoked: true,
+          tuteeMember: true,
+        },
+        policyNull: true,
+      },
+    ];
+
+    for (const c of blockedRetryCases) {
+      resetRateLimitsForTest();
+      const f = fixture();
+      f.notice.status = "FAILED";
+      f.notice.leaseUntil = null;
+      f.notice.attempts = 5;
+      f.notice.responseId = null;
+      f.notice.event = "schedule_updated";
+      f.notice.dedupeKey = c.dedupeKey;
+      f.notice.context = c.context;
+      if (c.policyNull) transport.findAccountPolicy.mockResolvedValueOnce(null);
+      f.raw.user.findUnique
+        .mockResolvedValueOnce({ ...f.user, id: "admin-1", role: "ADMIN" })
+        .mockResolvedValueOnce({ ...f.user, ...c.ownerPatch });
+
+      expect(
+        await retrySessionNotice(f.database, f.notice.id, "admin-1"),
+        c.label,
+      ).toEqual({ queued: false, status: "BLOCKED" });
+      expect(f.notice.status, c.label).toBe("BLOCKED");
+      expect(f.raw.auditLog.create, c.label).not.toHaveBeenCalled();
+    }
+
+    // Eligible owner on a failed non-actionable notice requeues cleanly.
+    resetRateLimitsForTest();
+    const ok = fixture();
+    ok.notice.status = "FAILED";
+    ok.notice.leaseUntil = null;
+    ok.notice.attempts = 5;
+    ok.notice.responseId = null;
+    ok.notice.event = "schedule_updated";
+    ok.notice.dedupeKey = "cohort:c1:1:schedule_updated:tutee:tutee-1";
+    ok.notice.context = { isActionable: false, recipientRole: "tutee" };
+    ok.raw.user.findUnique
+      .mockResolvedValueOnce({ ...ok.user, id: "admin-1", role: "ADMIN" })
+      .mockResolvedValueOnce({ ...ok.user });
+    expect(await retrySessionNotice(ok.database, ok.notice.id, "admin-1")).toEqual({
+      queued: true,
+      status: "PENDING",
+    });
+    expect(ok.notice.status).toBe("PENDING");
+    expect(ok.raw.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles transferred dedupeKey suffix and pure canDeliverSessionNoticeToAccount helper", () => {
+    expect(
+      resolveSessionNoticeRecipientRole({
+        responseActorKey: null,
+        context: {},
+        dedupeKey: "req-1:2:proposed:tutee:s1:transfer:op-1",
+      }),
+    ).toBe("tutee");
+    expect(
+      canDeliverSessionNoticeToAccount({
+        account: { role: "STUDENT", suspendedAt: now, tuteeMember: true },
+        role: "tutee",
+        hasTuteePolicy: true,
+      }),
+    ).toBe(false);
+    expect(
+      canDeliverSessionNoticeToAccount({
+        account: {
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tutor: { status: "ACTIVE" },
+          tutorAccessRevoked: false,
+          tuteeMember: true,
+        },
+        role: "tutee",
+        hasTuteePolicy: false,
+      }),
+    ).toBe(false);
+    expect(
+      canDeliverSessionNoticeToAccount({
+        account: {
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tutor: { status: "INACTIVE" },
+          tutorAccessRevoked: true,
+          tuteeMember: true,
+        },
+        role: "tutee",
+        hasTuteePolicy: true,
+      }),
+    ).toBe(true);
+    // Active dual-role tutor without tutee-policy is NOT false-blocked on tutor notices.
+    expect(
+      canDeliverSessionNoticeToAccount({
+        account: {
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tutor: { status: "ACTIVE" },
+          tutorAccessRevoked: false,
+          tuteeMember: true,
+        },
+        role: "tutor",
+        hasTuteePolicy: false,
+      }),
+    ).toBe(true);
+  });
+
+  it("never false-blocks an active dual-role tutor without tutee-policy on tutor notices (non-actionable, obsolete, retry)", async () => {
+    // 1. Non-actionable tutor notice
+    const nonActionable = fixture();
+    nonActionable.notice.responseId = null;
+    nonActionable.notice.event = "schedule_updated";
+    nonActionable.notice.dedupeKey = "cohort:c1:1:schedule_updated:tutor:tutor-1";
+    nonActionable.notice.context = { isActionable: false, recipientRole: "tutor" };
+    nonActionable.user.role = "TUTOR";
+    nonActionable.user.tutorId = "tutor-1";
+    nonActionable.user.tutor = { status: "ACTIVE" };
+    nonActionable.user.tuteeMember = true;
+    transport.findAccountPolicy.mockResolvedValue(null);
+
+    await deliverSessionNotices(10, nonActionable.database);
+    expect(nonActionable.notice.status).toBe("SENT");
+    expect(transport.send).toHaveBeenCalledTimes(1);
+
+    // 2. Obsolete tutor offer notice
+    transport.send.mockClear();
+    const obsoleteTutor = fixture();
+    obsoleteTutor.response.actorKey = "tutor:tutor-1";
+    obsoleteTutor.response.offer.request.status = "CANCELLED";
+    obsoleteTutor.notice.dedupeKey = "req-1:1:proposed:tutor:tutor-1";
+    obsoleteTutor.notice.context = { isActionable: true, recipientRole: "tutor" };
+    obsoleteTutor.user.role = "TUTOR";
+    obsoleteTutor.user.tutorId = "tutor-1";
+    obsoleteTutor.user.tutor = { status: "ACTIVE" };
+    obsoleteTutor.user.tuteeMember = true;
+
+    await deliverSessionNotices(10, obsoleteTutor.database);
+    expect(obsoleteTutor.notice.status).toBe("SENT");
+    expect(transport.send).toHaveBeenCalledTimes(1);
+
+    // 3. Admin retry of failed non-actionable tutor notice
+    resetRateLimitsForTest();
+    const retryTutor = fixture();
+    retryTutor.notice.status = "FAILED";
+    retryTutor.notice.leaseUntil = null;
+    retryTutor.notice.attempts = 5;
+    retryTutor.notice.responseId = null;
+    retryTutor.notice.event = "schedule_updated";
+    retryTutor.notice.dedupeKey = "cohort:c1:1:schedule_updated:tutor:tutor-1";
+    retryTutor.notice.context = { isActionable: false, recipientRole: "tutor" };
+    retryTutor.raw.user.findUnique
+      .mockResolvedValueOnce({ ...retryTutor.user, id: "admin-1", role: "ADMIN" })
+      .mockResolvedValueOnce({
+        ...retryTutor.user,
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutor: { status: "ACTIVE" },
+        tuteeMember: true,
+      });
+
+    expect(
+      await retrySessionNotice(retryTutor.database, retryTutor.notice.id, "admin-1"),
+    ).toEqual({ queued: true, status: "PENDING" });
+  });
+
+  it("blocks obsolete and non-actionable notices after participation transfer while keeping newly-inactive owned tutees eligible for cancellations", async () => {
+    // 1. Obsolete offer after response transferred to user-new (user-old still has tuteeMember: true)
+    const transferredObsolete = fixture();
+    transferredObsolete.notice.attemptStartedAt = new Date(now.getTime() - 60_000);
+    transferredObsolete.responseExecutions.set(transferredObsolete.response.id, {
+      responseId: transferredObsolete.response.id,
+      userId: "user-new",
+      profileKind: "TUTEE",
+      profileId: "tutee-1",
+      respondedByUserId: null,
+      revision: 1,
+      receiptId: "transfer-1",
+    });
+    transport.owned.mockResolvedValueOnce([]);
+
+    await deliverSessionNotices(10, transferredObsolete.database);
+    expect(transferredObsolete.notice.status).toBe("BLOCKED");
+    expect(transport.send).not.toHaveBeenCalled();
+
+    // 2. Non-actionable notice after tutee profile transferred away from user-old
+    transport.send.mockClear();
+    const transferredNonActionable = fixture();
+    transferredNonActionable.notice.responseId = null;
+    transferredNonActionable.notice.event = "schedule_updated";
+    transferredNonActionable.notice.dedupeKey = "cohort:c1:1:schedule_updated:tutee:tutee-1";
+    transferredNonActionable.notice.context = { isActionable: false, recipientRole: "tutee" };
+    transport.owned.mockResolvedValue([]);
+
+    await deliverSessionNotices(10, transferredNonActionable.database);
+    expect(transferredNonActionable.notice.status).toBe("BLOCKED");
+    expect(transport.send).not.toHaveBeenCalled();
+
+    // Admin retry of non-actionable notice after profile transfer also returns BLOCKED.
+    resetRateLimitsForTest();
+    transferredNonActionable.notice.status = "FAILED";
+    transferredNonActionable.notice.leaseUntil = null;
+    transferredNonActionable.raw.user.findUnique
+      .mockResolvedValueOnce({ ...transferredNonActionable.user, id: "admin-1", role: "ADMIN" })
+      .mockResolvedValueOnce({ ...transferredNonActionable.user });
+    expect(
+      await retrySessionNotice(
+        transferredNonActionable.database,
+        transferredNonActionable.notice.id,
+        "admin-1",
+      ),
+    ).toEqual({ queued: false, status: "BLOCKED" });
+
+    // 3. Non-actionable tutor notice when user now holds a different active tutorId
+    transport.send.mockClear();
+    const mismatchedTutor = fixture();
+    mismatchedTutor.notice.responseId = null;
+    mismatchedTutor.notice.event = "accepted";
+    mismatchedTutor.notice.dedupeKey = "req-1:2:accepted:tutor:tutor-1";
+    mismatchedTutor.notice.context = { isActionable: false, recipientRole: "tutor" };
+    mismatchedTutor.user.role = "TUTOR";
+    mismatchedTutor.user.tutorId = "tutor-other";
+    mismatchedTutor.user.tutor = { status: "ACTIVE" };
+
+    await deliverSessionNotices(10, mismatchedTutor.database);
+    expect(mismatchedTutor.notice.status).toBe("BLOCKED");
+    expect(transport.send).not.toHaveBeenCalled();
+
+    // 4. Owned tutee whose Tutee.status became INACTIVE still receives non-actionable cancellation notice.
+    transport.send.mockClear();
+    transport.owned.mockResolvedValue(["tutee-1"]);
+    const inactiveOwnedTutee = fixture();
+    inactiveOwnedTutee.notice.responseId = null;
+    inactiveOwnedTutee.notice.event = "cancelled";
+    inactiveOwnedTutee.notice.dedupeKey = "cohort:c1:1:cancelled:tutee:tutee-1";
+    inactiveOwnedTutee.notice.context = { isActionable: false, recipientRole: "tutee" };
+    inactiveOwnedTutee.raw.tutee.findUnique.mockResolvedValue({ status: "INACTIVE" });
+
+    await deliverSessionNotices(10, inactiveOwnedTutee.database);
+    expect(inactiveOwnedTutee.notice.status).toBe("SENT");
+    expect(transport.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("configurable responseWindowHours propagation and fallback (#1464)", () => {
+  it("pins admitted responseWindowHours into context and forwards it to markSessionResponseDelivered across setting changes and retries", async () => {
+    // 1. Captured context.responseWindowHours (48h) takes precedence over live ProgramTimingSettings (12h)
+    //    and forwards 48 into markSessionResponseDelivered so deadline matches the delivered email.
+    const captured = fixture();
+    captured.notice.context = {
+      isActionable: true,
+      stage: "A",
+      responseWindowHours: 48,
+      startsAt: "2026-11-02T04:00:00.000Z",
+      endsAt: "2026-11-02T04:45:00.000Z",
+      timeZone: "Asia/Shanghai",
+    };
+    (captured.raw as Record<string, unknown>).programSettings = {
+      findUnique: vi.fn(async () => ({ sessionResponseWindowHours: 12 })),
+    };
+
+    await deliverSessionNotices(10, captured.database);
+    expect(transport.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining(
+          "the 48-hour window starts when the notice is sent",
+        ) as unknown,
+      }),
+    );
+    expect(transport.mark).toHaveBeenCalledWith(
+      captured.database,
+      captured.response.id,
+      now,
+      false,
+      48,
+    );
+
+    // 2. Legacy actionable notice (no context.responseWindowHours) admitted at 48h pins 48 into context
+    //    so a mid-SMTP setting drop to 12h still passes 48 into markSessionResponseDelivered and retries.
+    transport.send.mockClear();
+    transport.mark.mockClear();
+    let liveHours = 48;
+    const legacyActionable = fixture();
+    (legacyActionable.raw as Record<string, unknown>).programSettings = {
+      findUnique: vi.fn(async () => ({ sessionResponseWindowHours: liveHours })),
+    };
+    const firstAdmit = await admitSessionNotice(
+      legacyActionable.database,
+      legacyActionable.notice.id,
+      legacyActionable.notice.leaseUntil!,
+      null,
+    );
+    expect(firstAdmit?.responseWindowHours).toBe(48);
+    expect(firstAdmit?.row.context).toMatchObject({ responseWindowHours: 48 });
+
+    // Lower live setting to 12h during SMTP failure; retry keeps 48h immutable and finishes with 48h.
+    liveHours = 12;
+    await finishSessionNotice(
+      legacyActionable.database,
+      legacyActionable.notice.id,
+      firstAdmit!.row.attemptId!,
+      null,
+    );
+    legacyActionable.notice.leaseUntil = new Date(now.getTime() + 300_000);
+    const retryAdmit = await admitSessionNotice(
+      legacyActionable.database,
+      legacyActionable.notice.id,
+      legacyActionable.notice.leaseUntil,
+      legacyActionable.notice.attemptId,
+    );
+    expect(retryAdmit?.responseWindowHours).toBe(48);
+    await finishSessionNotice(
+      legacyActionable.database,
+      legacyActionable.notice.id,
+      retryAdmit!.row.attemptId!,
+      now,
+    );
+    expect(transport.mark).toHaveBeenCalledWith(
+      legacyActionable.database,
+      legacyActionable.response.id,
+      now,
+      false,
+      48,
+    );
+
+    // 3. Legacy non-actionable autoaccepted notice falls back to live ProgramTimingSettings (48h).
+    transport.send.mockClear();
+    const legacy = fixture();
+    legacy.notice.responseId = null;
+    legacy.notice.event = "autoaccepted";
+    legacy.notice.dedupeKey = "req-1:3:autoaccepted:tutee:tutee-1";
+    legacy.notice.context = {
+      isActionable: false,
+      recipientRole: "tutee",
+      startsAt: "2026-11-02T04:00:00.000Z",
+      endsAt: "2026-11-02T04:45:00.000Z",
+      timeZone: "Asia/Shanghai",
+    };
+    (legacy.raw as Record<string, unknown>).programSettings = {
+      findUnique: vi.fn(async () => ({ sessionResponseWindowHours: 48 })),
+    };
+
+    await deliverSessionNotices(10, legacy.database);
+    expect(transport.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining(
+          "The 48-hour reply window ended after the notice was sent",
+        ) as unknown,
+      }),
+    );
   });
 });
