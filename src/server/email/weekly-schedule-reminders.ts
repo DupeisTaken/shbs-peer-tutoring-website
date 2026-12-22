@@ -50,6 +50,7 @@ import {
   finishRecoveryGenericDelivery,
   type RecoveryGenericDeliveryGuard,
 } from "~/server/recovery/delivery-effects";
+import { assignmentRoster } from "~/lib/session-planning";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import {
   effectiveOfferCutoffAt,
@@ -1005,30 +1006,10 @@ async function evaluateUserWeeklySchedule(
     const assignmentCoversTutees = (
       row: (typeof cohort.plan.assignments)[number],
       targetIds: ReadonlySet<string>,
-    ) => {
-      const releasedForPairing = new Set<string>();
-      const activeContinued: string[] = [];
-      for (const member of cohort.plan.continuationMembers) {
-        if (member.pairingId !== row.pairingId) continue;
-        if (member.releasedAt != null) {
-          releasedForPairing.add(member.tuteeId);
-        } else {
-          activeContinued.push(member.tuteeId);
-        }
-      }
-      const original = Array.isArray(row.tuteeIds)
-        ? row.tuteeIds.filter(
-            (id): id is string =>
-              typeof id === "string" && !releasedForPairing.has(id),
-          )
-        : [];
-      return (
-        original.some((id) => targetIds.has(id)) ||
-        activeContinued.some(
-          (id) => !releasedForPairing.has(id) && targetIds.has(id),
-        )
+    ) =>
+      assignmentRoster(cohort.plan, row, cohort.startsAt).some((id) =>
+        targetIds.has(id),
       );
-    };
     const scheduledStudentSet = new Set(students);
     const assignments = cohort.plan.assignments.filter((row) =>
       assignmentCoversTutees(row, scheduledStudentSet),

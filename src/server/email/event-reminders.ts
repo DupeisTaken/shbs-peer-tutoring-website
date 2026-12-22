@@ -20,6 +20,7 @@ import { findAccountPolicy } from "~/server/policy-acceptance";
 import { getFeatures } from "~/server/program/features";
 import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
 import { pairingEvidenceIds, supersededPairingIds } from "~/server/participant-execution";
+import { assignmentRoster } from "~/lib/session-planning";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import {
   readSessionRefreshSchedules,
@@ -381,30 +382,11 @@ async function datedOccurrence(
   ];
   const assignmentsForTutees = (targetIds: readonly string[]) => {
     const targetSet = new Set(targetIds);
-    return cohort.plan.assignments.filter((row) => {
-      const releasedForPairing = new Set<string>();
-      const activeContinued: string[] = [];
-      for (const member of cohort.plan.continuationMembers) {
-        if (member.pairingId !== row.pairingId) continue;
-        if (member.releasedAt != null) {
-          releasedForPairing.add(member.tuteeId);
-        } else {
-          activeContinued.push(member.tuteeId);
-        }
-      }
-      const original = Array.isArray(row.tuteeIds)
-        ? row.tuteeIds.filter(
-            (id): id is string =>
-              typeof id === "string" && !releasedForPairing.has(id),
-          )
-        : [];
-      return (
-        original.some((id) => targetSet.has(id)) ||
-        activeContinued.some(
-          (id) => !releasedForPairing.has(id) && targetSet.has(id),
-        )
-      );
-    });
+    return cohort.plan.assignments.filter((row) =>
+      assignmentRoster(cohort.plan, row, cohort.startsAt).some((id) =>
+        targetSet.has(id),
+      ),
+    );
   };
   const allScheduledPairingIds = assignmentsForTutees(
     scheduledParticipants.map(({ person }) => person.tuteeId),

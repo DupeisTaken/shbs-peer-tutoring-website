@@ -97,6 +97,12 @@ export type CardAppealDecisionPlan =
       allowed: true;
       nextAppealState: "UPHELD" | "REJECTED";
       shouldInvalidateCard: boolean;
+      /**
+       * True when rejecting an appeal on a `VALID` card with `reviewedById == null`
+       * (e.g. an auto-issued excuse red card), so the card receives staff-review
+       * provenance without clobbering prior review metadata (#1426).
+       */
+      shouldRecordStaffReview: boolean;
       cardAlreadyInvalid: boolean;
       auditAction: string;
       noticeKind: "upheld_invalidated" | "already_invalid" | "rejected_active";
@@ -104,12 +110,16 @@ export type CardAppealDecisionPlan =
 
 /**
  * Pure decision planner for `student.decideAppeal`.
- * Guards against already-`INVALID` disciplinary cards so prior invalidation
- * evidence is never overwritten and students never receive a false "card stays active" notice.
+ * - #1107: Guards against already-`INVALID` disciplinary cards so prior invalidation
+ *   evidence is never overwritten and students never receive a false "card stays active" notice.
+ * - #1426: When rejecting an appeal on a `VALID` card that has not yet been staff-reviewed
+ *   (`reviewedById == null`), flags `shouldRecordStaffReview: true` so the Admin/Head decision
+ *   is stamped onto the card without clobbering any existing reviewer metadata.
  */
 export function planCardAppealDecision(
   cardReviewStatus: CardReviewStatus,
   overturn: boolean,
+  cardReviewedById?: string | null,
 ): CardAppealDecisionPlan {
   if (cardReviewStatus === "INVALID") {
     if (!overturn) {
@@ -124,6 +134,7 @@ export function planCardAppealDecision(
       allowed: true,
       nextAppealState: "UPHELD",
       shouldInvalidateCard: false,
+      shouldRecordStaffReview: false,
       cardAlreadyInvalid: true,
       auditAction: "Appeal upheld (card already invalidated)",
       noticeKind: "already_invalid",
@@ -134,6 +145,7 @@ export function planCardAppealDecision(
       allowed: true,
       nextAppealState: "UPHELD",
       shouldInvalidateCard: true,
+      shouldRecordStaffReview: false,
       cardAlreadyInvalid: false,
       auditAction: "Appeal upheld",
       noticeKind: "upheld_invalidated",
@@ -143,6 +155,8 @@ export function planCardAppealDecision(
     allowed: true,
     nextAppealState: "REJECTED",
     shouldInvalidateCard: false,
+    shouldRecordStaffReview:
+      cardReviewStatus === "VALID" && (cardReviewedById ?? null) === null,
     cardAlreadyInvalid: false,
     auditAction: "Appeal rejected",
     noticeKind: "rejected_active",

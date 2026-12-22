@@ -22,7 +22,10 @@ import { lockEntity } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { lockCatalogue } from "~/server/qualifications";
-import { lockSessionPlanning } from "~/server/session-planning";
+import {
+  lockSessionPlanning,
+  sessionAttendanceContext,
+} from "~/server/session-planning";
 import { correctAttendance } from "~/server/corrections/attendance";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -72,7 +75,12 @@ function makeTrackingDb(events: LockEvent[]) {
             ...values: unknown[]
           ) => {
             const sql = strings.join("?").replace(/\s+/g, " ");
-            const id = typeof values[0] === "string" ? values[0] : "";
+            const id =
+              typeof values[0] === "string"
+                ? values[0]
+                : Array.isArray(values[0])
+                  ? values[0].join(",")
+                  : "";
             const mode = sql.includes("FOR UPDATE")
               ? "UPDATE"
               : sql.includes("FOR SHARE")
@@ -85,6 +93,12 @@ function makeTrackingDb(events: LockEvent[]) {
                 events.push(`row:StudentSurvey:${mode}:${id}`);
               } else if (sql.includes('"Tutee"')) {
                 events.push(`row:Tutee:${mode}:${id}`);
+              } else if (sql.includes('"Tutor"')) {
+                events.push(`row:Tutor:${mode}:${id}`);
+              } else if (sql.includes('"PairingTutee"')) {
+                events.push(`row:PairingTutee:${mode}:${id}`);
+              } else if (sql.includes('"Pairing"')) {
+                events.push(`row:Pairing:${mode}:${id}`);
               }
             }
             return orig.call(target, strings, ...values);
@@ -982,5 +996,298 @@ describe("#1305 tutor.submitAttendance canonical lock DAG & DISCIPLINE feature f
     const execZRowIdx = events.indexOf("row:Tutee:UPDATE:exec-z");
     expect(execARowIdx).toBeGreaterThanOrEqual(0);
     expect(execZRowIdx).toBeGreaterThan(execARowIdx);
+  });
+});
+
+describe("#1428 sessionAttendanceContext readOnly source check under prelocked submitAttendance", () => {
+  it("acquires zero Tutor/Tutee/Pairing/PairingTutee row locks after tutee:* when submitting dated cohort attendance with lower-ID present tutee and higher-ID legacy absent tutee", async () => {
+    const { term, room } = await seedBase({ disciplineEnabled: true });
+
+    // Remove tutee-z's StudentSurvey so tutee-z is a legacy signup locked via
+    // lockLegacySignupReview (Tutee FOR UPDATE) before sessionAttendanceContext runs,
+    // while lower-ID tutee-a is PRESENT and has a StudentSurvey (not Tutee-locked).
+    await db.studentSurvey.delete({ where: { id: "survey-z" } });
+    // Give tutee-z a prior VALID RED card so syncPunishmentRemoval also runs.
+    await db.disciplinaryCard.create({
+      data: {
+        tuteeId: "tutee-z",
+        color: "RED",
+        source: "TUTOR",
+        reviewStatus: "VALID",
+        reason: "Prior unexcused absence",
+      },
+    });
+
+    const plan = await db.sessionPlan.create({
+      data: {
+        id: "plan-1428",
+        generationKey: "regular:pairing-1:2026-10-12",
+        tutorId: "tutor-1",
+        termId: term.id,
+        originalDate: "2026-10-12",
+        timeZone: "Asia/Shanghai",
+        kind: "REGULAR",
+        sourceFingerprint: "fp-1428",
+        assignments: {
+          create: {
+            pairingId: "pairing-1",
+            subject: "Mathematics",
+            tuteeIds: ["tutee-a", "tutee-z"],
+            primary: true,
+          },
+        },
+      },
+    });
+    await db.sessionPlanCohort.create({
+      data: {
+        id: "cohort-1428",
+        planId: plan.id,
+        date: "2026-10-12",
+        startMin: 540,
+        endMin: 585,
+        startsAt: new Date("2026-10-12T01:00:00Z"),
+        endsAt: new Date("2026-10-12T01:45:00Z"),
+        roomId: room.id,
+        online: false,
+        status: "SCHEDULED",
+      },
+    });
+    await db.sessionPlanParticipant.createMany({
+      data: [
+        {
+          planId: plan.id,
+          tuteeId: "tutee-a",
+          cohortId: "cohort-1428",
+          status: "SCHEDULED",
+        },
+        {
+          planId: plan.id,
+          tuteeId: "tutee-z",
+          cohortId: "cohort-1428",
+          status: "SCHEDULED",
+        },
+      ],
+    });
+
+    const events: LockEvent[] = [];
+    const trackedDb = makeTrackingDb(events);
+    const caller = makeTutorCaller(trackedDb, "user-tutor-1", "tutor-1");
+
+    const submitted = await caller.tutor.submitAttendance({
+      cohortId: "cohort-1428",
+      expectedCohortVersion: 1,
+      pairingId: "pairing-1",
+      date: SESSION_DATE,
+      startMin: 540,
+      endMin: 585,
+      tutorStatus: "PRESENT",
+      tutees: [
+        { tuteeId: "tutee-a", status: "PRESENT" },
+        { tuteeId: "tutee-z", status: "UNEXCUSED_ABSENT" },
+      ],
+      online: false,
+      comments: "Alpha attended, Zulu missed without excuse",
+      ratingPreparedness: 4,
+      ratingParticipation: 4,
+      ratingUnderstanding: 4,
+      ratingBehavior: 4,
+      ratingProgress: 4,
+    });
+
+    expect(submitted.id).toBeTruthy();
+    expect(
+      await db.sessionPlanCohort.findUniqueOrThrow({
+        where: { id: "cohort-1428" },
+        select: { status: true },
+      }),
+    ).toEqual({ status: "RECORDED" });
+    expect(
+      await db.tutee.findUniqueOrThrow({
+        where: { id: "tutee-z" },
+        select: { status: true },
+      }),
+    ).toEqual({ status: "INACTIVE" });
+
+    // tutee:* advisory locks and legacy Tutee FOR UPDATE on tutee-z must be acquired.
+    const firstTuteeLockIdx = events.findIndex((event) =>
+      event.startsWith("advisory:tutee:"),
+    );
+    const legacyTuteeZLockIdx = events.indexOf("row:Tutee:UPDATE:tutee-z");
+    expect(firstTuteeLockIdx).toBeGreaterThanOrEqual(0);
+    expect(legacyTuteeZLockIdx).toBeGreaterThan(firstTuteeLockIdx);
+
+    // After tutee:* locks, sourceIsCurrent must NOT acquire any Tutor/Pairing/PairingTutee
+    // row locks or any Tutee FOR SHARE lock (which would lock lower-ID tutee-a after
+    // holding Tutee FOR UPDATE on higher-ID tutee-z, inverting ascending Tutee order).
+    const afterTuteeAdvisory = events.slice(firstTuteeLockIdx);
+    const forbiddenSourceRowLocks = afterTuteeAdvisory.filter(
+      (event) =>
+        event.startsWith("row:User:") ||
+        event.startsWith("row:Tutor:") ||
+        event.startsWith("row:Pairing:") ||
+        event.startsWith("row:PairingTutee:") ||
+        event.startsWith("row:Tutee:SHARE:"),
+    );
+    expect(forbiddenSourceRowLocks).toEqual([]);
+
+    // No Tutee row lock is ever acquired on lower-ID present tutee-a after tutee-z.
+    const tuteeRowLocks = afterTuteeAdvisory.filter((event) =>
+      event.startsWith("row:Tutee:"),
+    );
+    expect(tuteeRowLocks.length).toBeGreaterThan(0);
+    for (const lock of tuteeRowLocks) {
+      expect(lock).toBe("row:Tutee:UPDATE:tutee-z");
+    }
+
+    // Verify read-only sessionAttendanceContext(..., lock = false) on an unrecorded
+    // cohort also acquires zero advisory or row locks.
+    await db.sessionPlanCohort.create({
+      data: {
+        id: "cohort-1428-ro",
+        planId: plan.id,
+        date: "2026-10-12",
+        startMin: 600,
+        endMin: 645,
+        startsAt: new Date("2026-10-12T02:00:00Z"),
+        endsAt: new Date("2026-10-12T02:45:00Z"),
+        roomId: room.id,
+        online: false,
+        status: "SCHEDULED",
+      },
+    });
+    await db.sessionPlanParticipant.updateMany({
+      where: { planId: plan.id, tuteeId: "tutee-a" },
+      data: { cohortId: "cohort-1428-ro", status: "SCHEDULED" },
+    });
+
+    const readOnlyEvents: LockEvent[] = [];
+    const readOnlyTrackedDb = makeTrackingDb(readOnlyEvents);
+    await readOnlyTrackedDb.$transaction((tx) =>
+      sessionAttendanceContext(
+        tx,
+        { id: "user-tutor-1", tutorId: "tutor-1" },
+        "cohort-1428-ro",
+        1,
+        NOW,
+        false,
+      ),
+    );
+    expect(readOnlyEvents).toEqual([]);
+  });
+
+  it("acquires zero source row locks inside transferredPlanIsCurrent when submitting attendance for a transferred execution plan", async () => {
+    const { term, room } = await seedBase({ disciplineEnabled: true });
+
+    // Remove tutee-z's StudentSurvey so legacy Tutee FOR UPDATE fires before sessionAttendanceContext.
+    await db.studentSurvey.delete({ where: { id: "survey-z" } });
+
+    const plan = await db.sessionPlan.create({
+      data: {
+        id: "plan-1428-exec",
+        generationKey: "regular:pairing-1:2026-10-12:exec",
+        tutorId: "tutor-2",
+        termId: term.id,
+        originalDate: "2026-10-12",
+        timeZone: "Asia/Shanghai",
+        kind: "REGULAR",
+        sourceFingerprint: "fp-1428-exec",
+        assignments: {
+          create: {
+            pairingId: "pairing-2",
+            subject: "Mathematics",
+            tuteeIds: ["tutee-a", "tutee-z"],
+            primary: true,
+          },
+        },
+      },
+    });
+    await db.sessionPlanCohort.create({
+      data: {
+        id: "cohort-1428-exec",
+        planId: plan.id,
+        date: "2026-10-12",
+        startMin: 540,
+        endMin: 585,
+        startsAt: new Date("2026-10-12T01:00:00Z"),
+        endsAt: new Date("2026-10-12T01:45:00Z"),
+        roomId: room.id,
+        online: false,
+        status: "SCHEDULED",
+      },
+    });
+    await db.sessionPlanParticipant.createMany({
+      data: [
+        {
+          planId: plan.id,
+          tuteeId: "tutee-a",
+          cohortId: "cohort-1428-exec",
+          status: "SCHEDULED",
+        },
+        {
+          planId: plan.id,
+          tuteeId: "tutee-z",
+          cohortId: "cohort-1428-exec",
+          status: "SCHEDULED",
+        },
+      ],
+    });
+    // Pin execution to tutor-1 / pairing-1 so sourceIsCurrent takes the transferredPlanIsCurrent branch.
+    await db.sessionPlanExecution.create({
+      data: {
+        planId: plan.id,
+        tutorId: "tutor-1",
+        receiptId: "rcpt-1428-exec",
+        assignments: [
+          { sourcePairingId: "pairing-2", targetPairingId: "pairing-1" },
+        ],
+      },
+    });
+
+    const events: LockEvent[] = [];
+    const trackedDb = makeTrackingDb(events);
+    const caller = makeTutorCaller(trackedDb, "user-tutor-1", "tutor-1");
+
+    const submitted = await caller.tutor.submitAttendance({
+      cohortId: "cohort-1428-exec",
+      expectedCohortVersion: 1,
+      pairingId: "pairing-1",
+      date: SESSION_DATE,
+      startMin: 540,
+      endMin: 585,
+      tutorStatus: "PRESENT",
+      tutees: [
+        { tuteeId: "tutee-a", status: "PRESENT" },
+        { tuteeId: "tutee-z", status: "UNEXCUSED_ABSENT" },
+      ],
+      online: false,
+      comments: "Transferred plan attendance",
+      ratingPreparedness: 4,
+      ratingParticipation: 4,
+      ratingUnderstanding: 4,
+      ratingBehavior: 4,
+      ratingProgress: 4,
+    });
+
+    expect(submitted.id).toBeTruthy();
+
+    const firstTuteeLockIdx = events.findIndex((event) =>
+      event.startsWith("advisory:tutee:"),
+    );
+    expect(firstTuteeLockIdx).toBeGreaterThanOrEqual(0);
+    expect(events.indexOf("row:Tutee:UPDATE:tutee-z")).toBeGreaterThan(
+      firstTuteeLockIdx,
+    );
+
+    const forbidden = events
+      .slice(firstTuteeLockIdx)
+      .filter(
+        (event) =>
+          event.startsWith("row:User:") ||
+          event.startsWith("row:Tutor:") ||
+          event.startsWith("row:Pairing:") ||
+          event.startsWith("row:PairingTutee:") ||
+          event.startsWith("row:Tutee:SHARE:"),
+      );
+    expect(forbidden).toEqual([]);
   });
 });

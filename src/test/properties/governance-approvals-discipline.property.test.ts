@@ -92,6 +92,7 @@ import {
 import {
   countEffectiveExcusedAbsenceKeys,
   formatExcuseAutoRedCardReason,
+  isStaffReviewedAutoExcuseCard,
   parseExcuseAutoRedCardReason,
   planExcuseAutoRedCard,
   selectAutoExcuseCardsToInvalidateOnRevocation,
@@ -4529,7 +4530,7 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
     );
   });
 
-  it("#1107 planCardAppealDecision protects already-INVALID cards from overwrite and misleading 'stays active' notices", () => {
+  it("#1107 / #1426 planCardAppealDecision protects already-INVALID cards and stamps staff review only on unreviewed VALID rejections", () => {
     fc.assert(
       fc.property(
         fc.constantFrom<"PENDING" | "VALID" | "INVALID">(
@@ -4538,8 +4539,13 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
           "INVALID",
         ),
         fc.boolean(),
-        (reviewStatus, overturn) => {
-          const plan = planCardAppealDecision(reviewStatus, overturn);
+        fc.option(safeIdArb(2, 12), { nil: null }),
+        (reviewStatus, overturn, reviewedById) => {
+          const plan = planCardAppealDecision(
+            reviewStatus,
+            overturn,
+            reviewedById,
+          );
           if (reviewStatus === "INVALID") {
             if (!overturn) {
               expect(plan.allowed).toBe(false);
@@ -4549,6 +4555,7 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
               if (plan.allowed) {
                 expect(plan.nextAppealState).toBe("UPHELD");
                 expect(plan.shouldInvalidateCard).toBe(false);
+                expect(plan.shouldRecordStaffReview).toBe(false);
                 expect(plan.cardAlreadyInvalid).toBe(true);
                 expect(plan.noticeKind).toBe("already_invalid");
               }
@@ -4558,6 +4565,11 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
             if (plan.allowed) {
               expect(plan.cardAlreadyInvalid).toBe(false);
               expect(plan.shouldInvalidateCard).toBe(overturn);
+              expect(plan.shouldRecordStaffReview).toBe(
+                !overturn &&
+                  reviewStatus === "VALID" &&
+                  reviewedById === null,
+              );
               expect(plan.nextAppealState).toBe(
                 overturn ? "UPHELD" : "REJECTED",
               );
@@ -4749,10 +4761,11 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
     );
   });
 
-  it("#1373 + #1388 + #1392 stateful fast-check model of excuse auto red-card award, revocation, staff review, and legacy baselines", () => {
+  it("#1373 + #1388 + #1392 + #1426 stateful fast-check model of excuse auto red-card award, revocation, staff review, rejected appeals, and legacy baselines", () => {
     interface SimCard extends AutoExcuseCardSnapshot {
       reviewStatus: "VALID" | "INVALID";
       reviewedById: string | null;
+      hasRejectedAppeal: boolean;
       reason: string;
     }
 
@@ -4765,10 +4778,14 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
       /** Cohort excuse state: absent = never submitted, EXCUSED = active effective, CANCELLED = cancelled, OVERRIDDEN = tutor PRESENT/TUTOR_ABSENT. */
       excuses: Map<string, "EXCUSED" | "CANCELLED" | "OVERRIDDEN">;
       cards: SimCard[];
-      /** Immutable snapshot of staff-reviewed decisions to prove #1392 never alters them. */
+      /** Immutable snapshot of staff-reviewed / appeal-rejected decisions to prove #1392/#1426 never alter them. */
       staffDecisions: Map<
         string,
-        { reviewStatus: "VALID" | "INVALID"; reviewedById: string }
+        {
+          reviewStatus: "VALID" | "INVALID";
+          reviewedById: string | null;
+          hasRejectedAppeal: boolean;
+        }
       >;
     }
 
@@ -4791,18 +4808,23 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
     const assertInvariants = (state: SimState) => {
       const effectiveCount = effectiveCountOf(state);
 
-      // 1. #1392: Every staff-reviewed card keeps its exact reviewStatus & reviewedById forever.
+      // 1. #1392 / #1426: Every staff-reviewed or appeal-rejected card keeps its exact
+      //    reviewStatus, reviewedById, and hasRejectedAppeal forever.
       for (const [cardId, expected] of state.staffDecisions) {
         const card = state.cards.find((c) => c.id === cardId);
         expect(card).toBeDefined();
         expect(card?.reviewStatus).toBe(expected.reviewStatus);
         expect(card?.reviewedById).toBe(expected.reviewedById);
+        expect(card?.hasRejectedAppeal).toBe(expected.hasRejectedAppeal);
       }
 
       // 2. Milestone uniqueness: never two non-system-invalidated cards for the same milestone count.
       const seenMilestones = new Set<number>();
       for (const card of state.cards) {
-        if (card.reviewStatus === "INVALID" && card.reviewedById === null) {
+        if (
+          card.reviewStatus === "INVALID" &&
+          !isStaffReviewedAutoExcuseCard(card)
+        ) {
           continue;
         }
         const parsed = parseExcuseAutoRedCardReason(card.reason);
@@ -4816,7 +4838,8 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
       //    never exceed floor(effectiveCount / threshold).
       if (!state.thresholdMutated && state.threshold > 0) {
         const unreviewedValid = state.cards.filter(
-          (c) => c.reviewStatus === "VALID" && c.reviewedById === null,
+          (c) =>
+            c.reviewStatus === "VALID" && !isStaffReviewedAutoExcuseCard(c),
         );
         const cap = Math.floor(effectiveCount / state.threshold);
         expect(unreviewedValid.length).toBeLessThanOrEqual(cap);
@@ -4930,6 +4953,7 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
           excuseId,
           reviewStatus: "VALID",
           reviewedById: null,
+          hasRejectedAppeal: false,
           reason: formatExcuseAutoRedCardReason(
             plan.nextExcusedCount,
             state.threshold,
@@ -4963,10 +4987,12 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
       state.excuses.set(excuseId, newStatus);
       const remaining = effectiveCountOf(state);
       const unreviewedValid = state.cards.filter(
-        (c) => c.reviewStatus === "VALID" && c.reviewedById === null,
+        (c) => c.reviewStatus === "VALID" && !isStaffReviewedAutoExcuseCard(c),
       );
       const staffReviewedValid = state.cards
-        .filter((c) => c.reviewStatus === "VALID" && c.reviewedById !== null)
+        .filter(
+          (c) => c.reviewStatus === "VALID" && isStaffReviewedAutoExcuseCard(c),
+        )
         .map((c) => ({ reason: c.reason }));
 
       const toRevoke = selectAutoExcuseCardsToInvalidateOnRevocation({
@@ -4977,7 +5003,8 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         revokedExcuseId: excuseId,
       });
 
-      // Defense-in-depth check: passing mixed cards yields the exact same revocation IDs.
+      // Defense-in-depth check: passing mixed cards (including historical reviewedById === null
+      // with hasRejectedAppeal === true) yields the exact same revocation IDs.
       const toRevokeFromMixed = selectAutoExcuseCardsToInvalidateOnRevocation({
         remainingExcusedCount: remaining,
         threshold: state.threshold,
@@ -4989,9 +5016,10 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
       const revokeSet = new Set(toRevoke);
       for (const card of state.cards) {
         if (!revokeSet.has(card.id)) continue;
-        // #1392: must NEVER select a staff-reviewed or already-INVALID card.
+        // #1392 / #1426: must NEVER select a staff-reviewed, appeal-rejected, or already-INVALID card.
         expect(card.reviewStatus).toBe("VALID");
         expect(card.reviewedById).toBeNull();
+        expect(card.hasRejectedAppeal).toBe(false);
         card.reviewStatus = "INVALID";
       }
       assertInvariants(state);
@@ -5033,10 +5061,14 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         readonly decision: "UPHOLD" | "OVERTURN",
       ) {}
       check = (s: Readonly<SimState>) =>
-        s.cards.some((c) => c.reviewStatus === "VALID" && c.reviewedById === null);
+        s.cards.some(
+          (c) =>
+            c.reviewStatus === "VALID" && !isStaffReviewedAutoExcuseCard(c),
+        );
       run = (m: SimState) => {
         const candidates = m.cards.filter(
-          (c) => c.reviewStatus === "VALID" && c.reviewedById === null,
+          (c) =>
+            c.reviewStatus === "VALID" && !isStaffReviewedAutoExcuseCard(c),
         );
         const target = candidates[this.cardIndex % candidates.length];
         if (!target) return;
@@ -5045,10 +5077,51 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         m.staffDecisions.set(target.id, {
           reviewStatus: target.reviewStatus,
           reviewedById: "admin-staff",
+          hasRejectedAppeal: target.hasRejectedAppeal,
         });
         assertInvariants(m);
       };
       toString = () => `StaffReview(${this.decision}#${this.cardIndex})`;
+    }
+
+    class AppealRejectCmd implements Cmd {
+      constructor(
+        readonly cardIndex: number,
+        readonly historicalPreFix: boolean,
+      ) {}
+      check = (s: Readonly<SimState>) =>
+        s.cards.some(
+          (c) =>
+            c.reviewStatus === "VALID" && !isStaffReviewedAutoExcuseCard(c),
+        );
+      run = (m: SimState) => {
+        const candidates = m.cards.filter(
+          (c) =>
+            c.reviewStatus === "VALID" && !isStaffReviewedAutoExcuseCard(c),
+        );
+        const target = candidates[this.cardIndex % candidates.length];
+        if (!target) return;
+        const plan = planCardAppealDecision(
+          target.reviewStatus,
+          false,
+          target.reviewedById,
+        );
+        expect(plan.allowed).toBe(true);
+        if (!plan.allowed) return;
+        expect(plan.shouldRecordStaffReview).toBe(true);
+        target.hasRejectedAppeal = true;
+        if (!this.historicalPreFix) {
+          target.reviewedById = "admin-appeal-reviewer";
+        }
+        m.staffDecisions.set(target.id, {
+          reviewStatus: target.reviewStatus,
+          reviewedById: target.reviewedById,
+          hasRejectedAppeal: true,
+        });
+        assertInvariants(m);
+      };
+      toString = () =>
+        `AppealReject(${this.historicalPreFix ? "historical" : "stamped"}#${this.cardIndex})`;
     }
 
     class ChangeThresholdCmd implements Cmd {
@@ -5076,6 +5149,9 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
           fc.constantFrom<"UPHOLD" | "OVERTURN">("UPHOLD", "OVERTURN"),
         )
         .map(([idx, decision]) => new StaffReviewCmd(idx, decision)),
+      fc
+        .tuple(fc.integer({ min: 0, max: 10 }), fc.boolean())
+        .map(([idx, historicalPreFix]) => new AppealRejectCmd(idx, historicalPreFix)),
     ];
 
     // Constant-threshold stateful runs (verifies full cap, 1-to-1 lower-bound milestone

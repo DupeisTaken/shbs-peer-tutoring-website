@@ -414,22 +414,39 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
                   : { excludeBlockKey: `block:${current.primary.id}` },
               )
             : 0;
-        const validAutoExcuseCards = participant.cards
-          .filter(
-            (card): card is typeof card & { excuseId: string } =>
-              card.source === "AUTO" &&
-              card.color === "RED" &&
-              card.reviewStatus === "VALID" &&
-              Boolean(card.excuseId),
-          )
-          .map((card) => ({
-            id: card.id,
-            excuseId: card.excuseId,
-            reviewStatus: card.reviewStatus,
-            reviewedById: card.reviewedById,
-            reason: card.reason,
-            createdAt: card.createdAt,
-          }));
+        const rawValidAutoExcuseCards = participant.cards.filter(
+          (card): card is typeof card & { excuseId: string } =>
+            card.source === "AUTO" &&
+            card.color === "RED" &&
+            card.reviewStatus === "VALID" &&
+            Boolean(card.excuseId),
+        );
+        const unreviewedValidAutoCardIds = rawValidAutoExcuseCards
+          .filter((card) => card.reviewedById === null)
+          .map((card) => card.id);
+        const rejectedAppeals =
+          unreviewedValidAutoCardIds.length > 0 &&
+          typeof tx.studentAppeal?.findMany === "function"
+            ? await tx.studentAppeal.findMany({
+                where: {
+                  cardId: { in: unreviewedValidAutoCardIds },
+                  state: "REJECTED",
+                },
+                select: { cardId: true },
+              })
+            : [];
+        const rejectedAppealCardIds = new Set(
+          rejectedAppeals.map((row) => row.cardId),
+        );
+        const validAutoExcuseCards = rawValidAutoExcuseCards.map((card) => ({
+          id: card.id,
+          excuseId: card.excuseId,
+          reviewStatus: card.reviewStatus,
+          reviewedById: card.reviewedById,
+          hasRejectedAppeal: rejectedAppealCardIds.has(card.id),
+          reason: card.reason,
+          createdAt: card.createdAt,
+        }));
         const existingAutoExcuseCards = participant.cards
           .filter(
             (card): card is typeof card & { excuseId: string } =>

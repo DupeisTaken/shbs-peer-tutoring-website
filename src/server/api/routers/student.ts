@@ -1001,6 +1001,7 @@ export const studentRouter = createTRPCRouter({
                       excuse.cohort.plan.assignments,
                       [excuse.tuteeId, ...excuseTuteeIds],
                       excuse.cohort.plan.continuationMembers,
+                      excuse.cohort.startsAt,
                     );
                     return {
                       id: excuse.id,
@@ -1661,7 +1662,11 @@ export const studentRouter = createTRPCRouter({
         const before = await tx.disciplinaryCard.findUniqueOrThrow({
           where: { id: appeal.cardId },
         });
-        const plan = planCardAppealDecision(before.reviewStatus, input.overturn);
+        const plan = planCardAppealDecision(
+          before.reviewStatus,
+          input.overturn,
+          before.reviewedById,
+        );
         if (!plan.allowed) {
           throw new TRPCError({
             code: plan.code,
@@ -1708,6 +1713,29 @@ export const studentRouter = createTRPCRouter({
             },
             { allowedRoles: ["ADMIN", "HEAD"], prelockedProfiles: true },
           );
+        } else if (plan.shouldRecordStaffReview) {
+          // Stamp staff review provenance on an unreviewed VALID card (such as an
+          // auto-issued excuse red card) when Admin/Head rejects its appeal, without
+          // altering reviewStatus or clobbering any prior review metadata (#1426).
+          const stamped = await tx.disciplinaryCard.updateMany({
+            where: {
+              id: appeal.cardId,
+              reviewStatus: "VALID",
+              reviewedById: null,
+            },
+            data: {
+              reviewedById: ctx.session.user.id,
+              reviewedAt: before.reviewedAt ?? new Date(),
+              reviewNote: before.reviewNote ?? input.reason,
+            },
+          });
+          if (!stamped.count) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "This disciplinary card changed while reviewing the appeal. Refresh the page.",
+            });
+          }
         }
         await tx.auditLog.create({
           data: {

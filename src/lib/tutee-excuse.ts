@@ -304,9 +304,27 @@ export type AutoExcuseCardSnapshot = {
   excuseId: string;
   reviewStatus?: AutoExcuseCardReviewStatus;
   reviewedById?: string | null;
+  /**
+   * True when a staff-rejected `StudentAppeal` exists for this card (#1426).
+   * Protects historical pre-fix `VALID` auto-excuse cards whose appeal was rejected
+   * while `reviewedById` remained `null`, treating them as staff-reviewed during
+   * automatic revocation and milestone slot accounting.
+   */
+  hasRejectedAppeal?: boolean;
   reason?: string | null;
   createdAt: Date;
 };
+
+/**
+ * True when an auto-issued excuse red card has been explicitly reviewed by staff,
+ * either via `DisciplinaryCard.reviewedById != null` or via a staff-rejected
+ * `StudentAppeal` (protecting pre-#1426 historical rows).
+ */
+export function isStaffReviewedAutoExcuseCard(
+  card: Pick<AutoExcuseCardSnapshot, "reviewedById" | "hasRejectedAppeal">,
+): boolean {
+  return (card.reviewedById ?? null) !== null || card.hasRejectedAppeal === true;
+}
 
 const EXCUSE_AUTO_RED_CARD_REASON_RE =
   /^Reached (\d+) excused absences \(auto-issued red card per (\d+) excused absences\)\.$/;
@@ -496,8 +514,8 @@ export function planExcuseAutoRedCard(params: {
  * excuse is cancelled before the session or overridden by `PRESENT` / `TUTOR_ABSENT`.
  *
  * Invariants:
- * - #1392: Staff-reviewed cards (`reviewedById != null`) and non-`VALID` cards are NEVER
- *   returned for system invalidation.
+ * - #1392 / #1426: Staff-reviewed cards (`reviewedById != null` or `hasRejectedAppeal === true`)
+ *   and non-`VALID` cards are NEVER returned for system invalidation.
  * - #1388: Any revocable card whose recorded milestone count exceeds `remainingExcusedCount`
  *   (`awardedAtCount > remaining`) is invalidated even on out-of-order cancellations with
  *   legacy absences or earlier staff-overturned milestones.
@@ -513,9 +531,10 @@ export function selectAutoExcuseCardsToInvalidateOnRevocation(params: {
   threshold: number;
   validAutoExcuseCards: readonly AutoExcuseCardSnapshot[];
   /**
-   * Staff-reviewed `VALID` auto-excuse cards (excluded from revocation by #1392) whose
-   * slots at or below `remainingExcusedCount` (or with unparseable reasons) still count
-   * against the `floor(remaining / threshold)` cap.
+   * Staff-reviewed `VALID` auto-excuse cards (excluded from revocation by #1392/#1426,
+   * including historical `reviewedById == null` cards with a `REJECTED` `StudentAppeal`)
+   * whose slots at or below `remainingExcusedCount` (or with unparseable reasons) still
+   * count against the `floor(remaining / threshold)` cap.
    */
   staffReviewedValidCards?: readonly Pick<AutoExcuseCardSnapshot, "reason">[];
   /**
@@ -530,7 +549,7 @@ export function selectAutoExcuseCardsToInvalidateOnRevocation(params: {
   const revocableCards = params.validAutoExcuseCards.filter(
     (card) =>
       (card.reviewStatus ?? "VALID") === "VALID" &&
-      (card.reviewedById ?? null) === null,
+      !isStaffReviewedAutoExcuseCard(card),
   );
   if (revocableCards.length === 0) return [];
 
@@ -574,7 +593,7 @@ export function selectAutoExcuseCardsToInvalidateOnRevocation(params: {
   const embeddedStaffReviewed = params.validAutoExcuseCards.filter(
     (card) =>
       (card.reviewStatus ?? "VALID") === "VALID" &&
-      (card.reviewedById ?? null) !== null,
+      isStaffReviewedAutoExcuseCard(card),
   );
   let staffSlotsAtRemaining = 0;
   if (params.staffReviewedValidCards !== undefined) {
@@ -665,18 +684,24 @@ export type PlanContinuationMemberSource = {
 /**
  * Filter a session plan's assignments to only those covering at least one tutee
  * in `tuteeIds` — checking both immutable `assignment.tuteeIds` and active
- * `continuationMembers` (`releasedAt == null`), while excluding any member
- * explicitly released on that pairing (`releasedAt != null`). Returns
- * deduplicated subject names in assignment order and never falls back to sibling
- * students' subjects in a shared group cohort.
+ * `continuationMembers`, while excluding any member explicitly released on that
+ * pairing (`releasedAt != null`, or `releasedAt < asOf` when `asOf` is supplied
+ * to match `assignmentRoster`'s cohort-start boundary). Returns deduplicated
+ * subject names in assignment order and never falls back to sibling students'
+ * subjects in a shared group cohort.
  */
 export function filterPlanSubjectsForTutees(
   assignments: readonly PlanAssignmentSubjectSource[],
   tuteeIds: ReadonlySet<string> | readonly string[],
   continuationMembers: readonly PlanContinuationMemberSource[] = [],
+  asOf?: Date,
 ): string[] {
   const targetIds = tuteeIds instanceof Set ? tuteeIds : new Set(tuteeIds);
   if (targetIds.size === 0 || assignments.length === 0) return [];
+
+  const isReleased = (member: PlanContinuationMemberSource) =>
+    member.releasedAt != null &&
+    (asOf === undefined || member.releasedAt.getTime() < asOf.getTime());
 
   const subjects: string[] = [];
   const seenSubjects = new Set<string>();
@@ -686,7 +711,7 @@ export function filterPlanSubjectsForTutees(
     const activeContinuedForPairing: string[] = [];
     for (const member of continuationMembers) {
       if (member.pairingId !== assignment.pairingId) continue;
-      if (member.releasedAt != null) {
+      if (isReleased(member)) {
         releasedForPairing.add(member.tuteeId);
       } else {
         activeContinuedForPairing.push(member.tuteeId);

@@ -162,3 +162,54 @@ export function oneNegotiationAction(
   if (decision === "ACCEPT") return "AGREE" as const;
   return stage >= 3 ? ("CANCEL" as const) : ("COUNTER" as const);
 }
+
+/** Original publication remains immutable; later explicit enrollments are separate evidence,
+ * and explicit per-pairing releases (`releasedAt !== null`) exclude the released learner
+ * from both the original snapshot and continuation rows (matching `expectedAssignmentRoster`).
+ * When `asOf` (e.g. a cohort's `startsAt`) is supplied, only releases that took effect
+ * before `asOf` (`releasedAt < asOf`) exclude the learner from that lesson, preserving
+ * already-started/ended lessons whose membership was released only afterwards. */
+export function assignmentRoster(
+  plan: {
+    continuationMembers: readonly {
+      pairingId: string;
+      tuteeId: string;
+      releasedAt: Date | null;
+    }[];
+  },
+  assignment: {
+    pairingId: string;
+    tuteeIds: unknown;
+  },
+  asOf?: Date,
+): string[] {
+  const isReleased = (member: { releasedAt: Date | null }) =>
+    member.releasedAt !== null &&
+    (asOf === undefined || member.releasedAt.getTime() < asOf.getTime());
+  const released = new Set(
+    plan.continuationMembers
+      .filter(
+        (member) =>
+          member.pairingId === assignment.pairingId && isReleased(member),
+      )
+      .map((member) => member.tuteeId),
+  );
+  const originalIds = Array.isArray(assignment.tuteeIds)
+    ? assignment.tuteeIds.filter(
+        (item): item is string => typeof item === "string",
+      )
+    : [];
+  return [
+    ...new Set([
+      ...originalIds.filter((id) => !released.has(id)),
+      ...plan.continuationMembers
+        .filter(
+          (member) =>
+            member.pairingId === assignment.pairingId &&
+            !isReleased(member) &&
+            !released.has(member.tuteeId),
+        )
+        .map((member) => member.tuteeId),
+    ]),
+  ];
+}
