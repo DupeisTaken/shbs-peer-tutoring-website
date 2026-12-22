@@ -621,7 +621,7 @@ Available only after an official Q1 → Q2 or Q3 → Q4 refresh in quarter mode:
 | Signed-in owner edit | Explicit ownership + version; `Edited` badge set only if answers changed | Keeps priority and assigned choices; allowed after public closing |
 | Last-resort Admin/Head signup override | Admin/Head authority (Coordinators propose) + 5 s consequence review; `Edited` badge set only if answers changed | Reserved for extraordinary overrides when ordinary participant/review paths cannot resolve the case; releases affected assigned choices while keeping unrelated assignments, attendance, priority and signed evidence |
 | Policy updated after staging | Keeps stage-time signed revision | Separate current-policy gate still applies for participation |
-| Assigned before verification | Existing source or exact-intent proof completes verification | Fixed 7-day deadline (never extended by resends, edits or appeals) |
+| Assigned before verification | Existing source or exact-intent proof completes verification | Non-extendable deadline from configured signup verification window (default 7 days; never extended by resends, edits or appeals) |
 | Invalid request under appeal | Reasoned appeal before period rollover; Admin/Head decide | Stays invalid/blocked during review; acceptance preserves priority |
 | Final invalidity rejection | Retains original & decision evidence | Closes active request and ends priority; new signup starts fresh |
 
