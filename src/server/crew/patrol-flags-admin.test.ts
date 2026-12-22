@@ -638,7 +638,7 @@ describe("#1103 admin.decideSessionFlag DISMISS issues withheld auto-red cards a
     expect(tuteeZIdx).toBeGreaterThan(tuteeAIdx);
     expect(flagIdx).toBeGreaterThan(tuteeZIdx);
 
-    // Withheld AUTO RED card issued and syncPunishmentRemoval invoked with prelockedProfiles: true
+    // Withheld AUTO RED card issued and syncPunishmentRemoval invoked with canonical execution target ("tutee-a") and prelockedProfiles: true
     expect(createdCards).toEqual([
       {
         tuteeId: "tutee-z",
@@ -652,7 +652,7 @@ describe("#1103 admin.decideSessionFlag DISMISS issues withheld auto-red cards a
     ]);
     expect(syncPunishmentRemovalMock).toHaveBeenCalledWith(
       expect.anything(),
-      "tutee-z",
+      "tutee-a",
       { prelockedProfiles: true },
     );
 
