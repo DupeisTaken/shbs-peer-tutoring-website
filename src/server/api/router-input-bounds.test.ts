@@ -491,6 +491,17 @@ describe("Round-2 #1130: tutor.ts recoveryVoidedAt guards", () => {
           name: "Chair",
           subjects: [],
         }),
+        findUniqueOrThrow: vi.fn().mockImplementation(
+          async (args?: { where?: { id?: string } }) => ({
+            id: args?.where?.id ?? PROMOTED_TUTOR_ID,
+            personId: null,
+            historyIdentityRevision: 0,
+            user: null,
+            status: "ACTIVE",
+            name: "Chair",
+            subjects: [],
+          }),
+        ),
         findMany: vi.fn().mockResolvedValue([
           {
             id: CUID,

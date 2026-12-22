@@ -580,10 +580,11 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "row:UPDATE:StudentSurvey:survey-z",
       "advisory:exclusive:student-survey:z-exec@example.test",
       "row:UPDATE:StudentSurvey:survey-a",
-      // Phase 2: sorted raw + consolidated tutee:* and Tutee FOR UPDATE (tutee-a < tutee-z)
+      // Phase 2a: sorted raw + consolidated tutee:* advisory locks (tutee-a < tutee-z)
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-z",
+      // Phase 2b: sorted raw + consolidated Tutee FOR UPDATE strictly after all tutee:*
+      "row:UPDATE:Tutee:tutee-a",
       "row:UPDATE:Tutee:tutee-z",
       // Phase 3: DisciplinaryCard FOR UPDATE strictly after all tutee locks
       "row:UPDATE:DisciplinaryCard:card-1",
@@ -695,8 +696,8 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "advisory:exclusive:student-survey:exec-z@example.test",
       "row:UPDATE:StudentSurvey:survey-z",
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-z",
+      "row:UPDATE:Tutee:tutee-a",
       "row:UPDATE:Tutee:tutee-z",
       "row:UPDATE:DisciplinaryCard:card-2",
     ]);
@@ -901,14 +902,15 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "row:UPDATE:StudentSurvey:survey-y",
       "advisory:exclusive:student-survey:z-alpha@example.test",
       "row:UPDATE:StudentSurvey:survey-a",
-      // Phase 2: all raw + consolidated tutee:* and Tutee FOR UPDATE sorted ascending
+      // Phase 2a: all raw + consolidated tutee:* advisory locks sorted ascending
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-b",
-      "row:UPDATE:Tutee:tutee-b",
       "advisory:exclusive:tutee:tutee-y",
-      "row:UPDATE:Tutee:tutee-y",
       "advisory:exclusive:tutee:tutee-z",
+      // Phase 2b: all raw + consolidated Tutee FOR UPDATE sorted ascending
+      "row:UPDATE:Tutee:tutee-a",
+      "row:UPDATE:Tutee:tutee-b",
+      "row:UPDATE:Tutee:tutee-y",
       "row:UPDATE:Tutee:tutee-z",
       // Phase 3: session-flag strictly after all tutee locks
       "advisory:exclusive:session-flag:sess-1",
@@ -1036,10 +1038,10 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "advisory:exclusive:student-survey:curr@example.test",
       "row:UPDATE:StudentSurvey:survey-curr",
       "advisory:exclusive:tutee:tutee-curr",
-      "row:UPDATE:Tutee:tutee-curr",
       "advisory:exclusive:tutee:tutee-saved",
-      "row:UPDATE:Tutee:tutee-saved",
       "advisory:exclusive:tutee:tutee-saved-exec",
+      "row:UPDATE:Tutee:tutee-curr",
+      "row:UPDATE:Tutee:tutee-saved",
       "row:UPDATE:Tutee:tutee-saved-exec",
       "advisory:exclusive:session-flag:sess-1",
     ]);
@@ -1081,8 +1083,8 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "advisory:exclusive:student-survey:shared@example.test",
       "row:UPDATE:StudentSurvey:survey-2",
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-c",
+      "row:UPDATE:Tutee:tutee-a",
       "row:UPDATE:Tutee:tutee-c",
     ]);
   });
@@ -1254,8 +1256,8 @@ describe("#1309 checkpoint adapter canonical lock ordering", () => {
       "advisory:exclusive:student-survey:z-session@example.test",
       "row:UPDATE:StudentSurvey:survey-b",
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-b",
+      "row:UPDATE:Tutee:tutee-a",
       "row:UPDATE:Tutee:tutee-b",
       "advisory:exclusive:session-flag:sess-1",
     ]);
@@ -1445,10 +1447,11 @@ describe("#1391 participant checkpoint adapter prelockedProfiles lock gating", (
       "advisory:session-planning",
       "advisory:student-survey:co@example.test",
       "row:UPDATE:StudentSurvey:survey-co",
-      "advisory:tutee:tutee-co",
       "advisory:student-survey:main@example.test",
       "row:UPDATE:StudentSurvey:survey-main",
+      "advisory:tutee:tutee-co",
       "advisory:tutee:tutee-main",
+      "row:UPDATE:Tutee:tutee-co",
       "row:UPDATE:Tutee:tutee-main",
     ]);
 
@@ -1468,10 +1471,11 @@ describe("#1391 participant checkpoint adapter prelockedProfiles lock gating", (
       "advisory:session-planning",
       "advisory:student-survey:co@example.test",
       "row:UPDATE:StudentSurvey:survey-co",
-      "advisory:tutee:tutee-co",
       "advisory:student-survey:main@example.test",
       "row:UPDATE:StudentSurvey:survey-main",
+      "advisory:tutee:tutee-co",
       "advisory:tutee:tutee-main",
+      "row:UPDATE:Tutee:tutee-co",
       "row:UPDATE:Tutee:tutee-main",
     ]);
   });
@@ -1496,10 +1500,12 @@ describe("#1391 participant checkpoint adapter prelockedProfiles lock gating", (
       "advisory:session-planning",
       "advisory:student-survey:co@example.test",
       "row:UPDATE:StudentSurvey:survey-co",
-      "advisory:tutee:tutee-co",
       "advisory:student-survey:main@example.test",
       "row:UPDATE:StudentSurvey:survey-main",
+      "advisory:tutee:tutee-co",
       "advisory:tutee:tutee-main",
+      "row:UPDATE:Tutee:tutee-co",
+      "row:UPDATE:Tutee:tutee-main",
       "advisory:membership:tutor:tutor-ext",
       "row:UPDATE:Tutor:tutor-ext",
     ]);

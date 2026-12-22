@@ -39,9 +39,10 @@ import {
 } from "~/server/participant-execution";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import {
-  lockLegacySignupReview,
-  lockStudentRequestReview,
+  lockTuteeReviewsInOrder,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
+export { resolveActivePairingCoTuteeIds };
 import {
   maybeAwardExcuseRedCard,
   reconcileExcuseAutoRedCardOnRevocation,
@@ -401,40 +402,6 @@ export function buildAttendanceCorrectionOverlapWhere(params: {
   };
 }
 
-/** Resolve active-term pairing co-tutees (including consolidated execution targets)
- * so every `student-survey:*` and `tutee:*` lock is acquired before `syncPunishmentRemoval`. */
-export async function resolveActivePairingCoTuteeIds(
-  tx: TransactionDb,
-  tuteeIds: readonly string[],
-): Promise<string[]> {
-  if (
-    tuteeIds.length === 0 ||
-    typeof tx.pairingTutee?.findMany !== "function"
-  ) {
-    return [];
-  }
-  const ownMemberships = await tx.pairingTutee.findMany({
-    where: {
-      tuteeId: { in: [...new Set(tuteeIds)] },
-      pairing: { term: { active: true } },
-    },
-    select: { pairingId: true },
-  });
-  const pairingIds = [...new Set(ownMemberships.map((m) => m.pairingId))];
-  if (pairingIds.length === 0) return [];
-  const coMembers = await tx.pairingTutee.findMany({
-    where: { pairingId: { in: pairingIds } },
-    select: { tuteeId: true },
-  });
-  const ids = new Set(coMembers.map((m) => m.tuteeId));
-  if (typeof tx.participantConsolidation?.findUnique === "function") {
-    for (const member of coMembers) {
-      ids.add(await executionParticipantId(tx, "TUTEE", member.tuteeId));
-    }
-  }
-  return [...ids].sort();
-}
-
 async function resolveCohortExcuseIdForTutee(
   tx: TransactionDb,
   cohortId: string,
@@ -695,42 +662,7 @@ export async function correctAttendance(
     ])) {
       lockTutees.add(coTuteeId);
     }
-    const sortedLockTutees = [...lockTutees].sort();
-    const surveys: Array<{ tuteeId: string; id: string; email: string }> = [];
-    const surveyTuteeIds = new Set<string>();
-    if (typeof tx.studentSurvey?.findUnique === "function") {
-      for (const tuteeId of sortedLockTutees) {
-        const survey = await tx.studentSurvey.findUnique({
-          where: { tuteeId },
-          select: { id: true, email: true },
-        });
-        if (survey) {
-          surveys.push({ tuteeId, id: survey.id, email: survey.email });
-          surveyTuteeIds.add(tuteeId);
-        }
-      }
-    }
-    surveys.sort((left, right) =>
-      left.email !== right.email
-        ? left.email < right.email
-          ? -1
-          : 1
-        : left.id !== right.id
-          ? left.id < right.id
-            ? -1
-            : 1
-          : left.tuteeId.localeCompare(right.tuteeId),
-    );
-    for (const survey of surveys) await lockStudentRequestReview(tx, survey);
-    for (const tuteeId of sortedLockTutees) {
-      if (
-        typeof tx.studentSurvey?.findUnique === "function" &&
-        !surveyTuteeIds.has(tuteeId)
-      ) {
-        await lockLegacySignupReview(tx, tuteeId);
-      }
-      await lockEntity(tx, `tutee:${tuteeId}`);
-    }
+    await lockTuteeReviewsInOrder(tx, [...lockTutees]);
     await lockEntity(tx, `session-flag:${primaryId}`);
     const { withAutomaticRecoveryCheckpoint } =
       await import("~/server/recovery/checkpoint");

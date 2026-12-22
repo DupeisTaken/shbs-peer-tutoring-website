@@ -4,11 +4,12 @@ import type { Prisma } from "../../../../generated/prisma";
 import { lockAccountProfiles } from "~/server/account-profile-lock";
 import { requireAcademicConfirmation } from "~/server/academics";
 import { preserveHistoricalAcademics } from "~/server/historical-academic-snapshot";
+import { executionParticipantId } from "~/server/participant-execution";
 import { requirePolicy } from "~/server/policy-acceptance";
 import { lockCatalogue } from "~/server/qualifications";
 import {
-  lockLegacySignupReview,
-  lockStudentRequestReview,
+  lockTuteeReviewsInOrder,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
 import { lockPlannedRoomSchedule } from "~/server/room-bookings";
 import { lockSessionPlanning } from "~/server/session-planning";
@@ -393,26 +394,43 @@ export async function lockParticipantDomain(
   await lockEntity(tx, "session-planning");
   const current = await state(tx, kind, id);
   const saved = raw ? snapshot.parse(raw) : null;
-  const tuteeIds = [
-    ...new Set([
-      ...(kind === "TUTEE" ? [id] : []),
-      ...current.pairings.flatMap((row) => row.tuteeIds),
-      ...(saved?.pairings.flatMap((row) => row.tuteeIds) ?? []),
-    ]),
-  ].sort();
-  for (const tuteeId of tuteeIds) {
-    const survey = await tx.studentSurvey.findUnique({
-      where: { tuteeId },
-    });
-    if (survey) await lockStudentRequestReview(tx, survey);
-    else await lockLegacySignupReview(tx, tuteeId);
-    await lockEntity(tx, `tutee:${tuteeId}`);
+  const seedTuteeIds = new Set<string>([
+    ...(kind === "TUTEE" ? [id] : []),
+    ...current.pairings.flatMap((row) => row.tuteeIds),
+    ...(saved?.pairings.flatMap((row) => row.tuteeIds) ?? []),
+    ...(saved?.children.map((row) => row.id) ?? []),
+  ]);
+  const allTuteeIds = new Set<string>(seedTuteeIds);
+  if (
+    seedTuteeIds.size > 0 &&
+    typeof tx.participantConsolidation?.findUnique === "function"
+  ) {
+    for (const tuteeId of seedTuteeIds) {
+      allTuteeIds.add(await executionParticipantId(tx, "TUTEE", tuteeId));
+    }
   }
+  if (kind === "TUTEE") {
+    const execId =
+      typeof tx.participantConsolidation?.findUnique === "function"
+        ? await executionParticipantId(tx, "TUTEE", id)
+        : id;
+    if (execId !== id) {
+      for (const coTuteeId of await resolveActivePairingCoTuteeIds(tx, [
+        id,
+        execId,
+      ])) {
+        allTuteeIds.add(coTuteeId);
+      }
+    }
+  }
+  // Canonical two-phase tutee locking: Phase 1 locks all student-survey:<email> /
+  // StudentSurvey FOR UPDATE in strictly ascending (email, surveyId, tuteeId) order;
+  // Phase 2 locks all tutee:<id> / Tutee FOR UPDATE in strictly ascending tuteeId
+  // order (including kind === "TUTEE"'s own Tutee row without a trailing lock).
+  await lockTuteeReviewsInOrder(tx, [...allTuteeIds]);
   if (kind === "TUTOR") {
     await lockEntity(tx, `membership:tutor:${id}`);
     await tx.$queryRaw`SELECT id FROM "Tutor" WHERE id=${id} FOR UPDATE`;
-  } else {
-    await tx.$queryRaw`SELECT id FROM "Tutee" WHERE id=${id} FOR UPDATE`;
   }
 }
 

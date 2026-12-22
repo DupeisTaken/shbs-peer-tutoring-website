@@ -15,8 +15,8 @@ import { executionParticipantId } from "~/server/participant-execution";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 import {
-  lockLegacySignupReview,
-  lockStudentRequestReview,
+  lockTuteeReviewsInOrder,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
 import { recordAudit } from "~/server/audit/record";
 import { auditActorScope } from "~/server/db-scope";
@@ -132,18 +132,18 @@ export async function resolveAndLockTuteeProfiles(
 async function lockTuteeRequestAndEntity(
   tx: TransactionDb,
   tuteeIds: readonly string[],
-) {
-  for (const tuteeId of [...new Set(tuteeIds)].sort()) {
-    if (typeof tx.studentSurvey?.findUnique === "function") {
-      const survey = await tx.studentSurvey.findUnique({
-        where: { tuteeId },
-        select: { id: true, email: true },
-      });
-      if (survey) await lockStudentRequestReview(tx, survey);
-      else await lockLegacySignupReview(tx, tuteeId);
+): Promise<string[]> {
+  const baseIds = new Set<string>(tuteeIds.filter((id) => id.length > 0));
+  if (
+    baseIds.size > 0 &&
+    typeof tx.participantConsolidation?.findUnique === "function"
+  ) {
+    for (const tuteeId of [...baseIds]) {
+      baseIds.add(await executionParticipantId(tx, "TUTEE", tuteeId));
     }
-    await lockEntity(tx, `tutee:${tuteeId}`);
   }
+  const coTuteeIds = await resolveActivePairingCoTuteeIds(tx, [...baseIds]);
+  return lockTuteeReviewsInOrder(tx, [...baseIds, ...coTuteeIds]);
 }
 
 export const cardReviewInput = z.object({
@@ -214,12 +214,16 @@ export async function correctCardReview(
         message: "Administrator access required.",
       });
     }
-    // Acquire correction-assignment and sorted student-survey/tutee:* locks before the
-    // outer CARD checkpoint (single and consolidated tutees alike) so adapter.lock and
-    // the callback only re-enter locks already held in canonical order.
+    // Acquire correction-assignment and canonical two-phase student-survey/tutee:*
+    // locks (covering raw, consolidated execution, and active-pairing co-tutees) before
+    // the outer CARD checkpoint so adapter.lock and the callback only re-enter held locks.
+    let prelockedScopeTutees: string[] = [];
     if (prelocked.tuteeIds.length > 0) {
       await lockCorrectionAssignments(tx);
-      await lockTuteeRequestAndEntity(tx, prelocked.tuteeIds);
+      prelockedScopeTutees = await lockTuteeRequestAndEntity(
+        tx,
+        prelocked.tuteeIds,
+      );
     }
     const { withAutomaticRecoveryCheckpoint } =
       await import("~/server/recovery/checkpoint");
@@ -244,16 +248,14 @@ export async function correctCardReview(
         // Acquire planned-room-schedule -> session-planning (via lockSessionPlanning)
         // before tutee:* so syncPunishmentRemoval -> restorationPairings never inverts tutee -> planning.
         await lockSessionPlanning(tx);
-        const lockTutees = new Set([prev.tuteeId, ...prelocked.tuteeIds]);
-        if (
-          !prelocked.tuteeIds.includes(prev.tuteeId) &&
-          typeof tx.participantConsolidation?.findUnique === "function"
-        ) {
-          lockTutees.add(
-            await executionParticipantId(tx, "TUTEE", prev.tuteeId),
-          );
+        if (!prelockedScopeTutees.includes(prev.tuteeId)) {
+          await lockTuteeRequestAndEntity(tx, [
+            prev.tuteeId,
+            ...prelocked.tuteeIds,
+          ]);
+        } else {
+          await lockTuteeReviewsInOrder(tx, prelockedScopeTutees);
         }
-        await lockTuteeRequestAndEntity(tx, [...lockTutees]);
         const res = await tx.disciplinaryCard.updateMany({
           where: { id: input.id, updatedAt: input.expectedUpdatedAt },
           data: {

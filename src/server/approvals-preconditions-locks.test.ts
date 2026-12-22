@@ -1206,7 +1206,7 @@ describe("#1310: studentWorkflow.setRequestInvalidity precondition & replay lock
 });
 
 describe("#1328: tutor.decideInterview precondition & replay lock order", () => {
-  it("proposalTargets acquires username-namespace -> policy:tutor-policy -> course-catalogue -> interview:<id> -> TutorApplication FOR UPDATE when prelockedScope is false", async () => {
+  it("proposalTargets acquires program:period -> username-namespace -> policy:tutor-policy -> course-catalogue -> planned-room-schedule -> session-planning -> interview:<id> -> TutorApplication FOR UPDATE when prelockedScope is false", async () => {
     const db = makeSyntheticDb();
     const { appId, updatedAt } = seedInterviewFixture({ accept: true });
 
@@ -1231,6 +1231,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
     );
 
     expect(state.events).toEqual([
+      "lock:program:period",
       "lock:identity:username-namespace",
       "guard:username-namespace",
       "lock:policy:tutor-policy",
@@ -1356,7 +1357,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
     ]);
   });
 
-  it("queueProposal for tutor.decideInterview acquires username-namespace -> User FOR SHARE -> policy:tutor-policy -> course-catalogue -> interview:<id> -> TutorApplication FOR UPDATE -> proposal:* with no username-namespace re-entry", async () => {
+  it("queueProposal for tutor.decideInterview acquires program:period -> username-namespace -> User FOR SHARE -> policy:tutor-policy -> course-catalogue -> planned-room-schedule -> session-planning -> interview:<id> -> TutorApplication FOR UPDATE -> proposal:* with no username-namespace re-entry", async () => {
     makeSyntheticDb();
     const { appId, updatedAt, chairUser } = seedInterviewFixture({
       accept: false,
@@ -1376,6 +1377,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
     expect(queued.state).toBe("PENDING");
 
     expect(state.firstAcquisitions.map(normalizeProposalLock)).toEqual([
+      "lock:program:period",
       "lock:identity:username-namespace",
       `user:FOR_SHARE:${chairUser.id}`,
       "lock:policy:tutor-policy",
@@ -1477,6 +1479,7 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
           : `user:FOR_SHARE:${id}`,
       );
       expect(state.firstAcquisitions).toEqual([
+        "lock:program:period",
         "lock:identity:username-namespace",
         `lock:account-profile:${applicantUser.id}`,
         ...expectedUserRowLocks,
@@ -1508,16 +1511,16 @@ describe("#1328: tutor.decideInterview precondition & replay lock order", () => 
         `application:FOR_UPDATE:${appId}`,
       ]);
 
-      // Confirm replay actually executed tutor.decideInterview through
-      // validateInterviewDecision -> validatePanel (and approveQualification
-      // when approvedSubjectIds is non-empty), all hitting an already-held
-      // course-catalogue lock after precondition capture.
+      // Confirm replay actually executed tutor.decideInterview through its
+      // upfront lockCatalogue + validateInterviewDecision -> validatePanel
+      // (and approveQualification when approvedSubjectIds is non-empty), all
+      // hitting an already-held course-catalogue lock after precondition capture.
       const replayEvents = state.events.slice(replayIdx + 1);
       const replayCatalogueCalls = replayEvents.filter(
         (e) => e === "lock:course-catalogue",
       ).length;
       expect(replayCatalogueCalls).toBe(
-        accept && (approvedSubjectIds?.length ?? 0) > 0 ? 3 : 1,
+        accept && (approvedSubjectIds?.length ?? 0) > 0 ? 3 : 2,
       );
       expect(state.applications.get(appId)?.status).toBe(
         accept ? "ACCEPTED" : "REJECTED",

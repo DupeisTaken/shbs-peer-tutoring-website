@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   assertFeatureEnabled: vi.fn(),
   lockUsernameNamespace: vi.fn(),
   lockApplicationReview: vi.fn(),
-  resolvePromotionProfileLockIds: vi.fn(),
+  resolveApplicationReconcileProfileLockIds: vi.fn(),
   reconcileApplicationPrelocked: vi.fn(),
   reconcileApplication: vi.fn(),
   validateInterviewDecision: vi.fn(),
@@ -49,16 +49,11 @@ vi.mock("~/server/request-invalidity", async (importOriginal) => {
     assertRequestProcessable: vi.fn(),
   };
 });
-vi.mock("~/server/tutors/promote", async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
-    resolvePromotionProfileLockIds: mocks.resolvePromotionProfileLockIds,
-  };
-});
 vi.mock("~/server/tutors/application-status", () => ({
   reconcileApplication: mocks.reconcileApplication,
   reconcileApplicationPrelocked: mocks.reconcileApplicationPrelocked,
+  resolveApplicationReconcileProfileLockIds:
+    mocks.resolveApplicationReconcileProfileLockIds,
 }));
 vi.mock("~/server/interviews", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -230,7 +225,7 @@ describe("tutor interview mutations: lock ordering (#1058) and post-lock actor a
         events.push(`application-review:${id}`);
       },
     );
-    mocks.resolvePromotionProfileLockIds.mockResolvedValue([
+    mocks.resolveApplicationReconcileProfileLockIds.mockResolvedValue([
       "user-z-applicant",
       "user-a-applicant",
     ]);
@@ -242,7 +237,7 @@ describe("tutor interview mutations: lock ordering (#1058) and post-lock actor a
     mocks.getProgramTimeZone.mockResolvedValue("Asia/Shanghai");
   });
 
-  it("decideInterview (accept: true) acquires username-namespace -> sorted account-profile:* -> sorted User locks -> application-review and calls reconcileApplicationPrelocked (#1058)", async () => {
+  it("decideInterview (accept: true) acquires program:period -> username-namespace -> sorted account-profile:* -> sorted User locks -> policy:tutor-policy -> course-catalogue -> planned-room-schedule -> session-planning -> application-review and calls reconcileApplicationPrelocked (#1058, #1462)", async () => {
     const { tx, updatedAt } = makeTx();
     const caller = createCaller({ db: tx, headers: new Headers(), session: session() });
 
@@ -259,6 +254,10 @@ describe("tutor interview mutations: lock ordering (#1058) and post-lock actor a
     });
 
     expect(mocks.reconcileApplication).not.toHaveBeenCalled();
+    expect(mocks.resolveApplicationReconcileProfileLockIds).toHaveBeenCalledWith(
+      expect.anything(),
+      "app-1",
+    );
     expect(mocks.reconcileApplicationPrelocked).toHaveBeenCalledWith(
       expect.anything(),
       "app-1",
@@ -266,23 +265,38 @@ describe("tutor interview mutations: lock ordering (#1058) and post-lock actor a
       { id: "user-chair", name: "Chair" },
     );
 
+    const periodIdx = events.indexOf("entity:program:period");
+    const namespaceIdx = events.indexOf("username-namespace");
     const profileAIdx = events.indexOf("entity:account-profile:user-a-applicant");
     const profileZIdx = events.indexOf("entity:account-profile:user-z-applicant");
     const userAIdx = events.indexOf("user:user-a-applicant:UPDATE");
     const userChairIdx = events.indexOf("user:user-chair:SHARE");
     const userZIdx = events.indexOf("user:user-z-applicant:UPDATE");
+    const policyIdx = events.indexOf("entity:policy:tutor-policy");
+    const catalogueIdx = events.indexOf("entity:course-catalogue");
+    const roomIdx = events.indexOf("entity:planned-room-schedule");
+    const planningIdx = events.indexOf("entity:session-planning");
     const reviewIdx = events.indexOf("application-review:app-1");
 
-    expect(events[0]).toBe("username-namespace");
-    expect(profileAIdx).toBeGreaterThan(0);
+    expect(periodIdx).toBe(0);
+    expect(namespaceIdx).toBeGreaterThan(periodIdx);
+    expect(profileAIdx).toBeGreaterThan(namespaceIdx);
     expect(profileZIdx).toBeGreaterThan(profileAIdx);
     expect(userAIdx).toBeGreaterThan(profileZIdx);
     expect(userChairIdx).toBeGreaterThan(userAIdx);
     expect(userZIdx).toBeGreaterThan(userChairIdx);
-    expect(reviewIdx).toBeGreaterThan(userZIdx);
+    expect(policyIdx).toBeGreaterThan(userZIdx);
+    expect(catalogueIdx).toBeGreaterThan(policyIdx);
+    expect(roomIdx).toBeGreaterThan(catalogueIdx);
+    expect(planningIdx).toBeGreaterThan(roomIdx);
+    expect(reviewIdx).toBeGreaterThan(planningIdx);
   });
 
-  it("decideInterview (accept: false) skips applicant account-profile locks and avoids FOR SHARE -> FOR UPDATE upgrade", async () => {
+  it("decideInterview (accept: false) acquires full reconcileApplicationPrelocked fence including program:period, promoted/grant tutor profiles, and course-catalogue before session-planning (#1462)", async () => {
+    mocks.resolveApplicationReconcileProfileLockIds.mockResolvedValue([
+      "user-promoted-owner",
+      "user-grant-owner",
+    ]);
     const { tx, updatedAt } = makeTx();
     const caller = createCaller({ db: tx, headers: new Headers(), session: session() });
 
@@ -293,23 +307,48 @@ describe("tutor interview mutations: lock ordering (#1058) and post-lock actor a
       expectedUpdatedAt: updatedAt,
     });
 
-    expect(mocks.resolvePromotionProfileLockIds).not.toHaveBeenCalled();
+    expect(mocks.resolveApplicationReconcileProfileLockIds).toHaveBeenCalledWith(
+      expect.anything(),
+      "app-1",
+    );
     expect(mocks.reconcileApplicationPrelocked).toHaveBeenCalledWith(
       expect.anything(),
       "app-1",
-      [],
+      ["user-promoted-owner", "user-grant-owner"],
       { id: "user-chair", name: "Chair" },
     );
-    expect(events.filter((e) => e.startsWith("entity:account-profile:"))).toEqual(
-      [],
-    );
-    expect(events.indexOf("user:user-chair:SHARE")).toBeLessThan(
-      events.indexOf("application-review:app-1"),
-    );
+
+    const periodIdx = events.indexOf("entity:program:period");
+    const namespaceIdx = events.indexOf("username-namespace");
+    const grantProfileIdx = events.indexOf("entity:account-profile:user-grant-owner");
+    const promotedProfileIdx = events.indexOf("entity:account-profile:user-promoted-owner");
+    const chairUserIdx = events.indexOf("user:user-chair:SHARE");
+    const grantUserIdx = events.indexOf("user:user-grant-owner:UPDATE");
+    const promotedUserIdx = events.indexOf("user:user-promoted-owner:UPDATE");
+    const policyIdx = events.indexOf("entity:policy:tutor-policy");
+    const catalogueIdx = events.indexOf("entity:course-catalogue");
+    const roomIdx = events.indexOf("entity:planned-room-schedule");
+    const planningIdx = events.indexOf("entity:session-planning");
+    const reviewIdx = events.indexOf("application-review:app-1");
+
+    expect(periodIdx).toBe(0);
+    expect(namespaceIdx).toBeGreaterThan(periodIdx);
+    expect(grantProfileIdx).toBeGreaterThan(namespaceIdx);
+    expect(promotedProfileIdx).toBeGreaterThan(grantProfileIdx);
+    expect(chairUserIdx).toBeGreaterThan(promotedProfileIdx);
+    expect(grantUserIdx).toBeGreaterThan(chairUserIdx);
+    expect(promotedUserIdx).toBeGreaterThan(grantUserIdx);
+    expect(policyIdx).toBeGreaterThan(promotedUserIdx);
+    expect(catalogueIdx).toBeGreaterThan(policyIdx);
+    expect(roomIdx).toBeGreaterThan(catalogueIdx);
+    expect(planningIdx).toBeGreaterThan(roomIdx);
+    expect(reviewIdx).toBeGreaterThan(planningIdx);
   });
 
-  it("decideInterview avoids FOR SHARE -> FOR UPDATE self-upgrade when chair overlaps applicant profile", async () => {
-    mocks.resolvePromotionProfileLockIds.mockResolvedValue(["user-chair"]);
+  it("decideInterview avoids FOR SHARE -> FOR UPDATE self-upgrade when chair overlaps applicant or promoted tutor profile", async () => {
+    mocks.resolveApplicationReconcileProfileLockIds.mockResolvedValue([
+      "user-chair",
+    ]);
     const { tx, updatedAt } = makeTx();
     const caller = createCaller({ db: tx, headers: new Headers(), session: session() });
 

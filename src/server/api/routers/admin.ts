@@ -1,4 +1,5 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
+import { resolveActivePairingCoTuteeIds } from "~/server/request-review";
 import { requestAccountSummary } from "~/server/request-account-summary";
 import { bySignupPriority } from "~/lib/signup-request-groups";
 import { formatSignupReportContact } from "~/lib/contact-preference";
@@ -175,6 +176,8 @@ import { canReceiveAnnouncementNotice } from "~/server/email/notification-policy
 import { auditFilters, auditWhere } from "~/server/audit/filters";
 import {
   assertStudentRequestAssignable,
+  lockStudentRequestsInCanonicalOrder,
+  planCanonicalExecutionTargets,
   stampStudentAssignment,
 } from "~/server/student-request-state";
 import { lockStudentRequestExecution } from "~/server/student-request-execution";
@@ -1370,6 +1373,7 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
+        await lockCatalogue(tx);
         const receipt = await pairingCreationReceipt(
           tx,
           ctx.session.user.id,
@@ -1382,7 +1386,9 @@ export const adminRouter = createTRPCRouter({
           "admin.createPairing",
           input,
         );
-        await lockPlannedRoomSchedule(tx);
+        // Acquire planned-room-schedule -> session-planning before student-survey:* / tutee:*
+        // so allocateRoom -> assertSessionPlanningWeeklyAvailable never inverts lock order.
+        await lockSessionPlanning(tx);
 
         // New pairings always belong to the active program period.
         const [slot, period] = await Promise.all([
@@ -1404,11 +1410,20 @@ export const adminRouter = createTRPCRouter({
           input,
         );
         // Generic roster tools share the same request lock and first-assignment clock.
-        for (const tuteeId of [...tuteeIds].sort())
-          await assertStudentRequestAssignable(tx, tuteeId, {
-            subject,
-            ...(input.subjectId ? { subjectId: input.subjectId } : {}),
-          });
+        // Pre-lock all tutees in canonical two-phase order (sorted student-survey:* -> sorted tutee:*)
+        // before per-tutee assignability checks so mixed legacy+survey or email-vs-ID orders never invert.
+        const uniqueSortedTuteeIds = [...new Set(tuteeIds)].sort();
+        await lockStudentRequestsInCanonicalOrder(tx, uniqueSortedTuteeIds);
+        for (const tuteeId of uniqueSortedTuteeIds)
+          await assertStudentRequestAssignable(
+            tx,
+            tuteeId,
+            {
+              subject,
+              ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+            },
+            { prelocked: true },
+          );
         const pairing = await tx.pairing.create({
           data: {
             ...data,
@@ -1421,7 +1436,7 @@ export const adminRouter = createTRPCRouter({
             tutees: { create: tuteeIds.map((tuteeId) => ({ tuteeId })) },
           },
         });
-        for (const tuteeId of tuteeIds)
+        for (const tuteeId of uniqueSortedTuteeIds)
           await stampStudentAssignment(tx, tuteeId);
         await notifyRoomShortage(tx, pairing.id, allocation);
         if (receipt)
@@ -1482,6 +1497,7 @@ export const adminRouter = createTRPCRouter({
         await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         await activeManagementActor(tx, ctx.session.user.id);
+        await lockCatalogue(tx);
         await assertOperationalPairing(tx, input.id);
         await enforceAssignmentQualification(
           tx,
@@ -1495,7 +1511,10 @@ export const adminRouter = createTRPCRouter({
           "admin.updatePairing",
           input,
         );
-        await lockPlannedRoomSchedule(tx);
+        // Acquire planned-room-schedule -> session-planning upfront so retainGroup === true
+        // (which calls allocateAndPersistRoomUnit -> allocateRoom -> lockSessionPlanning
+        // after roster updates) never acquires session-planning after student-survey:* / tutee:*.
+        await lockSessionPlanning(tx);
         const [slot, current] = await Promise.all([
           resolveSlot(tx, input.timeSlotId),
           tx.pairing.findUniqueOrThrow({
@@ -1583,11 +1602,25 @@ export const adminRouter = createTRPCRouter({
               input,
               current,
             );
-        for (const tuteeId of [...tuteeIds].sort())
-          await assertStudentRequestAssignable(tx, tuteeId, {
-            subject,
-            ...(input.subjectId ? { subjectId: input.subjectId } : {}),
-          });
+        // Pre-lock both existing (removed/retained) and next tutees in canonical two-phase
+        // order (sorted student-survey:* -> sorted tutee:*) before assignability checks and
+        // roster writes. Only check assignability on next tutees so removed tutees that were
+        // closed or withdrawn can still be cleanly detached.
+        const uniqueNextTuteeIds = [...new Set(tuteeIds)].sort();
+        await lockStudentRequestsInCanonicalOrder(tx, [
+          ...existingTuteeIds,
+          ...uniqueNextTuteeIds,
+        ]);
+        for (const tuteeId of uniqueNextTuteeIds)
+          await assertStudentRequestAssignable(
+            tx,
+            tuteeId,
+            {
+              subject,
+              ...(input.subjectId ? { subjectId: input.subjectId } : {}),
+            },
+            { prelocked: true },
+          );
         await tx.pairingTutee.deleteMany({ where: { pairingId: id } });
         const pairing = await tx.pairing.update({
           where: { id },
@@ -1607,7 +1640,7 @@ export const adminRouter = createTRPCRouter({
         if (current.groupId && pairing.groupId !== current.groupId) {
           await reconcilePairingGroupAfterMemberRemoval(tx, current.groupId);
         }
-        for (const tuteeId of tuteeIds)
+        for (const tuteeId of uniqueNextTuteeIds)
           await stampStudentAssignment(tx, tuteeId);
         await recordAudit(
           {
@@ -4080,15 +4113,19 @@ export const adminRouter = createTRPCRouter({
             );
             await lockCatalogue(tx);
             await lockSessionPlanning(tx);
+            // Acquire student-survey:* -> tutee:* / Tutee FOR UPDATE in canonical order even
+            // on same-status saves where withParticipantLifecycleCheckpoint skips lockParticipantDomain.
+            await lockStudentRequestsInCanonicalOrder(tx, [input.id]);
             await assertHeadDiscretionarySignupChange(
               tx,
               ctx.session.user.id,
               "admin.setTuteeStatus",
               input,
             );
-            await lockEntity(tx, `tutee:${input.id}`);
             if (input.status !== "INACTIVE")
-              await assertStudentRequestAssignable(tx, input.id);
+              await assertStudentRequestAssignable(tx, input.id, undefined, {
+                prelocked: true,
+              });
             const prev = await tx.tutee.findUniqueOrThrow({
               where: { id: input.id },
               select: { status: true, englishName: true },
@@ -7080,12 +7117,29 @@ export const adminRouter = createTRPCRouter({
                   "TUTEE",
                   candidateAbsentIds,
                 )
-              : new Map<string, string>();
-          const lockTuteeIds = [
+              : null;
+          const resolvedExecutionByRaw = new Map<string, string>();
+          if (executionByRaw) {
+            for (const [rawId, targetId] of executionByRaw) {
+              resolvedExecutionByRaw.set(rawId, targetId);
+            }
+          } else if (
+            candidateAbsentIds.length > 0 &&
+            typeof tx.participantConsolidation?.findUnique === "function"
+          ) {
+            for (const tuteeId of candidateAbsentIds) {
+              resolvedExecutionByRaw.set(
+                tuteeId,
+                await executionParticipantId(tx, "TUTEE", tuteeId),
+              );
+            }
+          }
+          const baseLockTuteeIds = [
             ...new Set([
               ...candidateAbsentIds,
-              ...candidateAbsentIds.map(
-                (tuteeId) => executionByRaw.get(tuteeId) ?? tuteeId,
+              ...planCanonicalExecutionTargets(
+                candidateAbsentIds,
+                resolvedExecutionByRaw,
               ),
             ]),
           ].sort();
@@ -7094,7 +7148,7 @@ export const adminRouter = createTRPCRouter({
             typeof tx.term?.findFirst === "function" &&
             typeof tx.studentProfileOwnership?.findUnique === "function"
           ) {
-            for (const tuteeId of lockTuteeIds) {
+            for (const tuteeId of baseLockTuteeIds) {
               for (const ownerId of await participantOwnerIds(
                 tx,
                 "TUTEE",
@@ -7112,45 +7166,17 @@ export const adminRouter = createTRPCRouter({
           });
           await lockCatalogue(tx);
           await lockSessionPlanning(tx);
-          // Two-phase tutee locking: acquire all student-survey:<email> locks in sorted
-          // email order before any tutee:<id> lock so multi-tutee blocks never invert.
-          const surveys: Array<{
-            tuteeId: string;
-            survey: { id: string; email: string };
-          }> = [];
-          const legacyTuteeIds = new Set<string>();
-          for (const tuteeId of lockTuteeIds) {
-            if (typeof tx.studentSurvey?.findUnique === "function") {
-              const survey = await tx.studentSurvey.findUnique({
-                where: { tuteeId },
-                select: { id: true, email: true },
-              });
-              if (survey) surveys.push({ tuteeId, survey });
-              else legacyTuteeIds.add(tuteeId);
-            }
-          }
-          surveys.sort((left, right) => {
-            if (left.survey.email !== right.survey.email) {
-              return left.survey.email < right.survey.email ? -1 : 1;
-            }
-            if (left.survey.id !== right.survey.id) {
-              return left.survey.id < right.survey.id ? -1 : 1;
-            }
-            return left.tuteeId < right.tuteeId
-              ? -1
-              : left.tuteeId > right.tuteeId
-                ? 1
-                : 0;
-          });
-          for (const { survey } of surveys) {
-            await lockStudentRequestReview(tx, survey);
-          }
-          for (const tuteeId of lockTuteeIds) {
-            if (legacyTuteeIds.has(tuteeId)) {
-              await lockLegacySignupReview(tx, tuteeId);
-            }
-            await lockEntity(tx, `tutee:${tuteeId}`);
-          }
+          // Expand the tutee lock scope after catalogue/planning fences with active-term
+          // pairing co-tutees so syncPunishmentRemoval -> captureCheckpoint(PARTICIPANT_TUTEE)
+          // -> lockParticipantDomain never acquires a new survey or tutee lock after session-flag:*.
+          const coTuteeIds = await resolveActivePairingCoTuteeIds(
+            tx,
+            baseLockTuteeIds,
+          );
+          const lockTuteeIds = [
+            ...new Set([...baseLockTuteeIds, ...coTuteeIds]),
+          ].sort();
+          await lockStudentRequestsInCanonicalOrder(tx, lockTuteeIds);
           for (const sessionId of [
             ...new Set([reference.sessionId, refPrimaryId]),
           ].sort()) {
@@ -7295,7 +7321,36 @@ export const adminRouter = createTRPCRouter({
                   sessionId: primaryId,
                 })),
               });
-              for (const tuteeId of missingAutoRed) {
+              // Deduplicate and sort by canonical execution tuteeId before invoking
+              // syncPunishmentRemoval so consolidated multi-tutee blocks never lock
+              // consolidated Tutee rows in descending execution-ID order (#1425).
+              const syncExecutionByRaw =
+                typeof tx.participantConsolidation?.findMany === "function"
+                  ? await executionParticipantIdsBatch(
+                      tx,
+                      "TUTEE",
+                      missingAutoRed,
+                    )
+                  : null;
+              const resolvedSyncByRaw = new Map<string, string>();
+              if (syncExecutionByRaw) {
+                for (const [rawId, targetId] of syncExecutionByRaw) {
+                  resolvedSyncByRaw.set(rawId, targetId);
+                }
+              } else if (
+                typeof tx.participantConsolidation?.findUnique === "function"
+              ) {
+                for (const tuteeId of missingAutoRed) {
+                  resolvedSyncByRaw.set(
+                    tuteeId,
+                    await executionParticipantId(tx, "TUTEE", tuteeId),
+                  );
+                }
+              }
+              for (const tuteeId of planCanonicalExecutionTargets(
+                missingAutoRed,
+                resolvedSyncByRaw,
+              )) {
                 await syncPunishmentRemoval(tx, tuteeId, {
                   prelockedProfiles: true,
                 });

@@ -11,8 +11,8 @@ import {
   lockApplicationReview,
 } from "~/server/request-invalidity";
 import {
-  lockLegacySignupReview,
-  lockStudentRequestReview,
+  lockTuteeReviewsInOrder,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
@@ -128,50 +128,6 @@ async function assertLegacyUndoFresh(
     LEGACY_UNDO_TX_SKEW_MS
   ) {
     staleConflict();
-  }
-}
-
-/** Two-phase tutee locking: acquire all `student-survey:<email>` locks in sorted
- * email order before acquiring any `tutee:<id>` lock in sorted ID order so multi-tutee
- * (consolidated) undos never invert `student-survey:* -> tutee:*` or email ordering. */
-async function lockTuteeTargets(
-  tx: TransactionDb,
-  tuteeIds: readonly string[],
-): Promise<void> {
-  const sortedTuteeIds = [...new Set(tuteeIds)].sort();
-  const surveys: Array<{
-    tuteeId: string;
-    survey: NonNullable<
-      Awaited<ReturnType<TransactionDb["studentSurvey"]["findUnique"]>>
-    >;
-  }> = [];
-  const legacyTuteeIds = new Set<string>();
-  for (const tuteeId of sortedTuteeIds) {
-    const survey = await tx.studentSurvey.findUnique({ where: { tuteeId } });
-    if (survey) surveys.push({ tuteeId, survey });
-    else legacyTuteeIds.add(tuteeId);
-  }
-  surveys.sort((left, right) => {
-    if (left.survey.email !== right.survey.email) {
-      return left.survey.email < right.survey.email ? -1 : 1;
-    }
-    if (left.survey.id !== right.survey.id) {
-      return left.survey.id < right.survey.id ? -1 : 1;
-    }
-    return left.tuteeId < right.tuteeId
-      ? -1
-      : left.tuteeId > right.tuteeId
-        ? 1
-        : 0;
-  });
-  for (const { survey } of surveys) {
-    await lockStudentRequestReview(tx, survey);
-  }
-  for (const tuteeId of sortedTuteeIds) {
-    if (legacyTuteeIds.has(tuteeId)) {
-      await lockLegacySignupReview(tx, tuteeId);
-    }
-    await lockEntity(tx, `tutee:${tuteeId}`);
   }
 }
 
@@ -438,7 +394,8 @@ export async function applyUndo(
         }
         await ensureUndoProfilesLocked(tx, ownerIds, options);
         await lockCorrectionAssignments(tx);
-        await lockTuteeTargets(tx, tuteeIds);
+        const coTuteeIds = await resolveActivePairingCoTuteeIds(tx, tuteeIds);
+        await lockTuteeReviewsInOrder(tx, [...tuteeIds, ...coTuteeIds]);
         if (options?.onLocksAcquired) await options.onLocksAcquired(tx);
         await assertMutableProgramRecords(tx, [
           { entity: "DisciplinaryCard", recordId: undo.payload.id },
@@ -598,7 +555,7 @@ export async function applyUndo(
         }
         await ensureUndoProfilesLocked(tx, ownerIds, options);
         await lockCorrectionAssignments(tx);
-        await lockTuteeTargets(tx, tuteeIds);
+        await lockTuteeReviewsInOrder(tx, tuteeIds);
         if (options?.onLocksAcquired) await options.onLocksAcquired(tx);
         await assertMutableProgramRecords(tx, [
           { entity: "Tutee", recordId: undo.payload.id },

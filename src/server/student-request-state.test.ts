@@ -34,11 +34,15 @@ vi.mock("./notifications/create", () => ({
   notifyUsers: vi.fn(async () => undefined),
 }));
 
-vi.mock("./request-review", () => ({
-  assertRequestProcessable: vi.fn(),
-  lockLegacySignupReview: vi.fn(async () => undefined),
-  lockStudentRequestReview: vi.fn(async () => undefined),
-}));
+vi.mock("./request-review", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    assertRequestProcessable: vi.fn(),
+    lockLegacySignupReview: vi.fn(async () => undefined),
+    lockStudentRequestReview: vi.fn(async () => undefined),
+  };
+});
 
 vi.mock("./recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: vi.fn(async (_tx, _source, fn: () => Promise<unknown>) => fn()),

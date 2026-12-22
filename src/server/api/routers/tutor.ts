@@ -65,9 +65,8 @@ import { programRoomOrder } from "~/server/room-order";
 import {
   assertRequestProcessable,
   lockApplicationReview,
-  lockLegacySignupReview,
-  lockStudentRequestReview,
 } from "~/server/request-invalidity";
+import { lockTuteeReviewsInOrder } from "~/server/request-review";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { MAX_CODE_ATTEMPTS } from "~/server/auth/registration";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
@@ -133,9 +132,11 @@ import {
   getActivePeriodOrNull,
   getActiveSemesterPatrolScope,
 } from "~/server/period";
-import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
+import {
+  reconcileApplicationPrelocked,
+  resolveApplicationReconcileProfileLockIds,
+} from "~/server/tutors/application-status";
 import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
-import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import {
   beginAdmissionRecoveryCapture,
   finishAdmissionRecoveryCapture,
@@ -1249,48 +1250,7 @@ export const tutorRouter = createTRPCRouter({
               activePairingCoTuteeIds: coTuteeIds,
               excusedAutoRedTuteeIds,
             });
-            const surveys: Array<{
-              tuteeId: string;
-              id: string;
-              email: string;
-            }> = [];
-            const legacyTuteeIds: string[] = [];
-            if (typeof tx.studentSurvey?.findUnique === "function") {
-              for (const tuteeId of scopePlan.scopeTuteeIds) {
-                const survey = await tx.studentSurvey.findUnique({
-                  where: { tuteeId },
-                  select: { id: true, email: true },
-                });
-                if (survey) {
-                  surveys.push({
-                    tuteeId,
-                    id: survey.id,
-                    email: survey.email,
-                  });
-                } else {
-                  legacyTuteeIds.push(tuteeId);
-                }
-              }
-            }
-            surveys.sort((left, right) => {
-              if (left.email !== right.email)
-                return left.email < right.email ? -1 : 1;
-              if (left.id !== right.id) return left.id < right.id ? -1 : 1;
-              return left.tuteeId < right.tuteeId
-                ? -1
-                : left.tuteeId > right.tuteeId
-                  ? 1
-                  : 0;
-            });
-            for (const survey of surveys) {
-              await lockStudentRequestReview(tx, survey);
-            }
-            for (const tuteeId of scopePlan.scopeTuteeIds) {
-              await lockEntity(tx, `tutee:${tuteeId}`);
-            }
-            for (const tuteeId of legacyTuteeIds) {
-              await lockLegacySignupReview(tx, tuteeId);
-            }
+            await lockTuteeReviewsInOrder(tx, scopePlan.scopeTuteeIds);
           }
           if (!input.cohortId) {
             const superseded = await supersededPairingIds(tx, allPairingIds);
@@ -3216,6 +3176,7 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         // The reviewer authorizes the change; the assigned chair remains the decision's author.
         const reviewId = approvalScope.getStore();
@@ -3231,13 +3192,16 @@ export const tutorRouter = createTRPCRouter({
             throw new TRPCError({ code: "FORBIDDEN" });
           chairUserId = proposal.requesterId;
         }
-        // Canonical order: username-namespace -> account-profile:* (only on accept, matching
-        // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> course-catalogue
-        // (when confirming initial subjects) -> planned-room-schedule -> session-planning
-        // -> application-review.
-        const prelockedProfileIds = input.accept
-          ? await resolvePromotionProfileLockIds(tx, input.applicationId)
-          : [];
+        // Canonical order: program:period -> username-namespace -> sorted account-profile:*
+        // (covering both admission promotion candidates and promoted/grant tutor owners on
+        // accept and reject, matching reconcileApplicationPrelocked & approval.ts replay) ->
+        // sorted User locks -> policy:tutor-policy -> course-catalogue ->
+        // planned-room-schedule -> session-planning -> application-review.
+        const prelockedProfileIds =
+          await resolveApplicationReconcileProfileLockIds(
+            tx,
+            input.applicationId,
+          );
         await lockAccountProfilesWithActors(
           tx,
           prelockedProfileIds,
@@ -3246,9 +3210,7 @@ export const tutorRouter = createTRPCRouter({
             : [ctx.session.user.id],
         );
         await lockPolicy(tx, "tutor-policy");
-        if (input.accept && (input.approvedSubjectIds?.length ?? 0) > 0) {
-          await lockCatalogue(tx);
-        }
+        await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");
