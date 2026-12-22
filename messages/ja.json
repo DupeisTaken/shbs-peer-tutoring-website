@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "処分カード",
         "message": "メッセージ",
         "studentId": "生徒",
-        "entityId": "対象レコード ID"
+        "entityId": "対象レコード ID",
+        "isSchoolDay": "登校日",
+        "patrolOrder": "巡回順",
+        "shareFeedbackWithTutors": "生徒のフィードバックをチューターに共有する",
+        "notificationLocks": "必須通知",
+        "phone": "電話番号",
+        "preferredContact": "希望する連絡方法",
+        "signupFields": "申込フォームの項目",
+        "nameFields": "氏名フィールドの要件",
+        "decisionNote": "決定メモ",
+        "decision": "決定",
+        "decisionComment": "判定コメント",
+        "decidedByName": "決定者",
+        "decidedAt": "決定日時"
       },
       "enums": {
         "Role": {

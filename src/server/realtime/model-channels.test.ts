@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   isNotifyTrackedModel,
   notificationsForModelMutation,
+  SCHEDULE_MODELS,
   SCHEDULING_DIRTY_SOURCE_MODELS,
+  WRITE_METHODS,
 } from "./model-channels";
 
 describe("notificationsForModelMutation auth-revoke filtering", () => {
@@ -375,5 +377,72 @@ describe("session-planning delivery self-echo suppression (#1007)", () => {
       { channel: "shbs_schedule", payload: "sessionPlanningResponse" },
       { channel: "shbs_workers", payload: "session_planning" },
     ]);
+  });
+});
+
+function extractSchedulePollFingerprintModels(): string[] {
+  const fingerprintPath = path.resolve(
+    process.cwd(),
+    "src",
+    "server",
+    "session-planning",
+    "poll-fingerprint.ts",
+  );
+  const source = readFileSync(fingerprintPath, "utf8");
+  const models = new Set<string>();
+  for (const match of source.matchAll(
+    /(?:FROM|JOIN)\s+"([A-Z][A-Za-z0-9_]*)"/g,
+  )) {
+    const tableName = match[1]!;
+    models.add(tableName.charAt(0).toLowerCase() + tableName.slice(1));
+  }
+  return [...models].sort();
+}
+
+describe("SCHEDULE_MODELS realtime coverage (#1448)", () => {
+  it("routes all SessionTuteeExcuse write methods to shbs_schedule only and ignores reads", () => {
+    expect(SCHEDULE_MODELS.has("sessionTuteeExcuse")).toBe(true);
+    expect(isNotifyTrackedModel("sessionTuteeExcuse")).toBe(true);
+
+    for (const writeMethod of WRITE_METHODS) {
+      expect(
+        notificationsForModelMutation("sessionTuteeExcuse", writeMethod, [{}]),
+        `sessionTuteeExcuse.${writeMethod} must notify shbs_schedule`,
+      ).toEqual([{ channel: "shbs_schedule", payload: "sessionTuteeExcuse" }]);
+    }
+
+    for (const readMethod of [
+      "findUnique",
+      "findFirst",
+      "findMany",
+      "count",
+      "aggregate",
+      "groupBy",
+    ]) {
+      expect(
+        notificationsForModelMutation("sessionTuteeExcuse", readMethod, [{}]),
+      ).toEqual([]);
+    }
+  });
+
+  it("includes every schedule-domain model hashed by poll-fingerprint.ts in SCHEDULE_MODELS", () => {
+    // Account/revocation models are intentionally excluded from shbs_schedule to
+    // avoid broadcasting login/profile churn; they route via shbs_auth_revoke/shbs_workers.
+    const authOnlyModels = new Set(["user", "retiredHistoryOwnership"]);
+    const fingerprintModels = extractSchedulePollFingerprintModels();
+    expect(fingerprintModels).toContain("sessionTuteeExcuse");
+
+    for (const model of fingerprintModels) {
+      if (authOnlyModels.has(model)) continue;
+      expect(
+        SCHEDULE_MODELS.has(model),
+        `poll-fingerprint model ${model} must be in SCHEDULE_MODELS`,
+      ).toBe(true);
+      expect(isNotifyTrackedModel(model)).toBe(true);
+      expect(
+        notificationsForModelMutation(model, "update", [{}]),
+        `poll-fingerprint model ${model} must notify shbs_schedule on write`,
+      ).toContainEqual({ channel: "shbs_schedule", payload: model });
+    }
   });
 });

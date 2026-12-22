@@ -229,6 +229,7 @@ import { resolveWorkerWakeAfterTick } from "~/server/program/scheduled-refresh-w
 import {
   isNotifyTrackedModel,
   notificationsForModelMutation,
+  SCHEDULE_MODELS,
   SCHEDULING_DIRTY_SOURCE_MODELS,
   WRITE_METHODS,
 } from "~/server/realtime/model-channels";
@@ -4510,6 +4511,33 @@ describe("19. Session notice routing, pairing-group cutoff/release, dirty routes
           payload: "session_planning",
         });
         expect(notificationsForModelMutation(model, readMethod, [])).toEqual([]);
+      }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("every write method on every SCHEDULE_MODELS entry (including sessionTuteeExcuse) emits shbs_schedule while reads emit nothing (#1448)", () => {
+    const writeMethodArb = fc.constantFrom(...WRITE_METHODS);
+    const readMethodArb = fc.constantFrom(
+      "findUnique",
+      "findFirst",
+      "findMany",
+      "count",
+      "aggregate",
+      "groupBy",
+    );
+    const scheduleModels = [...SCHEDULE_MODELS];
+    expect(scheduleModels).toContain("sessionTuteeExcuse");
+    const scheduleModelArb = fc.constantFrom(...scheduleModels);
+
+    fc.assert(
+      fc.property(scheduleModelArb, writeMethodArb, readMethodArb, (model, writeMethod, readMethod) => {
+        expect(isNotifyTrackedModel(model)).toBe(true);
+        expect(notificationsForModelMutation(model, writeMethod, [{}])).toContainEqual({
+          channel: "shbs_schedule",
+          payload: model,
+        });
+        expect(notificationsForModelMutation(model, readMethod, [{}])).toEqual([]);
       }),
       { numRuns: PROP_RUNS.standard },
     );

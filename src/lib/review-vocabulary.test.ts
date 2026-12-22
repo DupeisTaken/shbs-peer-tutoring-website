@@ -13,11 +13,16 @@ import {
   auditEnumLabelKey,
   auditFieldLabelKey,
   auditReferenceEntity,
+  isPrivateIdentityField,
   reviewSchema,
   reviewEnumValues,
   reviewFieldKeys,
   reviewStringDomains,
 } from "./review-vocabulary";
+import {
+  AUDIT_SAFE_FIELDS,
+  auditProjectedEntityFields,
+} from "../server/audit/evidence";
 import { notificationCategories } from "./notification-categories";
 
 const at = (catalog: unknown, path: string | null): unknown =>
@@ -411,4 +416,88 @@ it("keeps enum meaning scoped to its entity and unknown evidence literal", () =>
   expect(auditEnumLabelKey("Tutor", "status", "FUTURE_STATE")).toBeNull();
   expect(auditFieldLabelKey("Unknown", "name")).toBeNull();
   expect(auditFieldLabelKey("Tutor", "futureField")).toBeNull();
+});
+
+it("labels all seven #1467 audited fields on their exact owners across all bundled locales", () => {
+  const catalogs = { en, zh, de, el, es, fr, ja, ko } as const;
+  const auditedPairs = [
+    ["SchoolCalendarDay", "isSchoolDay", "Tutor"],
+    ["SchoolCalendarDay", "timetableWeekday", "Pairing"],
+    ["SchoolCalendarDay", "scheduleRevision", "Pairing"],
+    ["Room", "patrolOrder", "Tutor"],
+    ["StudentSettings", "shareFeedbackWithTutors", "User"],
+    ["ProgramSettings", "notificationLocks", "User"],
+    ["Pairing", "scheduleEffectiveFrom", "Room"],
+  ] as const;
+
+  for (const [owner, field, unrelated] of auditedPairs) {
+    expect(reviewSchema[owner].fields, `${owner}.${field}`).toContain(field);
+    expect(reviewFieldKeys, field).toContain(field);
+    const key = auditFieldLabelKey(owner, field);
+    expect(key, `${owner}.${field}`).toBe(
+      `auditEventDetails.presentation.fields.${field}`,
+    );
+    expect(auditFieldLabelKey(unrelated, field), `${unrelated}.${field}`).toBeNull();
+    for (const [locale, catalog] of Object.entries(catalogs)) {
+      const text = at(catalog, key);
+      expect(typeof text === "string" && text.trim().length > 0, `${locale}:${owner}.${field}`).toBe(true);
+    }
+  }
+});
+
+it("keeps every non-private audited field in evidence.ts and every presentation field key aligned with reviewSchema and reviewFieldKeys", () => {
+  const catalogs = { en, zh, de, el, es, fr, ja, ko } as const;
+  const fieldKeySet = new Set<string>(reviewFieldKeys);
+
+  // 1. Every safeFields entry in evidence.ts must be registered in reviewFieldKeys.
+  const missingSafeFields = [...AUDIT_SAFE_FIELDS].filter(
+    (field) => !fieldKeySet.has(field),
+  );
+  expect(missingSafeFields).toEqual([]);
+
+  // 2. Every non-private projected entity field in evidence.ts must be registered
+  // in reviewSchema[entity].fields, in reviewFieldKeys, and resolve via auditFieldLabelKey.
+  const missingSchemaFields: string[] = [];
+  const missingVocabFields: string[] = [];
+  const unresolvedLabels: string[] = [];
+
+  for (const [entity, projectedFields] of auditProjectedEntityFields()) {
+    const schemaFields =
+      reviewSchema[entity as keyof typeof reviewSchema]?.fields ?? [];
+    for (const field of projectedFields) {
+      if (isPrivateIdentityField(entity, field)) continue;
+      if (!(schemaFields as readonly string[]).includes(field)) {
+        missingSchemaFields.push(`${entity}.${field}`);
+      }
+      if (!fieldKeySet.has(field)) {
+        missingVocabFields.push(`${entity}.${field}`);
+      }
+      const key = auditFieldLabelKey(entity, field);
+      if (!key) {
+        unresolvedLabels.push(`${entity}.${field}`);
+        continue;
+      }
+      for (const [locale, catalog] of Object.entries(catalogs)) {
+        const text = at(catalog, key);
+        if (typeof text !== "string" || !text.trim()) {
+          unresolvedLabels.push(`${locale}:${entity}.${field}->${key}`);
+        }
+      }
+    }
+  }
+  expect(missingSchemaFields).toEqual([]);
+  expect(missingVocabFields).toEqual([]);
+  expect(unresolvedLabels).toEqual([]);
+
+  // 3. Every auditEventDetails.presentation.fields key in every bundled locale must
+  // match reviewFieldKeys bidirectionally (zero unregistered or orphaned field labels).
+  const expectedKeys = [...fieldKeySet].sort();
+  for (const [locale, catalog] of Object.entries(catalogs)) {
+    const catalogKeys = Object.keys(
+      catalog.auditEventDetails.presentation.fields,
+    ).sort();
+    expect(catalogKeys, `${locale} presentation.fields parity`).toEqual(
+      expectedKeys,
+    );
+  }
 });
