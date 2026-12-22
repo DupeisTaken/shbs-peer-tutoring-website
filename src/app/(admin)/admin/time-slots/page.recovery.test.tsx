@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   mutate: vi.fn(),
   updateReset: vi.fn(),
   create: vi.fn(),
+  createReset: vi.fn(),
   reviewOpen: vi.fn(),
   invalidate: vi.fn(),
   onCreateSuccess: null as null | (() => Promise<void>),
@@ -95,6 +96,7 @@ vi.mock("~/trpc/react", () => {
             state.onCreateSettled = options.onSettled;
             return {
               mutate: state.create,
+              reset: state.createReset,
               isPending: false,
               error: state.createError,
             };
@@ -133,6 +135,9 @@ beforeEach(() => {
   state.mutate.mockReset();
   state.updateReset.mockReset().mockImplementation(() => {
     state.updateError = null;
+  });
+  state.createReset.mockReset().mockImplementation(() => {
+    state.createError = null;
   });
   state.createError = null;
   state.updateError = null;

@@ -5,6 +5,7 @@
  * recovery flows) still take precedence when a caller handles them explicitly.
  */
 export type ClientErrorLike = {
+  name?: string | null;
   message?: string | null;
   data?: { code?: string | null } | null;
 } | null | undefined;
@@ -29,7 +30,12 @@ export function errorRecoveryKey(error: ClientErrorLike): string {
     return CODE_KEYS[code as KnownErrorCode];
   }
   const msg = error?.message ?? "";
-  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+  if (
+    error?.name === "AbortError" ||
+    /failed to fetch|networkerror|load failed|network request failed|signal is aborted|aborted without reason|the user aborted a request|operation was aborted|fetch is aborted|aborterror/i.test(
+      msg,
+    )
+  ) {
     return "errorRecovery.network";
   }
   return "errorRecovery.generic";

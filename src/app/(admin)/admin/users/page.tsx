@@ -42,7 +42,10 @@ import { useActionReview } from "~/app/_components/ui/action-review";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { queuedApprovalId } from "~/lib/approval-outcome";
-import { localizeAccountError } from "~/lib/account-error-message";
+import {
+  localizeAccountErrorOrFallback,
+} from "~/lib/account-error-message";
+import { formatClientError, type ClientErrorLike } from "~/lib/client-error-message";
 import { useReadOnly } from "~/app/_components/read-only";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -99,6 +102,12 @@ const ACCOUNT_STATES = ["registered", "setup", "invited", "none"] as const;
 export default function UsersPage() {
   const t = useTranslations();
   const locale = useLocale();
+  const localizeError = (err: ClientErrorLike) =>
+    localizeAccountErrorOrFallback(
+      err?.message,
+      locale,
+      formatClientError(err, t),
+    );
   const format = useFormatter();
   const nameFor = (name: string | null | undefined, username?: string | null) =>
     participantNameLabel(name, username, t("participantNames.unnamed"));
@@ -621,7 +630,9 @@ export default function UsersPage() {
           retrying={tutorProfiles.isFetching}
           loadingTitle={t("common.loading")}
           errorTitle={
-            tutorProfiles.error?.message ?? t("uiPatterns.loadFailed")
+            tutorProfiles.error
+              ? localizeError(tutorProfiles.error)
+              : t("uiPatterns.loadFailed")
           }
           retryLabel={t("uiPatterns.retry")}
           onRetry={() => void tutorProfiles.refetch()}
@@ -929,7 +940,7 @@ export default function UsersPage() {
       })()}
       {!actionReview.alertActive && sendSetup.error && (
         <InlineNotice tone="error" announcement="alert">
-          {sendSetup.error.message}
+          {localizeError(sendSetup.error)}
         </InlineNotice>
       )}
 
@@ -1226,7 +1237,7 @@ export default function UsersPage() {
             ) : (
               decideAppeal.error && (
                 <p role="alert" className="text-sm text-red-700">
-                  {decideAppeal.error.message}
+                  {localizeError(decideAppeal.error)}
                 </p>
               )
             )}
@@ -1300,7 +1311,7 @@ export default function UsersPage() {
               ) : undefined
             }
           >
-            {localizeAccountError(suspendUser.error.message, locale)}
+            {localizeError(suspendUser.error)}
           </InlineNotice>
         )}
       {!suspendRefreshFailed &&
@@ -1321,7 +1332,7 @@ export default function UsersPage() {
               </Button>
             }
           >
-            {localizeAccountError(reinstateUser.error.message, locale)}
+            {localizeError(reinstateUser.error)}
           </InlineNotice>
         )}
       {suspendRefreshFailed && (
@@ -1351,7 +1362,7 @@ export default function UsersPage() {
         ) : (
           assignUsername.error && (
             <p role="alert" className="text-sm text-red-600">
-              {assignUsername.error.message}
+              {localizeError(assignUsername.error)}
             </p>
           )
         ))}

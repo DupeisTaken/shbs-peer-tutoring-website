@@ -7,7 +7,6 @@ import {
   useSessionPageScroll,
 } from "~/app/_components/session-view-state";
 import { useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { useLocale, useTranslations } from "next-intl";
@@ -38,6 +37,9 @@ import {
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { InlineNotice } from "~/app/_components/ui/patterns";
+import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 const invalidateIfPresent = (target?: InvalidationTarget) =>
   target ? invalidateAndReport(target) : Promise.resolve();
@@ -213,6 +215,8 @@ export default function TimeSlotsPage() {
       setRefreshFailed(false);
       if (acceptedTarget.current === "create") {
         setForm(EMPTY);
+        create.reset();
+        resetCreateValidation();
         setCreateOpen(false);
       } else if (acceptedTarget.current === "edit") {
         editSessionRef.current += 1;
@@ -266,9 +270,9 @@ export default function TimeSlotsPage() {
     update.isPending;
   const createProposalId = queuedApprovalId(create.error);
   const updateProposalId = queuedApprovalId(update.error);
-  const pageProposalId = editing
-    ? createProposalId
-    : (createProposalId ?? updateProposalId);
+  const pageProposalId =
+    (!createOpen ? createProposalId : null) ??
+    (!editing ? updateProposalId : null);
   const updateErrorCode = update.error?.data?.code;
   const isUpdateConflict = updateErrorCode === "CONFLICT";
   const isUpdateNotFound = updateErrorCode === "NOT_FOUND";
@@ -278,7 +282,38 @@ export default function TimeSlotsPage() {
       ? "CONFLICT"
       : editConflictKind;
   const editingIsValid = editing !== null && validSlotDraft(editing);
-  const pageError = editing ? create.error : (create.error ?? update.error);
+  const pageError =
+    (!createOpen ? create.error : null) ?? (!editing ? update.error : null);
+  const localizeSlotError = (error: {
+    message?: string | null;
+    data?: { code?: string | null } | null;
+  }) =>
+    localizeAccountErrorOrFallback(
+      error.message,
+      locale,
+      formatClientError(error, (key) => t(key)),
+    );
+
+  const openCreateModal = () => {
+    if (blocked) return;
+    create.reset();
+    resetCreateValidation();
+    setCreateOpen(true);
+  };
+
+  const closeCreateModal = () => {
+    if (
+      create.isPending ||
+      synchronizing ||
+      admitted.current ||
+      recoveringRef.current
+    ) {
+      return;
+    }
+    create.reset();
+    resetCreateValidation();
+    setCreateOpen(false);
+  };
 
   const closeEditModal = () => {
     if (
@@ -387,7 +422,7 @@ export default function TimeSlotsPage() {
             <Button
               variant="primary"
               disabled={blocked}
-              onClick={() => setCreateOpen(true)}
+              onClick={openCreateModal}
             >
               {t("admin.timeslots.addSlot")}
             </Button>
@@ -397,16 +432,8 @@ export default function TimeSlotsPage() {
       </div>
       {!createOpen && !editing && syncFeedback}
 
-      {pageProposalId && (
-        <InlineNotice tone="warning" announcement="status">
-          {t("approvals.queuedBody")}{" "}
-          <Link
-            className="link"
-            href={`/admin/approvals?request=${encodeURIComponent(pageProposalId)}`}
-          >
-            {t("approvals.viewRequest")}
-          </Link>
-        </InlineNotice>
+      {!readOnly && pageProposalId && (
+        <QueuedApprovalNotice approvalId={pageProposalId} />
       )}
       {readFeedback}
 
@@ -437,11 +464,7 @@ export default function TimeSlotsPage() {
         <ProfileDialog
           title={t("admin.timeslots.addSlot")}
           pending={create.isPending || synchronizing}
-          onClose={() => {
-            if (create.isPending || synchronizing) return;
-            resetCreateValidation();
-            setCreateOpen(false);
-          }}
+          onClose={closeCreateModal}
         >
           {syncFeedback}
           <form
@@ -582,12 +605,21 @@ export default function TimeSlotsPage() {
           <p id="slot-create-time-help" className="muted text-sm">
             {t("admin.rooms.timeHelp")}
           </p>
+          {createProposalId ? (
+            <QueuedApprovalNotice approvalId={createProposalId} />
+          ) : (
+            create.error && (
+              <p role="alert" className="text-sm text-red-700">
+                {localizeSlotError(create.error)}
+              </p>
+            )
+          )}
         </ProfileDialog>
         );
       })()}
       {!readOnly && !pageProposalId && pageError && (
-        <p role="alert" className="text-sm text-red-600">
-          {pageError.message}
+        <p role="alert" className="text-sm text-red-700">
+          {localizeSlotError(pageError)}
         </p>
       )}
 
@@ -907,15 +939,9 @@ export default function TimeSlotsPage() {
             {t("admin.rooms.timeHelp")}
           </p>
           {updateProposalId && (
-            <InlineNotice tone="warning" announcement="status">
-              {t("approvals.queuedBody")}{" "}
-              <Link
-                className="link"
-                href={`/admin/approvals?request=${encodeURIComponent(updateProposalId)}`}
-              >
-                {t("approvals.viewRequest")}
-              </Link>
-            </InlineNotice>
+            <div className="mt-3">
+              <QueuedApprovalNotice approvalId={updateProposalId} />
+            </div>
           )}
           {!updateProposalId && activeEditConflict && (
             <div className="mt-3 space-y-2">
@@ -958,7 +984,7 @@ export default function TimeSlotsPage() {
             !isUpdateConflict &&
             !isUpdateNotFound && (
               <p role="alert" className="mt-3 text-sm text-red-700">
-                {update.error.message}
+                {localizeSlotError(update.error)}
               </p>
             )}
         </Modal>

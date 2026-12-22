@@ -15,9 +15,12 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { errorRecoveryKey, type ClientErrorLike } from "~/lib/client-error-message";
 import { INTERVENTION_REVIEW_DELAY_MS } from "~/lib/confirmation-timing";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import { useSafeLocale } from "./use-safe-locale";
 import { useDialog } from "./confirm-dialog";
 import { Pager } from "./student-portal";
 import {
@@ -49,6 +52,13 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
   const approvals = useTranslations("approvals");
   const errorRecovery = useTranslations("errorRecovery");
   const profileCompletion = useTranslations("profileCompletion");
+  const locale = useSafeLocale();
+  const localizeError = (err: ClientErrorLike) =>
+    localizeAccountErrorOrFallback(
+      err?.message,
+      locale,
+      errorRecovery(errorRecoveryKey(err).replace(/^errorRecovery\./, "")),
+    );
   const me = api.account.me.useQuery();
   const accountDenied =
     me.error?.data?.code === "FORBIDDEN" ||
@@ -637,33 +647,30 @@ export function StudentSupport({ viewScope = "" }: { viewScope?: string }) {
               </Button>
             }
           >
-            {query.error?.message}
+            {localizeError(query.error)}
           </InlineNotice>
         ))}
-      {((save.error?.data?.approvalId || saveConflict ? null : save.error) ??
-        (decide.error?.data?.approvalId ? null : decide.error)) && (
-        <StatusToast
-          tone="error"
-          announcement="alert"
-          onDismiss={() => {
-            if (save.error && !save.error.data?.approvalId && !saveConflict) {
-              save.reset?.();
-            }
-            if (decide.error && !decide.error.data?.approvalId) {
-              decide.reset?.();
-            }
-          }}
-        >
-          {
-            (
-              (save.error?.data?.approvalId || saveConflict
-                ? null
-                : save.error) ??
-              (decide.error?.data?.approvalId ? null : decide.error)
-            )?.message
-          }
-        </StatusToast>
-      )}
+      {(() => {
+        const mutationError =
+          (save.error?.data?.approvalId || saveConflict ? null : save.error) ??
+          (decide.error?.data?.approvalId ? null : decide.error);
+        return mutationError ? (
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => {
+              if (save.error && !save.error.data?.approvalId && !saveConflict) {
+                save.reset?.();
+              }
+              if (decide.error && !decide.error.data?.approvalId) {
+                decide.reset?.();
+              }
+            }}
+          >
+            {localizeError(mutationError)}
+          </StatusToast>
+        ) : null;
+      })()}
     </div>
   );
 }

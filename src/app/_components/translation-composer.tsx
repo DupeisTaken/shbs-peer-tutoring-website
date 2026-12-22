@@ -3,6 +3,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { getQueryKey } from "@trpc/react-query";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  errorRecoveryKey,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { translationAccess } from "~/lib/translation-access";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
@@ -27,6 +32,7 @@ export function TranslationComposer({
   const t = useTranslations("workflows");
   const saveBoundary = useTranslations("saveBoundary");
   const editor = useTranslations("translationEditor");
+  const errorRecovery = useTranslations("errorRecovery");
   const me = api.account.me.useQuery();
   const access = translationAccess(me.data);
   const capabilityRevoked = useRef(false);
@@ -376,6 +382,39 @@ export function TranslationComposer({
     savePage.error ??
     refreshError ??
     readError;
+  const localizedError = (() => {
+    if (!error) return null;
+    if (
+      error.message === editor("readFailed") ||
+      error.message === editor("acceptedRefreshFailed")
+    ) {
+      return error.message;
+    }
+    const clientError: ClientErrorLike = {
+      message: error.message,
+      data:
+        "data" in error &&
+        error.data &&
+        typeof error.data === "object" &&
+        "code" in error.data
+          ? { code: (error.data as { code?: string | null }).code }
+          : undefined,
+    };
+    const recoveryKey = errorRecoveryKey(clientError);
+    const fallback =
+      recoveryKey === "errorRecovery.generic"
+        ? error === refreshError
+          ? editor("acceptedRefreshFailed")
+          : error === readError
+            ? editor("readFailed")
+            : errorRecovery("generic")
+        : errorRecovery(recoveryKey.replace(/^errorRecovery\./, ""));
+    return localizeAccountErrorOrFallback(
+      error.message,
+      initialLocale,
+      fallback,
+    );
+  })();
   if (concealed) return null;
   if (denied || (me.data && !access.edit))
     return (
@@ -609,7 +648,7 @@ export function TranslationComposer({
       >
         {editor(access.publish ? "publishEdit" : "submitDraft")}
       </button>
-      {error && <p role="alert">{error.message}</p>}
+      {localizedError && <p role="alert">{localizedError}</p>}
       {(readError != null || refreshError != null) && (
         <div className="space-y-2">
           <p className="text-sm">

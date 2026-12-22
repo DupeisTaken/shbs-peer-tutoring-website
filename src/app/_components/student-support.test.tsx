@@ -59,6 +59,7 @@ const state = vi.hoisted(() => ({
         onError?: (error: unknown) => void;
         onSettled?: () => void;
       },
+  locale: "en",
   decideError: null as {
     message: string;
     data?: { approvalId?: string };
@@ -75,6 +76,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("next-intl", () => ({
+  useLocale: () => state.locale,
   useTimeZone: () => "Asia/Shanghai",
   useFormatter: () => ({
     dateTime: (date: Date, options: Intl.DateTimeFormatOptions) =>
@@ -245,6 +247,7 @@ const withClient = (node: React.ReactNode) => (
 );
 
 beforeEach(() => {
+  state.locale = "en";
   queryClient = createQueryClient();
   const defaults = queryClient.getDefaultOptions();
   queryClient.setDefaultOptions({
@@ -1075,4 +1078,20 @@ it("keeps saveConflict intact when dismissing a decideAppeal error toast, recove
     screen.getByRole<HTMLInputElement>("checkbox", { name: "shareFeedback" })
       .disabled,
   ).toBe(false);
+});
+
+it("localizes query and mutation errors in zh instead of exposing raw English or tRPC codes", () => {
+  state.locale = "zh";
+  state.feedbackError = Object.assign(new Error("INTERNAL_SERVER_ERROR"), {
+    data: { code: "INTERNAL_SERVER_ERROR" },
+  });
+  state.saveError = {
+    message: "This changed since you loaded it — refresh and try again.",
+  };
+  render(withClient(<StudentSupport />));
+  const alerts = screen.getAllByRole("alert").map((el) => el.textContent ?? "");
+  expect(alerts.some((text) => text.includes("暂时无法完成该请求"))).toBe(true);
+  expect(alerts.some((text) => text.includes("内容自加载以来已变更"))).toBe(true);
+  expect(alerts.join(" ")).not.toContain("INTERNAL_SERVER_ERROR");
+  expect(alerts.join(" ")).not.toContain("This changed since you loaded it");
 });
