@@ -130,13 +130,15 @@ export const subjectAvailabilityRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
         // Canonical lock order: username-namespace -> User FOR SHARE -> policy:tutor-policy
-        // -> subject-willingness:* (inside recordSubjectWillingness).
+        // -> course-catalogue -> subject-willingness:* (inside recordSubjectWillingness).
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
         const account = await tx.user.findUnique({
           where: { id: ctx.session.user.id },
           select: {
             role: true,
+            name: true,
+            username: true,
             tutorId: true,
             tutorAccessRevoked: true,
             suspendedAt: true,
@@ -168,6 +170,12 @@ export const subjectAvailabilityRouter = createTRPCRouter({
           tx,
           { ...input, tutorId: ctx.session.tutorId },
           ctx.session.user.id,
+          {
+            verifiedSelfService: {
+              userName: account.name ?? account.username ?? null,
+              role: account.role,
+            },
+          },
         );
       }),
     ),

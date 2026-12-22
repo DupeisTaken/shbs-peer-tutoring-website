@@ -824,13 +824,21 @@ export const programRouter = createTRPCRouter({
             });
         }),
     )
-    .mutation(async ({ ctx, input }) => {
-      const updated = await inTransaction(ctx.db, async (tx) => {
+    .mutation(({ ctx, input }) =>
+      inTransaction(ctx.db, async (tx) => {
+        // Canonical lock order: program:period -> username-namespace -> User FOR SHARE
+        // (matching approval.ts replay and program calendar mutations).
         await lockEntity(tx, "program:period");
-        await assertNextRecruitmentActor(tx, ctx.session.user.id, [
-          "ADMIN",
-          "HEAD",
-        ]);
+        await lockUsernameNamespace(tx);
+        const actor = await assertNextRecruitmentActor(
+          tx,
+          ctx.session.user.id,
+          ["ADMIN", "HEAD"],
+        );
+        const actorName =
+          actor.name !== undefined || actor.username !== undefined
+            ? (actor.name ?? actor.username ?? null)
+            : (ctx.session.user.name ?? null);
         const active = await tx.term.findFirst({
           where: { active: true },
           orderBy: { createdAt: "desc" },
@@ -857,32 +865,36 @@ export const programRouter = createTRPCRouter({
             code: "BAD_REQUEST",
             message: "Closing time must be after opening time.",
           });
-        if (!tutor)
-          return updateContinuationOpening(tx, active.id, {
-            signupEnabled: input.enabled,
-            signupOpensAt: input.opensAt,
-            signupClosesAt: input.closesAt,
-            signupPreviewUrl: input.previewUrl,
-          });
-        return tx.term.update({
-          where: { id: active.id },
-          data: {
-            tutorSignupEnabled: input.enabled,
-            tutorSignupOpensAt: input.opensAt,
-            tutorSignupClosesAt: input.closesAt,
-            tutorSignupPreviewUrl: input.previewUrl,
+        const updated = !tutor
+          ? await updateContinuationOpening(tx, active.id, {
+              signupEnabled: input.enabled,
+              signupOpensAt: input.opensAt,
+              signupClosesAt: input.closesAt,
+              signupPreviewUrl: input.previewUrl,
+            })
+          : await tx.term.update({
+              where: { id: active.id },
+              data: {
+                tutorSignupEnabled: input.enabled,
+                tutorSignupOpensAt: input.opensAt,
+                tutorSignupClosesAt: input.closesAt,
+                tutorSignupPreviewUrl: input.previewUrl,
+              },
+            });
+        await recordAudit(
+          {
+            userId: ctx.session.user.id,
+            userName: actorName,
+            role: actor.role,
+            action: `Updated ${input.audience} recruitment window`,
+            entity: "Term",
+            entityId: updated.id,
           },
-        });
-      });
-      await recordAudit({
-        userId: ctx.session.user.id,
-        userName: ctx.session.user.name,
-        action: `Updated ${input.audience} recruitment window`,
-        entity: "Term",
-        entityId: updated.id,
-      });
-      return updated;
-    }),
+          tx,
+        );
+        return updated;
+      }),
+    ),
 
   /** Current + staged state and separate proposal/direct capabilities for the Program UI. */
   featureSettings: adminProcedure.query(async ({ ctx }) => {

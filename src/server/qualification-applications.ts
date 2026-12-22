@@ -93,9 +93,9 @@ export async function decideQualificationApplication(
   },
 ) {
   assertQualificationReviewer(actor.role);
-  // Match role/account changes' namespace -> sorted User FOR SHARE -> course-catalogue
-  // (for approvals) -> application-review lock order, then re-read both the actor and
-  // applicant account; a stale session or concurrently revoked/departed applicant cannot be approved.
+  // Match role/account changes' namespace -> sorted User FOR SHARE -> live actor check ->
+  // course-catalogue (for approvals) -> application-review lock order, then re-read the
+  // applicant account; a stale session fails closed with FORBIDDEN before any target oracle.
   await lockUsernameNamespace(tx);
   const preApp = await tx.tutorApplication.findUnique({
     where: { id: input.id },
@@ -116,6 +116,26 @@ export async function decideQualificationApplication(
   for (const userId of userShareIds) {
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR SHARE`;
   }
+  const currentActor = await tx.user.findUnique({
+    where: { id: actor.id },
+    select: {
+      role: true,
+      tutorId: true,
+      suspendedAt: true,
+      mergedIntoId: true,
+      recoveryVoidedAt: true,
+      tutorAccessRevoked: true,
+      schoolDeparture: { select: { reason: true } },
+    },
+  });
+  if (
+    !currentActor ||
+    currentActor.suspendedAt ||
+    currentActor.mergedIntoId ||
+    currentActor.recoveryVoidedAt
+  )
+    throw new TRPCError({ code: "FORBIDDEN" });
+  assertQualificationReviewer(currentActor.role);
   if (input.accept) await lockCatalogue(tx);
   await lockApplicationReview(tx, input.id);
   const app = await tx.tutorApplication.findUniqueOrThrow({
@@ -140,32 +160,10 @@ export async function decideQualificationApplication(
       code: "CONFLICT",
       message: "This qualification request has already been decided.",
     });
-  const currentActor = await tx.user.findUnique({
-    where: { id: actor.id },
-    select: {
-      role: true,
-      tutorId: true,
-      suspendedAt: true,
-      mergedIntoId: true,
-      recoveryVoidedAt: true,
-      tutorAccessRevoked: true,
-      schoolDeparture: { select: { reason: true } },
-    },
-  });
-  if (
-    !currentActor ||
-    currentActor.suspendedAt ||
-    currentActor.mergedIntoId ||
-    currentActor.recoveryVoidedAt
-  )
-    throw new TRPCError({ code: "FORBIDDEN" });
-  assertQualificationReviewer(currentActor.role);
   // A revoked participation badge hides session.tutorId but must not enable self-review.
   if (
     actor.tutorId === app.requestedTutorId ||
-    (await tx.user.count({
-      where: { id: actor.id, tutorId: app.requestedTutorId },
-    }))
+    currentActor.tutorId === app.requestedTutorId
   )
     throw new TRPCError({
       code: "FORBIDDEN",

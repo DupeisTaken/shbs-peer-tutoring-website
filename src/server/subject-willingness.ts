@@ -1,5 +1,6 @@
 import { TRPCError } from "@trpc/server";
-import { eligibleSubjectIds } from "~/server/qualifications";
+import { lockUsernameNamespace } from "~/server/auth/username-namespace";
+import { eligibleSubjectIds, lockCatalogue } from "~/server/qualifications";
 import {
   inTransaction,
   lockEntity,
@@ -46,8 +47,46 @@ export async function recordSubjectWillingness(
   db: DomainDb,
   input: { tutorId: string; subjectId: string; willing: boolean },
   actorId: string,
+  options?: { verifiedSelfService?: { userName: string | null; role: string } },
 ) {
   return inTransaction(db, async (tx) => {
+    let liveActorName: string | null;
+    let liveActorRole: string;
+    if (options?.verifiedSelfService) {
+      liveActorName = options.verifiedSelfService.userName;
+      liveActorRole = options.verifiedSelfService.role;
+    } else {
+      // Canonical lock order: username-namespace -> User FOR SHARE -> live ADMIN/HEAD check
+      // -> course-catalogue -> subject-willingness:*.
+      await lockUsernameNamespace(tx);
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${actorId} FOR SHARE`;
+      const actor = await tx.user.findUnique({
+        where: { id: actorId },
+        select: {
+          role: true,
+          name: true,
+          username: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (
+        !actor ||
+        actor.suspendedAt ||
+        actor.mergedIntoId ||
+        actor.recoveryVoidedAt ||
+        !["ADMIN", "HEAD"].includes(actor.role)
+      ) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Administrator access required.",
+        });
+      }
+      liveActorName = actor.name ?? actor.username ?? null;
+      liveActorRole = actor.role;
+    }
+    await lockCatalogue(tx);
     await lockEntity(
       tx,
       `subject-willingness:${input.tutorId}:${input.subjectId}`,
@@ -85,9 +124,13 @@ export async function recordSubjectWillingness(
     await tx.auditLog.create({
       data: {
         userId: actorId,
+        userName: liveActorName,
         entity: "TutorSubjectWillingness",
         entityId: input.tutorId,
         action: `Recorded subject willingness: ${input.subjectId} = ${input.willing}`,
+        details: {
+          actorRole: liveActorRole,
+        },
       },
     });
     return row;

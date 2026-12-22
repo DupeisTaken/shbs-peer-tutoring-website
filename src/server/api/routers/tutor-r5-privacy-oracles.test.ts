@@ -421,6 +421,7 @@ describe("#1399 tutor.myAnnouncements and tutor.acknowledgeAnnouncement active p
     await seedTutorAccount({
       id: "active-ann-user",
       tutorId: "ctutor1399active000000001",
+      acceptTutorPolicy: true,
     });
     await seedTutorAccount({
       id: "departed-ann-user",

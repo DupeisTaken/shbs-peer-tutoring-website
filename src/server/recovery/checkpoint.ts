@@ -499,8 +499,8 @@ export async function withParticipantLifecycleCheckpoint<T>(
     await lockCheckpointActorAndProfiles(tx, actor.id, targetOwnerIds);
   }
   // Verify live management authority under lock BEFORE checking target existence
-  // so unauthorized/suspended/retired callers never get a NOT_FOUND existence oracle.
-  await currentActor(tx, actor.id, ["COORDINATOR", "ADMIN", "HEAD"], false);
+  // so unauthorized/demoted/suspended/retired callers never get a NOT_FOUND existence oracle.
+  await currentActor(tx, actor.id, ["ADMIN", "HEAD"], false);
   const current =
     input.adapter === "PARTICIPANT_TUTOR"
       ? await tx.tutor.findUnique({

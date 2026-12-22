@@ -2506,6 +2506,16 @@ it("announcement recipients: snapshots restrict real reads, acknowledgements and
       },
     ],
   });
+  const tutorPolicy = await currentPolicy(db, "tutor-policy");
+  await db.policyAcceptance.create({
+    data: {
+      userId: "announcement-other-user",
+      slug: "tutor-policy",
+      revision: tutorPolicy.revision,
+      snapshot: tutorPolicy.documents,
+      signature: "Other Tutor",
+    },
+  });
   const post = await caller().admin.createAnnouncement({
     title: "Private grade ten",
     body: "Recipient-only body",
