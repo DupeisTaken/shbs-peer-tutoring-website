@@ -43,7 +43,10 @@ import { recordDomainAudit } from "./audit/evidence";
 import { staleConflict } from "./concurrency";
 import { lockCatalogue } from "./qualifications";
 import type { Prisma } from "../../generated/prisma";
-import { pairingEvidenceIds } from "./participant-execution";
+import {
+  executionParticipantId,
+  pairingEvidenceIds,
+} from "./participant-execution";
 import { releaseStudentRequestExecution, studentRequestExecutionAssignments, type RequestExecutionSource } from "./student-request-execution";
 import {
   activeDroppedSubjectIds,
@@ -69,45 +72,128 @@ export const studentSignupEditInput = z
   })
   .strict();
 
+async function readSignupActor(tx: TransactionDb, userId: string) {
+  return typeof tx.user?.findUnique === "function"
+    ? tx.user.findUnique({
+        where: { id: userId },
+        include: { schoolDeparture: { select: { reason: true } } },
+      })
+    : tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        include: { schoolDeparture: { select: { reason: true } } },
+      });
+}
+
+function assertSignupActorEligible(
+  user: Awaited<ReturnType<typeof readSignupActor>>,
+  management: boolean,
+) {
+  if (
+    !user ||
+    user.suspendedAt ||
+    user.mergedIntoId ||
+    user.recoveryVoidedAt ||
+    user.schoolDeparture?.reason
+  )
+    throw new TRPCError({ code: "FORBIDDEN" });
+  if (management) {
+    if (!["HEAD", "ADMIN"].includes(user.role))
+      throw new TRPCError({
+        code: "FORBIDDEN",
+        message: "Only Admin or Head can change assigned signup subjects.",
+      });
+  } else if (user.role === "VIEWER" || !user.tuteeMember) {
+    throw new TRPCError({ code: "FORBIDDEN" });
+  }
+  return user;
+}
+
+async function assertOwnedSignupActor(
+  tx: TransactionDb,
+  userId: string,
+  id: string,
+) {
+  const user = assertSignupActorEligible(
+    await readSignupActor(tx, userId),
+    false,
+  );
+  const initial = await tx.studentSurvey.findUnique({ where: { id } });
+  if (
+    !initial?.tuteeId ||
+    !(await ownedStudentIds(tx, userId)).includes(initial.tuteeId)
+  )
+    throw new TRPCError({ code: "FORBIDDEN" });
+  return { user, initial };
+}
+
+export async function isSignupTuteeInactive(
+  tx: DomainDb,
+  tuteeId: string | null | undefined,
+): Promise<boolean> {
+  if (!tuteeId || typeof tx.tutee?.findUnique !== "function") return false;
+  const liveTuteeId =
+    typeof tx.participantConsolidation?.findUnique === "function"
+      ? await executionParticipantId(tx, "TUTEE", tuteeId)
+      : tuteeId;
+  const tutee = await tx.tutee.findUnique({
+    where: { id: liveTuteeId },
+    select: { status: true },
+  });
+  return tutee?.status === "INACTIVE";
+}
+
+export async function assertSignupTuteeActive(
+  tx: DomainDb,
+  tuteeId: string | null | undefined,
+  message = "SIGNUP_EDIT_CLOSED",
+): Promise<void> {
+  if (await isSignupTuteeInactive(tx, tuteeId))
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message });
+}
+
 export async function lockedOwnedSignup(
   tx: TransactionDb,
   userId: string,
   id: string,
   management = false,
-  options?: { prelockedActor?: boolean },
+  options?: { prelockedActor?: boolean; prelockedPolicy?: boolean },
 ) {
   // Canonical order: program:period -> username-namespace -> account-profile + User
-  // -> actor guards (before touching studentSurvey, avoiding survey-ID existence leakage)
+  // -> actor & ownership guards (before touching studentSurvey locks, avoiding
+  //    survey-ID existence leakage or foreign student-survey:* locks)
   // -> policy:tutee-policy (when !management) -> course-catalogue -> student-survey.
   if (!options?.prelockedActor) {
     await lockEntity(tx, "program:period");
     await lockAccountProfile(tx, userId);
   }
-  const user = await tx.user.findUniqueOrThrow({
-    where: { id: userId },
-    include: { schoolDeparture: { select: { reason: true } } },
-  });
-  if (
-    user.suspendedAt ||
-    user.mergedIntoId ||
-    user.recoveryVoidedAt ||
-    user.schoolDeparture?.reason ||
-    (management
-      ? !["HEAD", "ADMIN", "COORDINATOR"].includes(user.role)
-      : user.role === "VIEWER" || !user.tuteeMember)
-  )
-    throw new TRPCError({ code: "FORBIDDEN" });
-  if (!management) await lockPolicy(tx, "tutee-policy");
-  await lockCatalogue(tx);
+  const user = assertSignupActorEligible(
+    await readSignupActor(tx, userId),
+    management,
+  );
   const initial = await tx.studentSurvey.findUnique({ where: { id } });
-  if (!initial) throw new TRPCError({ code: "NOT_FOUND" });
+  if (!management) {
+    if (
+      !initial?.tuteeId ||
+      !(await ownedStudentIds(tx, userId)).includes(initial.tuteeId)
+    )
+      throw new TRPCError({ code: "FORBIDDEN" });
+  } else if (!initial) {
+    throw new TRPCError({ code: "NOT_FOUND" });
+  }
+  if (!management && !options?.prelockedPolicy)
+    await lockPolicy(tx, "tutee-policy");
+  await lockCatalogue(tx);
   await lockStudentRequestReview(tx, initial);
-  const row = await tx.studentSurvey.findUniqueOrThrow({ where: { id } });
-  if (
-    !management &&
-    (!row.tuteeId || !(await ownedStudentIds(tx, userId)).includes(row.tuteeId))
-  )
-    throw new TRPCError({ code: "FORBIDDEN" });
+  const row = await tx.studentSurvey.findUnique({ where: { id } });
+  if (!management) {
+    if (
+      !row?.tuteeId ||
+      !(await ownedStudentIds(tx, userId)).includes(row.tuteeId)
+    )
+      throw new TRPCError({ code: "FORBIDDEN" });
+  } else if (!row) {
+    throw new TRPCError({ code: "NOT_FOUND" });
+  }
   return { row, user };
 }
 
@@ -415,25 +501,46 @@ export async function editStudentSignupAnswers(
   if (management && !management.recoveryActionId)
     requireSignupActionConsumer(consumeManagementAction);
   return inTransaction(db, async (tx) => {
+    // Verify live caller eligibility (and survey ownership for non-management edits)
+    // BEFORE acquiring any foreign account-profile:* / User FOR UPDATE / student-survey:*
+    // locks or entering recovery checkpoint capture.
+    if (!management) {
+      await assertOwnedSignupActor(tx, userId, input.id);
+    } else {
+      assertSignupActorEligible(await readSignupActor(tx, userId), true);
+    }
     const {
       withAutomaticRecoveryCheckpoint,
       resolveCheckpointProfileLockIds,
       lockCheckpointActorAndProfiles,
     } = await import("~/server/recovery/checkpoint");
+    // Pre-lock through Tier 4 (or Tier 5 policy:tutee-policy when !management)
+    // before checkpoint capture acquires Tier 6-8 locks.
+    await lockEntity(tx, "program:period");
+    await lockUsernameNamespace(tx);
+    const targetOwnerIds = await resolveCheckpointProfileLockIds(
+      tx,
+      "STUDENT_WORKFLOW",
+      input.id,
+      undefined,
+      userId,
+    );
+    await lockCheckpointActorAndProfiles(tx, userId, targetOwnerIds);
     if (!management) {
-      // Pre-lock through Tier 5 (policy:tutee-policy) before checkpoint capture acquires
-      // Tier 6-8 locks (catalogue, session-planning, student-survey, signup-fields).
-      await lockEntity(tx, "program:period");
-      await lockUsernameNamespace(tx);
-      const targetOwnerIds = await resolveCheckpointProfileLockIds(
-        tx,
-        "STUDENT_WORKFLOW",
-        input.id,
-        undefined,
-        userId,
-      );
-      await lockCheckpointActorAndProfiles(tx, userId, targetOwnerIds);
       await lockPolicy(tx, "tutee-policy");
+      // Re-verify live eligibility and ownership under locks before checkpoint
+      // capture so concurrent changes fail with uniform FORBIDDEN instead of P2025.
+      await assertOwnedSignupActor(tx, userId, input.id);
+    } else {
+      // Re-verify live ADMIN/HEAD authority under actor lock before checking
+      // survey existence so concurrently revoked staff cannot probe IDs and
+      // missing surveys return clean NOT_FOUND instead of raw P2025.
+      assertSignupActorEligible(await readSignupActor(tx, userId), true);
+      const exists = await tx.studentSurvey.findUnique({
+        where: { id: input.id },
+        select: { id: true },
+      });
+      if (!exists) throw new TRPCError({ code: "NOT_FOUND" });
     }
     return withAutomaticRecoveryCheckpoint(tx, { adapter: "STUDENT_WORKFLOW", sourceId: input.id }, { id: userId }, async () => {
     const { row, user } = await lockedOwnedSignup(
@@ -441,9 +548,10 @@ export async function editStudentSignupAnswers(
       userId,
       input.id,
       !!management,
-      // Both paths hold Tier 2-4 locks via pre-lock (!management) or withAutomaticRecoveryCheckpoint (management);
-      // skipping lockAccountProfile here prevents a FOR SHARE -> FOR UPDATE upgrade on management actors.
-      { prelockedActor: true },
+      // Both paths hold Tier 1-4 locks (and Tier 5 policy:tutee-policy when !management)
+      // via pre-lock above; skipping lockAccountProfile / lockPolicy here preserves
+      // strict canonical lock ordering after checkpoint capture.
+      { prelockedActor: true, prelockedPolicy: !management },
     );
     if (management && !["ADMIN", "HEAD"].includes(user.role))
       throw new TRPCError({
@@ -489,6 +597,7 @@ export async function editStudentSignupAnswers(
     }
     await assertSignupEditPeriod(tx, row);
     if (!management) {
+      await assertSignupTuteeActive(tx, row.tuteeId);
       await requireSchoolParticipation(tx, userId);
       await requirePolicy(tx, userId, "tutee-policy");
     }
@@ -728,7 +837,7 @@ export async function editStudentSignupAnswers(
       },
     });
     return { ok: true, version };
-    }, !management ? { prelockedProfiles: true } : undefined);
+    }, management ? { allowedRoles: ["ADMIN", "HEAD"], prelockedProfiles: true } : { prelockedProfiles: true });
   });
 }
 

@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import type { Session } from "next-auth";
 import superjson from "superjson";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -63,6 +64,10 @@ type SyntheticCheckpoint = {
 
 const state = vi.hoisted(() => ({
   locks: [] as string[],
+  txCount: 0,
+  onLockEntity: null as ((key: string) => void) | null,
+  onUserShareLock: null as ((userId: string) => void) | null,
+  auditLogs: [] as Array<Record<string, unknown>>,
   users: new Map<string, SyntheticUser>(),
   tutors: new Map<
     string,
@@ -256,7 +261,9 @@ function makeSyntheticDb(): PrismaClient {
       async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join("?");
         if (sql.includes("pg_advisory_xact_lock")) {
-          state.locks.push(`advisory:${String(values[0])}`);
+          const key = String(values[0]);
+          state.locks.push(`advisory:${key}`);
+          state.onLockEntity?.(key);
         } else if (sql.includes('"UsernameNamespaceGuard"')) {
           state.locks.push("fence:UsernameNamespaceGuard");
         }
@@ -271,7 +278,9 @@ function makeSyntheticDb(): PrismaClient {
           return [{ id: values[0] }];
         }
         if (sql.includes('FROM "User"') && sql.includes("FOR SHARE")) {
-          state.locks.push(`user-row:FOR SHARE:${String(values[0])}`);
+          const userId = String(values[0]);
+          state.locks.push(`user-row:FOR SHARE:${userId}`);
+          state.onUserShareLock?.(userId);
           return [{ id: values[0] }];
         }
         return [];
@@ -474,6 +483,10 @@ function makeSyntheticDb(): PrismaClient {
       ),
     },
     approvalRequest: {
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+        const req = state.requests.get(where.id);
+        return req ? { ...req } : null;
+      }),
       findUniqueOrThrow: vi.fn(async ({ where }: { where: { id: string } }) => {
         const req = state.requests.get(where.id);
         if (!req) throw new Error(`Missing approvalRequest ${where.id}`);
@@ -543,7 +556,10 @@ function makeSyntheticDb(): PrismaClient {
       ),
     },
     auditLog: {
-      create: vi.fn(async () => ({ id: "audit-1" })),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        state.auditLogs.push(data);
+        return { id: `audit-${state.auditLogs.length}` };
+      }),
     },
     notification: {
       create: vi.fn(async () => ({ id: "notif-1" })),
@@ -553,8 +569,10 @@ function makeSyntheticDb(): PrismaClient {
   return {
     ...tx,
     $transaction: vi.fn(
-      async <T>(callback: (client: typeof tx) => Promise<T>): Promise<T> =>
-        callback(tx),
+      async <T>(callback: (client: typeof tx) => Promise<T>): Promise<T> => {
+        state.txCount += 1;
+        return callback(tx);
+      },
     ),
   } as unknown as PrismaClient;
 }
@@ -692,6 +710,10 @@ function assertCanonicalApprovalLocks(
 
 beforeEach(() => {
   state.locks = [];
+  state.txCount = 0;
+  state.onLockEntity = null;
+  state.onUserShareLock = null;
+  state.auditLogs = [];
   state.users.clear();
   state.tutors.clear();
   state.tutees.clear();
@@ -1599,5 +1621,236 @@ describe("#1195 (Part 1): approval.list requestAuthority parity on missing check
     expect(adminDecided.rows[0]).toMatchObject({
       reviewerRoles: ["ADMIN", "HEAD"],
     });
+  });
+});
+
+async function captureTrpcError(work: () => Promise<unknown>) {
+  try {
+    await work();
+  } catch (error) {
+    expect(error).toBeInstanceOf(TRPCError);
+    const trpcError = error as TRPCError;
+    return { code: trpcError.code, message: trpcError.message };
+  }
+  throw new Error("Expected procedure to reject with TRPCError");
+}
+
+describe("#1459: approval.cancel pre-lock ownership check and existence-oracle hardening", () => {
+  it.each(["STUDENT", "VIEWER", "COORDINATOR", "ADMIN"] as const)(
+    "returns identical FORBIDDEN error and acquires zero locks for %s probing nonexistent vs. another user's request",
+    async (role) => {
+      const db = makeSyntheticDb();
+      const owner = addUser({
+        id: "coord-owner",
+        role: "COORDINATOR",
+        email: "owner@example.test",
+      });
+      const prober = addUser({
+        id: `prober-${role.toLowerCase()}`,
+        role,
+        email: `prober-${role.toLowerCase()}@example.test`,
+      });
+      const pendingReq = seedPendingRequest({
+        id: "req-other-pending",
+        operation: "admin.createRoom",
+        requesterId: owner.id,
+        payloadValue: { name: "Pending room" },
+      });
+      const approvedReq = seedPendingRequest({
+        id: "req-other-approved",
+        operation: "admin.createRoom",
+        requesterId: owner.id,
+        payloadValue: { name: "Approved room" },
+        state: "APPROVED",
+      });
+
+      const caller = createCallerFor(db, prober);
+
+      const missingErr = await captureTrpcError(() =>
+        caller.approval.cancel({ id: "req-nonexistent-id" }),
+      );
+      expect(state.locks).toEqual([]);
+      expect(state.txCount).toBe(0);
+
+      const pendingErr = await captureTrpcError(() =>
+        caller.approval.cancel({ id: pendingReq.id }),
+      );
+      expect(state.locks).toEqual([]);
+      expect(state.txCount).toBe(0);
+
+      const approvedErr = await captureTrpcError(() =>
+        caller.approval.cancel({ id: approvedReq.id }),
+      );
+      expect(state.locks).toEqual([]);
+      expect(state.txCount).toBe(0);
+
+      expect(missingErr.code).toBe("FORBIDDEN");
+      expect(pendingErr).toEqual(missingErr);
+      expect(approvedErr).toEqual(missingErr);
+      expect(state.requests.get(pendingReq.id)?.state).toBe("PENDING");
+      expect(state.requests.get(approvedReq.id)?.state).toBe("APPROVED");
+    },
+  );
+
+  it.each(["COORDINATOR", "STUDENT", "VIEWER"] as const)(
+    "cancels own pending request for %s in canonical lock-DAG order (username-namespace -> User FOR SHARE -> approval:<id>)",
+    async (role) => {
+      const db = makeSyntheticDb();
+      const requester = addUser({
+        id: `requester-${role.toLowerCase()}`,
+        role,
+        email: `requester-${role.toLowerCase()}@example.test`,
+      });
+      const req = seedPendingRequest({
+        id: `req-own-${role.toLowerCase()}`,
+        operation:
+          role === "COORDINATOR" ? "admin.createRoom" : "admin.setMemberships",
+        requesterId: requester.id,
+        payloadValue:
+          role === "COORDINATOR"
+            ? { name: "Own room" }
+            : { userId: requester.id, membership: { translator: true } },
+      });
+
+      const result = await createCallerFor(db, requester).approval.cancel({
+        id: req.id,
+      });
+
+      expect(result).toEqual({ ok: true });
+      expect(state.txCount).toBe(1);
+      expect(state.locks).toEqual([
+        "advisory:identity:username-namespace",
+        "fence:UsernameNamespaceGuard",
+        `user-row:FOR SHARE:${requester.id}`,
+        `advisory:approval:${req.id}`,
+      ]);
+      expect(state.requests.get(req.id)?.state).toBe("CANCELLED");
+      expect(
+        state.auditLogs.filter((entry) => entry.kind === "CANCELLATION"),
+      ).toEqual([
+        expect.objectContaining({
+          userId: requester.id,
+          entity: "ApprovalRequest",
+          entityId: req.id,
+          approvalId: req.id,
+          operation: req.operation,
+          kind: "CANCELLATION",
+        }),
+      ]);
+    },
+  );
+
+  it("handles concurrent deletion after pre-check with the same FORBIDDEN error (never P2025) and no cancellation write", async () => {
+    const db = makeSyntheticDb();
+    const requester = addUser({
+      id: "coord-race-delete",
+      role: "COORDINATOR",
+      email: "race-delete@example.test",
+    });
+    const req = seedPendingRequest({
+      id: "req-vanishes-before-lock",
+      operation: "admin.createRoom",
+      requesterId: requester.id,
+      payloadValue: { name: "Vanishing room" },
+    });
+
+    const missingBaseline = await captureTrpcError(() =>
+      createCallerFor(db, requester).approval.cancel({ id: "req-missing" }),
+    );
+    expect(state.locks).toEqual([]);
+
+    // Simulate concurrent deletion right as approval:<id> is acquired.
+    state.onLockEntity = (key) => {
+      if (key === `approval:${req.id}`) {
+        state.requests.delete(req.id);
+      }
+    };
+
+    const raceErr = await captureTrpcError(() =>
+      createCallerFor(db, requester).approval.cancel({ id: req.id }),
+    );
+    expect(raceErr).toEqual(missingBaseline);
+    expect(
+      state.auditLogs.filter((entry) => entry.kind === "CANCELLATION"),
+    ).toHaveLength(0);
+  });
+
+  it("handles concurrent decision before approval:<id> re-read with CONFLICT", async () => {
+    const db = makeSyntheticDb();
+    const requester = addUser({
+      id: "coord-race-decide",
+      role: "COORDINATOR",
+      email: "race-decide@example.test",
+    });
+    const req = seedPendingRequest({
+      id: "req-decided-before-lock",
+      operation: "admin.createRoom",
+      requesterId: requester.id,
+      payloadValue: { name: "Decided room" },
+    });
+
+    state.onLockEntity = (key) => {
+      if (key === `approval:${req.id}`) {
+        const current = state.requests.get(req.id);
+        if (current) {
+          state.requests.set(req.id, { ...current, state: "APPROVED" });
+        }
+      }
+    };
+
+    const raceErr = await captureTrpcError(() =>
+      createCallerFor(db, requester).approval.cancel({ id: req.id }),
+    );
+    expect(raceErr).toEqual({
+      code: "CONFLICT",
+      message: "This request has already been decided.",
+    });
+    expect(state.requests.get(req.id)?.state).toBe("APPROVED");
+    expect(
+      state.auditLogs.filter((entry) => entry.kind === "CANCELLATION"),
+    ).toHaveLength(0);
+  });
+
+  it("rejects concurrently suspended requester under User FOR SHARE without acquiring approval:<id>", async () => {
+    const db = makeSyntheticDb();
+    const requester = addUser({
+      id: "coord-race-suspend",
+      role: "COORDINATOR",
+      email: "race-suspend@example.test",
+    });
+    const req = seedPendingRequest({
+      id: "req-suspended-midflight",
+      operation: "admin.createRoom",
+      requesterId: requester.id,
+      payloadValue: { name: "Suspended room" },
+    });
+
+    // Simulate suspension committing right before User FOR SHARE is read.
+    state.onUserShareLock = (userId) => {
+      if (userId === requester.id) {
+        const current = state.users.get(requester.id);
+        if (current) {
+          state.users.set(requester.id, {
+            ...current,
+            suspendedAt: new Date("2026-04-02T00:00:00Z"),
+          });
+        }
+      }
+    };
+
+    const raceErr = await captureTrpcError(() =>
+      createCallerFor(db, requester).approval.cancel({ id: req.id }),
+    );
+    expect(raceErr).toEqual({
+      code: "FORBIDDEN",
+      message: "Your account can no longer cancel requests.",
+    });
+    expect(state.locks).toEqual([
+      "advisory:identity:username-namespace",
+      "fence:UsernameNamespaceGuard",
+      `user-row:FOR SHARE:${requester.id}`,
+    ]);
+    expect(state.locks).not.toContain(`advisory:approval:${req.id}`);
+    expect(state.requests.get(req.id)?.state).toBe("PENDING");
   });
 });

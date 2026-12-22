@@ -298,6 +298,16 @@ async function captureCheckpoint(
           await participantAdapter.lock(tx, input.sourceId, undefined, {
             prelockedProfiles: true,
           });
+        } else if (
+          options?.prelockedProfiles &&
+          input.adapter === "STUDENT_WORKFLOW"
+        ) {
+          await studentWorkflowCheckpointAdapter.lock(
+            tx,
+            input.sourceId,
+            undefined,
+            { prelockedProfiles: true },
+          );
         } else {
           await adapter.lock(tx, input.sourceId);
         }

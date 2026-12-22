@@ -10,13 +10,16 @@ import {
   assignedSignupSubjects,
   droppedSignupSubjects,
   editStudentSignupAnswers,
+  isSignupTuteeInactive,
   studentSignupAnswersInput,
   type studentSignupEditInput,
 } from "./student-signup-state";
 export {
   assertSignupEditPeriod,
+  assertSignupTuteeActive,
   assignedSignupSubjects,
   droppedSignupSubjects,
+  isSignupTuteeInactive,
   normalizeStudentSignupAnswers,
   restoreStudentSignupAnswers,
   studentSignupAnswersInput,
@@ -32,21 +35,18 @@ export async function inspectOwnedStudentSignup(
   return inTransaction(
     db,
     async (tx) => {
-      const [user, row] = await Promise.all([
-        tx.user.findUnique({
-          where: { id: userId },
-          select: {
-            id: true,
-            role: true,
-            suspendedAt: true,
-            mergedIntoId: true,
-            recoveryVoidedAt: true,
-            tuteeMember: true,
-            schoolDeparture: { select: { reason: true } },
-          },
-        }),
-        tx.studentSurvey.findUnique({ where: { id } }),
-      ]);
+      const user = await tx.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          role: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+          tuteeMember: true,
+          schoolDeparture: { select: { reason: true } },
+        },
+      });
       if (
         !user ||
         user.suspendedAt ||
@@ -59,7 +59,10 @@ export async function inspectOwnedStudentSignup(
             (!user.tuteeMember && !user.schoolDeparture?.reason))
       )
         throw new TRPCError({ code: "FORBIDDEN" });
-      if (!row) throw new TRPCError({ code: "NOT_FOUND" });
+      const row = await tx.studentSurvey.findUnique({ where: { id } });
+      if (!row) {
+        throw new TRPCError({ code: management ? "NOT_FOUND" : "FORBIDDEN" });
+      }
       if (
         !management &&
         (!row.tuteeId ||
@@ -70,6 +73,9 @@ export async function inspectOwnedStudentSignup(
         where: { id: row.intakeTermId },
         select: { active: true },
       });
+      const tuteeInactive = !management
+        ? await isSignupTuteeInactive(tx, row.tuteeId)
+        : false;
       const assigned = row.tuteeId
         ? await assignedSignupSubjects(tx, row)
         : { subjectIds: [], unresolved: false };
@@ -124,6 +130,7 @@ export async function inspectOwnedStudentSignup(
         id: row.id,
         version: row.currentVersion,
         editable:
+          !tuteeInactive &&
           row.state === "OPEN" &&
           !!term?.active &&
           !(

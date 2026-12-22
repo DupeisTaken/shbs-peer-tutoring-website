@@ -45,6 +45,7 @@ import {
   editOwnedStudentSignup,
   studentSignupAnswersInput,
 } from "./student-signup-editor";
+import * as transactions from "./transactions";
 import { resetTestDatabase } from "~/test/db-reset";
 
 beforeEach(async () => {
@@ -1258,4 +1259,104 @@ it("marks overdue unconfirmed invalidated surveys as canAppeal: false in student
     state: "DISQUALIFIED",
     canAppeal: false,
   });
+});
+
+it("appealStudentSignup owned path returns uniform FORBIDDEN for nonexistent vs foreign surveys without acquiring foreign survey or catalogue locks (#1465)", async () => {
+  const { row } = await fixture();
+  await flag();
+  const policy = await currentPolicy(db, "tutee-policy");
+  await db.user.create({
+    data: {
+      id: "attacker",
+      email: "attacker@example.test",
+      username: "attacker",
+      role: "STUDENT",
+      tuteeMember: true,
+      emailVerifiedAt: new Date(),
+    },
+  });
+  await db.policyAcceptance.create({
+    data: {
+      userId: "attacker",
+      slug: "tutee-policy",
+      revision: policy.revision,
+      snapshot: policy.documents,
+      signature: "Attacker",
+    },
+  });
+
+  const probe = async (surveyId: string) => {
+    const lockedKeys: string[] = [];
+    const originalLock = transactions.lockEntity;
+    const spy = vi
+      .spyOn(transactions, "lockEntity")
+      .mockImplementation(async (tx, key) => {
+        lockedKeys.push(key);
+        await originalLock(tx, key);
+      });
+    try {
+      let caught: { code?: unknown; message?: unknown } | null = null;
+      try {
+        await appealStudentSignup(
+          db,
+          {
+            id: surveyId,
+            expectedInvalidityVersion: 1,
+            reason: "Probe appeal",
+            clientKey: randomUUID(),
+          },
+          "attacker",
+        );
+      } catch (error) {
+        caught = error as { code?: unknown; message?: unknown };
+      }
+      return {
+        code: caught?.code,
+        message: caught?.message,
+        lockedKeys,
+      };
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  const missingResult = await probe("missing-survey-id");
+  const foreignResult = await probe(row.id);
+
+  expect(missingResult).toMatchObject({
+    code: "FORBIDDEN",
+    message: "FORBIDDEN",
+  });
+  expect(foreignResult).toMatchObject({
+    code: "FORBIDDEN",
+    message: "FORBIDDEN",
+  });
+  expect({ code: missingResult.code, message: missingResult.message }).toEqual({
+    code: foreignResult.code,
+    message: foreignResult.message,
+  });
+  for (const keys of [missingResult.lockedKeys, foreignResult.lockedKeys]) {
+    expect(keys).toEqual([]);
+  }
+});
+
+it("appealStudentSignup owned path still allows an INACTIVE removed tutee to appeal a flagged-invalid survey (#1466)", async () => {
+  const { row, tutee } = await fixture();
+  await flag();
+  await db.tutee.update({
+    where: { id: tutee!.id },
+    data: { status: "INACTIVE" },
+  });
+  const res = await appealStudentSignup(
+    db,
+    {
+      id: row.id,
+      expectedInvalidityVersion: 1,
+      reason: "Appeal from inactive tutee",
+      clientKey: randomUUID(),
+    },
+    "owner",
+  );
+  expect(res.ok).toBe(true);
+  expect(await db.studentSignupAppeal.count({ where: { surveyId: row.id } })).toBe(1);
 });
