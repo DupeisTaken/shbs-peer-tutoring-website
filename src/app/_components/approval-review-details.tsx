@@ -47,6 +47,25 @@ function formatWallClockMinutes(key: string, value: number): string | null {
   return null;
 }
 
+function formatWeekdayField(
+  key: string,
+  value: number,
+  format: ReturnType<typeof useFormatter>,
+): string | null {
+  if (
+    (key !== "dayOfWeek" && key !== "timetableWeekday") ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 7
+  ) {
+    return null;
+  }
+  return format.dateTime(new Date(Date.UTC(2026, 0, 4 + value)), {
+    weekday: "long",
+    timeZone: "UTC",
+  });
+}
+
 /** Both the card and the final consequence dialog show this exact same proposal. */
 export function ApprovalReviewDetails({
   operation,
@@ -387,16 +406,10 @@ export function ApprovalReviewDetails({
       if (wallClock !== null) {
         return <span className="tabular-nums">{wallClock}</span>;
       }
-      if (
-        key === "dayOfWeek" &&
-        Number.isInteger(value) &&
-        value >= 1 &&
-        value <= 7
-      )
-        return format.dateTime(new Date(Date.UTC(2026, 0, 4 + value)), {
-          weekday: "long",
-          timeZone: "UTC",
-        });
+      const weekday = formatWeekdayField(key, value, format);
+      if (weekday !== null) {
+        return weekday;
+      }
       return format.number(value);
     }
     if (typeof value === "string") {

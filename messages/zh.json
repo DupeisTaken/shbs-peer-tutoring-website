@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "纪律卡",
         "message": "消息",
         "studentId": "学习伙伴",
-        "entityId": "目标记录 ID"
+        "entityId": "目标记录 ID",
+        "isSchoolDay": "上课日",
+        "patrolOrder": "巡查顺序",
+        "shareFeedbackWithTutors": "向辅导伙伴分享学习伙伴反馈",
+        "notificationLocks": "必需通知",
+        "phone": "电话",
+        "preferredContact": "首选联系方式",
+        "signupFields": "报名表字段",
+        "nameFields": "姓名字段要求",
+        "decisionNote": "审核意见",
+        "decision": "决定",
+        "decisionComment": "决定备注",
+        "decidedByName": "决定人",
+        "decidedAt": "决定时间"
       },
       "enums": {
         "Role": {

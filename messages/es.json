@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "Tarjetas disciplinarias",
         "message": "Mensaje",
         "studentId": "Estudiante",
-        "entityId": "ID del registro de destino"
+        "entityId": "ID del registro de destino",
+        "isSchoolDay": "Día lectivo",
+        "patrolOrder": "Orden de la ronda",
+        "shareFeedbackWithTutors": "Compartir los comentarios de los estudiantes con sus tutores",
+        "notificationLocks": "Notificaciones obligatorias",
+        "phone": "Teléfono",
+        "preferredContact": "Medio de contacto preferido",
+        "signupFields": "Campos del formulario de inscripción",
+        "nameFields": "Requisitos de los campos de nombre",
+        "decisionNote": "Nota de decisión",
+        "decision": "Decisión",
+        "decisionComment": "Comentario de la decisión",
+        "decidedByName": "Decidido por",
+        "decidedAt": "Fecha de decisión"
       },
       "enums": {
         "Role": {

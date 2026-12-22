@@ -1116,4 +1116,106 @@ describe("transactional mutation evidence", () => {
       },
     });
   });
+
+  it("preserves Pairing.scheduleEffectiveFrom in safe snapshots and automatic audit before/after diffs (#1467)", async () => {
+    expect(
+      safeAuditSnapshot(
+        {
+          id: "pairing-1",
+          subject: "Calculus",
+          dayOfWeek: 2,
+          scheduleConfirmed: true,
+          scheduleEffectiveFrom: "2026-12-14",
+          passwordHash: "PRIVATE",
+        },
+        "Pairing",
+      ),
+    ).toEqual({
+      id: "pairing-1",
+      subject: "Calculus",
+      dayOfWeek: 2,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: "2026-12-14",
+    });
+
+    expect(
+      safeAuditSnapshot(
+        {
+          id: "pairing-1",
+          scheduleEffectiveFrom: null,
+        },
+        "Pairing",
+      ),
+    ).toEqual({
+      id: "pairing-1",
+      scheduleEffectiveFrom: null,
+    });
+
+    let effectiveFrom: string | null = null;
+    const audits: unknown[] = [];
+    const findUnique = vi.fn(
+      async (_args: { where: unknown; select?: Record<string, boolean> }) => ({
+        id: "pairing-1",
+        subject: "Calculus",
+        scheduleConfirmed: true,
+        scheduleEffectiveFrom: effectiveFrom,
+      }),
+    );
+    const tx = {
+      pairing: {
+        findUnique,
+        update: async ({
+          data,
+        }: {
+          data: { scheduleEffectiveFrom: string | null };
+        }) => {
+          effectiveFrom = data.scheduleEffectiveFrom;
+          return { id: "pairing-1" };
+        },
+      },
+      auditLog: {
+        create: async ({ data }: { data: unknown }) => {
+          audits.push(data);
+          return {};
+        },
+      },
+    };
+    const client = {
+      ...tx,
+      $transaction: async (work: (tx: object) => Promise<unknown>) => work(tx),
+    } as unknown as PrismaClient;
+
+    await runAuditedMutation(
+      client,
+      actor,
+      "admin.updatePairingSchedule",
+      async (db) => {
+        await db.pairing.update({
+          where: { id: "pairing-1" },
+          data: { scheduleEffectiveFrom: "2026-12-14" },
+        });
+        return { ok: true };
+      },
+    );
+
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    expect(findUnique.mock.calls[0]?.[0]).toMatchObject({
+      select: { scheduleEffectiveFrom: true },
+    });
+    expect(audits).toMatchObject([
+      {
+        details: {
+          outcome: "APPLIED",
+          changes: [
+            {
+              entity: "Pairing",
+              before: [{ id: "pairing-1", scheduleEffectiveFrom: null }],
+              after: [{ id: "pairing-1", scheduleEffectiveFrom: "2026-12-14" }],
+              submittedSafeFields: [{ scheduleEffectiveFrom: "2026-12-14" }],
+            },
+          ],
+        },
+      },
+    ]);
+  });
 });
