@@ -65,9 +65,8 @@ import { programRoomOrder } from "~/server/room-order";
 import {
   assertRequestProcessable,
   lockApplicationReview,
-  lockLegacySignupReview,
-  lockStudentRequestReview,
 } from "~/server/request-invalidity";
+import { lockTuteeReviewsInOrder } from "~/server/request-review";
 import { lockUsernameNamespace } from "~/server/auth/username";
 import { MAX_CODE_ATTEMPTS } from "~/server/auth/registration";
 import { requireParticipantSourceParticipation } from "~/server/participant-source-restrictions";
@@ -1250,48 +1249,7 @@ export const tutorRouter = createTRPCRouter({
               activePairingCoTuteeIds: coTuteeIds,
               excusedAutoRedTuteeIds,
             });
-            const surveys: Array<{
-              tuteeId: string;
-              id: string;
-              email: string;
-            }> = [];
-            const legacyTuteeIds: string[] = [];
-            if (typeof tx.studentSurvey?.findUnique === "function") {
-              for (const tuteeId of scopePlan.scopeTuteeIds) {
-                const survey = await tx.studentSurvey.findUnique({
-                  where: { tuteeId },
-                  select: { id: true, email: true },
-                });
-                if (survey) {
-                  surveys.push({
-                    tuteeId,
-                    id: survey.id,
-                    email: survey.email,
-                  });
-                } else {
-                  legacyTuteeIds.push(tuteeId);
-                }
-              }
-            }
-            surveys.sort((left, right) => {
-              if (left.email !== right.email)
-                return left.email < right.email ? -1 : 1;
-              if (left.id !== right.id) return left.id < right.id ? -1 : 1;
-              return left.tuteeId < right.tuteeId
-                ? -1
-                : left.tuteeId > right.tuteeId
-                  ? 1
-                  : 0;
-            });
-            for (const survey of surveys) {
-              await lockStudentRequestReview(tx, survey);
-            }
-            for (const tuteeId of scopePlan.scopeTuteeIds) {
-              await lockEntity(tx, `tutee:${tuteeId}`);
-            }
-            for (const tuteeId of legacyTuteeIds) {
-              await lockLegacySignupReview(tx, tuteeId);
-            }
+            await lockTuteeReviewsInOrder(tx, scopePlan.scopeTuteeIds);
           }
           if (!input.cohortId) {
             const superseded = await supersededPairingIds(tx, allPairingIds);

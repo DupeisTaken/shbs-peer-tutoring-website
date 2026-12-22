@@ -185,9 +185,10 @@ export function planTwoPhaseTuteeLocks(
  * returning the full `TwoPhaseTuteeLockPlan`:
  * 1. Phase 1: lock all `student-survey:<email>` advisory locks + `StudentSurvey FOR UPDATE`
  *    in strictly ascending `(email, surveyId, tuteeId)` order.
- * 2. Phase 2: lock all `tutee:<id>` advisory locks + `Tutee FOR UPDATE` uniformly via
- *    `lockLegacySignupReview` (mapping PG `40001` to `TRPCError CONFLICT`) in strictly
- *    ascending `tuteeId` order.
+ * 2. Phase 2a: lock all `tutee:<id>` advisory locks in strictly ascending `tuteeId` order.
+ * 3. Phase 2b: lock all `Tutee FOR UPDATE` rows uniformly (mapping PG `40001` to
+ *    `TRPCError CONFLICT`) in strictly ascending `tuteeId` order, so no `tutee:*`
+ *    advisory lock is ever acquired after holding a `Tutee FOR UPDATE` row lock.
  */
 export async function lockTuteeReviewsWithPlan(
   tx: TransactionDb,
@@ -226,7 +227,12 @@ export async function lockTuteeReviewsWithPlan(
     await lockStudentRequestReview(tx, survey);
   }
   for (const tuteeId of plan.tuteeIds) {
-    await lockLegacySignupReview(tx, tuteeId);
+    await lockEntity(tx, `tutee:${tuteeId}`);
+  }
+  for (const tuteeId of plan.tuteeIds) {
+    await lockCurrentReviewRow(
+      () => tx.$queryRaw`SELECT id FROM "Tutee" WHERE id = ${tuteeId} FOR UPDATE`,
+    );
   }
   return plan;
 }

@@ -773,17 +773,22 @@ function assertCanonicalTwoPhaseTuteeOrder(
     prevSurveyIdx = rowIdx;
   }
 
-  let prevTuteeIdx = prevSurveyIdx;
+  let prevTuteeAdvIdx = prevSurveyIdx;
   for (const tuteeId of expectedTuteeIds) {
     const advIdx = firstIndex(`advisory:exclusive:tutee:${tuteeId}`);
+    expect(advIdx).toBeGreaterThan(prevTuteeAdvIdx);
+    prevTuteeAdvIdx = advIdx;
+  }
+
+  let prevTuteeRowIdx = prevTuteeAdvIdx;
+  for (const tuteeId of expectedTuteeIds) {
     const rowIdx = firstIndex(`row:UPDATE:Tutee:${tuteeId}`);
-    expect(advIdx).toBeGreaterThan(prevTuteeIdx);
-    expect(rowIdx).toBeGreaterThan(advIdx);
-    prevTuteeIdx = rowIdx;
+    expect(rowIdx).toBeGreaterThan(prevTuteeRowIdx);
+    prevTuteeRowIdx = rowIdx;
   }
 
   if (terminalFence) {
-    expect(firstIndex(terminalFence)).toBeGreaterThan(prevTuteeIdx);
+    expect(firstIndex(terminalFence)).toBeGreaterThan(prevTuteeRowIdx);
   }
 }
 
@@ -860,14 +865,15 @@ describe("#1425 R6 canonical two-phase locking across participant, card, appeal,
       "row:UPDATE:StudentSurvey:survey-a",
       "advisory:exclusive:student-survey:z-target@example.test",
       "row:UPDATE:StudentSurvey:survey-b",
-      // Phase 2: strictly ascending tuteeId with uniform Tutee FOR UPDATE
+      // Phase 2a: strictly ascending tutee:* advisory locks
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-b",
-      "row:UPDATE:Tutee:tutee-b",
       "advisory:exclusive:tutee:tutee-c",
-      "row:UPDATE:Tutee:tutee-c",
       "advisory:exclusive:tutee:tutee-z",
+      // Phase 2b: strictly ascending uniform Tutee FOR UPDATE
+      "row:UPDATE:Tutee:tutee-a",
+      "row:UPDATE:Tutee:tutee-b",
+      "row:UPDATE:Tutee:tutee-c",
       "row:UPDATE:Tutee:tutee-z",
     ]);
   });
@@ -917,10 +923,10 @@ describe("#1425 R6 canonical two-phase locking across participant, card, appeal,
       "advisory:exclusive:student-survey:z-raw@example.test",
       "row:UPDATE:StudentSurvey:survey-z",
       "advisory:exclusive:tutee:tutee-0",
-      "row:UPDATE:Tutee:tutee-0",
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-z",
+      "row:UPDATE:Tutee:tutee-0",
+      "row:UPDATE:Tutee:tutee-a",
       "row:UPDATE:Tutee:tutee-z",
     ]);
   });
@@ -967,10 +973,10 @@ describe("#1425 R6 canonical two-phase locking across participant, card, appeal,
       "advisory:exclusive:student-survey:z-b@example.test",
       "row:UPDATE:StudentSurvey:survey-b",
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-b",
-      "row:UPDATE:Tutee:tutee-b",
       "advisory:exclusive:tutee:tutee-c",
+      "row:UPDATE:Tutee:tutee-a",
+      "row:UPDATE:Tutee:tutee-b",
       "row:UPDATE:Tutee:tutee-c",
       "advisory:exclusive:membership:tutor:tutor-1",
       "row:UPDATE:Tutor:tutor-1",
@@ -1206,12 +1212,12 @@ describe("#1425 R6 canonical two-phase locking across participant, card, appeal,
       "advisory:exclusive:student-survey:z-exec@example.test",
       "row:UPDATE:StudentSurvey:survey-a",
       "advisory:exclusive:tutee:tutee-0",
-      "row:UPDATE:Tutee:tutee-0",
       "advisory:exclusive:tutee:tutee-a",
-      "row:UPDATE:Tutee:tutee-a",
       "advisory:exclusive:tutee:tutee-co",
-      "row:UPDATE:Tutee:tutee-co",
       "advisory:exclusive:tutee:tutee-z",
+      "row:UPDATE:Tutee:tutee-0",
+      "row:UPDATE:Tutee:tutee-a",
+      "row:UPDATE:Tutee:tutee-co",
       "row:UPDATE:Tutee:tutee-z",
       "row:UPDATE:DisciplinaryCard:card-1",
     ]);

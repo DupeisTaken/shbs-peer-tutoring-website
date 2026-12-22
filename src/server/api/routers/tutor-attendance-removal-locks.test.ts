@@ -1130,14 +1130,37 @@ describe("#1428 sessionAttendanceContext readOnly source check under prelocked s
     );
     expect(forbiddenSourceRowLocks).toEqual([]);
 
-    // No Tutee row lock is ever acquired on lower-ID present tutee-a after tutee-z.
+    // All Tutee row locks are FOR UPDATE (never FOR SHARE) and are first-acquired in
+    // strictly ascending tuteeId order after all tutee:* advisory locks — never acquiring
+    // a lower-ID Tutee row lock for the first time after holding higher-ID tutee-z.
     const tuteeRowLocks = afterTuteeAdvisory.filter((event) =>
       event.startsWith("row:Tutee:"),
     );
     expect(tuteeRowLocks.length).toBeGreaterThan(0);
+    const firstAcquiredTuteeIds: string[] = [];
     for (const lock of tuteeRowLocks) {
-      expect(lock).toBe("row:Tutee:UPDATE:tutee-z");
+      expect(lock.startsWith("row:Tutee:UPDATE:")).toBe(true);
+      const id = lock.slice("row:Tutee:UPDATE:".length);
+      if (!firstAcquiredTuteeIds.includes(id)) {
+        firstAcquiredTuteeIds.push(id);
+      }
     }
+    expect(firstAcquiredTuteeIds).toEqual([...firstAcquiredTuteeIds].sort());
+    expect(firstAcquiredTuteeIds).toContain("tutee-z");
+    const lastTuteeAdvisoryIdx = Math.max(
+      events.indexOf("advisory:tutee:tutee-0"),
+      events.indexOf("advisory:tutee:tutee-a"),
+      events.indexOf("advisory:tutee:tutee-z"),
+    );
+    expect(events.indexOf("row:Tutee:UPDATE:tutee-0")).toBeGreaterThan(
+      lastTuteeAdvisoryIdx,
+    );
+    expect(events.indexOf("row:Tutee:UPDATE:tutee-a")).toBeGreaterThan(
+      events.indexOf("row:Tutee:UPDATE:tutee-0"),
+    );
+    expect(events.indexOf("row:Tutee:UPDATE:tutee-z")).toBeGreaterThan(
+      events.indexOf("row:Tutee:UPDATE:tutee-a"),
+    );
 
     // Verify read-only sessionAttendanceContext(..., lock = false) on an unrecorded
     // cohort also acquires zero advisory or row locks.

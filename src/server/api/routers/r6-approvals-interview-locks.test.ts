@@ -2210,8 +2210,8 @@ describe("#1460 / R2 Finding #2: approval.decide('admin.setTuteeStatus') pre-loc
       "lock:student-survey:z@example.test",
       "survey:FOR_UPDATE:survey-z",
       "lock:tutee:tutee-a",
-      "tutee:FOR_UPDATE:tutee-a",
       "lock:tutee:tutee-z",
+      "tutee:FOR_UPDATE:tutee-a",
       "tutee:FOR_UPDATE:tutee-z",
     ]);
 
@@ -2249,8 +2249,8 @@ describe("#1460 / R2 Finding #2: approval.decide('admin.setTuteeStatus') pre-loc
       "lock:student-survey:z@example.test",
       "survey:FOR_UPDATE:survey-z",
       "lock:tutee:tutee-a",
-      "tutee:FOR_UPDATE:tutee-a",
       "lock:tutee:tutee-z",
+      "tutee:FOR_UPDATE:tutee-a",
       "tutee:FOR_UPDATE:tutee-z",
     ]);
 
@@ -2370,8 +2370,8 @@ describe("#1460 / R2 Finding #2: approval.decide('admin.setTuteeStatus') pre-loc
       "lock:student-survey:z@example.test",
       "survey:FOR_UPDATE:survey-z",
       "lock:tutee:tutee-a",
-      "tutee:FOR_UPDATE:tutee-a",
       "lock:tutee:tutee-z",
+      "tutee:FOR_UPDATE:tutee-a",
       "tutee:FOR_UPDATE:tutee-z",
     ]);
 
@@ -2396,8 +2396,8 @@ describe("#1460 / R2 Finding #2: approval.decide('admin.setTuteeStatus') pre-loc
       "lock:student-survey:z@example.test",
       "survey:FOR_UPDATE:survey-z",
       "lock:tutee:tutee-a",
-      "tutee:FOR_UPDATE:tutee-a",
       "lock:tutee:tutee-z",
+      "tutee:FOR_UPDATE:tutee-a",
       "tutee:FOR_UPDATE:tutee-z",
     ]);
 
@@ -2436,8 +2436,8 @@ describe("#1460 / R2 Finding #2: approval.decide('admin.setTuteeStatus') pre-loc
       "lock:student-survey:z@example.test",
       "survey:FOR_UPDATE:survey-z",
       "lock:tutee:tutee-a",
-      "tutee:FOR_UPDATE:tutee-a",
       "lock:tutee:tutee-z",
+      "tutee:FOR_UPDATE:tutee-a",
       "tutee:FOR_UPDATE:tutee-z",
       "card:FOR_UPDATE:card-1",
     ]);

@@ -1047,12 +1047,13 @@ describe("Round-6 admin tutee/pairing/session-flag lock-DAG invariants (#1460, #
       "StudentSurvey:survey-a:UPDATE",
       "entity:student-survey:z-learner@example.test",
       "StudentSurvey:survey-z:UPDATE",
-      // Phase 2: strictly ascending tuteeId (uniform tutee:* + Tutee FOR UPDATE)
+      // Phase 2a: strictly ascending tutee:* advisory locks
       "entity:tutee:tutee-01-legacy",
-      "Tutee:tutee-01-legacy:UPDATE",
       "entity:tutee:tutee-02-survey-z",
-      "Tutee:tutee-02-survey-z:UPDATE",
       "entity:tutee:tutee-03-survey-a",
+      // Phase 2b: strictly ascending uniform Tutee FOR UPDATE
+      "Tutee:tutee-01-legacy:UPDATE",
+      "Tutee:tutee-02-survey-z:UPDATE",
       "Tutee:tutee-03-survey-a:UPDATE",
     ]);
   });
@@ -1146,14 +1147,15 @@ describe("Round-6 admin tutee/pairing/session-flag lock-DAG invariants (#1460, #
       "StudentSurvey:survey-b-removed:UPDATE",
       "entity:student-survey:z-new@example.test",
       "StudentSurvey:survey-z:UPDATE",
-      // Phase 2: all existing + next tutees sorted by tuteeId
+      // Phase 2a: all existing + next tutee:* advisory locks sorted by tuteeId
       "entity:tutee:tutee-01-legacy",
-      "Tutee:tutee-01-legacy:UPDATE",
       "entity:tutee:tutee-02-survey-z",
-      "Tutee:tutee-02-survey-z:UPDATE",
       "entity:tutee:tutee-03-survey-a",
-      "Tutee:tutee-03-survey-a:UPDATE",
       "entity:tutee:tutee-04-removed-closed",
+      // Phase 2b: all existing + next Tutee FOR UPDATE sorted by tuteeId
+      "Tutee:tutee-01-legacy:UPDATE",
+      "Tutee:tutee-02-survey-z:UPDATE",
+      "Tutee:tutee-03-survey-a:UPDATE",
       "Tutee:tutee-04-removed-closed:UPDATE",
     ]);
   });
@@ -1224,8 +1226,8 @@ describe("Round-6 admin tutee/pairing/session-flag lock-DAG invariants (#1460, #
       "entity:student-survey:grouped@example.test",
       "StudentSurvey:survey-grouped:UPDATE",
       "entity:tutee:tutee-01-legacy",
-      "Tutee:tutee-01-legacy:UPDATE",
       "entity:tutee:tutee-02-survey",
+      "Tutee:tutee-01-legacy:UPDATE",
       "Tutee:tutee-02-survey:UPDATE",
     ]);
   });
@@ -1316,12 +1318,13 @@ describe("Round-6 admin tutee/pairing/session-flag lock-DAG invariants (#1460, #
       "StudentSurvey:survey-co:UPDATE",
       "entity:student-survey:z-absent@example.test",
       "StudentSurvey:survey-absent:UPDATE",
-      // Phase 2: all tutees (target + active co-tutees) with uniform Tutee FOR UPDATE
+      // Phase 2a: all tutee:* advisory locks (target + active co-tutees) ascending
       "entity:tutee:tutee-01-co-legacy",
-      "Tutee:tutee-01-co-legacy:UPDATE",
       "entity:tutee:tutee-05-absent",
-      "Tutee:tutee-05-absent:UPDATE",
       "entity:tutee:tutee-06-co-survey",
+      // Phase 2b: uniform Tutee FOR UPDATE ascending strictly after all tutee:*
+      "Tutee:tutee-01-co-legacy:UPDATE",
+      "Tutee:tutee-05-absent:UPDATE",
       "Tutee:tutee-06-co-survey:UPDATE",
       // session-flag:* strictly after all participant/co-tutee locks
       "entity:session-flag:session-1",
@@ -1402,14 +1405,14 @@ describe("Round-6 admin tutee/pairing/session-flag lock-DAG invariants (#1460, #
       "entity:student-survey:z-exec-m@example.test",
       "StudentSurvey:survey-m:UPDATE",
       "entity:tutee:tutee-exec-m",
-      "Tutee:tutee-exec-m:UPDATE",
       "entity:tutee:tutee-exec-z",
-      "Tutee:tutee-exec-z:UPDATE",
       "entity:tutee:tutee-raw-a",
-      "Tutee:tutee-raw-a:UPDATE",
       "entity:tutee:tutee-raw-b",
-      "Tutee:tutee-raw-b:UPDATE",
       "entity:tutee:tutee-raw-c",
+      "Tutee:tutee-exec-m:UPDATE",
+      "Tutee:tutee-exec-z:UPDATE",
+      "Tutee:tutee-raw-a:UPDATE",
+      "Tutee:tutee-raw-b:UPDATE",
       "Tutee:tutee-raw-c:UPDATE",
     ]);
 
