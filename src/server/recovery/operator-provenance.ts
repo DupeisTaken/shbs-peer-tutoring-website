@@ -356,10 +356,22 @@ const schoolPersonSchema = z.object({
   provenanceUserIds: z.array(z.string()),
   provenanceTutorIds: z.array(z.string()),
 });
+const schoolAccountKeyReconciliationSchema = z.object({
+  beneficiaryId: z.string().min(1).max(200),
+  canonicalKey: z.string().trim().min(1).max(200),
+  reconciledKeys: z.array(z.string().trim().min(1).max(200)).min(2),
+  headReportId: z.string().nullable(),
+  reconciledById: z.string().min(1).max(128).optional(),
+  reconciledAt: z.string().optional(),
+  reason: z.string().trim().min(1).max(1000).optional(),
+});
 const schoolBaselineSchema = z.object({
   people: z.array(schoolPersonSchema),
   sources: z.array(schoolSourceSchema),
   consumedOpeningIds: z.array(z.string()).optional(),
+  accountKeyReconciliations: z
+    .array(schoolAccountKeyReconciliationSchema)
+    .optional(),
 });
 type SchoolBaseline = z.infer<typeof schoolBaselineSchema>;
 type SchoolPerson = z.infer<typeof schoolPersonSchema>;
@@ -1265,6 +1277,7 @@ function evaluateSchoolHoursState(
       committed.people.map((person) => person.beneficiaryId),
   );
   const previous = new Map<string, SchoolPerson>();
+  const observedKeySets = new Map<string, Set<string>>();
   for (const person of [
     ...committed.people,
     ...opening.people.filter(
@@ -1281,14 +1294,14 @@ function evaluateSchoolHoursState(
       });
       continue;
     }
-    const existing = previous.get(id);
-    if (existing && existing.schoolAccountKey !== person.schoolAccountKey) {
-      blockers.push({
-        code: "ACCOUNT_MAPPING_CONFLICT",
-        beneficiaryId: id,
-        message: "Combined account balances have different school identifiers.",
-      });
+    const normalizedKey = person.schoolAccountKey.trim();
+    let keySet = observedKeySets.get(id);
+    if (!keySet) {
+      keySet = new Set<string>();
+      observedKeySets.set(id, keySet);
     }
+    keySet.add(normalizedKey);
+    const existing = previous.get(id);
     if (existing) {
       for (const k of SCHOOL_HOURS_KEYS)
         existing.components[k] = sumDec(
@@ -1303,7 +1316,39 @@ function evaluateSchoolHoursState(
       previous.set(id, {
         ...person,
         beneficiaryId: id,
+        schoolAccountKey: normalizedKey,
         components: { ...person.components },
+      });
+    }
+  }
+  const headReportId = data.head?.id ?? null;
+  const reconciliationsByBeneficiary = new Map(
+    (opening.accountKeyReconciliations ?? [])
+      .filter((entry) => entry.headReportId === headReportId)
+      .map((entry) => [entry.beneficiaryId, entry]),
+  );
+  for (const [id, keySet] of [...observedKeySets.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const observedKeys = [...keySet].sort();
+    if (observedKeys.length <= 1) continue;
+    const reconciliation = reconciliationsByBeneficiary.get(id);
+    const reconciledKeys = reconciliation
+      ? [...new Set(reconciliation.reconciledKeys.map((k) => k.trim()))].sort()
+      : null;
+    const matchesExactKeys =
+      !!reconciliation &&
+      !!reconciledKeys &&
+      reconciledKeys.length === observedKeys.length &&
+      observedKeys.every((key, index) => key === reconciledKeys[index]);
+    if (matchesExactKeys) {
+      previous.get(id)!.schoolAccountKey = reconciliation.canonicalKey.trim();
+    } else {
+      previous.get(id)!.schoolAccountKey = observedKeys[0]!;
+      blockers.push({
+        code: "ACCOUNT_MAPPING_CONFLICT",
+        beneficiaryId: id,
+        message: "Combined account balances have different school identifiers.",
       });
     }
   }

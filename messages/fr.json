@@ -6297,6 +6297,7 @@
     "HISTORY_MANAGER_REQUIRED": "Un Administrateur ou Responsable actif doit approuver cette liaison.",
     "HISTORY_STALE": "Le dossier ou le compte a changé. Actualisez et vérifiez de nouveau.",
     "HISTORY_USE_MERGE": "Un autre compte possède actuellement cette inscription. Demandez à un Administrateur d'utiliser Fusionner des comptes.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "Ce compte et ce dossier de tuteur possèdent des identifiants scolaires d'heures de service différents. Demandez d'abord à un administrateur ou au responsable de résoudre leur correspondance scolaire.",
     "HISTORY_HEAD_REQUIRED": "Ce dossier appartient à un autre titulaire. Un Administrateur ou Responsable doit résoudre ce conflit.",
     "HISTORY_EMAIL_UNAVAILABLE": "L'envoi d'e-mails est indisponible. Réessayez plus tard ou utilisez une liaison vérifiée par le personnel.",
     "HISTORY_ALREADY_OWNED": "Ce dossier possède déjà un compte titulaire. Vérifiez la liaison existante.",
@@ -6627,6 +6628,7 @@
     "HISTORY_MANAGER_REQUIRED": "Un Administrateur ou Responsable actif doit approuver ce lien.",
     "HISTORY_STALE": "Le dossier ou le compte a changé. Vérifiez à nouveau le lien avant de confirmer.",
     "HISTORY_USE_MERGE": "Une autre connexion possède ce profil de tuteur. Utilisez Fusionner des comptes examiné par un administrateur ; ses vérifications de conflits s'appliquent toujours.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "Ce compte et ce dossier de tuteur possèdent des identifiants scolaires d'heures de service différents. Résolvez leur correspondance de compte scolaire avant d'associer.",
     "HISTORY_HEAD_REQUIRED": "Cet historique a un propriétaire différent. Un Administrateur ou Responsable doit corriger sa propriété.",
     "HISTORY_RATE_LIMIT": "Trop de tentatives. Réessayez dans 15 minutes."
   },
@@ -9302,7 +9304,8 @@
       "QUALIFICATION_CONFLICT": "Cette qualification approuvée entre en conflit avec la décision du dossier actif choisi. Examinez d'abord la qualification d'origine.",
       "DUPLICATE_COMMITMENT": "Ces engagements publiés séparément reviendraient au même élève. Résolvez les engagements exacts avant de les transférer.",
       "HISTORY_ACCESS_REVIEW": "Incluez explicitement les changements d'accès à l'historique des dossiers d'origine affichés, puis chargez un nouvel examen avant de transférer la participation.",
-      "SOURCE_RESTRICTION": "Résolvez les restrictions affichées des comptes d'origine dans leur flux de compte avant de transférer la participation."
+      "SOURCE_RESTRICTION": "Résolvez les restrictions affichées des comptes d'origine dans leur flux de compte avant de transférer la participation.",
+      "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT": "Les dossiers sélectionnés possèdent des identifiants scolaires d'heures de service différents. Résolvez leur correspondance de compte scolaire avant de transférer la participation."
     },
     "assignments": "Attributions récurrentes",
     "noAssignments": "Aucune affectation récurrente ne nécessite de successeur.",

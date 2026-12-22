@@ -6297,6 +6297,7 @@
     "HISTORY_MANAGER_REQUIRED": "Ein aktiver Administrator oder Leiter muss diese Verknüpfung genehmigen.",
     "HISTORY_STALE": "Der Datensatz oder das Konto wurde geändert. Aktualisieren und prüfen Sie erneut.",
     "HISTORY_USE_MERGE": "Ein anderes Konto besitzt derzeit diese Einschreibung. Bitten Sie einen Administrator, Konten zusammenführen zu verwenden.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "Dieses Konto und der Tutoreneintrag haben unterschiedliche schulische Dienststunden-Kennungen. Bitten Sie einen Administrator oder die Leitung, zuerst die schulische Kontozuordnung zu klären.",
     "HISTORY_HEAD_REQUIRED": "Dieser Datensatz hat einen anderen Inhaber. Ein Administrator oder Leiter muss diesen Konflikt lösen.",
     "HISTORY_EMAIL_UNAVAILABLE": "E-Mail-Zustellung ist nicht verfügbar. Versuchen Sie es später erneut oder nutzen Sie eine vom Team geprüfte Verknüpfung.",
     "HISTORY_ALREADY_OWNED": "Dieser Datensatz hat bereits einen Kontoinhaber. Prüfen Sie die bestehende Verknüpfung.",
@@ -6627,6 +6628,7 @@
     "HISTORY_MANAGER_REQUIRED": "Ein aktiver Administrator oder Leiter muss diese Verknüpfung genehmigen.",
     "HISTORY_STALE": "Der Datensatz oder das Konto hat sich geändert. Prüfen Sie die Verknüpfung vor dem Bestätigen erneut.",
     "HISTORY_USE_MERGE": "Eine andere Anmeldung besitzt dieses Tutorenprofil. Nutzen Sie Konten zusammenführen mit Administratorprüfung; dessen Konfliktprüfungen gelten weiterhin.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "Dieses Konto und der Tutoreneintrag haben unterschiedliche schulische Dienststunden-Kennungen. Klären Sie vor der Verknüpfung die schulische Kontozuordnung.",
     "HISTORY_HEAD_REQUIRED": "Dieser Verlauf hat einen anderen Inhaber. Ein Administrator oder Leiter muss die Inhaberschaft korrigieren.",
     "HISTORY_RATE_LIMIT": "Zu viele Versuche. Versuchen Sie es in 15 Minuten erneut."
   },
@@ -9302,7 +9304,8 @@
       "QUALIFICATION_CONFLICT": "Diese genehmigte Qualifikation steht im Konflikt zur Entscheidung des gewählten aktiven Datensatzes. Prüfen Sie zuerst die ursprüngliche Qualifikation.",
       "DUPLICATE_COMMITMENT": "Diese getrennten veröffentlichten Zusagen würden zu einer einzigen lernenden Person zusammengeführt. Klären Sie die genauen Zusagen vor der Übertragung.",
       "HISTORY_ACCESS_REVIEW": "Nehmen Sie die angezeigten Änderungen am Verlaufszugriff der Originaldatensätze ausdrücklich auf und laden Sie eine neue Prüfung vor der Übertragung.",
-      "SOURCE_RESTRICTION": "Lösen Sie die angezeigten Originalkonto-Einschränkungen in ihrem eigenen Kontoablauf vor der Übertragung."
+      "SOURCE_RESTRICTION": "Lösen Sie die angezeigten Originalkonto-Einschränkungen in ihrem eigenen Kontoablauf vor der Übertragung.",
+      "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT": "Die ausgewählten Einträge haben unterschiedliche schulische Dienststunden-Kennungen. Klären Sie die schulische Kontozuordnung vor der Übertragung der Teilnahme."
     },
     "assignments": "Wiederkehrende Zuordnungen",
     "noAssignments": "Keine wiederkehrenden Zuweisungen benötigen einen Nachfolger.",

@@ -1,14 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
+import { previewCombine } from "./combine-accounts";
+import { previewExactHistoryInvitation } from "./exact-history-invitations";
 import {
+  detectSchoolHoursIdentityCollapseConflict,
+  findSchoolHoursCombineConflict,
+  findSchoolHoursIdentityCollapseConflict,
+  findSchoolHoursTutorLinkConflict,
+  foldSchoolHoursPreviousPeople,
+  generateSchoolHours,
   mergeSchoolHoursOpeningPeople,
   previewSchoolHours,
+  reconcileSchoolHoursAccountMapping,
   resolveSchoolHoursConsumedOpeningIds,
   resolveSchoolHoursPersonBeneficiary,
   reviewSchoolHoursBaseline,
   schoolHoursBaselinePreview,
   sumSchoolHoursPreviousMonthAmount,
   validateSchoolHoursBaselineSources,
+  type SchoolHoursAccountKeyReconciliation,
   type SchoolHoursBaselinePerson,
   type SchoolHoursBaselineSource,
 } from "./school-hours";
@@ -81,6 +91,7 @@ function makeMockDb(params: {
   adjustments?: { id: string; tutorId: string; type: string; amount: number }[];
   patrols?: { id: string; crewUserId: string; hours: number }[];
   openingBaseline?: unknown;
+  openingReviewedAt?: Date | null;
   baselineVersion?: number;
   headReport?: {
     id: string;
@@ -88,9 +99,29 @@ function makeMockDb(params: {
     revision: number;
     sourceBaseline: unknown;
     snapshot: unknown;
+    contentHash?: string;
   } | null;
   priorEditions?: { revision: number; snapshot: unknown }[];
+  actorRole?: string;
 }) {
+  const reports = new Map<
+    string,
+    {
+      id: string;
+      month: string;
+      revision: number;
+      sourceBaseline: unknown;
+      snapshot: unknown;
+      contentHash?: string;
+      generationKey?: string;
+      generationHash?: string;
+      intendedRecipients?: string[];
+    }
+  >();
+  if (params.headReport) {
+    reports.set(params.headReport.id, params.headReport);
+  }
+  const auditEntries: unknown[] = [];
   const schedule = {
     id: "program",
     enabled: true,
@@ -104,8 +135,11 @@ function makeMockDb(params: {
     nextDueAt: new Date("2025-11-30T15:59:59.000Z"),
     headReportId: params.headReport?.id ?? null,
     openingBaseline: params.openingBaseline ?? null,
-    openingReviewedAt: new Date("2025-09-01T00:00:00.000Z"),
-    lastGenerationError: null,
+    openingReviewedAt:
+      params.openingReviewedAt === undefined
+        ? new Date("2025-09-01T00:00:00.000Z")
+        : params.openingReviewedAt,
+    lastGenerationError: null as string | null,
   };
 
   const mock = {
@@ -118,40 +152,104 @@ function makeMockDb(params: {
           update: {
             openingBaseline: unknown;
             baselineVersion: number;
-            openingReviewedAt: Date;
+            openingReviewedAt?: Date | null;
           };
         }) => {
           schedule.openingBaseline = args.update.openingBaseline ?? null;
           schedule.baselineVersion = args.update.baselineVersion;
-          schedule.openingReviewedAt = args.update.openingReviewedAt;
+          if (args.update.openingReviewedAt !== undefined) {
+            schedule.openingReviewedAt = args.update.openingReviewedAt!;
+          }
+          return schedule;
+        },
+      ),
+      update: vi.fn(
+        async (args: {
+          data: {
+            headReportId?: string | null;
+            lastGenerationError?: string | null;
+          };
+        }) => {
+          if (args.data.headReportId !== undefined) {
+            schedule.headReportId = args.data.headReportId;
+          }
+          if (args.data.lastGenerationError !== undefined) {
+            schedule.lastGenerationError = args.data.lastGenerationError;
+          }
           return schedule;
         },
       ),
     },
     schoolHoursReport: {
-      findUniqueOrThrow: vi.fn(async () => params.headReport),
+      findUnique: vi.fn(
+        async (args: { where: { id?: string; generationKey?: string } }) => {
+          if (args.where.id) return reports.get(args.where.id) ?? null;
+          if (args.where.generationKey) {
+            for (const row of reports.values()) {
+              if (row.generationKey === args.where.generationKey) return row;
+            }
+          }
+          return null;
+        },
+      ),
+      findUniqueOrThrow: vi.fn(async (args: { where: { id: string } }) => {
+        const found = reports.get(args.where.id);
+        if (!found) throw new Error(`Missing report ${args.where.id}`);
+        return found;
+      }),
+      create: vi.fn(
+        async (args: {
+          data: {
+            id: string;
+            month: string;
+            revision: number;
+            sourceBaseline: unknown;
+            snapshot: unknown;
+            contentHash: string;
+            generationKey: string;
+            generationHash: string;
+            intendedRecipients: string[];
+          };
+        }) => {
+          reports.set(args.data.id, args.data);
+          return args.data;
+        },
+      ),
       findMany: vi.fn(
         async () =>
           params.priorEditions ??
-          (params.headReport
+          (schedule.headReportId && reports.get(schedule.headReportId)
             ? [
                 {
-                  revision: params.headReport.revision,
-                  snapshot: params.headReport.snapshot,
+                  revision: reports.get(schedule.headReportId)!.revision,
+                  snapshot: reports.get(schedule.headReportId)!.snapshot,
                 },
               ]
             : []),
       ),
     },
     programSettings: {
-      findUnique: vi.fn(async () => ({ id: "program", timeZone: "Asia/Shanghai" })),
+      findUnique: vi.fn(async () => ({
+        id: "program",
+        timeZone: "Asia/Shanghai",
+        emailNotificationsEnabled: false,
+      })),
+    },
+    programFeature: {
+      findMany: vi.fn(async () => [{ key: "SERVICE_HOURS", enabled: true }]),
+    },
+    emailDelivery: {
+      createMany: vi.fn(async () => ({ count: 0 })),
     },
     auditLog: {
-      create: vi.fn(async () => ({ id: "audit-1" })),
+      create: vi.fn(async (args: { data: unknown }) => {
+        auditEntries.push(args.data);
+        return { id: `audit-${auditEntries.length}` };
+      }),
     },
     user: {
       findUnique: vi.fn(async () => ({
-        role: "HEAD",
+        role: params.actorRole ?? "HEAD",
         name: "Head Admin",
         username: "head",
         suspendedAt: null,
@@ -194,8 +292,14 @@ function makeMockDb(params: {
     patrol: { findMany: vi.fn(async () => params.patrols ?? []) },
     importedRecordProvenance: { findMany: vi.fn(async () => []) },
     _schedule: schedule,
+    _reports: reports,
+    _auditEntries: auditEntries,
   };
-  return mock as unknown as DomainDb & { _schedule: typeof schedule };
+  return mock as unknown as DomainDb & {
+    _schedule: typeof schedule;
+    _reports: typeof reports;
+    _auditEntries: typeof auditEntries;
+  };
 }
 
 describe("validateSchoolHoursBaselineSources (#1039)", () => {
@@ -1363,5 +1467,1294 @@ describe("canonical opening.people replacement & legacy consumedOpeningIds (#130
       schoolAccountKey: "S2",
       alreadyReported: { earned: 1, extras: 0, deductions: 0, crew: 0 },
     });
+  });
+});
+
+describe("account-key reconciliation and conflict prevention (#1443)", () => {
+  const makePerson = (
+    overrides: Partial<SchoolHoursBaselinePerson> & {
+      beneficiaryId: string;
+      schoolAccountKey: string;
+    },
+  ): SchoolHoursBaselinePerson => ({
+    components: { ...ZERO_COMPONENTS },
+    carryHours: "0",
+    provenanceUserIds: [],
+    provenanceTutorIds: [],
+    ...overrides,
+  });
+
+  it("reconciles two merged committed users with distinct schoolAccountKeys, preserves Decimal balances/carries, keeps historical reports immutable, and generates the next report cleanly", async () => {
+    const previousAuthSecret = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = "test-school-hours-1443-secret";
+    try {
+      const users = [
+        { id: "u1", name: "Alice Keep", mergedIntoId: null as string | null },
+        { id: "u2", name: "Alice Duplicate", mergedIntoId: "u1" as string | null },
+        { id: "u3", name: "Bob Independent", mergedIntoId: null as string | null },
+      ];
+      const headReport = {
+        id: "rep-head-1",
+        month: "2025-09",
+        revision: 1,
+        contentHash: "1".repeat(64),
+        sourceBaseline: {
+          people: [
+            makePerson({
+              beneficiaryId: "user:u1",
+              schoolAccountKey: "S001",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 1.1 },
+              carryHours: "0.04",
+              provenanceUserIds: ["u1"],
+            }),
+            makePerson({
+              beneficiaryId: "user:u2",
+              schoolAccountKey: "S002",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 2.2 },
+              carryHours: "0.08",
+              provenanceUserIds: ["u2"],
+            }),
+            makePerson({
+              beneficiaryId: "user:u3",
+              schoolAccountKey: "S003",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 1 },
+              carryHours: "0",
+              provenanceUserIds: ["u3"],
+            }),
+          ],
+          sources: [
+            {
+              key: "patrol:p1",
+              beneficiaryId: "user:u1",
+              component: "crew",
+              value: 1.1,
+              ownerKind: "user",
+              ownerId: "u1",
+            },
+            {
+              key: "patrol:p2",
+              beneficiaryId: "user:u2",
+              component: "crew",
+              value: 2.2,
+              ownerKind: "user",
+              ownerId: "u2",
+            },
+            {
+              key: "patrol:p3",
+              beneficiaryId: "user:u3",
+              component: "crew",
+              value: 1,
+              ownerKind: "user",
+              ownerId: "u3",
+            },
+          ],
+          consumedOpeningIds: ["user:u1", "user:u2", "user:u3"],
+        },
+        snapshot: {
+          schemaVersion: 1,
+          postingPolicy: "TENTH_HOUR_CARRY_NONNEGATIVE" as const,
+          month: "2025-09",
+          revision: 1,
+          generatedAt: "2025-09-30T04:00:00.000Z",
+          timeZone: "Asia/Shanghai",
+          predecessorId: null,
+          supersedesId: null,
+          includeStatistics: false,
+          rows: [
+            {
+              ...makeSnapshotRow({
+                beneficiaryId: "user:u1",
+                exportName: "Alice Keep",
+                schoolAccountKey: "S001",
+                monthAmount: 1.1,
+                previousMonthAmount: null,
+              }),
+              carryInHours: "0",
+              carryOutHours: "0.04",
+            },
+            {
+              ...makeSnapshotRow({
+                beneficiaryId: "user:u2",
+                exportName: "Alice Duplicate",
+                schoolAccountKey: "S002",
+                monthAmount: 2.2,
+                previousMonthAmount: null,
+              }),
+              carryInHours: "0",
+              carryOutHours: "0.08",
+            },
+            {
+              ...makeSnapshotRow({
+                beneficiaryId: "user:u3",
+                exportName: "Bob Independent",
+                schoolAccountKey: "S003",
+                monthAmount: 1,
+                previousMonthAmount: null,
+              }),
+              carryInHours: "0",
+              carryOutHours: "0",
+            },
+          ],
+          totals: {
+            people: 3,
+            tutoringChange: 0,
+            crewChange: 4.3,
+            hoursToAdd: 4.3,
+            monthAmount: 4.3,
+          },
+        },
+      };
+      const originalHeadJson = JSON.stringify(headReport);
+      const db = makeMockDb({
+        users,
+        patrols: [
+          { id: "p1", crewUserId: "u1", hours: 1.1 },
+          { id: "p2", crewUserId: "u2", hours: 2.2 },
+          { id: "p3", crewUserId: "u3", hours: 1 },
+        ],
+        openingBaseline: { people: [], sources: [] },
+        headReport,
+      });
+
+      const conflicted = await schoolHoursBaselinePreview(db);
+      expect(conflicted.blockers).toEqual([
+        expect.objectContaining({
+          code: "ACCOUNT_MAPPING_CONFLICT",
+          beneficiaryId: "user:u1",
+        }),
+      ]);
+      expect(
+        conflicted.participants.find((p) => p.beneficiaryId === "user:u1"),
+      ).toMatchObject({
+        conflictingSchoolAccountKeys: ["S001", "S002"],
+        alreadyReported: { earned: 0, extras: 0, deductions: 0, crew: 3.3 },
+        carryHours: "0.12",
+      });
+
+      // Overwriting committed balances via reviewSchoolHoursBaseline remains blocked.
+      await expect(
+        reviewSchoolHoursBaseline(
+          db,
+          {
+            expectedContentHash: conflicted.contentHash,
+            expectedBaselineVersion: conflicted.baselineVersion,
+            acknowledged: true,
+            reason: "Must not overwrite committed balance",
+            participants: [
+              {
+                beneficiaryId: "user:u1",
+                schoolAccountKey: "S001",
+                earned: 0,
+                extras: 0,
+                deductions: 0,
+                crew: 3.3,
+                reviewed: true,
+              },
+            ],
+          },
+          "admin-1",
+        ),
+      ).rejects.toThrow("Committed balances cannot be overwritten.");
+
+      // Rejects choosing another independent participant's key.
+      await expect(
+        reconcileSchoolHoursAccountMapping(
+          db,
+          {
+            expectedContentHash: conflicted.contentHash,
+            expectedBaselineVersion: conflicted.baselineVersion,
+            beneficiaryId: "user:u1",
+            schoolAccountKey: "S003",
+            acknowledged: true,
+            reason: "Collision with Bob must fail",
+          },
+          "admin-1",
+        ),
+      ).rejects.toThrow(
+        "Each independent participant needs a distinct school identifier.",
+      );
+
+      // Rejects non-conflicted participants and stale hashes.
+      await expect(
+        reconcileSchoolHoursAccountMapping(
+          db,
+          {
+            expectedContentHash: conflicted.contentHash,
+            expectedBaselineVersion: conflicted.baselineVersion,
+            beneficiaryId: "user:u3",
+            schoolAccountKey: "S003-NEW",
+            acknowledged: true,
+            reason: "Non-conflicted participant must fail",
+          },
+          "admin-1",
+        ),
+      ).rejects.toThrow(
+        "This participant does not have a conflicting school account mapping to reconcile.",
+      );
+      await expect(
+        reconcileSchoolHoursAccountMapping(
+          db,
+          {
+            expectedContentHash: "0".repeat(64),
+            expectedBaselineVersion: conflicted.baselineVersion,
+            beneficiaryId: "user:u1",
+            schoolAccountKey: "S001",
+            acknowledged: true,
+            reason: "Stale hash must fail",
+          },
+          "admin-1",
+        ),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // Audited reconciliation succeeds and resolves the deadlock.
+      const reconciled = await reconcileSchoolHoursAccountMapping(
+        db,
+        {
+          expectedContentHash: conflicted.contentHash,
+          expectedBaselineVersion: conflicted.baselineVersion,
+          beneficiaryId: "user:u1",
+          schoolAccountKey: "S001",
+          acknowledged: true,
+          reason: "Confirmed Alice's canonical school account is S001",
+        },
+        "admin-1",
+      );
+      expect(reconciled).toEqual({ baselineVersion: 1 });
+      const reconcileAudit = db._auditEntries.find(
+        (entry): entry is { operation: string; details: Record<string, unknown> } =>
+          typeof entry === "object" &&
+          entry !== null &&
+          (entry as { operation?: string }).operation ===
+            "schoolHours.reconcileAccountMapping",
+      );
+      expect(reconcileAudit?.details).toMatchObject({
+        headReportId: "rep-head-1",
+        beneficiaryId: "user:u1",
+        canonicalKey: "S001",
+        reconciledKeys: ["S001", "S002"],
+      });
+
+      // Historical head report remains completely immutable.
+      expect(JSON.stringify(headReport)).toBe(originalHeadJson);
+
+      const afterBasis = await schoolHoursBaselinePreview(db);
+      expect(afterBasis.blockers).toEqual([]);
+      expect(
+        afterBasis.participants.find((p) => p.beneficiaryId === "user:u1"),
+      ).toMatchObject({
+        schoolAccountKey: "S001",
+        alreadyReported: { earned: 0, extras: 0, deductions: 0, crew: 3.3 },
+        carryHours: "0.12",
+      });
+      expect(
+        afterBasis.participants.find((p) => p.beneficiaryId === "user:u1"),
+      ).not.toHaveProperty("conflictingSchoolAccountKeys");
+
+      // Next report preview and generation succeed cleanly, posting the combined 0.12 carry -> 0.1 add + 0.02 carryOut.
+      const nextPreview = await previewSchoolHours(db, "2025-10");
+      expect(nextPreview.blockers).toEqual([]);
+      expect(
+        nextPreview.rows.find((r) => r.beneficiaryId === "user:u1"),
+      ).toMatchObject({
+        schoolAccountKey: "S001",
+        previous: { earned: 0, extras: 0, deductions: 0, crew: 3.3 },
+        carryInHours: "0.12",
+        hoursToAdd: 0.1,
+        carryOutHours: "0.02",
+      });
+
+      const issued = await generateSchoolHours(
+        db,
+        {
+          month: "2025-10",
+          expectedVersion: nextPreview.configVersion,
+          expectedBaselineVersion: nextPreview.baselineVersion,
+          expectedHeadId: nextPreview.expectedHeadId,
+          expectedContentHash: nextPreview.contentHash,
+          requestId: "11111111-1111-4111-8111-111111111111",
+        },
+        "admin-1",
+      );
+      const newHead = db._reports.get(issued.reportId)!;
+      const newHeadAlice = (
+        newHead.sourceBaseline as { people: SchoolHoursBaselinePerson[] }
+      ).people.find((p) => p.beneficiaryId === "user:u1");
+      expect(newHeadAlice).toMatchObject({
+        schoolAccountKey: "S001",
+        carryHours: "0.02",
+      });
+      expect(newHeadAlice?.provenanceUserIds).toEqual(
+        expect.arrayContaining(["u1", "u2"]),
+      );
+      // Next month after head advances has zero blockers and single canonical key.
+      const monthAfter = await previewSchoolHours(db, "2025-11");
+      expect(monthAfter.blockers).toEqual([]);
+      expect(
+        monthAfter.rows.find((r) => r.beneficiaryId === "user:u1"),
+      ).toMatchObject({
+        schoolAccountKey: "S001",
+        carryInHours: "0.02",
+        hoursToAdd: 0,
+      });
+    } finally {
+      if (previousAuthSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = previousAuthSecret;
+    }
+  });
+
+  it("reconciles a committed user linked to a committed unlinked tutor with distinct schoolAccountKeys and rejects non-admin callers", async () => {
+    const db = makeMockDb({
+      users: [{ id: "u1", name: "Alice Crew", tutorId: "t1" }],
+      tutors: [{ id: "t1", englishName: "Alice Tutor" }],
+      patrols: [{ id: "p1", crewUserId: "u1", hours: 3 }],
+      sessions: [{ id: "s1", tutorId: "t1", shCount: 5 }],
+      openingBaseline: { people: [], sources: [] },
+      headReport: {
+        id: "rep-link-1",
+        month: "2025-09",
+        revision: 1,
+        sourceBaseline: {
+          people: [
+            makePerson({
+              beneficiaryId: "user:u1",
+              schoolAccountKey: "S-USER",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 3 },
+              carryHours: "0.02",
+              provenanceUserIds: ["u1"],
+            }),
+            makePerson({
+              beneficiaryId: "tutor:t1",
+              schoolAccountKey: "S-TUTOR",
+              components: { earned: 5, extras: 0, deductions: 0, crew: 0 },
+              carryHours: "0.03",
+              provenanceTutorIds: ["t1"],
+            }),
+          ],
+          sources: [
+            {
+              key: "patrol:p1",
+              beneficiaryId: "user:u1",
+              component: "crew",
+              value: 3,
+              ownerKind: "user",
+              ownerId: "u1",
+            },
+            {
+              key: "session:s1",
+              beneficiaryId: "tutor:t1",
+              component: "earned",
+              value: 5,
+              ownerKind: "tutor",
+              ownerId: "t1",
+            },
+          ],
+          consumedOpeningIds: ["user:u1", "tutor:t1"],
+        },
+        snapshot: {
+          schemaVersion: 1,
+          month: "2025-09",
+          revision: 1,
+          generatedAt: "2025-09-30T04:00:00.000Z",
+          timeZone: "Asia/Shanghai",
+          predecessorId: null,
+          supersedesId: null,
+          includeStatistics: false,
+          rows: [],
+          totals: {
+            people: 0,
+            tutoringChange: 0,
+            crewChange: 0,
+            hoursToAdd: 0,
+            monthAmount: 0,
+          },
+        },
+      },
+    });
+
+    const conflicted = await schoolHoursBaselinePreview(db);
+    expect(conflicted.blockers).toEqual([
+      expect.objectContaining({
+        code: "ACCOUNT_MAPPING_CONFLICT",
+        beneficiaryId: "user:u1",
+      }),
+    ]);
+
+    // Coordinator must be forbidden.
+    const coordDb = makeMockDb({ actorRole: "COORDINATOR" });
+    await expect(
+      reconcileSchoolHoursAccountMapping(
+        coordDb,
+        {
+          expectedContentHash: conflicted.contentHash,
+          expectedBaselineVersion: conflicted.baselineVersion,
+          beneficiaryId: "user:u1",
+          schoolAccountKey: "S-TUTOR",
+          acknowledged: true,
+          reason: "Coordinator cannot reconcile",
+        },
+        "coord-1",
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    await reconcileSchoolHoursAccountMapping(
+      db,
+      {
+        expectedContentHash: conflicted.contentHash,
+        expectedBaselineVersion: conflicted.baselineVersion,
+        beneficiaryId: "user:u1",
+        schoolAccountKey: "S-TUTOR",
+        acknowledged: true,
+        reason: "Unify linked tutor and crew balances under S-TUTOR",
+      },
+      "admin-1",
+    );
+
+    const preview = await previewSchoolHours(db, "2025-10");
+    expect(preview.blockers).toEqual([]);
+    expect(preview.rows[0]).toMatchObject({
+      beneficiaryId: "user:u1",
+      schoolAccountKey: "S-TUTOR",
+      previous: { earned: 5, extras: 0, deductions: 0, crew: 3 },
+      carryInHours: "0.05",
+      hoursToAdd: 0,
+      carryOutHours: "0.05",
+    });
+  });
+
+  it("fails closed when a new unexpected key appears outside reconciledKeys or after headReportId changes", () => {
+    const baseReconciliation: SchoolHoursAccountKeyReconciliation = {
+      beneficiaryId: "user:u1",
+      canonicalKey: "S001",
+      reconciledKeys: ["S001", "S002"],
+      headReportId: "head-1",
+    };
+
+    // Exact keys + matching headReportId -> reconciled cleanly.
+    const ok = foldSchoolHoursPreviousPeople({
+      committedPeople: [
+        makePerson({
+          beneficiaryId: "user:u1",
+          schoolAccountKey: "S001",
+          components: { earned: 2, extras: 0, deductions: 0, crew: 0 },
+        }),
+        makePerson({
+          beneficiaryId: "user:u2",
+          schoolAccountKey: "S002",
+          components: { earned: 0, extras: 0, deductions: 0, crew: 3 },
+        }),
+      ],
+      openingPeople: [],
+      consumedOpeningIds: new Set(),
+      accountKeyReconciliations: [baseReconciliation],
+      headReportId: "head-1",
+      resolveBeneficiary: () => "user:u1",
+    });
+    expect(ok.blockers).toEqual([]);
+    expect(ok.previous.get("user:u1")?.schoolAccountKey).toBe("S001");
+
+    // A third conflicting key S003 enters -> fails closed immediately.
+    const extraKey = foldSchoolHoursPreviousPeople({
+      committedPeople: [
+        makePerson({ beneficiaryId: "user:u1", schoolAccountKey: "S001" }),
+        makePerson({ beneficiaryId: "user:u2", schoolAccountKey: "S002" }),
+      ],
+      openingPeople: [
+        makePerson({ beneficiaryId: "user:u3", schoolAccountKey: "S003" }),
+      ],
+      consumedOpeningIds: new Set(),
+      accountKeyReconciliations: [baseReconciliation],
+      headReportId: "head-1",
+      resolveBeneficiary: () => "user:u1",
+    });
+    expect(extraKey.blockers).toEqual([
+      expect.objectContaining({
+        code: "ACCOUNT_MAPPING_CONFLICT",
+        beneficiaryId: "user:u1",
+      }),
+    ]);
+    expect(extraKey.conflictingKeysByBeneficiary.get("user:u1")).toEqual([
+      "S001",
+      "S002",
+      "S003",
+    ]);
+
+    // Stale headReportId -> fails closed even if keys happen to match S001/S002.
+    const staleHead = foldSchoolHoursPreviousPeople({
+      committedPeople: [
+        makePerson({ beneficiaryId: "user:u1", schoolAccountKey: "S001" }),
+        makePerson({ beneficiaryId: "user:u2", schoolAccountKey: "S002" }),
+      ],
+      openingPeople: [],
+      consumedOpeningIds: new Set(),
+      accountKeyReconciliations: [baseReconciliation],
+      headReportId: "head-2",
+      resolveBeneficiary: () => "user:u1",
+    });
+    expect(staleHead.blockers).toEqual([
+      expect.objectContaining({
+        code: "ACCOUNT_MAPPING_CONFLICT",
+        beneficiaryId: "user:u1",
+      }),
+    ]);
+  });
+
+  it("detects school-hours combine and tutor-link conflicts across committed, mixed, opening-only, and 3-way collapses while allowing same-key or single-sided links", async () => {
+    const db = makeMockDb({
+      users: [
+        { id: "u-commit", name: "Committed User" },
+        { id: "u-commit-2", name: "Committed User 2" },
+        { id: "u-open", name: "Opening User" },
+        { id: "u-same", name: "Same Key User" },
+        { id: "u-empty", name: "Empty User" },
+      ],
+      tutors: [
+        { id: "t-commit", englishName: "Committed Tutor" },
+        { id: "t-open", englishName: "Opening Tutor" },
+        { id: "t-empty", englishName: "Empty Tutor" },
+      ],
+      openingBaseline: {
+        people: [
+          makePerson({
+            beneficiaryId: "user:u-open",
+            schoolAccountKey: "S-OPEN-U",
+          }),
+          makePerson({
+            beneficiaryId: "tutor:t-open",
+            schoolAccountKey: "S-OPEN-T",
+          }),
+          makePerson({
+            beneficiaryId: "user:u-same",
+            schoolAccountKey: "  S-COMMIT-1  ",
+          }),
+        ],
+        sources: [],
+      },
+      headReport: {
+        id: "rep-1",
+        month: "2025-09",
+        revision: 1,
+        sourceBaseline: {
+          people: [
+            makePerson({
+              beneficiaryId: "user:u-commit",
+              schoolAccountKey: "S-COMMIT-1",
+            }),
+            makePerson({
+              beneficiaryId: "user:u-commit-2",
+              schoolAccountKey: "S-COMMIT-2",
+            }),
+            makePerson({
+              beneficiaryId: "tutor:t-commit",
+              schoolAccountKey: "S-TUTOR-COMMIT",
+            }),
+          ],
+          sources: [],
+          consumedOpeningIds: [],
+        },
+        snapshot: {
+          schemaVersion: 1,
+          month: "2025-09",
+          revision: 1,
+          generatedAt: "2025-09-30T04:00:00.000Z",
+          timeZone: "Asia/Shanghai",
+          predecessorId: null,
+          supersedesId: null,
+          includeStatistics: false,
+          rows: [],
+          totals: {
+            people: 0,
+            tutoringChange: 0,
+            crewChange: 0,
+            hoursToAdd: 0,
+            monthAmount: 0,
+          },
+        },
+      },
+    });
+
+    // Both committed with distinct keys -> blocked.
+    await expect(
+      findSchoolHoursCombineConflict(db, {
+        survivorId: "u-commit",
+        duplicateId: "u-commit-2",
+      }),
+    ).resolves.toMatchObject({
+      combinedKeys: ["S-COMMIT-1", "S-COMMIT-2"],
+      hasCommittedEntry: true,
+    });
+
+    // One committed + one unconsumed opening with distinct keys -> blocked.
+    await expect(
+      findSchoolHoursCombineConflict(db, {
+        survivorId: "u-commit",
+        duplicateId: "u-open",
+      }),
+    ).resolves.toMatchObject({
+      combinedKeys: ["S-COMMIT-1", "S-OPEN-U"],
+      hasCommittedEntry: true,
+    });
+
+    // Committed user + committed unlinked tutor with distinct keys -> blocked.
+    await expect(
+      findSchoolHoursTutorLinkConflict(db, {
+        userId: "u-commit",
+        tutorId: "t-commit",
+      }),
+    ).resolves.toMatchObject({
+      combinedKeys: ["S-COMMIT-1", "S-TUTOR-COMMIT"],
+      hasCommittedEntry: true,
+    });
+
+    // Committed user + opening unlinked tutor with distinct keys -> blocked.
+    await expect(
+      findSchoolHoursTutorLinkConflict(db, {
+        userId: "u-commit",
+        tutorId: "t-open",
+      }),
+    ).resolves.toMatchObject({
+      combinedKeys: ["S-COMMIT-1", "S-OPEN-T"],
+      hasCommittedEntry: true,
+    });
+
+    // 3-way collapse: empty retained user + two distinct duplicates -> blocked.
+    await expect(
+      findSchoolHoursIdentityCollapseConflict(db, {
+        userIds: ["u-empty", "u-commit", "u-open"],
+      }),
+    ).resolves.toMatchObject({
+      combinedKeys: ["S-COMMIT-1", "S-OPEN-U"],
+    });
+
+    // Same normalized key -> allowed.
+    await expect(
+      findSchoolHoursCombineConflict(db, {
+        survivorId: "u-commit",
+        duplicateId: "u-same",
+      }),
+    ).resolves.toBeNull();
+
+    // Only one side has a key -> allowed.
+    await expect(
+      findSchoolHoursCombineConflict(db, {
+        survivorId: "u-commit",
+        duplicateId: "u-empty",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      findSchoolHoursTutorLinkConflict(db, {
+        userId: "u-empty",
+        tutorId: "t-commit",
+      }),
+    ).resolves.toBeNull();
+    await expect(
+      findSchoolHoursTutorLinkConflict(db, {
+        userId: "u-commit",
+        tutorId: "t-empty",
+      }),
+    ).resolves.toBeNull();
+
+    // Both in openingBaseline with head === null -> blocked.
+    expect(
+      detectSchoolHoursIdentityCollapseConflict({
+        committedPeople: [],
+        openingPeople: [
+          makePerson({ beneficiaryId: "user:a", schoolAccountKey: "S-A" }),
+          makePerson({ beneficiaryId: "user:b", schoolAccountKey: "S-B" }),
+        ],
+        consumedOpeningIds: new Set(),
+        headReportId: null,
+        resolveBeneficiary: (id) => id,
+        candidateBeneficiaryIds: ["user:a", "user:b"],
+      }),
+    ).toMatchObject({
+      combinedKeys: ["S-A", "S-B"],
+      hasCommittedEntry: false,
+    });
+  });
+
+  it("previewCombine surfaces an actionable school-hours mapping conflict when combining two committed accounts with distinct keys", async () => {
+    const makeUser = (id: string, email: string) => ({
+      id,
+      name: id,
+      email,
+      username: id,
+      role: "CREW",
+      tutorId: null,
+      studentId: null,
+      tuteeMember: false,
+      canTranslate: false,
+      crewStatus: "ACTIVE",
+      tutorAccessRevoked: false,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      suspendedAt: null,
+      passwordHash: "hash",
+      emailVerifiedAt: new Date("2025-01-01T00:00:00Z"),
+      mustChangePassword: false,
+      academicProfile: null,
+      schoolDeparture: null,
+      emails: [],
+    });
+    const userMap = new Map([
+      ["u1", makeUser("u1", "u1@example.test")],
+      ["u2", makeUser("u2", "u2@example.test")],
+    ]);
+    const combineDb = {
+      user: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          userMap.get(where.id) ?? null,
+        ),
+        findMany: vi.fn(async () =>
+          [...userMap.values()].map((u) => ({
+            id: u.id,
+            tutorId: u.tutorId,
+            mergedIntoId: u.mergedIntoId,
+          })),
+        ),
+        count: vi.fn(async () => 0),
+      },
+      tutor: {
+        findUnique: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+        count: vi.fn(async () => 0),
+      },
+      tutee: { findUnique: vi.fn(async () => null) },
+      term: { findFirst: vi.fn(async () => null) },
+      studentSurvey: { count: vi.fn(async () => 0) },
+      approvalRequest: { findMany: vi.fn(async () => []) },
+      crewStatusRequest: { count: vi.fn(async () => 0) },
+      studentRequestReview: { count: vi.fn(async () => 0) },
+      studentProfileOwnership: { findMany: vi.fn(async () => []) },
+      tutorProfileOwnership: { findMany: vi.fn(async () => []) },
+      directMessage: { count: vi.fn(async () => 0) },
+      policyAcceptance: { count: vi.fn(async () => 0) },
+      notification: { count: vi.fn(async () => 0) },
+      patrol: { count: vi.fn(async () => 0) },
+      academicConfirmation: { count: vi.fn(async () => 0) },
+      messagePermission: { findUnique: vi.fn(async () => null) },
+      messageRestriction: { findUnique: vi.fn(async () => null) },
+      schoolHoursSchedule: {
+        findUnique: vi.fn(async () => ({
+          headReportId: "rep-1",
+          openingBaseline: { people: [], sources: [] },
+        })),
+      },
+      schoolHoursReport: {
+        findUnique: vi.fn(async () => ({
+          id: "rep-1",
+          sourceBaseline: {
+            people: [
+              makePerson({ beneficiaryId: "user:u1", schoolAccountKey: "S001" }),
+              makePerson({ beneficiaryId: "user:u2", schoolAccountKey: "S002" }),
+            ],
+            sources: [],
+            consumedOpeningIds: [],
+          },
+        })),
+      },
+    } as unknown as DomainDb;
+
+    const review = await previewCombine(combineDb, {
+      survivorId: "u1",
+      duplicateId: "u2",
+    });
+    expect(review.conflicts).toContain(
+      "Both accounts have different school service-hours identifiers. Resolve their school-hours account mapping before combining.",
+    );
+
+    // Same normalized key produces no school-hours conflict in previewCombine.
+    (
+      combineDb.schoolHoursReport.findUnique as ReturnType<typeof vi.fn>
+    ).mockResolvedValueOnce({
+      id: "rep-1",
+      sourceBaseline: {
+        people: [
+          makePerson({ beneficiaryId: "user:u1", schoolAccountKey: "S001" }),
+          makePerson({ beneficiaryId: "user:u2", schoolAccountKey: " S001 " }),
+        ],
+        sources: [],
+        consumedOpeningIds: [],
+      },
+    });
+    const cleanReview = await previewCombine(combineDb, {
+      survivorId: "u1",
+      duplicateId: "u2",
+    });
+    expect(cleanReview.conflicts).toEqual([]);
+  });
+
+  it("handles openingBaseline=null (Case A), head=null with preserved openingReviewedAt (Case C), rejects redundant no-op reconciliation (Case G), and preserves accountKeyReconciliations during reviewSchoolHoursBaseline (Case H)", async () => {
+    // Case A: openingBaseline is null while both merged users are committed in head.
+    const caseADb = makeMockDb({
+      users: [
+        { id: "u1", name: "Alice Keep", mergedIntoId: null },
+        { id: "u2", name: "Alice Old", mergedIntoId: "u1" },
+        { id: "u3", name: "Cara New", mergedIntoId: null },
+      ],
+      patrols: [
+        { id: "p1", crewUserId: "u1", hours: 2 },
+        { id: "p2", crewUserId: "u2", hours: 3 },
+        { id: "p3", crewUserId: "u3", hours: 1 },
+      ],
+      openingBaseline: null,
+      headReport: {
+        id: "rep-null-opening",
+        month: "2025-09",
+        revision: 1,
+        sourceBaseline: {
+          people: [
+            makePerson({
+              beneficiaryId: "user:u1",
+              schoolAccountKey: "S001",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+              carryHours: "0.04",
+              provenanceUserIds: ["u1"],
+            }),
+            makePerson({
+              beneficiaryId: "user:u2",
+              schoolAccountKey: "S002",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 3 },
+              carryHours: "0.05",
+              provenanceUserIds: ["u2"],
+            }),
+          ],
+          sources: [
+            {
+              key: "patrol:p1",
+              beneficiaryId: "user:u1",
+              component: "crew",
+              value: 2,
+              ownerKind: "user",
+              ownerId: "u1",
+            },
+            {
+              key: "patrol:p2",
+              beneficiaryId: "user:u2",
+              component: "crew",
+              value: 3,
+              ownerKind: "user",
+              ownerId: "u2",
+            },
+          ],
+          consumedOpeningIds: [],
+        },
+        snapshot: {
+          schemaVersion: 1,
+          month: "2025-09",
+          revision: 1,
+          generatedAt: "2025-09-30T04:00:00.000Z",
+          timeZone: "Asia/Shanghai",
+          predecessorId: null,
+          supersedesId: null,
+          includeStatistics: false,
+          rows: [],
+          totals: {
+            people: 0,
+            tutoringChange: 0,
+            crewChange: 0,
+            hoursToAdd: 0,
+            monthAmount: 0,
+          },
+        },
+      },
+    });
+
+    const beforeA = await schoolHoursBaselinePreview(caseADb);
+    await reconcileSchoolHoursAccountMapping(
+      caseADb,
+      {
+        expectedContentHash: beforeA.contentHash,
+        expectedBaselineVersion: beforeA.baselineVersion,
+        beneficiaryId: "user:u1",
+        schoolAccountKey: "S001",
+        acknowledged: true,
+        reason: "Reconcile with null openingBaseline",
+      },
+      "admin-1",
+    );
+    const afterA = await schoolHoursBaselinePreview(caseADb);
+    expect(
+      afterA.blockers.filter((b) => b.code === "ACCOUNT_MAPPING_CONFLICT"),
+    ).toEqual([]);
+    expect(
+      afterA.participants.find((p) => p.beneficiaryId === "user:u1"),
+    ).toMatchObject({
+      schoolAccountKey: "S001",
+      alreadyReported: { earned: 0, extras: 0, deductions: 0, crew: 5 },
+      carryHours: "0.09",
+    });
+
+    // Case G: redundant no-op re-submission to the same canonicalKey is rejected.
+    const auditCountBefore = caseADb._auditEntries.length;
+    await expect(
+      reconcileSchoolHoursAccountMapping(
+        caseADb,
+        {
+          expectedContentHash: afterA.contentHash,
+          expectedBaselineVersion: afterA.baselineVersion,
+          beneficiaryId: "user:u1",
+          schoolAccountKey: "S001",
+          acknowledged: true,
+          reason: "Redundant no-op must fail",
+        },
+        "admin-1",
+      ),
+    ).rejects.toThrow(
+      "This participant's school account mapping is already reconciled to that identifier.",
+    );
+    expect(caseADb._auditEntries.length).toBe(auditCountBefore);
+
+    // Case H: reviewSchoolHoursBaseline for Cara rejects stealing S001 (canonical) or S002 (raw observed),
+    // and preserves Alice's accountKeyReconciliation when Cara picks distinct S003.
+    for (const stolenKey of ["S001", "S002"]) {
+      await expect(
+        reviewSchoolHoursBaseline(
+          caseADb,
+          {
+            expectedContentHash: afterA.contentHash,
+            expectedBaselineVersion: afterA.baselineVersion,
+            acknowledged: true,
+            reason: `Must reject stolen key ${stolenKey}`,
+            participants: [
+              {
+                beneficiaryId: "user:u3",
+                schoolAccountKey: stolenKey,
+                earned: 0,
+                extras: 0,
+                deductions: 0,
+                crew: 0,
+                reviewed: true,
+              },
+            ],
+          },
+          "admin-1",
+        ),
+      ).rejects.toThrow(
+        "Each independent participant needs a distinct school identifier.",
+      );
+    }
+
+    await reviewSchoolHoursBaseline(
+      caseADb,
+      {
+        expectedContentHash: afterA.contentHash,
+        expectedBaselineVersion: afterA.baselineVersion,
+        acknowledged: true,
+        reason: "Review Cara with distinct S003 while preserving Alice reconciliation",
+        participants: [
+          {
+            beneficiaryId: "user:u3",
+            schoolAccountKey: "S003",
+            earned: 0,
+            extras: 0,
+            deductions: 0,
+            crew: 0,
+            reviewed: true,
+          },
+        ],
+      },
+      "admin-1",
+    );
+    const afterH = await schoolHoursBaselinePreview(caseADb);
+    expect(afterH.blockers).toEqual([]);
+    expect(
+      afterH.participants.find((p) => p.beneficiaryId === "user:u1"),
+    ).toMatchObject({ schoolAccountKey: "S001" });
+
+    // Case C: head === null with openingReviewedAt === null preserves openingReviewedAt: null.
+    const caseCDb = makeMockDb({
+      users: [
+        { id: "u1", name: "Alice Keep", mergedIntoId: null },
+        { id: "u2", name: "Alice Old", mergedIntoId: "u1" },
+      ],
+      patrols: [
+        { id: "p1", crewUserId: "u1", hours: 1 },
+        { id: "p2", crewUserId: "u2", hours: 2 },
+      ],
+      openingReviewedAt: null,
+      openingBaseline: {
+        people: [
+          makePerson({
+            beneficiaryId: "user:u1",
+            schoolAccountKey: "S001",
+            components: { earned: 0, extras: 0, deductions: 0, crew: 1 },
+            provenanceUserIds: ["u1"],
+          }),
+          makePerson({
+            beneficiaryId: "user:u2",
+            schoolAccountKey: "S002",
+            components: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+            provenanceUserIds: ["u2"],
+          }),
+        ],
+        sources: [],
+      },
+      headReport: null,
+    });
+    const beforeC = await schoolHoursBaselinePreview(caseCDb);
+    await reconcileSchoolHoursAccountMapping(
+      caseCDb,
+      {
+        expectedContentHash: beforeC.contentHash,
+        expectedBaselineVersion: beforeC.baselineVersion,
+        beneficiaryId: "user:u1",
+        schoolAccountKey: "S002",
+        acknowledged: true,
+        reason: "Reconcile pre-head opening conflict",
+      },
+      "admin-1",
+    );
+    expect(caseCDb._schedule.openingReviewedAt).toBeNull();
+    const afterC = await schoolHoursBaselinePreview(caseCDb);
+    expect(afterC.blockers).toEqual([]);
+    expect(
+      afterC.participants.find((p) => p.beneficiaryId === "user:u1"),
+    ).toMatchObject({
+      schoolAccountKey: "S002",
+      alreadyReported: { earned: 0, extras: 0, deductions: 0, crew: 3 },
+    });
+  });
+
+  it("blocks previewExactHistoryInvitation before emailing when a historical tutor and recipient hold distinct schoolAccountKeys (#1443)", async () => {
+    const recipientUser = {
+      id: "u-recipient",
+      email: "alice@example.test",
+      emailVerifiedAt: new Date("2025-01-01T00:00:00Z"),
+      passwordHash: "hash",
+      mustChangePassword: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      sessionVersion: 1,
+      person: null,
+    };
+    const adminRow = {
+      id: "admin-1",
+      name: "Head Admin",
+      username: "head",
+      role: "HEAD",
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      sessionVersion: 1,
+    };
+    const makeInviteDb = (tutorKey: string) =>
+      ({
+        user: {
+          findUnique: vi.fn(async () => adminRow),
+          findUniqueOrThrow: vi.fn(async () => adminRow),
+          findMany: vi.fn(async () => [
+            { id: "u-recipient", tutorId: null, mergedIntoId: null },
+          ]),
+        },
+        accountEmail: {
+          findUnique: vi.fn(async () => ({
+            email: "alice@example.test",
+            createdAt: new Date("2025-01-01T00:00:00Z"),
+            verifiedAt: new Date("2025-01-01T00:00:00Z"),
+            user: recipientUser,
+          })),
+        },
+        term: { findFirst: vi.fn(async () => null) },
+        person: { findMany: vi.fn(async () => []) },
+        tutor: {
+          findMany: vi.fn(async () => [
+            {
+              id: "t-hist",
+              englishName: "Alice Historical",
+              status: "ARCHIVED",
+              personId: null,
+              historyIdentityRevision: 0,
+              updatedAt: new Date("2025-01-01T00:00:00Z"),
+              user: null,
+              retainedOwner: null,
+              email: null,
+            },
+          ]),
+        },
+        tutee: { findMany: vi.fn(async () => []) },
+        studentProfileOwnership: { findMany: vi.fn(async () => []) },
+        tutorProfileOwnership: { findMany: vi.fn(async () => []) },
+        retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
+        historyRowOwnership: { findMany: vi.fn(async () => []) },
+        interviewAssignment: { findMany: vi.fn(async () => []) },
+        pairing: { findMany: vi.fn(async () => []) },
+        pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+        tutorStatusRequest: { findMany: vi.fn(async () => []) },
+        tuteeRemovalRequest: { findMany: vi.fn(async () => []) },
+        tutorApplication: { findMany: vi.fn(async () => []) },
+        registrationCode: { findMany: vi.fn(async () => []) },
+        studentRequestReview: { findMany: vi.fn(async () => []) },
+        studentSurvey: { findMany: vi.fn(async () => []) },
+        schoolHoursSchedule: {
+          findUnique: vi.fn(async () => ({
+            headReportId: "head-1",
+            openingBaseline: { people: [], sources: [] },
+          })),
+        },
+        schoolHoursReport: {
+          findUnique: vi.fn(async () => ({
+            id: "head-1",
+            sourceBaseline: {
+              people: [
+                makePerson({
+                  beneficiaryId: "user:u-recipient",
+                  schoolAccountKey: "S001",
+                }),
+                makePerson({
+                  beneficiaryId: "tutor:t-hist",
+                  schoolAccountKey: tutorKey,
+                }),
+              ],
+              sources: [],
+              consumedOpeningIds: [],
+            },
+          })),
+        },
+      }) as unknown as DomainDb;
+
+    const blocked = await previewExactHistoryInvitation(
+      makeInviteDb("S002"),
+      "admin-1",
+      {
+        sources: [{ kind: "TUTOR", id: "t-hist" }],
+        email: "alice@example.test",
+      },
+    );
+    expect(blocked.canInvite).toBe(false);
+    expect(blocked.blocked).toContain("ACCOUNT_CONFLICT");
+
+    const allowed = await previewExactHistoryInvitation(
+      makeInviteDb(" S001 "),
+      "admin-1",
+      {
+        sources: [{ kind: "TUTOR", id: "t-hist" }],
+        email: "alice@example.test",
+      },
+    );
+    expect(allowed.canInvite).toBe(true);
+    expect(allowed.blocked).toEqual([]);
+  });
+
+  it("allows reviewSchoolHoursBaseline to reuse a retired consumed-opening schoolAccountKey after reconciliation and head advancement (#1443)", async () => {
+    const previousAuthSecret = process.env.AUTH_SECRET;
+    process.env.AUTH_SECRET = "test-school-hours-1443-retired-key-secret";
+    try {
+      const users = [
+        { id: "u1", name: "Alice Keep", mergedIntoId: null as string | null },
+        { id: "u2", name: "Alice Old", mergedIntoId: "u1" as string | null },
+      ];
+      const patrols = [
+        { id: "p1", crewUserId: "u1", hours: 1 },
+        { id: "p2", crewUserId: "u2", hours: 2 },
+      ];
+      const db = makeMockDb({
+        users,
+        patrols,
+        openingBaseline: {
+          people: [
+            makePerson({
+              beneficiaryId: "user:u1",
+              schoolAccountKey: "S001",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 1 },
+              provenanceUserIds: ["u1"],
+            }),
+            makePerson({
+              beneficiaryId: "user:u2",
+              schoolAccountKey: "S002",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+              provenanceUserIds: ["u2"],
+            }),
+          ],
+          sources: [
+            {
+              key: "patrol:p1",
+              beneficiaryId: "user:u1",
+              component: "crew",
+              value: 1,
+              ownerKind: "user",
+              ownerId: "u1",
+            },
+            {
+              key: "patrol:p2",
+              beneficiaryId: "user:u2",
+              component: "crew",
+              value: 2,
+              ownerKind: "user",
+              ownerId: "u2",
+            },
+          ],
+        },
+        headReport: null,
+      });
+
+      // Reconcile merged opening accounts to S001, retiring S002 on next commit.
+      const before = await schoolHoursBaselinePreview(db);
+      await reconcileSchoolHoursAccountMapping(
+        db,
+        {
+          expectedContentHash: before.contentHash,
+          expectedBaselineVersion: before.baselineVersion,
+          beneficiaryId: "user:u1",
+          schoolAccountKey: "S001",
+          acknowledged: true,
+          reason: "Reconcile merged opening entries under S001",
+        },
+        "admin-1",
+      );
+
+      // Issue report 1 so both opening rows are consumed and S002 is retired.
+      const reportPreview = await previewSchoolHours(db, "2025-10");
+      expect(reportPreview.blockers).toEqual([]);
+      await generateSchoolHours(
+        db,
+        {
+          month: "2025-10",
+          expectedVersion: reportPreview.configVersion,
+          expectedBaselineVersion: reportPreview.baselineVersion,
+          expectedHeadId: reportPreview.expectedHeadId,
+          expectedContentHash: reportPreview.contentHash,
+          requestId: "22222222-2222-4222-8222-222222222222",
+        },
+        "admin-1",
+      );
+
+      // A brand-new participant joins with the retired typo key S002.
+      users.push({ id: "u3", name: "Dan New", mergedIntoId: null });
+      patrols.push({ id: "p3", crewUserId: "u3", hours: 1 });
+      const withDan = await schoolHoursBaselinePreview(db);
+      await expect(
+        reviewSchoolHoursBaseline(
+          db,
+          {
+            expectedContentHash: withDan.contentHash,
+            expectedBaselineVersion: withDan.baselineVersion,
+            acknowledged: true,
+            reason: "Assign retired consumed key S002 to Dan",
+            participants: [
+              {
+                beneficiaryId: "user:u3",
+                schoolAccountKey: "S002",
+                earned: 0,
+                extras: 0,
+                deductions: 0,
+                crew: 0,
+                reviewed: true,
+              },
+            ],
+          },
+          "admin-1",
+        ),
+      ).resolves.toMatchObject({ baselineVersion: withDan.baselineVersion + 1 });
+
+      const afterDan = await schoolHoursBaselinePreview(db);
+      expect(afterDan.blockers).toEqual([]);
+      expect(
+        afterDan.participants.find((p) => p.beneficiaryId === "user:u3"),
+      ).toMatchObject({ schoolAccountKey: "S002" });
+    } finally {
+      if (previousAuthSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = previousAuthSecret;
+    }
   });
 });

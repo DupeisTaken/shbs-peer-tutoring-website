@@ -6,6 +6,7 @@ import type {
   MonthlyHoursSchedule,
 } from "../../generated/prisma";
 import { serviceHoursSummary } from "~/server/service-hours-summary";
+import { cleanServiceHoursSum } from "~/lib/service-hours";
 import { getProgramTimeZone } from "~/server/program/time-zone";
 import { getFeatures } from "~/server/program/features";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
@@ -421,7 +422,7 @@ export async function buildMonthlyHoursSnapshot(
           ? 1
           : a.tutorId.localeCompare(b.tutorId),
     );
-  const totals = rows.reduce(
+  const rawTotals = rows.reduce(
     (sum, row) => ({
       tutors: sum.tutors + 1,
       sessions: sum.sessions + row.sessions,
@@ -432,6 +433,14 @@ export async function buildMonthlyHoursSnapshot(
     }),
     { tutors: 0, sessions: 0, earned: 0, extras: 0, punishments: 0, total: 0 },
   );
+  const totals = {
+    tutors: rawTotals.tutors,
+    sessions: rawTotals.sessions,
+    earned: cleanServiceHoursSum(rawTotals.earned),
+    extras: cleanServiceHoursSum(rawTotals.extras),
+    punishments: cleanServiceHoursSum(rawTotals.punishments),
+    total: cleanServiceHoursSum(rawTotals.total),
+  };
   return { schemaVersion: 1, month, rows, totals };
 }
 
@@ -914,10 +923,10 @@ export async function monthlyHoursCsv(db: DomainDb, id: string) {
       row.englishName,
       row.active ? "Active" : "Inactive",
       row.sessions,
-      row.earned,
-      row.extras,
-      row.punishments,
-      row.total,
+      cleanServiceHoursSum(row.earned),
+      cleanServiceHoursSum(row.extras),
+      cleanServiceHoursSum(row.punishments),
+      cleanServiceHoursSum(row.total),
     ]);
   rows.push([
     report.month,
@@ -926,10 +935,10 @@ export async function monthlyHoursCsv(db: DomainDb, id: string) {
     "TOTAL",
     "",
     report.totals.sessions,
-    report.totals.earned,
-    report.totals.extras,
-    report.totals.punishments,
-    report.totals.total,
+    cleanServiceHoursSum(report.totals.earned),
+    cleanServiceHoursSum(report.totals.extras),
+    cleanServiceHoursSum(report.totals.punishments),
+    cleanServiceHoursSum(report.totals.total),
   ]);
   return {
     filename: `service-hours-${report.month}-r${report.revision}.csv`,

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { type DomainDb } from "./transactions";
 import { effectiveMessagePermission } from "./messaging-permissions";
 import { liveUnconfirmedSurveyWhere } from "./live-unconfirmed-survey";
+import { findSchoolHoursCombineConflict } from "./school-hours";
 
 export const combineInput = z.object({
   survivorId: z.string().min(1).max(128),
@@ -259,6 +260,15 @@ export async function previewCombine(db: DomainDb, input: Pair) {
     }))
   )
     conflicts.push("The surviving email conflicts with another tutor profile.");
+  if (
+    await findSchoolHoursCombineConflict(db, {
+      survivorId: survivor.id,
+      duplicateId: duplicate.id,
+    })
+  )
+    conflicts.push(
+      "Both accounts have different school service-hours identifiers. Resolve their school-hours account mapping before combining.",
+    );
   const result = {
     role,
     tutorId: survivor.tutorId ?? duplicate.tutorId,

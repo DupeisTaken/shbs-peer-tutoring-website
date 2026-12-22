@@ -1,10 +1,12 @@
 import type { DomainDb } from "~/server/transactions";
+import { findSchoolHoursTutorLinkConflict } from "~/server/school-hours";
 
 export type TutorEmailClaimBlocker =
   | "LINKED_TO_OTHER_USER"
   | "RETAINED_BY_OTHER_USER"
   | "HISTORY_OWNED_BY_OTHER_USER"
-  | "ACTIVE_CONSOLIDATION_SOURCE";
+  | "ACTIVE_CONSOLIDATION_SOURCE"
+  | "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT";
 
 export interface TutorEmailClaimEvidence {
   linkedUserId: string | null;
@@ -12,6 +14,7 @@ export interface TutorEmailClaimEvidence {
   /** `undefined` when no HistoryRowOwnership row exists; `{ readerUserId }` when a row exists (including quarantined `readerUserId: null`). */
   historyOwnership: { readerUserId: string | null } | null;
   activeConsolidation: boolean;
+  schoolHoursConflict?: boolean;
 }
 
 /**
@@ -38,6 +41,9 @@ export function tutorEmailClaimBlocker(
   }
   if (evidence.activeConsolidation) {
     return "ACTIVE_CONSOLIDATION_SOURCE";
+  }
+  if (evidence.schoolHoursConflict) {
+    return "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT";
   }
   return null;
 }
@@ -73,7 +79,14 @@ export async function checkTutorEmailClaim(
     where: { kind_sourceId: { kind: "TUTOR", sourceId: tutor.id } },
     select: { active: true },
   });
-  return consolidation?.active ? "ACTIVE_CONSOLIDATION_SOURCE" : null;
+  if (consolidation?.active) {
+    return "ACTIVE_CONSOLIDATION_SOURCE";
+  }
+  const schoolHoursConflict = await findSchoolHoursTutorLinkConflict(db, {
+    userId,
+    tutorId: tutor.id,
+  });
+  return schoolHoursConflict ? "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT" : null;
 }
 
 /** Public student signup proves email ownership, not permission to claim a legacy tutor profile. */

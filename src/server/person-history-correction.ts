@@ -9,6 +9,7 @@ import { lockUsernameNamespace } from "./auth/username-namespace";
 import { assignParticipantPerson } from "./person-identity";
 import { supersededPairingIds } from "./participant-execution";
 import { inTransaction, lockEntity, type DomainDb } from "./transactions";
+import { findSchoolHoursIdentityCollapseConflict } from "./school-hours";
 
 const id = z.string().min(1).max(128);
 const entity = z.enum(["Tutor", "Tutee", "Notification", "StudentQuarterBlock", "EmailDelivery"]);
@@ -205,6 +206,26 @@ export async function correctPersonHistory(db: DomainDb, actorId: string, raw: z
         if (notice && nextReader !== row.readerUserId && action !== "QUARANTINE")
           throw new TRPCError({ code: "BAD_REQUEST", message: "Quarantine the exact pending email copy when its notification moves away from the stored recipient." });
       }
+    }
+    const assignedTutorIds = planned.preview.rows
+      .filter(
+        (row) =>
+          row.entity === "Tutor" && choices.get(rowKey(row))?.action === "ASSIGN",
+      )
+      .map((row) => row.recordId);
+    if (
+      planned.recipient &&
+      assignedTutorIds.length > 0 &&
+      (await findSchoolHoursIdentityCollapseConflict(tx, {
+        userIds: [planned.recipient.id],
+        tutorIds: assignedTutorIds,
+      }))
+    ) {
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Selected records have different school service-hours identifiers. Resolve their school-hours account mapping before assigning tutor history.",
+      });
     }
     const destination = planned.snapshot.destinationPerson ?? await tx.person.create({ data: { primaryUserId: planned.recipient?.id ?? null, resolutionState: "REVIEW_REQUIRED" } });
     if (planned.recipient && !planned.recipient.personId) await tx.user.update({ where: { id: planned.recipient.id }, data: { personId: destination.id } });

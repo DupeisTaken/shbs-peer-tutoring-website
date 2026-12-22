@@ -4,6 +4,7 @@ import { TRPCError } from "@trpc/server";
 import { Prisma, type Headcount } from "../../../generated/prisma";
 import {
   ABSENCE_LIMIT_PER_SEMESTER,
+  cleanServiceHoursSum,
   computeSessionHours,
   DEDUCTION,
   monthKey,
@@ -22,11 +23,15 @@ import {
 } from "~/lib/school-hours-format";
 import { formatMonthlyHours } from "~/lib/monthly-hours-format";
 import {
+  detectSchoolHoursIdentityCollapseConflict,
+  foldSchoolHoursPreviousPeople,
   mergeSchoolHoursOpeningPeople,
+  normalizeSchoolHoursAccountKey,
   resolveSchoolHoursConsumedOpeningIds,
   resolveSchoolHoursPersonBeneficiary,
   sumSchoolHoursPreviousMonthAmount,
   validateSchoolHoursBaselineSources,
+  type SchoolHoursAccountKeyReconciliation,
   type SchoolHoursBaselinePerson,
   type SchoolHoursBaselineSource,
 } from "~/server/school-hours";
@@ -82,6 +87,8 @@ import {
 import { publicSchoolHoursReport } from "~/server/school-hours-public";
 import { monthlyHoursEmailCopy } from "~/server/monthly-hours-email";
 import {
+  buildMonthlyHoursSnapshot,
+  monthlyHoursCsv,
   monthlyHoursDeliveryCounts,
   type MonthlyHoursSnapshot,
 } from "~/server/monthly-hours";
@@ -3878,6 +3885,530 @@ describe("Cluster 12: Canonical opening.people replacement & legacy consumedOpen
           expect(withPostCommit.has(postCommitOpening.beneficiaryId)).toBe(
             false,
           );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+// ============================================================================
+// 13. Monthly-hours snapshot & CSV IEEE-754 drift cleaning (#1446)
+// ============================================================================
+describe("Cluster 13: Monthly-hours snapshot & CSV IEEE-754 drift cleaning (#1446)", () => {
+  const tenthHourArb = fc.integer({ min: 0, max: 30 }).map((n) => n / 10);
+  const minuteFractionArb = fc.integer({ min: 0, max: 180 }).map((m) => m / 60);
+
+  it("buildMonthlyHoursSnapshot cleans IEEE-754 summation drift on totals for decimal-tenth and minute-fraction inputs, is tutor-order invariant, and matches exact Decimal sums", async () => {
+    const tutorArb = fc.record({
+      id: safeIdArb(3, 10),
+      englishName: fc.constantFrom("Alice", "Bob", "Carol", "Dave", "Alice"),
+      status: fc.constantFrom<"ACTIVE" | "ARCHIVED">("ACTIVE", "ARCHIVED"),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.uniqueArray(tutorArb, {
+          minLength: 1,
+          maxLength: 6,
+          selector: (t) => t.id,
+        }),
+        fc.array(
+          fc.record({
+            tutorIdx: fc.integer({ min: 0, max: 10 }),
+            earned: fc.oneof(tenthHourArb, fc.constantFrom(0.1, 0.2, 0.3)),
+            extra: fc.oneof(tenthHourArb, fc.constantFrom(0.1, 0.2, 0.3)),
+            punishment: fc.oneof(tenthHourArb, fc.constantFrom(0.1, 0.2, 0.3)),
+          }),
+          { minLength: 1, maxLength: 12 },
+        ),
+        fc.array(fc.integer({ min: -1000, max: 1000 }), {
+          minLength: 6,
+          maxLength: 6,
+        }),
+        async (tutors, entries, permKeys) => {
+          const sessionRows = entries.map((e, idx) => ({
+            id: `s_${idx}`,
+            tutorId: tutors[e.tutorIdx % tutors.length]!.id,
+            mergeGroupId: null as string | null,
+            shCount: e.earned,
+          }));
+          const adjustments = entries.flatMap((e) => {
+            const tutorId = tutors[e.tutorIdx % tutors.length]!.id;
+            return [
+              {
+                tutorId,
+                type: "EXTRA" as const,
+                _sum: { amount: e.extra },
+                _count: { _all: 1 },
+              },
+              {
+                tutorId,
+                type: "PUNISHMENT" as const,
+                _sum: { amount: e.punishment },
+                _count: { _all: 1 },
+              },
+            ];
+          });
+
+          const makeMockDb = (tutorList: typeof tutors) =>
+            ({
+              tutor: { findMany: vi.fn(async () => tutorList) },
+              session: { findMany: vi.fn(async () => sessionRows) },
+              serviceHourAdjustment: {
+                groupBy: vi.fn(async () => adjustments),
+              },
+              sessionTutee: { findMany: vi.fn(async () => []) },
+            }) as unknown as DomainDb;
+
+          const snapshot = await buildMonthlyHoursSnapshot(
+            makeMockDb(tutors),
+            "2025-10",
+          );
+          const permuted = await buildMonthlyHoursSnapshot(
+            makeMockDb(permuteWithKeys(tutors, permKeys)),
+            "2025-10",
+          );
+
+          // Permutation invariance of input tutor ordering
+          expect(permuted).toEqual(snapshot);
+
+          // Exact decimal sums match cleaned totals without IEEE-754 drift
+          const exactEarned = entries
+            .reduce((acc, e) => acc.plus(e.earned), new ExactDecimal(0))
+            .toNumber();
+          const exactExtras = entries
+            .reduce((acc, e) => acc.plus(e.extra), new ExactDecimal(0))
+            .toNumber();
+          const exactPunishments = entries
+            .reduce((acc, e) => acc.plus(e.punishment), new ExactDecimal(0))
+            .toNumber();
+          const exactTotal = new ExactDecimal(exactEarned)
+            .minus(exactPunishments)
+            .plus(exactExtras)
+            .toNumber();
+
+          expect(snapshot.totals.earned).toBe(exactEarned);
+          expect(snapshot.totals.extras).toBe(exactExtras);
+          expect(snapshot.totals.punishments).toBe(exactPunishments);
+          expect(snapshot.totals.total).toBe(exactTotal);
+          expect(Object.is(snapshot.totals.earned, -0)).toBe(false);
+          expect(Object.is(snapshot.totals.extras, -0)).toBe(false);
+          expect(Object.is(snapshot.totals.punishments, -0)).toBe(false);
+          expect(Object.is(snapshot.totals.total, -0)).toBe(false);
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("buildMonthlyHoursSnapshot cleans multi-tutor minute sums that resolve to exact quarter/tenth hours while preserving repeating fractions", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.integer({ min: 1, max: 180 }), {
+          minLength: 2,
+          maxLength: 8,
+        }),
+        async (minuteShares) => {
+          const tutors = minuteShares.map((_, idx) => ({
+            id: `t_${idx}`,
+            englishName: `Tutor ${String(idx).padStart(2, "0")}`,
+            status: "ACTIVE" as const,
+          }));
+          const adjustments = minuteShares.map((mins, idx) => ({
+            tutorId: `t_${idx}`,
+            type: "EXTRA" as const,
+            _sum: { amount: mins / 60 },
+            _count: { _all: 1 },
+          }));
+          const mockDb = {
+            tutor: { findMany: vi.fn(async () => tutors) },
+            session: { findMany: vi.fn(async () => []) },
+            serviceHourAdjustment: { groupBy: vi.fn(async () => adjustments) },
+            sessionTutee: { findMany: vi.fn(async () => []) },
+          } as unknown as DomainDb;
+
+          const snapshot = await buildMonthlyHoursSnapshot(mockDb, "2025-10");
+          const totalMinutes = minuteShares.reduce((s, m) => s + m, 0);
+          const rawRowSum = minuteShares.reduce(
+            (s, m) => s + cleanServiceHoursSum(m / 60),
+            0,
+          );
+          const expectedCleaned = cleanServiceHoursSum(rawRowSum);
+
+          expect(snapshot.totals.extras).toBe(expectedCleaned);
+          expect(snapshot.totals.total).toBe(expectedCleaned);
+          expect(
+            Math.abs(snapshot.totals.extras - totalMinutes / 60),
+          ).toBeLessThanOrEqual(1e-12 * Math.max(1, totalMinutes / 60));
+          // Whenever total minutes divide cleanly into finite decimals (divisible by 3 mins),
+          // exact finite decimal is preserved with zero floating-point drift.
+          if (totalMinutes % 3 === 0) {
+            const exact = new ExactDecimal(totalMinutes).div(60).toNumber();
+            expect(snapshot.totals.extras).toBe(exact);
+            expect(snapshot.totals.total).toBe(exact);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("monthlyHoursCsv emits clean totals even when reading a legacy snapshot persisted with IEEE-754 drift", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.oneof(
+            tenthHourArb,
+            minuteFractionArb,
+            fc.constantFrom(0.1, 0.2, 50 / 60, 45 / 60, 70 / 60),
+          ),
+          { minLength: 2, maxLength: 6 },
+        ),
+        async (values) => {
+          const driftedSum = values.reduce((a, b) => a + b, 0);
+          const cleanedSum = cleanServiceHoursSum(driftedSum);
+          const storedSnapshot: MonthlyHoursSnapshot = {
+            schemaVersion: 1,
+            month: "2025-10",
+            rows: values.map((v, idx) => ({
+              tutorId: `t_${idx}`,
+              englishName: `Tutor ${idx}`,
+              active: true,
+              sessions: 1,
+              adjustmentCount: 1,
+              earned: v,
+              extras: v,
+              punishments: 0,
+              total: v + v,
+            })),
+            totals: {
+              tutors: values.length,
+              sessions: values.length,
+              earned: driftedSum,
+              extras: driftedSum,
+              punishments: -0,
+              total: driftedSum + driftedSum,
+            },
+          };
+          const mockDb = {
+            monthlyHoursReport: {
+              findUnique: vi.fn(async () => ({
+                id: "rep_legacy",
+                month: "2025-10",
+                revision: 1,
+                generatedAt: new Date("2025-11-03T01:00:00Z"),
+                dueAt: null,
+                timeZone: "Asia/Shanghai",
+                configVersion: 1,
+                reason: null,
+                contentHash: "a".repeat(64),
+                snapshot: storedSnapshot,
+                intendedRecipients: [],
+                deliveries: [],
+              })),
+            },
+          } as unknown as DomainDb;
+
+          const csv = await monthlyHoursCsv(mockDb, "rep_legacy");
+          const lines = csv.content.replace(/^\uFEFF/, "").trimEnd().split("\r\n");
+          const totalLine = lines[lines.length - 1]!;
+          expect(totalLine).toBe(
+            `2025-10,1,,TOTAL,,${values.length},${cleanedSum},${cleanedSum},0,${cleanServiceHoursSum(driftedSum + driftedSum)}`,
+          );
+          expect(totalLine).not.toContain("-0");
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// Cluster 14: School-hours account-key reconciliation & identity collapse (#1443)
+// ============================================================================
+
+describe("Cluster 14: School-hours account-key reconciliation & collapse prevention (#1443)", () => {
+  const ExactDecimal = Prisma.Decimal;
+  const tenthNonNegArb = fc
+    .integer({ min: 0, max: 200 })
+    .map((n) => new ExactDecimal(n).div(10).toNumber());
+  const carryArb = fc
+    .integer({ min: -50, max: 50 })
+    .map((n) => new ExactDecimal(n).div(100).toString());
+  const rawIdArb = fc.constantFrom(
+    "user:u1",
+    "user:u2",
+    "user:u3",
+    "user:u4",
+    "tutor:t1",
+    "tutor:t2",
+  );
+  const canonicalIdArb = fc.constantFrom("user:c1", "user:c2", "user:c3");
+  const keyBaseArb = fc.constantFrom("S001", "S002", "S003", "S004", "S005");
+  const paddedKeyArb = fc
+    .tuple(
+      fc.constantFrom("", " ", "  "),
+      keyBaseArb,
+      fc.constantFrom("", " ", "  "),
+    )
+    .map(([pre, key, post]) => `${pre}${key}${post}`);
+
+  const personEntryArb = fc.record({
+    beneficiaryId: rawIdArb,
+    schoolAccountKey: paddedKeyArb,
+    components: fc.record({
+      earned: tenthNonNegArb,
+      extras: tenthNonNegArb,
+      deductions: tenthNonNegArb,
+      crew: tenthNonNegArb,
+    }),
+    carryHours: carryArb,
+    provenanceUserIds: fc.subarray(["u1", "u2", "u3", "u4"]),
+    provenanceTutorIds: fc.subarray(["t1", "t2"]),
+  });
+
+  it("foldSchoolHoursPreviousPeople conserves exact Decimal balances and carries, honors exact headReportId-pinned reconciliations, and fails closed on extra keys or stale heads", () => {
+    fc.assert(
+      fc.property(
+        fc.array(personEntryArb, { minLength: 1, maxLength: 6 }),
+        fc.array(personEntryArb, { minLength: 0, maxLength: 5 }),
+        fc.subarray([
+          "user:u1",
+          "user:u2",
+          "user:u3",
+          "user:u4",
+          "tutor:t1",
+          "tutor:t2",
+        ]),
+        fc.dictionary(rawIdArb, canonicalIdArb),
+        fc.option(fc.constantFrom("head-1", "head-2"), { nil: null }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 12,
+          maxLength: 12,
+        }),
+        (
+          committedPeople,
+          openingPeople,
+          consumedArr,
+          resolveTable,
+          headReportId,
+          permKeys,
+        ) => {
+          const consumedOpeningIds = new Set(consumedArr);
+          const resolveBeneficiary = (id: string) =>
+            Object.hasOwn(resolveTable, id) ? resolveTable[id]! : id;
+
+          const base = foldSchoolHoursPreviousPeople({
+            committedPeople,
+            openingPeople,
+            consumedOpeningIds,
+            headReportId,
+            resolveBeneficiary,
+          });
+          const permuted = foldSchoolHoursPreviousPeople({
+            committedPeople: permuteWithKeys(committedPeople, permKeys),
+            openingPeople: permuteWithKeys(openingPeople, permKeys),
+            consumedOpeningIds,
+            headReportId,
+            resolveBeneficiary,
+          });
+
+          // Exact Decimal conservation and permutation invariance of sums, carries, observed keys,
+          // and ACCOUNT_MAPPING_CONFLICT blocker ordering across multi-beneficiary conflicts.
+          expect(
+            permuted.blockers.filter(
+              (b) => b.code === "ACCOUNT_MAPPING_CONFLICT",
+            ),
+          ).toEqual(
+            base.blockers.filter((b) => b.code === "ACCOUNT_MAPPING_CONFLICT"),
+          );
+          expect([...permuted.observedKeysByBeneficiary.entries()].sort()).toEqual(
+            [...base.observedKeysByBeneficiary.entries()].sort(),
+          );
+          expect([...permuted.conflictingKeysByBeneficiary.entries()].sort()).toEqual(
+            [...base.conflictingKeysByBeneficiary.entries()].sort(),
+          );
+          for (const [id, person] of base.previous.entries()) {
+            const permPerson = permuted.previous.get(id);
+            expect(permPerson).toBeDefined();
+            expect(permPerson!.schoolAccountKey).toBe(person.schoolAccountKey);
+            expect(permPerson!.components).toEqual(person.components);
+            expect(
+              new ExactDecimal(permPerson!.carryHours).eq(
+                new ExactDecimal(person.carryHours),
+              ),
+            ).toBe(true);
+          }
+
+          // Reconciling every conflicted beneficiary for the exact headReportId and observedKeys
+          // clears all ACCOUNT_MAPPING_CONFLICT blockers while preserving exact balances and carries.
+          const reconciliations: SchoolHoursAccountKeyReconciliation[] = [];
+          for (const [id, observedKeys] of base.conflictingKeysByBeneficiary.entries()) {
+            reconciliations.push({
+              beneficiaryId: id,
+              canonicalKey: observedKeys[0]!,
+              reconciledKeys: observedKeys,
+              headReportId,
+            });
+          }
+
+          const reconciled = foldSchoolHoursPreviousPeople({
+            committedPeople,
+            openingPeople,
+            consumedOpeningIds,
+            accountKeyReconciliations: reconciliations,
+            headReportId,
+            resolveBeneficiary,
+          });
+          expect(
+            reconciled.blockers.filter(
+              (b) => b.code === "ACCOUNT_MAPPING_CONFLICT",
+            ),
+          ).toEqual([]);
+          expect(reconciled.conflictingKeysByBeneficiary.size).toBe(0);
+          for (const [id, person] of base.previous.entries()) {
+            const after = reconciled.previous.get(id)!;
+            expect(after.components).toEqual(person.components);
+            expect(
+              new ExactDecimal(after.carryHours).eq(
+                new ExactDecimal(person.carryHours),
+              ),
+            ).toBe(true);
+            const rec = reconciliations.find((r) => r.beneficiaryId === id);
+            if (rec) {
+              expect(after.schoolAccountKey).toBe(rec.canonicalKey);
+            }
+          }
+
+          // Changing headReportId or adding an unexpected key outside reconciledKeys must fail closed.
+          if (reconciliations.length > 0) {
+            const nextHeadId = headReportId === "head-1" ? "head-2" : "head-1";
+            const staleHead = foldSchoolHoursPreviousPeople({
+              committedPeople,
+              openingPeople,
+              consumedOpeningIds,
+              accountKeyReconciliations: reconciliations,
+              headReportId: nextHeadId,
+              resolveBeneficiary,
+            });
+            expect(
+              staleHead.blockers.filter(
+                (b) => b.code === "ACCOUNT_MAPPING_CONFLICT",
+              ).length,
+            ).toBe(reconciliations.length);
+
+            const targetId = reconciliations[0]!.beneficiaryId;
+            const extraEntry: SchoolHoursBaselinePerson = {
+              beneficiaryId: targetId,
+              schoolAccountKey: "S-UNEXPECTED-EXTRA",
+              components: { earned: 0, extras: 0, deductions: 0, crew: 0 },
+              carryHours: "0",
+              provenanceUserIds: [],
+              provenanceTutorIds: [],
+            };
+            const withUnexpectedKey = foldSchoolHoursPreviousPeople({
+              committedPeople: [...committedPeople, extraEntry],
+              openingPeople,
+              consumedOpeningIds,
+              accountKeyReconciliations: reconciliations,
+              headReportId,
+              resolveBeneficiary: (id) =>
+                id === targetId ? targetId : resolveBeneficiary(id),
+            });
+            expect(
+              withUnexpectedKey.blockers.some(
+                (b) =>
+                  b.code === "ACCOUNT_MAPPING_CONFLICT" &&
+                  b.beneficiaryId === targetId,
+              ),
+            ).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("detectSchoolHoursIdentityCollapseConflict flags distinct normalized keys across committed/opening entries iff >= 2 distinct populated candidates disagree, and is permutation-invariant", () => {
+    fc.assert(
+      fc.property(
+        fc.array(personEntryArb, { minLength: 0, maxLength: 6 }),
+        fc.array(personEntryArb, { minLength: 0, maxLength: 6 }),
+        fc.subarray([
+          "user:u1",
+          "user:u2",
+          "user:u3",
+          "user:u4",
+          "tutor:t1",
+          "tutor:t2",
+        ]),
+        fc.option(fc.constantFrom("head-1", "head-2"), { nil: null }),
+        fc.array(rawIdArb, { minLength: 2, maxLength: 4 }),
+        fc.array(fc.integer({ min: 0, max: 1000 }), {
+          minLength: 10,
+          maxLength: 10,
+        }),
+        (
+          committedPeople,
+          openingPeople,
+          consumedArr,
+          headReportId,
+          candidates,
+          permKeys,
+        ) => {
+          const consumedOpeningIds = new Set(consumedArr);
+          const resolveBeneficiary = (id: string) => id;
+
+          const actual = detectSchoolHoursIdentityCollapseConflict({
+            committedPeople,
+            openingPeople,
+            consumedOpeningIds,
+            headReportId,
+            resolveBeneficiary,
+            candidateBeneficiaryIds: candidates,
+          });
+          const permuted = detectSchoolHoursIdentityCollapseConflict({
+            committedPeople: permuteWithKeys(committedPeople, permKeys),
+            openingPeople: permuteWithKeys(openingPeople, permKeys),
+            consumedOpeningIds,
+            headReportId,
+            resolveBeneficiary,
+            candidateBeneficiaryIds: permuteWithKeys(candidates, permKeys),
+          });
+          expect(permuted).toEqual(actual);
+
+          // Reference oracle over normalized active keys per distinct candidate.
+          const uniqueCandidates = [...new Set(candidates)];
+          const active = [
+            ...committedPeople,
+            ...openingPeople.filter(
+              (p) => !consumedOpeningIds.has(p.beneficiaryId),
+            ),
+          ];
+          const keysByCandidate = new Map<string, Set<string>>();
+          for (const person of active) {
+            if (!uniqueCandidates.includes(person.beneficiaryId)) continue;
+            let set = keysByCandidate.get(person.beneficiaryId);
+            if (!set) {
+              set = new Set<string>();
+              keysByCandidate.set(person.beneficiaryId, set);
+            }
+            set.add(normalizeSchoolHoursAccountKey(person.schoolAccountKey));
+          }
+          const populatedCandidates = [...keysByCandidate.entries()].filter(
+            ([, set]) => set.size > 0,
+          );
+          const unionKeys = [
+            ...new Set(populatedCandidates.flatMap(([, set]) => [...set])),
+          ].sort();
+
+          if (populatedCandidates.length <= 1 || unionKeys.length <= 1) {
+            expect(actual).toBeNull();
+          } else {
+            expect(actual).not.toBeNull();
+            expect(actual!.combinedKeys).toEqual(unionKeys);
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

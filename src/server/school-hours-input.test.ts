@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  schoolHoursReconcileAccountMappingInput,
   schoolHoursRowSchema,
   schoolHoursSettingsInput,
   schoolHoursSnapshotSchema,
@@ -229,5 +230,38 @@ describe("school report posting policy compatibility", () => {
         postingPolicy: "ROUND_TO_NEAREST_TENTH",
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("schoolHoursReconcileAccountMappingInput (#1443)", () => {
+  const valid = {
+    expectedContentHash: "a".repeat(64),
+    expectedBaselineVersion: 3,
+    beneficiaryId: "user:u1",
+    schoolAccountKey: "  S001  ",
+    acknowledged: true as const,
+    reason: "  Verified merged school identifier with registrar  ",
+  };
+
+  it("parses valid reconciliation requests and trims schoolAccountKey and reason", () => {
+    expect(schoolHoursReconcileAccountMappingInput.parse(valid)).toEqual({
+      ...valid,
+      schoolAccountKey: "S001",
+      reason: "Verified merged school identifier with registrar",
+    });
+  });
+
+  it.each([
+    { ...valid, expectedContentHash: "not-a-hash" },
+    { ...valid, expectedBaselineVersion: -1 },
+    { ...valid, beneficiaryId: "" },
+    { ...valid, schoolAccountKey: "   " },
+    { ...valid, acknowledged: false },
+    { ...valid, reason: "   " },
+    { ...valid, extraField: "forbidden" },
+  ])("rejects invalid reconciliation input: %j", (bad) => {
+    expect(schoolHoursReconcileAccountMappingInput.safeParse(bad).success).toBe(
+      false,
+    );
   });
 });
