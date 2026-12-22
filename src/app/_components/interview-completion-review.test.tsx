@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
+import { localizeAccountError } from "~/lib/account-error-message";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import {
@@ -288,6 +289,7 @@ it("retains failed draft/version on background refresh and replaces it only afte
   fireEvent.click(
     screen.getByRole("button", { name: en.interviewReview.back }),
   );
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(
     screen.getByLabelText<HTMLTextAreaElement>(en.interviewReview.reason).value,
   ).toBe("Verified actual attendance");
@@ -303,6 +305,9 @@ it("retains failed draft/version on background refresh and replaces it only afte
         .value,
     ).toBe(""),
   );
+  expect(
+    screen.queryByRole("button", { name: en.interviewReview.reloadEvidence }),
+  ).toBeNull();
 });
 
 it("previews correction deltas including removed attendees and keeps registration status separate", () => {
@@ -637,5 +642,224 @@ it("retains former-participant evidence and version after a rejected correction 
       expectedUpdatedAt: new Date("2026-10-01"),
       attendedTutorIds: ["former-b", "former-c"],
     }),
+  );
+});
+
+it("clears submission error when clicking Back from review to edit", async () => {
+  state.save.mockRejectedValueOnce(new Error("Submission failed on server"));
+  render(element());
+  edit();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.confirmAward }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Submission failed on server",
+    ),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.back }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Submission failed on server")).toBeNull();
+});
+
+it("uses noValidate and inline FieldError diagnostics with aria-invalid and focus-first-invalid", () => {
+  render(element());
+  const form = document.getElementById(
+    "interview-completion-editor",
+  ) as HTMLFormElement;
+  expect(form.noValidate).toBe(true);
+
+  const dateInput = screen.getByLabelText<HTMLInputElement>(
+    en.workflows.interviewComplete,
+  );
+  const durationInput = screen.getByLabelText<HTMLInputElement>(
+    en.workflows.duration,
+  );
+  const reasonInput = screen.getByLabelText<HTMLTextAreaElement>(
+    en.interviewReview.reason,
+  );
+  const attendeesFieldset = screen
+    .getByText(en.workflows.attended)
+    .closest("fieldset")!;
+
+  // Submitting empty form reveals field-level errors without a catch-all banner and focuses date.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(en.interviewReview.invalidEvidence)).toBeNull();
+  expect(dateInput.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(dateInput.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toContain(en.formValidation.selectDate);
+  expect(attendeesFieldset.getAttribute("data-invalid")).toBe("true");
+  expect(attendeesFieldset.className).toContain("field-group-invalid");
+  expect(screen.getByText(en.formValidation.selectOption)).toBeTruthy();
+  expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(reasonInput.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toContain(en.formValidation.enterReason);
+  expect(document.activeElement).toBe(dateInput);
+
+  // Future date reports past-date error and keeps focus on date.
+  fireEvent.change(dateInput, { target: { value: "2099-10-01T16:00" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(
+    document.getElementById(dateInput.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toContain(en.formValidation.enterPastDate);
+  expect(document.activeElement).toBe(dateInput);
+
+  // Valid past date clears date error immediately; invalid durations focus duration.
+  fireEvent.change(dateInput, { target: { value: "2026-10-01T16:00" } });
+  expect(dateInput.getAttribute("aria-invalid")).toBeNull();
+  for (const badDuration of ["0", "-5", "481", "30.5"]) {
+    fireEvent.change(durationInput, { target: { value: badDuration } });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.interviewReview.review }),
+    );
+    expect(durationInput.getAttribute("aria-invalid")).toBe("true");
+    expect(
+      document.getElementById(durationInput.getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toContain("1");
+    expect(
+      document.getElementById(durationInput.getAttribute("aria-describedby")!)
+        ?.textContent,
+    ).toContain("480");
+    expect(document.activeElement).toBe(durationInput);
+  }
+  fireEvent.change(durationInput, { target: { value: "" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(
+    document.getElementById(durationInput.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toContain(en.formValidation.requiredField);
+  expect(document.activeElement).toBe(durationInput);
+
+  // Fixing duration clears duration error; zero attendees focuses first attendee checkbox.
+  fireEvent.change(durationInput, { target: { value: "45" } });
+  expect(durationInput.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(attendeesFieldset.getAttribute("data-invalid")).toBe("true");
+  expect(document.activeElement).toBe(screen.getByLabelText("Alice"));
+
+  // Checking an attendee clears attendees error; whitespace-only or over-limit reason focuses reason textarea.
+  fireEvent.click(screen.getByLabelText("Alice"));
+  expect(attendeesFieldset.getAttribute("data-invalid")).toBeNull();
+  expect(attendeesFieldset.className).not.toContain("field-group-invalid");
+  fireEvent.change(reasonInput, { target: { value: "   \n  " } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(reasonInput);
+
+  fireEvent.change(reasonInput, { target: { value: "a".repeat(1001) } });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(reasonInput.getAttribute("aria-invalid")).toBe("true");
+  expect(
+    document.getElementById(reasonInput.getAttribute("aria-describedby")!)
+      ?.textContent,
+  ).toContain(en.formValidation.maxCharacters.replace("{max}", "1000"));
+  expect(document.activeElement).toBe(reasonInput);
+
+  // Entering a valid reason clears error and advances to review step.
+  fireEvent.change(reasonInput, { target: { value: "Verified attendance" } });
+  expect(reasonInput.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewReview.review }),
+  );
+  expect(
+    screen.getByRole("heading", { name: en.interviewReview.review }),
+  ).toBeTruthy();
+  expect(state.save).not.toHaveBeenCalled();
+});
+
+it("localizes submit and reload server errors in Chinese", async () => {
+  state.save.mockRejectedValueOnce(
+    new Error("Record completion only after the interview."),
+  );
+  render(element(record(), "zh"));
+  fireEvent.change(screen.getByLabelText(zh.workflows.interviewComplete), {
+    target: { value: "2026-10-01T16:00" },
+  });
+  fireEvent.change(screen.getByLabelText(zh.workflows.duration), {
+    target: { value: "45" },
+  });
+  fireEvent.change(screen.getByLabelText(zh.interviewReview.reason), {
+    target: { value: "已核验实际出席" },
+  });
+  fireEvent.click(screen.getByLabelText("Alice"));
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.interviewReview.review }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.interviewReview.confirmAward }),
+  );
+  const expectedSubmitError = localizeAccountError(
+    "Record completion only after the interview.",
+    "zh",
+  );
+  expect(expectedSubmitError).not.toBe(
+    "Record completion only after the interview.",
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      expectedSubmitError,
+    ),
+  );
+  expect(
+    screen.queryByText("Record completion only after the interview."),
+  ).toBeNull();
+
+  // Reload failure with a network error uses localized errorRecovery copy.
+  reload.mockRejectedValueOnce(new Error("Failed to fetch"));
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.interviewReview.reloadEvidence }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      zh.errorRecovery.network,
+    ),
+  );
+  expect(screen.queryByText("Failed to fetch")).toBeNull();
+
+  // Reload failure with an uncataloged English message falls back to localized saveFailed.
+  reload.mockRejectedValueOnce(new Error("Raw backend exception"));
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.interviewReview.reloadEvidence }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      zh.interviewReview.saveFailed,
+    ),
+  );
+  expect(screen.queryByText("Raw backend exception")).toBeNull();
+
+  // Reload returning missing participants preserves localized missingEvidence copy.
+  reload.mockResolvedValueOnce(record({ completionParticipants: [] }));
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.interviewReview.reloadEvidence }),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      zh.interviewReview.correctionEvidence.missingEvidence,
+    ),
   );
 });

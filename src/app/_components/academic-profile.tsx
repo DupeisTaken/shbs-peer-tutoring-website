@@ -4,8 +4,14 @@ import { useRef, useState, type ReactNode } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { graduationYear } from "~/lib/period";
 import { ALL_GRADES } from "~/lib/profile-policy";
+import { useSafeLocale } from "./use-safe-locale";
 import {
   useProfilePolicy,
   OfferedGradeSelect,
@@ -21,6 +27,16 @@ import {
 } from "./ui/form-validation";
 import { StatusToast } from "./ui/top-toast";
 import { FieldRequirement } from "./field-requirement";
+
+const PROFILE_POLICY_ERROR_KEYS = new Set([
+  "PROFILE_LATIN_NAME_REQUIRED",
+  "PROFILE_NAME_FIELDS_REQUIRED",
+  "PROFILE_LATIN_LEGAL_NAME_REQUIRED",
+  "PROFILE_GRADE_NOT_OFFERED",
+  "PROFILE_POLICY_CHANGED",
+  "PROFILE_PROGRAM_YEAR_CHANGED",
+  "PROFILE_NO_CURRENT_YEAR",
+]);
 
 /** Grade and graduation share one reference year; participation never determines academics. */
 export function AcademicDetails({
@@ -319,6 +335,16 @@ export function AcademicPanel({
   onSaved?: () => void;
 }) {
   const t = useTranslations("academics");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
+  const localizeError = (err: ClientErrorLike) =>
+    localizeAccountErrorOrFallback(
+      err?.message,
+      locale,
+      formatClientError(err, (key) =>
+        errorRecovery(key.replace(/^errorRecovery\./, "")),
+      ),
+    );
   const format = useFormatter();
   const utils = api.useUtils();
   const router = useRouter();
@@ -440,7 +466,7 @@ export function AcademicPanel({
       )}
       {query.error && (
         <p role="alert" className="text-sm text-red-700">
-          {query.error.message}
+          {localizeError(query.error)}
         </p>
       )}
       {snapshot ? (
@@ -454,9 +480,13 @@ export function AcademicPanel({
             mutation.error?.data?.approvalId
               ? undefined
               : mutation.error?.data?.code === "CONFLICT" &&
-                  !mutation.error.message.startsWith("PROFILE_")
+                  !PROFILE_POLICY_ERROR_KEYS.has(mutation.error.message)
                 ? t("conflict")
-                : mutation.error?.message
+                : PROFILE_POLICY_ERROR_KEYS.has(mutation.error?.message ?? "")
+                  ? mutation.error?.message
+                  : mutation.error
+                    ? localizeError(mutation.error)
+                    : undefined
           }
           errorIsConflict={mutation.error?.data?.code === "CONFLICT"}
           onDismissError={() => mutation.reset?.()}
@@ -570,7 +600,7 @@ export function AcademicPanel({
             )}
             {selfHistory.error && !userId && (
               <p role="alert" className="text-sm text-red-700">
-                {selfHistory.error.message}
+                {localizeError(selfHistory.error)}
               </p>
             )}
             {history?.length === 0 && (

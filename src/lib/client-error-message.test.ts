@@ -26,6 +26,18 @@ describe("client error recovery mapping", () => {
     expect(errorRecoveryKey({ message: "Failed to fetch" })).toBe(
       "errorRecovery.network",
     );
+    expect(
+      errorRecoveryKey({ message: "signal is aborted without reason" }),
+    ).toBe("errorRecovery.network");
+    expect(
+      errorRecoveryKey({ message: "The user aborted a request." }),
+    ).toBe("errorRecovery.network");
+    expect(
+      errorRecoveryKey({ message: "The operation was aborted." }),
+    ).toBe("errorRecovery.network");
+    expect(
+      errorRecoveryKey({ name: "AbortError", message: "aborted" }),
+    ).toBe("errorRecovery.network");
     expect(errorRecoveryKey({ message: "Prisma P2002 unique constraint" })).toBe(
       "errorRecovery.generic",
     );

@@ -6,11 +6,14 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { ProfileDialog } from "./profile-dialog";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
 import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
@@ -157,6 +160,8 @@ function SchoolDepartureEditor({
 }) {
   const t = useTranslations("schoolDeparture");
   const recovery = useTranslations("participantRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const stateInput = { userId };
   const state = api.departure.state.useQuery(stateInput);
   const [selectedAction, setAction] = useState<
@@ -385,7 +390,13 @@ function SchoolDepartureEditor({
   };
   const errorMessage =
     error && !accepted && !conflict && error.message
-      ? error.message
+      ? localizeAccountErrorOrFallback(
+          error.message,
+          locale,
+          formatClientError(error, (key) =>
+            errorRecovery(key.replace(/^errorRecovery\./, "")),
+          ),
+        )
       : undefined;
   const action = retired ? "RETURN" : selectedAction;
   const canReview = retired
@@ -471,7 +482,19 @@ function SchoolDepartureEditor({
     >
       <p>{t("reloadHelp")}</p>
       {(conflict || readFailure) && (
-        <p className="mt-1">{readFailure ? t("readFailed") : error?.message}</p>
+        <p className="mt-1">
+          {readFailure
+            ? t("readFailed")
+            : error?.message
+              ? localizeAccountErrorOrFallback(
+                  error.message,
+                  locale,
+                  formatClientError(error, (key) =>
+                    errorRecovery(key.replace(/^errorRecovery\./, "")),
+                  ),
+                )
+              : null}
+        </p>
       )}
     </InlineNotice>
   ) : state.error || readFailure ? (

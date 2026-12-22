@@ -11,7 +11,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { ProgramCalendarSettings } from "./program-calendar";
+import { NotificationViewport } from "./ui/top-toast";
 
 type Day = {
   date: string;
@@ -940,4 +942,85 @@ it("keeps queued Coordinator holiday edits protected and isolates denied school-
   view.rerender(tree());
   expect(screen.queryByText("2026-11-26")).toBeNull();
   expect(screen.getByText("2026-12-28")).toBeTruthy();
+});
+
+it("renders CalendarEditor queued approvals and localized save errors in-card without duplicate StatusToasts (#1431)", async () => {
+  const conflictMsg = "The tutoring notice changed. Reload before saving.";
+  state.save
+    .mockRejectedValueOnce(
+      Object.assign(new Error(conflictMsg), { data: { code: "CONFLICT" } }),
+    )
+    .mockRejectedValueOnce(new Error("Failed to fetch"))
+    .mockRejectedValueOnce({
+      message: "FORBIDDEN",
+      data: { code: "FORBIDDEN" },
+    })
+    .mockRejectedValueOnce({ data: { approvalId: "cal-approval-1" } });
+
+  render(
+    <NextIntlClientProvider locale="zh" timeZone="Asia/Shanghai" messages={zh}>
+      <NotificationViewport />
+      <ProgramCalendarSettings />
+    </NextIntlClientProvider>,
+  );
+  const toastStack = document.querySelector("[data-toast-stack]")!;
+
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.programCalendar.edit }),
+  );
+  const dialog = screen.getByRole("dialog");
+
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: zh.programCalendar.save }),
+    );
+  });
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(within(dialog).getByRole("alert").textContent).toContain(
+    localizeAccountError(conflictMsg, "zh"),
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    conflictMsg,
+  );
+
+  // Transport error without data.code maps to localized errorRecovery.network.
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: zh.programCalendar.save }),
+    );
+  });
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(within(dialog).getByRole("alert").textContent).toContain(
+    zh.errorRecovery.network,
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    "Failed to fetch",
+  );
+
+  // Non-Error tRPC failure object localizes cleanly without leaking raw tRPC code.
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: zh.programCalendar.save }),
+    );
+  });
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(within(dialog).getByRole("alert").textContent).toContain(
+    localizeAccountError("FORBIDDEN", "zh"),
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    "FORBIDDEN",
+  );
+
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: zh.programCalendar.save }),
+    );
+  });
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(within(dialog).getByText(zh.approvals.queuedBody)).toBeTruthy();
+  expect(
+    within(dialog)
+      .getByRole<HTMLAnchorElement>("link", { name: zh.approvals.viewRequest })
+      .getAttribute("href"),
+  ).toBe("/admin/approvals?request=cal-approval-1");
 });

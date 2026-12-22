@@ -80,7 +80,8 @@ const fixture = vi.hoisted(() => {
     combinedVerified: Date | null;
     locale: "en" | "zh";
     pastTutorUsername: string | null;
-    sendSetupError: { message: string } | null;
+    sendSetupError: { message: string; data?: { code?: string } } | null;
+  assignError: { message: string; data?: { code?: string } } | null;
   } = {
     accountsError: null,
     combinedUserId: "synthetic-combined",
@@ -88,6 +89,7 @@ const fixture = vi.hoisted(() => {
     locale: "en",
     pastTutorUsername: "pasttutor",
     sendSetupError: null,
+  assignError: null,
   };
   return {
     ...navigation,
@@ -449,6 +451,7 @@ vi.mock("~/trpc/react", async () => {
             mutate: fixture.assign,
             mutateAsync: fixture.assign,
             isPending: false,
+            error: fixture.assignError,
           }),
         },
         deleteUser: {
@@ -681,6 +684,7 @@ beforeEach(() => {
   fixture.sendSetup.mockClear();
   fixture.setupSuccess = undefined;
   fixture.sendSetupError = null;
+  fixture.assignError = null;
   fixture.accountsRefetch.mockReset().mockResolvedValue(undefined);
   fixture.targetSelf = false;
   fixture.targetRole = "ADMIN";
@@ -967,7 +971,7 @@ it.each(["second-source", null])(
     directoryArrival("synthetic-tutor");
     const page = mount();
     const opener = screen.getByRole("button", {
-      name: "View user details for Combined account",
+      name: "View User Details for Combined account",
     });
     opener.focus();
     fireEvent.click(opener);
@@ -1008,7 +1012,7 @@ it.each(["second-source", null])(
       );
       fireEvent.click(
         screen.getByRole("button", {
-          name: "View user details for Other source",
+          name: "View User Details for Other source",
         }),
       );
       expect(
@@ -2598,5 +2602,57 @@ it("forwards expectedProfileVersion: 0 on suspendUser when version is 0 (#1274)"
       reason: "Initial review",
       expectedProfileVersion: 0,
     }),
+  );
+});
+
+it("localizes sendSetup, decideAppeal, and assignUsername errors in zh instead of raw English or tRPC codes", () => {
+  fixture.locale = "zh";
+  fixture.sendSetupError = {
+    message: "Email delivery is unavailable.",
+    data: { code: "INTERNAL_SERVER_ERROR" },
+  };
+  fixture.assignError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  fixture.decisionError = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  fixture.appeals = [
+    {
+      id: "appeal-1",
+      name: "Student One",
+      message: "Please review my suspension.",
+      affiliation: "STUDENT",
+      createdAt: new Date("2026-09-01T00:00:00Z"),
+      userId: "student-1",
+      restriction: {
+        suspendedAt: new Date("2026-08-30T00:00:00Z"),
+        reason: "Missed sessions",
+        authorityRevision: 1,
+      },
+    },
+  ];
+  mount();
+  const initialAlerts = screen
+    .getAllByRole("alert")
+    .map((el) => el.textContent ?? "");
+  expect(initialAlerts).toContain("邮件发送服务暂不可用。");
+  expect(initialAlerts).toContain("你没有权限执行此操作。");
+  expect(initialAlerts.join(" ")).not.toContain("Email delivery is unavailable");
+  expect(initialAlerts.join(" ")).not.toContain("FORBIDDEN");
+
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: zhMessages.admin.users.appeals.review,
+    }),
+  );
+  const dialogAlerts = screen
+    .getAllByRole("alert")
+    .map((el) => el.textContent ?? "");
+  expect(dialogAlerts).toContain("内容自加载以来已变更，请刷新后重试。");
+  expect(dialogAlerts.join(" ")).not.toContain(
+    "This changed since you loaded it",
   );
 });

@@ -14,7 +14,13 @@ import {
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import {
@@ -42,6 +48,16 @@ export function QualificationRequests({
   const t = useTranslations("qualificationRequests");
   const recovery = useTranslations("participantRecovery");
   const validationText = useTranslations("formValidation");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
+  const localizeError = (err: ClientErrorLike) =>
+    localizeAccountErrorOrFallback(
+      err?.message,
+      locale,
+      formatClientError(err, (key) =>
+        errorRecovery(key.replace(/^errorRecovery\./, "")),
+      ),
+    );
   const { containerRef, attempted, markAttempted, resetValidation } =
     useFormValidation<HTMLFormElement>();
   const format = useFormatter();
@@ -187,7 +203,7 @@ export function QualificationRequests({
       )}
       {query.error && (
         <div role="alert" className="mt-3">
-          <p>{query.error.message}</p>
+          <p>{localizeError(query.error)}</p>
           <button
             className="btn-secondary mt-2 min-h-11 max-w-full whitespace-normal lg:min-h-9"
             onClick={() => void query.refetch()}
@@ -329,7 +345,7 @@ export function QualificationRequests({
               announcement="alert"
               onDismiss={() => submit.reset?.()}
             >
-              {submit.error.message}
+              {localizeError(submit.error)}
             </StatusToast>
           )}
           {submit.isSuccess && (
@@ -382,7 +398,7 @@ export function QualificationRequests({
               announcement="alert"
               onDismiss={() => recall.reset?.()}
             >
-              {recall.error.message}
+              {localizeError(recall.error)}
             </StatusToast>
           )}
           {recall.isSuccess && (

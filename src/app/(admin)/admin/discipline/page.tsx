@@ -21,7 +21,10 @@ import { getQueryKey } from "@trpc/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError, type ClientErrorLike } from "~/lib/client-error-message";
 import { disciplineStanding } from "~/lib/discipline";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { NativeDisclosureIcon } from "~/app/_components/icons";
 import {
   DisciplineCardIndicator,
@@ -70,13 +73,14 @@ function PendingCard({
 }) {
   const programFormat = useFormatter();
   const t = useTranslations();
+  const locale = useSafeLocale();
   const interventions = useTranslations("admin.interventions");
   const readOnly = useReadOnly();
   const utils = api.useUtils();
   const actionReview = useActionReview();
   const [note, setNote] = useState("");
   const [expectedUpdatedAt, setExpectedUpdatedAt] = useState(card.updatedAt);
-  const [reloadError, setReloadError] = useState<string | null>(null);
+  const [reloadError, setReloadError] = useState<ClientErrorLike>(null);
   const [reloading, setReloading] = useState(false);
   const reloadPending = useRef(false);
   const submitting = useRef(false);
@@ -260,7 +264,11 @@ function PendingCard({
           </p>
         ) : (
           <p role="alert" className="mt-1 text-sm text-red-600">
-            {review.error.message}
+            {localizeAccountErrorOrFallback(
+              review.error.message,
+              locale,
+              formatClientError(review.error, t),
+            )}
           </p>
         ))}
       {!readOnly &&
@@ -292,9 +300,9 @@ function PendingCard({
                 }
               } catch (error) {
                 setReloadError(
-                  error instanceof Error
-                    ? error.message
-                    : t("uiPatterns.loadFailed"),
+                  error && typeof error === "object"
+                    ? error
+                    : { message: t("uiPatterns.loadFailed") },
                 );
               } finally {
                 reloadPending.current = false;
@@ -307,7 +315,13 @@ function PendingCard({
         )}
       {!readOnly && reloadError && (
         <p role="alert" className="mt-1 text-sm text-red-600">
-          {reloadError}
+          {reloadError.message === t("uiPatterns.loadFailed")
+            ? reloadError.message
+            : localizeAccountErrorOrFallback(
+                reloadError.message,
+                locale,
+                formatClientError(reloadError, t),
+              )}
         </p>
       )}
     </div>

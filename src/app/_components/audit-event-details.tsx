@@ -6,6 +6,9 @@ import { getQueryKey } from "@trpc/react-query";
 import Link from "next/link";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 import {
   evidenceChildPath,
   recordedEvidenceDiff,
@@ -535,6 +538,7 @@ export function AuditEventDetails({ id }: { id: string }) {
 function AuditEventDetailsReader({ id }: { id: string }) {
   const t = useTranslations("auditEventDetails");
   const vocabulary = useTranslations();
+  const locale = useSafeLocale();
   const kinds = useTranslations("auditFilters.kinds");
   const format = useFormatter();
   const queryClient = useQueryClient();
@@ -587,7 +591,11 @@ function AuditEventDetailsReader({ id }: { id: string }) {
   if (!event) {
     return query.error ? (
       <StatePanel kind="error" title={t("loadFailed")} action={retry}>
-        {query.error.message}
+        {localizeAccountErrorOrFallback(
+          query.error.message,
+          locale,
+          formatClientError(query.error, vocabulary),
+        )}
       </StatePanel>
     ) : (
       <StatePanel kind="loading" title={t("loading")} />

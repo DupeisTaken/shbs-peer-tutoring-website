@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import messages from "../../../../messages/en.json";
+import zhMessages from "../../../../messages/zh.json";
 import { QualificationRequests } from "./qualification-requests";
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   resetSubmit: vi.fn(),
   retry: vi.fn(),
   error: false,
+  errorMessage: "",
   loading: false,
   status: "REJECTED",
   extraStatuses: [] as string[],
@@ -64,7 +66,11 @@ vi.mock("~/trpc/react", () => ({
       mine: {
         useQuery: () => ({
           isLoading: mocks.loading,
-          error: mocks.error ? { message: "Synthetic loading error" } : null,
+          error: mocks.error
+            ? {
+                message: mocks.errorMessage || "Synthetic loading error",
+              }
+            : null,
           refetch: mocks.retry,
           data:
             mocks.loading || mocks.error
@@ -121,6 +127,7 @@ beforeEach(() => {
   };
   mocks.submitPending = false;
   mocks.error = false;
+  mocks.errorMessage = "";
   mocks.loading = false;
   mocks.status = "REJECTED";
   mocks.extraStatuses = [];
@@ -507,4 +514,37 @@ it("never collapses pending requirements with completed history", () => {
     screen.getAllByRole("button", { name: "Recall request" }),
   ).toHaveLength(2);
   expect(screen.queryByText("History REJECTED")).toBeNull();
+});
+
+it("localizes query and recall errors in zh instead of raw English or tRPC codes", () => {
+  mocks.error = true;
+  mocks.errorMessage = "INTERNAL_SERVER_ERROR";
+  const view = render(
+    <NextIntlClientProvider
+      locale="zh"
+      timeZone="Asia/Shanghai"
+      messages={zhMessages}
+    >
+      <QualificationRequests active />
+    </NextIntlClientProvider>,
+  );
+  const queryAlert = screen.getByRole("alert").textContent ?? "";
+  expect(queryAlert).toContain("暂时无法完成该请求");
+  expect(queryAlert).not.toContain("INTERNAL_SERVER_ERROR");
+
+  mocks.error = false;
+  mocks.errorMessage = "";
+  mocks.recallError = "You already have an open request.";
+  view.rerender(
+    <NextIntlClientProvider
+      locale="zh"
+      timeZone="Asia/Shanghai"
+      messages={zhMessages}
+    >
+      <QualificationRequests active />
+    </NextIntlClientProvider>,
+  );
+  const recallAlert = screen.getByRole("alert").textContent ?? "";
+  expect(recallAlert).toContain("你已有一条未处理的申请。");
+  expect(recallAlert).not.toContain("open request");
 });

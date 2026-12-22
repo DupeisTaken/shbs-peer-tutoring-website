@@ -1162,6 +1162,55 @@ it("formats 00:00 and 23:59 boundaries and falls back to exact recorded numbers 
   expect(fractionalSummary.queryByText(/01:30\.5/)).toBeNull();
 });
 
+it("localizes raw tRPC query errors in non-English locales", () => {
+  mocks.query.mockReturnValue({
+    ...result(undefined, {
+      message: "INTERNAL_SERVER_ERROR",
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    }),
+    data: undefined,
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider
+        locale="zh"
+        timeZone="Asia/Shanghai"
+        messages={zh}
+      >
+        <AuditEventDetails id="event-1" />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toContain("暂时无法完成该请求");
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "INTERNAL_SERVER_ERROR",
+  );
+
+  mocks.query.mockReturnValue({
+    ...result(undefined, {
+      message: "Failed to fetch",
+    }),
+    data: undefined,
+  });
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <NextIntlClientProvider
+        locale="zh"
+        timeZone="Asia/Shanghai"
+        messages={zh}
+      >
+        <AuditEventDetails id="event-1" />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    zh.errorRecovery.network,
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "Failed to fetch",
+  );
+});
+
 it.each([
   {
     locale: "en",

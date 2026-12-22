@@ -11,6 +11,7 @@ import {
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../../../messages/en.json";
+import zh from "../../../../../messages/zh.json";
 import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { createTestQueryClient } from "~/test/query-client";
 
@@ -32,7 +33,13 @@ type UpdateError = {
   data?: { code?: string; approvalId?: string };
 };
 
-type UpdateMode = "succeed" | "conflict" | "notFound" | "queued" | "noop";
+type UpdateMode =
+  | "succeed"
+  | "conflict"
+  | "notFound"
+  | "queued"
+  | "error"
+  | "noop";
 
 type MockState = {
   announcementsData: (typeof DEFAULT_ANNOUNCEMENT)[];
@@ -43,7 +50,10 @@ type MockState = {
   updateMode: UpdateMode;
   updateMutate: ReturnType<typeof vi.fn<(input: unknown) => void>>;
   updateReset: ReturnType<typeof vi.fn<() => void>>;
+  createPending: boolean;
+  createError: UpdateError | null;
   createMutate: ReturnType<typeof vi.fn<(input: unknown) => void>>;
+  createReset: ReturnType<typeof vi.fn<() => void>>;
   deleteMutateAsync: ReturnType<
     typeof vi.fn<(input: unknown) => Promise<unknown>>
   >;
@@ -76,7 +86,10 @@ const state = vi.hoisted(
     updateMode: "succeed",
     updateMutate: vi.fn<(input: unknown) => void>(),
     updateReset: vi.fn<() => void>(),
+    createPending: false,
+    createError: null,
     createMutate: vi.fn<(input: unknown) => void>(),
+    createReset: vi.fn<() => void>(),
     deleteMutateAsync: vi.fn<(input: unknown) => Promise<unknown>>(),
     invalidateAnnouncements: vi.fn<() => Promise<unknown>>(),
     invalidateTutorAnnouncements: vi.fn<() => Promise<unknown>>(),
@@ -125,10 +138,12 @@ vi.mock("~/trpc/react", () => ({
       },
       createAnnouncement: {
         useMutation: (opts?: { onSuccess?: () => Promise<void> | void }) => ({
-          isPending: false,
-          error: null,
+          isPending: state.createPending,
+          error: state.createError,
+          reset: state.createReset,
           mutate: (input: unknown) => {
             state.createMutate(input);
+            if (state.createError) return;
             void opts?.onSuccess?.();
           },
         }),
@@ -196,11 +211,12 @@ vi.mock("~/trpc/react", () => ({
 
 import AnnouncementsPage from "./page";
 
-function mount(readOnly = false) {
+function mount(readOnly = false, locale: "en" | "zh" = "en") {
   const client = createTestQueryClient();
+  const messages = locale === "zh" ? zh : en;
   const renderTree = () => (
     <QueryClientProvider client={client}>
-      <NextIntlClientProvider locale="en" timeZone="UTC" messages={en}>
+      <NextIntlClientProvider locale={locale} timeZone="UTC" messages={messages}>
         <ReadOnlyProvider value={readOnly}>
           <AnnouncementsPage />
         </ReadOnlyProvider>
@@ -225,6 +241,11 @@ beforeEach(() => {
   state.updateMode = "succeed";
   state.updateReset.mockReset().mockImplementation(() => {
     state.updateError = null;
+  });
+  state.createPending = false;
+  state.createError = null;
+  state.createReset.mockReset().mockImplementation(() => {
+    state.createError = null;
   });
   state.invalidateAnnouncements.mockResolvedValue(undefined);
   state.invalidateTutorAnnouncements.mockResolvedValue(undefined);
@@ -929,4 +950,122 @@ it("keeps reloaded baseline even before parent prop updates, clears reloadFailed
       name: en.profileCompletion.reload,
     }).disabled,
   ).toBe(true);
+});
+
+it("clears stale create errors, queued-approval notices, and validation markers on close/reopen while retaining draft (#1430)", () => {
+  const view = mount();
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.create }),
+  );
+  const dialog = screen.getByRole("dialog");
+
+  // Trigger validation errors, then type draft and simulate server error.
+  fireEvent.click(
+    within(dialog).getByRole("button", {
+      name: en.admin.announcements.new.broadcast,
+    }),
+  );
+  expect(
+    within(dialog).getByText(en.formValidation.titleRequired),
+  ).toBeTruthy();
+
+  fireEvent.change(
+    within(dialog).getByLabelText(en.admin.announcements.new.titlePlaceholder),
+    { target: { value: "Retained title" } },
+  );
+  state.createError = { message: "Server unavailable" };
+  view.rerenderPage();
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "Server unavailable",
+  );
+
+  // Close clears mutation error and validation state; reopen keeps the draft clean.
+  fireEvent.click(within(dialog).getByRole("button", { name: en.common.close }));
+  expect(state.createReset).toHaveBeenCalled();
+  view.rerenderPage();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.create }),
+  );
+  const reopened = screen.getByRole("dialog");
+  expect(
+    within(reopened).getByLabelText<HTMLInputElement>(
+      en.admin.announcements.new.titlePlaceholder,
+    ).value,
+  ).toBe("Retained title");
+  expect(within(reopened).queryByRole("alert")).toBeNull();
+  expect(
+    within(reopened).queryByText(en.formValidation.titleRequired),
+  ).toBeNull();
+
+  // Queued approval notice clears across close/reopen as well.
+  state.createError = {
+    message: "ApprovalQueued:appr-ann-99",
+    data: { code: "PRECONDITION_FAILED", approvalId: "appr-ann-99" },
+  };
+  view.rerenderPage();
+  expect(within(reopened).getByText(en.approvals.queuedBody)).toBeTruthy();
+
+  fireEvent.click(
+    within(reopened).getByRole("button", { name: en.common.close }),
+  );
+  view.rerenderPage();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.admin.announcements.create }),
+  );
+  const reopenedAfterQueue = screen.getByRole("dialog");
+  expect(
+    within(reopenedAfterQueue).queryByText(en.approvals.queuedBody),
+  ).toBeNull();
+});
+
+it("localizes create.error and update.error in zh instead of rendering raw English or tRPC codes (#1430)", () => {
+  state.updateError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  const view = mount(false, "zh");
+  expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
+  expect(screen.getByRole("alert").textContent).not.toContain("FORBIDDEN");
+
+  state.updateError = {
+    message: "Raw English update failure",
+    data: { code: "BAD_REQUEST" },
+  };
+  view.rerenderPage();
+  expect(screen.getByRole("alert").textContent).toBe(
+    zh.errorRecovery.badRequest,
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "Raw English update failure",
+  );
+
+  // Create modal error localization in zh
+  state.updateError = null;
+  view.rerenderPage();
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.admin.announcements.create }),
+  );
+  const dialog = screen.getByRole("dialog");
+  state.createError = {
+    message: "UNAUTHORIZED",
+    data: { code: "UNAUTHORIZED" },
+  };
+  view.rerenderPage();
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "请重新登录以继续。",
+  );
+
+  state.createError = {
+    message: "Select at least one announcement recipient.",
+    data: { code: "BAD_REQUEST" },
+  };
+  view.rerenderPage();
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    zh.errorRecovery.badRequest,
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    "Select at least one announcement recipient.",
+  );
 });

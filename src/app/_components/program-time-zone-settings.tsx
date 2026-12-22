@@ -7,12 +7,16 @@ import { useLocale, useTranslations } from "next-intl";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { Button } from "./ui/button";
 import { api } from "~/trpc/react";
 import { isProgramTimeZone, programDateTimeInput } from "~/lib/program-time";
 import { programTimeZoneLabel } from "~/lib/program-time-zone-label";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 
@@ -24,6 +28,8 @@ export function ProgramTimeZoneSettings() {
   const queryClient = useContext(QueryClientContext);
   const t = useTranslations("programTimeZone");
   const common = useTranslations("uiPatterns");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const [generation, setGeneration] = useState(0);
   const [saveRefreshFailed, setSaveRefreshFailed] = useState(false);
   const denied = useSessionAccessDenied({
@@ -45,6 +51,17 @@ export function ProgramTimeZoneSettings() {
       exact: false,
     });
   }, [denied, queryClient]);
+  const queryErrorMessage = settings.error
+    ? localizeAccountErrorOrFallback(
+        settings.error.message,
+        locale,
+        formatClientError(settings.error, (key) =>
+          errorRecovery(key.replace(/^errorRecovery\./, "")),
+        ),
+      )
+    : denied
+      ? errorRecovery("forbidden")
+      : common("loadFailed");
   if (denied || ((settings.error || settings.isSuccess) && !settings.data))
     return (
       <StatePanel
@@ -59,7 +76,7 @@ export function ProgramTimeZoneSettings() {
           </Button>
         }
       >
-        {settings.error?.message ?? common("loadFailed")}
+        {queryErrorMessage}
       </StatePanel>
     );
   if (!settings.data) return <StatePanel kind="loading" title={t("loading")} />;
@@ -79,7 +96,7 @@ export function ProgramTimeZoneSettings() {
             </Button>
           }
         >
-          {settings.error.message}
+          {queryErrorMessage}
         </InlineNotice>
       )}
       {/* Background recovery retains the draft; only an explicit successful reload adopts new evidence. */}
@@ -119,6 +136,7 @@ export function TimeZoneEditor({
   const profile = useTranslations("profilePolicy");
   const common = useTranslations("uiPatterns");
   const recovery = useTranslations("managementRecovery");
+  const errorRecovery = useTranslations("errorRecovery");
   const router = useRouter();
   const locale = useLocale();
   const utils = api.useUtils();
@@ -206,6 +224,7 @@ export function TimeZoneEditor({
             setZone(e.target.value);
             setConfirmed(false);
             setSaved(false);
+            if (save.error) save.reset?.();
           }}
         >
           <option value="UTC">
@@ -342,14 +361,18 @@ export function TimeZoneEditor({
         <p className="muted">{t("readOnly")}</p>
       )}
       {save.error?.data?.approvalId && (
-        <StatusToast tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </StatusToast>
+        <QueuedApprovalNotice approvalId={save.error.data.approvalId} />
       )}
       {save.error && !save.error.data?.approvalId && (
-        <StatusToast tone="error" announcement="alert">
-          {save.error.message}
-        </StatusToast>
+        <InlineNotice tone="error" announcement="alert">
+          {localizeAccountErrorOrFallback(
+            save.error.message,
+            locale,
+            formatClientError(save.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
+        </InlineNotice>
       )}
       {saved && (
         <StatusToast tone="success" announcement="status">

@@ -2342,6 +2342,11 @@ describe("8. Client & account error localization + tRPC validation summary (79be
       "NETWORKERROR when attempting to fetch resource",
       "Load Failed",
       "network request failed: timeout",
+      "signal is aborted without reason",
+      "The user aborted a request.",
+      "The operation was aborted.",
+      "Fetch is aborted",
+      "AbortError",
     ] as const;
 
     fc.assert(
@@ -2380,7 +2385,7 @@ describe("8. Client & account error localization + tRPC validation summary (79be
           .string({ maxLength: 40 })
           .filter(
             (msg) =>
-              !/failed to fetch|networkerror|load failed|network request failed/i.test(
+              !/failed to fetch|networkerror|load failed|network request failed|signal is aborted|aborted without reason|the user aborted a request|operation was aborted|fetch is aborted|aborterror/i.test(
                 msg,
               ),
           ),

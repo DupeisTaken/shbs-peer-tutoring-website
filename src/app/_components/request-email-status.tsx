@@ -1,6 +1,7 @@
 "use client";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   type Dispatch,
@@ -10,6 +11,7 @@ import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { FieldRequirement } from "./field-requirement";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useDialogPending } from "./ui/modal";
@@ -73,7 +75,15 @@ export function RequestEmailStatus({
 }) {
   const t = useTranslations("requestEmail"),
     common = useTranslations("common"),
+    validation = useTranslations("formValidation"),
     format = useFormatter();
+  const declineReasonErrorId = useId();
+  const {
+    formRef: appealFormRef,
+    attempted: declineAttempted,
+    markAttempted: markDeclineAttempted,
+    resetValidation: resetDeclineValidation,
+  } = useFormValidation<HTMLFormElement>();
   const { idle, hidden } = useUserActivityState();
   const sourceKey = `${source.kind}:${source.id}`;
   const backoffRef = useRef<{
@@ -119,7 +129,11 @@ export function RequestEmailStatus({
   const inactive = idle || hidden;
   const wasInactiveRef = useRef(inactive);
   const deliveryStatus = status.data?.status;
+  const appealId = status.data?.requestAppeal?.id;
   const refetchStatus = status.refetch;
+  useEffect(() => {
+    resetDeclineValidation();
+  }, [appealId, resetDeclineValidation]);
   useEffect(() => {
     const wasInactive = wasInactiveRef.current;
     wasInactiveRef.current = inactive;
@@ -226,6 +240,7 @@ export function RequestEmailStatus({
       // read permits a later distinct action; it never repeats the accepted write.
       setNeedsRead(true);
       setOutcome(nextOutcome);
+      if (kind === "decline") resetDeclineValidation();
       await refresh(kind === "decline");
     } catch {
       setWriteFailed(kind);
@@ -253,11 +268,35 @@ export function RequestEmailStatus({
         reviewVersion: fresh.reviewVersion,
         reason: "",
       });
+      resetDeclineValidation();
     } catch {
       /* Retain the old draft/version until an explicit read succeeds. */
     } finally {
       setReading(false);
     }
+  }
+  const declineReasonInvalid =
+    declineAttempted && !staleDraft && !(decisionDraft?.reason ?? "").trim();
+  function submitDecline() {
+    if (
+      admitted.current ||
+      needsRead ||
+      reading ||
+      busy ||
+      denied ||
+      status.error ||
+      !canApply ||
+      staleDraft ||
+      source.kind === "survey" ||
+      !appeal
+    )
+      return;
+    if (!decisionDraft?.reason.trim()) {
+      markDeclineAttempted();
+      return;
+    }
+    resetDeclineValidation();
+    void mutate("decline");
   }
   const retryEligible =
     data &&
@@ -384,51 +423,62 @@ export function RequestEmailStatus({
             source.kind !== "survey" &&
             appeal.status === "PENDING" &&
             appeal.notice.requestVersion === data.requestVersion && (
-              <fieldset
-                disabled={busy || needsRead || !!status.error || staleDraft}
-                aria-busy={busy}
-                className="min-w-0 space-y-3"
+              <form
+                ref={appealFormRef}
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  submitDecline();
+                }}
               >
-                <div className="space-y-1">
-                  <label
-                    className="label"
-                    htmlFor={`appeal-decline-${appeal.id}`}
-                  >
-                    {t("decisionReason")}
-                    <FieldRequirement state="required" />
-                  </label>
-                  <textarea
-                    id={`appeal-decline-${appeal.id}`}
-                    className="input min-h-24 w-full"
-                    required
-                    maxLength={1000}
-                    value={decisionDraft?.reason ?? ""}
-                    onChange={(event) =>
-                      setDecisionDraft((old) => ({
-                        appealId: old?.appealId ?? appeal.id,
-                        reviewVersion:
-                          old?.reviewVersion ?? appeal.reviewVersion,
-                        reason: event.target.value,
-                      }))
-                    }
-                  />
-                </div>
-                <Button
-                  variant="danger"
-                  size="compact"
-                  disabled={
-                    busy ||
-                    reading ||
-                    needsRead ||
-                    !!status.error ||
-                    staleDraft ||
-                    !decisionDraft?.reason.trim()
-                  }
-                  onClick={() => void mutate("decline")}
+                <fieldset
+                  disabled={busy || needsRead || !!status.error || staleDraft}
+                  aria-busy={busy}
+                  className="min-w-0 space-y-3"
                 >
-                  {t("decline")}
-                </Button>
-              </fieldset>
+                  <div className="space-y-1">
+                    <label
+                      className="label"
+                      htmlFor={`appeal-decline-${appeal.id}`}
+                    >
+                      {t("decisionReason")}
+                      <FieldRequirement state="required" />
+                    </label>
+                    <textarea
+                      id={`appeal-decline-${appeal.id}`}
+                      className="input min-h-24 w-full"
+                      required
+                      maxLength={1000}
+                      value={decisionDraft?.reason ?? ""}
+                      aria-invalid={declineReasonInvalid || undefined}
+                      aria-describedby={
+                        declineReasonInvalid ? declineReasonErrorId : undefined
+                      }
+                      onChange={(event) =>
+                        setDecisionDraft((old) => ({
+                          appealId: old?.appealId ?? appeal.id,
+                          reviewVersion:
+                            old?.reviewVersion ?? appeal.reviewVersion,
+                          reason: event.target.value,
+                        }))
+                      }
+                    />
+                    <FieldError id={declineReasonErrorId}>
+                      {declineReasonInvalid ? validation("enterReason") : null}
+                    </FieldError>
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="danger"
+                    size="compact"
+                    disabled={
+                      busy || reading || needsRead || !!status.error || staleDraft
+                    }
+                  >
+                    {t("decline")}
+                  </Button>
+                </fieldset>
+              </form>
             )}
         </div>
       )}

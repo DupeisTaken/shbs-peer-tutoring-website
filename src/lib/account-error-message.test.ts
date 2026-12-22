@@ -1,5 +1,10 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { LOCALES } from "~/i18n/config";
+import {
+  ACCOUNT_ERROR_CATALOG,
+  SUPPORTED_ACCOUNT_ERROR_LOCALES,
+} from "./account-error-catalog";
 import {
   isEnglishErrorLocale,
   isKnownLocalizedAccountError,
@@ -2422,5 +2427,335 @@ describe("localizeAccountError", () => {
         "zh",
       ),
     ).toBe("请修正标记的栏位：请填写备注说明。");
+  });
+
+  it("maintains full 7-non-English-locale parity across every ACCOUNT_ERROR_CATALOG entry", () => {
+    expect([...SUPPORTED_ACCOUNT_ERROR_LOCALES].sort()).toEqual(
+      [...NON_ENGLISH_LOCALES].sort(),
+    );
+
+    for (const [key, entry] of Object.entries(ACCOUNT_ERROR_CATALOG)) {
+      for (const locale of SUPPORTED_ACCOUNT_ERROR_LOCALES) {
+        const value = entry[locale];
+        expect(value, `${locale}: ${key}`).toBeTypeOf("string");
+        expect(value.trim().length, `${locale}: ${key}`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("localizes every public-signup, participant/account, interview, and CMS/i18n CAS server error across all 8 locales (#1436)", () => {
+    const routerBackedEntries: ReadonlyArray<{
+      router: string;
+      english: string;
+      zh: string;
+    }> = [
+      // viewer.ts
+      {
+        router: "viewer.ts",
+        english: "Viewer registration is currently closed.",
+        zh: "观察员注册当前已关闭。",
+      },
+      {
+        router: "viewer.ts",
+        english:
+          "Email verification is temporarily unavailable. Contact the program team.",
+        zh: "邮箱验证服务暂不可用，请联系项目团队。",
+      },
+      {
+        router: "viewer.ts",
+        english: "That verification code is invalid or has expired.",
+        zh: "该验证码无效或已过期。",
+      },
+      // application.ts
+      {
+        router: "application.ts",
+        english:
+          "Tutor recruitment is currently closed. You can still preview the form.",
+        zh: "辅导伙伴招募当前已关闭，你仍可预览表单。",
+      },
+      {
+        router: "application.ts",
+        english: "The team must publish the tutor policy before signup opens.",
+        zh: "团队必须先发布辅导伙伴协议，才能开放报名。",
+      },
+      {
+        router: "application.ts",
+        english: "The policy changed. Reload and accept the current policy.",
+        zh: "协议已变更，请重新加载并同意当前协议。",
+      },
+      {
+        router: "application.ts",
+        english:
+          "Tell us how to reach you. Reload the form if settings changed.",
+        zh: "请填写你的联系方式。如果表单设置已变更，请重新加载表单。",
+      },
+      {
+        router: "application.ts",
+        english:
+          "Complete required subject selections. Reload the form if settings changed.",
+        zh: "请完成必填的科目选择。如果表单设置已变更，请重新加载表单。",
+      },
+      {
+        router: "application.ts",
+        english: "Duplicate subject selected.",
+        zh: "选择了重复的科目。",
+      },
+      {
+        router: "application.ts",
+        english: "Invalid subject selection.",
+        zh: "所选科目无效。",
+      },
+      {
+        router: "application.ts",
+        english:
+          "Complete required qualification answers. Reload the form if settings changed.",
+        zh: "请完成必填的辅导资格说明。如果表单设置已变更，请重新加载表单。",
+      },
+      {
+        router: "application.ts",
+        english:
+          "Tutoring access is currently restricted. Ask Head to review your account.",
+        zh: "你的辅导伙伴权限当前受限，请联系负责人审核你的账号。",
+      },
+      {
+        router: "application.ts",
+        english:
+          "You are already an active tutor. Request additional subjects from your dashboard.",
+        zh: "你已经是活跃的辅导伙伴，请前往仪表板申请新增辅导科目。",
+      },
+      // registration.ts
+      {
+        router: "registration.ts",
+        english:
+          "Email verification is temporarily unavailable. Contact the program team.",
+        zh: "邮箱验证服务暂不可用，请联系项目团队。",
+      },
+      {
+        router: "registration.ts",
+        english: "This registration code changed. Please try again.",
+        zh: "此注册码已变更，请重试。",
+      },
+      {
+        router: "registration.ts",
+        english: "Verify your email before finishing.",
+        zh: "完成前请先验证你的邮箱。",
+      },
+      {
+        router: "registration.ts",
+        english: "This code is tied to a different email address.",
+        zh: "此注册码已绑定其他邮箱地址。",
+      },
+      {
+        router: "registration.ts",
+        english: "That code expired. Request a new one.",
+        zh: "验证码已过期，请重新获取。",
+      },
+      {
+        router: "registration.ts",
+        english: "Send yourself a verification code first.",
+        zh: "请先向自己发送验证码。",
+      },
+      // account.ts
+      {
+        router: "account.ts",
+        english:
+          "Too many membership requests. Please wait before trying again.",
+        zh: "成员身份申请次数过多，请稍候再试。",
+      },
+      // departure.ts
+      {
+        router: "departure.ts",
+        english: "Viewer accounts cannot submit school departure requests.",
+        zh: "观察员账号无法提交离校申请。",
+      },
+      {
+        router: "departure.ts",
+        english: "Too many departure requests. Try again later.",
+        zh: "离校申请次数过多，请稍后再试。",
+      },
+      // tutor.ts
+      {
+        router: "tutor.ts",
+        english:
+          "This interview changed since you loaded it. Reload and try again.",
+        zh: "此面试信息自加载以来已变更，请重新加载后重试。",
+      },
+      {
+        router: "tutor.ts",
+        english:
+          "Only subjects requested on this application can be confirmed during interview approval.",
+        zh: "面试批准时仅可确认此申请中所申请的科目。",
+      },
+      // qualification-application.ts
+      {
+        router: "qualification-application.ts",
+        english: "Select at least one actual interview attendee.",
+        zh: "请至少选择一位实际参加面试的成员。",
+      },
+      {
+        router: "qualification-application.ts",
+        english:
+          "Retained service requires approval and the recorded completion evidence.",
+        zh: "保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
+      },
+      // home.ts
+      {
+        router: "home.ts",
+        english: "This news post changed. Reload before saving.",
+        zh: "此项目动态已变更，保存前请先重新加载。",
+      },
+      {
+        router: "home.ts",
+        english: "This landing section changed. Reload before saving.",
+        zh: "此首页板块已变更，保存前请先重新加载。",
+      },
+      {
+        router: "home.ts",
+        english: "Landing sections changed. Reload before reordering.",
+        zh: "首页板块已变更，重新排序前请先重新加载。",
+      },
+      {
+        router: "home.ts",
+        english: "The page layout changed. Reload before saving.",
+        zh: "页面布局已变更，保存前请先重新加载。",
+      },
+      {
+        router: "home.ts",
+        english: "This custom page changed. Reload before saving.",
+        zh: "此自定义页面已变更，保存前请先重新加载。",
+      },
+      {
+        router: "home.ts",
+        english: "Custom pages changed. Reload before reordering.",
+        zh: "自定义页面已变更，重新排序前请先重新加载。",
+      },
+      {
+        router: "home.ts",
+        english: "Use lowercase letters, numbers and hyphens.",
+        zh: "请仅使用小写字母、数字和连字符。",
+      },
+      // i18n.ts
+      {
+        router: "i18n.ts",
+        english: "Language visibility changed. Reload and try again.",
+        zh: "语言可见性已变更，请重新加载后重试。",
+      },
+      {
+        router: "i18n.ts",
+        english: "Languages changed. Reload before reordering.",
+        zh: "语言列表已变更，重新排序前请先重新加载。",
+      },
+      {
+        router: "i18n.ts",
+        english: "Duplicate language code.",
+        zh: "语言代码重复。",
+      },
+      // interview-management.ts
+      {
+        router: "interview-management.ts",
+        english:
+          "Your current management authority changed. Reload before correcting interview service.",
+        zh: "你当前的管理权限已变更，更正面试服务时数前请先重新加载。",
+      },
+      {
+        router: "interview-management.ts",
+        english:
+          "A recalled request cannot receive interview completion or credit.",
+        zh: "已撤回的申请无法记录面试完成信息或服务时数。",
+      },
+    ];
+
+    const routerSourceCache = new Map<string, string>();
+    const readRouter = (filename: string): string => {
+      const cached = routerSourceCache.get(filename);
+      if (cached !== undefined) return cached;
+      const source = readFileSync(
+        new URL(`../server/api/routers/${filename}`, import.meta.url),
+        "utf8",
+      );
+      routerSourceCache.set(filename, source);
+      return source;
+    };
+
+    const zhGlossaryForbidden =
+      /您|账户|载入|服务时长|巡视|结对|导师|辅导员|学员|授课|在职|\bHEAD\b/;
+
+    for (const { router, english, zh: expectedZh } of routerBackedEntries) {
+      // Every entry must match the exact literal present in its owning router.
+      expect(readRouter(router), `${router} contains "${english}"`).toContain(
+        JSON.stringify(english),
+      );
+      expect(Object.hasOwn(ACCOUNT_ERROR_CATALOG, english), english).toBe(true);
+      expect(expectedZh, `zh glossary: ${english}`).not.toMatch(
+        zhGlossaryForbidden,
+      );
+
+      expect(localizeAccountError(english, "en")).toBe(english);
+      expect(localizeAccountError(english, "en-US")).toBe(english);
+      expect(localizeAccountError(english, "zh")).toBe(expectedZh);
+      expect(localizeAccountError(english, "zh-CN")).toBe(expectedZh);
+
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(english, locale);
+        expect(localized, `${locale}: ${english}`).not.toBe(english);
+        expect(localized.trim().length, `${locale}: ${english}`).toBeGreaterThan(
+          0,
+        );
+        expect(localizeAccountError(english, `${locale}-XX`)).toBe(localized);
+        expect(localizeAccountError(localized, locale)).toBe(localized);
+        expect(isKnownLocalizedAccountError(localized, locale)).toBe(true);
+        expect(
+          localizeAccountErrorOrFallback(english, locale, "fallback"),
+          `${locale}: no fallback for ${english}`,
+        ).toBe(localized);
+        expect(
+          localizeAccountErrorOrFallback(localized, locale, "fallback"),
+        ).toBe(localized);
+      }
+    }
+
+    // Verify Zod validation summaries wrapping qualification-application.ts and home.ts issues localize cleanly.
+    const zodWrappedCases: ReadonlyArray<[string, string]> = [
+      [
+        "Please correct the highlighted field: Select at least one actual interview attendee..",
+        "请修正标记的栏位：请至少选择一位实际参加面试的成员。",
+      ],
+      [
+        "Please correct the highlighted field: Select at least one actual interview attendee.",
+        "请修正标记的栏位：请至少选择一位实际参加面试的成员。",
+      ],
+      [
+        "Please correct the highlighted field: Retained service requires approval and the recorded completion evidence..",
+        "请修正标记的栏位：保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
+      ],
+      [
+        "Please correct the highlighted fields: Select at least one actual interview attendee.; Retained service requires approval and the recorded completion evidence..",
+        "请修正标记的栏位：请至少选择一位实际参加面试的成员；保留已记录的服务时数需要批准申请并附带已记录的完成证明。",
+      ],
+      [
+        "Please correct the highlighted field: Use lowercase letters, numbers and hyphens..",
+        "请修正标记的栏位：请仅使用小写字母、数字和连字符。",
+      ],
+    ];
+    for (const [summary, expectedZh] of zodWrappedCases) {
+      expect(localizeAccountError(summary, "zh")).toBe(expectedZh);
+      for (const locale of NON_ENGLISH_LOCALES) {
+        const localized = localizeAccountError(summary, locale);
+        expect(localized, `${locale}: ${summary}`).not.toBe(summary);
+        expect(localized, `${locale}: ${summary}`).not.toContain(
+          "Select at least one actual",
+        );
+        expect(localized, `${locale}: ${summary}`).not.toContain(
+          "Retained service requires",
+        );
+        expect(localized, `${locale}: ${summary}`).not.toContain(
+          "Use lowercase letters",
+        );
+        expect(isKnownLocalizedAccountError(localized, locale)).toBe(true);
+        expect(
+          localizeAccountErrorOrFallback(localized, locale, "fallback"),
+        ).toBe(localized);
+      }
+    }
   });
 });

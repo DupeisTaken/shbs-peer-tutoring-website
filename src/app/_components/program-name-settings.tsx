@@ -14,14 +14,18 @@ import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 import {
   invalidateAndReport,
   type InvalidationTarget,
 } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useProgramWriteAdmission } from "./program-write-admission";
+import { useSafeLocale } from "./use-safe-locale";
 
 export function ProgramNameSettings() {
   const t = useTranslations("nameFields");
@@ -158,6 +162,8 @@ function NamePolicyEditor({
   const names = useTranslations("personName");
   const requirements = useTranslations("signupFields");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const admission = useProgramWriteAdmission(!disabled);
   const router = useRouter();
   const utils = api.useUtils();
@@ -278,14 +284,42 @@ function NamePolicyEditor({
         </StatusToast>
       )}
       {save.error?.data?.approvalId && (
-        <StatusToast tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </StatusToast>
+        <QueuedApprovalNotice approvalId={save.error.data.approvalId} />
       )}
       {save.error && !save.error.data?.approvalId && (
-        <StatusToast tone="error" announcement="alert">
-          {save.error.message}
-        </StatusToast>
+        <InlineNotice
+          tone="error"
+          announcement="alert"
+          action={
+            !accepted && save.error.data?.code === "CONFLICT" ? (
+              <Button
+                size="compact"
+                disabled={pending}
+                onClick={async () => {
+                  setReading(true);
+                  setReloadFailed(false);
+                  try {
+                    await onReload();
+                  } catch {
+                    setReloadFailed(true);
+                  } finally {
+                    setReading(false);
+                  }
+                }}
+              >
+                {t("reload")}
+              </Button>
+            ) : undefined
+          }
+        >
+          {localizeAccountErrorOrFallback(
+            save.error.message,
+            locale,
+            formatClientError(save.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
+        </InlineNotice>
       )}
       {readFailed && (
         <InlineNotice
@@ -300,24 +334,11 @@ function NamePolicyEditor({
           {t("refreshFailed")}
         </InlineNotice>
       )}
-      {!accepted && save.error?.data?.code === "CONFLICT" && (
-        <Button
-          disabled={pending}
-          onClick={async () => {
-            setReading(true);
-            try {
-              await onReload();
-            } catch {
-              setReloadFailed(true);
-            } finally {
-              setReading(false);
-            }
-          }}
-        >
-          {t("reload")}
-        </Button>
+      {reloadFailed && (
+        <InlineNotice tone="error" announcement="alert">
+          {t("loadFailed")}
+        </InlineNotice>
       )}
-      {reloadFailed && <p role="alert">{t("loadFailed")}</p>}
     </form>
   );
 }
