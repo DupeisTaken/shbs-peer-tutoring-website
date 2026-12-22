@@ -43,6 +43,25 @@ function formatWallClockMinutes(key: string, value: number): string | null {
   return null;
 }
 
+function formatWeekdayField(
+  key: string,
+  value: number,
+  format: ReturnType<typeof useFormatter>,
+): string | null {
+  if (
+    (key !== "dayOfWeek" && key !== "timetableWeekday") ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > 7
+  ) {
+    return null;
+  }
+  return format.dateTime(new Date(Date.UTC(2026, 0, 4 + value)), {
+    weekday: "long",
+    timeZone: "UTC",
+  });
+}
+
 /** Preserve JSON types and escaping on demand; never serialize the event's
  * executable undo payload alongside its historical details. */
 function StoredEvidenceJson({ value }: { value: unknown }) {
@@ -229,15 +248,12 @@ export function AuditChangeSummary({
           typeof row.endMin === "number"
             ? formatWallClockMinutes("endMin", row.endMin)
             : null;
-        if (
-          typeof row.dayOfWeek === "number" &&
-          Number.isInteger(row.dayOfWeek) &&
-          row.dayOfWeek >= 1 &&
-          row.dayOfWeek <= 7 &&
-          start !== null &&
-          end !== null
-        )
-          return `${format.dateTime(new Date(Date.UTC(2026, 0, 4 + row.dayOfWeek)), { weekday: "long", timeZone: "UTC" })} · ${start}–${end}`;
+        const weekday =
+          typeof row.dayOfWeek === "number"
+            ? formatWeekdayField("dayOfWeek", row.dayOfWeek, format)
+            : null;
+        if (weekday !== null && start !== null && end !== null)
+          return `${weekday} · ${start}–${end}`;
       }
       return undefined;
     },
@@ -275,18 +291,11 @@ export function AuditChangeSummary({
         if (wallClock !== null) {
           return <span className="tabular-nums">{wallClock}</span>;
         }
+        const weekday = formatWeekdayField(field, item, format);
+        if (weekday !== null) {
+          return weekday;
+        }
       }
-      if (
-        typeof item === "number" &&
-        field === "dayOfWeek" &&
-        Number.isInteger(item) &&
-        item >= 1 &&
-        item <= 7
-      )
-        return format.dateTime(new Date(Date.UTC(2026, 0, 4 + item)), {
-          weekday: "long",
-          timeZone: "UTC",
-        });
       if (
         typeof item === "string" &&
         /(?:At|date|Date)$/.test(field) &&
