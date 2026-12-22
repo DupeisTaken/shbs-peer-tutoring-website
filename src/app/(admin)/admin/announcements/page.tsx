@@ -6,7 +6,7 @@ import {
 import { QueuedApprovalNotice } from "~/app/_components/queued-approval-notice";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 
-import { useTranslations, useFormatter } from "next-intl";
+import { useLocale, useTranslations, useFormatter } from "next-intl";
 import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
@@ -27,6 +27,8 @@ import {
 } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
 
 const invalidateIfPresent = (target?: InvalidationTarget) =>
   target ? invalidateAndReport(target) : Promise.resolve();
@@ -95,6 +97,7 @@ function AnnouncementCard({
   review: ReturnType<typeof useActionReview>;
 }) {
   const t = useTranslations();
+  const locale = useLocale();
   const format = useFormatter();
   const utils = api.useUtils();
   const [baseline, setBaseline] = useState<AnnouncementBaseline>(() =>
@@ -575,7 +578,11 @@ function AnnouncementCard({
           )}
           {update.error && !isConflictError && !isNotFoundError && (
             <p role="alert" className="text-sm text-red-700">
-              {update.error.message}
+              {localizeAccountErrorOrFallback(
+                update.error.message,
+                locale,
+                formatClientError(update.error, (key) => t(key)),
+              )}
             </p>
           )}
         </>
@@ -610,6 +617,7 @@ function AnnouncementCard({
 
 export default function AnnouncementsPage() {
   const t = useTranslations();
+  const locale = useLocale();
   const readOnly = useReadOnly();
   // The list owns review lifetime so removing a card cannot dismiss a pending
   // refresh or its read-only recovery.
@@ -727,6 +735,19 @@ export default function AnnouncementsPage() {
       await invalidate();
     },
   });
+  const createApprovalId = queuedApprovalId(create.error);
+  const openCreate = () => {
+    if (create.isPending) return;
+    create.reset();
+    resetCreateValidation();
+    setCreateOpen(true);
+  };
+  const closeCreate = () => {
+    if (create.isPending) return;
+    create.reset();
+    resetCreateValidation();
+    setCreateOpen(false);
+  };
   const createTitleInvalid = createAttempted && !title.trim();
   const createBodyInvalid = createAttempted && !body.trim();
   const createRecipientsInvalid = createAttempted && !recipientCount;
@@ -744,7 +765,7 @@ export default function AnnouncementsPage() {
             <Button
               variant="primary"
               disabled={create.isPending}
-              onClick={() => setCreateOpen(true)}
+              onClick={openCreate}
             >
               {t("admin.announcements.create")}
             </Button>
@@ -758,10 +779,7 @@ export default function AnnouncementsPage() {
           title={t("admin.announcements.new.title")}
           size="wide"
           pending={create.isPending}
-          onClose={() => {
-            resetCreateValidation();
-            setCreateOpen(false);
-          }}
+          onClose={closeCreate}
         >
           <form
             ref={createFormRef}
@@ -899,14 +917,16 @@ export default function AnnouncementsPage() {
                 </FieldError>
               </div>
             )}
-            {queuedApprovalId(create.error) ? (
-              <QueuedApprovalNotice
-                approvalId={queuedApprovalId(create.error)}
-              />
+            {createApprovalId ? (
+              <QueuedApprovalNotice approvalId={createApprovalId} />
             ) : (
               create.error && (
                 <p role="alert" className="text-sm text-red-700">
-                  {create.error.message}
+                  {localizeAccountErrorOrFallback(
+                    create.error.message,
+                    locale,
+                    formatClientError(create.error, (key) => t(key)),
+                  )}
                 </p>
               )
             )}

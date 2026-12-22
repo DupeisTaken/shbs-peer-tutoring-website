@@ -7,6 +7,9 @@ import { Button } from "./ui/button";
 import { useDialogPending } from "./ui/modal";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError } from "~/lib/client-error-message";
+import { useSafeLocale } from "./use-safe-locale";
 import { useReadOnly } from "./read-only";
 import { AcceptanceRecords } from "./acceptance-records";
 import { AcademicDetails } from "./academic-profile";
@@ -99,6 +102,8 @@ export function EmailContent({
 }: EmailDetailsProps & { email: string }) {
   const t = useTranslations("accountProfile");
   const history = useTranslations("tuteeHistory");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const [copyState, setCopyState] = useState<"idle" | "copied" | "error">(
     "idle",
   );
@@ -179,7 +184,13 @@ export function EmailContent({
       )}
       {verify.error && (
         <p role="alert" className="text-sm text-red-600">
-          {verify.error.message}
+          {localizeAccountErrorOrFallback(
+            verify.error.message,
+            locale,
+            formatClientError(verify.error, (key) =>
+              errorRecovery(key.replace(/^errorRecovery\./, "")),
+            ),
+          )}
         </p>
       )}
     </div>

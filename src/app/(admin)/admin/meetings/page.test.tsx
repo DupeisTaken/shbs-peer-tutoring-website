@@ -359,7 +359,7 @@ it("keeps long-name choices reachable with mobile touch targets and persists the
     entries: [{ tutorId: "active", status: "UNEXCUSED_ABSENT" }],
   });
   expect(screen.queryByText("Past Tutor")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Past Tutors" }));
   expect(screen.getByText("Past Tutor")).toBeTruthy();
 });
 

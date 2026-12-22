@@ -596,3 +596,28 @@ it("suppresses duplicate card error banner while ActionReview alert is active (#
   // Only the open ActionReview modal should render the alert (no duplicate alert on the card behind it).
   expect(screen.getAllByRole("alert")).toHaveLength(1);
 });
+
+it("localizes review mutation errors and reload errors in zh", async () => {
+  state.error = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  state.fetch.mockRejectedValueOnce(
+    Object.assign(new Error("FORBIDDEN"), { data: { code: "FORBIDDEN" } }),
+  );
+  render(page("zh"));
+  fireEvent.click(
+    screen.getByRole("button", { name: new RegExp(`^${zh.tablePatterns.edit}:`) }),
+  );
+  const alerts = () => screen.getAllByRole("alert").map((el) => el.textContent);
+  expect(alerts()).toContain("内容自加载以来已变更，请刷新后重试。");
+  expect(alerts().join(" ")).not.toContain("This changed since you loaded it");
+
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.academics.reload }),
+    );
+  });
+  expect(alerts()).toContain("你没有权限执行此操作。");
+  expect(alerts().join(" ")).not.toContain("FORBIDDEN");
+});

@@ -17,7 +17,9 @@ import {
   ProfilePolicyEditor,
 } from "./program-profile-settings";
 import { profilePolicySchema, type ProfilePolicy } from "~/lib/profile-policy";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { ProfilePolicyHint, ProfilePolicyError } from "./profile-policy";
+import { NotificationViewport } from "./ui/top-toast";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 const mock = vi.hoisted(() => ({
@@ -292,7 +294,7 @@ it("saves the selected grades and toggle against the original policy snapshot", 
     expectedPolicy: policy,
   });
 });
-it("requires at least one grade even when the form is submitted directly", () => {
+it("keeps Save enabled when no grades are selected and shows inline FieldError with aria-invalid and focus-first-invalid on submit (#1434)", () => {
   render(
     wrap(
       <ProfilePolicyEditor
@@ -302,12 +304,73 @@ it("requires at least one grade even when the form is submitted directly", () =>
       />,
     ),
   );
-  fireEvent.click(screen.getByRole("checkbox", { name: "Grade 9" }));
-  expect(screen.getByRole("alert").textContent).toBe(
-    en.profilePolicy.atLeastOne,
-  );
-  fireEvent.submit(document.querySelector("form")!);
+  const grade9 = screen.getByRole("checkbox", { name: "Grade 9" });
+  const grade1 = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Grade 1",
+  });
+  const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.profilePolicy.save,
+  });
+  expect(document.querySelector("form")?.noValidate).toBe(true);
+
+  fireEvent.click(grade9);
+  // Save remains enabled and no premature error appears before submit attempt.
+  expect(saveButton.disabled).toBe(false);
+  expect(screen.queryByText(en.profilePolicy.atLeastOne)).toBeNull();
+
+  // Submitting reveals FieldError, aria-invalid, .field-group-invalid, and focuses first grade checkbox.
+  fireEvent.click(saveButton);
   expect(mock.mutate).not.toHaveBeenCalled();
+  const errorEl = screen.getByText(en.profilePolicy.atLeastOne).closest("p")!;
+  expect(errorEl.id).toBeTruthy();
+  const gradesGroup = screen.getByRole("group", {
+    name: en.profilePolicy.offeredGrades,
+  });
+  expect(gradesGroup.getAttribute("aria-invalid")).toBe("true");
+  expect(gradesGroup.getAttribute("aria-describedby")).toContain(errorEl.id);
+  expect(gradesGroup.querySelector('[data-invalid="true"]')?.className).toContain(
+    "field-group-invalid",
+  );
+  expect(grade1.getAttribute("aria-invalid")).toBe("true");
+  expect(document.activeElement).toBe(grade1);
+
+  // Re-selecting a grade clears the invalid state and allows saving.
+  fireEvent.click(grade1);
+  expect(screen.queryByText(en.profilePolicy.atLeastOne)).toBeNull();
+  expect(gradesGroup.getAttribute("aria-invalid")).toBeNull();
+  fireEvent.click(saveButton);
+  expect(mock.mutate).toHaveBeenCalledWith(
+    expect.objectContaining({ offeredGrades: [1] }),
+  );
+});
+
+it("preserves disabled guards on Save when pending or readFailed (#1434)", () => {
+  mock.pending = true;
+  const view = render(
+    wrap(<ProfilePolicyEditor policy={policy} canEdit onReload={vi.fn()} />),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.profilePolicy.saving,
+    }).disabled,
+  ).toBe(true);
+
+  mock.pending = false;
+  view.rerender(
+    wrap(
+      <ProfilePolicyEditor
+        policy={policy}
+        canEdit
+        readFailed
+        onReload={vi.fn()}
+      />,
+    ),
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.profilePolicy.save,
+    }).disabled,
+  ).toBe(true);
 });
 it("keeps coordinator settings read-only, including direct form submission", () => {
   render(
@@ -341,7 +404,9 @@ it("explains a policy conflict and waits for explicit reload without dropping th
     wrap(<ProfilePolicyEditor policy={policy} canEdit onReload={reload} />),
   );
   fireEvent.click(screen.getByRole("checkbox", { name: "Grade 1" }));
-  expect(screen.getByRole("alert").textContent).toBe(en.profilePolicy.conflict);
+  expect(screen.getByRole("alert").textContent).toContain(
+    en.profilePolicy.conflict,
+  );
   expect(
     screen.getByRole<HTMLInputElement>("checkbox", { name: "Grade 1" }).checked,
   ).toBe(true);
@@ -433,9 +498,16 @@ it.each([false, true])(
         name: messages.profilePolicy.usePreferredNames,
       }),
     );
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(screen.getByRole("status").textContent).toContain(
       messages.approvals.queuedBody,
     );
+    expect(
+      screen
+        .getByRole<HTMLAnchorElement>("link", {
+          name: messages.approvals.viewRequest,
+        })
+        .getAttribute("href"),
+    ).toBe("/admin/approvals?request=request-1");
     expect(
       screen.getByRole("button", { name: messages.approvals.requestAdmin }),
     ).toBeTruthy();
@@ -556,4 +628,41 @@ it("invalidates roster, workspace, and sessionPlanning caches after saving profi
   for (const spy of Object.values(mock.invalidateTargets)) {
     expect(spy).toHaveBeenCalledTimes(1);
   }
+});
+
+it("emits zero duplicate StatusToasts for queued approvals and save errors and localizes errors in zh (#1431)", () => {
+  mock.error = { message: "Queued", data: { approvalId: "policy-approval-1" } };
+  const view = render(
+    wrap(
+      <>
+        <NotificationViewport />
+        <ProfilePolicyEditor
+          policy={policy}
+          canEdit
+          canApply={false}
+          onReload={vi.fn()}
+        />
+      </>,
+      true,
+    ),
+  );
+  const toastStack = document.querySelector("[data-toast-stack]")!;
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(screen.getByText(zh.approvals.queuedBody)).toBeTruthy();
+
+  mock.error = { message: "FORBIDDEN", data: { code: "FORBIDDEN" } };
+  view.rerender(
+    wrap(
+      <>
+        <NotificationViewport />
+        <ProfilePolicyEditor policy={policy} canEdit onReload={vi.fn()} />
+      </>,
+      true,
+    ),
+  );
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(screen.getByRole("alert").textContent).toContain(
+    localizeAccountError("FORBIDDEN", "zh"),
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain("FORBIDDEN");
 });

@@ -22,11 +22,12 @@ type ComposerInput = Record<string, unknown> & {
 type ComposerResult = { ok: true; receipt: AcceptedTranslationReceipt };
 const state = vi.hoisted(() => ({
   queries: undefined as StaticTranslationQueryFixture | undefined,
+  locale: "en",
   role: "COORDINATOR",
   mutate: vi.fn<(input: ComposerInput) => Promise<ComposerResult>>(),
   reset: vi.fn(),
   pending: false,
-  error: null as null | { message: string },
+  error: null as null | { message: string; data?: { code?: string } },
   intentClient: undefined as
     IntentClientModule.TranslationIntentClient | undefined,
 }));
@@ -40,7 +41,7 @@ vi.mock("~/lib/translation-intent-client", async (importOriginal) => {
   };
 });
 vi.mock("next-intl", () => ({
-  useLocale: () => "en",
+  useLocale: () => state.locale,
   useTranslations: () => (key: string) => key,
 }));
 vi.mock("~/trpc/react", async () => {
@@ -151,6 +152,7 @@ beforeEach(() => {
   state.queries!.reset();
   vi.clearAllMocks();
   state.role = "COORDINATOR";
+  state.locale = "en";
   state.pending = false;
   state.error = null;
   sessionStorage.clear();
@@ -291,4 +293,26 @@ it("locks input while a draft submission is pending", async () => {
       screen.getByLabelText<HTMLTextAreaElement>("translation").disabled,
     ).toBe(false),
   );
+});
+
+it("localizes mutation errors using the active UI locale even when editing another language", () => {
+  state.locale = "zh";
+  state.error = {
+    message: "This changed since you loaded it — refresh and try again.",
+    data: { code: "CONFLICT" },
+  };
+  const view = render(<TranslationComposer />);
+  fireEvent.change(screen.getByLabelText("locale"), {
+    target: { value: "en" },
+  });
+  expect(screen.getByRole("alert").textContent).toBe(
+    "内容自加载以来已变更，请刷新后重试。",
+  );
+
+  state.error = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  view.rerender(<TranslationComposer />);
+  expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
 });

@@ -15,6 +15,8 @@ import {
   ProgramTimeZoneSettings,
   TimeZoneEditor,
 } from "./program-time-zone-settings";
+import { NotificationViewport } from "./ui/top-toast";
+import { localizeAccountError } from "~/lib/account-error-message";
 const mutate = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
   settings: {
@@ -286,4 +288,54 @@ it("keeps Save and Reload independent while a read-only reload is pending", asyn
     expectedTimeZone: "Asia/Shanghai",
   });
   expect(onReload).toHaveBeenCalledOnce();
+});
+
+it("renders queued approvals and localized save errors in-card without emitting duplicate StatusToasts (#1431)", () => {
+  state.error = {
+    message: "Approval required",
+    data: { approvalId: "tz-approval-1" },
+  };
+  const view = render(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <NotificationViewport />
+      <TimeZoneEditor {...props} canApply={false} />
+    </NextIntlClientProvider>,
+  );
+
+  const toastStack = document.querySelector("[data-toast-stack]")!;
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(screen.getByText(zh.approvals.queuedBody)).toBeTruthy();
+  expect(
+    screen
+      .getByRole<HTMLAnchorElement>("link", { name: zh.approvals.viewRequest })
+      .getAttribute("href"),
+  ).toBe("/admin/approvals?request=tz-approval-1");
+
+  const conflictMsg =
+    "The program time zone changed. Reload and review the latest setting.";
+  state.error = { message: conflictMsg, data: { code: "CONFLICT" } };
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <NotificationViewport />
+      <TimeZoneEditor {...props} canApply />
+    </NextIntlClientProvider>,
+  );
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(screen.getByRole("alert").textContent).toContain(
+    localizeAccountError(conflictMsg, "zh"),
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain(conflictMsg);
+
+  state.error = { message: "FORBIDDEN", data: { code: "FORBIDDEN" } };
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <NotificationViewport />
+      <TimeZoneEditor {...props} canApply />
+    </NextIntlClientProvider>,
+  );
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(screen.getByRole("alert").textContent).toContain(
+    localizeAccountError("FORBIDDEN", "zh"),
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain("FORBIDDEN");
 });

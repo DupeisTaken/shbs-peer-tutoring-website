@@ -15,6 +15,7 @@ vi.mock("~/trpc/react", async () => {
   const create = {
     useMutation: () => ({
       mutate: mock.mutate,
+      reset: vi.fn(),
       error: mock.error,
       isPending: false,
     }),

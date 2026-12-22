@@ -702,21 +702,21 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose current or past records", "选择当前或历史记录"),
         t(
-          "Search the tutor's saved names and use Show past tutors when searching past rosters. Read status and academic summary before opening View user details.",
+          "Search the tutor's saved names and use Show Past Tutors when searching past rosters. Read status and academic summary before opening View User Details.",
           "按辅导伙伴保存姓名搜索，查找历史名册时使用显示往届辅导伙伴。打开查看用户详情前阅读状态与学业摘要。",
         ),
       ],
       [
         t("Read or edit the profile", "阅读或编辑资料"),
         t(
-          "View details shows grouped subjects, qualification sources, willingness, login status and account policy history. Use Edit profile for permitted changes and review old enrollment academics separately from current account academics.",
+          "View User Details shows grouped subjects, qualification sources, willingness, login status and account policy history. Use Edit Profile for permitted changes and review old enrollment academics separately from current account academics.",
           "详情展示分组科目、资格来源、意愿、登录状态及账号政策历史。允许的变更使用编辑资料；原始入组学业资料与当前账号学业资料应分别审阅。",
         ),
       ],
       [
         t("Change roster status deliberately", "审慎变更名册状态"),
         t(
-          "Open Edit profile and use Status to choose a permitted roster state, then save that section. Review account access separately in Users & Roles. An archived roster, a revoked Tutor badge and an opted-out member represent different states.",
+          "Open Edit Profile and use Status to choose a permitted roster state, then save that section. Review account access separately in Users & Roles. An archived roster, a revoked Tutor badge and an opted-out member represent different states.",
           "打开编辑资料，在状态中选择允许的名册状态，再保存该区块。账号权限需另外在用户与角色中检查。归档名册、撤销辅导伙伴标记与退出成员是不同状态。",
         ),
       ],
@@ -1457,7 +1457,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose the period and meeting", "选择学期及会议"),
         t(
-          "Meetings starts in the current program period, including meetings already held. Open Meeting History and a labelled period for earlier records; Show past tutors changes people, not meeting periods.",
+          "Meetings starts in the current program period, including meetings already held. Open Meeting History and a labelled period for earlier records; Show Past Tutors changes people, not meeting periods.",
           "会议默认显示当前项目学期，包括已经举行的会议。较早记录请打开会议历史并选择具体学期；显示过往辅导伙伴只改变人员，不改变会议学期。",
         ),
       ],
@@ -1516,7 +1516,7 @@ export const managementArticles: HelpArticle[] = [
       "meeting excuses",
       "per-meeting draft",
       "meeting period history",
-      "Show past tutors",
+      "Show Past Tutors",
       "attendance comparison",
       "Reload groups",
     ],
@@ -1908,7 +1908,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Check existing adjustments", "检查现有调整"),
         t(
-          "Open Hour Adjustments and locate the tutor/month. Show past tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.",
+          "Open Hour Adjustments and locate the tutor/month. Show Past Tutors is inside New Hour Adjustment; use it when the intended historical tutor is not offered in that dialog. Showing a person does not reactivate them.",
           "打开“时数调整”并定位辅导伙伴和月份。“显示往届辅导伙伴”位于“新增服务时数调整”弹窗中；若弹窗未提供目标历史辅导伙伴，可使用该选项。显示人员不会重新激活他们。",
         ),
       ],
@@ -2684,7 +2684,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Choose the exact source", "选择准确来源"),
         t(
-          "Find the account or unlinked participant and open Edit profile. Compare current account academics with the participant's original enrollment evidence before deciding which profile needs correction.",
+          "Find the account or unlinked participant and open Edit Profile. Compare current account academics with the participant's original enrollment evidence before deciding which profile needs correction.",
           "找到账号或未关联参与者并打开编辑资料。决定修正哪份资料前，比较当前账号学业与参与者原入组证据。",
         ),
       ],
@@ -3032,7 +3032,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Find the original archive", "查找原始档案"),
         t(
-          "Use Show past tutors/Show historical records and open Edit profile on the exact archive, or open Combined records for a reviewed historical group. Inspect original enrollment and existing retained owner.",
+          "Use Show Past Tutors/Show historical records and open Edit Profile on the exact archive, or open Combined records for a reviewed historical group. Inspect original enrollment and existing retained owner.",
           "使用显示过往辅导伙伴或显示历史记录，打开准确档案的编辑资料，或打开已审核历史分组的合并记录。检查原始入组及现有保留归属人。",
         ),
       ],
@@ -4043,7 +4043,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review name and grade policy", "审核姓名及年级政策"),
         t(
-          "Review Name Field Requirements below the signup tabs (or open Program Settings → Account Settings → Names and Grades). Check the name options in Display preview, review Offered grades for future confirmations, and verify Latin-letter and other name rules for each account type.",
+          "Review Name Field Requirements below the signup tabs (or open Program Settings → Account Settings → Names and Grades). Check the name options in Display Preview, review Offered Grades for future confirmations, and verify Latin-letter and other name rules for each account type.",
           "在报名标签页下方核对“姓名字段要求”（或打开“项目设置”→“账号设置”→“姓名与年级”）。在“姓名显示预览”中核对显示选项，查看未来确认可使用的年级，并核对各账号类型的拉丁字母等姓名规则。",
         ),
       ],
@@ -4362,14 +4362,14 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Identify the successor", "识别继任者"),
         t(
-          "In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone. Leadership transfer uses the separate Make Head control in Edit profile rather than ordinary role edits.",
+          "In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone. Leadership transfer uses the separate Make Head control in Edit Profile rather than ordinary role edits.",
           "在用户与角色打开预期符合条件管理员或协调员，检查准确账号ID、当前状态及权限。不要仅凭显示姓名选择。负责人职权转移在“编辑资料”中使用独立的“设为负责人”操作，而非普通角色编辑。",
         ),
       ],
       [
         t("Open the dedicated transfer", "打开专用转移"),
         t(
-          "In Edit profile, open Roles and Participation and choose Make Head. Review the named successor and confirm that the outgoing Head will become an Admin.",
+          "In Edit Profile, open Roles and Participation and choose Make Head. Review the named successor and confirm that the outgoing Head will become an Admin.",
           "在“编辑资料”中打开角色与参与资格，选择“设为负责人”。核对所列继任者，并确认原负责人将成为管理员。",
         ),
       ],

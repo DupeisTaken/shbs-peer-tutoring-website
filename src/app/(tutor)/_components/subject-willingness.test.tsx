@@ -304,7 +304,7 @@ it.each(["en", "zh"] as const)(
     expect(close.disabled).toBe(false);
     expect(search.value).toBe("Math");
     expect(within(dialog).getByRole("alert").textContent).toBe(
-      "Willingness save failed",
+      locale === "en" ? "Willingness save failed" : zh.errorRecovery.generic,
     );
     expect(
       within(dialog).getAllByRole("button", { pressed: false }),
@@ -413,4 +413,49 @@ it("does not register inherited busy state as its own write or latch either dial
   expect(document.activeElement).toBe(
     screen.getByRole("button", { name: "Edit willingness" }),
   );
+});
+
+it("localizes query and mutation errors and raw tRPC codes in non-English locales", () => {
+  mocks.query.mockReturnValue({
+    error: { message: "INTERNAL_SERVER_ERROR", data: { code: "INTERNAL_SERVER_ERROR" } },
+    refetch: mocks.refetch,
+  });
+  const view = render(content("zh"));
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.subjectAvailability.editMine }),
+  );
+  const queryAlert = screen.getByRole("alert").textContent ?? "";
+  expect(queryAlert).toContain("暂时无法完成该请求");
+  expect(queryAlert).not.toContain("INTERNAL_SERVER_ERROR");
+
+  mocks.query.mockReturnValue({
+    data: {
+      canEdit: true,
+      rows: [
+        {
+          id: "math",
+          name: "Algebra",
+          active: true,
+          qualified: true,
+          willing: null,
+          group: { name: "Math" },
+          level: null,
+        },
+      ],
+    },
+    refetch: mocks.refetch,
+  });
+  mocks.mutation = {
+    error: { message: "This action requires an active tutor account." },
+  };
+  view.rerender(content("zh"));
+  const saveAlert = screen.getByRole("alert").textContent ?? "";
+  expect(saveAlert).toContain("此操作需要活跃的辅导伙伴账号。");
+  expect(saveAlert).not.toContain("active tutor account");
+
+  mocks.mutation = {
+    error: { message: "Failed to fetch" },
+  };
+  view.rerender(content("zh"));
+  expect(screen.getByRole("alert").textContent).toBe(zh.errorRecovery.network);
 });

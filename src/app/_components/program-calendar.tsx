@@ -12,6 +12,7 @@ import { useDialogPending } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
+import { QueuedApprovalNotice } from "./queued-approval-notice";
 import { QueryFeedback } from "./ui/query-feedback";
 import {
   SummaryTable,
@@ -21,9 +22,12 @@ import {
 } from "./ui/summary-table";
 import { useActionReview } from "./ui/action-review";
 import { queuedApprovalId } from "~/lib/approval-outcome";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSessionAccessDenied } from "./session-view-state";
+import { useSafeLocale } from "./use-safe-locale";
 import {
   pruneAcceptedCalendarVersions,
   SchoolCalendarDate,
@@ -49,6 +53,42 @@ function impactConflict(failure: unknown) {
   if (!failure || typeof failure !== "object" || !("data" in failure)) return false;
   const data = failure.data;
   return !!data && typeof data === "object" && "code" in data && data.code === "CONFLICT";
+}
+
+function localizeCalendarFailure(
+  failure: unknown,
+  locale: string,
+  errorRecovery: (key: string) => string,
+  genericFallback: string,
+): string {
+  const rawMessage =
+    failure &&
+    typeof failure === "object" &&
+    "message" in failure &&
+    typeof failure.message === "string"
+      ? failure.message
+      : failure instanceof Error
+        ? failure.message
+        : null;
+  const rawData =
+    failure &&
+    typeof failure === "object" &&
+    "data" in failure &&
+    failure.data &&
+    typeof failure.data === "object" &&
+    "code" in failure.data &&
+    typeof failure.data.code === "string"
+      ? { code: failure.data.code }
+      : null;
+  const recoveryKey = errorRecoveryKey({
+    message: rawMessage,
+    data: rawData,
+  });
+  const fallback =
+    recoveryKey !== "errorRecovery.generic"
+      ? errorRecovery(recoveryKey.replace(/^errorRecovery\./, ""))
+      : genericFallback;
+  return localizeAccountErrorOrFallback(rawMessage, locale, fallback);
 }
 
 /** Keep date-only labels intact: converting to local instants can shift their calendar day. */
@@ -122,6 +162,8 @@ export function ProgramCalendarSettings() {
   const t = useTranslations("programCalendar");
   const school = useTranslations("schoolCalendar");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const query = api.program.calendarSettings.useQuery();
   const identity = api.account.me.useQuery();
   const calendar = api.student.calendar.useQuery();
@@ -760,9 +802,12 @@ export function ProgramCalendarSettings() {
                                         ? "impactConflict"
                                         : "impactFailed",
                                     )
-                                  : failure instanceof Error
-                                    ? failure.message
-                                    : t("loadFailed"),
+                                  : localizeCalendarFailure(
+                                      failure,
+                                      locale,
+                                      errorRecovery,
+                                      t("loadFailed"),
+                                    ),
                               );
                             } finally {
                               removeGuard.current = false;
@@ -881,6 +926,8 @@ function CalendarEditor({
 }) {
   const t = useTranslations("programCalendar");
   const approvals = useTranslations("approvals");
+  const errorRecovery = useTranslations("errorRecovery");
+  const locale = useSafeLocale();
   const admission = useProgramWriteAdmission(!disabled);
   const utils = api.useUtils();
   const [date, setDate] = useState(initial?.date ?? "");
@@ -914,6 +961,7 @@ function CalendarEditor({
   const [saved, setSaved] = useState(false);
   const [readPending, setReadPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [queuedApproval, setQueuedApproval] = useState<string | null>(null);
   const [previewConflict, setPreviewConflict] = useState(false);
   const admitted = useRef(false);
   const committed = useRef(false);
@@ -984,13 +1032,22 @@ function CalendarEditor({
             const conflict = impactConflict(failure);
             setPreviewConflict(conflict);
             setError(t(conflict ? "impactConflict" : "impactFailed"));
-          } else if (!queuedApprovalId(failure))
-            setError(
-              failure instanceof Error ? failure.message : t("saveFailed"),
-            );
-          else {
-            committed.current = true;
-            setAccepted(true);
+          } else {
+            const queuedId = queuedApprovalId(failure);
+            if (queuedId) {
+              committed.current = true;
+              setAccepted(true);
+              setQueuedApproval(queuedId);
+            } else {
+              setError(
+                localizeCalendarFailure(
+                  failure,
+                  locale,
+                  errorRecovery,
+                  t("saveFailed"),
+                ),
+              );
+            }
           }
         } finally {
           admitted.current = false;
@@ -1109,15 +1166,15 @@ function CalendarEditor({
           {t("saved")}
         </StatusToast>
       )}
-      {save.error?.data?.approvalId && (
-        <StatusToast tone="warning" announcement="status">
-          {approvals("queuedBody")}
-        </StatusToast>
+      {(queuedApproval ?? save.error?.data?.approvalId) && (
+        <QueuedApprovalNotice
+          approvalId={queuedApproval ?? save.error?.data?.approvalId}
+        />
       )}
       {error && (
-        <StatusToast tone="error" announcement="alert">
+        <InlineNotice tone="error" announcement="alert">
           {error}
-        </StatusToast>
+        </InlineNotice>
       )}
       {readFailed && (
         <InlineNotice

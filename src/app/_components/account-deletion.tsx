@@ -3,8 +3,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError, type ClientErrorLike } from "~/lib/client-error-message";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import { useSafeLocale } from "./use-safe-locale";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
@@ -190,6 +193,7 @@ function AccountDeletionReview({
   const t = useTranslations("accountDeletion");
   const actionReview = useTranslations("actionReview");
   const common = useTranslations();
+  const locale = useSafeLocale();
   const formId = useId();
   const passwordId = useId();
   const reasonId = useId();
@@ -203,7 +207,7 @@ function AccountDeletionReview({
   const [reason, setReason] = useState("");
   const trimmedReason = reason.trim();
   const reasonValid = trimmedReason.length >= 5;
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ClientErrorLike>(null);
   const [stale, setStale] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const selectedId = target.id;
@@ -274,7 +278,7 @@ function AccountDeletionReview({
       await onAccepted(done);
     },
     onError: (failure) => {
-      setError(failure.message);
+      setError(failure);
       if (
         failure.data?.code === "CONFLICT" ||
         failure.data?.code === "NOT_FOUND"
@@ -578,7 +582,11 @@ function AccountDeletionReview({
                     </fieldset>
                     {error && (
                       <p role="alert" className="mt-2 text-sm text-red-700">
-                        {error}
+                        {localizeAccountErrorOrFallback(
+                          error.message,
+                          locale,
+                          formatClientError(error, common),
+                        )}
                       </p>
                     )}
                   </form>
