@@ -15,7 +15,10 @@ import {
   resolveSchoolCalendarDay,
   type SchoolCalendarOverride,
 } from "~/lib/school-calendar";
-import { isEffectiveTuteeExcuse } from "~/lib/tutee-excuse";
+import {
+  filterPlanSubjectsForTutees,
+  isEffectiveTuteeExcuse,
+} from "~/lib/tutee-excuse";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
   WEEKLY_SCHEDULE_EVENT,
@@ -39,6 +42,7 @@ import {
   pairingEvidenceIds,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import { findAccountPolicy } from "~/server/policy-acceptance";
 import { getFeatures } from "~/server/program/features";
 import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import {
@@ -773,7 +777,15 @@ async function evaluateUserWeeklySchedule(
       : null;
 
   const activeTuteeIdSet = new Set<string>();
-  if (user.tuteeMember) {
+  // Match the production tutee consent boundary (trpc.ts / student/layout.tsx /
+  // session-planning/index.ts / session-planning-calendar.ts): dual-role accounts
+  // (user.tutorId != null, even if tutor access is revoked or inactive) must accept
+  // tutee-policy before receiving tutee-role schedule items or pending-reschedule counts.
+  const canUseTuteeRole =
+    user.tuteeMember &&
+    (!user.tutorId ||
+      Boolean(await findAccountPolicy(client, user.id, "tutee-policy")));
+  if (canUseTuteeRole) {
     if (user.studentId && user.student?.status === "ACTIVE") {
       activeTuteeIdSet.add(user.studentId);
     }
@@ -994,14 +1006,27 @@ async function evaluateUserWeeklySchedule(
       row: (typeof cohort.plan.assignments)[number],
       targetIds: ReadonlySet<string>,
     ) => {
-      const original = Array.isArray(row.tuteeIds) ? row.tuteeIds : [];
-      const continued = cohort.plan.continuationMembers
-        .filter(
-          (member) => member.pairingId === row.pairingId && !member.releasedAt,
+      const releasedForPairing = new Set<string>();
+      const activeContinued: string[] = [];
+      for (const member of cohort.plan.continuationMembers) {
+        if (member.pairingId !== row.pairingId) continue;
+        if (member.releasedAt != null) {
+          releasedForPairing.add(member.tuteeId);
+        } else {
+          activeContinued.push(member.tuteeId);
+        }
+      }
+      const original = Array.isArray(row.tuteeIds)
+        ? row.tuteeIds.filter(
+            (id): id is string =>
+              typeof id === "string" && !releasedForPairing.has(id),
+          )
+        : [];
+      return (
+        original.some((id) => targetIds.has(id)) ||
+        activeContinued.some(
+          (id) => !releasedForPairing.has(id) && targetIds.has(id),
         )
-        .map((member) => member.tuteeId);
-      return [...original, ...continued].some(
-        (id) => typeof id === "string" && targetIds.has(id),
       );
     };
     const scheduledStudentSet = new Set(students);
@@ -1127,20 +1152,16 @@ async function evaluateUserWeeklySchedule(
       activeTuteeIds.filter((id) => scheduledStudentSet.has(id)),
     );
     if (activeUnexcusedTuteeIds.size > 0) {
-      // Filter published cohort subjects to only assignments owned by this
-      // unexcused tutee so sibling/excused subjects in a shared group cohort
-      // are never disclosed.
-      const ownAssignments = assignments.filter((row) =>
-        assignmentCoversTutees(row, activeUnexcusedTuteeIds),
+      // Filter published cohort subjects to only active, non-released assignments
+      // owned by this unexcused tutee so sibling/excused/released subjects in a
+      // shared group cohort are never disclosed.
+      const ownSubjects = filterPlanSubjectsForTutees(
+        cohort.plan.assignments,
+        activeUnexcusedTuteeIds,
+        cohort.plan.continuationMembers,
       );
       const tuteeSubjectLabel =
-        joinBoundedLabels(
-          (ownAssignments.length > 0 ? ownAssignments : assignments).map(
-            (row) => row.subject,
-          ),
-          " / ",
-          160,
-        ) || "Tutoring";
+        joinBoundedLabels(ownSubjects, " / ", 160) || "Tutoring";
       items.push({
         id: `cohort:${cohort.id}:tutee`,
         kind: "tutoring",

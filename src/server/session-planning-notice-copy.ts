@@ -4,9 +4,29 @@ import {
   normalizeEmailLocale,
   type EmailLocale,
 } from "~/lib/email-locale";
+import {
+  DEFAULT_PROGRAM_TIMING_SETTINGS,
+  PROGRAM_TIMING_BOUNDS,
+} from "~/lib/program-timing";
+
+function normalizeResponseWindowHours(value: unknown): number {
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.min &&
+    value <= PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.max
+  ) {
+    return value;
+  }
+  return DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours;
+}
 
 /** Essential session mail uses maintained localized event copy and a narrow schedule context.
  * Reasons, messages, peer names and participant lists never enter this formatter. */
+type DescriptionEntry =
+  | readonly [string, string]
+  | ((hours: number) => readonly [string, string]);
+
 const descriptions = {
   suggestion: [
     "A tutee suggested a tutoring time. Only a tutor can send a formal request.",
@@ -28,9 +48,9 @@ const descriptions = {
     "A participant agreed to cancel this extra tutoring session. It stays scheduled until everyone involved agrees.",
     "一位参与者已同意取消本次额外辅导。在所有相关成员同意同一提议前，本次辅导照常进行。",
   ],
-  cancellation_response_autoaccepted: [
-    "A participant's 24-hour reply window ended after the notice was sent, so their cancellation reply was automatically accepted. The session stays scheduled until everyone involved agrees.",
-    "通知发出后的 24 小时回复期限已过，一位参与者的取消回复已自动接受。在所有相关成员同意前，本次辅导照常进行。",
+  cancellation_response_autoaccepted: (hours: number) => [
+    `A participant's ${hours}-hour reply window ended after the notice was sent, so their cancellation reply was automatically accepted. The session stays scheduled until everyone involved agrees.`,
+    `通知发出后的 ${hours} 小时回复期限已过，一位参与者的取消回复已自动接受。在所有相关成员同意前，本次辅导照常进行。`,
   ],
   cancellation_rejected: [
     "The cancellation request was declined, so this extra tutoring session remains scheduled at its confirmed time.",
@@ -44,17 +64,17 @@ const descriptions = {
     "A participant accepted the current proposal. Group sessions move only when everyone accepts the same time—check remaining replies on the website.",
     "一位参与者已接受当前提议。小组辅导需所有成员同意同一时间才会调整，请在网站查看其余回复。",
   ],
-  response_autoaccepted: [
-    "A participant's 24-hour reply window ended after the notice was sent, so their reply was automatically accepted. The group time is not confirmed until everyone agrees.",
-    "通知发出后的 24 小时回复期限已过，一位参与者的回复已自动接受。小组时间需所有成员同意后才会确认。",
+  response_autoaccepted: (hours: number) => [
+    `A participant's ${hours}-hour reply window ended after the notice was sent, so their reply was automatically accepted. The group time is not confirmed until everyone agrees.`,
+    `通知发出后的 ${hours} 小时回复期限已过，一位参与者的回复已自动接受。小组时间需所有成员同意后才会确认。`,
   ],
   accepted: [
     "The tutoring time is confirmed. View your updated session on the website.",
     "辅导时间已确认，请在网站查看更新后的安排。",
   ],
-  autoaccepted: [
-    "The 24-hour reply window ended after the notice was sent, so this tutoring time was automatically accepted.",
-    "通知发出后的 24 小时回复期限已过，本次辅导时间已自动接受。",
+  autoaccepted: (hours: number) => [
+    `The ${hours}-hour reply window ended after the notice was sent, so this tutoring time was automatically accepted.`,
+    `通知发出后的 ${hours} 小时回复期限已过，本次辅导时间已自动接受。`,
   ],
   split_requested: [
     "Separate times were requested for this group session. The group reply deadline is paused while the tutor sends individual requests.",
@@ -80,7 +100,7 @@ const descriptions = {
     "This schedule request is no longer active. Check your current schedule on the website.",
     "该时间请求已失效，请在网站查看最新辅导安排。",
   ],
-} as const;
+} satisfies Record<string, DescriptionEntry>;
 
 // Event identities are storage contracts, never recipient-facing subject copy.
 // Keep subjects short and outcome-first so inbox previews and the email H1 stay scannable;
@@ -168,6 +188,7 @@ type SafeContext = {
   pauseStartDate?: string;
   pauseEndDate?: string;
   recipientRole?: "tutor" | "tutee";
+  responseWindowHours?: number;
 };
 
 function isCalendarDate(value: unknown): value is string {
@@ -225,6 +246,16 @@ export function sessionNoticeContext(input: unknown): SafeContext {
     result.isActionable = source.isActionable;
   if (typeof source.requiresExplicitAcceptance === "boolean")
     result.requiresExplicitAcceptance = source.requiresExplicitAcceptance;
+  if (
+    typeof source.responseWindowHours === "number" &&
+    Number.isInteger(source.responseWindowHours) &&
+    source.responseWindowHours >=
+      PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.min &&
+    source.responseWindowHours <=
+      PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.max
+  ) {
+    result.responseWindowHours = source.responseWindowHours;
+  }
   if (source.outcomeReason === "MISSED_AUTOMATIC_RESPONSE_WINDOW")
     result.outcomeReason = source.outcomeReason;
   // A pause notice carries date-only policy facts, never free-text reasons or
@@ -249,10 +280,14 @@ export function sessionPlanningNoticeCopy(
   context: unknown,
   obsolete = false,
   locale: EmailLocale = DEFAULT_EMAIL_LOCALE,
+  responseWindowHours?: number,
 ) {
   const language = normalizeEmailLocale(locale);
   const t = (en: string, zh: string) => emailText(language, { en, zh });
   const safe = sessionNoticeContext(context);
+  const effectiveWindowHours =
+    safe.responseWindowHours ??
+    normalizeResponseWindowHours(responseWindowHours);
   const cancellationEvent =
     safe.kind === "CANCEL" &&
     ["proposed", "response_accepted", "response_autoaccepted"].includes(event)
@@ -265,7 +300,9 @@ export function sessionPlanningNoticeCopy(
   const key = known
     ? (cancellationEvent as keyof typeof descriptions)
     : "stale";
-  const copy = descriptions[key];
+  const rawCopy = descriptions[key];
+  const copy =
+    typeof rawCopy === "function" ? rawCopy(effectiveWindowHours) : rawCopy;
   const pauseRange =
     key === "cancelled" &&
     safe.outcomeReason === "TUTORING_PAUSE" &&
@@ -334,8 +371,8 @@ export function sessionPlanningNoticeCopy(
             "需要明确同意：所有相关的辅导伙伴和学习伙伴都须在截止前登录网站同意同一提议，未回复不会视为接受。请在网站回复（直接回复本邮件无效）。",
           )
         : t(
-            "Reply on the website and check the exact deadline and short-notice cutoff there (the 24-hour window starts when the notice is sent). If you don't reply in time, it may be accepted automatically. Replying to this email won't be recorded.",
-            "请登录网站回复，并以网站显示的准确截止时间和临近开课限制为准（24 小时回复期自通知发出起算）。若未按时回复，可能会视为自动接受。直接回复本邮件无效。",
+            `Reply on the website and check the exact deadline and short-notice cutoff there (the ${effectiveWindowHours}-hour window starts when the notice is sent). If you don't reply in time, it may be accepted automatically. Replying to this email won't be recorded.`,
+            `请登录网站回复，并以网站显示的准确截止时间和临近开课限制为准（${effectiveWindowHours} 小时回复期自通知发出起算）。若未按时回复，可能会视为自动接受。直接回复本邮件无效。`,
           ),
     );
   }

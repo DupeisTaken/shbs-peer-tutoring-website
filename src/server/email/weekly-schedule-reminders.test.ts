@@ -112,6 +112,22 @@ type StubOverrides = {
   roomById?: Record<string, { name: string }>;
   createdCount?: number;
   existingPending?: Array<{ reminderKey: string; context: unknown }>;
+  policyAcceptances?: Array<{
+    id: string;
+    userId: string;
+    slug: string;
+    acceptedAt: Date;
+  }>;
+  retiredHistoryOwnerships?: Array<{
+    readerUserId: string;
+    sourceUserId: string;
+    state: string;
+  }>;
+  extraUsers?: Array<{
+    id: string;
+    mergedIntoId: string | null;
+    recoveryVoidedAt: Date | null;
+  }>;
 };
 
 function createStubDb(overrides: StubOverrides = {}) {
@@ -270,6 +286,17 @@ function createStubDb(overrides: StubOverrides = {}) {
     return Promise.resolve(overrides.sessionCount ?? 0);
   });
 
+  const allUsers = (overrides.users ?? []) as Array<{
+    id: string;
+    mergedIntoId?: string | null;
+    recoveryVoidedAt?: Date | null;
+  }>;
+  const findKnownUser = (id: string) => {
+    const matched = allUsers.find((row) => row.id === id);
+    if (matched) return matched;
+    return (overrides.extraUsers ?? []).find((row) => row.id === id) ?? null;
+  };
+
   const client = {
     programSettings: {
       findUnique: vi.fn().mockResolvedValue(
@@ -292,13 +319,84 @@ function createStubDb(overrides: StubOverrides = {}) {
       findMany: vi.fn().mockResolvedValue(overrides.refreshSchedules ?? []),
     },
     user: {
-      findMany: vi.fn().mockResolvedValue(overrides.users ?? []),
+      findMany: vi.fn().mockImplementation(
+        (args?: {
+          where?: {
+            id?: { in?: string[] };
+            mergedIntoId?: { not?: null };
+            recoveryVoidedAt?: null;
+          };
+        }) => {
+          if (args?.where?.id?.in && args.where.mergedIntoId?.not === null) {
+            return Promise.resolve(
+              args.where.id.in
+                .map((id) => findKnownUser(id))
+                .filter(
+                  (row): row is NonNullable<typeof row> =>
+                    !!row &&
+                    (row.mergedIntoId ?? null) !== null &&
+                    (row.recoveryVoidedAt ?? null) === null,
+                )
+                .map((row) => ({ id: row.id })),
+            );
+          }
+          return Promise.resolve(overrides.users ?? []);
+        },
+      ),
       findFirst: vi
         .fn()
         .mockResolvedValue((overrides.users ?? [])[0] ?? null),
       findUnique: vi
         .fn()
-        .mockResolvedValue((overrides.users ?? [])[0] ?? null),
+        .mockImplementation((args?: { where?: { id?: string } }) =>
+          Promise.resolve(
+            args?.where?.id
+              ? findKnownUser(args.where.id)
+              : ((overrides.users ?? [])[0] ?? null),
+          ),
+        ),
+      findUniqueOrThrow: vi
+        .fn()
+        .mockImplementation((args: { where: { id: string } }) => {
+          const found = findKnownUser(args.where.id);
+          if (!found) {
+            return Promise.reject(new Error(`User not found: ${args.where.id}`));
+          }
+          return Promise.resolve(found);
+        }),
+    },
+    retiredHistoryOwnership: {
+      findMany: vi
+        .fn()
+        .mockImplementation(
+          (args?: { where?: { readerUserId?: string; state?: string } }) =>
+            Promise.resolve(
+              (overrides.retiredHistoryOwnerships ?? []).filter(
+                (row) =>
+                  (!args?.where?.readerUserId ||
+                    row.readerUserId === args.where.readerUserId) &&
+                  (!args?.where?.state || row.state === args.where.state),
+              ),
+            ),
+        ),
+    },
+    policyAcceptance: {
+      findFirst: vi
+        .fn()
+        .mockImplementation(
+          ({ where }: { where: { userId: { in: string[] }; slug: string } }) =>
+            Promise.resolve(
+              (overrides.policyAcceptances ?? [])
+                .filter(
+                  (row) =>
+                    where.userId.in.includes(row.userId) &&
+                    row.slug === where.slug,
+                )
+                .sort(
+                  (a, b) => b.acceptedAt.getTime() - a.acceptedAt.getTime(),
+                )[0] ?? null,
+            ),
+        ),
     },
     studentProfileOwnership: {
       findMany: vi.fn().mockResolvedValue(overrides.ownerships ?? []),
@@ -2387,6 +2485,14 @@ describe("queueWeeklyScheduleReminders", () => {
 
     const stubA = createStubDb({
       users: [revokedTutorActiveTutee],
+      policyAcceptances: [
+        {
+          id: "pa-dual-1350",
+          userId: "user-dual",
+          slug: "tutee-policy",
+          acceptedAt: SUNDAY_1610_SHANGHAI,
+        },
+      ],
       cohorts: [liveCohort],
       pairings: [
         {
@@ -2920,6 +3026,354 @@ describe("queueWeeklyScheduleReminders", () => {
       ),
     ).toEqual(["On StartDate EST", "Evening EndDate EST"]);
   });
+
+  // --- #1419: Dual-role tutee-policy consent gate ---
+
+  it("blocks tutee weekly schedule items for unconsented dual-role active tutors while preserving their tutor digest (#1419)", async () => {
+    const dualActiveTutor = {
+      id: "user-dual-active",
+      email: "dual-active@example.test",
+      emailLocale: "en",
+      emailSecondaryRecipients: false,
+      emailEventReminders: true,
+      role: "TUTOR",
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: "tutor-1",
+      tutorAccessRevoked: false,
+      tuteeMember: true,
+      studentId: "tutee-1",
+      schoolDeparture: null,
+      tutor: { id: "tutor-1", status: "ACTIVE" },
+      student: { id: "tutee-1", status: "ACTIVE" },
+      notificationPreferences: [],
+      emails: [
+        {
+          email: "dual-active@example.test",
+          verifiedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+      ],
+    };
+
+    const tutorPairing = {
+      id: "p-as-tutor",
+      groupId: null,
+      tutorId: "tutor-1",
+      termId: "term-1",
+      subject: "Physics",
+      dayOfWeek: 1,
+      startMin: 900,
+      endMin: 945,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: null,
+      term: { active: true, startDate: null, endDate: null },
+      tutor: { status: "ACTIVE", englishName: "Dual Tutor" },
+      room: null,
+      tutees: [
+        {
+          tuteeId: "tutee-other",
+          tutee: { id: "tutee-other", englishName: "Other Student", status: "ACTIVE" },
+        },
+      ],
+    };
+    const tuteePairing = {
+      id: "p-as-tutee",
+      groupId: null,
+      tutorId: "tutor-other",
+      termId: "term-1",
+      subject: "Biology",
+      dayOfWeek: 2,
+      startMin: 960,
+      endMin: 1005,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: null,
+      term: { active: true, startDate: null, endDate: null },
+      tutor: { status: "ACTIVE", englishName: "Other Tutor" },
+      room: null,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          tutee: { id: "tutee-1", englishName: "Dual Student", status: "ACTIVE" },
+        },
+      ],
+    };
+
+    // 1. Active dual-role WITHOUT tutee-policy (only tutor-policy accepted):
+    //    receives ONLY tutor-role items, roleScope "tutor", destination /schedule#sessions.
+    const unconsentedBoth = createStubDb({
+      users: [dualActiveTutor],
+      pairings: [tutorPairing, tuteePairing],
+      policyAcceptances: [
+        {
+          id: "pa-tutor-only",
+          userId: "user-dual-active",
+          slug: "tutor-policy",
+          acceptedAt: SUNDAY_1610_SHANGHAI,
+        },
+      ],
+    });
+    expect(
+      await queueWeeklyScheduleReminders(
+        unconsentedBoth.client as never,
+        SUNDAY_1610_SHANGHAI,
+      ),
+    ).toBe(1);
+    const unconsentedRow = unconsentedBoth.createMany.mock.calls[0]![0].data[0]!;
+    expect(unconsentedRow.context.roleScope).toBe("tutor");
+    expect(unconsentedRow.destination).toBe("/schedule#sessions");
+    expect(unconsentedRow.context.items.map((item) => [item.role, item.title])).toEqual([
+      ["tutor", "Physics"],
+    ]);
+
+    // 2. Active dual-role WITHOUT tutee-policy and NO tutor sessions (only tutee sessions):
+    //    queues 0 emails.
+    const unconsentedTuteeOnly = createStubDb({
+      users: [dualActiveTutor],
+      pairings: [tuteePairing],
+    });
+    expect(
+      await queueWeeklyScheduleReminders(
+        unconsentedTuteeOnly.client as never,
+        SUNDAY_1610_SHANGHAI,
+      ),
+    ).toBe(0);
+    expect(unconsentedTuteeOnly.createMany).not.toHaveBeenCalled();
+
+    // 3. Once tutee-policy is accepted: receives BOTH tutor and tutee items!
+    const consentedBoth = createStubDb({
+      users: [dualActiveTutor],
+      pairings: [tutorPairing, tuteePairing],
+      policyAcceptances: [
+        {
+          id: "pa-tutee-ok",
+          userId: "user-dual-active",
+          slug: "tutee-policy",
+          acceptedAt: SUNDAY_1610_SHANGHAI,
+        },
+      ],
+    });
+    expect(
+      await queueWeeklyScheduleReminders(
+        consentedBoth.client as never,
+        SUNDAY_1610_SHANGHAI,
+      ),
+    ).toBe(1);
+    const consentedRow = consentedBoth.createMany.mock.calls[0]![0].data[0]!;
+    expect(consentedRow.context.roleScope).toBe("both");
+    expect(consentedRow.context.items.map((item) => [item.role, item.title])).toEqual([
+      ["tutor", "Physics"],
+      ["tutee", "Biology"],
+    ]);
+  });
+
+  it.each([
+    { label: "revoked tutor", tutorAccessRevoked: true, tutorStatus: "ACTIVE" },
+    { label: "opted-out tutor", tutorAccessRevoked: false, tutorStatus: "OPTED_OUT" },
+    { label: "archived tutor", tutorAccessRevoked: false, tutorStatus: "ARCHIVED" },
+    { label: "pending tutor", tutorAccessRevoked: false, tutorStatus: "PENDING" },
+  ])(
+    "excludes unconsented dual-role ($label) accounts from tutee weekly digests until tutee-policy is accepted (#1419)",
+    async ({ tutorAccessRevoked, tutorStatus }) => {
+      const dualUser = {
+        id: "user-dual-inactive",
+        email: "dual-inactive@example.test",
+        emailLocale: "en",
+        emailSecondaryRecipients: false,
+        emailEventReminders: true,
+        role: "STUDENT",
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        tutorId: "tutor-1",
+        tutorAccessRevoked,
+        tuteeMember: true,
+        studentId: "tutee-1",
+        schoolDeparture: null,
+        tutor: { id: "tutor-1", status: tutorStatus },
+        student: { id: "tutee-1", status: "ACTIVE" },
+        notificationPreferences: [],
+        emails: [
+          {
+            email: "dual-inactive@example.test",
+            verifiedAt: new Date("2026-01-01T00:00:00Z"),
+          },
+        ],
+      };
+      const tuteePairing = {
+        id: "p-tutee-only",
+        groupId: null,
+        tutorId: "tutor-other",
+        termId: "term-1",
+        subject: "Biology",
+        dayOfWeek: 2,
+        startMin: 960,
+        endMin: 1005,
+        scheduleConfirmed: true,
+        scheduleEffectiveFrom: null,
+        term: { active: true, startDate: null, endDate: null },
+        tutor: { status: "ACTIVE", englishName: "Other Tutor" },
+        room: null,
+        tutees: [
+          {
+            tuteeId: "tutee-1",
+            tutee: { id: "tutee-1", englishName: "Dual Student", status: "ACTIVE" },
+          },
+        ],
+      };
+
+      // Without tutee-policy -> completely excluded!
+      const blocked = createStubDb({
+        users: [dualUser],
+        pairings: [tuteePairing],
+      });
+      expect(
+        await queueWeeklyScheduleReminders(
+          blocked.client as never,
+          SUNDAY_1610_SHANGHAI,
+        ),
+      ).toBe(0);
+      expect(blocked.createMany).not.toHaveBeenCalled();
+
+      // With tutee-policy inherited via valid retired-account chain -> included!
+      const consented = createStubDb({
+        users: [dualUser],
+        pairings: [tuteePairing],
+        extraUsers: [
+          {
+            id: "retired-source-user",
+            mergedIntoId: "user-dual-inactive",
+            recoveryVoidedAt: null,
+          },
+        ],
+        retiredHistoryOwnerships: [
+          {
+            readerUserId: "user-dual-inactive",
+            sourceUserId: "retired-source-user",
+            state: "ASSIGNED",
+          },
+        ],
+        policyAcceptances: [
+          {
+            id: "pa-retired",
+            userId: "retired-source-user",
+            slug: "tutee-policy",
+            acceptedAt: SUNDAY_1610_SHANGHAI,
+          },
+        ],
+      });
+      expect(
+        await queueWeeklyScheduleReminders(
+          consented.client as never,
+          SUNDAY_1610_SHANGHAI,
+        ),
+      ).toBe(1);
+      const row = consented.createMany.mock.calls[0]![0].data[0]!;
+      expect(row.context.roleScope).toBe("tutee");
+      expect(row.destination).toBe("/student?view=schedule#sessions");
+      expect(row.context.items.map((item) => item.title)).toEqual(["Biology"]);
+    },
+  );
+
+  it("excludes released continuation pairings and never falls back to sibling subjects in weekly cohort digests (#1418)", async () => {
+    const tuteeUser = {
+      id: "user-released-tutee",
+      email: "released-tutee@example.test",
+      emailLocale: "en",
+      emailSecondaryRecipients: false,
+      emailEventReminders: true,
+      role: "STUDENT",
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: null,
+      tutorAccessRevoked: false,
+      tuteeMember: true,
+      studentId: "tutee-rel",
+      schoolDeparture: null,
+      tutor: null,
+      student: { id: "tutee-rel", status: "ACTIVE" },
+      notificationPreferences: [],
+      emails: [
+        {
+          email: "released-tutee@example.test",
+          verifiedAt: new Date("2026-01-01T00:00:00Z"),
+        },
+      ],
+    };
+
+    mocks.readCurrentSessionReminderCohort.mockResolvedValue({
+      id: "cohort-rel-weekly",
+      planId: "plan-rel-weekly",
+      date: "2026-12-22",
+      startMin: 930,
+      endMin: 975,
+      startsAt: new Date("2026-12-22T07:30:00.000Z"),
+      endsAt: new Date("2026-12-22T08:15:00.000Z"),
+      roomId: null,
+      online: false,
+      rescheduled: false,
+      version: 1,
+      status: "SCHEDULED",
+      evidence: { tutorId: "tutor-1", tuteeIds: ["tutee-rel", "tutee-sib"] },
+      plan: {
+        id: "plan-rel-weekly",
+        kind: "REGULAR",
+        originalDate: "2026-12-22",
+        timeZone: "Asia/Shanghai",
+        termId: "term-1",
+        tutorId: "tutor-1",
+        tutor: { id: "tutor-1", englishName: "Alice Tutor", status: "ACTIVE" },
+        participants: [
+          {
+            id: "part-rel",
+            cohortId: "cohort-rel-weekly",
+            status: "SCHEDULED",
+            calendarSuppressed: false,
+            tutoringPauseSuppressed: false,
+            tuteeId: "tutee-rel",
+            tutee: { id: "tutee-rel", englishName: "Rel Student", status: "ACTIVE" },
+          },
+          {
+            id: "part-sib",
+            cohortId: "cohort-rel-weekly",
+            status: "SCHEDULED",
+            calendarSuppressed: false,
+            tutoringPauseSuppressed: false,
+            tuteeId: "tutee-sib",
+            tutee: { id: "tutee-sib", englishName: "Sib Student", status: "ACTIVE" },
+          },
+        ],
+        assignments: [
+          { pairingId: "p-rel", subject: "Physics", tuteeIds: ["tutee-rel"] },
+          { pairingId: "p-sib", subject: "Sibling Secret Subject", tuteeIds: ["tutee-sib"] },
+        ],
+        continuationMembers: [
+          {
+            pairingId: "p-rel",
+            tuteeId: "tutee-rel",
+            releasedAt: new Date("2026-12-15T00:00:00Z"),
+          },
+        ],
+      },
+    });
+
+    const stub = createStubDb({
+      users: [tuteeUser],
+      cohorts: [{ id: "cohort-rel-weekly" }],
+    });
+    expect(
+      await queueWeeklyScheduleReminders(
+        stub.client as never,
+        SUNDAY_1610_SHANGHAI,
+      ),
+    ).toBe(1);
+    const items = stub.createMany.mock.calls[0]![0].data[0]!.context.items;
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toBe("Tutoring");
+    expect(items[0]!.title).not.toContain("Physics");
+    expect(items[0]!.title).not.toContain("Sibling Secret Subject");
+  });
 });
 
 describe("admitWeeklyScheduleDelivery", () => {
@@ -3119,5 +3573,172 @@ describe("admitWeeklyScheduleDelivery", () => {
     expect(admitted!.meetingExcuseCutoffMinutes).toBe(30);
     expect(admitted!.recipient).toBe(recipient);
     expect(admitted!.evaluation.items).toHaveLength(1);
+  });
+
+  it("rejects pre-SMTP admission of a queued tutee weekly digest for an unconsented dual-role account (#1419)", async () => {
+    const leaseUntil = new Date("2026-12-20T08:15:00.000Z");
+    const createdAt = new Date("2026-12-20T08:05:00.000Z");
+    const recipient = "dual-admit@example.test";
+    const key = weeklyScheduleReminderKey(
+      "2026-12-21",
+      "user-dual-admit",
+      recipient,
+    );
+
+    const dualUser = {
+      id: "user-dual-admit",
+      email: recipient,
+      emailLocale: "en",
+      emailSecondaryRecipients: false,
+      emailEventReminders: true,
+      role: "STUDENT",
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: "tutor-revoked",
+      tutorAccessRevoked: true,
+      tuteeMember: true,
+      studentId: "tutee-1",
+      schoolDeparture: null,
+      tutor: { id: "tutor-revoked", status: "ACTIVE" },
+      student: { id: "tutee-1", status: "ACTIVE" },
+      notificationPreferences: [
+        { category: "reminders", badgeEnabled: true, emailEnabled: true },
+      ],
+      emails: [
+        { email: recipient, verifiedAt: new Date("2026-01-01T00:00:00Z") },
+      ],
+    };
+
+    const deliveryRow = {
+      id: "delivery-dual-unconsented",
+      status: "PENDING",
+      attempts: 0,
+      attemptStartedAt: null,
+      category: WEEKLY_SCHEDULE_CATEGORY,
+      event: WEEKLY_SCHEDULE_EVENT,
+      reminderKey: key,
+      leaseUntil,
+      attemptId: null,
+      userId: "user-dual-admit",
+      recipient,
+      createdAt,
+      context: {
+        kind: "weekly_schedule",
+        sendDate: "2026-12-20",
+        weekStartDate: "2026-12-21",
+        weekEndDate: "2026-12-27",
+        scheduledAt: "2026-12-20T08:00:00.000Z",
+        timeZone: "Asia/Shanghai",
+        roleScope: "tutee",
+        items: [
+          {
+            id: "pairing:single:p-1:2026-12-22:tutee",
+            kind: "tutoring",
+            role: "tutee",
+            date: "2026-12-22",
+            startsAt: "2026-12-22T08:00:00.000Z",
+            endsAt: "2026-12-22T08:45:00.000Z",
+            title: "Biology",
+            partnerLabel: "Other Tutor",
+            location: null,
+            tag: null,
+          },
+        ],
+        truncatedCount: 0,
+        calendarNotices: [],
+        pendingRescheduleCount: 0,
+        fingerprint: "b".repeat(64),
+      } satisfies WeeklyScheduleContext,
+    };
+
+    const tuteePairing = {
+      id: "p-1",
+      groupId: null,
+      tutorId: "tutor-other",
+      termId: "term-1",
+      subject: "Biology",
+      dayOfWeek: 2,
+      startMin: 960,
+      endMin: 1005,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: null,
+      term: { active: true, startDate: null, endDate: null },
+      tutor: { status: "ACTIVE", englishName: "Other Tutor" },
+      room: null,
+      tutees: [
+        {
+          tuteeId: "tutee-1",
+          tutee: { id: "tutee-1", englishName: "Dual Student", status: "ACTIVE" },
+        },
+      ],
+    };
+
+    const makeTx = (policyAcceptances: Array<{ id: string; userId: string; slug: string; acceptedAt: Date }>) => {
+      const stub = createStubDb({
+        users: [dualUser],
+        pairings: [tuteePairing],
+        policyAcceptances,
+      });
+      return {
+        ...stub.client,
+        $executeRaw: vi.fn().mockResolvedValue(0),
+        $queryRaw: vi.fn().mockImplementation((parts: TemplateStringsArray) => {
+          const sql = parts.join("?");
+          if (sql.includes("current_setting('lock_timeout')")) {
+            return Promise.resolve([{ timeout: "0" }]);
+          }
+          if (sql.includes("pg_try_advisory_xact_lock_shared")) {
+            return Promise.resolve([{ locked: true }]);
+          }
+          return Promise.resolve([]);
+        }),
+        historyRowOwnership: { findUnique: vi.fn().mockResolvedValue(null) },
+        emailDelivery: {
+          ...stub.client.emailDelivery,
+          findUnique: vi.fn().mockResolvedValue(deliveryRow),
+          update: vi
+            .fn()
+            .mockImplementation(({ data }: { data: Record<string, unknown> }) =>
+              Promise.resolve({ ...deliveryRow, ...data }),
+            ),
+          updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        },
+      };
+    };
+
+    // Unconsented: terminal refusal on admission!
+    const deniedOutcome: { terminal?: boolean; deferred?: boolean } = {};
+    expect(
+      await admitWeeklyScheduleDelivery(
+        makeTx([]) as never,
+        "delivery-dual-unconsented",
+        leaseUntil,
+        null,
+        deniedOutcome,
+        SUNDAY_1610_SHANGHAI,
+      ),
+    ).toBeNull();
+    expect(deniedOutcome.terminal).toBe(true);
+
+    // Consented: admitted cleanly!
+    const okOutcome: { terminal?: boolean; deferred?: boolean } = {};
+    const admitted = await admitWeeklyScheduleDelivery(
+      makeTx([
+        {
+          id: "pa-ok",
+          userId: "user-dual-admit",
+          slug: "tutee-policy",
+          acceptedAt: SUNDAY_1610_SHANGHAI,
+        },
+      ]) as never,
+      "delivery-dual-unconsented",
+      leaseUntil,
+      null,
+      okOutcome,
+      SUNDAY_1610_SHANGHAI,
+    );
+    expect(admitted).not.toBeNull();
+    expect(admitted!.evaluation.roleScope).toBe("tutee");
   });
 });

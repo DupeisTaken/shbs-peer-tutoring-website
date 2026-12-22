@@ -1839,7 +1839,8 @@
       "disciplinary card request",
       "attendance receipt",
       "submit another",
-      "duplicate attendance prevention"
+      "duplicate attendance prevention",
+      "early attendance history transition"
     ],
     "screenshots": [
       "tutor-schedule",
