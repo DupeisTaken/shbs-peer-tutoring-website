@@ -482,3 +482,89 @@ it("requires an explicit identity acknowledgment through the API", async () => {
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   expect(await db.tutorProfileOwnership.count()).toBe(0);
 });
+
+it("blocks linking a committed unlinked historical tutor to a committed user with distinct schoolAccountKeys (#1443)", async () => {
+  await db.schoolHoursSchedule.upsert({
+    where: { id: "program" },
+    create: {
+      id: "program",
+      enabled: true,
+      openingBaseline: { people: [], sources: [] },
+      openingReviewedAt: new Date(),
+    },
+    update: {
+      enabled: true,
+      openingBaseline: { people: [], sources: [] },
+      openingReviewedAt: new Date(),
+    },
+  });
+  const head = await db.schoolHoursReport.create({
+    data: {
+      scheduleId: "program",
+      month: "2025-09",
+      revision: 1,
+      configVersion: 1,
+      baselineVersion: 1,
+      timeZone: "Asia/Shanghai",
+      snapshot: {
+        schemaVersion: 1,
+        month: "2025-09",
+        revision: 1,
+        generatedAt: "2025-09-30T04:00:00.000Z",
+        timeZone: "Asia/Shanghai",
+        predecessorId: null,
+        supersedesId: null,
+        includeStatistics: false,
+        rows: [],
+        totals: {
+          people: 0,
+          tutoringChange: 0,
+          crewChange: 0,
+          hoursToAdd: 0,
+          monthAmount: 0,
+        },
+      },
+      sourceBaseline: {
+        people: [
+          {
+            beneficiaryId: "user:owner",
+            schoolAccountKey: "S-USER",
+            components: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+            carryHours: "0",
+            provenanceUserIds: ["owner"],
+            provenanceTutorIds: [],
+          },
+          {
+            beneficiaryId: "tutor:archive",
+            schoolAccountKey: "S-TUTOR",
+            components: { earned: 4, extras: 0, deductions: 0, crew: 0 },
+            carryHours: "0",
+            provenanceUserIds: [],
+            provenanceTutorIds: ["archive"],
+          },
+        ],
+        sources: [],
+        consumedOpeningIds: [],
+      },
+      intendedRecipients: ["school@example.test"],
+      contentHash: "a".repeat(64),
+      generationKey: "tutor-history-1443",
+      generationHash: "b".repeat(64),
+      linkTokenHash: "c".repeat(64),
+    },
+  });
+  await db.schoolHoursSchedule.update({
+    where: { id: "program" },
+    data: { headReportId: head.id },
+  });
+
+  const preview = await caller().tutorHistory.preview(pair);
+  expect(preview.schoolHoursConflict).toBe(true);
+  await expect(
+    caller().tutorHistory.link(await input()),
+  ).rejects.toMatchObject({
+    code: "CONFLICT",
+    message: "HISTORY_SCHOOL_HOURS_CONFLICT",
+  });
+  expect(await db.tutorProfileOwnership.count()).toBe(0);
+});

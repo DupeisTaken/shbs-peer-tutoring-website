@@ -437,6 +437,7 @@ export function TutorHistoryLinkForm({
               acknowledgement={
                 !preview.currentConflict &&
                 !preview.alreadyLinked &&
+                !preview.schoolHoursConflict &&
                 (!preview.conflict || canCorrectOwnership) && (
                   <>
                     {preview.conflict && (
@@ -480,6 +481,10 @@ export function TutorHistoryLinkForm({
                   </InlineNotice>
                 ) : preview.alreadyLinked ? (
                   <InlineNotice>{t("alreadyLinked")}</InlineNotice>
+                ) : preview.schoolHoursConflict ? (
+                  <InlineNotice tone="warning">
+                    {t("HISTORY_SCHOOL_HOURS_CONFLICT")}
+                  </InlineNotice>
                 ) : preview.conflict && !canCorrectOwnership ? (
                   <InlineNotice tone="warning">
                     {t("HISTORY_HEAD_REQUIRED")}

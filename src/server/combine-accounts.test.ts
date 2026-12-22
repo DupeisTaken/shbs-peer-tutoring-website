@@ -850,3 +850,94 @@ it("retains academic evidence and exposes only the verified merge family's priva
     ).readAt,
   ).toBeNull();
 });
+
+it("blocks combining two committed school-hours beneficiaries with distinct schoolAccountKeys (#1443)", async () => {
+  await db.schoolHoursSchedule.upsert({
+    where: { id: "program" },
+    create: {
+      id: "program",
+      enabled: true,
+      openingBaseline: { people: [], sources: [] },
+      openingReviewedAt: new Date(),
+    },
+    update: {
+      enabled: true,
+      openingBaseline: { people: [], sources: [] },
+      openingReviewedAt: new Date(),
+    },
+  });
+  const head = await db.schoolHoursReport.create({
+    data: {
+      scheduleId: "program",
+      month: "2025-09",
+      revision: 1,
+      configVersion: 1,
+      baselineVersion: 1,
+      timeZone: "Asia/Shanghai",
+      snapshot: {
+        schemaVersion: 1,
+        month: "2025-09",
+        revision: 1,
+        generatedAt: "2025-09-30T04:00:00.000Z",
+        timeZone: "Asia/Shanghai",
+        predecessorId: null,
+        supersedesId: null,
+        includeStatistics: false,
+        rows: [],
+        totals: {
+          people: 0,
+          tutoringChange: 0,
+          crewChange: 0,
+          hoursToAdd: 0,
+          monthAmount: 0,
+        },
+      },
+      sourceBaseline: {
+        people: [
+          {
+            beneficiaryId: `user:${survivorId}`,
+            schoolAccountKey: "S001",
+            components: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+            carryHours: "0",
+            provenanceUserIds: [survivorId],
+            provenanceTutorIds: [],
+          },
+          {
+            beneficiaryId: `user:${duplicateId}`,
+            schoolAccountKey: "S002",
+            components: { earned: 0, extras: 0, deductions: 0, crew: 3 },
+            carryHours: "0",
+            provenanceUserIds: [duplicateId],
+            provenanceTutorIds: [],
+          },
+        ],
+        sources: [],
+        consumedOpeningIds: [],
+      },
+      intendedRecipients: ["school@example.test"],
+      contentHash: "a".repeat(64),
+      generationKey: `combine-1443-${survivorId}`,
+      generationHash: "b".repeat(64),
+      linkTokenHash: "c".repeat(64),
+    },
+  });
+  await db.schoolHoursSchedule.update({
+    where: { id: "program" },
+    data: { headReportId: head.id },
+  });
+
+  const preview = await previewCombine(db, pair());
+  expect(preview.conflicts).toContain(
+    "Both accounts have different school service-hours identifiers. Resolve their school-hours account mapping before combining.",
+  );
+  const reviewed = await reviewedLoginRetirement(db, pair(), password);
+  const groupPreview = await previewPersonCombine(db, reviewed);
+  expect(groupPreview.canRetireLogins).toBe(false);
+  await expect(
+    caller(headId).personCombine.combine(reviewed),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(
+    (await db.user.findUniqueOrThrow({ where: { id: duplicateId } }))
+      .mergedIntoId,
+  ).toBeNull();
+});

@@ -16,6 +16,7 @@ import {
   generateSchoolHours,
   getSchoolHoursReport,
   previewSchoolHours,
+  reconcileSchoolHoursAccountMapping,
   retrySchoolHoursReport,
   reviewSchoolHoursBaseline,
   saveSchoolHoursSettings,
@@ -2216,4 +2217,94 @@ it("consumes linked tutor opening entries under legacy committed snapshots preda
       { timeout: 20000 },
     ),
   ).rejects.toThrow("rollback synthetic legacy consumedOpeningIds fixture");
+});
+
+it("reconciles merged committed beneficiaries via audited account-key reconciliation without mutating historical reports (#1443)", async () => {
+  await expect(
+    db.$transaction(
+      async (tx) => {
+        const duplicateCrewId = id("reconcile-dup-crew");
+        await tx.user.create({
+          data: {
+            id: duplicateCrewId,
+            email: `${duplicateCrewId}@example.test`,
+            role: "CREW",
+          },
+        });
+        await tx.patrol.create({
+          data: {
+            id: id("reconcile-dup-patrol"),
+            crewUserId: duplicateCrewId,
+            hours: 1.5,
+          },
+        });
+        await reviewOpening(tx);
+        await enable(tx);
+        const first = await issue(month, undefined, tx);
+        const originalHead = await tx.schoolHoursReport.findUniqueOrThrow({
+          where: { id: first.receipt.reportId },
+        });
+
+        // Merge duplicateCrewId into id("crew") AND link unlinked tutor B to id("crew")?
+        // First test merging two committed crew accounts with distinct keys.
+        await tx.user.update({
+          where: { id: duplicateCrewId },
+          data: { mergedIntoId: id("crew") },
+        });
+        const conflicted = await schoolHoursBaselinePreview(tx);
+        expect(conflicted.blockers).toContainEqual(
+          expect.objectContaining({
+            code: "ACCOUNT_MAPPING_CONFLICT",
+            beneficiaryId: `user:${id("crew")}`,
+          }),
+        );
+
+        await reconcileSchoolHoursAccountMapping(
+          tx,
+          {
+            expectedContentHash: conflicted.contentHash,
+            expectedBaselineVersion: conflicted.baselineVersion,
+            beneficiaryId: `user:${id("crew")}`,
+            schoolAccountKey: `school:user:${id("crew")}`,
+            acknowledged: true,
+            reason: "Reconcile merged committed crew accounts under canonical key",
+          },
+          actorId,
+        );
+
+        // Historical report stays completely untouched.
+        const headAfterReconcile = await tx.schoolHoursReport.findUniqueOrThrow({
+          where: { id: first.receipt.reportId },
+        });
+        expect(headAfterReconcile.contentHash).toBe(originalHead.contentHash);
+        expect(headAfterReconcile.snapshot).toEqual(originalHead.snapshot);
+        expect(headAfterReconcile.sourceBaseline).toEqual(
+          originalHead.sourceBaseline,
+        );
+
+        const nextPreview = await previewSchoolHours(tx, "2013-10");
+        expect(nextPreview.blockers).toEqual([]);
+        expect(participantRow(nextPreview, `user:${id("crew")}`)).toMatchObject({
+          schoolAccountKey: `school:user:${id("crew")}`,
+          previous: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+          current: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+          hoursToAdd: 0,
+        });
+
+        const second = await issue("2013-10", undefined, tx);
+        expect(
+          participantRow(second.report, `user:${id("crew")}`),
+        ).toMatchObject({
+          schoolAccountKey: `school:user:${id("crew")}`,
+          hoursToAdd: 0,
+        });
+
+        // After advancing head, next month preview remains clean.
+        const thirdPreview = await previewSchoolHours(tx, "2013-11");
+        expect(thirdPreview.blockers).toEqual([]);
+        throw new Error("rollback synthetic committed reconcile fixture");
+      },
+      { timeout: 20000 },
+    ),
+  ).rejects.toThrow("rollback synthetic committed reconcile fixture");
 });

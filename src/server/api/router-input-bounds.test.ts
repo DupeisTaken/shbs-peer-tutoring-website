@@ -546,8 +546,10 @@ describe("Round-2 #1130: tutor.ts recoveryVoidedAt guards", () => {
       tutorApplication: {
         findUnique: vi.fn().mockResolvedValue(appRow),
         findUniqueOrThrow: vi.fn().mockResolvedValue(appRow),
+        findMany: vi.fn().mockResolvedValue([]),
         count: vi.fn().mockResolvedValue(0),
         update: vi.fn().mockResolvedValue({ ...appRow, status: "ACCEPTED" }),
+        updateMany: vi.fn().mockResolvedValue({ count: 0 }),
       },
       applicationSubjectIntent: {
         findMany: vi.fn().mockResolvedValue([{ subjectId: "sub-math" }]),

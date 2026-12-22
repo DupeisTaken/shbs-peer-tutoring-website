@@ -23,11 +23,13 @@ import {
   schoolHoursCarrySchema,
   schoolHoursComponentsSchema,
   schoolHoursGenerateInput,
+  schoolHoursReconcileAccountMappingInput,
   schoolHoursSettingsInput,
   schoolHoursSnapshotSchema,
   type SchoolHoursBaselineInput,
   type SchoolHoursComponents,
   type SchoolHoursGenerateInput,
+  type SchoolHoursReconcileAccountMappingInput,
   type SchoolHoursSettingsInput,
   type SchoolHoursSnapshot,
 } from "./school-hours-input";
@@ -100,16 +102,32 @@ const personSchema = z.object({
   provenanceUserIds: z.array(z.string()),
   provenanceTutorIds: z.array(z.string()),
 });
+const accountKeyReconciliationSchema = z.object({
+  beneficiaryId: z.string().min(1).max(200),
+  canonicalKey: z.string().trim().min(1).max(200),
+  reconciledKeys: z.array(z.string().trim().min(1).max(200)).min(2),
+  headReportId: z.string().nullable(),
+  reconciledById: z.string().min(1).max(128).optional(),
+  reconciledAt: z.string().optional(),
+  reason: z.string().trim().min(1).max(1000).optional(),
+});
 const baselineSchema = z.object({
   people: z.array(personSchema),
   sources: z.array(sourceSchema),
   consumedOpeningIds: z.array(z.string()).optional(),
+  accountKeyReconciliations: z
+    .array(accountKeyReconciliationSchema)
+    .optional(),
 });
 type Baseline = z.infer<typeof baselineSchema>;
 export type SchoolHoursBaselineSource = z.infer<typeof sourceSchema>;
 export type SchoolHoursBaselinePerson = z.infer<typeof personSchema>;
+export type SchoolHoursAccountKeyReconciliation = z.infer<
+  typeof accountKeyReconciliationSchema
+>;
 type Person = SchoolHoursBaselinePerson;
 const emptyBaseline = (): Baseline => ({ people: [], sources: [] });
+export const normalizeSchoolHoursAccountKey = (key: string) => key.trim();
 
 /** Resolve a stored baseline person to its current canonical beneficiary ID.
  * Falls back to unique live user provenance if a tutor profile was removed. */
@@ -209,7 +227,7 @@ export function resolveSchoolHoursConsumedOpeningIds(params: {
       keysForCanonical = new Set<string>();
       committedKeysByCanonicalId.set(canonical, keysForCanonical);
     }
-    keysForCanonical.add(person.schoolAccountKey);
+    keysForCanonical.add(normalizeSchoolHoursAccountKey(person.schoolAccountKey));
   }
 
   for (const openingPerson of params.openingPeople) {
@@ -233,7 +251,7 @@ export function resolveSchoolHoursConsumedOpeningIds(params: {
       canonical &&
       committedKeysByCanonicalId
         .get(canonical)
-        ?.has(openingPerson.schoolAccountKey)
+        ?.has(normalizeSchoolHoursAccountKey(openingPerson.schoolAccountKey))
     ) {
       consumed.add(openingPerson.beneficiaryId);
     }
@@ -306,6 +324,315 @@ export function sumSchoolHoursPreviousMonthAmount(
     if (row.previousMonthAmount !== null) values.push(row.previousMonthAmount);
   }
   return values.length ? sum(...values) : null;
+}
+
+/** Fold committed and unconsumed opening baseline people onto their current
+ * canonical beneficiaries using exact Decimal arithmetic and apply audited
+ * head-pinned account-key reconciliations. Fails closed whenever a merged
+ * beneficiary holds distinct keys not exactly covered by an active reconciliation. */
+export function foldSchoolHoursPreviousPeople(params: {
+  committedPeople: readonly SchoolHoursBaselinePerson[];
+  openingPeople: readonly SchoolHoursBaselinePerson[];
+  consumedOpeningIds: ReadonlySet<string>;
+  accountKeyReconciliations?: readonly SchoolHoursAccountKeyReconciliation[];
+  headReportId: string | null;
+  resolveBeneficiary: (id: string) => string | null;
+}): {
+  previous: Map<string, SchoolHoursBaselinePerson>;
+  observedKeysByBeneficiary: Map<string, string[]>;
+  conflictingKeysByBeneficiary: Map<string, string[]>;
+  blockers: SchoolHoursBlocker[];
+} {
+  const previous = new Map<string, SchoolHoursBaselinePerson>();
+  const observedKeySets = new Map<string, Set<string>>();
+  const blockers: SchoolHoursBlocker[] = [];
+  const activeEntries = [
+    ...params.committedPeople,
+    ...params.openingPeople.filter(
+      (person) => !params.consumedOpeningIds.has(person.beneficiaryId),
+    ),
+  ];
+
+  for (const person of activeEntries) {
+    const id = resolveSchoolHoursPersonBeneficiary(
+      person,
+      params.resolveBeneficiary,
+    );
+    if (!id) {
+      blockers.push({
+        code: "OWNER_MISSING",
+        beneficiaryId: person.beneficiaryId,
+        message:
+          "A previously reported participant lost its ownership evidence. Restore or reconcile the account first.",
+      });
+      continue;
+    }
+    const normalizedKey = normalizeSchoolHoursAccountKey(
+      person.schoolAccountKey,
+    );
+    let keySet = observedKeySets.get(id);
+    if (!keySet) {
+      keySet = new Set<string>();
+      observedKeySets.set(id, keySet);
+    }
+    keySet.add(normalizedKey);
+    const old = previous.get(id);
+    if (old) {
+      for (const key of keys)
+        old.components[key] = sum(old.components[key], person.components[key]);
+      old.carryHours = sumSchoolHoursCarry([old.carryHours, person.carryHours]);
+      for (const uid of person.provenanceUserIds)
+        if (!old.provenanceUserIds.includes(uid))
+          old.provenanceUserIds.push(uid);
+      for (const tid of person.provenanceTutorIds)
+        if (!old.provenanceTutorIds.includes(tid))
+          old.provenanceTutorIds.push(tid);
+    } else {
+      previous.set(id, {
+        ...person,
+        beneficiaryId: id,
+        schoolAccountKey: normalizedKey,
+        components: { ...person.components },
+        provenanceUserIds: [...person.provenanceUserIds],
+        provenanceTutorIds: [...person.provenanceTutorIds],
+      });
+    }
+  }
+
+  const reconciliationsByBeneficiary = new Map<
+    string,
+    SchoolHoursAccountKeyReconciliation
+  >();
+  for (const entry of params.accountKeyReconciliations ?? []) {
+    if (entry.headReportId === params.headReportId) {
+      reconciliationsByBeneficiary.set(entry.beneficiaryId, entry);
+    }
+  }
+
+  const observedKeysByBeneficiary = new Map<string, string[]>();
+  const conflictingKeysByBeneficiary = new Map<string, string[]>();
+  for (const [id, keySet] of [...observedKeySets.entries()].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const observedKeys = [...keySet].sort();
+    observedKeysByBeneficiary.set(id, observedKeys);
+    if (observedKeys.length <= 1) continue;
+    const reconciliation = reconciliationsByBeneficiary.get(id);
+    const reconciledKeys = reconciliation
+      ? [
+          ...new Set(
+            reconciliation.reconciledKeys.map(normalizeSchoolHoursAccountKey),
+          ),
+        ].sort()
+      : null;
+    const matchesExactKeys =
+      !!reconciliation &&
+      !!reconciledKeys &&
+      reconciledKeys.length === observedKeys.length &&
+      observedKeys.every((key, index) => key === reconciledKeys[index]);
+    if (matchesExactKeys) {
+      previous.get(id)!.schoolAccountKey = normalizeSchoolHoursAccountKey(
+        reconciliation.canonicalKey,
+      );
+    } else {
+      previous.get(id)!.schoolAccountKey = observedKeys[0]!;
+      conflictingKeysByBeneficiary.set(id, observedKeys);
+      blockers.push({
+        code: "ACCOUNT_MAPPING_CONFLICT",
+        beneficiaryId: id,
+        message: "Combined account balances have different school identifiers.",
+      });
+    }
+  }
+
+  return {
+    previous,
+    observedKeysByBeneficiary,
+    conflictingKeysByBeneficiary,
+    blockers,
+  };
+}
+
+/** Detect whether collapsing a set of currently independent beneficiaries onto
+ * one canonical identity would combine distinct normalized schoolAccountKeys
+ * from committed head or unconsumed opening balances. */
+export function detectSchoolHoursIdentityCollapseConflict(params: {
+  committedPeople: readonly SchoolHoursBaselinePerson[];
+  openingPeople: readonly SchoolHoursBaselinePerson[];
+  consumedOpeningIds: ReadonlySet<string>;
+  accountKeyReconciliations?: readonly SchoolHoursAccountKeyReconciliation[];
+  headReportId: string | null;
+  resolveBeneficiary: (id: string) => string | null;
+  candidateBeneficiaryIds: readonly (string | null)[];
+}): {
+  combinedKeys: string[];
+  beneficiaryKeys: Record<string, string[]>;
+  hasCommittedEntry: boolean;
+} | null {
+  const resolvedTargets = [
+    ...new Set(
+      params.candidateBeneficiaryIds.filter((id): id is string => !!id),
+    ),
+  ].sort();
+  if (resolvedTargets.length <= 1) return null;
+
+  const folded = foldSchoolHoursPreviousPeople({
+    committedPeople: params.committedPeople,
+    openingPeople: params.openingPeople,
+    consumedOpeningIds: params.consumedOpeningIds,
+    accountKeyReconciliations: params.accountKeyReconciliations,
+    headReportId: params.headReportId,
+    resolveBeneficiary: params.resolveBeneficiary,
+  });
+
+  const beneficiaryKeys: Record<string, string[]> = {};
+  const populatedTargets: string[] = [];
+  for (const targetId of resolvedTargets) {
+    const existing = folded.previous.get(targetId);
+    if (!existing) continue;
+    const conflicting = folded.conflictingKeysByBeneficiary.get(targetId);
+    beneficiaryKeys[targetId] = conflicting?.length
+      ? conflicting
+      : [existing.schoolAccountKey];
+    populatedTargets.push(targetId);
+  }
+  if (populatedTargets.length <= 1) return null;
+
+  const combinedKeys = [
+    ...new Set(Object.values(beneficiaryKeys).flat()),
+  ].sort();
+  if (combinedKeys.length <= 1) return null;
+
+  const populatedSet = new Set(populatedTargets);
+  const hasCommittedEntry = params.committedPeople.some((person) => {
+    const id = resolveSchoolHoursPersonBeneficiary(
+      person,
+      params.resolveBeneficiary,
+    );
+    return !!id && populatedSet.has(id);
+  });
+  return { combinedKeys, beneficiaryKeys, hasCommittedEntry };
+}
+
+function createSchoolHoursBeneficiaryResolver(
+  users: readonly {
+    id: string;
+    tutorId: string | null;
+    mergedIntoId: string | null;
+  }[],
+  tutors: readonly {
+    id: string;
+    retainedOwner: { userId: string } | null;
+  }[],
+) {
+  const userMap = new Map(users.map((user) => [user.id, user]));
+  const tutorMap = new Map(tutors.map((tutor) => [tutor.id, tutor]));
+  const rootUser = (id: string): string | null => {
+    const seen = new Set<string>();
+    let user = userMap.get(id);
+    while (user?.mergedIntoId) {
+      if (seen.has(user.id)) return null;
+      seen.add(user.id);
+      user = userMap.get(user.mergedIntoId);
+    }
+    return user?.id ?? null;
+  };
+  const tutorKey = (id: string): string | null => {
+    const tutor = tutorMap.get(id);
+    if (!tutor) return null;
+    const owners = users
+      .filter((user) => user.tutorId === id)
+      .map((user) => user.id);
+    if (tutor.retainedOwner) owners.push(tutor.retainedOwner.userId);
+    const roots = [...new Set(owners.map(rootUser))];
+    if (roots.includes(null) || roots.length > 1) return null;
+    return roots[0] ? `user:${roots[0]}` : `tutor:${id}`;
+  };
+  const resolve = (id: string) =>
+    id.startsWith("user:")
+      ? rootUser(id.slice(5))
+        ? `user:${rootUser(id.slice(5))}`
+        : null
+      : id.startsWith("tutor:")
+        ? tutorKey(id.slice(6))
+        : null;
+  return { rootUser, tutorKey, resolve };
+}
+
+/** Check live school-hours committed/opening baselines to determine whether
+ * combining or linking the given user/tutor identities would create a distinct
+ * schoolAccountKey conflict. */
+export async function findSchoolHoursIdentityCollapseConflict(
+  db: DomainDb,
+  params: {
+    userIds?: readonly string[];
+    tutorIds?: readonly string[];
+  },
+) {
+  const scheduleTable = (db as Partial<DomainDb>).schoolHoursSchedule;
+  if (!scheduleTable?.findUnique) return null;
+  const config = await scheduleTable.findUnique({
+    where: { id: "program" },
+    select: { openingBaseline: true, headReportId: true },
+  });
+  if (!config) return null;
+  const opening = parseBaseline(config.openingBaseline);
+  if (!config.headReportId && opening.people.length === 0) return null;
+  const head = config.headReportId
+    ? await db.schoolHoursReport.findUnique({
+        where: { id: config.headReportId },
+        select: { id: true, sourceBaseline: true },
+      })
+    : null;
+  const committed = head ? parseBaseline(head.sourceBaseline) : emptyBaseline();
+  if (committed.people.length === 0 && opening.people.length === 0) return null;
+
+  const [users, tutors] = await Promise.all([
+    db.user.findMany({
+      select: { id: true, tutorId: true, mergedIntoId: true },
+    }),
+    db.tutor.findMany({
+      select: { id: true, retainedOwner: { select: { userId: true } } },
+    }),
+  ]);
+  const { resolve } = createSchoolHoursBeneficiaryResolver(users, tutors);
+  const consumedOpeningIds = resolveSchoolHoursConsumedOpeningIds({
+    committed,
+    openingPeople: opening.people,
+    resolveBeneficiary: resolve,
+  });
+  const candidateBeneficiaryIds = [
+    ...(params.userIds ?? []).map((id) => resolve(`user:${id}`)),
+    ...(params.tutorIds ?? []).map((id) => resolve(`tutor:${id}`)),
+  ];
+  return detectSchoolHoursIdentityCollapseConflict({
+    committedPeople: committed.people,
+    openingPeople: opening.people,
+    consumedOpeningIds,
+    accountKeyReconciliations: opening.accountKeyReconciliations,
+    headReportId: head?.id ?? null,
+    resolveBeneficiary: resolve,
+    candidateBeneficiaryIds,
+  });
+}
+
+export async function findSchoolHoursCombineConflict(
+  db: DomainDb,
+  input: { survivorId: string; duplicateId: string },
+) {
+  return findSchoolHoursIdentityCollapseConflict(db, {
+    userIds: [input.survivorId, input.duplicateId],
+  });
+}
+
+export async function findSchoolHoursTutorLinkConflict(
+  db: DomainDb,
+  input: { userId: string; tutorId: string },
+) {
+  return findSchoolHoursIdentityCollapseConflict(db, {
+    userIds: [input.userId],
+    tutorIds: [input.tutorId],
+  });
 }
 const parseBaseline = (value: unknown) =>
   value == null ? emptyBaseline() : baselineSchema.parse(value);
@@ -462,35 +789,10 @@ async function collect(db: DomainDb) {
   const blockers: Blocker[] = [];
   const userMap = new Map(users.map((user) => [user.id, user]));
   const tutorMap = new Map(tutors.map((tutor) => [tutor.id, tutor]));
-  const rootUser = (id: string): string | null => {
-    const seen = new Set<string>();
-    let user = userMap.get(id);
-    while (user?.mergedIntoId) {
-      if (seen.has(user.id)) return null;
-      seen.add(user.id);
-      user = userMap.get(user.mergedIntoId);
-    }
-    return user?.id ?? null;
-  };
-  const tutorKey = (id: string): string | null => {
-    const tutor = tutorMap.get(id);
-    if (!tutor) return null;
-    const owners = users
-      .filter((user) => user.tutorId === id)
-      .map((user) => user.id);
-    if (tutor.retainedOwner) owners.push(tutor.retainedOwner.userId);
-    const roots = [...new Set(owners.map(rootUser))];
-    if (roots.includes(null) || roots.length > 1) return null;
-    return roots[0] ? `user:${roots[0]}` : `tutor:${id}`;
-  };
-  const resolve = (id: string) =>
-    id.startsWith("user:")
-      ? rootUser(id.slice(5))
-        ? `user:${rootUser(id.slice(5))}`
-        : null
-      : id.startsWith("tutor:")
-        ? tutorKey(id.slice(6))
-        : null;
+  const { tutorKey, resolve } = createSchoolHoursBeneficiaryResolver(
+    users,
+    tutors,
+  );
   const people = new Map<string, CurrentPerson>();
   const componentTotals = new Map<
     string,
@@ -630,7 +932,6 @@ async function accounting(db: DomainDb) {
   const priorRows = head
     ? schoolHoursSnapshotSchema.parse(head.snapshot).rows
     : [];
-  const previous = new Map<string, Person>();
   const blockers = [...current.blockers];
   // Reimporting a deleted logical source must not turn its committed credit into
   // a negative correction. Such a boundary change needs explicit reconciliation.
@@ -670,48 +971,17 @@ async function accounting(db: DomainDb) {
     const id = resolvePerson(person);
     if (id) committedBeneficiaryIds.add(id);
   }
-  for (const person of [
-    ...committed.people,
-    ...opening.people.filter(
-      (person) => !consumedOpeningIds.has(person.beneficiaryId),
-    ),
-  ]) {
-    const id = resolvePerson(person);
-    if (!id) {
-      blockers.push({
-        code: "OWNER_MISSING",
-        beneficiaryId: person.beneficiaryId,
-        message:
-          "A previously reported participant lost its ownership evidence. Restore or reconcile the account first.",
-      });
-      continue;
-    }
-    const old = previous.get(id);
-    if (old && old.schoolAccountKey !== person.schoolAccountKey)
-      blockers.push({
-        code: "ACCOUNT_MAPPING_CONFLICT",
-        beneficiaryId: id,
-        message: "Combined account balances have different school identifiers.",
-      });
-    if (old) {
-      for (const key of keys)
-        old.components[key] = sum(old.components[key], person.components[key]);
-      old.carryHours = sumSchoolHoursCarry([old.carryHours, person.carryHours]);
-      for (const uid of person.provenanceUserIds)
-        if (!old.provenanceUserIds.includes(uid))
-          old.provenanceUserIds.push(uid);
-      for (const tid of person.provenanceTutorIds)
-        if (!old.provenanceTutorIds.includes(tid))
-          old.provenanceTutorIds.push(tid);
-    } else
-      previous.set(id, {
-        ...person,
-        beneficiaryId: id,
-        components: { ...person.components },
-        provenanceUserIds: [...person.provenanceUserIds],
-        provenanceTutorIds: [...person.provenanceTutorIds],
-      });
-  }
+  const folded = foldSchoolHoursPreviousPeople({
+    committedPeople: committed.people,
+    openingPeople: opening.people,
+    consumedOpeningIds,
+    accountKeyReconciliations: opening.accountKeyReconciliations,
+    headReportId: head?.id ?? null,
+    resolveBeneficiary: current.resolve,
+  });
+  const { previous, observedKeysByBeneficiary, conflictingKeysByBeneficiary } =
+    folded;
+  blockers.push(...folded.blockers);
   blockers.push(
     ...validateSchoolHoursBaselineSources({
       committedSources: committed.sources,
@@ -726,15 +996,33 @@ async function accounting(db: DomainDb) {
     }),
   );
   const accounts = new Map<string, string>();
-  for (const person of previous.values()) {
-    const other = accounts.get(person.schoolAccountKey);
-    if (other && other !== person.beneficiaryId)
-      blockers.push({
-        code: "DUPLICATE_ACCOUNT_MAPPING",
-        beneficiaryId: person.beneficiaryId,
-        message: "Two independent participants share one school identifier.",
-      });
-    accounts.set(person.schoolAccountKey, person.beneficiaryId);
+  const duplicateBeneficiaries = new Set<string>();
+  const sortedPrevious = [...previous.values()].sort((a, b) =>
+    a.beneficiaryId.localeCompare(b.beneficiaryId),
+  );
+  for (const person of sortedPrevious) {
+    const keysToCheck = [
+      ...new Set([
+        person.schoolAccountKey,
+        ...(conflictingKeysByBeneficiary.get(person.beneficiaryId) ?? []),
+      ]),
+    ].sort();
+    for (const key of keysToCheck) {
+      const other = accounts.get(key);
+      if (
+        other &&
+        other !== person.beneficiaryId &&
+        !duplicateBeneficiaries.has(person.beneficiaryId)
+      ) {
+        duplicateBeneficiaries.add(person.beneficiaryId);
+        blockers.push({
+          code: "DUPLICATE_ACCOUNT_MAPPING",
+          beneficiaryId: person.beneficiaryId,
+          message: "Two independent participants share one school identifier.",
+        });
+      }
+      if (!other) accounts.set(key, person.beneficiaryId);
+    }
   }
   const ids = [
     ...new Set([...current.people.keys(), ...previous.keys()]),
@@ -742,6 +1030,8 @@ async function accounting(db: DomainDb) {
   const participants = ids.map((id) => {
     const live = current.people.get(id),
       old = previous.get(id);
+    const conflictingSchoolAccountKeys =
+      conflictingKeysByBeneficiary.get(id) ?? [];
     if (!old)
       blockers.push({
         code: "BASELINE_REQUIRED",
@@ -757,6 +1047,9 @@ async function accounting(db: DomainDb) {
       exportName:
         live?.exportName ?? priorRow?.exportName ?? "Retained participant",
       schoolAccountKey: old?.schoolAccountKey ?? null,
+      ...(conflictingSchoolAccountKeys.length
+        ? { conflictingSchoolAccountKeys }
+        : {}),
       current: live?.components ?? zero(),
       alreadyReported: old?.components ?? null,
       carryHours: old?.carryHours ?? "0",
@@ -767,8 +1060,12 @@ async function accounting(db: DomainDb) {
   return {
     config,
     head,
+    committed,
+    opening,
     current,
     previous,
+    observedKeysByBeneficiary,
+    conflictingKeysByBeneficiary,
     consumedOpeningIds,
     committedBeneficiaryIds,
     participants,
@@ -849,21 +1146,45 @@ export async function reviewSchoolHoursBaseline(
     const reviewed = new Set(
       input.participants.map((row) => row.beneficiaryId),
     );
-    const mappings = opening.people.map((row) => row.schoolAccountKey);
-    const retainedPreviousKeys = new Set(
-      [...result.previous.values()]
-        .filter((person) => !reviewed.has(person.beneficiaryId))
-        .map((person) => person.schoolAccountKey),
-    );
+    const mappings = opening.people
+      .filter((row) => !result.consumedOpeningIds.has(row.beneficiaryId))
+      .map((row) => normalizeSchoolHoursAccountKey(row.schoolAccountKey));
+    const retainedPreviousKeys = new Set<string>();
+    for (const person of result.previous.values()) {
+      if (reviewed.has(person.beneficiaryId)) continue;
+      retainedPreviousKeys.add(
+        normalizeSchoolHoursAccountKey(person.schoolAccountKey),
+      );
+      for (const rawKey of result.observedKeysByBeneficiary.get(
+        person.beneficiaryId,
+      ) ?? []) {
+        retainedPreviousKeys.add(rawKey);
+      }
+    }
     if (
       new Set(mappings).size !== mappings.length ||
       reviewedPeople.some((person) =>
-        retainedPreviousKeys.has(person.schoolAccountKey),
+        retainedPreviousKeys.has(
+          normalizeSchoolHoursAccountKey(person.schoolAccountKey),
+        ),
       )
     )
       throw invalid(
         "Each independent participant needs a distinct school identifier.",
       );
+    const headReportId = result.head?.id ?? null;
+    const retainedReconciliations = (
+      opening.accountKeyReconciliations ?? []
+    ).filter(
+      (entry) =>
+        entry.headReportId === headReportId &&
+        !reviewed.has(entry.beneficiaryId),
+    );
+    if (retainedReconciliations.length) {
+      opening.accountKeyReconciliations = retainedReconciliations;
+    } else {
+      delete opening.accountKeyReconciliations;
+    }
     // A partial review anchors only its selected people. Preserve everyone
     // else's reviewed ownership evidence rather than adopting a background read.
     opening.sources = [
@@ -902,6 +1223,130 @@ export async function reviewSchoolHoursBaseline(
       {
         baselineVersion,
         participants: input.participants.length,
+        reason: input.reason,
+      },
+      actorRow.name ?? actorRow.username ?? null,
+    );
+    return { baselineVersion };
+  });
+}
+
+/** Audited Admin/Head reconciliation for a merged beneficiary whose committed
+ * and/or unconsumed opening entries hold distinct schoolAccountKeys. Preserves
+ * all committed balances, carries, and historical SchoolHoursReport snapshots
+ * while pinning the chosen canonical key to the current headReportId and exact
+ * sorted set of conflicting keys. */
+export async function reconcileSchoolHoursAccountMapping(
+  db: DomainDb,
+  raw: SchoolHoursReconcileAccountMappingInput,
+  actorId: string,
+) {
+  const input = schoolHoursReconcileAccountMappingInput.parse(raw);
+  return snapshotTransaction(db, async (tx) => {
+    await fence(tx);
+    const actorRow = await actor(tx, actorId);
+    await lockEntity(tx, schoolHoursLock);
+    const result = await accounting(tx);
+    if (
+      result.contentHash !== input.expectedContentHash ||
+      (result.config?.baselineVersion ?? 0) !== input.expectedBaselineVersion
+    )
+      throw conflict();
+    const observedKeys =
+      result.observedKeysByBeneficiary.get(input.beneficiaryId) ?? [];
+    if (observedKeys.length <= 1)
+      throw invalid(
+        "This participant does not have a conflicting school account mapping to reconcile.",
+      );
+    const canonicalKey = normalizeSchoolHoursAccountKey(input.schoolAccountKey);
+    const hasActiveConflict = result.conflictingKeysByBeneficiary.has(
+      input.beneficiaryId,
+    );
+    const currentEffectiveKey = result.previous.get(
+      input.beneficiaryId,
+    )?.schoolAccountKey;
+    if (!hasActiveConflict && currentEffectiveKey === canonicalKey)
+      throw invalid(
+        "This participant's school account mapping is already reconciled to that identifier.",
+      );
+    for (const [otherId, otherPerson] of result.previous.entries()) {
+      if (otherId === input.beneficiaryId) continue;
+      if (
+        normalizeSchoolHoursAccountKey(otherPerson.schoolAccountKey) ===
+          canonicalKey ||
+        (result.observedKeysByBeneficiary.get(otherId) ?? []).includes(
+          canonicalKey,
+        )
+      )
+        throw invalid(
+          "Each independent participant needs a distinct school identifier.",
+        );
+    }
+    const activePriorPeople = [
+      ...result.committed.people,
+      ...result.opening.people.filter(
+        (person) => !result.consumedOpeningIds.has(person.beneficiaryId),
+      ),
+    ];
+    for (const person of activePriorPeople) {
+      const resolvedId = resolveSchoolHoursPersonBeneficiary(
+        person,
+        result.current.resolve,
+      );
+      if (resolvedId === input.beneficiaryId) continue;
+      if (
+        normalizeSchoolHoursAccountKey(person.schoolAccountKey) === canonicalKey
+      )
+        throw invalid(
+          "Each independent participant needs a distinct school identifier.",
+        );
+    }
+    const opening = parseBaseline(result.config?.openingBaseline);
+    const headReportId = result.head?.id ?? null;
+    const nextReconciliations: SchoolHoursAccountKeyReconciliation[] = [
+      ...(opening.accountKeyReconciliations ?? []).filter(
+        (entry) =>
+          entry.headReportId === headReportId &&
+          entry.beneficiaryId !== input.beneficiaryId &&
+          (result.observedKeysByBeneficiary.get(entry.beneficiaryId)?.length ??
+            0) > 1,
+      ),
+      {
+        beneficiaryId: input.beneficiaryId,
+        canonicalKey,
+        reconciledKeys: observedKeys,
+        headReportId,
+        reconciledById: actorId,
+        reconciledAt: new Date().toISOString(),
+        reason: input.reason,
+      },
+    ].sort((a, b) => a.beneficiaryId.localeCompare(b.beneficiaryId));
+    opening.accountKeyReconciliations = nextReconciliations;
+    const baselineVersion = input.expectedBaselineVersion + 1;
+    await tx.schoolHoursSchedule.upsert({
+      where: { id: "program" },
+      create: {
+        id: "program",
+        timeZone: await getProgramTimeZone(tx),
+        openingBaseline: opening,
+        baselineVersion,
+      },
+      update: {
+        openingBaseline: opening,
+        baselineVersion,
+      },
+    });
+    await audit(
+      tx,
+      actorId,
+      "reconcileAccountMapping",
+      "program",
+      {
+        baselineVersion,
+        headReportId,
+        beneficiaryId: input.beneficiaryId,
+        canonicalKey,
+        reconciledKeys: observedKeys,
         reason: input.reason,
       },
       actorRow.name ?? actorRow.username ?? null,
