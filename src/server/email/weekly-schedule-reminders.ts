@@ -15,7 +15,10 @@ import {
   resolveSchoolCalendarDay,
   type SchoolCalendarOverride,
 } from "~/lib/school-calendar";
-import { isEffectiveTuteeExcuse } from "~/lib/tutee-excuse";
+import {
+  filterPlanSubjectsForTutees,
+  isEffectiveTuteeExcuse,
+} from "~/lib/tutee-excuse";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
   WEEKLY_SCHEDULE_EVENT,
@@ -39,6 +42,7 @@ import {
   pairingEvidenceIds,
   supersededPairingIds,
 } from "~/server/participant-execution";
+import { findAccountPolicy } from "~/server/policy-acceptance";
 import { getFeatures } from "~/server/program/features";
 import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import {
@@ -774,7 +778,15 @@ async function evaluateUserWeeklySchedule(
       : null;
 
   const activeTuteeIdSet = new Set<string>();
-  if (user.tuteeMember) {
+  // Match the production tutee consent boundary (trpc.ts / student/layout.tsx /
+  // session-planning/index.ts / session-planning-calendar.ts): dual-role accounts
+  // (user.tutorId != null, even if tutor access is revoked or inactive) must accept
+  // tutee-policy before receiving tutee-role schedule items or pending-reschedule counts.
+  const canUseTuteeRole =
+    user.tuteeMember &&
+    (!user.tutorId ||
+      Boolean(await findAccountPolicy(client, user.id, "tutee-policy")));
+  if (canUseTuteeRole) {
     if (user.studentId && user.student?.status === "ACTIVE") {
       activeTuteeIdSet.add(user.studentId);
     }
@@ -1121,20 +1133,16 @@ async function evaluateUserWeeklySchedule(
       activeTuteeIds.filter((id) => scheduledStudentSet.has(id)),
     );
     if (activeUnexcusedTuteeIds.size > 0) {
-      // Filter published cohort subjects to only assignments owned by this
-      // unexcused tutee so sibling/excused subjects in a shared group cohort
-      // are never disclosed.
-      const ownAssignments = assignments.filter((row) =>
-        assignmentCoversTutees(row, activeUnexcusedTuteeIds),
+      // Filter published cohort subjects to only active, non-released assignments
+      // owned by this unexcused tutee so sibling/excused/released subjects in a
+      // shared group cohort are never disclosed.
+      const ownSubjects = filterPlanSubjectsForTutees(
+        cohort.plan.assignments,
+        activeUnexcusedTuteeIds,
+        cohort.plan.continuationMembers,
       );
       const tuteeSubjectLabel =
-        joinBoundedLabels(
-          (ownAssignments.length > 0 ? ownAssignments : assignments).map(
-            (row) => row.subject,
-          ),
-          " / ",
-          160,
-        ) || "Tutoring";
+        joinBoundedLabels(ownSubjects, " / ", 160) || "Tutoring";
       items.push({
         id: `cohort:${cohort.id}:tutee`,
         kind: "tutoring",

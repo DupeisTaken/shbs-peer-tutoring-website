@@ -27,22 +27,25 @@ async function cleanup() {
   });
   await db.session.deleteMany({ where: { id: { startsWith: prefix } } });
   await db.emailDelivery.deleteMany({
-    where: { userId: { in: [userId, studentUserId] } },
+    where: { userId: { startsWith: prefix } },
+  });
+  await db.policyAcceptance.deleteMany({
+    where: { userId: { startsWith: prefix } },
   });
   await db.pairingTutee.deleteMany({
     where: { pairingId: { startsWith: prefix } },
   });
   await db.pairing.deleteMany({ where: { id: { startsWith: prefix } } });
-  await db.pairingGroup.deleteMany({ where: { id: groupId } });
+  await db.pairingGroup.deleteMany({ where: { id: { startsWith: prefix } } });
   await db.meetingAttendance.deleteMany({
     where: { meetingId: { startsWith: prefix } },
   });
   await db.tutorMeeting.deleteMany({ where: { id: { startsWith: prefix } } });
   await db.studentProfileOwnership.deleteMany({
-    where: { userId: studentUserId },
+    where: { userId: { startsWith: prefix } },
   });
-  await db.user.deleteMany({ where: { id: { in: [userId, studentUserId] } } });
-  await db.tutee.deleteMany({ where: { id: studentId } });
+  await db.user.deleteMany({ where: { id: { startsWith: prefix } } });
+  await db.tutee.deleteMany({ where: { id: { startsWith: prefix } } });
   await db.tutor.deleteMany({ where: { id: { startsWith: prefix } } });
   await db.scheduledProgramRefresh.deleteMany({
     where: { sourceTermId: termId },
@@ -547,5 +550,204 @@ it("evaluates Term.startDate and Term.endDate as UTC calendar dates across Asia/
       where: { id: "program" },
       data: { timeZone: "Asia/Shanghai" },
     });
+  }
+});
+
+it("suppresses single and grouped recurring reminders before Pairing.scheduleEffectiveFrom in SQL probe, queue, and validate (#1417)", async () => {
+  const dayOfWeek = new Date(`${schoolDate}T12:00:00Z`).getUTCDay() || 7;
+  // 1. Single pairing deferred past schoolDate (2096-10-29 -> 2096-11-05):
+  const pairing = await db.pairing.create({
+    data: {
+      id: pairingId,
+      tutorId,
+      termId,
+      subject: "Mathematics",
+      dayOfWeek,
+      startMin: 930,
+      endMin: 990,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: "2096-11-05",
+      tutees: { create: { tuteeId: studentId } },
+    },
+  });
+  expect(await queueEventReminders(db, now)).toBe(0);
+  expect(await queued()).toHaveLength(0);
+
+  // Move scheduleEffectiveFrom to exact schoolDate -> queues & validates!
+  await db.pairing.update({
+    where: { id: pairing.id },
+    data: { scheduleEffectiveFrom: schoolDate },
+  });
+  await queueEventReminders(db, now);
+  const onDateRows = await queued();
+  expect(onDateRows).toHaveLength(2);
+  for (const row of onDateRows) {
+    expect(await validateEventReminder(db, row, now)).toBe(true);
+  }
+
+  // Deferring after enqueue rejects pre-SMTP validation!
+  await db.pairing.update({
+    where: { id: pairing.id },
+    data: { scheduleEffectiveFrom: "2096-11-05" },
+  });
+  for (const row of onDateRows) {
+    expect(await validateEventReminder(db, row, now)).toBe(false);
+  }
+
+  // 2. Grouped pairings: one deferred member suppresses the whole group.
+  await db.emailDelivery.deleteMany({ where: { userId: { startsWith: prefix } } });
+  await db.pairingGroup.create({
+    data: { id: groupId, tutorId, termId, primaryPairingId: pairing.id },
+  });
+  await db.pairing.update({
+    where: { id: pairing.id },
+    data: { groupId, scheduleEffectiveFrom: null },
+  });
+  const second = await db.pairing.create({
+    data: {
+      id: `${prefix}group-deferred`,
+      tutorId,
+      termId,
+      groupId,
+      subject: "Physics",
+      dayOfWeek,
+      startMin: 930,
+      endMin: 990,
+      scheduleConfirmed: true,
+      scheduleEffectiveFrom: "2096-11-05",
+      tutees: { create: { tuteeId: studentId } },
+    },
+  });
+  expect(await queueEventReminders(db, now)).toBe(0);
+  expect(await queued()).toHaveLength(0);
+
+  // Updating scheduleEffectiveFrom on a grouped pairing triggers
+  // enforce_pairing_group_owner (which clears groupId on independent edits),
+  // so re-attach the groupId afterward just like a synchronized group edit.
+  await db.pairing.update({
+    where: { id: second.id },
+    data: { scheduleEffectiveFrom: schoolDate },
+  });
+  await db.pairing.update({
+    where: { id: second.id },
+    data: { groupId },
+  });
+  await queueEventReminders(db, now);
+  const groupRows = await queued();
+  expect(groupRows).toHaveLength(2);
+  for (const row of groupRows) {
+    expect(await validateEventReminder(db, row, now)).toBe(true);
+  }
+});
+
+it("scopes tutee subjects and fingerprints per recipient in a multi-subject PairingGroup (#1418)", async () => {
+  const dayOfWeek = new Date(`${schoolDate}T12:00:00Z`).getUTCDay() || 7;
+  const peerStudentId = `${prefix}peer-student`;
+  const peerUserId = `${prefix}peer-user`;
+  await db.tutee.create({
+    data: { id: peerStudentId, englishName: "Noah Synthetic", status: "ACTIVE" },
+  });
+  await db.user.create({
+    data: {
+      id: peerUserId,
+      email: "reminder-peer@example.test",
+      role: "STUDENT",
+      studentId: peerStudentId,
+      tuteeMember: true,
+      emailVerifiedAt: now,
+      emailEventReminders: true,
+    },
+  });
+  await db.studentProfileOwnership.create({
+    data: { userId: peerUserId, tuteeId: peerStudentId },
+  });
+
+  await createPairing(); // Mathematics for studentId
+  await db.pairingGroup.create({
+    data: { id: groupId, tutorId, termId, primaryPairingId: pairingId },
+  });
+  await db.pairing.update({ where: { id: pairingId }, data: { groupId } });
+  const peerPairing = await db.pairing.create({
+    data: {
+      id: `${prefix}peer-pairing`,
+      tutorId,
+      termId,
+      groupId,
+      subject: "Physics",
+      dayOfWeek,
+      startMin: 930,
+      endMin: 990,
+      scheduleConfirmed: true,
+      tutees: { create: { tuteeId: peerStudentId } },
+    },
+  });
+
+  await queueEventReminders(db, now);
+  const rows = await db.emailDelivery.findMany({
+    where: {
+      category: "reminder",
+      userId: { in: [userId, studentUserId, peerUserId] },
+    },
+  });
+  expect(rows).toHaveLength(3);
+
+  const tutorRow = rows.find((r) => r.userId === userId)!;
+  const studentRow = rows.find((r) => r.userId === studentUserId)!;
+  const peerRow = rows.find((r) => r.userId === peerUserId)!;
+
+  expect(JSON.stringify(tutorRow.context)).toContain("Mathematics / Physics");
+  expect(JSON.stringify(studentRow.context)).toContain("Mathematics");
+  expect(JSON.stringify(studentRow.context)).not.toContain("Physics");
+  expect(JSON.stringify(peerRow.context)).toContain("Physics");
+  expect(JSON.stringify(peerRow.context)).not.toContain("Mathematics");
+
+  for (const row of rows) {
+    expect(await validateEventReminder(db, row, now)).toBe(true);
+  }
+
+  // Updating peer's subject invalidates Tutor & Peer, while studentRow stays valid!
+  await db.pairing.update({
+    where: { id: peerPairing.id },
+    data: { subject: "Chemistry" },
+  });
+  expect(await validateEventReminder(db, tutorRow, now)).toBe(false);
+  expect(await validateEventReminder(db, peerRow, now)).toBe(false);
+  expect(await validateEventReminder(db, studentRow, now)).toBe(true);
+});
+
+it("enforces dual-role tutee-policy consent on recurring tutoring reminders (#1419)", async () => {
+  const otherTutorId = `${prefix}dual-other-tutor`;
+  await db.tutor.create({
+    data: { id: otherTutorId, englishName: "Other Synthetic", status: "ACTIVE" },
+  });
+  // Make studentUserId a dual-role account with revoked tutor access and NO tutee-policy.
+  await db.user.update({
+    where: { id: studentUserId },
+    data: { tutorId: otherTutorId, tutorAccessRevoked: true },
+  });
+  await createPairing();
+
+  await queueEventReminders(db, now);
+  const beforeRows = await queued();
+  expect(beforeRows.map((r) => r.userId)).toEqual([userId]);
+
+  // Accept tutee-policy -> studentUserId now receives the tutee reminder!
+  await db.policyAcceptance.create({
+    data: {
+      userId: studentUserId,
+      slug: "tutee-policy",
+      revision: "rev-1",
+      snapshot: {},
+      signature: "Dual Synthetic",
+      acceptedAt: now,
+    },
+  });
+  await queueEventReminders(db, now);
+  const afterRows = await queued();
+  expect(afterRows.map((r) => r.userId).sort()).toEqual(
+    [studentUserId, userId].sort(),
+  );
+  for (const row of afterRows) {
+    expect(await validateEventReminder(db, row, now)).toBe(true);
   }
 });

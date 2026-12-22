@@ -6,22 +6,39 @@ import type { DomainDb, TransactionOptions } from "./transactions";
 const ownership = vi.hoisted(() => ({ ids: vi.fn() }));
 vi.mock("~/server/student-ownership", () => ({ ownedStudentIds: ownership.ids }));
 import {
+  areAllScheduledParticipantsExcusedWithoutPresentAttendance,
+  computeRecordedAttendanceRevision,
+  expandConsolidatedTuteeIds,
+  isParticipantExcusedWithoutPresentAttendance,
+  recordedPresentTuteeIds,
   revokeSessionCalendarTokens,
   rotateSessionCalendarToken,
   sessionCalendarFeed,
   sessionCalendarStatus,
 } from "./session-planning-calendar";
+import { MAX_ICS_SEQUENCE } from "~/lib/session-calendar";
 
 const now = new Date("2026-10-29T04:00:00Z");
 const DAY_MS = 86_400_000;
 const token = "S".repeat(43);
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
+type RecordedSessionRow = {
+  id: string;
+  mergeGroupId?: string | null;
+  tutorStatus?: "PRESENT" | "RESCHEDULED" | "EXTRA" | "TUTOR_ABSENT";
+  updatedAt?: Date;
+  tutees?: {
+    tuteeId: string;
+    status: "PRESENT" | "EXCUSED_ABSENT" | "UNEXCUSED_ABSENT";
+  }[];
+};
+
 type CohortRow = {
   planId: string;
   plan: { id: string; tutorId: string; termId: string };
   refreshSuppressed: boolean;
-  sessions: { id: string }[];
+  sessions: RecordedSessionRow[];
   participants: { id: string; tuteeId: string; status: string }[];
   id: string;
   roomId: string | null;
@@ -172,6 +189,18 @@ function fixture(tutor = false) {
   const participantExecutions: { participantId: string; tuteeId: string }[] = [];
   const refreshSchedules: { sourceTermId: string; state: string; executeAt: Date; version: number; updatedAt: Date }[] = [];
   const tuteeExcuses: ExcuseRow[] = [];
+  const auditLogs: {
+    entity: string;
+    operation: string | null;
+    entityId: string | null;
+    createdAt: Date;
+  }[] = [];
+  const participantConsolidations: {
+    kind: string;
+    sourceId: string;
+    targetId: string;
+    active: boolean;
+  }[] = [];
   const policyAcceptances: PolicyAcceptanceRow[] = [];
   const retiredHistoryOwnerships: { readerUserId: string; sourceUserId: string; state: string }[] = [];
   const extraUsers: { id: string; mergedIntoId: string | null; recoveryVoidedAt: Date | null }[] = [];
@@ -242,7 +271,46 @@ function fixture(tutor = false) {
         where.id.in.map((id) => ({ id })),
       ),
     },
-    auditLog: { create: vi.fn(async () => ({})) },
+    auditLog: {
+      create: vi.fn(async () => ({})),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: {
+            entity?: string;
+            operation?: string;
+            entityId?: { in: string[] };
+          };
+        }) =>
+          auditLogs.filter((row) => {
+            if (where.entity && row.entity !== where.entity) return false;
+            if (where.operation && row.operation !== where.operation)
+              return false;
+            if (
+              where.entityId &&
+              (!row.entityId || !where.entityId.in.includes(row.entityId))
+            )
+              return false;
+            return true;
+          }),
+      ),
+    },
+    participantConsolidation: {
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { kind?: string; active?: boolean };
+        }) =>
+          participantConsolidations.filter((row) => {
+            if (where.kind && row.kind !== where.kind) return false;
+            if (where.active !== undefined && row.active !== where.active)
+              return false;
+            return true;
+          }),
+      ),
+    },
     sessionCalendarToken: {
       findUnique: vi.fn(async ({ where }: { where: { tokenHash: string } }) => tokens.find((item) => item.tokenHash === where.tokenHash) ?? null),
       findFirst: vi.fn(async () => tokens.find((item) => !item.revokedAt) ?? null),
@@ -306,6 +374,8 @@ function fixture(tutor = false) {
     participants,
     refreshSchedules,
     tuteeExcuses,
+    auditLogs,
+    participantConsolidations,
     policyAcceptances,
     retiredHistoryOwnerships,
     planExecutions,
@@ -1076,4 +1146,648 @@ it("honors tutee-policy acceptance inherited through a valid retired-account own
     createdAt: now,
     available: true,
   });
+});
+
+it.each([
+  ["EXCUSED", "PRESENT"],
+  ["APPROVED", "PRESENT"],
+  ["EXCUSED", "RESCHEDULED"],
+  ["APPROVED", "EXTRA"],
+] as const)(
+  "emits CONFIRMED with strictly advancing SEQUENCE when a self-excused (%s) tutee attends a held (%s) recorded session",
+  async (excuseStatus, tutorStatus) => {
+    for (const isTutor of [false, true]) {
+      const f = fixture(isTutor);
+      const uid = isTutor
+        ? `cohort-${f.cohort.id}@shbs-session`
+        : `commitment-${f.participant.id}@shbs-session`;
+
+      // 1. Scheduled baseline
+      const s1 = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(s1.status).toBe("CONFIRMED");
+      expect(s1.sequence).toBe(1);
+
+      // 2. Tutee submits self-excuse (effective) -> STATUS:CANCELLED
+      const t1 = new Date(now.getTime() + 60_000);
+      f.tuteeExcuses.push({
+        cohortId: f.cohort.id,
+        tuteeId: f.participant.tuteeId,
+        status: excuseStatus,
+        version: 1,
+        updatedAt: t1,
+        cohort: { planId: f.cohort.planId },
+      });
+      const s2 = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(s2.status).toBe("CANCELLED");
+      expect(s2.sequence).toBeGreaterThan(s1.sequence);
+      expect(s2.dtstamp! > s1.dtstamp!).toBe(true);
+
+      // 3. Tutee actually attends; tutor.submitAttendance records SessionTutee.status = PRESENT
+      // and marks the cohort RECORDED while preserving SessionTuteeExcuse as historical evidence
+      // (participant.version and excuse.version remain unchanged).
+      const t2 = new Date(now.getTime() + 180_000);
+      f.cohort.status = "RECORDED";
+      f.cohort.version++;
+      f.cohort.updatedAt = t2;
+      f.cohort.sessions.push({
+        id: "session-1",
+        mergeGroupId: null,
+        tutorStatus,
+        updatedAt: t2,
+        tutees: [{ tuteeId: f.participant.tuteeId, status: "PRESENT" }],
+      });
+      const s3 = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(s3.status).toBe("CONFIRMED");
+      expect(s3.sequence).toBeGreaterThan(s2.sequence);
+      expect(s3.dtstamp! > s2.dtstamp!).toBe(true);
+      expect(s3.lastModified).toBe(s3.dtstamp);
+
+      const expectedSessionSelect = {
+        select: {
+          id: true,
+          mergeGroupId: true,
+          tutorStatus: true,
+          updatedAt: true,
+          tutees: {
+            select: {
+              tuteeId: true,
+              status: true,
+            },
+          },
+        },
+      };
+      if (isTutor) {
+        expect(f.raw.sessionPlanCohort.findMany).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            include: expect.objectContaining({
+              sessions: expectedSessionSelect,
+            }) as unknown,
+          }),
+        );
+      } else {
+        expect(f.raw.sessionPlanParticipant.findMany).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            include: expect.objectContaining({
+              cohort: expect.objectContaining({
+                include: expect.objectContaining({
+                  sessions: expectedSessionSelect,
+                }) as unknown,
+              }) as unknown,
+            }) as unknown,
+          }),
+        );
+      }
+    }
+  },
+);
+
+it("keeps STATUS:CANCELLED when an excused tutee is recorded absent or the session was TUTOR_ABSENT", async () => {
+  for (const scenario of [
+    { tutorStatus: "PRESENT" as const, tuteeStatus: "EXCUSED_ABSENT" as const },
+    { tutorStatus: "PRESENT" as const, tuteeStatus: "UNEXCUSED_ABSENT" as const },
+    { tutorStatus: "TUTOR_ABSENT" as const, tuteeStatus: "PRESENT" as const },
+  ]) {
+    for (const isTutor of [false, true]) {
+      const f = fixture(isTutor);
+      const uid = isTutor
+        ? `cohort-${f.cohort.id}@shbs-session`
+        : `commitment-${f.participant.id}@shbs-session`;
+      const t1 = new Date(now.getTime() + 60_000);
+      f.tuteeExcuses.push({
+        cohortId: f.cohort.id,
+        tuteeId: f.participant.tuteeId,
+        status: "EXCUSED",
+        version: 1,
+        updatedAt: t1,
+        cohort: { planId: f.cohort.planId },
+      });
+      const excused = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(excused.status).toBe("CANCELLED");
+
+      const t2 = new Date(now.getTime() + 180_000);
+      f.cohort.status = "RECORDED";
+      f.cohort.version++;
+      f.cohort.updatedAt = t2;
+      f.cohort.sessions.push({
+        id: "session-absent",
+        mergeGroupId: null,
+        tutorStatus: scenario.tutorStatus,
+        updatedAt: t2,
+        tutees: [{ tuteeId: f.participant.tuteeId, status: scenario.tuteeStatus }],
+      });
+      const recorded = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(recorded.status).toBe("CANCELLED");
+      expect(recorded.sequence).toBeGreaterThanOrEqual(excused.sequence);
+    }
+  }
+});
+
+it("handles multi-tutee mixed attendance (one excused+absent, one excused+PRESENT) across single and merged sessions", async () => {
+  for (const mergedSessions of [false, true]) {
+    const f = fixture(true);
+    f.user.tuteeMember = true;
+    f.policyAcceptances.push({
+      id: "pa-dual-mixed",
+      userId: f.user.id,
+      slug: "tutee-policy",
+      acceptedAt: now,
+    });
+    ownership.ids.mockResolvedValue(["student-a", "student-b", "student-dropped"]);
+
+    const pA: ParticipantRow = {
+      id: "part-a",
+      tuteeId: "student-a",
+      status: "SCHEDULED",
+      version: 1,
+      updatedAt: now,
+      cohort: f.cohort,
+    };
+    const pB: ParticipantRow = {
+      id: "part-b",
+      tuteeId: "student-b",
+      status: "SCHEDULED",
+      version: 1,
+      updatedAt: now,
+      cohort: f.cohort,
+    };
+    const pDropped: ParticipantRow = {
+      id: "part-dropped",
+      tuteeId: "student-dropped",
+      status: "CANCELLED",
+      version: 2,
+      updatedAt: now,
+      cohort: f.cohort,
+    };
+    f.cohort.participants.splice(0, f.cohort.participants.length, pA, pB);
+    f.participants.splice(0, f.participants.length, pA, pB, pDropped);
+
+    const t1 = new Date(now.getTime() + 60_000);
+    f.tuteeExcuses.push(
+      {
+        cohortId: f.cohort.id,
+        tuteeId: "student-a",
+        status: "EXCUSED",
+        version: 1,
+        updatedAt: t1,
+        cohort: { planId: f.cohort.planId },
+      },
+      {
+        cohortId: f.cohort.id,
+        tuteeId: "student-b",
+        status: "APPROVED",
+        version: 1,
+        updatedAt: t1,
+        cohort: { planId: f.cohort.planId },
+      },
+    );
+
+    const beforeAttendance = await sessionCalendarFeed(f.database, token, now);
+    const tutorBefore = parseVEvent(beforeAttendance, "cohort-cohort-1@shbs-session");
+    const aBefore = parseVEvent(beforeAttendance, "commitment-part-a@shbs-session");
+    const bBefore = parseVEvent(beforeAttendance, "commitment-part-b@shbs-session");
+    const droppedBefore = parseVEvent(
+      beforeAttendance,
+      "commitment-part-dropped@shbs-session",
+    );
+    expect(tutorBefore.status).toBe("CANCELLED");
+    expect(aBefore.status).toBe("CANCELLED");
+    expect(bBefore.status).toBe("CANCELLED");
+    expect(droppedBefore.status).toBe("CANCELLED");
+
+    // Student A stayed absent (EXCUSED_ABSENT); Student B attended (PRESENT)
+    const t2 = new Date(now.getTime() + 180_000);
+    f.cohort.status = "RECORDED";
+    f.cohort.version++;
+    f.cohort.updatedAt = t2;
+    if (mergedSessions) {
+      f.cohort.sessions.push(
+        {
+          id: "session-pairing-1",
+          mergeGroupId: "session-pairing-1",
+          tutorStatus: "PRESENT",
+          updatedAt: t2,
+          tutees: [{ tuteeId: "student-a", status: "EXCUSED_ABSENT" }],
+        },
+        {
+          id: "session-pairing-2",
+          mergeGroupId: "session-pairing-1",
+          tutorStatus: "PRESENT",
+          updatedAt: t2,
+          tutees: [{ tuteeId: "student-b", status: "PRESENT" }],
+        },
+      );
+    } else {
+      f.cohort.sessions.push({
+        id: "session-combined",
+        mergeGroupId: null,
+        tutorStatus: "PRESENT",
+        updatedAt: t2,
+        tutees: [
+          { tuteeId: "student-a", status: "EXCUSED_ABSENT" },
+          { tuteeId: "student-b", status: "PRESENT" },
+        ],
+      });
+    }
+
+    const afterAttendance = await sessionCalendarFeed(f.database, token, now);
+    expect(afterAttendance).not.toContain("student-a");
+    expect(afterAttendance).not.toContain("student-b");
+    const tutorAfter = parseVEvent(afterAttendance, "cohort-cohort-1@shbs-session");
+    const aAfter = parseVEvent(afterAttendance, "commitment-part-a@shbs-session");
+    const bAfter = parseVEvent(afterAttendance, "commitment-part-b@shbs-session");
+    const droppedAfter = parseVEvent(
+      afterAttendance,
+      "commitment-part-dropped@shbs-session",
+    );
+
+    // Tutor held the session because Student B attended
+    expect(tutorAfter.status).toBe("CONFIRMED");
+    expect(tutorAfter.sequence).toBeGreaterThan(tutorBefore.sequence);
+    // Student B attended -> un-cancelled with higher SEQUENCE
+    expect(bAfter.status).toBe("CONFIRMED");
+    expect(bAfter.sequence).toBeGreaterThan(bBefore.sequence);
+    // Student A was excused and stayed absent -> remains CANCELLED with monotonic SEQUENCE
+    expect(aAfter.status).toBe("CANCELLED");
+    expect(aAfter.sequence).toBeGreaterThanOrEqual(aBefore.sequence);
+    // Dropped peer not in Session.tutees keeps its existing SEQUENCE
+    expect(droppedAfter.status).toBe("CANCELLED");
+    expect(droppedAfter.sequence).toBe(droppedBefore.sequence);
+  }
+});
+
+it.each([false, true])(
+  "keeps SEQUENCE strictly advancing across rapid, same-second, merged-block, and clock-skewed attendance corrections toggling EXCUSED_ABSENT <-> PRESENT (tutor: %s)",
+  async (isTutor) => {
+    const f = fixture(isTutor);
+    const uid = isTutor
+      ? `cohort-${f.cohort.id}@shbs-session`
+      : `commitment-${f.participant.id}@shbs-session`;
+
+    const t1 = new Date(now.getTime() + 60_000);
+    f.tuteeExcuses.push({
+      cohortId: f.cohort.id,
+      tuteeId: f.participant.tuteeId,
+      status: "EXCUSED",
+      version: 1,
+      updatedAt: t1,
+      cohort: { planId: f.cohort.planId },
+    });
+    const sExcused = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(sExcused.status).toBe("CANCELLED");
+
+    // Recorded initially on a merged block where the participant sits on a sibling
+    // session (`id: "session-sibling"`, `mergeGroupId: "session-primary"`).
+    // Even if `updatedAt` already drifted past `createdAt` during initial merged-block
+    // creation, revision starts cleanly at +1 (0 correction logs).
+    const t2 = new Date(now.getTime() + 180_000);
+    f.cohort.status = "RECORDED";
+    f.cohort.version++;
+    f.cohort.updatedAt = t2;
+    const primarySession: RecordedSessionRow = {
+      id: "session-primary",
+      mergeGroupId: "session-primary",
+      tutorStatus: "PRESENT",
+      updatedAt: new Date(t2.getTime() + 45),
+      tutees: [],
+    };
+    const siblingSession: RecordedSessionRow = {
+      id: "session-sibling",
+      mergeGroupId: "session-primary",
+      tutorStatus: "PRESENT",
+      updatedAt: new Date(t2.getTime() + 45),
+      tutees: [{ tuteeId: f.participant.tuteeId, status: "EXCUSED_ABSENT" }],
+    };
+    f.cohort.sessions.push(primarySession, siblingSession);
+    // Unrelated AuditLog rows on the same entityId must never affect attendance revision.
+    f.auditLogs.push({
+      entity: "Session",
+      operation: "other.operation",
+      entityId: "session-primary",
+      createdAt: t2,
+    });
+    const sRecordedAbsent = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(sRecordedAbsent.status).toBe("CANCELLED");
+    expect(sRecordedAbsent.sequence).toBeGreaterThan(sExcused.sequence);
+
+    // 1. Rapid (<2s) admin correction: EXCUSED_ABSENT -> PRESENT just 50ms later
+    // (cohort.version, participant.version, and excuse.version are NOT bumped by correctAttendance).
+    const t3 = new Date(t2.getTime() + 95);
+    primarySession.updatedAt = t3;
+    siblingSession.updatedAt = t3;
+    siblingSession.tutees![0]!.status = "PRESENT";
+    f.auditLogs.push({
+      entity: "Session",
+      operation: "corrections.correctAttendance",
+      entityId: "session-primary",
+      createdAt: t3,
+    });
+    const sRapidPresent = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(sRapidPresent.status).toBe("CONFIRMED");
+    expect(sRapidPresent.sequence).toBe(sRecordedAbsent.sequence + 1);
+
+    // 2. Second correction in the EXACT SAME second (10ms later): PRESENT -> EXCUSED_ABSENT
+    const t4 = new Date(t3.getTime() + 10);
+    primarySession.updatedAt = t4;
+    siblingSession.updatedAt = t4;
+    siblingSession.tutees![0]!.status = "EXCUSED_ABSENT";
+    f.auditLogs.push({
+      entity: "Session",
+      operation: "corrections.correctAttendance",
+      entityId: "session-primary",
+      createdAt: t4,
+    });
+    const sSameSecondBack = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(sSameSecondBack.status).toBe("CANCELLED");
+    expect(sSameSecondBack.sequence).toBe(sRapidPresent.sequence + 1);
+
+    // 3. Third correction under cross-server clock skew (earlier wall-clock timestamp!):
+    // EXCUSED_ABSENT -> PRESENT must STILL strictly advance SEQUENCE and never regress.
+    const tSkewedEarlier = new Date(t2.getTime() - 5_000);
+    primarySession.updatedAt = tSkewedEarlier;
+    siblingSession.updatedAt = tSkewedEarlier;
+    siblingSession.tutees![0]!.status = "PRESENT";
+    f.auditLogs.push({
+      entity: "Session",
+      operation: "corrections.correctAttendance",
+      entityId: "session-primary",
+      createdAt: tSkewedEarlier,
+    });
+    const sClockSkewedPresent = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(sClockSkewedPresent.status).toBe("CONFIRMED");
+    expect(sClockSkewedPresent.sequence).toBe(sSameSecondBack.sequence + 1);
+
+    // 4. Subsequent correction at a later timestamp advances DTSTAMP/LAST-MODIFIED too
+    const t5 = new Date(t2.getTime() + 120_000);
+    primarySession.updatedAt = t5;
+    siblingSession.updatedAt = t5;
+    siblingSession.tutees![0]!.status = "EXCUSED_ABSENT";
+    f.auditLogs.push({
+      entity: "Session",
+      operation: "corrections.correctAttendance",
+      entityId: "session-primary",
+      createdAt: t5,
+    });
+    const sLater = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(sLater.status).toBe("CANCELLED");
+    expect(sLater.sequence).toBe(sClockSkewedPresent.sequence + 1);
+    expect(sLater.dtstamp! > sClockSkewedPresent.dtstamp!).toBe(true);
+  },
+);
+
+it("matches excuses and recorded PRESENT attendance across multi-hop tutee consolidation chains (tutee-1 -> tutee-2 -> tutee-3)", async () => {
+  for (const isTutor of [false, true]) {
+    const f = fixture(isTutor);
+    ownership.ids.mockResolvedValue(["tutee-3"]);
+    f.participant.tuteeId = "tutee-1";
+    f.participantExecutions.push({
+      participantId: f.participant.id,
+      tuteeId: "tutee-3",
+    });
+    f.participantConsolidations.push(
+      { kind: "TUTEE", sourceId: "tutee-1", targetId: "tutee-2", active: true },
+      { kind: "TUTEE", sourceId: "tutee-2", targetId: "tutee-3", active: true },
+    );
+    const uid = isTutor
+      ? `cohort-${f.cohort.id}@shbs-session`
+      : `commitment-${f.participant.id}@shbs-session`;
+
+    const t1 = new Date(now.getTime() + 60_000);
+    f.tuteeExcuses.push({
+      cohortId: f.cohort.id,
+      tuteeId: "tutee-1",
+      status: "EXCUSED",
+      version: 1,
+      updatedAt: t1,
+      cohort: { planId: f.cohort.planId },
+    });
+    const before = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(before.status).toBe("CANCELLED");
+
+    // SessionTutee recorded PRESENT on intermediate hop "tutee-2"
+    const t2 = new Date(now.getTime() + 180_000);
+    f.cohort.status = "RECORDED";
+    f.cohort.version++;
+    f.cohort.updatedAt = t2;
+    f.cohort.sessions.push({
+      id: "session-hop",
+      mergeGroupId: null,
+      tutorStatus: "PRESENT",
+      updatedAt: t2,
+      tutees: [{ tuteeId: "tutee-2", status: "PRESENT" }],
+    });
+    const after = parseVEvent(
+      await sessionCalendarFeed(f.database, token, now),
+      uid,
+    );
+    expect(after.status).toBe("CONFIRMED");
+    expect(after.sequence).toBeGreaterThan(before.sequence);
+  }
+});
+
+it.each([
+  ["original-student", "owned-student"],
+  ["owned-student", "original-student"],
+] as const)(
+  "overrides effective excuses for execution-transferred tutees when excuse is on %s and PRESENT attendance is on %s",
+  async (excuseTuteeId, attendedTuteeId) => {
+    for (const isTutor of [false, true]) {
+      const f = fixture(isTutor);
+      f.participant.tuteeId = "original-student";
+      f.participantExecutions.push({
+        participantId: f.participant.id,
+        tuteeId: "owned-student",
+      });
+      const uid = isTutor
+        ? `cohort-${f.cohort.id}@shbs-session`
+        : `commitment-${f.participant.id}@shbs-session`;
+
+      const t1 = new Date(now.getTime() + 60_000);
+      f.tuteeExcuses.push({
+        cohortId: f.cohort.id,
+        tuteeId: excuseTuteeId,
+        status: "APPROVED",
+        version: 1,
+        updatedAt: t1,
+        cohort: { planId: f.cohort.planId },
+      });
+      const before = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(before.status).toBe("CANCELLED");
+
+      const t2 = new Date(now.getTime() + 180_000);
+      f.cohort.status = "RECORDED";
+      f.cohort.version++;
+      f.cohort.updatedAt = t2;
+      f.cohort.sessions.push({
+        id: "session-xfer",
+        mergeGroupId: null,
+        tutorStatus: "PRESENT",
+        updatedAt: t2,
+        tutees: [{ tuteeId: attendedTuteeId, status: "PRESENT" }],
+      });
+      const after = parseVEvent(
+        await sessionCalendarFeed(f.database, token, now),
+        uid,
+      );
+      expect(after.status).toBe("CONFIRMED");
+      expect(after.sequence).toBeGreaterThan(before.sequence);
+    }
+  },
+);
+
+it("evaluates pure recorded-attendance calendar helpers accurately including edge cases and SEQUENCE saturation", () => {
+  const present = recordedPresentTuteeIds([
+    {
+      id: "s-held",
+      tutorStatus: "PRESENT",
+      tutees: [
+        { tuteeId: "t1", status: "PRESENT" },
+        { tuteeId: "t2", status: "EXCUSED_ABSENT" },
+      ],
+    },
+    {
+      id: "s-tutor-absent",
+      tutorStatus: "TUTOR_ABSENT",
+      tutees: [{ tuteeId: "t3", status: "PRESENT" }],
+    },
+  ]);
+  expect([...present]).toEqual(["t1"]);
+
+  const excuses = [
+    { tuteeId: "t1", status: "EXCUSED" as const },
+    { tuteeId: "t2", status: "APPROVED" as const },
+    { tuteeId: "t3", status: "EXCUSED" as const },
+  ];
+  expect(isParticipantExcusedWithoutPresentAttendance(["t1"], excuses, present)).toBe(false);
+  expect(isParticipantExcusedWithoutPresentAttendance(["t2"], excuses, present)).toBe(true);
+  expect(isParticipantExcusedWithoutPresentAttendance(["t3"], excuses, present)).toBe(true);
+  expect(
+    areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+      [{ tuteeIds: ["t1"] }, { tuteeIds: ["t2"] }],
+      excuses,
+      present,
+    ),
+  ).toBe(false);
+  expect(
+    areAllScheduledParticipantsExcusedWithoutPresentAttendance(
+      [{ tuteeIds: ["t2"] }, { tuteeIds: ["t3"] }],
+      excuses,
+      present,
+    ),
+  ).toBe(true);
+  expect(
+    areAllScheduledParticipantsExcusedWithoutPresentAttendance([], excuses, present),
+  ).toBe(false);
+
+  expect(computeRecordedAttendanceRevision([])).toBe(0);
+  expect(
+    computeRecordedAttendanceRevision([
+      { id: "s1", tutees: [{ tuteeId: "t1", status: "PRESENT" }] },
+    ]),
+  ).toBe(1);
+  // Merged siblings sharing one primary mergeGroupId count their block's corrections once
+  const counts = new Map<string, number>([["s-primary", 3]]);
+  expect(
+    computeRecordedAttendanceRevision(
+      [
+        { id: "s-primary", mergeGroupId: "s-primary", tutees: [{ tuteeId: "t1", status: "PRESENT" }] },
+        { id: "s-sibling", mergeGroupId: "s-primary", tutees: [{ tuteeId: "t2", status: "EXCUSED_ABSENT" }] },
+      ],
+      undefined,
+      counts,
+    ),
+  ).toBe(4);
+  // Participant on sibling session inherits the merged primary block's correction count
+  expect(
+    computeRecordedAttendanceRevision(
+      [
+        { id: "s-primary", mergeGroupId: "s-primary", tutees: [{ tuteeId: "t1", status: "PRESENT" }] },
+        { id: "s-sibling", mergeGroupId: "s-primary", tutees: [{ tuteeId: "t2", status: "EXCUSED_ABSENT" }] },
+      ],
+      ["t2"],
+      counts,
+    ),
+  ).toBe(4);
+  // Non-finite or negative counts are ignored safely
+  expect(
+    computeRecordedAttendanceRevision(
+      [{ id: "s1" }],
+      undefined,
+      new Map([["s1", Number.NaN]]),
+    ),
+  ).toBe(1);
+  expect(
+    computeRecordedAttendanceRevision(
+      [{ id: "s1" }],
+      undefined,
+      new Map([["s1", -5]]),
+    ),
+  ).toBe(1);
+  // Extreme correction count saturates safely at MAX_ICS_SEQUENCE
+  expect(
+    computeRecordedAttendanceRevision(
+      [{ id: "s1" }],
+      undefined,
+      new Map([["s1", MAX_ICS_SEQUENCE + 50]]),
+    ),
+  ).toBe(MAX_ICS_SEQUENCE);
+  // Participant-scoped revision ignores sessions that do not include the participant
+  expect(
+    computeRecordedAttendanceRevision(
+      [{ id: "s1", tutees: [{ tuteeId: "t1", status: "PRESENT" }] }],
+      ["t2"],
+      new Map([["s1", 5]]),
+    ),
+  ).toBe(0);
+
+  // Multi-hop consolidation expansion handles chains, cycles, and disconnected components
+  expect(
+    expandConsolidatedTuteeIds(
+      ["t1"],
+      [
+        { sourceId: "t1", targetId: "t2" },
+        { sourceId: "t2", targetId: "t3" },
+        { sourceId: "t3", targetId: "t1" },
+        { sourceId: "other-1", targetId: "other-2" },
+      ],
+    ).sort(),
+  ).toEqual(["t1", "t2", "t3"]);
 });

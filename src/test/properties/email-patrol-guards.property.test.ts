@@ -68,7 +68,14 @@ import {
   currentWeeklyScheduleWindow,
   weeklyScheduleIsoWeekday,
 } from "~/lib/weekly-schedule-reminder";
-import { weeklyScheduleReminderKey } from "~/server/email/weekly-schedule-reminders";
+import {
+  queueEventReminders,
+  validateEventReminder,
+} from "~/server/email/event-reminders";
+import {
+  evaluateWeeklyScheduleForUser,
+  weeklyScheduleReminderKey,
+} from "~/server/email/weekly-schedule-reminders";
 import { weeklyScheduleEmailCopy } from "~/server/email/weekly-schedule-copy";
 import {
   compareStuckDeliveryOrder,
@@ -4239,6 +4246,1339 @@ describe("Cluster 25: Post-lock crew.submitPatrol live eligibility & feature gua
         },
       ),
       { numRuns: PROP_RUNS.standard },
+    );
+  });
+});
+
+describe("Cluster 26: Event & weekly reminder scheduleEffectiveFrom, sibling subject isolation, and dual-role tutee-policy gates (#1417, #1418, #1419)", () => {
+  const REMINDER_DATE = "2026-10-28"; // Wednesday
+  const REMINDER_START = new Date("2026-10-28T07:30:00.000Z"); // 15:30 Asia/Shanghai
+  const REMINDER_NOW = new Date(REMINDER_START.getTime() - 3_600_000); // 1h before
+  const DISTINCT_SUBJECTS = [
+    "Algebra",
+    "Geometry",
+    "Chemistry",
+    "Biology",
+    "Literature",
+    "Economics",
+  ] as const;
+
+  it("suppresses unpublished recurring 24h/1h reminders strictly before Pairing.scheduleEffectiveFrom for both single pairings and PairingGroups (#1417)", async () => {
+    const effectiveFromArb = fc.constantFrom<string | null>(
+      null,
+      "2026-10-19", // Monday before 2026-10-28
+      "2026-10-26", // Monday of the week of 2026-10-28
+      "2026-10-28", // exact boundary date
+      "2026-11-02", // future Monday after 2026-10-28
+      "2026-11-09", // two weeks later
+    );
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.boolean(),
+        effectiveFromArb,
+        effectiveFromArb,
+        async (isGroup, primaryEffectiveFrom, siblingEffectiveFrom) => {
+          const groupId = isGroup ? "grp-1" : null;
+          const pairings = [
+            {
+              id: "pair-1",
+              groupId,
+              subject: "Algebra",
+              scheduleConfirmed: true,
+              scheduleEffectiveFrom: primaryEffectiveFrom,
+              tutorId: "tutor-1",
+              tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+              termId: "term-1",
+              term: { active: true, startDate: null, endDate: null },
+              dayOfWeek: 3,
+              startMin: 930,
+              endMin: 990,
+              roomId: "room-1",
+              room: { name: "Room 101" },
+              tutees: [
+                {
+                  tuteeId: "tutee-1",
+                  tutee: {
+                    id: "tutee-1",
+                    englishName: "Emma",
+                    status: "ACTIVE",
+                    user: { id: "u-tutee-1" },
+                  },
+                },
+              ],
+            },
+            ...(isGroup
+              ? [
+                  {
+                    id: "pair-2",
+                    groupId,
+                    subject: "Biology",
+                    scheduleConfirmed: true,
+                    scheduleEffectiveFrom: siblingEffectiveFrom,
+                    tutorId: "tutor-1",
+                    tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+                    termId: "term-1",
+                    term: { active: true, startDate: null, endDate: null },
+                    dayOfWeek: 3,
+                    startMin: 930,
+                    endMin: 990,
+                    roomId: "room-1",
+                    room: { name: "Room 101" },
+                    tutees: [
+                      {
+                        tuteeId: "tutee-2",
+                        tutee: {
+                          id: "tutee-2",
+                          englishName: "Liam",
+                          status: "ACTIVE",
+                          user: { id: "u-tutee-2" },
+                        },
+                      },
+                    ],
+                  },
+                ]
+              : []),
+          ];
+
+          const tutorUser = {
+            id: "u-tutor-1",
+            email: "tutor@example.test",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: "TUTOR",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked: false,
+            tutorId: "tutor-1",
+            tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+            studentId: null,
+            tuteeMember: false,
+            emails: [{ email: "tutor@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+
+          const queuedRows: Array<{
+            userId: string;
+            recipient: string;
+            event: string;
+            context: Record<string, unknown>;
+            reminderKey: string;
+          }> = [];
+
+          const matchesEffectiveFilter = (
+            row: (typeof pairings)[number],
+            where: Record<string, unknown> | undefined,
+          ): boolean => {
+            if (!where) return true;
+            if (
+              typeof where.dayOfWeek === "number" &&
+              row.dayOfWeek !== where.dayOfWeek
+            ) {
+              return false;
+            }
+            const andClauses = Array.isArray(where.AND)
+              ? (where.AND as Array<Record<string, unknown>>)
+              : [];
+            const orCandidates = [
+              ...(Array.isArray(where.OR) ? [where.OR] : []),
+              ...andClauses
+                .map((clause) => clause.OR)
+                .filter(Array.isArray),
+            ] as Array<
+              Array<{ scheduleEffectiveFrom?: null | { lte?: string } }>
+            >;
+            for (const orClause of orCandidates) {
+              if (orClause.some((c) => "scheduleEffectiveFrom" in c)) {
+                const ok = orClause.some((c) => {
+                  if (c.scheduleEffectiveFrom === null) {
+                    return row.scheduleEffectiveFrom === null;
+                  }
+                  if (
+                    c.scheduleEffectiveFrom &&
+                    typeof c.scheduleEffectiveFrom === "object" &&
+                    typeof c.scheduleEffectiveFrom.lte === "string"
+                  ) {
+                    return (
+                      row.scheduleEffectiveFrom !== null &&
+                      row.scheduleEffectiveFrom <= c.scheduleEffectiveFrom.lte
+                    );
+                  }
+                  return false;
+                });
+                if (!ok) return false;
+              }
+            }
+            return true;
+          };
+
+          const anyMemberDeferred = pairings.some(
+            (p) =>
+              p.scheduleEffectiveFrom !== null &&
+              REMINDER_DATE < p.scheduleEffectiveFrom,
+          );
+
+          const client = {
+            $queryRaw: vi.fn(async () => [
+              {
+                enabled: true,
+                hasDueNonRecurring: false,
+                hasDueRecurring: true,
+              },
+            ]),
+            programSettings: {
+              findUnique: vi.fn(async () => ({
+                emailNotificationsEnabled: true,
+                notificationLocks: {},
+                timeZone: "Asia/Shanghai",
+              })),
+            },
+            programFeature: { findMany: vi.fn(async () => []) },
+            scheduledProgramRefresh: { findMany: vi.fn(async () => []) },
+            schoolCalendarDay: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            programCalendarDay: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+              findMany: vi.fn(async () => []),
+            },
+            tutorApplication: { findMany: vi.fn(async () => []) },
+            tutorMeeting: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            sessionPlan: { count: vi.fn(async () => 0) },
+            sessionPlanCohort: { findMany: vi.fn(async () => []) },
+            sessionPlanAssignment: {
+              findMany: vi.fn(async () => []),
+              count: vi.fn(async () => 0),
+            },
+            session: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+            },
+            pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+            participantConsolidation: { findMany: vi.fn(async () => []) },
+            pairing: {
+              findUnique: vi.fn(async (args: { where: { id: string } }) =>
+                pairings.find((p) => p.id === args.where.id) ?? null,
+              ),
+              findMany: vi.fn(
+                async (args?: { where?: Record<string, unknown> }) => {
+                  const where = args?.where;
+                  if (where && typeof where.groupId === "string") {
+                    return pairings.filter((p) => p.groupId === where.groupId);
+                  }
+                  if (where && typeof where.id === "string") {
+                    return pairings.filter((p) => p.id === where.id);
+                  }
+                  return pairings.filter((p) =>
+                    matchesEffectiveFilter(p, where),
+                  );
+                },
+              ),
+            },
+            studentProfileOwnership: { findMany: vi.fn(async () => []) },
+            user: {
+              findMany: vi.fn(async () => [tutorUser]),
+              findFirst: vi.fn(async () => tutorUser),
+            },
+            policyAcceptance: { findFirst: vi.fn(async () => null) },
+            retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
+            emailDelivery: {
+              findMany: vi.fn(async () => []),
+              createMany: vi.fn(
+                async (args: {
+                  data: Array<{
+                    userId: string;
+                    recipient: string;
+                    event: string;
+                    context: Record<string, unknown>;
+                    reminderKey: string;
+                  }>;
+                }) => {
+                  queuedRows.push(...args.data);
+                  return { count: args.data.length };
+                },
+              ),
+              updateMany: vi.fn(async () => ({ count: 0 })),
+            },
+          };
+
+          const queued = await queueEventReminders(
+            client as unknown as DomainDb,
+            REMINDER_NOW,
+          );
+
+          if (anyMemberDeferred) {
+            expect(queued).toBe(0);
+            expect(queuedRows).toHaveLength(0);
+            // Even a previously queued reminder row for this deferred occurrence must fail validation.
+            const syntheticContext = {
+              kind: isGroup ? ("tutoring_group" as const) : ("tutoring" as const),
+              sourceId: isGroup ? "grp-1" : "pair-1",
+              startsAt: REMINDER_START.toISOString(),
+              timeZone: "Asia/Shanghai",
+              leadMinutes: 60 as const,
+              fingerprint: "a".repeat(64),
+              emailDetail: { en: "Reminder", zh: "提醒" },
+            };
+            const valid = await validateEventReminder(
+              client as unknown as DomainDb,
+              {
+                userId: tutorUser.id,
+                recipient: tutorUser.email,
+                event: "upcoming_tutoring_reminder",
+                context: syntheticContext,
+                reminderKey: `reminder:${syntheticContext.kind}:${syntheticContext.sourceId}:${syntheticContext.startsAt}:60:${tutorUser.id}:${tutorUser.email}`,
+              },
+              REMINDER_NOW,
+            );
+            expect(valid).toBe(false);
+          } else {
+            expect(queued).toBe(1);
+            expect(queuedRows).toHaveLength(1);
+            const row = queuedRows[0]!;
+            const valid = await validateEventReminder(
+              client as unknown as DomainDb,
+              row,
+              REMINDER_NOW,
+            );
+            expect(valid).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("isolates per-tutee subjects and fingerprints in shared PairingGroups and SessionPlanCohorts without refreshing unaffected siblings (#1418)", async () => {
+    const distinctPairArb = fc
+      .uniqueArray(fc.constantFrom(...DISTINCT_SUBJECTS), {
+        minLength: 3,
+        maxLength: 3,
+      })
+      .map(([subjA, subjB, subjBNext]) => ({ subjA, subjB, subjBNext }));
+
+    await fc.assert(
+      fc.asyncProperty(
+        distinctPairArb,
+        fc.boolean(),
+        async ({ subjA, subjB, subjBNext }, isCohort) => {
+          const tutorUser = {
+            id: "u-tutor",
+            email: "tutor@example.test",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: "TUTOR",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked: false,
+            tutorId: "tutor-1",
+            tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+            studentId: null,
+            tuteeMember: false,
+            emails: [{ email: "tutor@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+          const tuteeAUser = {
+            id: "u-tutee-a",
+            email: "a@example.test",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: "STUDENT",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked: false,
+            tutorId: null,
+            tutor: null,
+            studentId: "st-a",
+            tuteeMember: true,
+            emails: [{ email: "a@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+          const tuteeBUser = {
+            id: "u-tutee-b",
+            email: "b@example.test",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: "STUDENT",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked: false,
+            tutorId: null,
+            tutor: null,
+            studentId: "st-b",
+            tuteeMember: true,
+            emails: [{ email: "b@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+          const allUsers = [tutorUser, tuteeAUser, tuteeBUser];
+
+          let currentSubjB = subjB;
+          let siblingExcused = false;
+          let cohortVersion = 1;
+
+          const buildCohortRow = () => ({
+            id: "cohort-1",
+            planId: "plan-1",
+            version: cohortVersion,
+            date: REMINDER_DATE,
+            startMin: 930,
+            endMin: 990,
+            startsAt: REMINDER_START,
+            endsAt: new Date(REMINDER_START.getTime() + 60 * 60_000),
+            status: "SCHEDULED",
+            online: true,
+            roomId: null,
+            rescheduled: false,
+            sourceInvalidated: false,
+            refreshSuppressed: false,
+            scheduleOverride: null,
+            affirmativeAgreementAt: null,
+            evidence: {
+              tutorId: "tutor-1",
+              tuteeIds: ["st-a", "st-b"],
+            },
+            plan: {
+              id: "plan-1",
+              termId: "term-1",
+              kind: "REGULAR",
+              tutorId: "tutor-1",
+              groupId: "grp-1",
+              pairingId: null,
+              timeZone: "Asia/Shanghai",
+              term: {
+                id: "term-1",
+                active: true,
+                startDate: null,
+                endDate: null,
+              },
+              tutor: {
+                id: "tutor-1",
+                status: "ACTIVE",
+                englishName: "Alice Tutor",
+                user: {
+                  id: "u-tutor",
+                  role: "TUTOR",
+                  suspendedAt: null,
+                  tutorAccessRevoked: false,
+                  mergedIntoId: null,
+                  recoveryVoidedAt: null,
+                },
+              },
+              assignments: [
+                {
+                  pairingId: "pair-a",
+                  subject: subjA,
+                  tuteeIds: ["st-a"],
+                },
+                {
+                  pairingId: "pair-b",
+                  subject: currentSubjB,
+                  tuteeIds: ["st-b"],
+                },
+              ],
+              continuationMembers: [],
+              participants: [
+                {
+                  id: "part-a",
+                  cohortId: "cohort-1",
+                  tuteeId: "st-a",
+                  status: "SCHEDULED",
+                  calendarSuppressed: false,
+                  tutoringPauseSuppressed: false,
+                  tutee: {
+                    id: "st-a",
+                    status: "ACTIVE",
+                    englishName: "Alice Student",
+                  },
+                },
+                {
+                  id: "part-b",
+                  cohortId: "cohort-1",
+                  tuteeId: "st-b",
+                  status: "SCHEDULED",
+                  calendarSuppressed: false,
+                  tutoringPauseSuppressed: false,
+                  tutee: {
+                    id: "st-b",
+                    status: "ACTIVE",
+                    englishName: "Bob Student",
+                  },
+                },
+              ],
+            },
+          });
+
+          const buildGroupPairings = () => [
+            {
+              id: "pair-a",
+              groupId: "grp-1",
+              subject: subjA,
+              scheduleConfirmed: true,
+              scheduleEffectiveFrom: null,
+              tutorId: "tutor-1",
+              tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+              termId: "term-1",
+              term: { active: true, startDate: null, endDate: null },
+              dayOfWeek: 3,
+              startMin: 930,
+              endMin: 990,
+              roomId: "room-1",
+              room: { name: "Room 101" },
+              tutees: [
+                {
+                  tuteeId: "st-a",
+                  tutee: {
+                    id: "st-a",
+                    englishName: "Alice Student",
+                    status: "ACTIVE",
+                    user: { id: "u-tutee-a" },
+                  },
+                },
+              ],
+            },
+            {
+              id: "pair-b",
+              groupId: "grp-1",
+              subject: currentSubjB,
+              scheduleConfirmed: true,
+              scheduleEffectiveFrom: null,
+              tutorId: "tutor-1",
+              tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+              termId: "term-1",
+              term: { active: true, startDate: null, endDate: null },
+              dayOfWeek: 3,
+              startMin: 930,
+              endMin: 990,
+              roomId: "room-1",
+              room: { name: "Room 101" },
+              tutees: [
+                {
+                  tuteeId: "st-b",
+                  tutee: {
+                    id: "st-b",
+                    englishName: "Bob Student",
+                    status: "ACTIVE",
+                    user: { id: "u-tutee-b" },
+                  },
+                },
+              ],
+            },
+          ];
+
+          const queuedRows: Array<{
+            userId: string;
+            recipient: string;
+            event: string;
+            context: {
+              fingerprint: string;
+              emailDetail: { en: string; zh: string };
+              [key: string]: unknown;
+            };
+            reminderKey: string;
+          }> = [];
+
+          const client = {
+            $queryRaw: vi.fn(async () => [
+              {
+                enabled: true,
+                hasDueNonRecurring: isCohort,
+                hasDueRecurring: !isCohort,
+              },
+            ]),
+            programSettings: {
+              findUnique: vi.fn(async () => ({
+                emailNotificationsEnabled: true,
+                notificationLocks: {},
+                timeZone: "Asia/Shanghai",
+              })),
+            },
+            programFeature: { findMany: vi.fn(async () => []) },
+            scheduledProgramRefresh: { findMany: vi.fn(async () => []) },
+            schoolCalendarDay: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            schoolDeparture: { findUnique: vi.fn(async () => null) },
+            programCalendarDay: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+              findMany: vi.fn(async () => []),
+            },
+            tutorApplication: { findMany: vi.fn(async () => []) },
+            tutorMeeting: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            sessionPlan: {
+              count: vi.fn(async () => 0),
+              findUniqueOrThrow: vi.fn(async () => buildCohortRow().plan),
+            },
+            sessionPlanCohort: {
+              findMany: vi.fn(async () =>
+                isCohort
+                  ? [
+                      {
+                        id: "cohort-1",
+                        startsAt: REMINDER_START,
+                        plan: { timeZone: "Asia/Shanghai" },
+                      },
+                    ]
+                  : [],
+              ),
+              findUnique: vi.fn(async () =>
+                isCohort ? buildCohortRow() : null,
+              ),
+            },
+            sessionPlanAssignment: {
+              findMany: vi.fn(async () => []),
+              count: vi.fn(async () => 0),
+            },
+            sessionPlanExecution: { findUnique: vi.fn(async () => null) },
+            sessionParticipantExecution: { findMany: vi.fn(async () => []) },
+            sessionTuteeExcuse: {
+              findMany: vi.fn(async () =>
+                siblingExcused
+                  ? [{ cohortId: "cohort-1", tuteeId: "st-b", status: "EXCUSED" }]
+                  : [],
+              ),
+            },
+            session: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+            },
+            pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+            participantConsolidation: { findMany: vi.fn(async () => []) },
+            studentContinuationAssignment: { findMany: vi.fn(async () => []) },
+            pairing: {
+              findMany: vi.fn(
+                async (args?: { where?: Record<string, unknown> }) => {
+                  const where = args?.where;
+                  if (
+                    where &&
+                    typeof where.dayOfWeek === "number" &&
+                    where.dayOfWeek !== 3
+                  ) {
+                    return [];
+                  }
+                  return buildGroupPairings();
+                },
+              ),
+            },
+            tutor: {
+              findUnique: vi.fn(async () => ({
+                id: "tutor-1",
+                status: "ACTIVE",
+                englishName: "Alice Tutor",
+              })),
+            },
+            tutee: {
+              findMany: vi.fn(async () => [
+                { id: "st-a", status: "ACTIVE", englishName: "Alice Student" },
+                { id: "st-b", status: "ACTIVE", englishName: "Bob Student" },
+              ]),
+            },
+            term: {
+              findUnique: vi.fn(async () => ({
+                id: "term-1",
+                active: true,
+                startDate: null,
+                endDate: null,
+              })),
+            },
+            room: {
+              findUnique: vi.fn(async () => ({ name: "Room 101" })),
+            },
+            studentProfileOwnership: { findMany: vi.fn(async () => []) },
+            user: {
+              findMany: vi.fn(async () => allUsers),
+              findFirst: vi.fn(
+                async (args?: { where?: { AND?: Array<{ id?: string }> } }) => {
+                  const id = args?.where?.AND?.find((c) => c.id)?.id;
+                  return allUsers.find((u) => u.id === id) ?? null;
+                },
+              ),
+            },
+            policyAcceptance: { findFirst: vi.fn(async () => null) },
+            retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
+            emailDelivery: {
+              findMany: vi.fn(async () => []),
+              createMany: vi.fn(
+                async (args: { data: typeof queuedRows }) => {
+                  queuedRows.push(...args.data);
+                  return { count: args.data.length };
+                },
+              ),
+              updateMany: vi.fn(async () => ({ count: 0 })),
+            },
+          };
+
+          await queueEventReminders(
+            client as unknown as DomainDb,
+            REMINDER_NOW,
+          );
+          const tutorRow = queuedRows.find((r) => r.userId === tutorUser.id);
+          const tuteeARow = queuedRows.find((r) => r.userId === tuteeAUser.id);
+          const tuteeBRow = queuedRows.find((r) => r.userId === tuteeBUser.id);
+          expect(tutorRow).toBeDefined();
+          expect(tuteeARow).toBeDefined();
+          expect(tuteeBRow).toBeDefined();
+
+          // Tutee A sees strictly subjA, never sibling subjB; Tutee B sees strictly subjB, never subjA.
+          expect(tuteeARow!.context.emailDetail.en).toContain(subjA);
+          expect(tuteeARow!.context.emailDetail.en).not.toContain(subjB);
+          expect(tuteeBRow!.context.emailDetail.en).toContain(subjB);
+          expect(tuteeBRow!.context.emailDetail.en).not.toContain(subjA);
+          // Tutor sees combined subjects.
+          expect(tutorRow!.context.emailDetail.en).toContain(subjA);
+          expect(tutorRow!.context.emailDetail.en).toContain(subjB);
+
+          // Mutate sibling B's subject (and excuse sibling B + bump cohort version for cohorts):
+          // Tutee A's queued reminder remains bit-for-bit valid without refresh!
+          currentSubjB = subjBNext;
+          siblingExcused = true;
+          cohortVersion += 1;
+
+          const tuteeAStillValid = await validateEventReminder(
+            client as unknown as DomainDb,
+            tuteeARow!,
+            REMINDER_NOW,
+            ...(isCohort
+              ? [{ preloadedCohort: buildCohortRow() as never }]
+              : []),
+          );
+          expect(tuteeAStillValid).toBe(true);
+
+          // Meanwhile Tutor's old reminder (carrying old subjB / sibling B) is now stale.
+          const tutorOldStillValid = await validateEventReminder(
+            client as unknown as DomainDb,
+            tutorRow!,
+            REMINDER_NOW,
+            ...(isCohort
+              ? [{ preloadedCohort: buildCohortRow() as never }]
+              : []),
+          );
+          expect(tutorOldStillValid).toBe(false);
+
+          if (isCohort) {
+            // Excused sibling B's reminder is invalidated too.
+            const tuteeBStillValid = await validateEventReminder(
+              client as unknown as DomainDb,
+              tuteeBRow!,
+              REMINDER_NOW,
+              { preloadedCohort: buildCohortRow() as never },
+            );
+            expect(tuteeBStillValid).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("enforces the dual-role tutee-policy consent gate in both weekly schedule digests and 24h/1h event reminders regardless of tutor active/revoked status (#1419)", async () => {
+    const tutorStatusArb = fc.constantFrom<
+      "ACTIVE" | "OPTED_OUT" | "ARCHIVED" | "PENDING"
+    >("ACTIVE", "OPTED_OUT", "ARCHIVED", "PENDING");
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.boolean(),
+        tutorStatusArb,
+        fc.boolean(),
+        fc.boolean(),
+        async (hasTutorId, tutorStatus, tutorAccessRevoked, hasTuteePolicy) => {
+          const dualUser = {
+            id: "u-dual",
+            email: "dual@example.test",
+            emailLocale: "en",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: hasTutorId ? "TUTOR" : "STUDENT",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked,
+            tutorId: hasTutorId ? "tutor-dual" : null,
+            tutor: hasTutorId
+              ? { status: tutorStatus, englishName: "Dual Tutor" }
+              : null,
+            studentId: "st-dual",
+            student: { status: "ACTIVE", englishName: "Dual Tutee" },
+            tuteeMember: true,
+            emails: [{ email: "dual@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+
+          const canActAsTutor =
+            hasTutorId && tutorStatus === "ACTIVE" && !tutorAccessRevoked;
+          const canActAsTutee = !hasTutorId || hasTuteePolicy;
+
+          const tuteePairing = {
+            id: "pair-as-tutee",
+            groupId: null,
+            subject: "Chemistry",
+            scheduleConfirmed: true,
+            scheduleEffectiveFrom: null,
+            tutorId: "other-tutor",
+            tutor: { status: "ACTIVE", englishName: "Other Tutor" },
+            termId: "term-1",
+            term: { active: true, startDate: null, endDate: null },
+            dayOfWeek: 3,
+            startMin: 930,
+            endMin: 990,
+            roomId: "room-1",
+            room: { name: "Room 201" },
+            tutees: [
+              {
+                tuteeId: "st-dual",
+                tutee: {
+                  id: "st-dual",
+                  englishName: "Dual Tutee",
+                  status: "ACTIVE",
+                  user: { id: "u-dual" },
+                },
+              },
+            ],
+          };
+
+          const tutorPairing = {
+            id: "pair-as-tutor",
+            groupId: null,
+            subject: "Algebra",
+            scheduleConfirmed: true,
+            scheduleEffectiveFrom: null,
+            tutorId: "tutor-dual",
+            tutor: { status: tutorStatus, englishName: "Dual Tutor" },
+            termId: "term-1",
+            term: { active: true, startDate: null, endDate: null },
+            dayOfWeek: 4,
+            startMin: 930,
+            endMin: 990,
+            roomId: "room-2",
+            room: { name: "Room 202" },
+            tutees: [
+              {
+                tuteeId: "other-tutee",
+                tutee: {
+                  id: "other-tutee",
+                  englishName: "Other Tutee",
+                  status: "ACTIVE",
+                  user: { id: "u-other" },
+                },
+              },
+            ],
+          };
+
+          const policyAcceptances = hasTuteePolicy
+            ? [
+                {
+                  id: "pa-1",
+                  userId: "u-dual",
+                  slug: "tutee-policy",
+                  acceptedAt: new Date("2026-09-01T00:00:00Z"),
+                },
+              ]
+            : [];
+
+          const queuedRows: Array<{
+            userId: string;
+            recipient: string;
+            event: string;
+            context: Record<string, unknown>;
+            reminderKey: string;
+          }> = [];
+
+          const sharedClient = {
+            $queryRaw: vi.fn(async () => [
+              {
+                enabled: true,
+                hasDueNonRecurring: false,
+                hasDueRecurring: true,
+              },
+            ]),
+            programSettings: {
+              findUnique: vi.fn(async () => ({
+                emailNotificationsEnabled: true,
+                notificationLocks: {},
+                timeZone: "Asia/Shanghai",
+                sessionResponseWindowHours: 24,
+                meetingExcuseCutoffMinutes: 45,
+              })),
+            },
+            programFeature: { findMany: vi.fn(async () => []) },
+            scheduledProgramRefresh: { findMany: vi.fn(async () => []) },
+            schoolCalendarDay: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            programCalendarDay: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+              findMany: vi.fn(async () => []),
+            },
+            tutorApplication: { findMany: vi.fn(async () => []) },
+            tutorMeeting: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            sessionPlanCohort: { findMany: vi.fn(async () => []) },
+            sessionPlanAssignment: {
+              findMany: vi.fn(async () => []),
+              count: vi.fn(async () => 0),
+            },
+            sessionPlan: { count: vi.fn(async () => 0) },
+            sessionPlanExecution: { findMany: vi.fn(async () => []) },
+            sessionParticipantExecution: { findMany: vi.fn(async () => []) },
+            sessionPlanParticipant: { findMany: vi.fn(async () => []) },
+            sessionPlanningRequest: { findMany: vi.fn(async () => []) },
+            sessionPlanningSuggestion: { findMany: vi.fn(async () => []) },
+            sessionPlanningResponseExecution: { findMany: vi.fn(async () => []) },
+            sessionTuteeExcuse: { findMany: vi.fn(async () => []) },
+            session: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+            },
+            pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+            participantConsolidation: { findMany: vi.fn(async () => []) },
+            pairing: {
+              findUnique: vi.fn(async (args: { where: { id: string } }) =>
+                args.where.id === tuteePairing.id ? tuteePairing : null,
+              ),
+              findMany: vi.fn(
+                async (args?: { where?: Record<string, unknown> }) => {
+                  const where = args?.where;
+                  if (where && "groupId" in where && where.groupId !== null) {
+                    return [];
+                  }
+                  if (
+                    where &&
+                    typeof where.dayOfWeek === "number" &&
+                    where.dayOfWeek !== tuteePairing.dayOfWeek
+                  ) {
+                    return [];
+                  }
+                  if (where && "OR" in where && Array.isArray(where.OR)) {
+                    const matched: (typeof tuteePairing)[] = [];
+                    for (const branch of where.OR as Array<
+                      Record<string, unknown>
+                    >) {
+                      if (
+                        branch.tutorId === "tutor-dual" &&
+                        canActAsTutor
+                      ) {
+                        matched.push(tutorPairing);
+                      }
+                      if (branch.tutees) {
+                        matched.push(tuteePairing);
+                      }
+                    }
+                    if (matched.length > 0) return matched;
+                  }
+                  return [tuteePairing];
+                },
+              ),
+            },
+            studentProfileOwnership: { findMany: vi.fn(async () => []) },
+            tutee: { findMany: vi.fn(async () => []) },
+            user: {
+              findUnique: vi.fn(async () => ({
+                id: dualUser.id,
+                mergedIntoId: null,
+                recoveryVoidedAt: null,
+              })),
+              findUniqueOrThrow: vi.fn(async () => ({
+                id: dualUser.id,
+                mergedIntoId: null,
+                recoveryVoidedAt: null,
+              })),
+              findMany: vi.fn(
+                async (args?: {
+                  where?: { mergedIntoId?: { not?: null } };
+                }) => {
+                  if (args?.where?.mergedIntoId?.not === null) return [];
+                  return [dualUser];
+                },
+              ),
+              findFirst: vi.fn(async () => dualUser),
+            },
+            policyAcceptance: {
+              findFirst: vi.fn(
+                async (args?: {
+                  where?: { slug?: string; userId?: string | { in?: string[] } };
+                }) => {
+                  if (args?.where?.slug !== "tutee-policy") return null;
+                  return policyAcceptances[0] ?? null;
+                },
+              ),
+            },
+            retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
+            emailDelivery: {
+              findMany: vi.fn(async () => []),
+              createMany: vi.fn(
+                async (args: { data: typeof queuedRows }) => {
+                  queuedRows.push(...args.data);
+                  return { count: args.data.length };
+                },
+              ),
+              updateMany: vi.fn(async () => ({ count: 0 })),
+            },
+          };
+
+          // 1. Weekly schedule digest evaluation
+          const weekly = await evaluateWeeklyScheduleForUser(
+            sharedClient as unknown as DomainDb,
+            dualUser.id,
+            {
+              sendDate: "2026-10-25",
+              weekStartDate: "2026-10-26",
+              weekEndDate: "2026-11-01",
+              timeZone: "Asia/Shanghai",
+              scheduledAt: new Date("2026-10-25T08:00:00.000Z"),
+              windowEnd: new Date("2026-10-25T09:00:00.000Z"),
+            },
+            {},
+            { readOnly: true },
+            new Date("2026-10-25T08:10:00.000Z"),
+          );
+
+          const weeklyRoles = new Set(
+            weekly?.items.map((item) => item.role) ?? [],
+          );
+          expect(weeklyRoles.has("tutee")).toBe(canActAsTutee);
+          expect(weeklyRoles.has("tutor")).toBe(canActAsTutor);
+
+          // 2. 24h/1h event reminders for tuteePairing (dualUser is the tutee, not the tutor)
+          const queued = await queueEventReminders(
+            sharedClient as unknown as DomainDb,
+            REMINDER_NOW,
+          );
+          expect(queued).toBe(canActAsTutee ? 1 : 0);
+          expect(queuedRows).toHaveLength(canActAsTutee ? 1 : 0);
+          if (canActAsTutee) {
+            const valid = await validateEventReminder(
+              sharedClient as unknown as DomainDb,
+              queuedRows[0]!,
+              REMINDER_NOW,
+            );
+            expect(valid).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("revives unattempted SKIPPED event reminders on re-eligibility while never reviving attempted/terminal rows and never churning unchanged PENDING siblings (#1418)", async () => {
+    const statusArb = fc.constantFrom<
+      "SKIPPED" | "PENDING" | "SENT" | "FAILED" | "BLOCKED"
+    >("SKIPPED", "PENDING", "SENT", "FAILED", "BLOCKED");
+
+    await fc.assert(
+      fc.asyncProperty(
+        statusArb,
+        fc.boolean(),
+        fc.boolean(),
+        async (existingStatus, attemptStarted, fingerprintMatches) => {
+          const tuteeAUser = {
+            id: "u-tutee-a",
+            email: "a@example.test",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: "STUDENT",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked: false,
+            tutorId: null,
+            tutor: null,
+            studentId: "st-a",
+            tuteeMember: true,
+            emails: [{ email: "a@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+          const tuteeBUser = {
+            id: "u-tutee-b",
+            email: "b@example.test",
+            emailEventReminders: true,
+            emailSecondaryRecipients: false,
+            role: "STUDENT",
+            suspendedAt: null,
+            mergedIntoId: null,
+            recoveryVoidedAt: null,
+            schoolDeparture: null,
+            tutorAccessRevoked: false,
+            tutorId: null,
+            tutor: null,
+            studentId: "st-b",
+            tuteeMember: true,
+            emails: [{ email: "b@example.test", verifiedAt: new Date() }],
+            notificationPreferences: [],
+          };
+          const pairings = [
+            {
+              id: "pair-a",
+              groupId: "grp-revive",
+              subject: "Algebra",
+              scheduleConfirmed: true,
+              scheduleEffectiveFrom: null,
+              tutorId: "tutor-1",
+              tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+              termId: "term-1",
+              term: { active: true, startDate: null, endDate: null },
+              dayOfWeek: 3,
+              startMin: 930,
+              endMin: 990,
+              roomId: "room-1",
+              room: { name: "Room 101" },
+              tutees: [
+                {
+                  tuteeId: "st-a",
+                  tutee: {
+                    id: "st-a",
+                    englishName: "Alice Student",
+                    status: "ACTIVE",
+                    user: { id: "u-tutee-a" },
+                  },
+                },
+              ],
+            },
+            {
+              id: "pair-b",
+              groupId: "grp-revive",
+              subject: "Chemistry",
+              scheduleConfirmed: true,
+              scheduleEffectiveFrom: null,
+              tutorId: "tutor-1",
+              tutor: { status: "ACTIVE", englishName: "Alice Tutor" },
+              termId: "term-1",
+              term: { active: true, startDate: null, endDate: null },
+              dayOfWeek: 3,
+              startMin: 930,
+              endMin: 990,
+              roomId: "room-1",
+              room: { name: "Room 101" },
+              tutees: [
+                {
+                  tuteeId: "st-b",
+                  tutee: {
+                    id: "st-b",
+                    englishName: "Bob Student",
+                    status: "ACTIVE",
+                    user: { id: "u-tutee-b" },
+                  },
+                },
+              ],
+            },
+          ];
+
+          type StoredRow = {
+            userId: string;
+            reminderKey: string;
+            status: string;
+            attemptStartedAt: Date | null;
+            context: Record<string, unknown>;
+          };
+          const store = new Map<string, StoredRow>();
+          const updatedKeys: string[] = [];
+
+          const makeClient = (mode: "seed" | "rerun") => ({
+            $queryRaw: vi.fn(async () => [
+              {
+                enabled: true,
+                hasDueNonRecurring: false,
+                hasDueRecurring: true,
+              },
+            ]),
+            programSettings: {
+              findUnique: vi.fn(async () => ({
+                emailNotificationsEnabled: true,
+                notificationLocks: {},
+                timeZone: "Asia/Shanghai",
+              })),
+            },
+            programFeature: { findMany: vi.fn(async () => []) },
+            scheduledProgramRefresh: { findMany: vi.fn(async () => []) },
+            schoolCalendarDay: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            programCalendarDay: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+              findMany: vi.fn(async () => []),
+            },
+            tutorApplication: { findMany: vi.fn(async () => []) },
+            tutorMeeting: {
+              findMany: vi.fn(async () => []),
+              findUnique: vi.fn(async () => null),
+            },
+            sessionPlan: { count: vi.fn(async () => 0) },
+            sessionPlanCohort: { findMany: vi.fn(async () => []) },
+            sessionPlanAssignment: {
+              findMany: vi.fn(async () => []),
+              count: vi.fn(async () => 0),
+            },
+            session: {
+              count: vi.fn(async () => 0),
+              findFirst: vi.fn(async () => null),
+            },
+            pairingExecutionSuccessor: { findMany: vi.fn(async () => []) },
+            participantConsolidation: { findMany: vi.fn(async () => []) },
+            pairing: {
+              findMany: vi.fn(
+                async (args?: { where?: Record<string, unknown> }) => {
+                  const where = args?.where;
+                  if (
+                    where &&
+                    typeof where.dayOfWeek === "number" &&
+                    where.dayOfWeek !== 3
+                  ) {
+                    return [];
+                  }
+                  return pairings;
+                },
+              ),
+            },
+            studentProfileOwnership: { findMany: vi.fn(async () => []) },
+            user: {
+              findMany: vi.fn(async () => [tuteeAUser, tuteeBUser]),
+            },
+            policyAcceptance: { findFirst: vi.fn(async () => null) },
+            retiredHistoryOwnership: { findMany: vi.fn(async () => []) },
+            emailDelivery: {
+              findMany: vi.fn(
+                async (args?: {
+                  where?: {
+                    reminderKey?: { in?: string[] };
+                    status?: { in?: string[] };
+                    attemptStartedAt?: null;
+                  };
+                }) => {
+                  const keys = args?.where?.reminderKey?.in ?? [];
+                  const statuses = args?.where?.status?.in;
+                  return keys
+                    .map((k) => store.get(k))
+                    .filter((row): row is StoredRow => {
+                      if (!row) return false;
+                      if (statuses && !statuses.includes(row.status)) {
+                        return false;
+                      }
+                      if (
+                        args?.where &&
+                        "attemptStartedAt" in args.where &&
+                        args.where.attemptStartedAt === null &&
+                        row.attemptStartedAt !== null
+                      ) {
+                        return false;
+                      }
+                      return true;
+                    });
+                },
+              ),
+              createMany: vi.fn(
+                async (args: {
+                  data: Array<{
+                    userId: string;
+                    reminderKey: string;
+                    context: Record<string, unknown>;
+                  }>;
+                }) => {
+                  let count = 0;
+                  for (const item of args.data) {
+                    if (!store.has(item.reminderKey)) {
+                      store.set(item.reminderKey, {
+                        userId: item.userId,
+                        reminderKey: item.reminderKey,
+                        status: "PENDING",
+                        attemptStartedAt: null,
+                        context: item.context,
+                      });
+                      count += 1;
+                    }
+                  }
+                  return { count };
+                },
+              ),
+              updateMany: vi.fn(
+                async (args: {
+                  where?: { reminderKey?: string };
+                  data?: { status?: string; context?: Record<string, unknown> };
+                }) => {
+                  if (mode === "rerun" && args.where?.reminderKey) {
+                    updatedKeys.push(args.where.reminderKey);
+                    const cur = store.get(args.where.reminderKey);
+                    if (cur && args.data?.status) {
+                      cur.status = args.data.status;
+                    }
+                  }
+                  return { count: 1 };
+                },
+              ),
+            },
+          });
+
+          // 1. Seed initial PENDING rows for Tutee A and Tutee B.
+          await queueEventReminders(
+            makeClient("seed") as unknown as DomainDb,
+            REMINDER_NOW,
+          );
+          const keyA = [...store.values()].find(
+            (r) => r.userId === "u-tutee-a",
+          )?.reminderKey;
+          const keyB = [...store.values()].find(
+            (r) => r.userId === "u-tutee-b",
+          )?.reminderKey;
+          expect(keyA).toBeDefined();
+          expect(keyB).toBeDefined();
+
+          // 2. Mutate Tutee A's stored row to the generated status/attempt/fingerprint state.
+          const rowA = store.get(keyA!)!;
+          rowA.status = existingStatus;
+          rowA.attemptStartedAt = attemptStarted
+            ? new Date(REMINDER_NOW.getTime() - 60_000)
+            : null;
+          if (!fingerprintMatches) {
+            rowA.context = { ...rowA.context, fingerprint: "0".repeat(64) };
+          }
+
+          // 3. Re-run enqueueOccurrence via queueEventReminders.
+          await queueEventReminders(
+            makeClient("rerun") as unknown as DomainDb,
+            REMINDER_NOW,
+          );
+
+          // Unchanged PENDING sibling B must never experience updateMany churn.
+          expect(updatedKeys).not.toContain(keyB!);
+
+          // Tutee A is revived/refreshed iff unattempted AND (SKIPPED || stale PENDING).
+          const shouldRefreshA =
+            !attemptStarted &&
+            (existingStatus === "SKIPPED" ||
+              (existingStatus === "PENDING" && !fingerprintMatches));
+          expect(updatedKeys.includes(keyA!)).toBe(shouldRefreshA);
+          if (shouldRefreshA) {
+            expect(store.get(keyA!)?.status).toBe("PENDING");
+          } else {
+            expect(store.get(keyA!)?.status).toBe(existingStatus);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
     );
   });
 });
