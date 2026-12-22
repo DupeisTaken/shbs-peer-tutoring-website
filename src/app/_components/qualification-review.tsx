@@ -1,13 +1,21 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import {
+  formatClientError,
+  type ClientErrorLike,
+} from "~/lib/client-error-message";
 import { qualificationSnapshot } from "~/lib/qualification-applications";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+import { FieldRequirement } from "./field-requirement";
 import { useReadOnly } from "./read-only";
+import { useSafeLocale } from "./use-safe-locale";
 import { Button } from "./ui/button";
+import { FieldError, useFormValidation } from "./ui/form-validation";
 import { Modal } from "./ui/modal";
 import { InlineNotice } from "./ui/patterns";
 import { ParticipantName } from "./participant-name";
@@ -52,6 +60,10 @@ export function QualificationReview({
 }) {
   const t = useTranslations("qualificationRequests");
   const ui = useTranslations("uiPatterns");
+  const validationText = useTranslations("formValidation");
+  const all = useTranslations();
+  const locale = useSafeLocale();
+  const fieldId = useId();
   const readOnly = useReadOnly();
   const me = api.account.me.useQuery().data;
   const utils = api.useUtils();
@@ -60,8 +72,35 @@ export function QualificationReview({
     useState<InterviewApprovalEvidence | null>(null);
   const [interviewDraft, setInterviewDraft] =
     useState<InterviewApprovalDraft>();
-  const interviewWrite = useRef(false);
   const interviewOpen = useRef(false);
+  const {
+    containerRef: noteContainerRef,
+    attempted: validationAttempted,
+    markAttempted: markValidationAttempted,
+    resetValidation,
+  } = useFormValidation<HTMLDivElement>();
+  const localizeError = (error: unknown, fallback?: string) => {
+    const clientError = error as ClientErrorLike;
+    const rawMessage =
+      error instanceof Error
+        ? error.message
+        : typeof clientError?.message === "string"
+          ? clientError.message
+          : undefined;
+    const resolvedFallback =
+      clientError?.data?.code ||
+      (rawMessage &&
+        /failed to fetch|networkerror|load failed|network request failed/i.test(
+          rawMessage,
+        ))
+        ? formatClientError(clientError, all)
+        : (fallback ?? formatClientError(clientError, all));
+    return localizeAccountErrorOrFallback(
+      rawMessage,
+      locale,
+      resolvedFallback,
+    );
+  };
   // The note and expected version belong to one review, including cancel/reopen
   // and failed writes. Background refetches must never rebase that draft.
   const [draft, setDraft] = useState<{
@@ -105,21 +144,17 @@ export function QualificationReview({
       setReviewOpen(false);
       setDraft(null);
     } catch (error) {
-      setRecoveryError(
-        error instanceof Error ? error.message : ui("loadFailed"),
-      );
+      setRecoveryError(localizeError(error, ui("loadFailed")));
     } finally {
       setRefreshing(false);
     }
   };
   const mutation = api.qualificationApplication.decide.useMutation({
     onSuccess: async () => {
-      if (interviewWrite.current) return;
       setDecided(true);
       await refreshDecision();
     },
     onError: () => {
-      if (interviewWrite.current) return;
       void Promise.resolve()
         .then(() => onChanged())
         .catch(() => undefined);
@@ -128,6 +163,9 @@ export function QualificationReview({
       submitted.current = false;
     },
   });
+  // Keep InterviewApprovalDialog's commit isolated so dialog failures never
+  // leak mutation.error or the parent card's stale-review warning.
+  const interviewMutation = api.qualificationApplication.decide.useMutation();
   const hasPanel = app.status === "INTERVIEW" || !!app.interviewers?.length;
   const canApproveInterview =
     app.status === "INTERVIEW" &&
@@ -162,12 +200,22 @@ export function QualificationReview({
           (person) => person.isHead && person.tutor.id === me.tutorId,
         )));
   const open = app.status === "PENDING" || app.status === "INTERVIEW";
-  const busy = mutation.isPending || refreshing || reloading;
+  const busy =
+    mutation.isPending ||
+    interviewMutation.isPending ||
+    refreshing ||
+    reloading;
   const locked = busy || decided || !!interviewApproval;
   const closeReview = () => {
-    if (!busy && !submitted.current) setReviewOpen(false);
+    if (!busy && !submitted.current) {
+      resetValidation();
+      setReviewOpen(false);
+    }
   };
   const comment = draft?.comment ?? "";
+  const noteInvalid = !comment.trim();
+  const showNoteError = validationAttempted && noteInvalid;
+  const noteErrorId = `${fieldId}-note-err`;
   const submit = (accept: boolean) => {
     // React's pending render is asynchronous; this guard also stops two clicks
     // in the same tick, including opposite decisions on the same request.
@@ -177,22 +225,30 @@ export function QualificationReview({
       (!accept && !hasPanel) ||
       locked ||
       interviewOpen.current ||
-      submitted.current ||
-      !draft?.comment.trim()
+      submitted.current
     )
       return;
+    if (accept && hasPanel && !canApproveInterview) return;
+    if (noteInvalid) {
+      markValidationAttempted();
+      return;
+    }
+    resetValidation();
+    const activeDraft = draft ?? {
+      comment,
+      expectedUpdatedAt: app.updatedAt,
+    };
     if (accept && hasPanel) {
-      if (!canApproveInterview) return;
       interviewOpen.current = true;
       setInterviewApproval({
         ...interviewEvidence(app),
-        updatedAt: draft.expectedUpdatedAt,
+        updatedAt: activeDraft.expectedUpdatedAt,
       });
       onInterviewApprovalActive?.(true);
       return;
     }
     submitted.current = true;
-    mutation.mutate({ id: app.id, accept, ...draft });
+    mutation.mutate({ id: app.id, accept, ...activeDraft });
   };
   const reloadDraft = async () => {
     setReloading(true);
@@ -202,44 +258,51 @@ export function QualificationReview({
         staleTime: 0,
       });
       const fresh = rows.find((row) => row.id === app.id);
-      if (!fresh) throw new Error(ui("loadFailed"));
+      if (!fresh) {
+        setRecoveryError(ui("loadFailed"));
+        return;
+      }
       // Explicit Reload replaces the note/version only after a successful GET.
       setDraft({ comment: "", expectedUpdatedAt: fresh.updatedAt });
       mutation.reset();
+      resetValidation();
     } catch (error) {
-      setRecoveryError(
-        error instanceof Error ? error.message : ui("loadFailed"),
-      );
+      setRecoveryError(localizeError(error, ui("loadFailed")));
     } finally {
       setReloading(false);
     }
   };
   const fields = (
-    <div className="space-y-3">
-      <label
-        className="block text-sm font-medium"
-        htmlFor={`qualification-decision-${app.id}`}
-      >
-        {t("decisionNote")}
-      </label>
-      <textarea
-        id={`qualification-decision-${app.id}`}
-        className="textarea w-full"
-        rows={3}
-        required
-        maxLength={500}
-        disabled={locked}
-        value={comment}
-        onChange={(event) =>
-          setDraft({
-            comment: event.target.value,
-            expectedUpdatedAt: draft?.expectedUpdatedAt ?? app.updatedAt,
-          })
-        }
-      />
+    <div ref={noteContainerRef} className="space-y-3">
+      <div>
+        <label className="label" htmlFor={`qualification-decision-${app.id}`}>
+          {t("decisionNote")}
+          <FieldRequirement state="required" />
+        </label>
+        <textarea
+          id={`qualification-decision-${app.id}`}
+          className="textarea w-full"
+          rows={3}
+          required
+          maxLength={500}
+          disabled={locked}
+          aria-invalid={showNoteError ? true : undefined}
+          aria-describedby={showNoteError ? noteErrorId : undefined}
+          value={comment}
+          onChange={(event) =>
+            setDraft({
+              comment: event.target.value,
+              expectedUpdatedAt: draft?.expectedUpdatedAt ?? app.updatedAt,
+            })
+          }
+        />
+        <FieldError id={noteErrorId}>
+          {showNoteError ? validationText("enterReason") : null}
+        </FieldError>
+      </div>
       {mutation.error && (
         <InlineNotice tone="error" announcement="alert">
-          {mutation.error.message}
+          {localizeError(mutation.error)}
         </InlineNotice>
       )}
       {recoveryError && (
@@ -271,11 +334,7 @@ export function QualificationReview({
         <Button
           key={String(accept)}
           variant={accept ? "primary" : "secondary"}
-          disabled={
-            !comment.trim() ||
-            locked ||
-            (accept && hasPanel && !canApproveInterview)
-          }
+          disabled={locked || (accept && hasPanel && !canApproveInterview)}
           onClick={() => submit(accept)}
         >
           {t(accept ? "approve" : "reject")}
@@ -298,9 +357,8 @@ export function QualificationReview({
           commit={async (input) => {
             if (submitted.current) throw new Error(t("reloadHelp"));
             submitted.current = true;
-            interviewWrite.current = true;
             try {
-              const result = await mutation.mutateAsync({
+              const result = await interviewMutation.mutateAsync({
                 id: app.id,
                 accept: true,
                 ...input,
@@ -308,7 +366,6 @@ export function QualificationReview({
               setDecided(true);
               return result;
             } finally {
-              interviewWrite.current = false;
               submitted.current = false;
             }
           }}
@@ -335,6 +392,7 @@ export function QualificationReview({
           }}
           onClose={(next) => {
             interviewOpen.current = false;
+            interviewMutation.reset?.();
             setInterviewDraft(next);
             setInterviewApproval(null);
             onInterviewApprovalActive?.(false);

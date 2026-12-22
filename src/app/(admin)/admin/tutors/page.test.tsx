@@ -17,6 +17,7 @@ import { SessionViewProvider } from "~/app/_components/session-view-state";
 import { viewStateKey } from "~/lib/session-view-state";
 
 const createTutor = vi.hoisted(() => vi.fn());
+const createReset = vi.hoisted(() => vi.fn());
 const mutation = vi.hoisted(() => {
   const queryData: unknown = undefined;
   return {
@@ -98,6 +99,7 @@ vi.mock("~/trpc/react", async () => ({
           mutation.onSuccess = options.onSuccess;
           return {
             mutate: createTutor,
+            reset: createReset,
             isPending: mutation.isPending,
             error: mutation.error,
           };
@@ -118,6 +120,9 @@ afterEach(() => {
 });
 beforeEach(() => {
   createTutor.mockClear();
+  createReset.mockReset().mockImplementation(() => {
+    mutation.error = null;
+  });
   mutation.isPending = false;
   mutation.error = null;
   mutation.queryData = undefined;
@@ -143,7 +148,7 @@ it("restores roster search, past visibility and sorting without remembering an e
     </SessionViewProvider>
   );
   const first = render(page());
-  fireEvent.click(screen.getByRole("button", { name: "Show past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Past Tutors" }));
   fireEvent.change(screen.getByRole("searchbox"), {
     target: { value: "historical" },
   });
@@ -208,7 +213,7 @@ it("groups details and edit actions at the right of a concise academic row", () 
   expect(within(cells[0]!).queryByRole("button")).toBeNull();
   expect(
     actions.getByRole("button", {
-      name: "View user details for Example Tutor",
+      name: "View User Details for Example Tutor",
     }),
   ).toBeTruthy();
   expect(within(row).getByText("Grade 12")).toBeTruthy();
@@ -283,7 +288,7 @@ it("offers Unknown and Graduated when adding a tutor", () => {
 it("shows archived accountless tutors without a current academic or setup requirement", () => {
   mount();
   expect(screen.queryByText("Historical Tutor")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Show past tutors" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Past Tutors" }));
   const row = screen.getByText("Historical Tutor").closest("tr")!;
   expect(within(row).getByText(en.tuteeHistory.noAccount)).toBeTruthy();
   expect(within(row).getByText(en.tuteeHistory.notRecorded)).toBeTruthy();
@@ -458,7 +463,7 @@ it("prevents dismissal and duplicate writes while pending, then clears and focus
   expect(within(fresh).getByRole<HTMLSelectElement>("combobox").value).toBe("");
 });
 
-it("shows server errors inside the dialog and preserves the rejected draft for retry", () => {
+it("shows server errors inside the dialog, preserves the rejected draft across close/reopen, and clears stale errors on close (#1430)", () => {
   const view = mount();
   const dialog = openCreate();
   fireEvent.change(dialog.querySelector('[name="firstName"]')!, {
@@ -476,11 +481,12 @@ it("shows server errors inside the dialog and preserves the rejected draft for r
     dialog.querySelector<HTMLInputElement>('[name="firstName"]')!.value,
   ).toBe("张");
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(createReset).toHaveBeenCalled();
   const reopened = openCreate();
   expect(
     reopened.querySelector<HTMLInputElement>('[name="firstName"]')!.value,
   ).toBe("张");
-  expect(within(reopened).getByRole("alert")).toBeTruthy();
+  expect(within(reopened).queryByRole("alert")).toBeNull();
 });
 
 it("distinguishes cold load, failed load, and an empty tutor roster", () => {
@@ -599,17 +605,75 @@ it.each([false, true])(
   },
 );
 
-it("shows a neutral queued-approval notice without a red alert when createTutor queues approval", () => {
+it("shows a neutral queued-approval notice without a red alert when createTutor queues approval, and clears it on close/reopen (#1430)", () => {
+  const view = mount(false, false);
+  const dialog = openCreate(false);
   mutation.error = {
     message: "ApprovalQueued:appr-tutor-1",
     data: { code: "PRECONDITION_FAILED", approvalId: "appr-tutor-1" },
   };
-  mount(false, false);
-  fireEvent.click(screen.getByRole("button", { name: en.admin.tutors.addTutor }));
-  acknowledgeCreation(en);
-  const dialog = screen.getByRole("dialog", { name: en.admin.tutors.addTutor });
+  view.rerender(app(false, false));
   expect(within(dialog).queryByRole("alert")).toBeNull();
   expect(within(dialog).getByRole("status").textContent).toContain(
     en.approvals.queuedBody,
+  );
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.accountProfile.close }),
+  );
+  expect(createReset).toHaveBeenCalled();
+  const reopened = openCreate(false);
+  expect(within(reopened).queryByText(en.approvals.queuedBody)).toBeNull();
+});
+
+it("clears validation markers when closing and reopening Create Tutor (#1430)", () => {
+  mount(false, false);
+  const dialog = openCreate(false);
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.admin.tutors.addTutor }),
+  );
+  expect(within(dialog).getByText(en.formValidation.enterReason)).toBeTruthy();
+  expect(
+    dialog.querySelector('[name="reason"]')?.getAttribute("aria-invalid"),
+  ).toBe("true");
+
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.accountProfile.close }),
+  );
+  const reopened = openCreate(false);
+  expect(within(reopened).queryByText(en.formValidation.enterReason)).toBeNull();
+  expect(
+    reopened.querySelector('[name="reason"]')?.getAttribute("aria-invalid"),
+  ).toBeNull();
+});
+
+it("localizes createTutor errors in zh without leaking raw English or tRPC codes (#1430)", () => {
+  const view = mount(false, true);
+  const dialog = openCreate(true);
+
+  mutation.error = { message: "PROFILE_LATIN_NAME_REQUIRED" };
+  view.rerender(app(false, true));
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    zh.profilePolicy.latinRequired,
+  );
+
+  mutation.error = { message: "FORBIDDEN", data: { code: "FORBIDDEN" } };
+  view.rerender(app(false, true));
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "你没有权限执行此操作。",
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    "FORBIDDEN",
+  );
+
+  mutation.error = {
+    message: "Graduated cannot have a current grade.",
+    data: { code: "BAD_REQUEST" },
+  };
+  view.rerender(app(false, true));
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    zh.errorRecovery.badRequest,
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    "Graduated cannot have a current grade.",
   );
 });

@@ -9,11 +9,13 @@ import {
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
+import zh from "../../../messages/zh.json";
 import { EmailDetails } from "./email-details";
 import { ReadOnlyProvider } from "./read-only";
 
 const mocks = vi.hoisted(() => ({
   verify: vi.fn(),
+  verifyError: null as null | { message: string; data?: { code?: string } },
   setup: vi.fn(),
   mounted: vi.fn(),
   copy: vi.fn(),
@@ -26,7 +28,7 @@ vi.mock("~/trpc/react", () => ({
       sendAccountVerification: {
         useMutation: () => {
           mocks.mounted();
-          return { mutate: mocks.verify };
+          return { mutate: mocks.verify, error: mocks.verifyError };
         },
       },
       sendTutorSetup: { useMutation: () => ({ mutate: mocks.setup }) },
@@ -41,6 +43,7 @@ beforeEach(() => {
     },
   });
   vi.clearAllMocks();
+  mocks.verifyError = null;
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,
     value: function (this: HTMLDialogElement) {
@@ -154,7 +157,7 @@ it("keeps long emails and mutation observers out of the closed roster cell, open
   show();
   expect(screen.queryByText(address)).toBeNull();
   expect(mocks.mounted).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(screen.getByRole("dialog", { name: "Email · Alice" })).toBeTruthy();
   expect(screen.getByText(address)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -164,7 +167,7 @@ it("keeps long emails and mutation observers out of the closed roster cell, open
 
 it("copies the exact address and handles missing or synchronously denied clipboard APIs", async () => {
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   fireEvent.click(screen.getByRole("button", { name: "Copy email" }));
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toBe("Email copied."),
@@ -194,7 +197,7 @@ it("copies the exact address and handles missing or synchronously denied clipboa
 
 it("only sends verification on click and sends the account ID instead of a client-chosen address", () => {
   show({ linked: true, userId: "person-id", canSendSetup: true });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(mocks.verify).not.toHaveBeenCalled();
   fireEvent.click(
     screen.getByRole("button", { name: "Send verification & setup link" }),
@@ -205,7 +208,7 @@ it("only sends verification on click and sends the account ID instead of a clien
 
 it("does not create links or send verification for an unlinked tutor contact", () => {
   show({ tutorId: "unlinked-tutor", canSendSetup: true });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(screen.getByText("Participant record · no login")).toBeTruthy();
   expect(
     screen
@@ -223,7 +226,7 @@ it("does not create links or send verification for an unlinked tutor contact", (
 
 it("treats historical contact addresses neutrally and hides verification for verified/read-only identities", () => {
   show({ contactOnly: true, canSendSetup: true, userId: "person-id" });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(
     screen.getByText("Contact address recorded with this entry"),
   ).toBeTruthy();
@@ -237,9 +240,66 @@ it("treats historical contact addresses neutrally and hides verification for ver
     verifiedAt: new Date(),
     canSendSetup: true,
   });
-  fireEvent.click(screen.getByRole("button", { name: "Show email" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show Email" }));
   expect(screen.getByText("Email verified")).toBeTruthy();
   expect(
     screen.queryByRole("button", { name: "Send verification & setup link" }),
   ).toBeNull();
+});
+
+it("localizes verification mutation errors and raw tRPC codes in zh", () => {
+  mocks.verifyError = {
+    message: "Wait one minute before sending another verification link.",
+    data: { code: "TOO_MANY_REQUESTS" },
+  };
+  const view = render(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <EmailDetails
+        email={address}
+        name="Alice"
+        linked
+        userId="person-id"
+        canSendSetup
+      />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.accountProfile.showEmail }),
+  );
+  expect(screen.getByRole("alert").textContent).toBe(
+    "请等待 1 分钟后再发送新的验证链接。",
+  );
+
+  mocks.verifyError = {
+    message: "FORBIDDEN",
+    data: { code: "FORBIDDEN" },
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <EmailDetails
+        email={address}
+        name="Alice"
+        linked
+        userId="person-id"
+        canSendSetup
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toBe("你没有权限执行此操作。");
+
+  mocks.verifyError = {
+    message: "Failed to fetch",
+  };
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <EmailDetails
+        email={address}
+        name="Alice"
+        linked
+        userId="person-id"
+        canSendSetup
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toBe(zh.errorRecovery.network);
 });

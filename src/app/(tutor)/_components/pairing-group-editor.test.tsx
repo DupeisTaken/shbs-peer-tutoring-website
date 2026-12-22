@@ -17,6 +17,8 @@ import {
 import { NextIntlClientProvider } from "next-intl";
 import { TRPCClientError } from "@trpc/client";
 import messages from "../../../../messages/en.json";
+import zhMessages from "../../../../messages/zh.json";
+import esMessages from "../../../../messages/es.json";
 import {
   PairingGroupActionDialog,
   type PairingGroupAction,
@@ -713,3 +715,74 @@ it("preserves unrelated saved groups when combining two other pairings", async (
   });
   await act(async () => state.writes[0]!.resolve({ ok: true }));
 });
+
+it.each([
+  [
+    "zh",
+    zhMessages,
+    "每位学习伙伴都必须已分配所有所选科目。缺少的配对分配：Alice (Math)",
+    "你没有权限执行此操作。",
+  ],
+  [
+    "es",
+    esMessages,
+    "Cada estudiante debe tener todas las asignaturas seleccionadas. Asignaciones faltantes: Alice (Math)",
+    "No tienes permiso para realizar esta acción.",
+  ],
+] as const)(
+  "localizes dynamic missing-assignments and raw tRPC errors in %s",
+  async (locale, copy, expectedDynamic, expectedForbidden) => {
+    render(
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider
+          locale={locale}
+          timeZone="Asia/Shanghai"
+          messages={copy}
+        >
+          <PairingGroupActionDialog
+            action={combineAction}
+            active
+            onClose={state.onClose}
+            onSaved={state.onSaved}
+          />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: copy.pairingGroups.review }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: copy.pairingGroups.confirmCombine }),
+    );
+    await waitFor(() => expect(state.writes).toHaveLength(1));
+    const missing = TRPCClientError.from({
+      error: {
+        message:
+          "Every student must have every selected subject. Missing assignments: Alice (Math)",
+        code: -32600,
+        data: { code: "BAD_REQUEST", path: "pairingGroups.save" },
+      },
+    });
+    await act(async () => state.writes[0]!.reject(missing));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(expectedDynamic);
+    expect(alert.textContent).not.toContain("Every student must have");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: copy.pairingGroups.confirmCombine }),
+    );
+    await waitFor(() => expect(state.writes).toHaveLength(2));
+    const forbidden = TRPCClientError.from({
+      error: {
+        message: "FORBIDDEN",
+        code: -32003,
+        data: { code: "FORBIDDEN", path: "pairingGroups.save" },
+      },
+    });
+    await act(async () => state.writes[1]!.reject(forbidden));
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toContain(expectedForbidden),
+    );
+    expect(screen.getByRole("alert").textContent).not.toContain("FORBIDDEN");
+  },
+);

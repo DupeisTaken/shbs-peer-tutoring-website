@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../../messages/en.json";
+import zh from "../../../../messages/zh.json";
 import { MyInterviews } from "./my-interviews";
 
 const state = vi.hoisted(() => ({
@@ -269,4 +270,32 @@ it("conceals cached applicant evidence after authoritative denial until a fresh 
   state.error = "";
   view.rerender(element());
   expect(screen.getByText("Applicant a")).toBeTruthy();
+});
+
+it("localizes interview query and vote errors in zh instead of exposing raw tRPC codes", () => {
+  state.error = "INTERNAL_SERVER_ERROR";
+  state.errorCode = "INTERNAL_SERVER_ERROR";
+  const view = render(
+    <NextIntlClientProvider locale="zh" messages={zh} timeZone="Asia/Shanghai">
+      <MyInterviews />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toContain("暂时无法完成该请求");
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "INTERNAL_SERVER_ERROR",
+  );
+
+  state.error = "Failed to fetch";
+  state.errorCode = "";
+  view.rerender(
+    <NextIntlClientProvider locale="zh" messages={zh} timeZone="Asia/Shanghai">
+      <MyInterviews />
+    </NextIntlClientProvider>,
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    zh.errorRecovery.network,
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "Failed to fetch",
+  );
 });

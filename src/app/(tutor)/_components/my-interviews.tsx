@@ -13,6 +13,9 @@ import { useRouter } from "next/navigation";
 import { useFormatter, useTranslations, useTimeZone } from "next-intl";
 
 import { api, type RouterOutputs } from "~/trpc/react";
+import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
+import { formatClientError, type ClientErrorLike } from "~/lib/client-error-message";
+import { useSafeLocale } from "~/app/_components/use-safe-locale";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import { useSessionAccessDenied } from "~/app/_components/session-view-state";
 import { DisclosureIcon } from "~/app/_components/icons";
@@ -42,6 +45,21 @@ import { programDateTimeInput, parseProgramDateTime } from "~/lib/program-time";
 
 type Status = "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED";
 type TutorInterview = RouterOutputs["tutor"]["myInterviews"][number];
+
+function localizeInterviewError(
+  error: ClientErrorLike,
+  locale: string,
+  t: (key: string) => string,
+  preservedMessages?: readonly string[],
+): string {
+  const message = error?.message;
+  if (message && preservedMessages?.includes(message)) return message;
+  return localizeAccountErrorOrFallback(
+    message,
+    locale,
+    formatClientError(error, t),
+  );
+}
 
 /** This mutation observer mounts only after an authorized chair opens approval. */
 function TutorInterviewApproval({
@@ -137,6 +155,7 @@ function HeadScheduler({
   updatedAt: Date | string;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const timeZone = useTimeZone();
   const serverValue = current ? programDateTimeInput(current, timeZone) : "";
@@ -204,7 +223,11 @@ function HeadScheduler({
       save.reset();
     } catch (error) {
       setInputError(
-        error instanceof Error ? error.message : t("tutor.tasks.loadError"),
+        error instanceof Error
+          ? localizeInterviewError(error, locale, t, [
+              t("tutor.tasks.loadError"),
+            ])
+          : t("tutor.tasks.loadError"),
       );
     } finally {
       setReloading(false);
@@ -236,7 +259,11 @@ function HeadScheduler({
           } catch (error) {
             setInputError(
               error instanceof Error
-                ? error.message
+                ? localizeAccountErrorOrFallback(
+                    error.message,
+                    locale,
+                    t("workflows.invalidDate"),
+                  )
                 : t("workflows.invalidDate"),
             );
             return;
@@ -291,7 +318,7 @@ function HeadScheduler({
           announcement="alert"
           autoDismiss={false}
         >
-          {save.error.message}
+          {localizeInterviewError(save.error, locale, t)}
         </StatusToast>
       )}
       {save.isSuccess && (
@@ -324,6 +351,7 @@ function VoteForm({
   onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const serverComment = myVote?.comment ?? "";
   const [savedComment, setSavedComment] = useState(serverComment);
@@ -453,7 +481,7 @@ function VoteForm({
           announcement="alert"
           onDismiss={() => cast.reset?.()}
         >
-          {cast.error.message}
+          {localizeInterviewError(cast.error, locale, t)}
         </StatusToast>
       )}
       {accepted && (
@@ -514,6 +542,7 @@ function HeadDecision({
   approvalBlocked: boolean;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const [comment, setComment] = useState("");
   const commentId = useId();
@@ -607,7 +636,7 @@ function HeadDecision({
     <>
       {decide.error && !queued && (
         <StatusToast tone="error" announcement="alert" autoDismiss={false}>
-          {decide.error.message}
+          {localizeInterviewError(decide.error, locale, t)}
         </StatusToast>
       )}
       {reloadError && (
@@ -774,7 +803,9 @@ function HeadDecision({
               } catch (error) {
                 setReloadError(
                   error instanceof Error
-                    ? error.message
+                    ? localizeInterviewError(error, locale, t, [
+                        t("tutor.tasks.loadError"),
+                      ])
                     : t("tutor.tasks.loadError"),
                 );
               } finally {
@@ -1056,6 +1087,7 @@ export function MyInterviews({
   showEmpty?: boolean;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const utils = api.useUtils();
   const interviews = api.tutor.myInterviews.useQuery();
   const [approvalSaved, setApprovalSaved] = useState(false);
@@ -1245,7 +1277,7 @@ export function MyInterviews({
       {interviews.isLoading && <p role="status">{t("tutor.tasks.loading")}</p>}
       {interviews.error && (
         <p role="alert">
-          {interviews.error.message}{" "}
+          {localizeInterviewError(interviews.error, locale, t)}{" "}
           <button
             className="btn-secondary btn-sm"
             onClick={() => void interviews.refetch()}
@@ -1443,6 +1475,7 @@ export function ScheduleInterviewDetails({
   compact?: boolean;
 }) {
   const t = useTranslations();
+  const locale = useSafeLocale();
   const format = useFormatter();
   const requested = applicationId !== null || showAll;
   const [activated, setActivated] = useState(requested);
@@ -1532,7 +1565,7 @@ export function ScheduleInterviewDetails({
   const hasChairRows = rows.some((row) => row.isHead);
   const feedback = interviews.error ? (
     <div className="mb-3 space-y-2">
-      <p role="alert">{interviews.error.message}</p>
+      <p role="alert">{localizeInterviewError(interviews.error, locale, t)}</p>
       <Button
         disabled={interviews.isFetching}
         onClick={() => void interviews.refetch()}
@@ -1650,7 +1683,11 @@ export function ScheduleInterviewDetails({
           )}
           {(!!interviews.error || accessDenied) && (
             <div className="mt-3 space-y-2">
-              {!accessDenied && <p role="alert">{interviews.error?.message}</p>}
+              {!accessDenied && (
+                <p role="alert">
+                  {localizeInterviewError(interviews.error, locale, t)}
+                </p>
+              )}
               <Button
                 disabled={interviews.isFetching}
                 onClick={() => void interviews.refetch()}

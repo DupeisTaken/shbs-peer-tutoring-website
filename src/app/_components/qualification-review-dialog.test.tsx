@@ -11,6 +11,7 @@ import {
   within,
 } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
+import { localizeAccountError } from "~/lib/account-error-message";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { QualificationReview } from "./qualification-review";
@@ -28,9 +29,9 @@ const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
 }));
 type Callbacks = {
-  onSuccess: () => Promise<void>;
-  onError: () => void;
-  onSettled: () => void;
+  onSuccess?: () => Promise<void>;
+  onError?: () => void;
+  onSettled?: () => void;
 };
 vi.mock("~/trpc/react", () => ({
   api: {
@@ -47,7 +48,7 @@ vi.mock("~/trpc/react", () => ({
     },
     qualificationApplication: {
       decide: {
-        useMutation: (callbacks: Callbacks) => {
+        useMutation: (callbacks?: Callbacks) => {
           // Model asynchronous success/refetch separately from transport failure.
           const [isPending, setPending] = useState(false);
           const [error, setError] = useState<Error | null>(null);
@@ -56,15 +57,15 @@ vi.mock("~/trpc/react", () => ({
             setError(null);
             try {
               const result: unknown = await mocks.decide(input);
-              await callbacks.onSuccess();
+              await callbacks?.onSuccess?.();
               return result;
             } catch (failure) {
               setError(failure as Error);
-              callbacks.onError();
+              callbacks?.onError?.();
               throw failure;
             } finally {
               setPending(false);
-              callbacks.onSettled();
+              callbacks?.onSettled?.();
             }
           };
           return {
@@ -164,7 +165,7 @@ function openReview() {
   return entry;
 }
 const writeNote = (value = "Evidence reviewed") =>
-  fireEvent.change(screen.getByLabelText("Decision note"), {
+  fireEvent.change(screen.getByLabelText(/Decision note/), {
     target: { value },
   });
 const approve = () =>
@@ -184,7 +185,7 @@ it.each(["ADDITIONAL_SUBJECT", "HIGHER_LEVEL"] as const)(
   (type) => {
     show({ ...base, type });
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByLabelText("Decision note")).toBeNull();
+    expect(screen.queryByLabelText(/Decision note/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Reject request" })).toBeNull();
     const entry = openReview();
     const dialog = screen.getByRole("dialog", {
@@ -219,7 +220,7 @@ it.each(["ADDITIONAL_SUBJECT", "HIGHER_LEVEL"] as const)(
 );
 
 it.each(["ADMIN", "HEAD"])(
-  "allows %s to approve and refresh only after a nonblank note",
+  "allows %s to approve and refresh only after a nonblank note with inline diagnostics",
   async (role) => {
     mocks.role = role;
     show();
@@ -227,13 +228,38 @@ it.each(["ADMIN", "HEAD"])(
     const button = screen.getByRole<HTMLButtonElement>("button", {
       name: "Approve qualification",
     });
-    expect(button.disabled).toBe(true);
-    writeNote(" \n ");
-    expect(button.disabled).toBe(true);
-    expect(screen.getByRole<HTMLTextAreaElement>("textbox").required).toBe(
-      true,
+    const note = screen.getByRole<HTMLTextAreaElement>("textbox");
+    expect(note.required).toBe(true);
+    expect(screen.getByText(en.signupFields.required)).toBeTruthy();
+    expect(button.disabled).toBe(false);
+    expect(note.getAttribute("aria-invalid")).toBeNull();
+
+    // Empty submit keeps the button enabled, reveals FieldError, and focuses the textarea.
+    fireEvent.click(button);
+    expect(mocks.decide).not.toHaveBeenCalled();
+    expect(note.getAttribute("aria-invalid")).toBe("true");
+    const errId = note.getAttribute("aria-describedby");
+    expect(errId).toBeTruthy();
+    expect(document.getElementById(errId!)?.textContent).toContain(
+      en.formValidation.enterReason,
     );
+    expect(document.activeElement).toBe(note);
+
+    // Whitespace-only note stays invalid and never submits.
+    writeNote(" \n ");
+    expect(button.disabled).toBe(false);
+    button.focus();
+    fireEvent.click(button);
+    expect(mocks.decide).not.toHaveBeenCalled();
+    expect(note.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(note);
+
+    // Typing a real note clears the inline validation state immediately.
     writeNote();
+    expect(note.getAttribute("aria-invalid")).toBeNull();
+    expect(note.getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByText(en.formValidation.enterReason)).toBeNull();
+
     fireEvent.click(button);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(mocks.decide).toHaveBeenCalledExactlyOnceWith({
@@ -251,7 +277,7 @@ it.each(["ADMIN", "HEAD"])(
   },
 );
 
-it("lets the assigned chair reject after an interview with the existing endpoint and required note", async () => {
+it("lets the assigned chair reject after an interview with the existing endpoint and inline note validation", async () => {
   show({
     ...base,
     type: "HIGHER_LEVEL",
@@ -261,10 +287,23 @@ it("lets the assigned chair reject after an interview with the existing endpoint
   const reject = screen.getByRole<HTMLButtonElement>("button", {
     name: "Reject request",
   });
-  expect(reject.disabled).toBe(true);
+  const note = screen.getByRole<HTMLTextAreaElement>("textbox");
+  expect(reject.disabled).toBe(false);
+  fireEvent.click(reject);
+  expect(mocks.decide).not.toHaveBeenCalled();
+  expect(note.getAttribute("aria-invalid")).toBe("true");
+  expect(screen.getByText(en.formValidation.enterReason)).toBeTruthy();
+  expect(document.activeElement).toBe(note);
+
   writeNote(" \n ");
-  expect(reject.disabled).toBe(true);
+  expect(reject.disabled).toBe(false);
+  reject.focus();
+  fireEvent.click(reject);
+  expect(mocks.decide).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(note);
+
   writeNote("More evidence needed");
+  expect(note.getAttribute("aria-invalid")).toBeNull();
   fireEvent.click(reject);
   await waitFor(() => expect(mocks.changed).toHaveBeenCalledWith(true));
   expect(mocks.decide).toHaveBeenCalledExactlyOnceWith({
@@ -571,7 +610,7 @@ it("renders the shared prompt and actions in Chinese", () => {
     screen.getByRole("dialog", { name: zh.qualificationRequests.reviewTitle }),
   ).toBeTruthy();
   expect(
-    screen.getByLabelText(zh.qualificationRequests.decisionNote),
+    screen.getByLabelText(new RegExp(zh.qualificationRequests.decisionNote)),
   ).toBeTruthy();
   expect(
     screen.getByRole("button", { name: zh.qualificationRequests.approve }),
@@ -597,3 +636,112 @@ it.each(["COORDINATOR", "VIEWER", "TUTOR"])(
     ).toBeTruthy();
   },
 );
+
+it("isolates InterviewApprovalDialog commit errors from the parent QualificationReview card", async () => {
+  mocks.decide.mockRejectedValueOnce(
+    new Error("Request changed. Reload before deciding."),
+  );
+  show(interviewed);
+  writeNote();
+  approve();
+  fireEvent.change(screen.getByLabelText(en.workflows.interviewComplete), {
+    target: { value: "2026-09-01T10:00" },
+  });
+  fireEvent.change(screen.getByLabelText(en.workflows.duration), {
+    target: { value: "45" },
+  });
+  fireEvent.click(screen.getByLabelText("Admin Chair"));
+  fireEvent.click(
+    screen.getByRole("button", { name: en.interviewApproval.review }),
+  );
+  const confirmation = screen.getAllByRole("dialog").at(-1)!;
+  fireEvent.click(
+    within(confirmation).getByRole("button", {
+      name: en.interviewApproval.confirm,
+    }),
+  );
+  await within(confirmation).findByText(
+    "Request changed. Reload before deciding.",
+  );
+
+  // Close the nested confirmation and the InterviewApprovalDialog itself.
+  fireEvent.click(
+    within(confirmation).getByRole("button", { name: en.common.cancel }),
+  );
+  const approvalDialog = screen.getByRole("dialog");
+  fireEvent.click(
+    within(approvalDialog).getByRole("button", { name: en.common.cancel }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // Parent card must NOT show the dialog's error or its "Reload review" warning.
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(
+    screen.queryByText("Request changed. Reload before deciding."),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: en.qualificationRequests.reloadReview }),
+  ).toBeNull();
+  expect(screen.queryByText(en.qualificationRequests.reloadHelp)).toBeNull();
+});
+
+it("localizes mutation.error and recoveryError in Chinese without exposing raw English", async () => {
+  mocks.decide.mockRejectedValueOnce(
+    Object.assign(new Error("This request is already resolved."), {
+      data: { code: "CONFLICT" },
+    }),
+  );
+  render(element(base, false, "zh"));
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: zh.qualificationRequests.approveWithoutInterview,
+    }),
+  );
+  fireEvent.change(
+    screen.getByLabelText(new RegExp(zh.qualificationRequests.decisionNote)),
+    { target: { value: "已核验" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.qualificationRequests.approve }),
+  );
+  const expectedCatalog = localizeAccountError(
+    "This request is already resolved.",
+    "zh",
+  );
+  expect(expectedCatalog).not.toBe("This request is already resolved.");
+  await screen.findByText(expectedCatalog);
+  expect(screen.queryByText("This request is already resolved.")).toBeNull();
+
+  // Reload error in Chinese localizes transport/uncataloged failures instead of leaking raw English.
+  mocks.fetch.mockRejectedValueOnce(new Error("Failed to fetch"));
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.qualificationRequests.reloadReview }),
+  );
+  await screen.findByText(zh.errorRecovery.network);
+  expect(screen.queryByText("Failed to fetch")).toBeNull();
+
+  // Uncataloged English mutation error with tRPC code falls back to localized errorRecovery copy.
+  mocks.decide.mockRejectedValueOnce(
+    Object.assign(new Error("Unexpected server detail"), {
+      data: { code: "CONFLICT" },
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: zh.qualificationRequests.approve }),
+  );
+  await screen.findByText(zh.errorRecovery.conflict);
+  expect(screen.queryByText("Unexpected server detail")).toBeNull();
+});
+
+it("clears inline validation error on direct modal cancel/reopen while preserving draft", () => {
+  show();
+  openReview();
+  approve();
+  expect(screen.getByText(en.formValidation.enterReason)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
+  openReview();
+  expect(screen.queryByText(en.formValidation.enterReason)).toBeNull();
+  expect(
+    screen.getByRole<HTMLTextAreaElement>("textbox").getAttribute("aria-invalid"),
+  ).toBeNull();
+});

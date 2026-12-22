@@ -1009,7 +1009,7 @@
       "colDayTime": "Tag / Uhrzeit",
       "colTimeSlot": "Zeitfenster",
       "colPairedTutees": "Zugeordnete Lernende",
-      "noPairings": "keine Zuordnungen",
+      "noPairings": "Keine Zuordnungen",
       "colName": "Name",
       "colGrade": "Klasse",
       "colCourses": "Fächer",
@@ -1022,9 +1022,9 @@
       "emptyTutees": "Noch keine aktiven Lernenden.",
       "tbd": "TBD",
       "status": {
-        "PENDING": "ausstehend",
-        "ACTIVE": "aktiv",
-        "INACTIVE": "inaktiv"
+        "PENDING": "Ausstehend",
+        "ACTIVE": "Aktiv",
+        "INACTIVE": "Inaktiv"
       },
       "searchTutorsPairings": "Nach Tutoren, Fächern oder Lernenden suchen",
       "pairingSummary": "{tutees, plural, one {# zugeordnete lernende Person} other {# zugeordnete Lernende}} in {sessions, plural, one {# Zuordnung} other {# Zuordnungen}}",
@@ -1055,7 +1055,7 @@
       "reach": "Erreichbar: {contact}",
       "signed": "Unterschrieben: ✓ {name}",
       "notSigned": "Nicht unterschrieben",
-      "banFlag": "mögliche Neuanmeldung",
+      "banFlag": "Mögliche Neuanmeldung",
       "banFlagTitle": "Stimmt mit einer in diesem Zeitraum entfernten lernenden Person überein ({fields}). Vor der Zuteilung prüfen.",
       "banField": {
         "name": "Name",
@@ -1450,7 +1450,7 @@
         "action": "Protokollierter Vorgang",
         "actions": "Zeilenaktionen"
       },
-      "undone": "rückgängig gemacht",
+      "undone": "Rückgängig gemacht",
       "undo": "Rückgängig",
       "empty": "Noch keine Aktionen erfasst."
     },
@@ -1490,8 +1490,8 @@
       "canTranslateLabel": "Kann übersetzen",
       "translateDefault": "Standard",
       "translateDefaultHint": "Das Bearbeiten von Übersetzungen erfordert ausdrücklichen Übersetzerzugriff, auch für Verwaltungsrollen. Administratoren und der Leiter können Entwürfe prüfen und veröffentlichen; Koordinatoren können eine Prüfung beantragen.",
-      "tutorActive": "aktiv",
-      "tutorInactive": "inaktiv",
+      "tutorActive": "Aktiv",
+      "tutorInactive": "Inaktiv",
       "empty": "Noch keine Benutzer oder Tutoren.",
       "delete": "Löschen",
       "confirm": {
@@ -1888,9 +1888,9 @@
       "subtitle": "Senden Sie Ankündigungen an alle aktuellen Tutoren oder eine ausgewählte Zielgruppe. Angeheftete Ankündigungen bleiben auch nach dem Schließen sichtbar.",
       "empty": "Noch keine Ankündigungen.",
       "badge": {
-        "pinned": "angeheftet",
-        "active": "aktiv",
-        "inactive": "inaktiv"
+        "pinned": "Angeheftet",
+        "active": "Aktiv",
+        "inactive": "Inaktiv"
       },
       "card": {
         "save": "Speichern",
@@ -2033,13 +2033,13 @@
       "panelRangeIntro": "Bewerber prüfen und ein Interviewgremium mit {min}–{max} Tutoren zusammenstellen, mit einem Vorsitz. Auf eine Zeile klicken, um sie aufzuklappen. Der Vorsitz terminiert das Interview und erfasst die Entscheidung im eigenen Dashboard.",
       "empty": "Noch keine Bewerbungen.",
       "status": {
-        "PENDING": "ausstehend",
+        "PENDING": "Ausstehend",
         "INTERVIEW": "Interview",
-        "ACCEPTED": "angenommen",
-        "REJECTED": "abgelehnt",
+        "ACCEPTED": "Angenommen",
+        "REJECTED": "Abgelehnt",
         "RECALLED": "Zurückgezogen"
       },
-      "noCourses": "keine Fächer",
+      "noCourses": "Keine Fächer",
       "panelSummary": "Gremium {n}/{total}",
       "panelCount": "Gremium mit {n} Personen (mindestens {min})",
       "votesSummary": "Stimmen {accepts}/{total}",
@@ -2138,7 +2138,7 @@
     "cards": {
       "title": "Disziplin der Lernenden",
       "intro": "Gelbe/rote Karten für Lernende. Von Tutoren beantragte Karten prüfen und als gültig oder ungültig kennzeichnen. Im Standing werden nur gültige Karten gezählt (3 gelbe = 1 rote; 2 rote = Entfernung ausstehend).",
-      "autoIssued": "automatisch ausgestellt",
+      "autoIssued": "Automatisch ausgestellt",
       "issuedBy": "von {name}",
       "tutor": "Tutor",
       "auto": "auto",
@@ -2152,13 +2152,13 @@
       "standing": {
         "removalPending": "Entfernung ausstehend",
         "onWarning": "Verwarnung",
-        "ok": "ok"
+        "ok": "OK"
       },
       "pendingCount": "{n} zur Prüfung ausstehend",
       "reviewStatus": {
-        "PENDING": "ausstehend",
-        "VALID": "gültig",
-        "INVALID": "ungültig"
+        "PENDING": "Ausstehend",
+        "VALID": "Gültig",
+        "INVALID": "Ungültig"
       },
       "noCardsOnRecord": "Keine Karten erfasst.",
       "historyHeading": "Kartenverlauf",
@@ -2321,7 +2321,7 @@
         "status": "Status",
         "actions": "Aktionen"
       },
-      "alsoTutor": "auch Tutor",
+      "alsoTutor": "Auch Tutor",
       "yes": "Ja",
       "no": "Nein",
       "applicationsHeading": "Rundgang-Bewerbungen",
@@ -2335,7 +2335,7 @@
       "deny": "Ablehnen",
       "cooldownUntil": "Genehmigbar am {date}",
       "cooldownDone": "Bereit zur Genehmigung",
-      "crewOnly": "nur Rundgang",
+      "crewOnly": "Nur Rundgang",
       "enable": "Reaktivieren",
       "softRemove": "Entfernen",
       "delete": "Löschen",
@@ -2865,7 +2865,7 @@
       "loading": "Wird geladen…",
       "empty": "Noch keine Zuordnungen. Ein Koordinator wird Lernende zuweisen.",
       "tutees": "Lernende: {names}",
-      "noTuteesYet": "noch keine",
+      "noTuteesYet": "Noch keine",
       "room": " · Raum {room}",
       "noRoom": " · Kein Raum zugewiesen",
       "defaultSlotLabel": "Standard-Zeitfenster:",
@@ -2923,11 +2923,11 @@
       "decisionCommentPlaceholder": "Kurzer Kommentar zur Entscheidung",
       "decisionCommentLabel": "Kommentar zur Entscheidung",
       "approve": "Bestätigen",
-      "statusAccepted": "angenommen",
-      "statusRejected": "abgelehnt",
+      "statusAccepted": "Angenommen",
+      "statusRejected": "Abgelehnt",
       "youAreHead": "Sie führen den Vorsitz",
-      "taken": "belegt",
-      "notTaken": "nicht belegt",
+      "taken": "Belegt",
+      "notTaken": "Nicht belegt",
       "panel": "Gremium: {members}",
       "headSuffix": "(Vorsitz)",
       "scheduled": "Geplant: {time}",
@@ -2939,7 +2939,7 @@
     },
     "announcements": {
       "label": "Ankündigungen",
-      "pinned": "angeheftet",
+      "pinned": "Angeheftet",
       "dismissedTitle": "Geschlossene Ankündigungen ({count})"
     },
     "settings": {
@@ -3019,8 +3019,8 @@
       "ok": "Sauber",
       "pendingCount": "{n} in Prüfung",
       "cardStatus": {
-        "VALID": "gültig",
-        "PENDING": "in Prüfung"
+        "VALID": "Gültig",
+        "PENDING": "In Prüfung"
       }
     },
     "navigation": {
@@ -3384,10 +3384,10 @@
     "languagesHeading": "Sprachen",
     "languagesHelp": "Nur aktivierte Sprachen erscheinen in öffentlichen Sprachmenüs. Ausgeblendete Sprachen können hier weiter bearbeitet werden, bis ihre Übersetzungen fertig sind.",
     "languagesReadFailed": "Die Spracheinstellungen konnten nicht geladen werden.",
-    "builtIn": "eingebaut",
-    "enabled": "aktiviert",
-    "disabled": "ausgeblendet",
-    "required": "erforderliche Rückfallsprache",
+    "builtIn": "Eingebaut",
+    "enabled": "Aktiviert",
+    "disabled": "Ausgeblendet",
+    "required": "Erforderliche Rückfallsprache",
     "enableLanguage": "Aktivieren",
     "disableLanguage": "Ausblenden",
     "moveUp": "Nach oben",
@@ -9521,6 +9521,7 @@
     "confirmReview": "Bestätige, dass du die obigen Angaben geprüft hast.",
     "enterReason": "Gib einen Grund ein.",
     "minCharacters": "Gib mindestens {min} Zeichen ein.",
+    "maxCharacters": "Gib höchstens {max} Zeichen ein.",
     "titleRequired": "Gib einen Titel ein.",
     "enterName": "Gib einen Namen ein.",
     "selectRecipient": "Wähle mindestens einen Empfänger aus.",

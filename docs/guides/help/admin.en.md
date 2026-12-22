@@ -231,7 +231,7 @@ Open: `/admin/users`
 
 ### Walkthrough
 
-1. **Find the original archive** Use Show past tutors/Show historical records and open Edit profile on the exact archive, or open Combined records for a reviewed historical group. Inspect original enrollment and existing retained owner.
+1. **Find the original archive** Use Show Past Tutors/Show historical records and open Edit Profile on the exact archive, or open Combined records for a reviewed historical group. Inspect original enrollment and existing retained owner.
 
 2. **Choose link or invitation** For an existing verified owner use the reviewed Combine records/history linking pathway. To invite an alumnus without a login, choose Set up historical access and review the recipient and every included source.
 

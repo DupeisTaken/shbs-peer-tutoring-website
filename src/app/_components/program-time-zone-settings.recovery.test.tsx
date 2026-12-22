@@ -17,6 +17,7 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { createQueryClient } from "~/trpc/query-client";
+import { localizeAccountError } from "~/lib/account-error-message";
 import { ProgramTimeZoneSettings } from "./program-time-zone-settings";
 
 const state = vi.hoisted(() => ({
@@ -122,7 +123,14 @@ it.each([
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: heading })).toBeTruthy(),
     );
-    expect(screen.getByText("Request failed")).toBeTruthy();
+    expect(
+      screen.getByText(
+        locale === "zh" ? zh.errorRecovery.generic : "Request failed",
+      ),
+    ).toBeTruthy();
+    if (locale === "zh") {
+      expect(screen.queryByText("Request failed")).toBeNull();
+    }
 
     // Retry is read-only: never invokes setTimeZone.
     state.settingsFn.mockResolvedValueOnce(sampleSettings);
@@ -217,4 +225,28 @@ it("offers read-only refresh recovery after an accepted save whose invalidation 
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   expect(state.setTimeZoneMutate).toHaveBeenCalledTimes(1);
   expect(state.routerRefresh).toHaveBeenCalledTimes(1);
+});
+
+it("localizes cached background refresh errors in zh without leaking raw tRPC codes (#1435)", async () => {
+  renderZone("zh");
+  await waitFor(() => expect(screen.getByRole("combobox")).toBeTruthy());
+
+  state.settingsFn.mockRejectedValueOnce(
+    Object.assign(new Error("INTERNAL_SERVER_ERROR"), {
+      data: { code: "INTERNAL_SERVER_ERROR" },
+    }),
+  );
+  await act(async () => {
+    await queryClient.refetchQueries({
+      queryKey: [["program", "timeZoneSettings"]],
+    });
+  });
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain(
+      localizeAccountError("INTERNAL_SERVER_ERROR", "zh"),
+    ),
+  );
+  expect(screen.getByRole("alert").textContent).not.toContain(
+    "INTERNAL_SERVER_ERROR",
+  );
 });

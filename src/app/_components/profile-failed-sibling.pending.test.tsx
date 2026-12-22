@@ -610,7 +610,11 @@ function retained(
         alert.textContent?.includes(
           operation === "link"
             ? labels.tuteeHistory.HISTORY_STALE
-            : failureText,
+            : operation === "academic" || operation === "departure"
+              ? labels === zh
+                ? labels.errorRecovery.generic
+                : failureText
+              : failureText,
         ),
       ),
   ).toBe(true);

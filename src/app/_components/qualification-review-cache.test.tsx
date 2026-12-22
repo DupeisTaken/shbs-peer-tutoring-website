@@ -40,18 +40,22 @@ vi.mock("~/trpc/react", () => ({
     },
     qualificationApplication: {
       decide: {
-        useMutation: ({
-          onSuccess,
-          onSettled,
-        }: {
-          onSuccess: () => Promise<void>;
-          onSettled: () => void;
+        useMutation: (callbacks?: {
+          onSuccess?: () => Promise<void>;
+          onSettled?: () => void;
         }) => {
-          mocks.success = async () => {
-            await onSuccess();
-            onSettled();
+          if (callbacks?.onSuccess) {
+            mocks.success = async () => {
+              await callbacks.onSuccess?.();
+              callbacks.onSettled?.();
+            };
+          }
+          return {
+            mutate: mocks.decide,
+            mutateAsync: mocks.decide,
+            reset: vi.fn(),
+            isPending: false,
           };
-          return { mutate: mocks.decide, isPending: false };
         },
       },
     },
@@ -207,7 +211,7 @@ it.each([
       fireEvent.click(
         screen.getByRole("button", { name: "Approve without Interview" }),
       );
-      fireEvent.change(screen.getByLabelText("Decision note"), {
+      fireEvent.change(screen.getByLabelText(/Decision note/), {
         target: { value: "Reviewed synthetic evidence" },
       });
       fireEvent.click(

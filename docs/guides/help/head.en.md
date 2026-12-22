@@ -55,9 +55,9 @@ Open: `/admin/users`
 
 ### Walkthrough
 
-1. **Identify the successor** In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone. Leadership transfer uses the separate Make Head control in Edit profile rather than ordinary role edits.
+1. **Identify the successor** In Users & Roles, open the intended eligible administrator/coordinator and inspect the exact account ID, current status and authority. Do not select by display name alone. Leadership transfer uses the separate Make Head control in Edit Profile rather than ordinary role edits.
 
-2. **Open the dedicated transfer** In Edit profile, open Roles and Participation and choose Make Head. Review the named successor and confirm that the outgoing Head will become an Admin.
+2. **Open the dedicated transfer** In Edit Profile, open Roles and Participation and choose Make Head. Review the named successor and confirm that the outgoing Head will become an Admin.
 
 3. **Confirm identity and password** Check the successor and resulting roles in the confirmation. Enter your current password and choose Confirm leadership transfer when those details are correct.
 

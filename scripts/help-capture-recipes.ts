@@ -1318,7 +1318,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
       {
         selector:
           'main section:has(input[type="search"]) button.choice-control',
-        label: { en: "Show past tutors", zh: "显示往届辅导伙伴" },
+        label: { en: "Show Past Tutors", zh: "显示往届辅导伙伴" },
       },
     ],
   },
@@ -1575,7 +1575,7 @@ export const STEP_CAPTURE_OVERRIDES: Record<string, StepCaptureOverride> = {
     callouts: [
       {
         selector: "dialog[open] button[aria-pressed]",
-        label: { en: "Show past tutors", zh: "显示往届辅导伙伴" },
+        label: { en: "Show Past Tutors", zh: "显示往届辅导伙伴" },
       },
     ],
   },
