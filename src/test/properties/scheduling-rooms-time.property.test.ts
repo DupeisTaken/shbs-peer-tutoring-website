@@ -121,7 +121,12 @@ import {
   baselineCalendarWeekday,
   timetableWeekdayMatchesPlan,
 } from "~/server/session-planning/room-occupancy";
-import { expectedAssignmentRoster } from "~/server/session-planning";
+import {
+  assignmentRoster,
+  cohortTimetableWeekdayMatchesPlan,
+  expectedAssignmentRoster,
+  isAutoPublicationWindowEligible,
+} from "~/server/session-planning";
 import {
   findParticipantScheduleConflict,
   resolvePairingGroupPrimaryAfterRemoval,
@@ -5372,6 +5377,120 @@ describe("21. SessionNotice priority, worker wakes, self-echo suppression, and o
       );
     });
   });
+
+  describe("assignmentRoster continuation release & asOf invariants (#1427)", () => {
+    const idArb = fc.constantFrom("t1", "t2", "t3", "t4", "t5", "t6");
+    const pairingArb = fc.constantFrom("p-target", "p-other");
+    const tsArb = fc
+      .integer({ min: 1_790_000_000_000, max: 1_795_000_000_000 })
+      .map((ms) => new Date(ms));
+
+    it("matches expectedAssignmentRoster (sorted) when asOf is omitted, deduplicates, and isolates releases per pairing", () => {
+      fc.assert(
+        fc.property(
+          fc.array(idArb, { maxLength: 8 }),
+          fc.array(
+            fc.record({
+              pairingId: pairingArb,
+              tuteeId: idArb,
+              releasedAt: fc.option(tsArb, { nil: null }),
+            }),
+            { maxLength: 12 },
+          ),
+          (originalTuteeIds, continuationMembers) => {
+            const roster = assignmentRoster(
+              { continuationMembers },
+              { pairingId: "p-target", tuteeIds: originalTuteeIds },
+            );
+            const expected = expectedAssignmentRoster({
+              pairingId: "p-target",
+              originalTuteeIds,
+              continuationMembers,
+              laterContinuations: [],
+            });
+            expect([...roster].sort()).toEqual(expected);
+            expect(roster.length).toBe(new Set(roster).size);
+          },
+        ),
+        { numRuns: PROP_RUNS.standard },
+      );
+    });
+
+    it("enforces exact releasedAt < asOf exclusion (preserving releasedAt === asOf) and anti-monotonicity as asOf advances", () => {
+      fc.assert(
+        fc.property(
+          fc.array(idArb, { maxLength: 8 }),
+          fc.array(
+            fc.record({
+              pairingId: pairingArb,
+              tuteeId: idArb,
+              releasedAt: fc.option(tsArb, { nil: null }),
+            }),
+            { maxLength: 12 },
+          ),
+          tsArb,
+          tsArb,
+          (originalTuteeIds, continuationMembers, a, b) => {
+            const earlier = a.getTime() <= b.getTime() ? a : b;
+            const later = a.getTime() <= b.getTime() ? b : a;
+
+            const rosterEarlier = new Set(
+              assignmentRoster(
+                { continuationMembers },
+                { pairingId: "p-target", tuteeIds: originalTuteeIds },
+                earlier,
+              ),
+            );
+            const rosterLater = new Set(
+              assignmentRoster(
+                { continuationMembers },
+                { pairingId: "p-target", tuteeIds: originalTuteeIds },
+                later,
+              ),
+            );
+
+            // Anti-monotonicity: once released before `earlier`, stays excluded at `later >= earlier`.
+            for (const id of rosterLater) {
+              expect(rosterEarlier.has(id)).toBe(true);
+            }
+
+            // Exact boundary: releasing at `releasedAt === asOf` preserves membership;
+            // `releasedAt < asOf` excludes from both original and continuation rows.
+            for (const member of continuationMembers) {
+              if (member.pairingId !== "p-target" || !member.releasedAt) continue;
+              if (member.releasedAt.getTime() < later.getTime()) {
+                expect(rosterLater.has(member.tuteeId)).toBe(false);
+              }
+            }
+
+            // Explicit equality boundary check on a single released member.
+            const boundary = new Date(later.getTime());
+            const atExact = assignmentRoster(
+              {
+                continuationMembers: [
+                  { pairingId: "p-target", tuteeId: "t1", releasedAt: boundary },
+                ],
+              },
+              { pairingId: "p-target", tuteeIds: ["t1"] },
+              new Date(boundary.getTime()),
+            );
+            const afterExact = assignmentRoster(
+              {
+                continuationMembers: [
+                  { pairingId: "p-target", tuteeId: "t1", releasedAt: boundary },
+                ],
+              },
+              { pairingId: "p-target", tuteeIds: ["t1"] },
+              new Date(boundary.getTime() + 1),
+            );
+            expect(atExact).toEqual(["t1"]);
+            expect(afterExact).toEqual([]);
+          },
+        ),
+        { numRuns: PROP_RUNS.standard },
+      );
+    });
+  });
 });
 
 // ============================================================================
@@ -5970,6 +6089,85 @@ describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar
           } else {
             expect(inUpcoming).toBe(false);
             expect(inHistory).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("isAutoPublicationWindowEligible admits only strictly-future startsAt > now and excludes in-progress windows (#1455)", () => {
+    fc.assert(
+      fc.property(
+        boundedDateArb,
+        fc.integer({ min: 1, max: 180 }),
+        fc.integer({ min: -10_800_000, max: 10_800_000 }),
+        fc.integer({ min: 0, max: 3_600_000 }),
+        (startsAt, durationMin, nowOffsetMs, laterDeltaMs) => {
+          const endsAt = new Date(startsAt.getTime() + durationMin * 60_000);
+          const now = new Date(startsAt.getTime() + nowOffsetMs);
+          const later = new Date(now.getTime() + laterDeltaMs);
+          const window = { startsAt, endsAt };
+
+          const eligible = isAutoPublicationWindowEligible(window, now);
+          expect(eligible).toBe(startsAt.getTime() > now.getTime());
+
+          // In-progress windows (startsAt <= now < endsAt) and exact start boundary
+          // are never eligible for fresh automatic publication.
+          if (now.getTime() >= startsAt.getTime() && now.getTime() < endsAt.getTime()) {
+            expect(eligible).toBe(false);
+          }
+          expect(isAutoPublicationWindowEligible(window, startsAt)).toBe(false);
+          expect(
+            isAutoPublicationWindowEligible(
+              window,
+              new Date(startsAt.getTime() - 1),
+            ),
+          ).toBe(true);
+
+          // Anti-monotonicity in `now`: once ineligible, never becomes eligible later.
+          if (!eligible) {
+            expect(isAutoPublicationWindowEligible(window, later)).toBe(false);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("cohortTimetableWeekdayMatchesPlan preserves moved pre-cutover cohorts while delegating unmoved/post-cutover cases to timetableWeekdayMatchesPlan (#1454)", () => {
+    fc.assert(
+      fc.property(
+        fc.option(weekdayArb, { nil: null }),
+        isoDateKeyArb,
+        isoDateKeyArb,
+        fc.option(weekdayArb, { nil: null }),
+        fc.boolean(),
+        (effectiveWeekday, cohortDate, originalDate, scheduleDayOfWeek, preCutover) => {
+          const result = cohortTimetableWeekdayMatchesPlan(
+            effectiveWeekday,
+            cohortDate,
+            originalDate,
+            scheduleDayOfWeek,
+            preCutover,
+          );
+          if (!preCutover || cohortDate === originalDate) {
+            expect(result).toBe(
+              timetableWeekdayMatchesPlan(
+                effectiveWeekday,
+                originalDate,
+                scheduleDayOfWeek,
+                preCutover,
+              ),
+            );
+          } else if (effectiveWeekday === null) {
+            expect(result).toBe(false);
+          } else {
+            expect(result).toBe(
+              effectiveWeekday === baselineCalendarWeekday(cohortDate) ||
+                (scheduleDayOfWeek !== null &&
+                  effectiveWeekday === scheduleDayOfWeek),
+            );
           }
         },
       ),

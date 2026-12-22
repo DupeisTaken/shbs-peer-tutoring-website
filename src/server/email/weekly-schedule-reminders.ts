@@ -46,6 +46,7 @@ import {
   finishRecoveryGenericDelivery,
   type RecoveryGenericDeliveryGuard,
 } from "~/server/recovery/delivery-effects";
+import { assignmentRoster } from "~/lib/session-planning";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import {
   effectiveOfferCutoffAt,
@@ -993,17 +994,10 @@ async function evaluateUserWeeklySchedule(
     const assignmentCoversTutees = (
       row: (typeof cohort.plan.assignments)[number],
       targetIds: ReadonlySet<string>,
-    ) => {
-      const original = Array.isArray(row.tuteeIds) ? row.tuteeIds : [];
-      const continued = cohort.plan.continuationMembers
-        .filter(
-          (member) => member.pairingId === row.pairingId && !member.releasedAt,
-        )
-        .map((member) => member.tuteeId);
-      return [...original, ...continued].some(
-        (id) => typeof id === "string" && targetIds.has(id),
+    ) =>
+      assignmentRoster(cohort.plan, row, cohort.startsAt).some((id) =>
+        targetIds.has(id),
       );
-    };
     const scheduledStudentSet = new Set(students);
     const assignments = cohort.plan.assignments.filter((row) =>
       assignmentCoversTutees(row, scheduledStudentSet),

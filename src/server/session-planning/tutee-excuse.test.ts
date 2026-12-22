@@ -622,6 +622,53 @@ describe("tutee self-excuse, auto red card, and configurable timing rules", () =
         ["tutee-a"],
       ),
     ).toEqual([]);
+
+    // When `asOf` (e.g. cohort.startsAt) is supplied, only releases with `releasedAt < asOf`
+    // exclude the subject, preserving already-started lessons whose release happened at/after start.
+    const releaseInstant = new Date("2026-10-10T00:00:00Z");
+    const beforeRelease = new Date("2026-10-09T23:59:59Z");
+    const afterRelease = new Date("2026-10-10T00:00:01Z");
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-a"],
+        continuationMembers,
+        beforeRelease,
+      ),
+    ).toEqual(["Mathematics", "Biology"]);
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-a"],
+        continuationMembers,
+        releaseInstant,
+      ),
+    ).toEqual(["Mathematics", "Biology"]);
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-a"],
+        continuationMembers,
+        afterRelease,
+      ),
+    ).toEqual(["Mathematics"]);
+    // Continued member released after cohort start stays covered as of that cohort start
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-e"],
+        continuationMembers,
+        new Date("2026-10-11T00:00:00Z"),
+      ),
+    ).toEqual(["Physics"]);
+    expect(
+      filterPlanSubjectsForTutees(
+        assignments,
+        ["tutee-e"],
+        continuationMembers,
+        new Date("2026-10-11T00:00:01Z"),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -1335,6 +1382,7 @@ function createStatefulExcuseDb() {
   const excuses = new Map<string, MockExcuseRow>();
   const sessionTutees: MockSessionTuteeRow[] = [];
   const cards: MockCardRow[] = [];
+  const studentAppeals: Array<{ id: string; studentId: string; cardId: string; state: string }> = [];
   const refreshes = new Map<string, MockRefreshRow>();
   const pairingTutees: Array<{ pairingId: string; tuteeId: string; termActive: boolean }> = [];
   const surveys = new Map<string, { id: string; tuteeId: string; email: string }>();
@@ -1895,6 +1943,24 @@ function createStatefulExcuseDb() {
         return { count };
       }),
     },
+    studentAppeal: {
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where: { cardId?: { in?: string[] }; state?: string };
+        }) =>
+          studentAppeals.filter((a) => {
+            if (where.cardId?.in && !where.cardId.in.includes(a.cardId)) {
+              return false;
+            }
+            if (where.state && a.state !== where.state) {
+              return false;
+            }
+            return true;
+          }),
+      ),
+    },
   };
 
   return {
@@ -1915,6 +1981,7 @@ function createStatefulExcuseDb() {
     excuses,
     sessionTutees,
     cards,
+    studentAppeals,
     refreshes,
     pairingTutees,
     surveys,
@@ -2465,6 +2532,102 @@ describe("tutee excuse server lifecycle, auth/lock ordering, refresh boundary, r
     expect(f2.cards[0]!.reviewStatus).toBe("VALID");
     expect(f2.cards[1]!.reviewStatus).toBe("VALID");
     expect(f2.cards[1]!.reviewedById).toBe("admin-reviewer");
+  });
+
+  it("#1426: preserves historical VALID auto-excuse cards with reviewedById === null and REJECTED StudentAppeal, counts them in staffReviewedValidCards, and still revokes unreviewed cards with PENDING appeals", async () => {
+    const f = createStatefulExcuseDb();
+    const tuteeActor = { id: "user-tutee-1" };
+    const now = new Date("2026-10-01T10:00:00+08:00");
+    for (let i = 1; i <= 6; i++) {
+      f.addCohort(`c-${i}`, `2026-10-${String(10 + i).padStart(2, "0")}`);
+    }
+
+    await excuseTuteeSession(f.db, tuteeActor, { cohortId: "c-1", reason: "E1", expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+    await excuseTuteeSession(f.db, tuteeActor, { cohortId: "c-2", reason: "E2", expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+    const e3 = await excuseTuteeSession(f.db, tuteeActor, { cohortId: "c-3", reason: "E3", expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+    expect(f.cards).toHaveLength(1);
+    expect(f.cards[0]!.reviewedById).toBeNull();
+
+    // Historical pre-fix DB state: StudentAppeal.state === "REJECTED" while card.reviewedById remained null.
+    f.studentAppeals.push({
+      id: "appeal-hist-1",
+      studentId: "tutee-1",
+      cardId: f.cards[0]!.id,
+      state: "REJECTED",
+    });
+
+    // Cancelling E3 (3 -> 2) MUST NOT invalidate the historical rejected-appeal card.
+    await cancelTuteeSessionExcuse(f.db, tuteeActor, {
+      cohortId: "c-3",
+      expectedCohortVersion: f.cohorts.get("c-3")!.version,
+      expectedExcuseVersion: e3.version,
+    }, now);
+    expect(f.cards[0]!.reviewStatus).toBe("VALID");
+    expect(f.cards[0]!.reviewedById).toBeNull();
+
+    // Tutor recording PRESENT attendance override also MUST NOT invalidate it.
+    const invalidated = await reconcileExcuseAutoRedCardOnRevocation(f.tx, {
+      tuteeId: "tutee-1",
+      revokedExcuseId: e3.id,
+      reason: "Tutee attended session.",
+      now,
+      excludeCohortId: "c-3",
+    });
+    expect(invalidated).toBe(0);
+    expect(f.cards[0]!.reviewStatus).toBe("VALID");
+
+    // Milestone slot accounting with threshold raised 3 -> 5:
+    // C1@3 (unreviewed, no appeal) + C2@6 (historical reviewedById === null + REJECTED appeal).
+    // Because C2@6 is off-grid (6 % 5 !== 0) and counted in staffReviewedValidCards,
+    // cancelling E6 (6 -> 5) invalidates unreviewed C1@3 while preserving C2@6.
+    const f2 = createStatefulExcuseDb();
+    for (let i = 1; i <= 6; i++) {
+      f2.addCohort(`c-${i}`, `2026-10-${String(10 + i).padStart(2, "0")}`);
+    }
+    let e6Res!: Awaited<ReturnType<typeof excuseTuteeSession>>;
+    for (let i = 1; i <= 6; i++) {
+      const res = await excuseTuteeSession(f2.db, tuteeActor, { cohortId: `c-${i}`, reason: `E${i}`, expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+      if (i === 6) e6Res = res;
+    }
+    expect(f2.cards).toHaveLength(2);
+    f2.studentAppeals.push({
+      id: "appeal-hist-2",
+      studentId: "tutee-1",
+      cardId: f2.cards[1]!.id,
+      state: "REJECTED",
+    });
+    f2.setThreshold(5);
+
+    await cancelTuteeSessionExcuse(f2.db, tuteeActor, {
+      cohortId: "c-6",
+      expectedCohortVersion: f2.cohorts.get("c-6")!.version,
+      expectedExcuseVersion: e6Res.version,
+    }, now);
+    expect(f2.cards[0]!.reviewStatus).toBe("INVALID");
+    expect(f2.cards[1]!.reviewStatus).toBe("VALID");
+    expect(f2.cards[1]!.reviewedById).toBeNull();
+
+    // A merely PENDING (unreviewed) appeal MUST NOT block normal auto-revocation on cancel.
+    const f3 = createStatefulExcuseDb();
+    for (let i = 1; i <= 3; i++) {
+      f3.addCohort(`c-${i}`, `2026-10-${String(10 + i).padStart(2, "0")}`);
+    }
+    await excuseTuteeSession(f3.db, tuteeActor, { cohortId: "c-1", reason: "E1", expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+    await excuseTuteeSession(f3.db, tuteeActor, { cohortId: "c-2", reason: "E2", expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+    const e3Pending = await excuseTuteeSession(f3.db, tuteeActor, { cohortId: "c-3", reason: "E3", expectedCohortVersion: 1, expectedExcuseVersion: null }, now);
+    f3.studentAppeals.push({
+      id: "appeal-pending-1",
+      studentId: "tutee-1",
+      cardId: f3.cards[0]!.id,
+      state: "PENDING",
+    });
+
+    await cancelTuteeSessionExcuse(f3.db, tuteeActor, {
+      cohortId: "c-3",
+      expectedCohortVersion: f3.cohorts.get("c-3")!.version,
+      expectedExcuseVersion: e3Pending.version,
+    }, now);
+    expect(f3.cards[0]!.reviewStatus).toBe("INVALID");
   });
 
   it("#1393: enforces strict CAS versions on excuseTuteeSession, cancelTuteeSessionExcuse, and reviewTuteeSessionExcuse", async () => {

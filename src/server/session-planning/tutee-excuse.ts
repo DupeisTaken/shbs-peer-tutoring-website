@@ -559,7 +559,8 @@ export async function maybeAwardExcuseRedCard(
 /**
  * System-invalidate excess `VALID` auto-issued excuse red cards when an effective excuse
  * is cancelled before the session starts or overridden by `PRESENT` / `TUTOR_ABSENT`.
- * Only system-invalidates (`reviewedById: null`) so staff/appeal decisions remain distinct.
+ * Only system-invalidates unreviewed cards (`reviewedById: null` and no `REJECTED`
+ * `StudentAppeal`) so staff/appeal decisions remain distinct (#1392, #1426).
  */
 export async function reconcileExcuseAutoRedCardOnRevocation(
   tx: TransactionDb,
@@ -631,13 +632,48 @@ export async function reconcileExcuseAutoRedCardOnRevocation(
       }),
     ]);
 
+  // Defense-in-depth (#1426): treat any historical VALID auto-excuse card with a
+  // staff-REJECTED StudentAppeal as staff-reviewed even when `reviewedById` is null,
+  // excluding it from revocation and counting it in `staffReviewedValidCards` for
+  // milestone slot accounting.
+  const rejectedAppeals =
+    validAutoCards.length > 0 &&
+    typeof tx.studentAppeal?.findMany === "function"
+      ? await tx.studentAppeal.findMany({
+          where: {
+            cardId: { in: validAutoCards.map((c) => c.id) },
+            state: "REJECTED",
+          },
+          select: {
+            cardId: true,
+          },
+        })
+      : [];
+  const rejectedAppealCardIds = new Set(rejectedAppeals.map((a) => a.cardId));
+
+  const unreviewedValidAutoCards: AutoExcuseCardSnapshot[] = [];
+  const effectiveStaffReviewedValidCards: Pick<
+    AutoExcuseCardSnapshot,
+    "reason"
+  >[] = [...staffReviewedValidCards];
+  for (const card of validAutoCards) {
+    if (typeof card.excuseId !== "string") continue;
+    if (rejectedAppealCardIds.has(card.id)) {
+      effectiveStaffReviewedValidCards.push({ reason: card.reason });
+    } else {
+      unreviewedValidAutoCards.push({
+        ...card,
+        excuseId: card.excuseId,
+        hasRejectedAppeal: false,
+      });
+    }
+  }
+
   const idsToInvalidate = selectAutoExcuseCardsToInvalidateOnRevocation({
     remainingExcusedCount,
     threshold,
-    validAutoExcuseCards: validAutoCards.flatMap((c) =>
-      typeof c.excuseId === "string" ? [{ ...c, excuseId: c.excuseId }] : [],
-    ),
-    staffReviewedValidCards,
+    validAutoExcuseCards: unreviewedValidAutoCards,
+    staffReviewedValidCards: effectiveStaffReviewedValidCards,
     revokedExcuseId: params.revokedExcuseId,
   });
 
@@ -1233,6 +1269,7 @@ export async function excuseTuteeSession(
         cohort.plan.assignments,
         subjectTuteeIds,
         cohort.plan.continuationMembers,
+        cohort.startsAt,
       ).join(" + ") || "Tutoring";
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(cohort.startsAt, timeZone, "en");
@@ -1481,6 +1518,7 @@ export async function cancelTuteeSessionExcuse(
         cohort.plan.assignments,
         subjectTuteeIds,
         cohort.plan.continuationMembers,
+        cohort.startsAt,
       ).join(" + ") || "Tutoring";
     const timeZone = await getProgramTimeZone(tx);
     const whenEn = notificationInstant(cohort.startsAt, timeZone, "en");
@@ -1818,6 +1856,7 @@ export async function reviewTuteeSessionExcuse(
         excuse.cohort.plan.assignments,
         subjectTuteeIds,
         excuse.cohort.plan.continuationMembers,
+        excuse.cohort.startsAt,
       ).join(" + ") || "Tutoring";
     const recipients = await notificationTuteeRecipients(tx, [
       ...new Set([

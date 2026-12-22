@@ -15,6 +15,7 @@ import { effectiveNotificationPreference, notificationLockFor } from "~/lib/noti
 import { getFeatures } from "~/server/program/features";
 import { resolveSchoolCalendarDay } from "~/lib/school-calendar";
 import { pairingEvidenceIds, supersededPairingIds } from "~/server/participant-execution";
+import { assignmentRoster } from "~/lib/session-planning";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
 import {
   readSessionRefreshSchedules,
@@ -329,17 +330,11 @@ async function datedOccurrence(
     ]),
   ];
   const assignmentsForTutees = (targetIds: readonly string[]) =>
-    cohort.plan.assignments.filter((row) => {
-      const original = Array.isArray(row.tuteeIds) ? row.tuteeIds : [];
-      const continued = cohort.plan.continuationMembers
-        .filter(
-          (member) => member.pairingId === row.pairingId && !member.releasedAt,
-        )
-        .map((member) => member.tuteeId);
-      return [...original, ...continued].some(
-        (id) => typeof id === "string" && targetIds.includes(id),
-      );
-    });
+    cohort.plan.assignments.filter((row) =>
+      assignmentRoster(cohort.plan, row, cohort.startsAt).some((id) =>
+        targetIds.includes(id),
+      ),
+    );
   const allScheduledPairingIds = assignmentsForTutees(
     scheduledParticipants.map(({ person }) => person.tuteeId),
   ).map((row) => row.pairingId);

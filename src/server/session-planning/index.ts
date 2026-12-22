@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../../generated/prisma";
 import {
+  assignmentRoster,
   plannedWindow,
   isOddSessionTime,
   SESSION_REFRESH_BOUNDARY_ERROR,
@@ -15,6 +16,7 @@ import {
   type AttendanceSubmissionWarning,
   type PlanningTime,
 } from "~/lib/session-planning";
+export { assignmentRoster } from "~/lib/session-planning";
 export type { AttendanceSubmissionWarning } from "~/lib/session-planning";
 import {
   participantKeys,
@@ -28,6 +30,7 @@ import { readContinuationPairingIds } from "./publication-continuations";
 import { lockActivePlanningUsers, lockPlanningSources } from "./source-locks";
 import { readOverlappingCohorts, readOverlappingHolds } from "./conflict-reads";
 import {
+  baselineCalendarWeekday,
   evaluateOrdinaryCohorts,
   timetableWeekdayMatchesPlan,
 } from "./room-occupancy";
@@ -124,7 +127,16 @@ type RecipientPlan = Pick<Plan, "tutorId"> & {
 };
 type NoticePlan = RecipientPlan &
   Pick<Plan, "timeZone"> & {
-    assignments: readonly { subject: string }[];
+    assignments: readonly {
+      pairingId?: string;
+      subject: string;
+      tuteeIds?: Prisma.JsonValue;
+    }[];
+    continuationMembers?: readonly {
+      pairingId: string;
+      tuteeId: string;
+      releasedAt: Date | null;
+    }[];
     participants: readonly { cohortId: string | null; tuteeId: string }[];
   };
 type ValidationPlan = Pick<
@@ -169,16 +181,42 @@ const ids = (value: Prisma.JsonValue): string[] =>
 const fingerprint = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-/** Original publication remains immutable; later explicit enrollments are separate evidence. */
-function assignmentRoster(plan: Plan, assignment: Plan["assignments"][number]) {
-  return [
-    ...new Set([
-      ...ids(assignment.tuteeIds),
-      ...plan.continuationMembers
-        .filter((member) => member.pairingId === assignment.pairingId)
-        .map((member) => member.tuteeId),
-    ]),
-  ];
+function activePlanSubjectLabel(
+  plan: {
+    assignments: readonly {
+      pairingId?: string;
+      subject: string;
+      tuteeIds?: Prisma.JsonValue;
+    }[];
+    continuationMembers?: readonly {
+      pairingId: string;
+      tuteeId: string;
+      releasedAt: Date | null;
+    }[];
+  },
+  asOf?: Date,
+  tuteeIds?: readonly string[],
+): string {
+  const targetIds = tuteeIds?.length ? new Set(tuteeIds) : null;
+  const active =
+    plan.continuationMembers !== undefined
+      ? plan.assignments.filter((row) => {
+          if (row.pairingId === undefined || row.tuteeIds === undefined)
+            return true;
+          const roster = assignmentRoster(
+            { continuationMembers: plan.continuationMembers! },
+            { pairingId: row.pairingId, tuteeIds: row.tuteeIds },
+            asOf,
+          );
+          return targetIds
+            ? roster.some((id) => targetIds.has(id))
+            : roster.length > 0;
+        })
+      : plan.assignments;
+  const source = active.length > 0 ? active : plan.assignments;
+  return [...new Set(source.map((row) => row.subject))]
+    .join(" / ")
+    .slice(0, 200);
 }
 
 /** Expected live roster for one pairing on a published plan, combining original
@@ -922,6 +960,7 @@ async function notice(
   request: Request,
   event: string,
   offerId?: string,
+  subjectLabelOverride?: string,
 ) {
   const offer = request.offers.find(
     (row) => row.id === (offerId ?? request.currentOfferId),
@@ -988,11 +1027,13 @@ async function notice(
           startsAt: offer?.startsAt.toISOString() ?? null,
           endsAt: offer?.endsAt.toISOString() ?? null,
           originalStartsAt: original,
-          subjectLabel: [
-            ...new Set(request.plan.assignments.map((row) => row.subject)),
-          ]
-            .join(" / ")
-            .slice(0, 200),
+          subjectLabel:
+            subjectLabelOverride ??
+            activePlanSubjectLabel(
+              request.plan,
+              offer?.startsAt,
+              ids(request.participantIds),
+            ),
           roomLabel: room?.name.slice(0, 120) ?? null,
           online: offer?.online ?? false,
           timeZone: request.plan.timeZone,
@@ -1453,6 +1494,7 @@ async function notifyPlanChange(
   originalStartsAt = cohort.startsAt,
   affectedTuteeIds?: readonly string[],
   tutoringPause?: { pauseStartDate: string; pauseEndDate: string },
+  subjectLabelOverride?: string,
 ) {
   const audience = await recipients(
     tx,
@@ -1487,9 +1529,9 @@ async function notifyPlanChange(
         endsAt: cohort.endsAt.toISOString(),
         timeZone: plan.timeZone,
         originalStartsAt: originalStartsAt.toISOString(),
-        subjectLabel: [...new Set(plan.assignments.map((row) => row.subject))]
-          .join(" / ")
-          .slice(0, 200),
+        subjectLabel:
+          subjectLabelOverride ??
+          activePlanSubjectLabel(plan, cohort.startsAt, affectedTuteeIds),
         roomLabel: room?.name.slice(0, 120) ?? null,
         online: cohort.online,
         ...(tutoringPause ? {
@@ -1617,6 +1659,7 @@ async function reconcileSessionRefreshBoundaries(
 ) {
   const rows = await tx.sessionPlanCohort.findMany({
     where: {
+      status: { not: "RECORDED" },
       sessions: { none: {} },
       OR: [
         ...[...schedules.values()].filter((row) => row.state === "SCHEDULED").map((row) => ({
@@ -1744,8 +1787,9 @@ async function reconcileTutoringPauses(tx: TransactionDb, ranges: readonly Tutor
       const calendarBlocked = plan.kind === "REGULAR" && !person.scheduleOverride
         ? !pairing?.scheduleConfirmed ||
           !day.isSchoolDay ||
-          !timetableWeekdayMatchesPlan(
+          !cohortTimetableWeekdayMatchesPlan(
             day.effectiveTimetableWeekday,
+            cohort.date,
             plan.originalDate,
             pairing.dayOfWeek,
             preCutover,
@@ -1842,8 +1886,9 @@ export async function previewProgramCalendarImpact(
           const blocked = ordinary
             ? !pairing?.scheduleConfirmed ||
               !day.isSchoolDay ||
-              !timetableWeekdayMatchesPlan(
+              !cohortTimetableWeekdayMatchesPlan(
                 day.effectiveTimetableWeekday,
+                cohort.date,
                 cohort.plan.originalDate,
                 pairing.dayOfWeek,
                 preCutover,
@@ -1853,7 +1898,7 @@ export async function previewProgramCalendarImpact(
             const target = ordinary && pairing
               ? plannedWindow(
                   {
-                    date: cohort.plan.originalDate,
+                    date: preCutover ? cohort.date : cohort.plan.originalDate,
                     startMin: preCutover ? cohort.startMin : pairing.startMin,
                     roomId: preCutover ? cohort.roomId : pairing.roomId,
                     online: false,
@@ -1959,6 +2004,7 @@ async function reconcileOrdinaryPlans(
         OR: [{ date: plan.originalDate }, { rescheduled: false }],
         startsAt: { gt: now },
         status: { in: ["SCHEDULED", "CANCELLED"] },
+        sessions: { none: {} },
       },
     });
     for (const original of cohorts) {
@@ -2060,8 +2106,9 @@ async function reconcileOrdinaryPlans(
       const applies =
         schedule !== null &&
         day.isSchoolDay &&
-        timetableWeekdayMatchesPlan(
+        cohortTimetableWeekdayMatchesPlan(
           day.effectiveTimetableWeekday,
+          effectiveDate,
           plan.originalDate,
           schedule.dayOfWeek,
           preCutover,
@@ -2262,6 +2309,44 @@ async function reconcileOrdinaryPlans(
   return scheduleHash;
 }
 
+/** Check whether a cohort's effective timetable weekday still matches its plan.
+ * Unmoved pre-cutover cohorts keep `originalDate`'s baseline weekday; pre-cutover
+ * cohorts moved onto the pairing's new recurring slot (`cohortDate !== originalDate`)
+ * match either their own date's baseline weekday or the pairing's `scheduleDayOfWeek`. */
+export function cohortTimetableWeekdayMatchesPlan(
+  effectiveTimetableWeekday: number | null,
+  cohortDate: string,
+  originalDate: string,
+  scheduleDayOfWeek: number | null | undefined,
+  preCutover: boolean,
+): boolean {
+  if (preCutover && cohortDate !== originalDate) {
+    if (effectiveTimetableWeekday === null) return false;
+    return (
+      effectiveTimetableWeekday === baselineCalendarWeekday(cohortDate) ||
+      (scheduleDayOfWeek != null &&
+        effectiveTimetableWeekday === scheduleDayOfWeek)
+    );
+  }
+  return timetableWeekdayMatchesPlan(
+    effectiveTimetableWeekday,
+    originalDate,
+    scheduleDayOfWeek,
+    preCutover,
+  );
+}
+
+/** Automatic publication only materializes sessions that have not started yet,
+ * matching `validateTarget`'s future-start invariant so already-started or
+ * in-progress windows (`startsAt <= now < endsAt`) are never fabricated or
+ * turned into permanent CANCELLED tombstones. */
+export function isAutoPublicationWindowEligible(
+  window: { startsAt: Date; endsAt: Date },
+  now: Date,
+): boolean {
+  return window.startsAt.getTime() > now.getTime();
+}
+
 /** Idempotent publication only inserts new dates; no weekly refresh rewrites an exception. */
 export async function ensureSessionPlanningWindow(
   db: DomainDb,
@@ -2372,6 +2457,8 @@ async function runSessionPlanningWindow(
         cohorts: {
           some: {
             startsAt: { gt: now },
+            status: { not: "RECORDED" },
+            sessions: { none: {} },
             OR: [
               { status: "SCHEDULED" },
               { participants: { some: { OR: [{ calendarSuppressed: true }, { tutoringPauseSuppressed: true }] } } },
@@ -2597,8 +2684,9 @@ async function runSessionPlanningWindow(
         warmUnavailable++;
         continue;
       }
-      // Launch/catch-up never fabricates past appointments or duplicate old attendance.
-      if (window.endsAt <= now) continue;
+      // Launch/catch-up never fabricates already-started or past appointments,
+      // avoiding permanent CANCELLED tombstones when validateTarget requires startsAt > now.
+      if (!isAutoPublicationWindowEligible(window, now)) continue;
       // A reviewed future refresh bounds automatic commitments without turning
       // an expected period boundary into a publication failure/tombstone.
       if (sessionExceedsRefresh(window, computation.refreshSchedules?.get(primary.termId))) continue;
@@ -2661,38 +2749,41 @@ async function runSessionPlanningWindow(
         createdAt: now,
         updatedAt: now,
       };
-      try {
-        // Read a fresh coherent context after this plan's assignment and all
-        // preceding reservations. Never preinsert later candidate assignments:
-        // their existence would hide unmaterialized recurring commitments.
-        const publication = await readPublicationValidationSnapshot(tx, {
-          tutorId: plan.tutorId,
-          termId: plan.termId,
-          originalDate: plan.originalDate,
-          participantIds: roster,
-          // A narrowing hint only: the statement rereads the calendar and
-          // falls back to an unfiltered snapshot if the hint is no longer true.
-          weekdayHint:
-            computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
-          now,
-          ...window,
-        });
-        if (!tutoringPaused) await validateTarget(
-          tx,
-          plan,
-          window,
-          roster,
-          candidate,
-          "ALL",
-          undefined,
-          now,
-          computation,
-          false,
-          publication,
-        );
-      } catch {
-        available = false;
-        unavailable++;
+      if (!tutoringPaused) {
+        try {
+          // Read a fresh coherent context after this plan's assignment and all
+          // preceding reservations. Never preinsert later candidate assignments:
+          // their existence would hide unmaterialized recurring commitments.
+          const publication = await readPublicationValidationSnapshot(tx, {
+            tutorId: plan.tutorId,
+            termId: plan.termId,
+            originalDate: plan.originalDate,
+            participantIds: roster,
+            // A narrowing hint only: the statement rereads the calendar and
+            // falls back to an unfiltered snapshot if the hint is no longer true.
+            weekdayHint:
+              computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
+            now,
+            ...window,
+          });
+          await validateTarget(
+            tx,
+            plan,
+            window,
+            roster,
+            candidate,
+            "ALL",
+            undefined,
+            now,
+            computation,
+            false,
+            publication,
+          );
+        } catch (error) {
+          if (!(error instanceof TRPCError)) throw error;
+          available = false;
+          unavailable++;
+        }
       }
       const published = await tx.sessionPlanCohort.create({
         data: {
@@ -2751,11 +2842,29 @@ async function sourceStatusAllowsRequest(
   tx: TransactionDb,
   source: Awaited<ReturnType<typeof loadCohort>>,
   requestKind: string,
+  participantIds?: readonly string[],
 ): Promise<boolean> {
   if (source.status === "SCHEDULED") return true;
   if (source.status === "RECORDED" || requestKind === "CANCEL") return false;
+  const scopedParticipants = source.plan.participants.filter(
+    (person) =>
+      person.cohortId === source.id &&
+      (!participantIds || participantIds.includes(person.tuteeId)),
+  );
+  // Every requested learner must still belong to this cancelled source cohort
+  // (e.g. a learner moved off via applyNewSessionSchedule must not inherit a
+  // remaining suppressed co-tutee's holiday/pause eligibility).
+  if (
+    participantIds &&
+    (!participantIds.length ||
+      !participantIds.every((id) =>
+        scopedParticipants.some((person) => person.tuteeId === id),
+      ))
+  ) {
+    return false;
+  }
   const sourceCalendar = resolvePlanningTimetableDay(
-    source.plan.originalDate,
+    source.date,
     await tx.schoolCalendarDay.findMany(),
   );
   const primaryAssignment =
@@ -2771,28 +2880,30 @@ async function sourceStatusAllowsRequest(
     : null;
   const sourcePreCutover = Boolean(
     sourcePairing?.scheduleEffectiveFrom &&
-      source.plan.originalDate < sourcePairing.scheduleEffectiveFrom,
+      source.plan.originalDate < sourcePairing.scheduleEffectiveFrom &&
+      source.date < sourcePairing.scheduleEffectiveFrom,
   );
   const calendarSuppressed =
     (source.sourceInvalidated ||
-      source.plan.participants.some(
-        (person) => person.cohortId === source.id && person.calendarSuppressed,
-      )) &&
+      (participantIds
+        ? scopedParticipants.every((person) => person.calendarSuppressed)
+        : scopedParticipants.some((person) => person.calendarSuppressed))) &&
     source.plan.kind === "REGULAR" &&
     !source.rescheduled &&
     (!sourceCalendar.isSchoolDay ||
-      !timetableWeekdayMatchesPlan(
+      !cohortTimetableWeekdayMatchesPlan(
         sourceCalendar.effectiveTimetableWeekday,
+        source.date,
         source.plan.originalDate,
         sourcePairing?.dayOfWeek,
         sourcePreCutover,
       ));
   if (calendarSuppressed) return true;
   const tutoringPauseSuppressed =
-    source.plan.participants.some(
-      (person) =>
-        person.cohortId === source.id && person.tutoringPauseSuppressed,
-    ) && isRegularTutoringPaused(source.date, await pauseRanges(tx));
+    (participantIds
+      ? scopedParticipants.every((person) => person.tutoringPauseSuppressed)
+      : scopedParticipants.some((person) => person.tutoringPauseSuppressed)) &&
+    isRegularTutoringPaused(source.date, await pauseRanges(tx));
   return tutoringPauseSuppressed;
 }
 
@@ -2816,7 +2927,14 @@ async function reconcileCohortPendingRequests(
   if (!pending.length) return;
   const cohort = await loadCohort(tx, cohortId);
   for (const req of pending) {
-    if (!(await sourceStatusAllowsRequest(tx, cohort, req.kind))) {
+    if (
+      !(await sourceStatusAllowsRequest(
+        tx,
+        cohort,
+        req.kind,
+        ids(req.participantIds),
+      ))
+    ) {
       await closeRequest(tx, req, "STALE", "stale", now);
       continue;
     }
@@ -2879,16 +2997,16 @@ async function makeOffer(
 ) {
   const request = await reloadRequest(tx, requestId);
   const source = await loadCohort(tx, request.cohortId);
+  const people = ids(request.participantIds);
   if (
     source.startsAt <= now ||
-    !(await sourceStatusAllowsRequest(tx, source, request.kind))
+    !(await sourceStatusAllowsRequest(tx, source, request.kind, people))
   ) {
     fail(
       "The original session has started or is no longer available for scheduling.",
       "CONFLICT",
     );
   }
-  const people = ids(request.participantIds);
   // A cancellation refers to the existing commitment; it neither searches for
   // another room nor reserves a new interval while participants decide.
   const window =
@@ -2972,12 +3090,19 @@ async function closeRequest(
   status: string,
   event: string,
   now: Date,
+  subjectLabelOverride?: string,
 ) {
   await tx.sessionPlanningRequest.update({
     where: { id: request.id },
     data: { status, version: { increment: 1 } },
   });
-  await notice(tx, await reloadRequest(tx, request.id), event);
+  await notice(
+    tx,
+    await reloadRequest(tx, request.id),
+    event,
+    undefined,
+    subjectLabelOverride,
+  );
   await audit(tx, request.id, event, true);
   void now;
 }
@@ -3018,9 +3143,10 @@ async function finishAgreement(
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
   }
+  const people = ids(request.participantIds);
   if (
     !(await sourceIsCurrent(tx, request.plan)) ||
-    !(await sourceStatusAllowsRequest(tx, source, request.kind)) ||
+    !(await sourceStatusAllowsRequest(tx, source, request.kind, people)) ||
     source.startsAt <= now ||
     offer.startsAt <= now ||
     offer.cutoffAt <= now
@@ -3028,7 +3154,6 @@ async function finishAgreement(
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
   }
-  const people = ids(request.participantIds);
   if (request.kind === "CANCEL") {
     // Agreement cancels only the captured extra-session audience. A changed
     // dated commitment requires a new review, never a cancellation of its successor.
@@ -3110,8 +3235,28 @@ async function finishAgreement(
     return;
   }
   let targetPlanId = request.planId;
+  let extraActivePairingIds: Set<string> | null = null;
   if (request.kind === "EXTRA") {
     const generationKey = `extra:${request.parentRequestId ?? request.id}`;
+    const extraAssignments = request.plan.assignments
+      .map((row) => ({
+        pairingId: row.pairingId,
+        subject: row.subject,
+        tuteeIds: assignmentRoster(request.plan, row),
+        primary: row.primary,
+      }))
+      .filter((row) => row.tuteeIds.length > 0);
+    if (!extraAssignments.length) {
+      await closeRequest(tx, request, "STALE", "stale", now);
+      return;
+    }
+    if (!extraAssignments.some((row) => row.primary)) {
+      extraAssignments.sort((a, b) => a.pairingId.localeCompare(b.pairingId));
+      extraAssignments[0]!.primary = true;
+    }
+    extraActivePairingIds = new Set(
+      extraAssignments.map((row) => row.pairingId),
+    );
     const extra = await tx.sessionPlan.upsert({
       where: { generationKey },
       update: {},
@@ -3124,23 +3269,20 @@ async function finishAgreement(
         kind: "EXTRA",
         sourceFingerprint: request.plan.sourceFingerprint,
         continuationMembers: {
-          create: request.plan.continuationMembers.map((member) => ({
-            pairingId: member.pairingId,
-            tuteeId: member.tuteeId,
-            assignmentId: member.assignmentId,
-            sourceSurveyId: member.sourceSurveyId,
-            sourceTuteeId: member.sourceTuteeId,
-            joinedAt: member.joinedAt,
-            releasedAt: member.releasedAt,
-          })),
+          create: request.plan.continuationMembers
+            .filter((member) => extraActivePairingIds!.has(member.pairingId))
+            .map((member) => ({
+              pairingId: member.pairingId,
+              tuteeId: member.tuteeId,
+              assignmentId: member.assignmentId,
+              sourceSurveyId: member.sourceSurveyId,
+              sourceTuteeId: member.sourceTuteeId,
+              joinedAt: member.joinedAt,
+              releasedAt: member.releasedAt,
+            })),
         },
         assignments: {
-          create: request.plan.assignments.map((row) => ({
-            pairingId: row.pairingId,
-            subject: row.subject,
-            tuteeIds: assignmentRoster(request.plan, row),
-            primary: row.primary,
-          })),
+          create: extraAssignments,
         },
       },
     });
@@ -3225,7 +3367,21 @@ async function finishAgreement(
   if (targetPlanId !== request.planId) {
     const execution = await tx.sessionPlanExecution.findUnique({ where: { planId: request.planId } });
     if (execution) {
-      await tx.sessionPlanExecution.upsert({ where: { planId: targetPlanId }, create: { planId: targetPlanId, tutorId: execution.tutorId, assignments: execution.assignments as Prisma.InputJsonValue, receiptId: execution.receiptId }, update: {} });
+      const copiedAssignments = extraActivePairingIds
+        ? executionAssignments
+            .parse(execution.assignments)
+            .filter((row) => extraActivePairingIds.has(row.sourcePairingId))
+        : (execution.assignments as Prisma.InputJsonValue);
+      await tx.sessionPlanExecution.upsert({
+        where: { planId: targetPlanId },
+        create: {
+          planId: targetPlanId,
+          tutorId: execution.tutorId,
+          assignments: copiedAssignments,
+          receiptId: execution.receiptId,
+        },
+        update: {},
+      });
       const originalMembers = await tx.sessionParticipantExecution.findMany({ where: { participantId: { in: request.plan.participants.map((row) => row.id) } } });
       const childMembers = await tx.sessionPlanParticipant.findMany({ where: { planId: targetPlanId } });
       for (const child of childMembers) {
@@ -3315,7 +3471,12 @@ export async function markSessionResponseDelivered(
     source.refreshSuppressed ||
     sessionRefreshSuppressed(source, refresh, now) ||
     sessionExceedsRefresh(response.offer, refresh) ||
-    !(await sourceStatusAllowsRequest(tx, source, response.offer.request.kind))
+    !(await sourceStatusAllowsRequest(
+      tx,
+      source,
+      response.offer.request.kind,
+      ids(response.offer.request.participantIds),
+    ))
   )
     return false;
   const effectiveCutoffAt = effectiveOfferCutoffAt(
@@ -3367,7 +3528,12 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
       await closeRequest(tx, request, "EXPIRED", "expired", now);
     else if (
       !(await sourceIsCurrent(tx, request.plan)) ||
-      !(await sourceStatusAllowsRequest(tx, source, request.kind))
+      !(await sourceStatusAllowsRequest(
+        tx,
+        source,
+        request.kind,
+        ids(request.participantIds),
+      ))
     )
       await closeRequest(tx, request, "STALE", "stale", now);
     return;
@@ -3378,7 +3544,12 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
   const pausedTarget = await offerRequiresExplicitAgreement(tx, offer);
   if (
     !(await sourceIsCurrent(tx, request.plan)) ||
-    !(await sourceStatusAllowsRequest(tx, source, request.kind))
+    !(await sourceStatusAllowsRequest(
+      tx,
+      source,
+      request.kind,
+      ids(request.participantIds),
+    ))
   ) {
     await closeRequest(tx, request, "STALE", "stale", now);
     return;
@@ -4658,16 +4829,21 @@ export async function formalizeSeparateSessions(
           sessionExceedsRefresh(offer, refresh)
         )
           return fail(SESSION_REFRESH_BOUNDARY_ERROR, "CONFLICT");
+        const participants = ids(parent.participantIds);
         if (
           source.startsAt <= now ||
           !(await sourceIsCurrent(tx, parent.plan)) ||
-          !(await sourceStatusAllowsRequest(tx, source, parent.kind))
+          !(await sourceStatusAllowsRequest(
+            tx,
+            source,
+            parent.kind,
+            participants,
+          ))
         )
           return fail(
             "The original session has started or its roster changed. Reload the split outcome.",
             "CONFLICT",
           );
-        const participants = ids(parent.participantIds);
         if (input.cancel) {
           const expired = offer.startsAt <= now;
           await closeRequest(
@@ -4888,7 +5064,7 @@ async function agendaActorContext(
 const agendaCohortInclude = {
   plan: { include: planInclude },
   participants: { include: { tutee: true } },
-  sessions: { select: { id: true } },
+  sessions: { select: { id: true, createdAt: true } },
 } satisfies Prisma.SessionPlanCohortInclude;
 type AgendaTuteeExcuse = Prisma.SessionTuteeExcuseGetPayload<Record<string, never>>;
 type AgendaCohortRow = Prisma.SessionPlanCohortGetPayload<{
@@ -5060,9 +5236,23 @@ function projectAgendaCohort(
   const activePersonal = roster.filter((person) => role === "tutor" || owned.includes(person.tuteeId));
   const eligible = activePersonal.length ? activePersonal : paused;
   const tutoringPaused = paused.length > 0 && !activePersonal.length;
+  const earliestRecordedAt = row.sessions.reduce<Date | null>(
+    (earliest, session) => {
+      const createdAt = (session as { createdAt?: Date }).createdAt;
+      if (!createdAt) return earliest;
+      return !earliest || createdAt.getTime() < earliest.getTime()
+        ? createdAt
+        : earliest;
+    },
+    null,
+  );
+  const rosterAsOf =
+    earliestRecordedAt && earliestRecordedAt.getTime() < row.startsAt.getTime()
+      ? earliestRecordedAt
+      : row.startsAt;
   const capturedIds = new Set(
     row.plan.assignments.flatMap((assignment) =>
-      assignmentRoster(row.plan, assignment),
+      assignmentRoster(row.plan, assignment, rosterAsOf),
     ),
   );
   const captured = row.plan.participants.filter((person) =>
@@ -5082,7 +5272,7 @@ function projectAgendaCohort(
         ? displayRoster
         : eligible;
   const assignments = row.plan.assignments.filter((assignment) =>
-    assignmentRoster(row.plan, assignment).some((id) =>
+    assignmentRoster(row.plan, assignment, rosterAsOf).some((id) =>
       personal.some((person) => person.tuteeId === id),
     ),
   );
@@ -5926,8 +6116,9 @@ export async function sessionAttendanceContext(
     await lockPolicy(tx, "tutor-policy");
     await lockSessionPlanning(tx);
   }
+  const readOnlySource = !lock || prelocked;
   const cohort = await loadCohort(tx, cohortId);
-  await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id, !lock);
+  await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id, readOnlySource);
   if (
     cohort.status !== "SCHEDULED" ||
     cohort.refreshSuppressed ||
@@ -5968,18 +6159,29 @@ export async function sessionAttendanceContext(
   const warnings: AttendanceSubmissionWarning[] = [];
   if (expectedVersion !== undefined && cohort.version !== expectedVersion)
     warnings.push("stale_cohort_version");
-  if (!(await sourceIsCurrent(tx, cohort.plan, true)))
+  // When read-only (`!lock`) or pre-locked (`prelocked`, e.g. `tutor.submitAttendance`
+  // holding attendance-schedule -> program:period -> username-namespace ->
+  // policy:tutor-policy -> planned-room-schedule -> session-planning -> student-survey:*
+  // -> tutee:* -> Tutee FOR UPDATE), skip row locks in `sourceIsCurrent` so we never
+  // acquire Tutor/Tutee/Pairing/PairingTutee row locks after `tutee:*` or invert
+  // ascending `Tutee` row-lock order; the held exclusive schedule/planning fences
+  // serialize all source roster/lifecycle writers (only `Pairing.subject` renames
+  // under `course-catalogue` can run concurrently when discipline pre-lock is off,
+  // which is benign because `sourceIsCurrent` only feeds the advisory `source_changed` warning).
+  if (!(await sourceIsCurrent(tx, cohort.plan, true, undefined, readOnlySource)))
     warnings.push("source_changed");
   const assignments = cohort.plan.assignments
     .map((row) => ({
       pairingId: row.pairingId,
       subject: row.subject,
       primary: row.primary,
-      tuteeIds: assignmentRoster(cohort.plan, row).filter((id) =>
+      tuteeIds: assignmentRoster(cohort.plan, row, cohort.startsAt).filter((id) =>
         participants.some((person) => person.tuteeId === id),
       ),
     }))
     .filter((row) => row.tuteeIds.length);
+  if (!assignments.length)
+    return fail("This session has no active commitments.", "CONFLICT");
   assignments.sort(
     (a, b) =>
       Number(b.primary) - Number(a.primary) ||
@@ -6244,23 +6446,43 @@ export async function syncContinuationPlanMembership(
     if (input.releasedAt) {
       if (!existing?.cohortId) continue;
       const cohort = plan.cohorts.find((item) => item.id === existing.cohortId);
-      if (!cohort || cohort.startsAt <= now || cohort.status === "RECORDED")
+      if (
+        !cohort ||
+        cohort.startsAt <= now ||
+        cohort.status === "RECORDED" ||
+        (typeof tx.session?.count === "function" &&
+          (await tx.session.count({ where: { planningCohortId: cohort.id } })) >
+            0)
+      )
         continue;
+      const alreadyReleased = plan.continuationMembers.some(
+        (member) =>
+          member.pairingId === input.pairingId &&
+          member.tuteeId === input.tuteeId &&
+          member.releasedAt !== null,
+      );
+      const narrowedCohort =
+        !alreadyReleased &&
+        plan.assignments.some(
+          (assignment) =>
+            assignment.pairingId === input.pairingId &&
+            assignmentRoster(plan, assignment, cohort.startsAt).includes(
+              input.tuteeId,
+            ),
+        );
       const refreshed = await tx.sessionPlan.findUniqueOrThrow({
         where: { id: plan.id },
         include: planInclude,
       });
-      const stillAssigned = refreshed.assignments.some(
-        (assignment) =>
-          assignmentRoster(refreshed, assignment).includes(input.tuteeId) &&
-          !refreshed.continuationMembers.some(
-            (member) =>
-              member.pairingId === assignment.pairingId &&
-              member.tuteeId === input.tuteeId &&
-              member.releasedAt !== null,
-          ),
+      const stillAssigned = refreshed.assignments.some((assignment) =>
+        assignmentRoster(refreshed, assignment).includes(input.tuteeId),
       );
       if (!stillAssigned) {
+        const cancelledSubjectLabel = activePlanSubjectLabel(
+          plan,
+          cohort.startsAt,
+          [input.tuteeId],
+        );
         await tx.sessionPlanParticipant.update({
           where: { id: existing.id },
           data: {
@@ -6295,7 +6517,21 @@ export async function syncContinuationPlanMembership(
           "cancelled",
           cohort.startsAt,
           [input.tuteeId],
+          undefined,
+          cancelledSubjectLabel,
         );
+      } else if (
+        narrowedCohort &&
+        existing.status === "SCHEDULED" &&
+        cohort.status === "SCHEDULED"
+      ) {
+        // Releasing one pairing of a multi-subject cohort narrows the cohort's
+        // active pairings/primaryPairingId without cancelling the participant;
+        // bump cohort.version so open attendance/scheduling forms detect drift.
+        await tx.sessionPlanCohort.update({
+          where: { id: cohort.id },
+          data: { version: { increment: 1 } },
+        });
       }
       const pending = await tx.sessionPlanningRequest.findMany({
         where: {
@@ -6304,9 +6540,24 @@ export async function syncContinuationPlanMembership(
         },
         include: requestInclude,
       });
-      for (const request of pending)
-        if (ids(request.participantIds).includes(input.tuteeId))
-          await closeRequest(tx, request, "STALE", "stale", now);
+      for (const request of pending) {
+        const requestParticipantIds = ids(request.participantIds);
+        if (requestParticipantIds.includes(input.tuteeId)) {
+          const requestSubjectLabel = activePlanSubjectLabel(
+            plan,
+            cohort.startsAt,
+            requestParticipantIds,
+          );
+          await closeRequest(
+            tx,
+            request,
+            "STALE",
+            "stale",
+            now,
+            requestSubjectLabel,
+          );
+        }
+      }
     } else if (original) {
       await tx.sessionPlanParticipant.create({
         data: {
@@ -6384,7 +6635,11 @@ export async function releaseSessionLegacyParticipation(
       where: {
         id: { in: executed.map((row) => row.participantId) },
         status: "SCHEDULED",
-        cohort: { startsAt: { gt: now }, status: { not: "RECORDED" } },
+        cohort: {
+          startsAt: { gt: now },
+          status: { not: "RECORDED" },
+          sessions: { none: {} },
+        },
         plan: {
           termId: input.termId,
           assignments: { some: { pairingId: { in: relatedPairingIds } } },
@@ -6416,11 +6671,21 @@ export async function invalidateSessionPlansForPairings(
     where: {
       assignments: { some: { pairingId: { in: await pairingEvidenceIds(tx, pairingIds) } } },
       OR: [
-        { cohorts: { some: { status: "SCHEDULED", startsAt: { gt: now } } } },
+        {
+          cohorts: {
+            some: {
+              status: "SCHEDULED",
+              startsAt: { gt: now },
+              sessions: { none: {} },
+            },
+          },
+        },
         {
           cohorts: {
             some: {
               startsAt: { gt: now },
+              status: { not: "RECORDED" },
+              sessions: { none: {} },
               participants: { some: { OR: [{ calendarSuppressed: true }, { tutoringPauseSuppressed: true }] } },
             },
           },
@@ -6442,6 +6707,8 @@ export async function invalidateSessionPlansForPairings(
       where: {
         planId: plan.id,
         startsAt: { gt: now },
+        status: { not: "RECORDED" },
+        sessions: { none: {} },
         OR: [
           { status: "SCHEDULED" },
           { participants: { some: { OR: [{ calendarSuppressed: true }, { tutoringPauseSuppressed: true }] } } },
@@ -6491,6 +6758,7 @@ export async function invalidateSessionPlansForPairings(
           OR: [
             { startsAt: { lte: now } },
             { status: { in: ["SCHEDULED", "RECORDED"] } },
+            { sessions: { some: {} } },
           ],
         },
       });
@@ -6958,7 +7226,7 @@ export async function materializePreCutoverPlansForPairings(
       } catch {
         continue;
       }
-      if (window.endsAt <= now) continue;
+      if (!isAutoPublicationWindowEligible(window, now)) continue;
       if (
         sessionExceedsRefresh(
           window,
@@ -7024,18 +7292,18 @@ export async function materializePreCutoverPlansForPairings(
         createdAt: now,
         updatedAt: now,
       };
-      try {
-        const publication = await readPublicationValidationSnapshot(tx, {
-          tutorId: plan.tutorId,
-          termId: plan.termId,
-          originalDate: plan.originalDate,
-          participantIds: roster,
-          weekdayHint:
-            computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
-          now,
-          ...window,
-        });
-        if (!tutoringPaused)
+      if (!tutoringPaused) {
+        try {
+          const publication = await readPublicationValidationSnapshot(tx, {
+            tutorId: plan.tutorId,
+            termId: plan.termId,
+            originalDate: plan.originalDate,
+            participantIds: roster,
+            weekdayHint:
+              computation.calendar.resolve(date).effectiveTimetableWeekday ?? 0,
+            now,
+            ...window,
+          });
           await validateTarget(
             tx,
             plan,
@@ -7049,8 +7317,10 @@ export async function materializePreCutoverPlansForPairings(
             false,
             publication,
           );
-      } catch {
-        available = false;
+        } catch (error) {
+          if (!(error instanceof TRPCError)) throw error;
+          available = false;
+        }
       }
       await tx.sessionPlanCohort.create({
         data: {
@@ -7334,7 +7604,10 @@ export async function applyNewSessionSchedule(
         cohort.startsAt.getTime() !== targetWindow.startsAt.getTime() ||
         cohort.endsAt.getTime() !== targetWindow.endsAt.getTime();
       if (updated.id !== cohort.id) {
-        if (movesWholeCohort) {
+        const remaining = await tx.sessionPlanParticipant.count({
+          where: { cohortId: cohort.id, status: "SCHEDULED" },
+        });
+        if (remaining === 0) {
           await tx.sessionPlanCohort.update({
             where: { id: cohort.id },
             data: { status: "CANCELLED", version: { increment: 1 } },
