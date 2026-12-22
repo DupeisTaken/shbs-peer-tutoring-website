@@ -83,10 +83,15 @@ import {
 } from "~/server/program/timing-settings-reader";
 import {
   DEFAULT_PROGRAM_TIMING_SETTINGS,
+  HOUR_MS,
+  PROGRAM_TIMING_BOUNDS,
   sessionResponseWindowMs,
 } from "~/lib/program-timing";
 import {
   areAllCohortTuteesExcused,
+  filterPlanSubjectsForTutees,
+  type PlanAssignmentSubjectSource,
+  type PlanContinuationMemberSource,
   type TuteeExcuseStatus,
 } from "~/lib/tutee-excuse";
 import { readRegularTutoringPausedAt } from "~/server/program/calendar-policy-history";
@@ -124,7 +129,8 @@ type RecipientPlan = Pick<Plan, "tutorId"> & {
 };
 type NoticePlan = RecipientPlan &
   Pick<Plan, "timeZone"> & {
-    assignments: readonly { subject: string }[];
+    assignments: readonly PlanAssignmentSubjectSource[];
+    continuationMembers?: readonly PlanContinuationMemberSource[];
     participants: readonly { cohortId: string | null; tuteeId: string }[];
   };
 type ValidationPlan = Pick<
@@ -988,6 +994,114 @@ async function recipients(
   return result;
 }
 
+/**
+ * Scope a `SessionNotice` `subjectLabel` to the recipient:
+ * - Tutee recipients (`tutee:<id>`) receive strictly that tutee's own active
+ *   (non-released) assignments in the `SessionPlan` (fail-closed, never sibling subjects).
+ * - Tutor recipients receive the combined active (non-released) subjects across
+ *   the affected cohort/request participants.
+ */
+export function resolveSessionNoticeSubjectLabel(
+  plan: {
+    assignments: readonly PlanAssignmentSubjectSource[];
+    continuationMembers?: readonly PlanContinuationMemberSource[];
+  },
+  actorKey: string,
+  affectedTuteeIds: readonly string[],
+): string {
+  const continuationMembers = plan.continuationMembers ?? [];
+  const targetTuteeIds = actorKey.startsWith("tutee:")
+    ? [actorKey.slice(6)]
+    : affectedTuteeIds;
+  return filterPlanSubjectsForTutees(
+    plan.assignments,
+    targetTuteeIds,
+    continuationMembers,
+  )
+    .join(" / ")
+    .slice(0, 200);
+}
+
+const RESPONSE_WINDOW_NOTICE_EVENTS = new Set([
+  "proposed",
+  "countered",
+  "cancellation_proposed",
+  "autoaccepted",
+  "response_autoaccepted",
+  "cancellation_response_autoaccepted",
+]);
+
+const AUTOACCEPTED_NOTICE_EVENTS = new Set([
+  "autoaccepted",
+  "response_autoaccepted",
+  "cancellation_response_autoaccepted",
+]);
+
+function isValidResponseWindowHours(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.min &&
+    value <= PROGRAM_TIMING_BOUNDS.sessionResponseWindowHours.max
+  );
+}
+
+async function resolveNoticeResponseWindowHours(
+  tx: TransactionDb,
+  event: string,
+  offer: Request["offers"][number] | undefined,
+): Promise<number | undefined> {
+  if (!RESPONSE_WINDOW_NOTICE_EVENTS.has(event)) return undefined;
+  const liveHours = (await getProgramTimingSettings(tx)).sessionResponseWindowHours;
+  // Omit the key when the governing window is the default 24h and matches live
+  // ProgramTimingSettings so default-settings notices preserve exact baseline
+  // SessionNotice.context shape (while still recording non-default windows and
+  // any 24h auto-accept whose live setting has since changed).
+  const persistWindowHours = (hours: number) =>
+    hours === DEFAULT_PROGRAM_TIMING_SETTINGS.sessionResponseWindowHours &&
+    hours === liveHours
+      ? undefined
+      : hours;
+  if (AUTOACCEPTED_NOTICE_EVENTS.has(event) && offer) {
+    // Prefer the exact response window admitted on this offer's delivered proposal/counteroffer.
+    const admittedOfferNotice = await tx.sessionNotice.findFirst({
+      where: {
+        offerId: offer.id,
+        attemptStartedAt: { not: null },
+        event: { in: ["proposed", "countered", "cancellation_proposed"] },
+      },
+      orderBy: { attemptStartedAt: "asc" },
+      select: { context: true },
+    });
+    const admittedHours = sessionNoticeContext(
+      admittedOfferNotice?.context,
+    ).responseWindowHours;
+    if (admittedHours !== undefined) {
+      return persistWindowHours(admittedHours);
+    }
+
+    // Fallback for legacy offers without a stored window: recover unclamped TIMEOUT span.
+    const timedOut = offer.responses.find(
+      (row) =>
+        row.acceptedBy === "TIMEOUT" &&
+        row.deliveredAt !== null &&
+        row.deadline !== null &&
+        row.deadline.getTime() < offer.cutoffAt.getTime(),
+    );
+    if (timedOut?.deliveredAt && timedOut.deadline) {
+      const diffMs =
+        timedOut.deadline.getTime() - timedOut.deliveredAt.getTime();
+      if (diffMs > 0 && diffMs % HOUR_MS === 0) {
+        const derivedHours = diffMs / HOUR_MS;
+        if (isValidResponseWindowHours(derivedHours)) {
+          return persistWindowHours(derivedHours);
+        }
+      }
+    }
+  }
+  return persistWindowHours(liveHours);
+}
+
 async function notice(
   tx: TransactionDb,
   request: Request,
@@ -1022,10 +1136,16 @@ async function notice(
       })
     : null;
   const requiresExplicitAcceptance = !!offer && await offerRequiresExplicitAgreement(tx, offer);
+  const responseWindowHours = await resolveNoticeResponseWindowHours(
+    tx,
+    event,
+    offer,
+  );
+  const affectedTuteeIds = ids(request.participantIds);
   for (const recipient of await recipients(
     tx,
     request.plan,
-    ids(request.participantIds),
+    affectedTuteeIds,
     false,
   )) {
     const response = offer?.responses.find(
@@ -1056,14 +1176,15 @@ async function notice(
             ? "tutor"
             : "tutee",
           ...(requiresExplicitAcceptance ? { requiresExplicitAcceptance: true } : {}),
+          ...(responseWindowHours !== undefined ? { responseWindowHours } : {}),
           startsAt: offer?.startsAt.toISOString() ?? null,
           endsAt: offer?.endsAt.toISOString() ?? null,
           originalStartsAt: original,
-          subjectLabel: [
-            ...new Set(request.plan.assignments.map((row) => row.subject)),
-          ]
-            .join(" / ")
-            .slice(0, 200),
+          subjectLabel: resolveSessionNoticeSubjectLabel(
+            request.plan,
+            recipient.actorKey,
+            affectedTuteeIds,
+          ),
           roomLabel: room?.name.slice(0, 120) ?? null,
           online: offer?.online ?? false,
           timeZone: request.plan.timeZone,
@@ -1557,18 +1678,14 @@ async function notifyPlanChange(
   affectedTuteeIds?: readonly string[],
   tutoringPause?: { pauseStartDate: string; pauseEndDate: string },
 ) {
-  const audience = await recipients(
-    tx,
-    plan,
-    plan.participants
-      .filter(
-        (person) =>
-          person.cohortId === cohort.id &&
-          (!affectedTuteeIds || affectedTuteeIds.includes(person.tuteeId)),
-      )
-      .map((person) => person.tuteeId),
-    false,
-  );
+  const targetTuteeIds = plan.participants
+    .filter(
+      (person) =>
+        person.cohortId === cohort.id &&
+        (!affectedTuteeIds || affectedTuteeIds.includes(person.tuteeId)),
+    )
+    .map((person) => person.tuteeId);
+  const audience = await recipients(tx, plan, targetTuteeIds, false);
   const room = cohort.roomId
     ? await tx.room.findUnique({
         where: { id: cohort.roomId },
@@ -1590,9 +1707,11 @@ async function notifyPlanChange(
         endsAt: cohort.endsAt.toISOString(),
         timeZone: plan.timeZone,
         originalStartsAt: originalStartsAt.toISOString(),
-        subjectLabel: [...new Set(plan.assignments.map((row) => row.subject))]
-          .join(" / ")
-          .slice(0, 200),
+        subjectLabel: resolveSessionNoticeSubjectLabel(
+          plan,
+          person.actorKey,
+          targetTuteeIds,
+        ),
         roomLabel: room?.name.slice(0, 120) ?? null,
         online: cohort.online,
         ...(tutoringPause ? {
@@ -2821,6 +2940,11 @@ async function runSessionPlanningWindow(
           tutorId: primary.tutorId,
           timeZone,
           subjects: entry.pairings.map((row) => row.subject),
+          assignments: entry.pairings.map((row) => ({
+            pairingId: row.id,
+            subject: row.subject,
+            tuteeIds: row.tutees.map((item) => item.tuteeId),
+          })),
           tuteeIds: roster,
           cohort: published,
           event: available ? "schedule_updated" : "cancelled",
@@ -3399,6 +3523,7 @@ export async function markSessionResponseDelivered(
   responseId: string,
   acceptedAt: Date,
   admittedExplicitOnly = false,
+  admittedResponseWindowHours?: number,
 ) {
   await lockSessionPlanning(tx);
   const response = await tx.sessionPlanningResponse.findUnique({
@@ -3435,7 +3560,9 @@ export async function markSessionResponseDelivered(
       await tx.sessionPlanningResponse.update({ where: { id: response.id }, data: { deadline: null } });
     return false;
   }
-  const timing = await getProgramTimingSettings(tx);
+  const windowHours = isValidResponseWindowHours(admittedResponseWindowHours)
+    ? admittedResponseWindowHours
+    : (await getProgramTimingSettings(tx)).sessionResponseWindowHours;
   await tx.sessionPlanningResponse.update({
     where: { id: response.id },
     data: {
@@ -3445,7 +3572,7 @@ export async function markSessionResponseDelivered(
         : responseDeadline(
             acceptedAt,
             effectiveCutoffAt,
-            sessionResponseWindowMs(timing.sessionResponseWindowHours),
+            sessionResponseWindowMs(windowHours),
           ),
     },
   });
@@ -4151,6 +4278,18 @@ export async function suggestSessionTime(
         },
       });
       const audience = await recipients(tx, cohort.plan, [tuteeId]);
+      const cohortActiveTuteeIds = cohort.plan.participants
+        .filter(
+          (row) =>
+            row.cohortId === cohort.id &&
+            (row.status === "SCHEDULED" ||
+              row.tutoringPauseSuppressed ||
+              row.calendarSuppressed),
+        )
+        .map((row) => row.tuteeId);
+      const tutorSubjectTuteeIds = cohortActiveTuteeIds.length
+        ? cohortActiveTuteeIds
+        : [tuteeId];
       const room = window.roomId
         ? await tx.room.findUnique({
             where: { id: window.roomId },
@@ -4176,11 +4315,11 @@ export async function suggestSessionTime(
               endsAt: window.endsAt.toISOString(),
               timeZone: cohort.plan.timeZone,
               originalStartsAt: cohort.startsAt.toISOString(),
-              subjectLabel: [
-                ...new Set(cohort.plan.assignments.map((row) => row.subject)),
-              ]
-                .join(" / ")
-                .slice(0, 200),
+              subjectLabel: resolveSessionNoticeSubjectLabel(
+                cohort.plan,
+                person.actorKey,
+                tutorSubjectTuteeIds,
+              ),
               roomLabel: room?.name.slice(0, 120) ?? null,
               online: input.online,
             },
@@ -5235,11 +5374,29 @@ function projectAgendaCohort(
       : history
         ? displayRoster
         : eligible;
-  const assignments = row.plan.assignments.filter((assignment) =>
+  const releasedAssignments = new Set(
+    row.plan.continuationMembers
+      .filter((member) => member.releasedAt !== null)
+      .map((member) => `${member.pairingId}\0${member.tuteeId}`),
+  );
+  const personalAssignments = row.plan.assignments.filter((assignment) =>
     assignmentRoster(row.plan, assignment).some((id) =>
       personal.some((person) => person.tuteeId === id),
     ),
   );
+  const activePersonalAssignments = history
+    ? personalAssignments
+    : row.plan.assignments.filter((assignment) =>
+        assignmentRoster(row.plan, assignment).some(
+          (id) =>
+            !releasedAssignments.has(`${assignment.pairingId}\0${id}`) &&
+            personal.some((person) => person.tuteeId === id),
+        ),
+      );
+  const assignments =
+    history || activePersonalAssignments.length === 0
+      ? personalAssignments
+      : activePersonalAssignments;
   const sorted = [...assignments].sort(
     (a, b) =>
       Number(b.primary) - Number(a.primary) ||
@@ -6442,9 +6599,18 @@ export async function syncContinuationPlanMembership(
           now,
           notifiedRemovalReviewTuteeIds,
         });
+        const cancellationNoticePlan = {
+          ...refreshed,
+          continuationMembers: refreshed.continuationMembers.map((member) =>
+            member.pairingId === input.pairingId &&
+            member.tuteeId === input.tuteeId
+              ? { ...member, releasedAt: null }
+              : member,
+          ),
+        };
         await notifyPlanChange(
           tx,
-          refreshed,
+          cancellationNoticePlan,
           changed,
           "cancelled",
           cohort.startsAt,
