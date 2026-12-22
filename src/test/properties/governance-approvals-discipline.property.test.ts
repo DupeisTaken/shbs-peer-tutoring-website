@@ -51,8 +51,13 @@ import { planParticipantUserLocks } from "~/server/corrections/card";
 import { planAttendanceSubmissionDisciplineLocks } from "~/server/discipline/attendance-lock-plan";
 import {
   withIsolationScope,
+  type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
+import {
+  planApplicationReversalLocks,
+  reconcileApplicationPrelocked,
+} from "~/server/tutors/application-status";
 import {
   assignmentIdentity,
   assignmentOperations,
@@ -5083,6 +5088,1002 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+});
+
+// ============================================================================
+// Initial tutor application reversal dependent-table reconciliation & lock DAG (#1444)
+// ============================================================================
+describe("Initial tutor application reversal reconciliation & lock-DAG invariants (#1444)", () => {
+  const compareLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+  const isStrictlySortedUnique = (values: readonly string[]) => {
+    for (let i = 1; i < values.length; i++) {
+      if (compareLex(values[i - 1]!, values[i]!) >= 0) return false;
+    }
+    return true;
+  };
+
+  it("planApplicationReversalLocks deduplicates, excludes initialApplicationId, sorts canonically, and is idempotent", () => {
+    const idListArb = fc.array(safeIdArb(1, 12), { maxLength: 10 });
+    const surveyArb = fc.record({
+      id: safeIdArb(1, 10),
+      email: fc.constantFrom(
+        "alpha@example.test",
+        "beta@example.test",
+        "gamma@example.test",
+        "delta@example.test",
+      ),
+    });
+
+    fc.assert(
+      fc.property(
+        safeIdArb(1, 12),
+        idListArb,
+        idListArb,
+        fc.array(surveyArb, { maxLength: 10 }),
+        idListArb,
+        idListArb,
+        idListArb,
+        (
+          initialApplicationId,
+          rawQualIds,
+          tutorIds,
+          surveys,
+          legacyReviewTuteeIds,
+          tuteeIds,
+          executionTuteeIds,
+        ) => {
+          // Inject initialApplicationId into qualificationApplicationIds to verify exclusion.
+          const qualificationApplicationIds = [
+            ...rawQualIds,
+            initialApplicationId,
+          ];
+          const plan = planApplicationReversalLocks({
+            initialApplicationId,
+            qualificationApplicationIds,
+            tutorIds,
+            surveys,
+            legacyReviewTuteeIds,
+            tuteeIds,
+            executionTuteeIds,
+          });
+
+          expect(plan.qualificationApplicationIds).not.toContain(
+            initialApplicationId,
+          );
+          expect(isStrictlySortedUnique(plan.qualificationApplicationIds)).toBe(
+            true,
+          );
+          expect(isStrictlySortedUnique(plan.tutorIds)).toBe(true);
+          expect(isStrictlySortedUnique(plan.legacyReviewTuteeIds)).toBe(true);
+          expect(isStrictlySortedUnique(plan.tuteeIds)).toBe(true);
+          expect(isStrictlySortedUnique(plan.executionTuteeIds)).toBe(true);
+
+          // Surveys must be deduplicated by id and ordered strictly by (email asc, id asc).
+          const seenSurveyIds = new Set<string>();
+          for (let i = 0; i < plan.surveys.length; i++) {
+            const cur = plan.surveys[i]!;
+            expect(seenSurveyIds.has(cur.id)).toBe(false);
+            seenSurveyIds.add(cur.id);
+            if (i > 0) {
+              const prev = plan.surveys[i - 1]!;
+              const cmp =
+                compareLex(prev.email, cur.email) ||
+                compareLex(prev.id, cur.id);
+              expect(cmp).toBeLessThan(0);
+            }
+          }
+
+          // Strict idempotence.
+          const again = planApplicationReversalLocks({
+            initialApplicationId,
+            ...plan,
+          });
+          expect(again).toEqual(plan);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("reconciles all five dependent tables atomically in canonical lock-DAG order and is idempotent across arbitrary multi-tutor reversal graphs (#1444)", async () => {
+    type PairingRow = {
+      id: string;
+      tutorId: string;
+      activeTerm: boolean;
+      groupId: string | null;
+      scheduleConfirmed: boolean;
+      roomId: string | null;
+    };
+    type LinkRow = { pairingId: string; tuteeId: string };
+    type ExecRow = {
+      surveyId: string;
+      pairingId: string;
+      tuteeId: string;
+      sourceTuteeId: string;
+      revision: number;
+      releasedAt: Date | null;
+    };
+    type ContRow = {
+      id: string;
+      surveyId: string;
+      tuteeId: string;
+      targetPairingId: string | null;
+      status: "ASSIGNED" | "UNASSIGNED" | "RELEASED";
+      reason: string | null;
+      releasedAt: Date | null;
+    };
+    type ReviewRow = {
+      id: string;
+      surveyId: string | null;
+      legacyTuteeId: string | null;
+      pairingId: string | null;
+      kind: "SCHEDULE_CONFLICT" | "SUBJECT_DROP" | "STUDENT_ABORT";
+      state: "PENDING" | "APPROVED" | "DENIED" | "RECALLED";
+      resolvedAt: Date | null;
+      resolvedByUserId: string | null;
+    };
+    type StatusReqRow = {
+      id: string;
+      tutorId: string;
+      kind: "OPT_OUT" | "REENTRY";
+      state: "PENDING" | "APPROVED" | "DENIED" | "RECALLED";
+      resolvedAt: Date | null;
+      resolvedById: string | null;
+      resolvedByName: string | null;
+    };
+    type QualAppRow = {
+      id: string;
+      type: "INITIAL" | "ADDITIONAL_SUBJECT" | "HIGHER_LEVEL";
+      requestedTutorId: string | null;
+      status: "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED";
+      decidedAt: Date | null;
+      decisionComment: string | null;
+      qualificationDecidedById: string | null;
+      qualificationSnapshot: unknown;
+    };
+
+    const REVERSED_TUTORS = ["tutor-a", "tutor-b"] as const;
+    const SURVIVING_TUTOR = "tutor-keep";
+    const ALL_TUTORS = [...REVERSED_TUTORS, SURVIVING_TUTOR] as const;
+    const ALL_TUTEES = ["tutee-a", "tutee-b", "tutee-c", "tutee-d"] as const;
+    const SURVEYS = [
+      { id: "survey-1", email: "c@example.test" },
+      { id: "survey-2", email: "a@example.test" },
+      { id: "survey-3", email: "b@example.test" },
+    ] as const;
+
+    const scenarioArb = fc.record({
+      hasIssuer: fc.boolean(),
+      reversedTutorMask: fc.constantFrom<readonly string[]>(
+        ["tutor-a"],
+        ["tutor-b"],
+        ["tutor-b", "tutor-a"],
+      ),
+      // Active/inactive pairings across reversed & surviving tutors, plus optional transfer chain.
+      pairings: fc.uniqueArray(
+        fc.record({
+          id: fc.constantFrom("p-1", "p-2", "p-3", "p-4", "p-5"),
+          tutorId: fc.constantFrom(...ALL_TUTORS),
+          activeTerm: fc.boolean(),
+          scheduleConfirmed: fc.boolean(),
+          hasRoom: fc.boolean(),
+          tuteeIds: fc.uniqueArray(fc.constantFrom(...ALL_TUTEES), {
+            minLength: 0,
+            maxLength: 2,
+          }),
+        }),
+        { selector: (row) => row.id, minLength: 1, maxLength: 5 },
+      ),
+      // Optional successor pair: index 0 -> index 1 when >= 2 pairings exist.
+      hasSuccessorEdge: fc.boolean(),
+      execSpecs: fc.uniqueArray(
+        fc.record({
+          surveyId: fc.constantFrom(...SURVEYS.map((s) => s.id)),
+          pairingIdx: fc.integer({ min: 0, max: 4 }),
+          tuteeId: fc.constantFrom(...ALL_TUTEES),
+          sourceTuteeId: fc.constantFrom(...ALL_TUTEES),
+          alreadyReleased: fc.boolean(),
+        }),
+        {
+          selector: (row) => `${row.surveyId}:${row.pairingIdx}`,
+          maxLength: 6,
+        },
+      ),
+      contSpecs: fc.array(
+        fc.record({
+          surveyId: fc.constantFrom(...SURVEYS.map((s) => s.id)),
+          tuteeId: fc.constantFrom(...ALL_TUTEES),
+          pairingIdx: fc.option(fc.integer({ min: 0, max: 4 }), { nil: null }),
+          status: fc.constantFrom<"ASSIGNED" | "UNASSIGNED" | "RELEASED">(
+            "ASSIGNED",
+            "UNASSIGNED",
+            "RELEASED",
+          ),
+        }),
+        { maxLength: 5 },
+      ),
+      reviewSpecs: fc.array(
+        fc.record({
+          backedBySurvey: fc.boolean(),
+          surveyId: fc.constantFrom(...SURVEYS.map((s) => s.id)),
+          legacyTuteeId: fc.constantFrom("legacy-z", "legacy-a"),
+          pairingIdx: fc.option(fc.integer({ min: 0, max: 4 }), { nil: null }),
+          kind: fc.constantFrom<
+            "SCHEDULE_CONFLICT" | "SUBJECT_DROP" | "STUDENT_ABORT"
+          >("SCHEDULE_CONFLICT", "SUBJECT_DROP", "STUDENT_ABORT"),
+          state: fc.constantFrom<"PENDING" | "APPROVED" | "DENIED" | "RECALLED">(
+            "PENDING",
+            "APPROVED",
+            "DENIED",
+            "RECALLED",
+          ),
+        }),
+        { maxLength: 6 },
+      ),
+      statusReqSpecs: fc.array(
+        fc.record({
+          tutorId: fc.constantFrom(...ALL_TUTORS),
+          kind: fc.constantFrom<"OPT_OUT" | "REENTRY">("OPT_OUT", "REENTRY"),
+          state: fc.constantFrom<"PENDING" | "APPROVED" | "DENIED" | "RECALLED">(
+            "PENDING",
+            "APPROVED",
+            "DENIED",
+            "RECALLED",
+          ),
+        }),
+        { maxLength: 5 },
+      ),
+      qualAppSpecs: fc.array(
+        fc.record({
+          type: fc.constantFrom<
+            "INITIAL" | "ADDITIONAL_SUBJECT" | "HIGHER_LEVEL"
+          >("INITIAL", "ADDITIONAL_SUBJECT", "HIGHER_LEVEL"),
+          requestedTutorId: fc.constantFrom(...ALL_TUTORS),
+          status: fc.constantFrom<
+            "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED"
+          >("PENDING", "INTERVIEW", "ACCEPTED", "REJECTED", "RECALLED"),
+        }),
+        { maxLength: 6 },
+      ),
+    });
+
+    await fc.assert(
+      fc.asyncProperty(scenarioArb, async (scenario) => {
+        const reversedTutorSet = new Set(scenario.reversedTutorMask);
+        const initialAppId = "app-init-prop";
+        const promotedTutorId = scenario.reversedTutorMask[0]!;
+        const grantTutorIds = scenario.reversedTutorMask.slice(1);
+        const issuer = scenario.hasIssuer
+          ? { id: "admin-actor", name: "Admin Actor" }
+          : undefined;
+
+        const pairings: PairingRow[] = scenario.pairings.map((p) => ({
+          id: p.id,
+          tutorId: p.tutorId,
+          activeTerm: p.activeTerm,
+          groupId: null,
+          scheduleConfirmed: p.scheduleConfirmed,
+          roomId: p.hasRoom ? `room-${p.id}` : null,
+        }));
+        const links: LinkRow[] = scenario.pairings.flatMap((p) =>
+          p.tuteeIds.map((tuteeId) => ({ pairingId: p.id, tuteeId })),
+        );
+        const successors: Array<{
+          sourcePairingId: string;
+          targetPairingId: string;
+        }> =
+          scenario.hasSuccessorEdge && pairings.length >= 2
+            ? [
+                {
+                  sourcePairingId: pairings[0]!.id,
+                  targetPairingId: pairings[1]!.id,
+                },
+              ]
+            : [];
+        const pairingByIdx = (idx: number) =>
+          pairings[idx % pairings.length]!.id;
+
+        const execRows: ExecRow[] = [];
+        const execKeys = new Set<string>();
+        for (const spec of scenario.execSpecs) {
+          const pairingId = pairingByIdx(spec.pairingIdx);
+          const key = `${spec.surveyId}:${pairingId}`;
+          if (execKeys.has(key)) continue;
+          execKeys.add(key);
+          execRows.push({
+            surveyId: spec.surveyId,
+            pairingId,
+            tuteeId: spec.tuteeId,
+            sourceTuteeId: spec.sourceTuteeId,
+            revision: 1,
+            releasedAt: spec.alreadyReleased
+              ? new Date("2026-01-01T00:00:00Z")
+              : null,
+          });
+        }
+        const contRows: ContRow[] = scenario.contSpecs.map((spec, idx) => ({
+          id: `cont-${String(scenario.contSpecs.length - idx).padStart(2, "0")}`,
+          surveyId: spec.surveyId,
+          tuteeId: spec.tuteeId,
+          targetPairingId:
+            spec.pairingIdx === null ? null : pairingByIdx(spec.pairingIdx),
+          status: spec.status,
+          reason: spec.status === "RELEASED" ? "SOURCE_CHANGED" : null,
+          releasedAt:
+            spec.status === "RELEASED"
+              ? new Date("2026-01-02T00:00:00Z")
+              : null,
+        }));
+        const reviewRows: ReviewRow[] = scenario.reviewSpecs.map((spec, idx) => ({
+          id: `rev-${String(scenario.reviewSpecs.length - idx).padStart(2, "0")}`,
+          surveyId: spec.backedBySurvey ? spec.surveyId : null,
+          legacyTuteeId: spec.backedBySurvey ? null : spec.legacyTuteeId,
+          pairingId:
+            spec.kind === "STUDENT_ABORT" || spec.pairingIdx === null
+              ? null
+              : pairingByIdx(spec.pairingIdx),
+          kind: spec.kind,
+          state: spec.state,
+          resolvedAt:
+            spec.state === "PENDING" ? null : new Date("2026-01-03T00:00:00Z"),
+          resolvedByUserId: spec.state === "PENDING" ? null : "prior-reviewer",
+        }));
+        const statusReqRows: StatusReqRow[] = scenario.statusReqSpecs.map(
+          (spec, idx) => ({
+            id: `status-${idx}`,
+            tutorId: spec.tutorId,
+            kind: spec.kind,
+            state: spec.state,
+            resolvedAt:
+              spec.state === "PENDING"
+                ? null
+                : new Date("2026-01-04T00:00:00Z"),
+            resolvedById: spec.state === "PENDING" ? null : "prior-reviewer",
+            resolvedByName: spec.state === "PENDING" ? null : "Prior Reviewer",
+          }),
+        );
+        const qualAppRows: QualAppRow[] = scenario.qualAppSpecs.map(
+          (spec, idx) => ({
+            id: `qual-${String(scenario.qualAppSpecs.length - idx).padStart(2, "0")}`,
+            type: spec.type,
+            requestedTutorId: spec.requestedTutorId,
+            status: spec.status,
+            decidedAt:
+              spec.status === "PENDING" || spec.status === "INTERVIEW"
+                ? null
+                : new Date("2026-01-05T00:00:00Z"),
+            decisionComment:
+              spec.status === "PENDING" || spec.status === "INTERVIEW"
+                ? null
+                : "Prior decision",
+            qualificationDecidedById:
+              spec.status === "PENDING" || spec.status === "INTERVIEW"
+                ? null
+                : "prior-reviewer",
+            qualificationSnapshot:
+              spec.status === "ACCEPTED" ? [{ id: "math", name: "Math" }] : null,
+          }),
+        );
+        const tutorStatus = new Map<string, string>(
+          ALL_TUTORS.map((id) => [id, "ACTIVE"]),
+        );
+
+        const events: string[] = [];
+        const recordLock = (key: string) => events.push(`lock:${key}`);
+        const recordWrite = (tag: string) => events.push(`write:${tag}`);
+
+        const buildTx = () =>
+          ({
+            $executeRaw: async (
+              strings: TemplateStringsArray,
+              ...values: unknown[]
+            ) => {
+              const sql = strings.join("?");
+              if (sql.includes("pg_advisory_xact_lock")) {
+                recordLock(String(values[0]));
+              }
+              return 1;
+            },
+            $queryRaw: async () => [],
+            importedRecordProvenance: {
+              findFirst: async () => null,
+              findMany: async () => [],
+            },
+            registrationCode: {
+              findMany: async () =>
+                grantTutorIds.map((tutorId) => ({ tutorId })),
+              updateMany: async () => ({ count: 0 }),
+            },
+            tutorApplication: {
+              findUniqueOrThrow: async () => ({
+                id: initialAppId,
+                type: "INITIAL",
+                status: "REJECTED",
+                email: "applicant@example.test",
+                promotedTutorId,
+                invalidatedAt: null,
+              }),
+              count: async () => 0,
+              findMany: async (args: {
+                where: {
+                  requestedTutorId: { in: string[] };
+                  type: { not: string };
+                  status: { in: string[] };
+                };
+              }) => {
+                const tutorIn = new Set(args.where.requestedTutorId.in);
+                const statusIn = new Set(args.where.status.in);
+                return qualAppRows
+                  .filter(
+                    (row) =>
+                      row.requestedTutorId !== null &&
+                      tutorIn.has(row.requestedTutorId) &&
+                      row.type !== args.where.type.not &&
+                      statusIn.has(row.status),
+                  )
+                  .map((row) => ({ id: row.id }))
+                  .sort((a, b) => compareLex(a.id, b.id));
+              },
+              updateMany: async (args: {
+                where: { id: { in: string[] }; status: { in: string[] } };
+                data: {
+                  status: QualAppRow["status"];
+                  decidedAt: Date;
+                  decisionComment: string;
+                  qualificationDecidedById: string;
+                  qualificationSnapshot: unknown;
+                };
+              }) => {
+                recordWrite("tutorApplication.qual");
+                const ids = new Set(args.where.id.in);
+                const statuses = new Set(args.where.status.in);
+                let count = 0;
+                for (const row of qualAppRows) {
+                  if (ids.has(row.id) && statuses.has(row.status)) {
+                    row.status = args.data.status;
+                    row.decidedAt = args.data.decidedAt;
+                    row.decisionComment = args.data.decisionComment;
+                    row.qualificationDecidedById =
+                      args.data.qualificationDecidedById;
+                    row.qualificationSnapshot = args.data.qualificationSnapshot;
+                    count++;
+                  }
+                }
+                return { count };
+              },
+            },
+            tutor: {
+              update: async (args: {
+                where: { id: string };
+                data: { status: string };
+              }) => {
+                recordWrite(`tutor:${args.where.id}`);
+                tutorStatus.set(args.where.id, args.data.status);
+                return { id: args.where.id, status: args.data.status };
+              },
+            },
+            pairingExecutionSuccessor: {
+              findMany: async (args?: {
+                where?: {
+                  sourcePairingId?: { in: string[] };
+                  targetPairingId?: { in: string[] };
+                };
+              }) => {
+                if (args?.where?.targetPairingId?.in) {
+                  const targets = new Set(args.where.targetPairingId.in);
+                  return successors
+                    .filter((s) => targets.has(s.targetPairingId))
+                    .map((s) => ({ sourcePairingId: s.sourcePairingId }));
+                }
+                if (args?.where?.sourcePairingId?.in) {
+                  const sources = new Set(args.where.sourcePairingId.in);
+                  return successors
+                    .filter((s) => sources.has(s.sourcePairingId))
+                    .map((s) => ({ sourcePairingId: s.sourcePairingId }));
+                }
+                return successors.map((s) => ({
+                  sourcePairingId: s.sourcePairingId,
+                }));
+              },
+            },
+            pairingTutee: {
+              findMany: async (args: {
+                where: {
+                  pairing: {
+                    tutorId: string;
+                    id?: { notIn: string[] };
+                    term: { active: boolean };
+                  };
+                };
+              }) => {
+                const excluded = new Set(args.where.pairing.id?.notIn ?? []);
+                return links.filter((link) => {
+                  const pairing = pairings.find((p) => p.id === link.pairingId);
+                  return (
+                    pairing?.tutorId === args.where.pairing.tutorId &&
+                    pairing.activeTerm === args.where.pairing.term.active &&
+                    !excluded.has(pairing.id)
+                  );
+                });
+              },
+              deleteMany: async (args: {
+                where: { pairingId: { in: string[] } };
+              }) => {
+                recordWrite("pairingTutee.deleteMany");
+                const toRemove = new Set(args.where.pairingId.in);
+                let count = 0;
+                for (let i = links.length - 1; i >= 0; i--) {
+                  if (toRemove.has(links[i]!.pairingId)) {
+                    links.splice(i, 1);
+                    count++;
+                  }
+                }
+                return { count };
+              },
+            },
+            studentRequestExecutionAssignment: {
+              findMany: async (args: {
+                where: { pairingId: { in: string[] }; releasedAt: null };
+              }) => {
+                const pairingIn = new Set(args.where.pairingId.in);
+                return execRows
+                  .filter(
+                    (row) =>
+                      pairingIn.has(row.pairingId) && row.releasedAt === null,
+                  )
+                  .map((row) => ({
+                    surveyId: row.surveyId,
+                    pairingId: row.pairingId,
+                    tuteeId: row.tuteeId,
+                    sourceTuteeId: row.sourceTuteeId,
+                  }))
+                  .sort(
+                    (a, b) =>
+                      compareLex(a.surveyId, b.surveyId) ||
+                      compareLex(a.pairingId, b.pairingId),
+                  );
+              },
+              updateMany: async (args: {
+                where: { pairingId: { in: string[] }; releasedAt: null };
+                data: { releasedAt: Date; revision: { increment: number } };
+              }) => {
+                recordWrite("studentRequestExecutionAssignment");
+                const pairingIn = new Set(args.where.pairingId.in);
+                let count = 0;
+                for (const row of execRows) {
+                  if (pairingIn.has(row.pairingId) && row.releasedAt === null) {
+                    row.releasedAt = args.data.releasedAt;
+                    row.revision += args.data.revision.increment;
+                    count++;
+                  }
+                }
+                return { count };
+              },
+            },
+            studentContinuationAssignment: {
+              findMany: async (args: {
+                where: {
+                  status: string;
+                  targetPairingId: { in: string[] };
+                };
+              }) => {
+                const pairingIn = new Set(args.where.targetPairingId.in);
+                return contRows
+                  .filter(
+                    (row) =>
+                      row.status === args.where.status &&
+                      row.targetPairingId !== null &&
+                      pairingIn.has(row.targetPairingId),
+                  )
+                  .map((row) => ({
+                    id: row.id,
+                    surveyId: row.surveyId,
+                    tuteeId: row.tuteeId,
+                  }))
+                  .sort((a, b) => compareLex(a.id, b.id));
+              },
+              updateMany: async (args: {
+                where: { id: { in: string[] }; status: string };
+                data: {
+                  status: ContRow["status"];
+                  reason: string;
+                  releasedAt: Date;
+                };
+              }) => {
+                recordWrite("studentContinuationAssignment");
+                const ids = new Set(args.where.id.in);
+                let count = 0;
+                for (const row of contRows) {
+                  if (ids.has(row.id) && row.status === args.where.status) {
+                    row.status = args.data.status;
+                    row.reason = args.data.reason;
+                    row.releasedAt = args.data.releasedAt;
+                    count++;
+                  }
+                }
+                return { count };
+              },
+            },
+            studentRequestReview: {
+              findMany: async (args: {
+                where: {
+                  pairingId: { in: string[] };
+                  kind: { in: string[] };
+                  state: string;
+                };
+              }) => {
+                const pairingIn = new Set(args.where.pairingId.in);
+                const kindIn = new Set(args.where.kind.in);
+                return reviewRows
+                  .filter(
+                    (row) =>
+                      row.pairingId !== null &&
+                      pairingIn.has(row.pairingId) &&
+                      kindIn.has(row.kind) &&
+                      row.state === args.where.state,
+                  )
+                  .map((row) => ({
+                    id: row.id,
+                    surveyId: row.surveyId,
+                    legacyTuteeId: row.legacyTuteeId,
+                  }))
+                  .sort((a, b) => compareLex(a.id, b.id));
+              },
+              updateMany: async (args: {
+                where: {
+                  pairingId: { in: string[] };
+                  kind: { in: string[] };
+                  state: string;
+                };
+                data: {
+                  state: ReviewRow["state"];
+                  resolvedAt: Date;
+                  resolvedByUserId: string | null;
+                };
+              }) => {
+                recordWrite("studentRequestReview");
+                const pairingIn = new Set(args.where.pairingId.in);
+                const kindIn = new Set(args.where.kind.in);
+                let count = 0;
+                for (const row of reviewRows) {
+                  if (
+                    row.pairingId !== null &&
+                    pairingIn.has(row.pairingId) &&
+                    kindIn.has(row.kind) &&
+                    row.state === args.where.state
+                  ) {
+                    row.state = args.data.state;
+                    row.resolvedAt = args.data.resolvedAt;
+                    row.resolvedByUserId = args.data.resolvedByUserId;
+                    count++;
+                  }
+                }
+                return { count };
+              },
+            },
+            studentSurvey: {
+              findMany: async (args: { where: { id: { in: string[] } } }) => {
+                const ids = new Set(args.where.id.in);
+                return SURVEYS.filter((s) => ids.has(s.id))
+                  .map((s) => ({ id: s.id, email: s.email }))
+                  .sort(
+                    (a, b) =>
+                      compareLex(a.email, b.email) || compareLex(a.id, b.id),
+                  );
+              },
+            },
+            tutorStatusRequest: {
+              updateMany: async (args: {
+                where: { tutorId: { in: string[] }; state: string };
+                data: {
+                  state: StatusReqRow["state"];
+                  resolvedAt: Date;
+                  resolvedById: string | null;
+                  resolvedByName: string;
+                };
+              }) => {
+                recordWrite("tutorStatusRequest");
+                const tutorIn = new Set(args.where.tutorId.in);
+                let count = 0;
+                for (const row of statusReqRows) {
+                  if (
+                    tutorIn.has(row.tutorId) &&
+                    row.state === args.where.state
+                  ) {
+                    row.state = args.data.state;
+                    row.resolvedAt = args.data.resolvedAt;
+                    row.resolvedById = args.data.resolvedById;
+                    row.resolvedByName = args.data.resolvedByName;
+                    count++;
+                  }
+                }
+                return { count };
+              },
+            },
+            pairing: {
+              findMany: async (args?: {
+                where?: {
+                  tutorId?: { in?: string[] };
+                  id?: { notIn?: string[]; in?: string[] };
+                  term?: { active?: boolean };
+                };
+              }) => {
+                if (args?.where?.tutorId?.in) {
+                  const tutorIn = new Set(args.where.tutorId.in);
+                  const excluded = new Set(args.where.id?.notIn ?? []);
+                  return pairings
+                    .filter(
+                      (p) =>
+                        tutorIn.has(p.tutorId) &&
+                        p.activeTerm === Boolean(args.where?.term?.active) &&
+                        !excluded.has(p.id),
+                    )
+                    .map((p) => ({ id: p.id }))
+                    .sort((a, b) => compareLex(a.id, b.id));
+                }
+                return [];
+              },
+              updateMany: async () => ({ count: 0 }),
+            },
+            pairingGroup: {
+              deleteMany: async () => ({ count: 0 }),
+            },
+            sessionPlan: {
+              findMany: async () => [],
+            },
+            sessionPlanExecution: {
+              findMany: async () => [],
+            },
+            tutee: {
+              updateMany: async (args: {
+                where: { id: { in: string[] } };
+              }) => {
+                requeuedTuteeIds.push(...args.where.id.in);
+                recordWrite("tutee.requeue");
+                return { count: 0 };
+              },
+            },
+          }) as unknown as DomainDb;
+
+        // Compute oracle sets BEFORE mutation (including empty non-superseded active-term pairings).
+        const requeuedTuteeIds: string[] = [];
+        const supersededSet = new Set(successors.map((s) => s.sourcePairingId));
+        const expectedAffectedPairings = new Set(
+          pairings
+            .filter(
+              (pairing) =>
+                reversedTutorSet.has(pairing.tutorId) &&
+                pairing.activeTerm &&
+                !supersededSet.has(pairing.id),
+            )
+            .map((pairing) => pairing.id),
+        );
+        const expectedEvidencePairings = new Set(expectedAffectedPairings);
+        for (const s of successors) {
+          if (expectedEvidencePairings.has(s.targetPairingId)) {
+            expectedEvidencePairings.add(s.sourcePairingId);
+          }
+        }
+        const expectedLockedTuteeIds = [
+          ...new Set([
+            ...links
+              .filter((link) => expectedAffectedPairings.has(link.pairingId))
+              .map((link) => link.tuteeId),
+            ...execRows
+              .filter(
+                (row) =>
+                  row.releasedAt === null &&
+                  expectedAffectedPairings.has(row.pairingId),
+              )
+              .map((row) => row.tuteeId),
+            ...contRows
+              .filter(
+                (row) =>
+                  row.status === "ASSIGNED" &&
+                  row.targetPairingId !== null &&
+                  expectedEvidencePairings.has(row.targetPairingId),
+              )
+              .map((row) => row.tuteeId),
+          ]),
+        ].sort(compareLex);
+        const execBefore = execRows.map((row) => ({ ...row }));
+        const contBefore = contRows.map((row) => ({ ...row }));
+        const reviewBefore = reviewRows.map((row) => ({ ...row }));
+        const statusReqBefore = statusReqRows.map((row) => ({ ...row }));
+        const qualAppBefore = qualAppRows.map((row) => ({ ...row }));
+
+        await reconcileApplicationPrelocked(
+          buildTx(),
+          initialAppId,
+          [],
+          issuer,
+        );
+
+        // 1. Canonical lock-DAG monotonicity: every lock phase precedes the next,
+        //    within each phase keys are strictly sorted, and all pre-write locks precede writes.
+        const firstWriteIdx = events.findIndex((e) => e.startsWith("write:"));
+        expect(firstWriteIdx).toBeGreaterThan(0);
+        const preWriteLocks = events
+          .slice(0, firstWriteIdx)
+          .filter((e) => e.startsWith("lock:"))
+          .map((e) => e.slice("lock:".length));
+        const phaseOf = (key: string): number => {
+          if (key === "identity:username-namespace") return 0;
+          if (key === `interview:${initialAppId}`) return 1;
+          if (key === `application:${initialAppId}`) return 2;
+          if (key.startsWith("interview:")) return 3;
+          if (key.startsWith("tutor:")) return 4;
+          if (key.startsWith("student-survey:")) return 5;
+          if (key.startsWith("legacy-student:")) return 6;
+          if (key.startsWith("tutee:")) return 7;
+          if (key.startsWith("student-request-execution:")) return 8;
+          return 99;
+        };
+        let prevPhase = -1;
+        let prevKeyInPhase = "";
+        for (const key of preWriteLocks) {
+          const phase = phaseOf(key);
+          expect(phase).toBeLessThan(99);
+          expect(phase).toBeGreaterThanOrEqual(prevPhase);
+          if (phase === prevPhase && phase !== 5) {
+            expect(compareLex(prevKeyInPhase, key)).toBeLessThan(0);
+          }
+          if (phase === prevPhase && phase === 5) {
+            // Multiple surveys can share the same email; non-decreasing email order holds.
+            expect(compareLex(prevKeyInPhase, key)).toBeLessThanOrEqual(0);
+          }
+          prevPhase = phase;
+          prevKeyInPhase = key;
+        }
+        // Execution, continuation, and review writes must precede PairingTutee deletion.
+        const deleteIdx = events.indexOf("write:pairingTutee.deleteMany");
+        if (deleteIdx !== -1) {
+          for (const tag of [
+            "write:studentContinuationAssignment",
+            "write:studentRequestExecutionAssignment",
+            "write:studentRequestReview",
+          ]) {
+            const idx = events.indexOf(tag);
+            if (idx !== -1) expect(idx).toBeLessThan(deleteIdx);
+          }
+        }
+
+        // Every affected link, execution, and continuation tutee must be locked under tutee:*
+        // and checked by requeueStrandedActiveTermTutees.
+        const lockedTuteeKeys = preWriteLocks
+          .filter((key) => key.startsWith("tutee:"))
+          .map((key) => key.slice("tutee:".length));
+        expect(lockedTuteeKeys).toEqual(expectedLockedTuteeIds);
+        expect(requeuedTuteeIds).toEqual(expectedLockedTuteeIds);
+
+        // 2. Oracle checks for all 5 dependent tables + Tutor status.
+        for (const tutorId of ALL_TUTORS) {
+          expect(tutorStatus.get(tutorId)).toBe(
+            reversedTutorSet.has(tutorId) ? "ARCHIVED" : "ACTIVE",
+          );
+        }
+        for (let i = 0; i < execRows.length; i++) {
+          const before = execBefore[i]!;
+          const after = execRows[i]!;
+          const shouldRelease =
+            before.releasedAt === null &&
+            expectedAffectedPairings.has(before.pairingId);
+          if (shouldRelease) {
+            expect(after.releasedAt).toBeInstanceOf(Date);
+            expect(after.revision).toBe(before.revision + 1);
+          } else {
+            expect(after.releasedAt).toEqual(before.releasedAt);
+            expect(after.revision).toBe(before.revision);
+          }
+        }
+        for (let i = 0; i < contRows.length; i++) {
+          const before = contBefore[i]!;
+          const after = contRows[i]!;
+          const shouldRelease =
+            before.status === "ASSIGNED" &&
+            before.targetPairingId !== null &&
+            expectedEvidencePairings.has(before.targetPairingId);
+          if (shouldRelease) {
+            expect(after.status).toBe("RELEASED");
+            expect(after.reason).toBe("TUTOR_UNAVAILABLE");
+            expect(after.releasedAt).toBeInstanceOf(Date);
+          } else {
+            expect(after.status).toBe(before.status);
+            expect(after.reason).toBe(before.reason);
+            expect(after.releasedAt).toEqual(before.releasedAt);
+          }
+        }
+        for (let i = 0; i < reviewRows.length; i++) {
+          const before = reviewBefore[i]!;
+          const after = reviewRows[i]!;
+          const shouldClose =
+            before.state === "PENDING" &&
+            (before.kind === "SCHEDULE_CONFLICT" ||
+              before.kind === "SUBJECT_DROP") &&
+            before.pairingId !== null &&
+            expectedEvidencePairings.has(before.pairingId);
+          if (shouldClose) {
+            expect(after.state).toBe("DENIED");
+            expect(after.resolvedAt).toBeInstanceOf(Date);
+            expect(after.resolvedByUserId).toBe(issuer?.id ?? null);
+          } else {
+            expect(after.state).toBe(before.state);
+            expect(after.resolvedAt).toEqual(before.resolvedAt);
+            expect(after.resolvedByUserId).toBe(before.resolvedByUserId);
+          }
+        }
+        for (let i = 0; i < statusReqRows.length; i++) {
+          const before = statusReqBefore[i]!;
+          const after = statusReqRows[i]!;
+          const shouldClose =
+            before.state === "PENDING" && reversedTutorSet.has(before.tutorId);
+          if (shouldClose) {
+            expect(after.state).toBe("DENIED");
+            expect(after.resolvedAt).toBeInstanceOf(Date);
+            expect(after.resolvedById).toBe(issuer?.id ?? null);
+            expect(after.resolvedByName).toBe("Application reversal");
+          } else {
+            expect(after.state).toBe(before.state);
+            expect(after.resolvedAt).toEqual(before.resolvedAt);
+            expect(after.resolvedById).toBe(before.resolvedById);
+            expect(after.resolvedByName).toBe(before.resolvedByName);
+          }
+        }
+        for (let i = 0; i < qualAppRows.length; i++) {
+          const before = qualAppBefore[i]!;
+          const after = qualAppRows[i]!;
+          const shouldClose =
+            before.type !== "INITIAL" &&
+            before.requestedTutorId !== null &&
+            reversedTutorSet.has(before.requestedTutorId) &&
+            (before.status === "PENDING" || before.status === "INTERVIEW");
+          if (shouldClose) {
+            expect(after.status).toBe("REJECTED");
+            expect(after.decidedAt).toBeInstanceOf(Date);
+            expect(after.decisionComment).toBe(
+              "Closed due to initial application reversal.",
+            );
+            expect(after.qualificationDecidedById).toBe(
+              issuer?.id ?? "system:application-reversal",
+            );
+            expect(after.qualificationSnapshot).toEqual([]);
+          } else {
+            expect(after.status).toBe(before.status);
+            expect(after.decidedAt).toEqual(before.decidedAt);
+            expect(after.decisionComment).toBe(before.decisionComment);
+            expect(after.qualificationDecidedById).toBe(
+              before.qualificationDecidedById,
+            );
+            expect(after.qualificationSnapshot).toEqual(
+              before.qualificationSnapshot,
+            );
+          }
+        }
+
+        // 3. Idempotence: a second reconciliation call must not alter any dependent row.
+        const snapshotAfterFirst = {
+          execRows: execRows.map((row) => ({ ...row })),
+          contRows: contRows.map((row) => ({ ...row })),
+          reviewRows: reviewRows.map((row) => ({ ...row })),
+          statusReqRows: statusReqRows.map((row) => ({ ...row })),
+          qualAppRows: qualAppRows.map((row) => ({ ...row })),
+        };
+        await reconcileApplicationPrelocked(
+          buildTx(),
+          initialAppId,
+          [],
+          issuer,
+        );
+        expect(execRows).toEqual(snapshotAfterFirst.execRows);
+        expect(contRows).toEqual(snapshotAfterFirst.contRows);
+        expect(reviewRows).toEqual(snapshotAfterFirst.reviewRows);
+        expect(statusReqRows).toEqual(snapshotAfterFirst.statusReqRows);
+        expect(qualAppRows).toEqual(snapshotAfterFirst.qualAppRows);
+      }),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

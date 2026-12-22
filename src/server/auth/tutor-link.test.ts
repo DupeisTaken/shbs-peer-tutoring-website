@@ -245,3 +245,98 @@ it("checkTutorEmailClaim blocks all four ownership/consolidation collisions", as
     }),
   ).toBe("ACTIVE_CONSOLIDATION_SOURCE");
 });
+
+it("blocks email-matched tutor linking when user and tutor hold distinct school-hours account keys (#1443)", async () => {
+  expect(
+    tutorEmailClaimBlocker("u1", {
+      linkedUserId: null,
+      retainedOwnerUserId: null,
+      historyOwnership: null,
+      activeConsolidation: false,
+      schoolHoursConflict: true,
+    }),
+  ).toBe("SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT");
+
+  const makeDbWithSchoolHours = (userKey: string, tutorKey: string) =>
+    ({
+      user: {
+        findUnique: vi.fn(async () => ({
+          role: "TUTOR",
+          tutorId: null,
+          tutorAccessRevoked: false,
+          emailVerifiedAt: new Date(),
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        })),
+        findMany: vi.fn(async () => [
+          { id: "claimant", tutorId: null, mergedIntoId: null },
+        ]),
+      },
+      tutor: {
+        findMany: vi.fn(async () => [
+          { id: "legacy", user: null, retainedOwner: null },
+        ]),
+      },
+      historyRowOwnership: { findUnique: vi.fn(async () => null) },
+      participantConsolidation: { findUnique: vi.fn(async () => null) },
+      schoolHoursSchedule: {
+        findUnique: vi.fn(async () => ({
+          headReportId: "head-1",
+          openingBaseline: { people: [], sources: [] },
+        })),
+      },
+      schoolHoursReport: {
+        findUnique: vi.fn(async () => ({
+          id: "head-1",
+          sourceBaseline: {
+            people: [
+              {
+                beneficiaryId: "user:claimant",
+                schoolAccountKey: userKey,
+                components: { earned: 0, extras: 0, deductions: 0, crew: 1 },
+                carryHours: "0",
+                provenanceUserIds: ["claimant"],
+                provenanceTutorIds: [],
+              },
+              {
+                beneficiaryId: "tutor:legacy",
+                schoolAccountKey: tutorKey,
+                components: { earned: 2, extras: 0, deductions: 0, crew: 0 },
+                carryHours: "0",
+                provenanceUserIds: [],
+                provenanceTutorIds: ["legacy"],
+              },
+            ],
+            sources: [],
+            consumedOpeningIds: [],
+          },
+        })),
+      },
+    }) as unknown as DomainDb;
+
+  const conflictDb = makeDbWithSchoolHours("S001", "S002");
+  expect(
+    await checkTutorEmailClaim(conflictDb, "claimant", {
+      id: "legacy",
+      user: null,
+      retainedOwner: null,
+    }),
+  ).toBe("SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT");
+  expect(
+    await resolveTutorLink(conflictDb, "claimant", "claimant@example.test"),
+  ).toBeNull();
+
+  // Same normalized key is still allowed.
+  const sameKeyDb = makeDbWithSchoolHours("S001", " S001 ");
+  expect(
+    await checkTutorEmailClaim(sameKeyDb, "claimant", {
+      id: "legacy",
+      user: null,
+      retainedOwner: null,
+    }),
+  ).toBeNull();
+  expect(
+    await resolveTutorLink(sameKeyDb, "claimant", "claimant@example.test"),
+  ).toBe("legacy");
+});

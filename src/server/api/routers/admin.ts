@@ -9062,6 +9062,13 @@ export const adminRouter = createTRPCRouter({
               user.id,
               emailMatched,
             );
+            if (blocker === "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT") {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This account and tutor record have different school service-hours identifiers. Resolve their school-hours account mapping before enabling tutoring.",
+              });
+            }
             if (blocker) {
               throw new TRPCError({
                 code: "CONFLICT",

@@ -738,6 +738,35 @@ export async function inspectSurvey(db: DomainDb, token: string) {
   };
 }
 
+const surveyAcademicSnapshotSchema = z.object({
+  academicAccountId: z.string().nullable().optional(),
+  academicProfileVersion: z.number().int().nullable().optional(),
+});
+
+/** Resolve academic intake inputs for initial survey confirmation: use the
+ * current projected grade (including any pre-confirmation replacement intent)
+ * while keeping source-owned server-captured concurrency evidence and original
+ * submission timestamp from `row.payload` / `row.submittedAt`. */
+export function resolveSurveyAcademicIntake(
+  row: {
+    payload: unknown;
+    currentPayload?: unknown;
+    submittedAt: Date;
+  },
+  userId: string,
+) {
+  const input = surveyInput.parse(currentStudentSignupPayload(row));
+  const academicSnapshot = surveyAcademicSnapshotSchema.parse(row.payload);
+  return {
+    gradeLevel: input.gradeLevel,
+    submittedAt: row.submittedAt,
+    expectedProfileVersion:
+      academicSnapshot.academicAccountId === userId
+        ? (academicSnapshot.academicProfileVersion ?? undefined)
+        : undefined,
+  };
+}
+
 /** Confirmation atomically claims the survey and links identity; GET/email scanners never consume it. */
 export async function confirmSurvey(
   db: DomainDb,
@@ -804,7 +833,6 @@ export async function confirmSurvey(
           })
         ).email
       : row.email;
-    const originalInput = surveyInput.parse(row.payload);
     if (!row.tuteeId && !(await validateChoices(tx, input)))
       throw new TRPCError({
         code: "PRECONDITION_FAILED",
@@ -898,24 +926,15 @@ export async function confirmSurvey(
     // Verification establishes the explicit link; the existing account remains the identity source.
     // A verified, explicitly linked owner may confirm this intake's academic report only
     // while its server-captured profile version still matches. Old email links cannot undo edits.
-    const academicSnapshot = z
-      .object({
-        academicAccountId: z.string().nullable().optional(),
-        academicProfileVersion: z.number().int().nullable().optional(),
-      })
-      .parse(row.payload);
-    const snapshotVersion =
-      academicSnapshot.academicAccountId === user.id
-        ? (academicSnapshot.academicProfileVersion ?? undefined)
-        : undefined;
+    const academicIntake = resolveSurveyAcademicIntake(row, user.id);
     await applyAcademicIntake(
       tx,
       user.id,
-      originalInput.gradeLevel,
+      academicIntake.gradeLevel,
       term?.schoolYear ?? null,
-      row.submittedAt,
+      academicIntake.submittedAt,
       "VERIFIED_SURVEY",
-      snapshotVersion,
+      academicIntake.expectedProfileVersion,
     );
     await updateAccountProfile(tx, user.id);
     const academic = (await accountAcademics(tx, user.id)).academic;

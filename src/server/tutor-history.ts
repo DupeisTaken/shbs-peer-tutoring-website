@@ -15,6 +15,7 @@ import {
   historyIdentitySnapshot,
   syncParticipantPerson,
 } from "./person-identity";
+import { findSchoolHoursTutorLinkConflict } from "./school-hours";
 
 const id = z.string().min(1).max(128);
 export const tutorHistoryPair = z.object({ tutorId: id, userId: id });
@@ -106,6 +107,15 @@ export async function previewTutorHistoryInTransaction(
     !currentConflict &&
     !conflict &&
     (liveDirectUser?.id === user.id || previousOwner?.id === user.id);
+  const schoolHoursConflict =
+    !alreadyLinked &&
+    !currentConflict &&
+    Boolean(
+      await findSchoolHoursTutorLinkConflict(tx, {
+        userId: user.id,
+        tutorId: record.id,
+      }),
+    );
   // The revision prevents an A→B→A ownership change from reviving an old preview.
   const fingerprint = createHash("sha256")
     .update(
@@ -124,6 +134,7 @@ export async function previewTutorHistoryInTransaction(
         user.email,
         user.emailVerifiedAt,
         identity,
+        schoolHoursConflict,
       ]),
     )
     .digest("hex");
@@ -132,6 +143,7 @@ export async function previewTutorHistoryInTransaction(
     conflict,
     currentConflict,
     alreadyLinked,
+    schoolHoursConflict,
     previousOwner,
     record: {
       id: record.id,
@@ -181,6 +193,11 @@ export async function linkTutorHistory(
     if (preview.currentConflict)
       throw new TRPCError({ code: "CONFLICT", message: "HISTORY_USE_MERGE" });
     if (preview.alreadyLinked) return { ok: true };
+    if (preview.schoolHoursConflict)
+      throw new TRPCError({
+        code: "CONFLICT",
+        message: "HISTORY_SCHOOL_HOURS_CONFLICT",
+      });
     if (preview.conflict) {
       if (!["ADMIN", "HEAD"].includes(actor.role))
         throw new TRPCError({

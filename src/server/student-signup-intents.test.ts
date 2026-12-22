@@ -27,6 +27,7 @@ import { db } from "~/server/db";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { createCaller } from "./api/root";
 import { currentPolicy, requirePolicy } from "./policy-acceptance";
+import { accountAcademics, confirmCurrentAccountAcademics } from "./academics";
 import {
   surveyInput,
   surveyEmailCode,
@@ -1270,3 +1271,95 @@ it("rejects staging a public signup intent with 2 active subjects and only 1 slo
     redeemAccountInvitation(db, { ...profile, ...invite }, user.id),
   ).resolves.toMatchObject({ ok: true, completed: true, kind: "TUTEE" });
 });
+
+it.each([
+  { label: "replaces a wrong grade", initialGrade: "10", updatedGrade: "11" },
+  { label: "fills an omitted grade", initialGrade: undefined, updatedGrade: "11" },
+])(
+  "populates AcademicProfile and User.gradeLevel from replacement intent gradeLevel before initial confirmation ($label) (#1445)",
+  async ({ initialGrade, updatedGrade }) => {
+    const initial = await staged(
+      await answers({
+        ...(initialGrade !== undefined ? { gradeLevel: initialGrade } : {}),
+      }),
+    );
+    const initialSurvey = await db.studentSurvey.findUniqueOrThrow({
+      where: { id: initial.intent.surveyId },
+    });
+    expect(initialSurvey.confirmedAt).toBeNull();
+
+    const replacement = await staged(
+      await answers({ gradeLevel: updatedGrade }),
+    );
+    expect(replacement.intent.surveyId).toBe(initialSurvey.id);
+
+    await complete(replacement.intent.id, undefined, "New-password-1445!");
+
+    const user = await db.user.findUniqueOrThrow({
+      where: { email },
+      include: { academicProfile: true, student: true },
+    });
+    expect(user.gradeLevel).toBe(11);
+    expect(user.student?.gradeLevel).toBe(updatedGrade);
+    expect(user.academicProfile).toMatchObject({
+      status: "REPORTED",
+      gradeLevel: 11,
+      schoolYear: "26-27",
+      reconfirmRequired: false,
+    });
+    expect((await accountAcademics(db, user.id)).academic).toMatchObject({
+      gradeLevel: 11,
+      schoolYear: "26-27",
+      expectedGraduationYear: 2028,
+    });
+
+    // Original immutable payload and priority timestamp remain intact.
+    const confirmedSurvey = await db.studentSurvey.findUniqueOrThrow({
+      where: { id: initialSurvey.id },
+    });
+    expect(confirmedSurvey.submittedAt).toEqual(initialSurvey.submittedAt);
+    expect(
+      (confirmedSurvey.payload as Record<string, unknown>).gradeLevel,
+    ).toBe(initialGrade);
+    expect(
+      (confirmedSurvey.currentPayload as Record<string, unknown>).gradeLevel,
+    ).toBe(updatedGrade);
+  },
+);
+
+it.each([false, true])(
+  "applies replacement intent gradeLevel for an existing account only while academicSnapshot profileVersion still matches (concurrentEdit=%s) (#1445)",
+  async (concurrentEdit) => {
+    const { user } = await owner();
+    const initial = await staged(await answers({ gradeLevel: "10" }));
+    const replacement = await staged(await answers({ gradeLevel: "11" }));
+    expect(replacement.intent.surveyId).toBe(initial.intent.surveyId);
+
+    if (concurrentEdit) {
+      await confirmCurrentAccountAcademics(
+        db,
+        user.id,
+        {
+          status: "REPORTED",
+          gradeLevel: 12,
+          expectedProfileVersion: user.profileVersion,
+        },
+        { actorId: user.id, source: "SELF_SERVICE" },
+      );
+    }
+
+    await complete(replacement.intent.id, user.id);
+
+    const updated = await db.user.findUniqueOrThrow({
+      where: { id: user.id },
+      include: { academicProfile: true },
+    });
+    expect(updated.gradeLevel).toBe(concurrentEdit ? 12 : 11);
+    expect(updated.academicProfile).toMatchObject({
+      status: "REPORTED",
+      gradeLevel: concurrentEdit ? 12 : 11,
+      schoolYear: "26-27",
+      reconfirmRequired: false,
+    });
+  },
+);

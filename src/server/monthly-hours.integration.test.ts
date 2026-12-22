@@ -775,3 +775,148 @@ it("missing-mailbox recovery never retargets a saved receipt to a newly verified
       ?.email,
   ).toBeNull();
 });
+
+it("cleans IEEE-754 summation drift on fractional totals in persisted snapshots and CSV exports (#1446)", async () => {
+  const driftMonth = "2014-08";
+  const driftTutors = [
+    `${prefix}drift-a`,
+    `${prefix}drift-b`,
+    `${prefix}drift-c`,
+  ];
+  await db.tutor.createMany({
+    data: driftTutors.map((id, idx) => ({
+      id,
+      englishName: `Drift Synthetic ${idx + 1}`,
+      status: "ACTIVE" as const,
+    })),
+  });
+  await db.serviceHourAdjustment.createMany({
+    data: [
+      {
+        id: `${prefix}drift-extra-a`,
+        tutorId: driftTutors[0]!,
+        month: driftMonth,
+        schoolYear: "14-15",
+        quarter: "Q1",
+        type: "EXTRA",
+        amount: 50 / 60,
+      },
+      {
+        id: `${prefix}drift-extra-b`,
+        tutorId: driftTutors[1]!,
+        month: driftMonth,
+        schoolYear: "14-15",
+        quarter: "Q1",
+        type: "EXTRA",
+        amount: 45 / 60,
+      },
+      {
+        id: `${prefix}drift-extra-c`,
+        tutorId: driftTutors[2]!,
+        month: driftMonth,
+        schoolYear: "14-15",
+        quarter: "Q1",
+        type: "EXTRA",
+        amount: 70 / 60,
+      },
+      {
+        id: `${prefix}drift-pen-a`,
+        tutorId: driftTutors[0]!,
+        month: driftMonth,
+        schoolYear: "14-15",
+        quarter: "Q1",
+        type: "PUNISHMENT",
+        amount: 0.1,
+      },
+      {
+        id: `${prefix}drift-pen-b`,
+        tutorId: driftTutors[1]!,
+        month: driftMonth,
+        schoolYear: "14-15",
+        quarter: "Q1",
+        type: "PUNISHMENT",
+        amount: 0.2,
+      },
+    ],
+  });
+  try {
+    const generated = await generate(driftMonth);
+    const report = await getMonthlyHoursReport(db, generated.reportId);
+    expect(report.totals.extras).toBe(2.75);
+    expect(report.totals.punishments).toBe(0.3);
+    expect(report.totals.total).toBe(2.45);
+
+    const persisted = await db.monthlyHoursReport.findUniqueOrThrow({
+      where: { id: generated.reportId },
+    });
+    expect(
+      (persisted.snapshot as { totals: Record<string, number> }).totals,
+    ).toMatchObject({
+      earned: 0,
+      extras: 2.75,
+      punishments: 0.3,
+      total: 2.45,
+    });
+
+    const csv = await monthlyHoursCsv(db, report.id);
+    const lines = csv.content.replace(/^\uFEFF/, "").trimEnd().split("\r\n");
+    expect(lines.at(-1)).toBe(`${driftMonth},1,,TOTAL,,0,0,2.75,0.3,2.45`);
+    expect(csv.content).not.toContain("2.7500000000000004");
+    expect(csv.content).not.toContain("0.30000000000000004");
+
+    // A historical snapshot persisted before the fix with drifted totals also
+    // exports cleanly in CSV without altering its stored snapshot or contentHash.
+    const legacyId = `${prefix}legacy-drifted`;
+    const legacyHash = "c".repeat(64);
+    await db.monthlyHoursReport.create({
+      data: {
+        id: legacyId,
+        scheduleId: "program",
+        month: driftMonth,
+        revision: 99,
+        configVersion: 1,
+        timeZone: "Asia/Shanghai",
+        contentHash: legacyHash,
+        generationKey: `${prefix}legacy-drift-key`,
+        generationHash: "d".repeat(64),
+        generatedById: actorId,
+        intendedRecipients: [],
+        snapshot: {
+          schemaVersion: 1,
+          month: driftMonth,
+          rows: report.rows,
+          totals: {
+            tutors: 3,
+            sessions: 0,
+            earned: 0,
+            extras: 50 / 60 + 45 / 60 + 70 / 60,
+            punishments: 0.1 + 0.2,
+            total: 50 / 60 + 45 / 60 + 70 / 60 - (0.1 + 0.2),
+          },
+        },
+      },
+    });
+    const legacyCsv = await monthlyHoursCsv(db, legacyId);
+    const legacyLines = legacyCsv.content
+      .replace(/^\uFEFF/, "")
+      .trimEnd()
+      .split("\r\n");
+    expect(legacyLines.at(-1)).toBe(
+      `${driftMonth},99,,TOTAL,,0,0,2.75,0.3,2.45`,
+    );
+    expect(
+      (
+        await db.monthlyHoursReport.findUniqueOrThrow({
+          where: { id: legacyId },
+        })
+      ).contentHash,
+    ).toBe(legacyHash);
+  } finally {
+    await db.serviceHourAdjustment.deleteMany({
+      where: { id: { startsWith: `${prefix}drift-` } },
+    });
+    await db.tutor.deleteMany({
+      where: { id: { in: driftTutors } },
+    });
+  }
+});

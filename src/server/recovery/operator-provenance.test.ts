@@ -688,4 +688,134 @@ describe("operator-provenance acquireSharedWriterFences canonical lock ordering 
       "exclusive:membership:tutor:tutor-1",
     ]);
   });
+
+  it("honors head-pinned accountKeyReconciliations in previewArchiveProvenance school-hours simulation (#1443)", async () => {
+    const makeSimulationDb = (withReconciliation: boolean) => {
+      const tx = createPreviewTx({
+        rows: {
+          Patrol: {
+            id: "patrol-new",
+            crewUserId: "u1",
+            hours: 1,
+            createdAt: "2025-10-01T00:00:00.000Z",
+          },
+        },
+      });
+      const mockTx = tx as unknown as {
+        user: { findMany: ReturnType<typeof vi.fn> };
+        patrol: { findMany: ReturnType<typeof vi.fn> };
+        schoolHoursSchedule: { findUnique: ReturnType<typeof vi.fn> };
+        schoolHoursReport: { findUniqueOrThrow: ReturnType<typeof vi.fn> };
+      };
+      mockTx.user.findMany = vi.fn(async () => [
+        { id: "u1", tutorId: null, mergedIntoId: null },
+        { id: "u2", tutorId: null, mergedIntoId: "u1" },
+      ]);
+      mockTx.patrol.findMany = vi.fn(async () => [
+        { id: "patrol-1", crewUserId: "u1", hours: 2 },
+        { id: "patrol-2", crewUserId: "u2", hours: 3 },
+      ]);
+      mockTx.schoolHoursSchedule.findUnique = vi.fn(async () => ({
+        enabled: true,
+        baselineVersion: withReconciliation ? 2 : 1,
+        headReportId: "head-1",
+        openingBaseline: {
+          people: [],
+          sources: [],
+          ...(withReconciliation
+            ? {
+                accountKeyReconciliations: [
+                  {
+                    beneficiaryId: "user:u1",
+                    canonicalKey: "S001",
+                    reconciledKeys: ["S001", "S002"],
+                    headReportId: "head-1",
+                  },
+                ],
+              }
+            : {}),
+        },
+      }));
+      mockTx.schoolHoursReport = {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "head-1",
+          sourceBaseline: {
+            people: [
+              {
+                beneficiaryId: "user:u1",
+                schoolAccountKey: "S001",
+                components: { earned: 0, extras: 0, deductions: 0, crew: 2 },
+                carryHours: "0",
+                provenanceUserIds: ["u1"],
+                provenanceTutorIds: [],
+              },
+              {
+                beneficiaryId: "user:u2",
+                schoolAccountKey: "S002",
+                components: { earned: 0, extras: 0, deductions: 0, crew: 3 },
+                carryHours: "0",
+                provenanceUserIds: ["u2"],
+                provenanceTutorIds: [],
+              },
+            ],
+            sources: [
+              {
+                key: "patrol:patrol-1",
+                beneficiaryId: "user:u1",
+                component: "crew",
+                value: 2,
+                ownerKind: "user",
+                ownerId: "u1",
+              },
+              {
+                key: "patrol:patrol-2",
+                beneficiaryId: "user:u2",
+                component: "crew",
+                value: 3,
+                ownerKind: "user",
+                ownerId: "u2",
+              },
+            ],
+            consumedOpeningIds: [],
+          },
+        })),
+      };
+      return tx;
+    };
+
+    const file = candidateFile([
+      {
+        entity: "Patrol",
+        key: { id: "patrol-new" },
+        action: "MARK_IMPORTED",
+      },
+    ]);
+
+    const conflicted = await previewArchiveProvenance(
+      makeSimulationDb(false),
+      file,
+      { actorId: "admin-1" },
+    );
+    expect(
+      conflicted.schoolHours.beforeBlockers.some(
+        (b) => b.code === "ACCOUNT_MAPPING_CONFLICT",
+      ),
+    ).toBe(true);
+
+    const reconciled = await previewArchiveProvenance(
+      makeSimulationDb(true),
+      file,
+      { actorId: "admin-1" },
+    );
+    expect(
+      reconciled.schoolHours.beforeBlockers.some(
+        (b) => b.code === "ACCOUNT_MAPPING_CONFLICT",
+      ),
+    ).toBe(false);
+    expect(
+      reconciled.schoolHours.afterBlockers.some(
+        (b) => b.code === "ACCOUNT_MAPPING_CONFLICT",
+      ),
+    ).toBe(false);
+  });
 });

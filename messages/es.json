@@ -6284,6 +6284,7 @@
     "HISTORY_MANAGER_REQUIRED": "Un Administrador o Responsable activo debe aprobar este vínculo.",
     "HISTORY_STALE": "El registro o la cuenta cambiaron. Actualiza y revísalo de nuevo.",
     "HISTORY_USE_MERGE": "Otra cuenta es titular actual de esta inscripción. Pide a un Administrador usar Fusionar cuentas.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "Esta cuenta y el registro de tutor tienen distintos identificadores escolares de horas de servicio. Pide a un Administrador o Responsable que resuelva primero su asignación escolar.",
     "HISTORY_HEAD_REQUIRED": "Este registro tiene un titular diferente. Un Administrador o Responsable debe resolver este conflicto.",
     "HISTORY_EMAIL_UNAVAILABLE": "La entrega de correo no está disponible. Inténtalo más tarde o usa un vínculo revisado por el personal.",
     "HISTORY_ALREADY_OWNED": "Este registro ya tiene una cuenta titular. Revisa el vínculo existente.",
@@ -6614,6 +6615,7 @@
     "HISTORY_MANAGER_REQUIRED": "Un Administrador o Responsable activo debe aprobar este vínculo.",
     "HISTORY_STALE": "El registro o la cuenta cambió. Revisa el vínculo de nuevo antes de confirmar.",
     "HISTORY_USE_MERGE": "Otro acceso es titular de este perfil de tutor. Usa Combinar cuentas revisado por Administrador; sus comprobaciones de conflictos siguen aplicándose.",
+    "HISTORY_SCHOOL_HOURS_CONFLICT": "Esta cuenta y el registro de tutor tienen distintos identificadores escolares de horas de servicio. Resuelve su asignación de cuenta escolar antes de vincular.",
     "HISTORY_HEAD_REQUIRED": "Este historial tiene un titular diferente. Un Administrador o Responsable debe corregir su titularidad.",
     "HISTORY_RATE_LIMIT": "Demasiados intentos. Inténtalo de nuevo en 15 minutos."
   },
@@ -9289,7 +9291,8 @@
       "QUALIFICATION_CONFLICT": "Esta cualificación aprobada entra en conflicto con la decisión del registro activo elegido. Revisa primero la cualificación original.",
       "DUPLICATE_COMMITMENT": "Estos compromisos publicados por separado pasarían a corresponder a un mismo estudiante. Resuelve los compromisos exactos antes de transferirlos.",
       "HISTORY_ACCESS_REVIEW": "Incluye explícitamente los cambios de acceso al historial de registros originales mostrados y carga una nueva revisión antes de transferir la participación.",
-      "SOURCE_RESTRICTION": "Resuelve las restricciones mostradas de las cuentas originales en su flujo de cuenta antes de transferir la participación."
+      "SOURCE_RESTRICTION": "Resuelve las restricciones mostradas de las cuentas originales en su flujo de cuenta antes de transferir la participación.",
+      "SCHOOL_HOURS_ACCOUNT_KEY_CONFLICT": "Los registros seleccionados tienen distintos identificadores escolares de horas de servicio. Resuelve su asignación de cuenta escolar antes de transferir la participación."
     },
     "assignments": "Asignaciones recurrentes",
     "noAssignments": "Ninguna asignación recurrente necesita sucesor.",
