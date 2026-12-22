@@ -128,6 +128,7 @@ function makeAdapterTx(config: {
   tuteeAccountStatus?: "ACTIVE" | "INACTIVE";
   cards: CardRow[];
   cohortExcuses?: Array<{ id: string; tuteeId: string; status: string }>;
+  rejectedAppealCardIds?: string[];
   withPunishmentRemoval?: boolean;
 }) {
   const sessionRow = {
@@ -226,6 +227,21 @@ function makeAdapterTx(config: {
     },
     sessionTuteeExcuse: {
       findMany: vi.fn(async () => config.cohortExcuses ?? []),
+    },
+    studentAppeal: {
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where?: { cardId?: { in?: string[] }; state?: string };
+        }) => {
+          if (where?.state && where.state !== "REJECTED") return [];
+          const ids = config.rejectedAppealCardIds ?? [];
+          return ids
+            .filter((cardId) => !where?.cardId?.in || where.cardId.in.includes(cardId))
+            .map((cardId) => ({ cardId }));
+        },
+      ),
     },
   };
 
@@ -727,5 +743,86 @@ describe("attendanceCheckpointAdapter excuse auto-red-card projection & scope (#
       },
     );
     expect(otherCohortCardRes.blockers).toEqual([]);
+  });
+
+  it("#1426 does not project invalidation for historical reviewedById === null auto-excuse RED cards with a REJECTED StudentAppeal", async () => {
+    const captureTx = makeAdapterTx({
+      planningCohortId: "cohort-3",
+      tutorStatus: "PRESENT",
+      tuteeStatus: "PRESENT",
+      cards: [],
+      cohortExcuses: [{ id: "excuse-3", tuteeId: "tutee-1", status: "EXCUSED" }],
+    });
+    const captured = await attendanceCheckpointAdapter.capture(
+      captureTx,
+      "sess-1",
+    );
+
+    const cards: CardRow[] = [
+      {
+        id: "card-manual-1",
+        tuteeId: "tutee-1",
+        color: "RED",
+        source: "TUTOR",
+        reviewStatus: "VALID",
+        sessionId: null,
+        excuseId: null,
+        reviewedById: "admin-1",
+        createdAt: new Date("2026-10-01T00:00:00Z"),
+      },
+      {
+        id: "card-excuse-3",
+        tuteeId: "tutee-1",
+        color: "RED",
+        source: "AUTO",
+        reviewStatus: "VALID",
+        sessionId: null,
+        excuseId: "excuse-3",
+        reviewedById: null,
+        createdAt: new Date("2026-10-09T00:00:00Z"),
+      },
+    ];
+
+    // Historical pre-#1426 row: reviewedById === null, but StudentAppeal.state === "REJECTED".
+    // inspect MUST keep validRed = 2 (removalPending = true -> no restoration check), matching apply.
+    const protectedTx = makeAdapterTx({
+      planningCohortId: "cohort-3",
+      tutorStatus: "PRESENT",
+      tuteeStatus: "EXCUSED_ABSENT",
+      withPunishmentRemoval: true,
+      cards,
+      cohortExcuses: [{ id: "excuse-3", tuteeId: "tutee-1", status: "EXCUSED" }],
+      rejectedAppealCardIds: ["card-excuse-3"],
+    });
+    await attendanceCheckpointAdapter.inspect(
+      protectedTx,
+      "sess-1",
+      captured.snapshot as Prisma.JsonValue,
+      emptyContext,
+    );
+    expect(inspectRecoveryAssignmentEligibilityMock).not.toHaveBeenCalled();
+
+    // Without a rejected appeal, the unreviewed auto-excuse RED card IS projected as invalidated (validRed: 1).
+    const revocableTx = makeAdapterTx({
+      planningCohortId: "cohort-3",
+      tutorStatus: "PRESENT",
+      tuteeStatus: "EXCUSED_ABSENT",
+      withPunishmentRemoval: true,
+      cards,
+      cohortExcuses: [{ id: "excuse-3", tuteeId: "tutee-1", status: "EXCUSED" }],
+      rejectedAppealCardIds: [],
+    });
+    await attendanceCheckpointAdapter.inspect(
+      revocableTx,
+      "sess-1",
+      captured.snapshot as Prisma.JsonValue,
+      emptyContext,
+    );
+    expect(inspectRecoveryAssignmentEligibilityMock).toHaveBeenCalledWith(
+      revocableTx,
+      expect.objectContaining({
+        disciplineAfterCorrection: { validYellow: 0, validRed: 1 },
+      }),
+    );
   });
 });
