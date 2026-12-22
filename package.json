@@ -129,7 +129,7 @@
       "fast-glob": "$fast-glob"
     },
     "prisma": {
-      "mysql2": "3.24.4"
+      "mysql2": "3.27.0"
     },
     "@prisma/config": {
       "effect": "3.22.1"
