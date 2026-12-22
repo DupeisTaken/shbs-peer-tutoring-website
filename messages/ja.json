@@ -9521,6 +9521,7 @@
     "confirmReview": "上記の内容を確認したことにチェックを入れてください。",
     "enterReason": "理由を入力してください。",
     "minCharacters": "{min}文字以上で入力してください。",
+    "maxCharacters": "{max}文字以内で入力してください。",
     "titleRequired": "タイトルを入力してください。",
     "enterName": "名前を入力してください。",
     "selectRecipient": "宛先を1人以上選択してください。",

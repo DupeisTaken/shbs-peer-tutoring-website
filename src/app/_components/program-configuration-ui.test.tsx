@@ -12,6 +12,8 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
+import zh from "../../../messages/zh.json";
+import { localizeAccountError } from "~/lib/account-error-message";
 import {
   DEFAULT_NAME_FIELDS,
   nameFieldPolicies,
@@ -19,6 +21,7 @@ import {
 import { ProgramCalendarSettings } from "./program-calendar";
 import { ProgramNameSettings } from "./program-name-settings";
 import { RoomOrderEditor as InlineRoomOrderEditor } from "./room-order-editor";
+import { NotificationViewport } from "./ui/top-toast";
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn<(value: unknown) => Promise<unknown>>(),
@@ -588,4 +591,51 @@ it("keeps long calendar reasons in a full readonly Details reader without granti
     within(screen.getByRole("dialog")).getByText(mocks.reason),
   ).toBeTruthy();
   expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("renders NamePolicyEditor queued approvals and localized errors in-card without duplicate StatusToasts (#1431)", async () => {
+  mocks.save
+    .mockRejectedValueOnce(
+      Object.assign(new Error("NAME_FIELD_POLICY_CHANGED"), {
+        data: { code: "CONFLICT" },
+      }),
+    )
+    .mockRejectedValueOnce(
+      Object.assign(new Error("Queued"), {
+        data: { approvalId: "name-approval-1" },
+      }),
+    );
+
+  render(
+    <NextIntlClientProvider locale="zh" messages={zh}>
+      <NotificationViewport />
+      <ProgramNameSettings />
+    </NextIntlClientProvider>,
+  );
+  const toastStack = document.querySelector("[data-toast-stack]")!;
+
+  fireEvent.click(
+    screen.getAllByRole("button", { name: zh.nameFields.configure })[0]!,
+  );
+  const dialog = screen.getByRole("dialog");
+
+  fireEvent.submit(dialog.querySelector("form")!);
+  await waitFor(() =>
+    expect(within(dialog).getByRole("alert").textContent).toContain(
+      localizeAccountError("NAME_FIELD_POLICY_CHANGED", "zh"),
+    ),
+  );
+  expect(within(dialog).getByRole("alert").textContent).not.toContain(
+    "NAME_FIELD_POLICY_CHANGED",
+  );
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+
+  fireEvent.submit(dialog.querySelector("form")!);
+  await within(dialog).findByText(zh.approvals.queuedBody);
+  expect(toastStack.querySelectorAll("[data-toast-tone]").length).toBe(0);
+  expect(
+    within(dialog)
+      .getByRole<HTMLAnchorElement>("link", { name: zh.approvals.viewRequest })
+      .getAttribute("href"),
+  ).toBe("/admin/approvals?request=name-approval-1");
 });

@@ -640,7 +640,7 @@ describe("people summary tables", () => {
     expect(state.details).not.toHaveBeenCalled();
     fireEvent.click(
       within(table).getByRole("button", {
-        name: "View user details for Synthetic Tutor",
+        name: "View User Details for Synthetic Tutor",
       }),
     );
     expect(state.details).toHaveBeenCalledWith({ tutorId: "tutor" });

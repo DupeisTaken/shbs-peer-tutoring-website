@@ -110,7 +110,7 @@ it("includes every client translation namespace reachable from unauthenticated p
           // academic-profile.tsx exports both AcademicDetails (public) and AcademicPanel (signed-in).
           if (
             file === "src/app/_components/academic-profile.tsx" &&
-            arg === "approvals"
+            (arg === "approvals" || arg === "errorRecovery")
           )
             continue;
           required.add(arg.split(".")[0]!);

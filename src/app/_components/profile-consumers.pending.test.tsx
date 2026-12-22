@@ -417,7 +417,9 @@ it.each(["en", "zh"] as const)(
     ).toBe(true);
     await fail("departure");
     view.rerender(ui(locale));
-    expect(within(nested).getByRole("alert").textContent).toBe("Write failed");
+    expect(within(nested).getByRole("alert").textContent).toBe(
+      locale === "zh" ? labels.errorRecovery.generic : "Write failed",
+    );
     expect(reason.value).toBe("Reviewed departure draft");
     fireEvent.click(confirm);
     expect(state.mutations.departure).toHaveBeenCalledTimes(2);

@@ -119,7 +119,7 @@ function show(readOnly = false, tutorId = "synthetic-tutor") {
 function open() {
   fireEvent.click(
     screen.getByRole("button", {
-      name: "View user details for Synthetic Tutor",
+      name: "View User Details for Synthetic Tutor",
     }),
   );
 }
@@ -160,7 +160,7 @@ it.each(["known.handle", undefined])(
     );
     const label = username ?? en.participantNames.unnamed;
     fireEvent.click(
-      screen.getByRole("button", { name: `View user details for ${label}` }),
+      screen.getByRole("button", { name: `View User Details for ${label}` }),
     );
     expect(
       screen.getByRole("dialog", { name: `User Details · ${label}` }),

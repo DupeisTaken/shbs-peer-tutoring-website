@@ -5,6 +5,7 @@ import { TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE } from "~/lib/tutor-promotion";
 import { localizedLegacySignupDeclineError } from "~/lib/legacy-signup-decline-error";
 import { localizedPatrolCorrectionError } from "~/lib/patrol-correction-error";
 import { localizedStaleRecordError } from "~/lib/stale-record-error";
+import { errorRecoveryKey } from "~/lib/client-error-message";
 import { ProfilePolicyError } from "./profile-policy-error";
 import { TranslationReviewError } from "./translation-review-error";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
@@ -39,6 +40,7 @@ export function SaveNotifications() {
   const crewSignup = useTranslations("public.crewSignup");
   const signedInSignup = useTranslations("public.signedInSignup");
   const saveErrors = useTranslations("saveErrors");
+  const errorRecovery = useTranslations("errorRecovery");
   const [results, setResults] = useState<Result[]>([]);
 
   const resolveErrorMessage = (message: string | undefined) => {
@@ -128,6 +130,9 @@ export function SaveNotifications() {
       scheduledRefresh.has(`errors.${message}`)
     ) {
       return scheduledRefresh(`errors.${message}`);
+    }
+    if (errorRecoveryKey({ message }) === "errorRecovery.network") {
+      return errorRecovery("network");
     }
     return <ProfilePolicyError message={message} />;
   };
