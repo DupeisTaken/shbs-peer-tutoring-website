@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "Disziplinarkarten",
         "message": "Nachricht",
         "studentId": "Lernende Person",
-        "entityId": "Ziel-Datensatz-ID"
+        "entityId": "Ziel-Datensatz-ID",
+        "isSchoolDay": "Schultag",
+        "patrolOrder": "Rundgang-Reihenfolge",
+        "shareFeedbackWithTutors": "Rückmeldungen der Lernenden mit Tutoren teilen",
+        "notificationLocks": "Erforderliche Benachrichtigungen",
+        "phone": "Telefon",
+        "preferredContact": "Bevorzugte Kontaktmethode",
+        "signupFields": "Anmeldeformularfelder",
+        "nameFields": "Pflichtangaben zum Namen",
+        "decisionNote": "Entscheidungsnotiz",
+        "decision": "Entscheidung",
+        "decisionComment": "Kommentar zur Entscheidung",
+        "decidedByName": "Entschieden von",
+        "decidedAt": "Entscheidungszeitpunkt"
       },
       "enums": {
         "Role": {

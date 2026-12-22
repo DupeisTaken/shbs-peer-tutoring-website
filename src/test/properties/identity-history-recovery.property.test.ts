@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import * as fc from "fast-check";
 import { strToU8, zipSync } from "fflate";
@@ -146,6 +148,7 @@ import {
 } from "~/server/db-scope";
 import { lockCheckpointActorAndProfiles } from "~/server/recovery/checkpoint";
 import { readRecoveryReceipt } from "~/server/recovery/receipt";
+import { unsupportedDependentTables } from "~/server/recovery/admission";
 import type { DomainDb, TransactionDb } from "~/server/transactions";
 import {
   boundedDateArb,
@@ -4785,6 +4788,71 @@ describe("Cluster 11: Recovery lock order, post-commit deferral & missing receip
         expect(await readRecoveryReceipt(db, receiptId)).toBeNull();
         expect(downstreamQueries).toBe(0);
       }),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("keeps SessionTuteeExcuse planning recovery SQL allowlist, reference tracing, and admission unsupportedDependentTables in sync while excluding private free-text (#1447)", () => {
+    const migrationSql = readFileSync(
+      path.resolve(
+        process.cwd(),
+        "prisma/migrations/20261222020000_session_tutee_excuse_recovery/migration.sql",
+      ),
+      "utf8",
+    );
+    const planningTables = [
+      "SessionPlan",
+      "SessionPlanAssignment",
+      "SessionPlanCohort",
+      "SessionPlanParticipant",
+      "SessionTuteeExcuse",
+      "SessionPlanningSuggestion",
+      "SessionPlanningRequest",
+      "SessionPlanningOffer",
+      "SessionPlanningResponse",
+      "SessionPlanningReceipt",
+      "SessionNotice",
+      "SessionCalendarToken",
+    ] as const;
+
+    const safeRowMatch =
+      /CREATE OR REPLACE FUNCTION public\.recovery_planning_safe_row[\s\S]*?WHERE key IN \(([\s\S]*?)\);/.exec(
+        migrationSql,
+      );
+    expect(safeRowMatch).not.toBeNull();
+    const safeRowKeys = new Set(
+      [...safeRowMatch![1]!.matchAll(/'([^']+)'/g)].map((m) => m[1]!),
+    );
+
+    const requiredExcuseSafeKeys = [
+      "id",
+      "cohortId",
+      "tuteeId",
+      "submittedById",
+      "status",
+      "isLate",
+      "submittedAt",
+      "reviewedAt",
+      "reviewedById",
+      "cancelledAt",
+      "adminAlertedAt",
+      "version",
+      "updatedAt",
+    ] as const;
+    const forbiddenExcusePrivateKeys = ["reason", "reviewNote"] as const;
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...planningTables),
+        fc.constantFrom(...requiredExcuseSafeKeys),
+        fc.constantFrom(...forbiddenExcusePrivateKeys),
+        (tableName, safeKey, privateKey) => {
+          expect(unsupportedDependentTables.has(tableName)).toBe(true);
+          expect(migrationSql).toContain(`'${tableName}'`);
+          expect(safeRowKeys.has(safeKey)).toBe(true);
+          expect(safeRowKeys.has(privateKey)).toBe(false);
+        },
+      ),
       { numRuns: PROP_RUNS.fast },
     );
   });

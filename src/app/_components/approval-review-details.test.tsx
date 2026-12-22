@@ -1028,3 +1028,140 @@ it("falls back to numeric formatting for out-of-range or non-integer wall-clock 
   );
   expect(slotRequested.getByText("24:00").className).toContain("tabular-nums");
 });
+
+it.each([
+  {
+    locale: "en",
+    messages: en,
+    monday: "Monday",
+    thursday: "Thursday",
+  },
+  {
+    locale: "zh",
+    messages: zh,
+    monday: "星期一",
+    thursday: "星期四",
+  },
+])(
+  "formats timetableWeekday integers 1..7 as localized weekday names and labels audited fields in $locale (#1467)",
+  ({ locale, messages, monday, thursday }) => {
+    show(
+      "student.setCalendarDay",
+      {
+        date: "2026-10-08",
+        isSchoolDay: true,
+        timetableWeekday: 4,
+      },
+      {
+        SchoolCalendarDay: [
+          {
+            record: {
+              date: "2026-10-08",
+              isSchoolDay: false,
+              timetableWeekday: 1,
+              scheduleRevision: 3,
+            },
+          },
+        ],
+      },
+      locale,
+    );
+    const requested = within(
+      screen.getByRole("region", { name: messages.approvals.review.requested }),
+    );
+    expect(requested.getByText(monday)).toBeTruthy();
+    expect(requested.getByText(thursday)).toBeTruthy();
+    expect(
+      requested.getByText(messages.approvals.review.fields.timetableWeekday),
+    ).toBeTruthy();
+    expect(
+      requested.getByText(messages.approvals.review.fields.isSchoolDay),
+    ).toBeTruthy();
+    expect(requested.queryByText(/^1$/)).toBeNull();
+    expect(requested.queryByText(/^4$/)).toBeNull();
+
+    cleanup();
+    // Out-of-range, fractional and null timetableWeekday fall back safely.
+    show(
+      "student.setCalendarDay",
+      {
+        date: "2026-10-09",
+        timetableWeekday: null,
+      },
+      {
+        SchoolCalendarDay: [
+          {
+            record: {
+              date: "2026-10-09",
+              timetableWeekday: 9,
+            },
+          },
+        ],
+      },
+      locale,
+    );
+    const fallbackRequested = within(
+      screen.getByRole("region", { name: messages.approvals.review.requested }),
+    );
+    expect(fallbackRequested.getByText("9")).toBeTruthy();
+    expect(
+      fallbackRequested.getByText(messages.approvals.review.emptyValue),
+    ).toBeTruthy();
+
+    cleanup();
+    show(
+      "student.setCalendarDay",
+      {
+        date: "2026-10-10",
+        timetableWeekday: 3.5,
+      },
+      {
+        SchoolCalendarDay: [
+          {
+            record: {
+              date: "2026-10-10",
+              timetableWeekday: 0,
+            },
+          },
+        ],
+      },
+      locale,
+    );
+    const fractionalRequested = within(
+      screen.getByRole("region", { name: messages.approvals.review.requested }),
+    );
+    expect(fractionalRequested.getByText("3.5")).toBeTruthy();
+    expect(fractionalRequested.getByText("0")).toBeTruthy();
+
+    cleanup();
+    // scheduleEffectiveFrom resolves via review-vocabulary fallback instead of unknownField.
+    show(
+      "admin.updatePairing",
+      {
+        id: "pairing-1",
+        scheduleEffectiveFrom: "2026-12-14",
+      },
+      {
+        Pairing: [
+          {
+            record: {
+              id: "pairing-1",
+              scheduleEffectiveFrom: null,
+            },
+          },
+        ],
+      },
+      locale,
+    );
+    const pairingRequested = within(
+      screen.getByRole("region", { name: messages.approvals.review.requested }),
+    );
+    expect(
+      pairingRequested.getByText(
+        messages.auditEventDetails.presentation.fields.scheduleEffectiveFrom,
+      ),
+    ).toBeTruthy();
+    expect(pairingRequested.getByText("2026-12-14")).toBeTruthy();
+    expect(pairingRequested.queryByText(/scheduleEffectiveFrom/)).toBeNull();
+  },
+);

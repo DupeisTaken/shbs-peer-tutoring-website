@@ -3434,6 +3434,45 @@ describe("Cluster 6: Audit evidence, diffing, observer privacy, management read 
       }),
       { numRuns: PROP_RUNS.fast },
     );
+
+    // #1467: Pairing.scheduleEffectiveFrom survives safeAuditSnapshot for any YYYY-MM-DD or null
+    // value while private keys remain excluded, and all 7 audited fields resolve only on their owners.
+    const auditedOwnerPairs: ReadonlyArray<readonly [string, string, string]> = [
+      ["SchoolCalendarDay", "isSchoolDay", "Tutor"],
+      ["SchoolCalendarDay", "timetableWeekday", "Pairing"],
+      ["SchoolCalendarDay", "scheduleRevision", "Room"],
+      ["Room", "patrolOrder", "Tutor"],
+      ["StudentSettings", "shareFeedbackWithTutors", "User"],
+      ["ProgramSettings", "notificationLocks", "User"],
+      ["Pairing", "scheduleEffectiveFrom", "Room"],
+    ];
+    fc.assert(
+      fc.property(
+        fc.option(isoDateKeyArb, { nil: null }),
+        safePlainTextArb(1, 16),
+        fc.constantFrom(...auditedOwnerPairs),
+        (effectiveFrom, secretText, [owner, field, unrelated]) => {
+          const snapshot = safeAuditSnapshot(
+            {
+              id: "pairing-prop",
+              scheduleEffectiveFrom: effectiveFrom,
+              passwordHash: secretText,
+              token: secretText,
+            },
+            "Pairing",
+          );
+          expect(snapshot).toEqual({
+            id: "pairing-prop",
+            scheduleEffectiveFrom: effectiveFrom,
+          });
+          expect(auditFieldLabelKey(owner, field)).toBe(
+            `auditEventDetails.presentation.fields.${field}`,
+          );
+          expect(auditFieldLabelKey(unrelated, field)).toBeNull();
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
   });
 
   it("prioritizes current accounts over historical snapshots in auditActors and never leaks raw IDs as labels", () => {

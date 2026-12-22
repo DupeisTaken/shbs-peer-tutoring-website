@@ -121,6 +121,7 @@ const safeFields = new Set([
   "startMin",
   "endMin",
   "scheduleConfirmed",
+  "scheduleEffectiveFrom",
   "tutorSignupOpen",
   "tuteeSignupOpen",
   "tutorSignupAccepting",
@@ -299,6 +300,41 @@ const modelEvidence = new Map(
     },
   ]),
 );
+
+export const AUDIT_SAFE_FIELDS: ReadonlySet<string> = safeFields;
+
+/** Non-private fields that `safeAuditSnapshot` can emit for each Prisma model. */
+export function auditProjectedEntityFields(): ReadonlyMap<
+  string,
+  ReadonlySet<string>
+> {
+  return new Map(
+    Prisma.dmmf.datamodel.models.map((model) => [
+      model.name,
+      new Set(
+        model.fields
+          .filter(
+            (field) =>
+              (safeFields.has(field.name) &&
+                (field.kind === "scalar" || field.kind === "enum") &&
+                field.type !== "Json" &&
+                !field.isList) ||
+              (model.name === "ProgramSettings" &&
+                [
+                  "signupFields",
+                  "offeredGrades",
+                  "nameFields",
+                  "notificationLocks",
+                ].includes(field.name)) ||
+              (contactModels.has(model.name) &&
+                contactFields.has(field.name)) ||
+              (decisionFields.get(model.name)?.has(field.name) ?? false),
+          )
+          .map((field) => field.name),
+      ),
+    ]),
+  );
+}
 
 /** Evidence contains approved domain scalars only; nested payloads are never copied. */
 export function safeAuditSnapshot(

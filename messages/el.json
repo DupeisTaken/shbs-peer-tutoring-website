@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "Πειθαρχικές κάρτες",
         "message": "Μήνυμα",
         "studentId": "Μαθητής",
-        "entityId": "Αναγνωριστικό εγγραφής στόχου"
+        "entityId": "Αναγνωριστικό εγγραφής στόχου",
+        "isSchoolDay": "Σχολική ημέρα",
+        "patrolOrder": "Σειρά περιπόλου",
+        "shareFeedbackWithTutors": "Κοινοποίηση σχολίων μαθητών στους βοηθούς",
+        "notificationLocks": "Υποχρεωτικές ειδοποιήσεις",
+        "phone": "Τηλέφωνο",
+        "preferredContact": "Προτιμώμενος τρόπος επικοινωνίας",
+        "signupFields": "Πεδία φόρμας εγγραφής",
+        "nameFields": "Απαιτήσεις πεδίων ονόματος",
+        "decisionNote": "Σημείωση απόφασης",
+        "decision": "Απόφαση",
+        "decisionComment": "Σχόλιο απόφασης",
+        "decidedByName": "Αποφασίστηκε από",
+        "decidedAt": "Χρόνος απόφασης"
       },
       "enums": {
         "Role": {

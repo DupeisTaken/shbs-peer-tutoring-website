@@ -1161,3 +1161,269 @@ it("formats 00:00 and 23:59 boundaries and falls back to exact recorded numbers 
   expect(fractionalSummary.getByText("22:00")).toBeTruthy();
   expect(fractionalSummary.queryByText(/01:30\.5/)).toBeNull();
 });
+
+it.each([
+  {
+    locale: "en",
+    messages: en,
+    weekdays: [
+      "Monday",
+      "Tuesday",
+      "Wednesday",
+      "Thursday",
+      "Friday",
+      "Saturday",
+      "Sunday",
+    ],
+  },
+  {
+    locale: "zh",
+    messages: zh,
+    weekdays: [
+      "星期一",
+      "星期二",
+      "星期三",
+      "星期四",
+      "星期五",
+      "星期六",
+      "星期日",
+    ],
+  },
+])(
+  "formats SchoolCalendarDay timetableWeekday 1..7 as localized weekday names and labels calendar fields cleanly in $locale (#1467)",
+  ({ locale, messages, weekdays }) => {
+    for (let day = 1; day <= 7; day++) {
+      const nextDay = (day % 7) + 1;
+      const details = {
+        before: {
+          isSchoolDay: false,
+          timetableWeekday: day,
+          scheduleRevision: 1,
+        },
+        after: {
+          isSchoolDay: true,
+          timetableWeekday: nextDay,
+          scheduleRevision: 2,
+        },
+      };
+      const original = structuredClone(details);
+      mocks.query.mockReturnValue(
+        result({
+          ...event,
+          operation: "schoolCalendar.saveDay",
+          entity: "SchoolCalendarDay",
+          details,
+        }),
+      );
+      render(
+        <QueryClientProvider client={client}>
+          <NextIntlClientProvider
+            locale={locale}
+            timeZone="Asia/Shanghai"
+            messages={messages}
+          >
+            <AuditEventDetails id="event-1" />
+          </NextIntlClientProvider>
+        </QueryClientProvider>,
+      );
+      const summary = within(
+        screen.getByRole("region", {
+          name: messages.auditEventDetails.summaryTitle,
+        }),
+      );
+      expect(
+        summary.getByText(
+          messages.auditEventDetails.presentation.fields.isSchoolDay,
+        ),
+      ).toBeTruthy();
+      expect(
+        summary.getByText(
+          messages.auditEventDetails.presentation.fields.timetableWeekday,
+        ),
+      ).toBeTruthy();
+      expect(
+        summary.getByText(
+          messages.auditEventDetails.presentation.fields.scheduleRevision,
+        ),
+      ).toBeTruthy();
+      // Primary labels must be localized names, never bare JSON pointers.
+      expect(summary.queryByText("/timetableWeekday")).toBeNull();
+      expect(summary.queryByText("/isSchoolDay")).toBeNull();
+      expect(summary.queryByText("/scheduleRevision")).toBeNull();
+      expect(summary.getByText(weekdays[day - 1]!)).toBeTruthy();
+      expect(summary.getByText(weekdays[nextDay - 1]!)).toBeTruthy();
+      expect(summary.getByText(messages.auditEventDetails.falseValue)).toBeTruthy();
+      expect(summary.getByText(messages.auditEventDetails.trueValue)).toBeTruthy();
+      expect(details).toEqual(original);
+      cleanup();
+    }
+  },
+);
+
+it("handles null, out-of-range, non-integer and nested timetableWeekday edge cases without misformatting (#1467)", () => {
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "schoolCalendar.saveDay",
+      entity: "SchoolCalendarDay",
+      details: {
+        before: { timetableWeekday: null },
+        after: { timetableWeekday: 3 },
+      },
+    }),
+  );
+  const view = render(<AuditEventDetails id="event-1" />, { wrapper });
+  const nullToWeekday = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(nullToWeekday.getByText(en.auditEventDetails.nullValue)).toBeTruthy();
+  expect(nullToWeekday.getByText("Wednesday")).toBeTruthy();
+  const exact = fullEvidence();
+  expect(exact.getByText("3")).toBeTruthy();
+
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "schoolCalendar.saveDay",
+      entity: "SchoolCalendarDay",
+      details: {
+        before: { timetableWeekday: 0 },
+        after: { timetableWeekday: 8 },
+      },
+    }),
+  );
+  view.rerender(<AuditEventDetails id="event-1" />);
+  const outOfRange = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(outOfRange.getByText("0")).toBeTruthy();
+  expect(outOfRange.getByText("8")).toBeTruthy();
+
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "schoolCalendar.saveDay",
+      entity: "SchoolCalendarDay",
+      details: {
+        before: {
+          timetableWeekday: 2.5,
+          nested: { timetableWeekday: 1 },
+        },
+        after: {
+          timetableWeekday: 5,
+          nested: { timetableWeekday: 2 },
+        },
+      },
+    }),
+  );
+  view.rerender(<AuditEventDetails id="event-1" />);
+  const fractional = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(fractional.getByText("2.5")).toBeTruthy();
+  expect(fractional.getByText("Friday")).toBeTruthy();
+  // Nested pointer /nested/timetableWeekday stays verbatim and is not formatted as a weekday.
+  expect(fractional.getByText("/nested/timetableWeekday")).toBeTruthy();
+  expect(fractional.getByText("1")).toBeTruthy();
+  expect(fractional.getByText("2")).toBeTruthy();
+  expect(fractional.queryByText("Monday")).toBeNull();
+  expect(fractional.queryByText("Tuesday")).toBeNull();
+
+  // String values on timetableWeekday are never coerced into weekday names.
+  mocks.query.mockReturnValue(
+    result({
+      ...event,
+      operation: "schoolCalendar.saveDay",
+      entity: "SchoolCalendarDay",
+      details: {
+        before: { timetableWeekday: "1" },
+        after: { timetableWeekday: "3" },
+      },
+    }),
+  );
+  view.rerender(<AuditEventDetails id="event-1" />);
+  const stringValues = within(
+    screen.getByRole("region", { name: en.auditEventDetails.summaryTitle }),
+  );
+  expect(stringValues.getByText("1")).toBeTruthy();
+  expect(stringValues.getByText("3")).toBeTruthy();
+  expect(stringValues.queryByText("Monday")).toBeNull();
+  expect(stringValues.queryByText("Wednesday")).toBeNull();
+});
+
+it.each(["en", "zh"] as const)(
+  "labels patrolOrder, shareFeedbackWithTutors, scheduleEffectiveFrom and notificationLocks without raw JSON pointers in %s (#1467)",
+  (locale) => {
+    const copy = locale === "en" ? en : zh;
+    const cases = [
+      {
+        entity: "Room",
+        field: "patrolOrder" as const,
+        details: { before: { patrolOrder: 0 }, after: { patrolOrder: 2 } },
+        expectedValues: ["0", "2"],
+      },
+      {
+        entity: "StudentSettings",
+        field: "shareFeedbackWithTutors" as const,
+        details: {
+          before: { shareFeedbackWithTutors: false },
+          after: { shareFeedbackWithTutors: true },
+        },
+        expectedValues: [
+          copy.auditEventDetails.falseValue,
+          copy.auditEventDetails.trueValue,
+        ],
+      },
+      {
+        entity: "Pairing",
+        field: "scheduleEffectiveFrom" as const,
+        details: {
+          before: { scheduleEffectiveFrom: null },
+          after: { scheduleEffectiveFrom: "2026-12-14" },
+        },
+        expectedValues: [copy.auditEventDetails.nullValue, "2026-12-14"],
+      },
+      {
+        entity: "ProgramSettings",
+        field: "notificationLocks" as const,
+        details: {
+          before: {},
+          after: {
+            notificationLocks: {
+              messages: { badgeLocked: false, emailLocked: true },
+            },
+          },
+        },
+        expectedValues: [copy.auditEventDetails.trueValue],
+      },
+    ];
+
+    for (const c of cases) {
+      mocks.query.mockReturnValue(
+        result({ ...event, entity: c.entity, details: c.details }),
+      );
+      render(
+        <QueryClientProvider client={client}>
+          <NextIntlClientProvider
+            locale={locale}
+            timeZone="Asia/Shanghai"
+            messages={copy}
+          >
+            <AuditEventDetails id="event-1" />
+          </NextIntlClientProvider>
+        </QueryClientProvider>,
+      );
+      const summary = within(
+        screen.getByRole("region", { name: copy.auditEventDetails.summaryTitle }),
+      );
+      const localizedLabel =
+        copy.auditEventDetails.presentation.fields[c.field];
+      expect(summary.getByText(localizedLabel)).toBeTruthy();
+      expect(summary.queryByText(`/${c.field}`)).toBeNull();
+      for (const expectedValue of c.expectedValues) {
+        expect(summary.getAllByText(expectedValue).length).toBeGreaterThan(0);
+      }
+      cleanup();
+    }
+  },
+);

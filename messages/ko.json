@@ -5212,7 +5212,20 @@
         "disciplinaryCards": "징계 카드",
         "message": "메시지",
         "studentId": "학생",
-        "entityId": "대상 기록 ID"
+        "entityId": "대상 기록 ID",
+        "isSchoolDay": "등교일",
+        "patrolOrder": "순찰 순서",
+        "shareFeedbackWithTutors": "학생 피드백을 튜터와 공유",
+        "notificationLocks": "필수 알림",
+        "phone": "전화번호",
+        "preferredContact": "선호 연락 방법",
+        "signupFields": "신청 양식 항목",
+        "nameFields": "이름 필드 요구 사항",
+        "decisionNote": "결정 메모",
+        "decision": "결정",
+        "decisionComment": "결정 의견",
+        "decidedByName": "결정자",
+        "decidedAt": "결정 시각"
       },
       "enums": {
         "Role": {
