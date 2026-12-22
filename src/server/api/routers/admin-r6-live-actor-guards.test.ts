@@ -138,6 +138,8 @@ function makeDb() {
         const sql = Array.isArray(strings) ? strings.join("?") : "";
         if (sql.includes("pg_advisory_xact_lock")) {
           recordLock(`advisory:${String(values[0])}`);
+        } else if (sql.includes("UsernameNamespaceGuard")) {
+          recordLock("fence:UsernameNamespaceGuard");
         }
         return 1;
       },
@@ -863,8 +865,31 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
       expect(nsIdx).toBeGreaterThanOrEqual(0);
       expect(actorIdx).toBeGreaterThan(nsIdx);
       expect(catIdx).toBeGreaterThan(actorIdx);
+      expect(
+        txEvents.filter((event) => event === "fence:UsernameNamespaceGuard"),
+      ).toHaveLength(1);
     },
   );
+
+  it("rejects ADMIN concurrently demoted to COORDINATOR on archived subject restoration with FORBIDDEN before proposalAuthority/course-catalogue", async () => {
+    const existing = state.subjects.get(SUBJECT_ID)!;
+    state.subjects.set(SUBJECT_ID, { ...existing, active: false });
+    state.onLock = (lock) => {
+      if (lock === "advisory:identity:username-namespace") {
+        revokeUser(ADMIN_ID, "demoted");
+      }
+    };
+    await expect(
+      callerFor(ADMIN_ID).admin.updateSubject({
+        id: SUBJECT_ID,
+        name: "Mathematics",
+        levelId: LEVEL_A_ID,
+        active: true,
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(lastTxEvents()).not.toContain("advisory:course-catalogue");
+    expect(state.writes.subjectUpdate).not.toHaveBeenCalled();
+  });
 
   it.each(catalogueMutations)(
     "rejects $name with FORBIDDEN when actor is concurrently demoted to COORDINATOR behind username-namespace (zero writes)",
@@ -879,9 +904,7 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
       const actorIdx = txEvents.lastIndexOf(`row:User:FOR SHARE:${ADMIN_ID}`);
       expect(txEvents).toContain("advisory:identity:username-namespace");
       expect(actorIdx).toBeGreaterThan(0);
-      expect(txEvents.slice(actorIdx + 1)).not.toContain(
-        "advisory:course-catalogue",
-      );
+      expect(txEvents).not.toContain("advisory:course-catalogue");
       expect(state.writes.courseGroupCreate).not.toHaveBeenCalled();
       expect(state.writes.courseGroupUpdate).not.toHaveBeenCalled();
       expect(state.writes.subjectLevelCreate).not.toHaveBeenCalled();
@@ -909,9 +932,7 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
       const txEvents = lastTxEvents();
       const actorIdx = txEvents.lastIndexOf(`row:User:FOR SHARE:${ADMIN_ID}`);
       expect(actorIdx).toBeGreaterThan(0);
-      expect(txEvents.slice(actorIdx + 1)).not.toContain(
-        "advisory:course-catalogue",
-      );
+      expect(txEvents).not.toContain("advisory:course-catalogue");
       expect(state.writes.courseGroupCreate).not.toHaveBeenCalled();
     },
   );
@@ -1023,6 +1044,7 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
       "tx:start",
       "advisory:program:period",
       "advisory:identity:username-namespace",
+      "fence:UsernameNamespaceGuard",
       `row:User:FOR SHARE:${ADMIN_ID}`,
       "advisory:announcements",
       "tx:committed",
@@ -1037,6 +1059,7 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
     expect(lastTxEvents()).toEqual([
       "tx:start",
       "advisory:identity:username-namespace",
+      "fence:UsernameNamespaceGuard",
       `row:User:FOR SHARE:${ADMIN_ID}`,
       "advisory:announcements",
       "tx:committed",
@@ -1050,6 +1073,7 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
     expect(lastTxEvents()).toEqual([
       "tx:start",
       "advisory:identity:username-namespace",
+      "fence:UsernameNamespaceGuard",
       `row:User:FOR SHARE:${ADMIN_ID}`,
       "advisory:announcements",
       "tx:committed",
@@ -1088,6 +1112,7 @@ describe("#1437 catalogue, patrol order, and announcement live-actor guards & lo
     expect(lastTxEvents()).toEqual([
       "tx:start",
       "advisory:identity:username-namespace",
+      "fence:UsernameNamespaceGuard",
       `row:User:FOR SHARE:${ADMIN_ID}`,
       "advisory:announcements",
       "tx:committed",
@@ -1206,6 +1231,7 @@ describe("#1438 registration code issuance and revocation live-actor guards & at
     expect(lastTxEvents()).toEqual([
       "tx:start",
       "advisory:identity:username-namespace",
+      "fence:UsernameNamespaceGuard",
       `row:User:FOR SHARE:${ADMIN_ID}`,
       `row:RegistrationCode:FOR UPDATE:${CODE_ID}`,
       "tx:committed",

@@ -1160,8 +1160,15 @@ export const adminRouter = createTRPCRouter({
     .input(courseGroupInput)
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue;
+        // avoid double-bumping UsernameNamespaceGuard (#1186) while re-checking live authority.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         return saveCourseGroup(tx, input);
       }),
     ),
@@ -1231,8 +1238,14 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         await lockCatalogue(tx);
         const { id, expectedLevel, ...data } = input;
         if (expectedLevel) {
@@ -4348,8 +4361,14 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         await lockCatalogue(tx);
         const before = input.expectedSubject
           ? await tx.subject.findUnique({ where: { id: input.id } })
@@ -4409,8 +4428,14 @@ export const adminRouter = createTRPCRouter({
     )
     .mutation(({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
-        await lockUsernameNamespace(tx);
-        await activeManagementActor(tx, ctx.session.user.id);
+        // Direct adminProcedure (trpc.ts) and approval.decide replay (approval.ts)
+        // already hold username-namespace and User FOR SHARE before course-catalogue.
+        if (!ctx.catalogueActorPrelocked) {
+          await lockUsernameNamespace(tx);
+        }
+        await activeManagementActor(tx, ctx.session.user.id, false, {
+          prelocked: ctx.catalogueActorPrelocked,
+        });
         await lockCatalogue(tx);
         const uniqueIds = [...new Set(input.ids)];
         const variants = await tx.subject.findMany({

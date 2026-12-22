@@ -912,15 +912,42 @@ export const protectedProcedure = t.procedure
         if (!currentActor || currentActor.suspendedAt || currentActor.mergedIntoId || currentActor.recoveryVoidedAt || currentActor.role !== account.role)
           throw new TRPCError({ code: "CONFLICT", message: "Your current authority changed. Reload before editing this slot." });
       }
+      let effectiveRole = account.role;
+      let catalogueActorPrelocked = false;
       if (type === "mutation" && !translationDraftWrite && Object.hasOwn(APPROVAL_OPERATIONS, path)) {
         // Canonical lock order: acquire username-namespace -> User FOR SHARE BEFORE
         // proposalAuthority takes course-catalogue so direct catalogue mutations never
         // invert course-catalogue -> username-namespace / User FOR SHARE.
         if (CATALOGUE_AUTHORITY_OPERATIONS.has(path)) {
-          const { lockUsernameNamespace } =
-            await import("~/server/auth/username");
-          await lockUsernameNamespace(auditedDb);
-          await auditedDb.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
+          if (!approvalScope.getStore()) {
+            const { lockUsernameNamespace } =
+              await import("~/server/auth/username");
+            await lockUsernameNamespace(auditedDb);
+            await auditedDb.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
+          }
+          const liveActor = await auditedDb.user.findUnique({
+            where: { id: session.user.id },
+            select: {
+              role: true,
+              suspendedAt: true,
+              mergedIntoId: true,
+              recoveryVoidedAt: true,
+            },
+          });
+          if (
+            !liveActor ||
+            liveActor.suspendedAt ||
+            liveActor.mergedIntoId ||
+            liveActor.recoveryVoidedAt ||
+            !["ADMIN", "HEAD"].includes(liveActor.role)
+          ) {
+            throw new TRPCError({
+              code: "FORBIDDEN",
+              message: "Admin access required.",
+            });
+          }
+          effectiveRole = liveActor.role;
+          catalogueActorPrelocked = true;
         }
         // Conditional direct authority is re-read inside the application transaction.
         // Its Serializable boundary rejects a concurrent first decision/correction too.
@@ -932,12 +959,13 @@ export const protectedProcedure = t.procedure
             ? { prelockedNamespace: true }
             : undefined,
         );
-        if (!currentAuthority?.directRoles.includes(account.role))
+        if (!currentAuthority?.directRoles.includes(effectiveRole))
           throw new TRPCError({ code: "CONFLICT", message: "The action now requires review. Reload and submit a fresh request." });
       }
       return next({
       ctx: {
         db: auditedDb,
+        catalogueActorPrelocked,
         portalAccess: access,
         account: {
           canTranslate: account.canTranslate,
@@ -946,7 +974,7 @@ export const protectedProcedure = t.procedure
         // infers the `session` as non-nullable
         session: {
           ...session,
-          role: account.role,
+          role: effectiveRole,
           tutorId:
             account.role === "VIEWER" || account.tutorAccessRevoked
               ? null
