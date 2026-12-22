@@ -39,7 +39,7 @@ Thresholds measure code/config churn, not review effort or risk.
 | `code:XL`  | 500–999                 |
 | `code:XXL` | 1,000+                  |
 
-- **Test exclusions:** `test/`, `tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*.browser.*`, `*.integration.*`, `scripts/test-*`, `scripts/smoke-*`.
+- **Test exclusions:** `test/`, `tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*.browser.*`, `*.integration.*`, `scripts/test-*`, `scripts/smoke-*`, `test_*.py`, `*_test.py`.
 - **Documentation exclusions:** `docs/**`, plus `README.md` and `AGENTS.md` at any depth.
 - **Translation exclusions:** `messages/*.json` (contribute to neither `code:` nor `docs:`).
 - **Counted as code/config:** runtime localization code, `prisma/policies/` Markdown inputs, other JSON/Markdown files and lockfiles. Keep exclusions aligned when adding new test or doc paths.
