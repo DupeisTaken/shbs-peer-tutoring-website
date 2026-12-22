@@ -107,6 +107,15 @@ describe("realtime notify bus", () => {
     expect(notificationsForModelMutation("messageOverride", "upsert", [])).toEqual([
       { channel: "shbs_i18n", payload: "override" },
     ]);
+    expect(
+      notificationsForModelMutation("sessionTuteeExcuse", "findMany", []),
+    ).toEqual([]);
+    expect(
+      notificationsForModelMutation("sessionTuteeExcuse", "create", [{}]),
+    ).toEqual([{ channel: "shbs_schedule", payload: "sessionTuteeExcuse" }]);
+    expect(
+      notificationsForModelMutation("sessionTuteeExcuse", "update", [{}]),
+    ).toEqual([{ channel: "shbs_schedule", payload: "sessionTuteeExcuse" }]);
   });
 
   it("deduplicates entries and fans out locally across subscribers without throwing", async () => {

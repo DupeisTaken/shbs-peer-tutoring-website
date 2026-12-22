@@ -132,7 +132,7 @@ const fieldPolicies: Record<string, string> = {
   ApplicationIdentityCorrection:
     "id applicationId revision actorId actorName approvalId appliedUpdatedAt createdAt",
   DisciplinaryCard:
-    "id tuteeId color source reviewStatus reviewedAt reviewedById issuedByTutorId sessionId createdAt updatedAt",
+    "id tuteeId color source reviewStatus reviewedAt reviewedById issuedByTutorId sessionId excuseId createdAt updatedAt",
   Announcement:
     "id title pinned active audienceRestricted createdById createdAt",
   AnnouncementAck: "announcementId userId ackedAt",
@@ -222,7 +222,7 @@ const fieldPolicies: Record<string, string> = {
   ProgramCalendarDay:
     "date endDate schedulingEffect active version updatedAt",
   ProgramSettings:
-    "id timeZone captchaEnabled captchaVersion nameFieldsVersion requireLatinNames requireLatinLegalNames usePreferredNames showAlternateNames offeredGrades emailNotificationsEnabled secondaryEmailBindingEnabled updatedAt",
+    "id timeZone captchaEnabled captchaVersion nameFieldsVersion requireLatinNames requireLatinLegalNames usePreferredNames showAlternateNames offeredGrades emailNotificationsEnabled secondaryEmailBindingEnabled tuteeSessionExcuseCutoffDays tuteeSessionExcuseCutoffTimeEnabled tuteeSessionExcuseCutoffMinutes meetingExcuseCutoffMinutes sessionResponseWindowHours cardAppealWindowSchoolDays subjectDropCooldownDays optOutCooldownDays signupVerificationWindowDays tuteeExcusedAbsencesPerRedCard timingIntervalsVersion updatedAt",
   AcademicProfile:
     "userId status gradeLevel rawGrade schoolYear confirmedAt reconfirmRequired",
   SchoolDeparture:

@@ -23,7 +23,10 @@ import { ensureSessionPlanningWindow } from "~/server/session-planning";
 import { readNextRecruitment } from "~/server/program/next-recruitment";
 import { scheduleProgramRefresh } from "~/server/program/scheduled-refresh";
 import { resetTestDatabase } from "~/test/db-reset";
-import { RECOVERY_EVIDENCE } from "~/lib/recovery-evidence";
+import {
+  RECOVERY_EVIDENCE,
+  recoveryEventPrefix,
+} from "~/lib/recovery-evidence";
 
 beforeEach(async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
@@ -317,6 +320,7 @@ const planningTables = [
   "SessionPlanAssignment",
   "SessionPlanCohort",
   "SessionPlanParticipant",
+  "SessionTuteeExcuse",
   "SessionPlanningSuggestion",
   "SessionPlanningRequest",
   "SessionPlanningOffer",
@@ -757,7 +761,22 @@ it("journals published plans and every negotiation descendant without private de
   });
   const privateEmail = "never-journal-mailbox@example.test",
     privateHash = "never-journal-calendar-token-hash",
-    privateContext = "never-journal-delivery-context";
+    privateContext = "never-journal-delivery-context",
+    privateExcuseReason = "never-journal-excuse-reason",
+    privateExcuseReviewNote = "never-journal-excuse-review-note";
+  await db.sessionTuteeExcuse.create({
+    data: {
+      cohortId: cohort.id,
+      tuteeId: link.tuteeId,
+      submittedById: user.id,
+      status: "APPROVED",
+      isLate: true,
+      reason: privateExcuseReason,
+      reviewedAt: new Date("2026-10-27T08:00:00Z"),
+      reviewedById: user.id,
+      reviewNote: privateExcuseReviewNote,
+    },
+  });
   await db.sessionNotice.create({
     data: {
       dedupeKey: randomUUID(),
@@ -788,6 +807,18 @@ it("journals published plans and every negotiation descendant without private de
   expect(new Set(changes.map((row) => row.entity))).toEqual(
     new Set(planningTables),
   );
+  const excuseChange = changes.find(
+    (row) => row.entity === "SessionTuteeExcuse",
+  );
+  expect(excuseChange?.after).toMatchObject({
+    cohortId: cohort.id,
+    tuteeId: link.tuteeId,
+    submittedById: user.id,
+    status: "APPROVED",
+    isLate: true,
+    reviewedById: user.id,
+    version: 1,
+  });
   const serialized = JSON.stringify(changes, (_key, value: unknown) =>
     typeof value === "bigint" ? String(value) : value,
   );
@@ -795,6 +826,8 @@ it("journals published plans and every negotiation descendant without private de
     privateEmail,
     privateHash,
     privateContext,
+    privateExcuseReason,
+    privateExcuseReviewNote,
     "never-journal-smtp-error",
     "never-journal-request-hash",
   ])
@@ -874,6 +907,272 @@ it("follows a tutor admission's retained tutee alias and then journals subsequen
   expect((await inspectAdmissionRecovery(db, source)).fingerprint).not.toBe(
     before.fingerprint,
   );
+});
+
+it("traces SessionTuteeExcuse writes via recovery_planning_references, excludes private text on INSERT/UPDATE/DELETE, and ignores unrelated cohorts (#1447)", async () => {
+  const source = await admission({ existingStudent: true });
+  await db.tutee.create({
+    data: {
+      id: "excuse-retained-alias",
+      englishName: "Retained excuse learner",
+      status: "ACTIVE",
+    },
+  });
+  await db.tutee.create({
+    data: {
+      id: "excuse-unrelated-tutee",
+      englishName: "Unrelated learner",
+      status: "ACTIVE",
+    },
+  });
+  await db.tutor.create({
+    data: {
+      id: "excuse-independent-tutor",
+      englishName: "Independent excuse tutor",
+      status: "ACTIVE",
+    },
+  });
+  const independentPlan = await db.sessionPlan.create({
+    data: planData("excuse-independent-tutor", "excuse-indep"),
+  });
+  const independentCohort = await db.sessionPlanCohort.create({
+    data: { planId: independentPlan.id, ...cohortData },
+  });
+
+  // Unrelated excuse on an independent tutor's cohort must NOT touch source.actionId
+  await db.sessionTuteeExcuse.create({
+    data: {
+      cohortId: independentCohort.id,
+      tuteeId: "excuse-unrelated-tutee",
+      submittedById: "admin",
+      status: "EXCUSED",
+      reason: "UNRELATED PRIVATE REASON",
+    },
+  });
+  expect(
+    await db.recoveryChange.count({
+      where: { actionId: source.actionId, entity: "SessionTuteeExcuse" },
+    }),
+  ).toBe(0);
+  expect(await inspectAdmissionRecovery(db, source)).toMatchObject({
+    coverage: "COMPLETE",
+    websiteEligible: true,
+  });
+
+  // Link retained tutee alias after verifying unrelated excuse isolation
+  await db.studentProfileOwnership.create({
+    data: { tuteeId: "excuse-retained-alias", userId: "prior-user" },
+  });
+  const beforeExcuse = await inspectAdmissionRecovery(db, source);
+
+  // Excuse by the admitted tutor's retained tutee alias on an independent plan traces via recovery_planning_references
+  const reasonCreate = "PRIVATE EXCUSE CREATE REASON SENTINEL";
+  const reasonUpdate = "PRIVATE EXCUSE UPDATE REASON SENTINEL";
+  const reviewNoteUpdate = "PRIVATE EXCUSE REVIEW NOTE SENTINEL";
+  const excuse = await db.sessionTuteeExcuse.create({
+    data: {
+      cohortId: independentCohort.id,
+      tuteeId: "excuse-retained-alias",
+      submittedById: "admin",
+      status: "PENDING_TUTOR",
+      isLate: true,
+      reason: reasonCreate,
+    },
+  });
+
+  const refs = await db.$queryRaw<Array<{ entity: string; record_id: string }>>`
+    SELECT entity, record_id
+    FROM public.recovery_planning_references(
+      'SessionTuteeExcuse',
+      (SELECT to_jsonb(e) FROM "SessionTuteeExcuse" e WHERE e.id = ${excuse.id})
+    )
+    ORDER BY entity, record_id
+  `;
+  expect(refs).toEqual(
+    expect.arrayContaining([
+      { entity: "SessionPlan", record_id: independentPlan.id },
+      { entity: "Tutor", record_id: "excuse-independent-tutor" },
+      { entity: "Tutee", record_id: "excuse-retained-alias" },
+      { entity: "User", record_id: "prior-user" },
+      { entity: "User", record_id: "admin" },
+    ]),
+  );
+
+  expect(
+    await db.recoveryTrackedEntity.count({
+      where: {
+        actionId: source.actionId,
+        entity: "SessionPlan",
+        recordId: independentPlan.id,
+      },
+    }),
+  ).toBe(1);
+
+  const reviewedAt = new Date("2026-10-28T09:15:00Z");
+  const cancelledAt = new Date("2026-10-28T10:30:00Z");
+  const adminAlertedAt = new Date("2026-10-28T11:00:00Z");
+  await db.sessionTuteeExcuse.update({
+    where: { id: excuse.id },
+    data: {
+      status: "APPROVED",
+      reason: reasonUpdate,
+      reviewedAt,
+      reviewedById: "admin",
+      reviewNote: reviewNoteUpdate,
+      cancelledAt,
+      adminAlertedAt,
+      version: { increment: 1 },
+    },
+  });
+  await db.sessionTuteeExcuse.delete({ where: { id: excuse.id } });
+
+  const excuseChanges = await db.recoveryChange.findMany({
+    where: { actionId: source.actionId, entity: "SessionTuteeExcuse" },
+    orderBy: { id: "asc" },
+  });
+  expect(excuseChanges.map((row) => row.operation)).toEqual([
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+  ]);
+  const [inserted, updated, deleted] = excuseChanges;
+  expect(inserted?.after).toMatchObject({
+    id: excuse.id,
+    cohortId: independentCohort.id,
+    tuteeId: "excuse-retained-alias",
+    submittedById: "admin",
+    status: "PENDING_TUTOR",
+    isLate: true,
+    reviewedAt: null,
+    reviewedById: null,
+    cancelledAt: null,
+    adminAlertedAt: null,
+    version: 1,
+  });
+  expect(updated?.after).toMatchObject({
+    id: excuse.id,
+    cohortId: independentCohort.id,
+    tuteeId: "excuse-retained-alias",
+    submittedById: "admin",
+    status: "APPROVED",
+    isLate: true,
+    reviewedById: "admin",
+    version: 2,
+  });
+  expect((updated?.after as Record<string, unknown>).submittedAt).toEqual(
+    expect.any(String),
+  );
+  expect((updated?.after as Record<string, unknown>).reviewedAt).toEqual(
+    expect.any(String),
+  );
+  expect((updated?.after as Record<string, unknown>).cancelledAt).toEqual(
+    expect.any(String),
+  );
+  expect((updated?.after as Record<string, unknown>).adminAlertedAt).toEqual(
+    expect.any(String),
+  );
+  expect((updated?.after as Record<string, unknown>).updatedAt).toEqual(
+    expect.any(String),
+  );
+  expect(deleted?.before).toMatchObject({
+    id: excuse.id,
+    status: "APPROVED",
+    version: 2,
+  });
+  expect(deleted?.after).toBeNull();
+  for (const row of excuseChanges) {
+    for (const snapshot of [row.before, row.after]) {
+      if (snapshot && typeof snapshot === "object") {
+        expect(snapshot).not.toHaveProperty("reason");
+        expect(snapshot).not.toHaveProperty("reviewNote");
+      }
+    }
+  }
+  const serialized = JSON.stringify(excuseChanges, (_key, value: unknown) =>
+    typeof value === "bigint" ? String(value) : value,
+  );
+  for (const sentinel of [reasonCreate, reasonUpdate, reviewNoteUpdate]) {
+    expect(serialized).not.toContain(sentinel);
+  }
+
+  const blocked = await inspectAdmissionRecovery(db, source);
+  expect(blocked.fingerprint).not.toBe(beforeExcuse.fingerprint);
+  expect(blocked).toMatchObject({
+    coverage: "UNKNOWN",
+    websiteEligible: false,
+  });
+  expect(blocked.blockers).toContain(recoveryEventPrefix + "UNSUPPORTED.");
+});
+
+it("baselines pre-trigger SessionTuteeExcuse rows idempotently without leaking private text (#1447)", async () => {
+  const baselineSource = await admission();
+  const baselineTutee = await db.tutee.create({
+    data: {
+      id: "excuse-baseline-tutee",
+      englishName: "Baseline excuse learner",
+      status: "ACTIVE",
+    },
+  });
+  const baselineExcuse = await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('shbs.recovery_compensating',${baselineSource.actionId},true)`;
+    const plan = await tx.sessionPlan.create({
+      data: {
+        ...planData(baselineSource.tutorId, "excuse-baseline"),
+        cohorts: { create: cohortData },
+      },
+      include: { cohorts: true },
+    });
+    return tx.sessionTuteeExcuse.create({
+      data: {
+        cohortId: plan.cohorts[0]!.id,
+        tuteeId: baselineTutee.id,
+        submittedById: "admin",
+        status: "EXCUSED",
+        isLate: false,
+        reason: "NEVER BASELINE PRIVATE REASON",
+        reviewNote: "NEVER BASELINE PRIVATE REVIEW NOTE",
+      },
+    });
+  });
+  expect((await inspectAdmissionRecovery(db, baselineSource)).coverage).toBe(
+    "COMPLETE",
+  );
+  await db.$executeRaw`SELECT recovery_register_planning_baseline()`;
+  const baselineChanges = await db.recoveryChange.findMany({
+    where: {
+      actionId: baselineSource.actionId,
+      entity: "SessionTuteeExcuse",
+      operation: "BASELINE",
+    },
+  });
+  expect(baselineChanges).toHaveLength(1);
+  expect(baselineChanges[0]?.after).toMatchObject({
+    id: baselineExcuse.id,
+    tuteeId: baselineTutee.id,
+    status: "EXCUSED",
+    isLate: false,
+  });
+  expect(baselineChanges[0]?.after).not.toHaveProperty("reason");
+  expect(baselineChanges[0]?.after).not.toHaveProperty("reviewNote");
+  const baselineSerialized = JSON.stringify(
+    baselineChanges,
+    (_key, value: unknown) => (typeof value === "bigint" ? String(value) : value),
+  );
+  expect(baselineSerialized).not.toContain("NEVER BASELINE PRIVATE REASON");
+  expect(baselineSerialized).not.toContain("NEVER BASELINE PRIVATE REVIEW NOTE");
+  expect((await inspectAdmissionRecovery(db, baselineSource)).coverage).toBe(
+    "UNKNOWN",
+  );
+  await db.$executeRaw`SELECT recovery_register_planning_baseline()`;
+  expect(
+    await db.recoveryChange.count({
+      where: {
+        actionId: baselineSource.actionId,
+        entity: "SessionTuteeExcuse",
+        operation: "BASELINE",
+      },
+    }),
+  ).toBe(1);
 });
 
 it("baselines pre-trigger related plans idempotently without inventing historical event order", async () => {

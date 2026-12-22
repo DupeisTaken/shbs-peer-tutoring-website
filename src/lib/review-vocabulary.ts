@@ -194,8 +194,14 @@ const privateIdentityFields: Readonly<Record<string, readonly string[]>> = {
     "cleared",
   ],
 };
-const privateIdentityField = (entity: string | undefined, field: string) =>
-  !!entity && Object.hasOwn(privateIdentityFields, entity) && privateIdentityFields[entity]!.includes(field);
+export const isPrivateIdentityField = (
+  entity: string | undefined,
+  field: string,
+) =>
+  !!entity &&
+  Object.hasOwn(privateIdentityFields, entity) &&
+  privateIdentityFields[entity]!.includes(field);
+const privateIdentityField = isPrivateIdentityField;
 
 /** Fully-qualified message keys are shared by audit and approval readers. Only
  * explicit schema fields/enums receive meaning; user-authored text stays literal. */
