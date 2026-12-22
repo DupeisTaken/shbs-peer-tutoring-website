@@ -3,6 +3,7 @@ import {
   canSelfExcuseBeforeCutoff,
   classifyTuteeExcuseSubmission,
   formatExcuseAutoRedCardReason,
+  isStaffReviewedAutoExcuseCard,
   parseExcuseAutoRedCardReason,
   planExcuseAutoRedCard,
   resolveLocalWallClockToUtc,
@@ -563,6 +564,115 @@ describe("excuse auto red-card award & revocation engine (#1373, #1388, #1392)",
         threshold: 3,
         disciplineEnabled: true,
         existingAutoExcuseCards: [legacyCard, overturnedAt9],
+      }),
+    ).toEqual({
+      nextExcusedCount: 6,
+      shouldAwardRedCard: true,
+      excusesUntilNextRedCard: 1,
+    });
+  });
+
+  it("#1426 treats historical reviewedById === null cards with a REJECTED StudentAppeal as staff-reviewed and counts them in milestone slot accounting", () => {
+    const historicalRejectedAt6 = makeCard({
+      id: "card-hist-6",
+      excuseId: "E6",
+      reviewStatus: "VALID",
+      reviewedById: null,
+      hasRejectedAppeal: true,
+      reason: formatExcuseAutoRedCardReason(6, 3),
+      createdAt: t2,
+    });
+    const unreviewedAt3 = makeCard({
+      id: "card-3",
+      excuseId: "E3",
+      reviewStatus: "VALID",
+      reviewedById: null,
+      hasRejectedAppeal: false,
+      reason: formatExcuseAutoRedCardReason(3, 3),
+      createdAt: t1,
+    });
+
+    expect(isStaffReviewedAutoExcuseCard(historicalRejectedAt6)).toBe(true);
+    expect(isStaffReviewedAutoExcuseCard(unreviewedAt3)).toBe(false);
+
+    // Never invalidated when count drops below milestone or when threshold is disabled (0).
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 5,
+        threshold: 3,
+        validAutoExcuseCards: [historicalRejectedAt6],
+        revokedExcuseId: "E6",
+      }),
+    ).toEqual([]);
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 0,
+        threshold: 0,
+        validAutoExcuseCards: [historicalRejectedAt6],
+        revokedExcuseId: "E6",
+      }),
+    ).toEqual([]);
+
+    // Constant threshold 3: future on-grid rejected-appeal card at 6 preserves unreviewed card at 3 when count drops 6 -> 5.
+    expect(
+      selectAutoExcuseCardsToInvalidateOnRevocation({
+        remainingExcusedCount: 5,
+        threshold: 3,
+        validAutoExcuseCards: [unreviewedAt3, historicalRejectedAt6],
+        revokedExcuseId: "E6",
+      }),
+    ).toEqual([]);
+
+    // Raised threshold 3 -> 5: off-grid historical rejected-appeal card at 6 (6 % 5 !== 0)
+    // consumes the 1 slot at remaining = 5 and remaining = 6, matching explicit staffReviewedValidCards.
+    for (const remainingExcusedCount of [6, 5]) {
+      expect(
+        selectAutoExcuseCardsToInvalidateOnRevocation({
+          remainingExcusedCount,
+          threshold: 5,
+          validAutoExcuseCards: [unreviewedAt3, historicalRejectedAt6],
+          revokedExcuseId: "E7",
+        }),
+      ).toEqual(["card-3"]);
+      expect(
+        selectAutoExcuseCardsToInvalidateOnRevocation({
+          remainingExcusedCount,
+          threshold: 5,
+          validAutoExcuseCards: [unreviewedAt3],
+          staffReviewedValidCards: [{ reason: historicalRejectedAt6.reason }],
+          revokedExcuseId: "E7",
+        }),
+      ).toEqual(["card-3"]);
+    }
+
+    // Re-crossing 5 -> 6 does not double-award milestone 6.
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 5,
+        threshold: 3,
+        disciplineEnabled: true,
+        existingAutoExcuseCards: [historicalRejectedAt6],
+      }),
+    ).toEqual({
+      nextExcusedCount: 6,
+      shouldAwardRedCard: false,
+      excusesUntilNextRedCard: 4,
+    });
+
+    // An already-INVALID card with reviewedById === null and hasRejectedAppeal === true
+    // (wrongly system-invalidated before #1426) must NOT be misclassified as staff-overturned.
+    const wronglyInvalidatedHistorical: AutoExcuseCardSnapshot = {
+      ...historicalRejectedAt6,
+      reviewStatus: "INVALID",
+      reviewedById: null,
+      hasRejectedAppeal: true,
+    };
+    expect(
+      planExcuseAutoRedCard({
+        previousExcusedCount: 5,
+        threshold: 3,
+        disciplineEnabled: true,
+        existingAutoExcuseCards: [wronglyInvalidatedHistorical],
       }),
     ).toEqual({
       nextExcusedCount: 6,

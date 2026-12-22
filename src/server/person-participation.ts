@@ -6,6 +6,7 @@ import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "./
 import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { lockCatalogue } from "./qualifications";
+import { assignmentRoster } from "~/lib/session-planning";
 import { lockSessionPlanning } from "./session-planning";
 import { allocateRoom, allocationData } from "./room-allocation";
 import { assertTutorScheduleCohortAvailable } from "./tutor-scheduling";
@@ -369,7 +370,13 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
       for (const participant of published.participants.filter((row) => row.status === "SCHEDULED")) {
         const currentId = current.participantExecutions.find((row) => row.participantId === participant.id)?.tuteeId ?? participant.tuteeId;
         if (input.tuteeIds.includes(currentId)) {
-          const originalPairingIds = published.assignments.filter((row) => z.array(z.string()).parse(row.tuteeIds).includes(participant.tuteeId) || published.continuationMembers.some((member) => member.pairingId === row.pairingId && member.tuteeId === participant.tuteeId && !member.releasedAt)).map((row) => previousAssignments.get(row.pairingId) ?? row.pairingId);
+          const originalPairingIds = published.assignments
+            .filter((row) =>
+              assignmentRoster(published, row).includes(participant.tuteeId),
+            )
+            .map(
+              (row) => previousAssignments.get(row.pairingId) ?? row.pairingId,
+            );
           const sourceSurveyIds = [...new Set(current.requestAssignments.filter((binding) => binding.tuteeId === currentId && originalPairingIds.includes(binding.pairingId)).map((binding) => binding.surveyId))].sort();
           await tx.sessionParticipantExecution.upsert({ where: { participantId: participant.id }, create: { participantId: participant.id, tuteeId: tutee(currentId), sourceSurveyIds, receiptId: input.operationId }, update: { tuteeId: tutee(currentId), revision: { increment: 1 }, receiptId: input.operationId } });
         }

@@ -36,6 +36,9 @@ vi.mock("~/server/notifications/create", () => ({
 }));
 
 import { createCallerFactory, createTRPCRouter } from "~/server/api/trpc";
+import { formatExcuseAutoRedCardReason } from "~/lib/tutee-excuse";
+import { reconcileExcuseAutoRedCardOnRevocation } from "~/server/session-planning/tutee-excuse";
+import type { TransactionDb } from "~/server/transactions";
 import { studentRouter } from "./student";
 
 const createStudentCaller = createCallerFactory(
@@ -79,6 +82,11 @@ const HEAD_ACCOUNT = {
 function makeAppealHarness(options: {
   cardReviewStatus: "PENDING" | "VALID" | "INVALID";
   appealState?: "PENDING" | "UPHELD" | "REJECTED";
+  reviewedById?: string | null;
+  reviewedAt?: Date | null;
+  reviewNote?: string | null;
+  excuseId?: string | null;
+  cardReason?: string;
 }) {
   const appealUpdatedAt = new Date("2026-10-10T10:00:00.000Z");
   const priorReviewedAt = new Date("2026-10-11T08:00:00.000Z");
@@ -88,14 +96,27 @@ function makeAppealHarness(options: {
     tuteeId: "tutee-1",
     color: "RED" as const,
     source: "AUTO" as const,
-    reason: "Unexcused absence",
+    reason: options.cardReason ?? "Unexcused absence",
+    excuseId: options.excuseId ?? null,
     reviewStatus: options.cardReviewStatus,
     reviewNote:
-      options.cardReviewStatus === "INVALID"
-        ? "Previously invalidated by attendance correction"
-        : null,
-    reviewedAt: options.cardReviewStatus === "INVALID" ? priorReviewedAt : null,
-    reviewedById: options.cardReviewStatus === "INVALID" ? "admin-prior" : null,
+      options.reviewNote !== undefined
+        ? options.reviewNote
+        : options.cardReviewStatus === "INVALID"
+          ? "Previously invalidated by attendance correction"
+          : null,
+    reviewedAt:
+      options.reviewedAt !== undefined
+        ? options.reviewedAt
+        : options.cardReviewStatus === "INVALID"
+          ? priorReviewedAt
+          : null,
+    reviewedById:
+      options.reviewedById !== undefined
+        ? options.reviewedById
+        : options.cardReviewStatus === "INVALID"
+          ? "admin-prior"
+          : null,
     createdAt: new Date("2026-10-08T01:00:00.000Z"),
     updatedAt: priorReviewedAt,
   };
@@ -120,13 +141,17 @@ function makeAppealHarness(options: {
       findUnique: vi.fn(async () => ({
         id: "program",
         timeZone: "Asia/Shanghai",
+        tuteeExcusedAbsencesPerRedCard: 3,
       })),
     },
     programFeature: {
       findUnique: vi.fn(async () => ({ key: "DISCIPLINE", enabled: true })),
       findMany: vi.fn(async () => [{ key: "DISCIPLINE", enabled: true }]),
     },
-    participantConsolidation: { findUnique: vi.fn(async () => null) },
+    participantConsolidation: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+    },
     studentProfileOwnership: { findUnique: vi.fn(async () => null) },
     historyRowOwnership: { findUnique: vi.fn(async () => null) },
     personCombineReceipt: { findMany: vi.fn(async () => []) },
@@ -134,6 +159,8 @@ function makeAppealHarness(options: {
     personParticipationTransferReceipt: { findMany: vi.fn(async () => []) },
     personHistoryCorrectionReceipt: { findMany: vi.fn(async () => []) },
     studentSurvey: { findUnique: vi.fn(async () => null) },
+    sessionTuteeExcuse: { findMany: vi.fn(async () => []) },
+    sessionTutee: { findMany: vi.fn(async () => []) },
     tutee: {
       findUnique: vi.fn(async () => ({ id: "tutee-1" })),
       findUniqueOrThrow: vi.fn(async () => ({
@@ -168,11 +195,110 @@ function makeAppealHarness(options: {
     },
     studentAppeal: {
       findUniqueOrThrow: vi.fn(async () => ({ ...appealRow })),
-      updateMany: vi.fn(async () => ({ count: 1 })),
+      findMany: vi.fn(
+        async ({
+          where,
+        }: {
+          where?: { cardId?: { in?: string[] }; state?: string };
+        }) => {
+          if (
+            where?.state &&
+            appealRow.state !== where.state
+          ) {
+            return [];
+          }
+          if (
+            where?.cardId?.in &&
+            !where.cardId.in.includes(appealRow.cardId)
+          ) {
+            return [];
+          }
+          return [{ ...appealRow }];
+        },
+      ),
+      updateMany: vi.fn(
+        async ({
+          data,
+        }: {
+          where: Record<string, unknown>;
+          data: Partial<typeof appealRow>;
+        }) => {
+          Object.assign(appealRow, data);
+          return { count: 1 };
+        },
+      ),
     },
     disciplinaryCard: {
       findUniqueOrThrow: vi.fn(async () => ({ ...cardRow })),
-      update: vi.fn(async () => ({ ...cardRow })),
+      findMany: vi.fn(
+        async ({ where }: { where: Record<string, unknown> }) => {
+          if (
+            typeof where.reviewStatus === "string" &&
+            cardRow.reviewStatus !== where.reviewStatus
+          ) {
+            return [];
+          }
+          if ("reviewedById" in where) {
+            const cond = where.reviewedById;
+            if (cond === null && cardRow.reviewedById !== null) return [];
+            if (
+              cond &&
+              typeof cond === "object" &&
+              "not" in cond &&
+              cond.not === null &&
+              cardRow.reviewedById === null
+            ) {
+              return [];
+            }
+          }
+          if (
+            where.excuseId &&
+            typeof where.excuseId === "object" &&
+            "not" in where.excuseId &&
+            cardRow.excuseId === null
+          ) {
+            return [];
+          }
+          return [{ ...cardRow }];
+        },
+      ),
+      update: vi.fn(
+        async ({ data }: { data: Partial<typeof cardRow> }) => {
+          Object.assign(cardRow, data);
+          return { ...cardRow };
+        },
+      ),
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: {
+            id?: string | { in?: string[] };
+            reviewStatus?: string;
+            reviewedById?: null;
+          };
+          data: Partial<typeof cardRow>;
+        }) => {
+          const matchesId =
+            where.id === undefined ||
+            (typeof where.id === "string"
+              ? cardRow.id === where.id
+              : (where.id.in ?? []).includes(cardRow.id));
+          if (!matchesId) return { count: 0 };
+          if (
+            where.reviewStatus !== undefined &&
+            cardRow.reviewStatus !== where.reviewStatus
+          ) {
+            return { count: 0 };
+          }
+          if ("reviewedById" in where && where.reviewedById === null && cardRow.reviewedById !== null) {
+            return { count: 0 };
+          }
+          Object.assign(cardRow, data);
+          return { count: 1 };
+        },
+      ),
     },
     auditLog: {
       create: vi.fn(async () => ({ id: "audit-1" })),
@@ -189,7 +315,7 @@ function makeAppealHarness(options: {
     session: HEAD_SESSION,
   }).student;
 
-  return { caller, client, appealUpdatedAt };
+  return { caller, client, appealUpdatedAt, cardRow, appealRow, priorReviewedAt };
 }
 
 beforeEach(() => {
@@ -307,6 +433,22 @@ describe("#1107 student.decideAppeal guards against already-INVALID disciplinary
       }),
     ).resolves.toEqual({ ok: true });
     expect(reject.client.disciplinaryCard.update).not.toHaveBeenCalled();
+    expect(reject.client.disciplinaryCard.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "card-1",
+        reviewStatus: "VALID",
+        reviewedById: null,
+      },
+      data: {
+        reviewedById: "head-1",
+        reviewedAt: expect.any(Date) as Date,
+        reviewNote: "Absence was unexcused",
+      },
+    });
+    expect(withAutomaticRecoveryCheckpointMock).not.toHaveBeenCalled();
+    expect(syncPunishmentRemovalMock).not.toHaveBeenCalled();
+    expect(reject.cardRow.reviewStatus).toBe("VALID");
+    expect(reject.cardRow.reviewedById).toBe("head-1");
     expect(notifyUsersMock).toHaveBeenCalledWith(
       ["student-user-1"],
       expect.objectContaining({
@@ -339,5 +481,145 @@ describe("#1107 student.decideAppeal guards against already-INVALID disciplinary
     });
 
     expect(client.studentAppeal.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("#1426 student.decideAppeal rejection stamps staff review without clobbering prior reviewers", () => {
+  it("stamps reviewedById on an auto-excuse VALID RED card on overturn:false so later excuse cancellation or PRESENT override cannot auto-invalidate it", async () => {
+    const harness = makeAppealHarness({
+      cardReviewStatus: "VALID",
+      excuseId: "excuse-3",
+      cardReason: formatExcuseAutoRedCardReason(3, 3),
+    });
+
+    await expect(
+      harness.caller.decideAppeal({
+        id: "appeal-1",
+        overturn: false,
+        reason: "Repeated excused absences upheld",
+        expectedUpdatedAt: harness.appealUpdatedAt,
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    expect(harness.appealRow.state).toBe("REJECTED");
+    expect(harness.cardRow.reviewStatus).toBe("VALID");
+    expect(harness.cardRow.reviewedById).toBe("head-1");
+    expect(harness.cardRow.reviewedAt).toBeInstanceOf(Date);
+    expect(harness.cardRow.reviewNote).toBe("Repeated excused absences upheld");
+
+    // Subsequent excuse cancellation / PRESENT attendance override (remaining = 2 < 3)
+    // must NOT auto-invalidate the staff-upheld card.
+    const invalidated = await reconcileExcuseAutoRedCardOnRevocation(
+      harness.client as unknown as TransactionDb,
+      {
+        tuteeId: "tutee-1",
+        revokedExcuseId: "excuse-3",
+        reason: "Tutee attended session.",
+        now: new Date("2026-10-12T10:00:00.000Z"),
+        excludeCohortId: "cohort-3",
+      },
+    );
+    expect(invalidated).toBe(0);
+    expect(harness.cardRow.reviewStatus).toBe("VALID");
+    expect(harness.cardRow.reviewedById).toBe("head-1");
+  });
+
+  it("never clobbers existing reviewedById/reviewedAt/reviewNote when rejecting an appeal on an already staff-reviewed VALID card", async () => {
+    const existingReviewedAt = new Date("2026-10-08T12:00:00.000Z");
+    const harness = makeAppealHarness({
+      cardReviewStatus: "VALID",
+      reviewedById: "admin-prior",
+      reviewedAt: existingReviewedAt,
+      reviewNote: "Original staff review note",
+    });
+
+    await expect(
+      harness.caller.decideAppeal({
+        id: "appeal-1",
+        overturn: false,
+        reason: "Second reviewer declined appeal",
+        expectedUpdatedAt: harness.appealUpdatedAt,
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    expect(harness.client.disciplinaryCard.update).not.toHaveBeenCalled();
+    expect(harness.client.disciplinaryCard.updateMany).not.toHaveBeenCalled();
+    expect(harness.cardRow.reviewedById).toBe("admin-prior");
+    expect(harness.cardRow.reviewedAt).toEqual(existingReviewedAt);
+    expect(harness.cardRow.reviewNote).toBe("Original staff review note");
+  });
+
+  it("preserves prior reviewNote/reviewedAt if already present on an unreviewed VALID card while stamping reviewedById", async () => {
+    const priorTimestamp = new Date("2026-10-08T09:00:00.000Z");
+    const harness = makeAppealHarness({
+      cardReviewStatus: "VALID",
+      reviewedById: null,
+      reviewedAt: priorTimestamp,
+      reviewNote: "Existing system note",
+    });
+
+    await expect(
+      harness.caller.decideAppeal({
+        id: "appeal-1",
+        overturn: false,
+        reason: "Appeal declined",
+        expectedUpdatedAt: harness.appealUpdatedAt,
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    expect(harness.cardRow.reviewedById).toBe("head-1");
+    expect(harness.cardRow.reviewedAt).toEqual(priorTimestamp);
+    expect(harness.cardRow.reviewNote).toBe("Existing system note");
+  });
+
+  it("does not stamp reviewedById when rejecting an appeal on a PENDING card", async () => {
+    const harness = makeAppealHarness({
+      cardReviewStatus: "PENDING",
+      reviewedById: null,
+    });
+
+    await expect(
+      harness.caller.decideAppeal({
+        id: "appeal-1",
+        overturn: false,
+        reason: "Declined while card is still pending review",
+        expectedUpdatedAt: harness.appealUpdatedAt,
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    expect(harness.client.disciplinaryCard.update).not.toHaveBeenCalled();
+    expect(harness.client.disciplinaryCard.updateMany).not.toHaveBeenCalled();
+    expect(harness.cardRow.reviewStatus).toBe("PENDING");
+    expect(harness.cardRow.reviewedById).toBeNull();
+  });
+
+  it("throws CONFLICT if the card changes concurrently before the staff-review stamp commits", async () => {
+    const harness = makeAppealHarness({
+      cardReviewStatus: "VALID",
+      reviewedById: null,
+    });
+    harness.client.disciplinaryCard.updateMany.mockResolvedValueOnce({
+      count: 0,
+    });
+
+    await expect(
+      harness.caller.decideAppeal({
+        id: "appeal-1",
+        overturn: false,
+        reason: "Appeal declined",
+        expectedUpdatedAt: harness.appealUpdatedAt,
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: expect.stringContaining("changed while reviewing") as string,
+    });
+    expect(harness.client.auditLog.create).not.toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          entity: "StudentAppeal",
+        }) as unknown,
+      }),
+    );
+    expect(notifyUsersMock).not.toHaveBeenCalled();
   });
 });

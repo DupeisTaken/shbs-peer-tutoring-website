@@ -16,6 +16,7 @@ import {
   type AttendanceSubmissionWarning,
 } from "~/server/session-planning";
 import {
+  assignmentRoster,
   UNUSUAL_SESSION_DURATION_MAX_MIN,
   nextRecurringEffectiveDate,
 } from "~/lib/session-planning";
@@ -1009,12 +1010,7 @@ export const tutorRouter = createTRPCRouter({
         ? planned.participants.filter((person) => person.status === "SCHEDULED")
         : [];
       const plannedAssignments = planned?.plan.assignments.filter((row) =>
-        [
-          ...(Array.isArray(row.tuteeIds) ? row.tuteeIds : []),
-          ...planned.plan.continuationMembers
-            .filter((member) => member.pairingId === row.pairingId)
-            .map((member) => member.tuteeId),
-        ].some((id) =>
+        assignmentRoster(planned.plan, row, planned.startsAt).some((id) =>
           plannedActiveParticipants.some((person) => person.tuteeId === id),
         ),
       );
@@ -1105,8 +1101,6 @@ export const tutorRouter = createTRPCRouter({
       ) {
         warnings.add("unusual_duration");
       }
-
-      const merged = ordered.length > 1;
 
       // Where the block ran: online (no room) or a physical room (defaults to the primary
       // pairing's assigned room when held; omitted when no actual session occurred).
@@ -1322,6 +1316,13 @@ export const tutorRouter = createTRPCRouter({
               });
             }
           }
+          // `prelocked = true` skips row locks inside `sourceIsCurrent` so no
+          // Tutor/Tutee/Pairing/PairingTutee row locks are acquired after `tutee:*`
+          // or legacy `Tutee FOR UPDATE`; the held schedule/planning advisory locks
+          // serialize all source roster/lifecycle writers (only `Pairing.subject`
+          // renames under `course-catalogue` can run concurrently when discipline
+          // pre-lock is off, which is benign since `sourceIsCurrent` only feeds
+          // the advisory `source_changed` warning).
           const plannedContext = input.cohortId
             ? await sessionAttendanceContext(
                 tx,
@@ -1335,6 +1336,13 @@ export const tutorRouter = createTRPCRouter({
             : null;
           if (plannedContext) {
             for (const code of plannedContext.warnings) warnings.add(code);
+            if (!plannedContext.pairingIds.includes(input.pairingId)) {
+              throw new TRPCError({
+                code: "CONFLICT",
+                message:
+                  "This dated session's active subjects changed. Reload the session before submitting attendance.",
+              });
+            }
             if (
               plannedContext.date !== dateKey ||
               plannedContext.primaryPairingId !== input.pairingId ||
@@ -1344,8 +1352,13 @@ export const tutorRouter = createTRPCRouter({
               warnings.add("session_date_mismatch");
             }
           }
+          const activeOrdered = plannedContext
+            ? ordered.filter((p) => plannedContext.pairingIds.includes(p.id))
+            : ordered;
+          const activePairingIds = activeOrdered.map((p) => p.id);
+          const effectiveMerged = activeOrdered.length > 1;
           const currentMembers = await tx.pairing.findMany({
-            where: { id: { in: allPairingIds }, tutorId },
+            where: { id: { in: activePairingIds }, tutorId },
             include: {
               tutees: {
                 select: { tuteeId: true, tutee: { select: { status: true } } },
@@ -1508,7 +1521,7 @@ export const tutorRouter = createTRPCRouter({
           let overlapDetail: string | null = null;
           const dayStart = new Date(`${dateKey}T00:00:00Z`);
           const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
-          const submittedPairingIds = ordered.map((member) => member.id);
+          const submittedPairingIds = activeOrdered.map((member) => member.id);
           const sameCohortFilter = plannedContext
             ? {
                 OR: [
@@ -1838,6 +1851,7 @@ export const tutorRouter = createTRPCRouter({
                     excuse.cohort.plan.assignments,
                     subjectTuteeIds,
                     excuse.cohort.plan.continuationMembers,
+                    excuse.cohort.startsAt,
                   ).join(" + ") || "Tutoring";
                 const whenEn = notificationInstant(
                   excuse.cohort.startsAt,
@@ -1909,7 +1923,7 @@ export const tutorRouter = createTRPCRouter({
             warnings.size > 0 && (noActualSession || computed.durationMin >= 5);
           const sessionIds: string[] = [];
           let primaryId = "";
-          for (const [i, p] of ordered.entries()) {
+          for (const [i, p] of activeOrdered.entries()) {
             const isPrimary = i === 0;
             const roster = rosterByPairing.get(p.id) ?? new Set<string>();
             const rows = effectiveTuteeRows.filter(
@@ -1975,7 +1989,7 @@ export const tutorRouter = createTRPCRouter({
           // Link merged siblings under the primary session's id as the group key.
           if (plannedContext)
             await markSessionCohortRecorded(tx, plannedContext.cohortId);
-          if (merged) {
+          if (effectiveMerged) {
             await tx.session.updateMany({
               where: { id: { in: sessionIds } },
               data: { mergeGroupId: primaryId },
