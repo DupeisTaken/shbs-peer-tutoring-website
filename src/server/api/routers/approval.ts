@@ -32,6 +32,7 @@ import {
   proposalTargets,
   proposalAuthority,
   canRequestProposal,
+  TRANSLATION_DESTINATION_APPROVAL_OPERATIONS,
 } from "~/server/approvals";
 import {
   APPROVAL_OPERATIONS,
@@ -316,6 +317,7 @@ const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "admin.decideCrewRequest",
   "admin.setApplicationStatus",
   "admin.assignInterviewers",
+  "tutor.decideInterview",
   "admin.reviewCard",
   "admin.decideSessionFlag",
   "admin.undoAudit",
@@ -1036,11 +1038,12 @@ export async function resolveApprovalProfileLockIds(
       );
     }
   } else if (operation === "tutor.decideInterview") {
-    // reconcileApplication unconditionally pre-locks promotion profiles for both accept and reject.
+    // Include both promotion candidates AND promoted/grant tutor owners so accept
+    // and revocation replay match reconcileApplicationPrelocked's full fence.
     const applicationId = extractPayloadString(payload, "applicationId");
     if (applicationId) {
       resolvedProfileIds.push(
-        ...(await resolveApplicationPromotionProfileLockIds(tx, applicationId)),
+        ...(await resolveApplicationReconcileProfileLockIds(tx, applicationId)),
       );
     }
   } else if (operation === "admin.decideSessionFlag") {
@@ -1633,9 +1636,15 @@ export const approvalRouter = createTRPCRouter({
                         initial.operation,
                       );
                       if (settingLockKey) await lockEntity(tx, settingLockKey);
-                      // Translation review race tests hold translation:destinations before updating
-                      // reviewer/requester User rows; match N -> D -> account-profile -> User lock order.
-                      if (initial.operation === "translationReview.decide")
+                      // Direct translation/CMS/i18n writers hold translation:destinations immediately
+                      // after identity:username-namespace and before any account-profile:*, User row,
+                      // home:images, home:layout:*, or i18n:languages lock; match that order before
+                      // profile/User/approval locks.
+                      if (
+                        TRANSLATION_DESTINATION_APPROVAL_OPERATIONS.has(
+                          initial.operation,
+                        )
+                      )
                         await lockEntity(tx, "translation:destinations");
                       // Match direct leadership/suspension/appeal lock order:
                       // program:leadership precedes account-profile:* and User row locks.
@@ -1677,7 +1686,12 @@ export const approvalRouter = createTRPCRouter({
                       // approval:${id} and before reading currentReviewer, preventing TOCTOU
                       // against concurrent ReadCommitted demotion/suspension/head-transfer writers.
                       await lockUsernameNamespace(tx);
-                      if (initial?.operation === "translationReview.decide")
+                      if (
+                        initial &&
+                        TRANSLATION_DESTINATION_APPROVAL_OPERATIONS.has(
+                          initial.operation,
+                        )
+                      )
                         await lockEntity(tx, "translation:destinations");
                       await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${ctx.session.user.id} FOR SHARE`;
                     }

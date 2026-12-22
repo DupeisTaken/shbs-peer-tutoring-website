@@ -4,8 +4,8 @@ import { correctCardReview } from "~/server/corrections/card";
 import { executionParticipantId } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
 import {
-  lockLegacySignupReview,
-  lockStudentRequestReview,
+  lockTuteeReviewsInOrder,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
 import type { TransactionDb } from "~/server/transactions";
 import { recoveryHash, recoveryJson } from "../capture";
@@ -210,35 +210,7 @@ export async function lockCorrectionTutees(
       allTuteeIds.add(await executionParticipantId(tx, "TUTEE", rawId));
     }
   }
-  const sortedTuteeIds = [...allTuteeIds].sort();
-  const surveys: Array<{ tuteeId: string; id: string; email: string }> = [];
-  if (typeof tx.studentSurvey?.findUnique === "function") {
-    for (const tuteeId of sortedTuteeIds) {
-      const survey = await tx.studentSurvey.findUnique({
-        where: { tuteeId },
-        select: { id: true, email: true },
-      });
-      if (survey) {
-        surveys.push({ tuteeId, id: survey.id, email: survey.email });
-      }
-    }
-  }
-  surveys.sort((left, right) => {
-    if (left.email !== right.email) return left.email < right.email ? -1 : 1;
-    if (left.id !== right.id) return left.id < right.id ? -1 : 1;
-    return left.tuteeId < right.tuteeId
-      ? -1
-      : left.tuteeId > right.tuteeId
-        ? 1
-        : 0;
-  });
-  for (const survey of surveys) {
-    await lockStudentRequestReview(tx, survey);
-  }
-  for (const tuteeId of sortedTuteeIds) {
-    await lockLegacySignupReview(tx, tuteeId);
-  }
-  return sortedTuteeIds;
+  return lockTuteeReviewsInOrder(tx, [...allTuteeIds]);
 }
 
 export const cardCheckpointAdapter: CheckpointAdapter = {
@@ -253,10 +225,11 @@ export const cardCheckpointAdapter: CheckpointAdapter = {
       select: { tuteeId: true },
     });
     const saved = raw ? snapshot.parse(raw) : null;
-    await lockCorrectionTutees(tx, [
-      card.tuteeId,
-      ...(saved ? [saved.participant.id] : []),
-    ]);
+    const baseTuteeIds = [
+      ...new Set([card.tuteeId, ...(saved ? [saved.participant.id] : [])]),
+    ];
+    const coTuteeIds = await resolveActivePairingCoTuteeIds(tx, baseTuteeIds);
+    await lockCorrectionTutees(tx, [...baseTuteeIds, ...coTuteeIds]);
     await tx.$queryRaw`SELECT id FROM "DisciplinaryCard" WHERE id=${id} FOR UPDATE`;
   },
   async capture(tx, id) {

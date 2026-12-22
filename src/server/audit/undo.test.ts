@@ -838,7 +838,6 @@ describe("applyUndo & executeUndoAudit invariants (#1166)", () => {
       "lock:planned-room-schedule",
       "lock:session-planning",
       "lock:tutee:tutee-1",
-      "lock:tutee:tutee-1",
     ]);
     // Only non-superseded active pairings are detached and released (#1325).
     expect(active.deletedPairingTutees).toEqual([

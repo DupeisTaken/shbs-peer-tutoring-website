@@ -15,7 +15,16 @@ import {
   assertRequestProcessable,
   lockLegacySignupReview,
   lockStudentRequestReview,
+  lockTuteeReviewsWithPlan,
+  planTwoPhaseTuteeLocks,
+  type StudentRequestLockSurvey,
+  type TwoPhaseTuteeLockPlan,
 } from "./request-review";
+export {
+  planTwoPhaseTuteeLocks,
+  type StudentRequestLockSurvey,
+  type TwoPhaseTuteeLockPlan,
+};
 import { recordDomainAudit } from "./audit/evidence";
 import { withRecoveryDeliverySource, type RecoveryDeliverySource } from "./recovery/delivery-effects";
 import { TRPCError } from "@trpc/server";
@@ -321,6 +330,40 @@ export type AssignableSubjectCheck = {
   surveyId?: string;
 };
 
+/**
+ * Map raw tutee IDs through an execution-target lookup (defaulting to the raw ID
+ * when unconsolidated), deduplicate, and sort strictly in ascending UTF-16 code-unit
+ * order so batched `syncPunishmentRemoval` calls never process consolidated `Tutee`
+ * rows in descending execution-ID order (#1425).
+ */
+export function planCanonicalExecutionTargets(
+  rawTuteeIds: readonly string[],
+  executionTargetByRaw: ReadonlyMap<string, string>,
+): string[] {
+  return [
+    ...new Set(
+      rawTuteeIds.map(
+        (tuteeId) => executionTargetByRaw.get(tuteeId) ?? tuteeId,
+      ),
+    ),
+  ].sort();
+}
+
+/**
+ * Acquire student-request and tutee locks in canonical two-phase DAG order via the
+ * shared `request-review` implementation:
+ * - Phase 1: all `student-survey:<email>` + `"StudentSurvey" FOR UPDATE` locks
+ *   strictly in ascending `(email, id, tuteeId)` order.
+ * - Phase 2: all `tutee:<id>` + `"Tutee" FOR UPDATE` locks (via `lockLegacySignupReview`)
+ *   strictly in ascending `tuteeId` order.
+ */
+export async function lockStudentRequestsInCanonicalOrder(
+  tx: TransactionDb,
+  tuteeIds: readonly string[],
+): Promise<TwoPhaseTuteeLockPlan> {
+  return lockTuteeReviewsWithPlan(tx, tuteeIds);
+}
+
 async function assertSubjectsNotDroppedOnSurvey(
   tx: TransactionDb,
   survey: Pick<StudentSurvey, "id" | "payload" | "currentPayload">,
@@ -401,6 +444,7 @@ export async function assertStudentRequestAssignable(
   tx: TransactionDb,
   tuteeId: string,
   subjectCheck?: AssignableSubjectCheck,
+  options?: { prelocked?: boolean },
 ) {
   const requestedNames = new Set(
     [
@@ -430,7 +474,7 @@ export async function assertStudentRequestAssignable(
   const row = await tx.studentSurvey.findUnique({ where: { tuteeId } });
   if (!row) {
     // Share the legacy review lock, including the first flag when no metadata row exists.
-    await lockLegacySignupReview(tx, tuteeId);
+    if (!options?.prelocked) await lockLegacySignupReview(tx, tuteeId);
     if (await tx.legacySignupDecline.findUnique({ where: { tuteeId } }))
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This signup was declined. A new request is required." });
     const invalidity = await tx.tuteeRequestInvalidity.findUnique({
@@ -487,7 +531,7 @@ export async function assertStudentRequestAssignable(
     }
     return;
   }
-  await lockStudentRequestReview(tx, row);
+  if (!options?.prelocked) await lockStudentRequestReview(tx, row);
   const current = await tx.studentSurvey.findUniqueOrThrow({
     where: { id: row.id },
   });

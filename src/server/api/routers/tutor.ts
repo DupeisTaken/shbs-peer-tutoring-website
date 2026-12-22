@@ -132,9 +132,11 @@ import {
   getActivePeriodOrNull,
   getActiveSemesterPatrolScope,
 } from "~/server/period";
-import { reconcileApplicationPrelocked } from "~/server/tutors/application-status";
+import {
+  reconcileApplicationPrelocked,
+  resolveApplicationReconcileProfileLockIds,
+} from "~/server/tutors/application-status";
 import { lockAccountProfilesWithActors } from "~/server/account-profile-lock";
-import { resolvePromotionProfileLockIds } from "~/server/tutors/promote";
 import {
   beginAdmissionRecoveryCapture,
   finishAdmissionRecoveryCapture,
@@ -3187,6 +3189,7 @@ export const tutorRouter = createTRPCRouter({
     )
     .mutation(async ({ ctx, input }) =>
       inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         // The reviewer authorizes the change; the assigned chair remains the decision's author.
         const reviewId = approvalScope.getStore();
@@ -3202,13 +3205,16 @@ export const tutorRouter = createTRPCRouter({
             throw new TRPCError({ code: "FORBIDDEN" });
           chairUserId = proposal.requesterId;
         }
-        // Canonical order: username-namespace -> account-profile:* (only on accept, matching
-        // approval.ts replay) -> sorted User locks -> policy:tutor-policy -> course-catalogue
-        // (when confirming initial subjects) -> planned-room-schedule -> session-planning
-        // -> application-review.
-        const prelockedProfileIds = input.accept
-          ? await resolvePromotionProfileLockIds(tx, input.applicationId)
-          : [];
+        // Canonical order: program:period -> username-namespace -> sorted account-profile:*
+        // (covering both admission promotion candidates and promoted/grant tutor owners on
+        // accept and reject, matching reconcileApplicationPrelocked & approval.ts replay) ->
+        // sorted User locks -> policy:tutor-policy -> course-catalogue ->
+        // planned-room-schedule -> session-planning -> application-review.
+        const prelockedProfileIds =
+          await resolveApplicationReconcileProfileLockIds(
+            tx,
+            input.applicationId,
+          );
         await lockAccountProfilesWithActors(
           tx,
           prelockedProfileIds,
@@ -3217,9 +3223,7 @@ export const tutorRouter = createTRPCRouter({
             : [ctx.session.user.id],
         );
         await lockPolicy(tx, "tutor-policy");
-        if (input.accept && (input.approvedSubjectIds?.length ?? 0) > 0) {
-          await lockCatalogue(tx);
-        }
+        await lockCatalogue(tx);
         await lockSessionPlanning(tx);
         await lockApplicationReview(tx, input.applicationId);
         await assertFeatureEnabled(tx, "INTERVIEWS");

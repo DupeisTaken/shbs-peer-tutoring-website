@@ -48,6 +48,10 @@ import {
   validatePanel,
 } from "~/server/interviews";
 import { planParticipantUserLocks } from "~/server/corrections/card";
+import {
+  planCanonicalExecutionTargets,
+  planTwoPhaseTuteeLocks,
+} from "~/server/student-request-state";
 import { planAttendanceSubmissionDisciplineLocks } from "~/server/discipline/attendance-lock-plan";
 import {
   withIsolationScope,
@@ -5083,6 +5087,113 @@ describe("Cluster 7: Notifications, reviewer delegation, reminders, unsubscribe,
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("enforces canonical two-phase tutee lock ordering and sorted deduplicated execution targets (#1460, #1425)", () => {
+    const idArb = safeIdArb(1, 14);
+    const maybeEmptyIdArb = fc.oneof(idArb, fc.constant(""));
+    const emailArb = fc
+      .tuple(safeIdArb(1, 8), safeIdArb(1, 6))
+      .map(([local, domain]) => `${local}@${domain}.test`);
+    const surveyArb = fc.record({
+      tuteeId: maybeEmptyIdArb,
+      id: idArb,
+      email: emailArb,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(maybeEmptyIdArb, { maxLength: 16 }),
+        fc.array(surveyArb, { maxLength: 16 }),
+        (rawTuteeIds, rawSurveys) => {
+          const plan = planTwoPhaseTuteeLocks(rawTuteeIds, rawSurveys);
+          const expectedTuteeIds = [
+            ...new Set(rawTuteeIds.filter((id) => id.length > 0)),
+          ].sort();
+          expect(plan.tuteeIds).toEqual(expectedTuteeIds);
+          expect(plan.tuteeIds).not.toContain("");
+
+          // Phase 2 tuteeIds are strictly ascending and unique.
+          for (let i = 1; i < plan.tuteeIds.length; i++) {
+            expect(plan.tuteeIds[i - 1]! < plan.tuteeIds[i]!).toBe(true);
+          }
+
+          // Phase 1 surveys belong exclusively to requested non-empty tutees, have unique survey IDs,
+          // and are strictly ascending by (email, id, tuteeId) in UTF-16 code-unit order.
+          const tuteeSet = new Set(plan.tuteeIds);
+          const seenSurveyIds = new Set<string>();
+          for (let i = 0; i < plan.surveys.length; i++) {
+            const cur = plan.surveys[i]!;
+            expect(cur.tuteeId.length).toBeGreaterThan(0);
+            expect(tuteeSet.has(cur.tuteeId)).toBe(true);
+            expect(seenSurveyIds.has(cur.id)).toBe(false);
+            seenSurveyIds.add(cur.id);
+            if (i > 0) {
+              const prev = plan.surveys[i - 1]!;
+              const ordered =
+                prev.email < cur.email ||
+                (prev.email === cur.email && prev.id < cur.id) ||
+                (prev.email === cur.email &&
+                  prev.id === cur.id &&
+                  prev.tuteeId < cur.tuteeId);
+              expect(ordered).toBe(true);
+            }
+          }
+
+          // Permutation invariance: reversed input order produces the exact same lock plan.
+          const reversedPlan = planTwoPhaseTuteeLocks(
+            [...rawTuteeIds].reverse(),
+            [...rawSurveys].reverse(),
+          );
+          expect(reversedPlan).toEqual(plan);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Explicit regression pin: empty tuteeId "" is filtered out and never locks a blank tutee/survey.
+    expect(
+      planTwoPhaseTuteeLocks(
+        ["", "tutee-b", "", "tutee-a"],
+        [
+          { tuteeId: "", id: "survey-empty", email: "a@empty.test" },
+          { tuteeId: "tutee-b", id: "survey-b", email: "b@example.test" },
+        ],
+      ),
+    ).toEqual({
+      surveys: [{ tuteeId: "tutee-b", id: "survey-b", email: "b@example.test" }],
+      tuteeIds: ["tutee-a", "tutee-b"],
+    });
+
+    fc.assert(
+      fc.property(
+        fc.array(idArb, { maxLength: 16 }),
+        fc.array(fc.tuple(idArb, idArb), { maxLength: 12 }),
+        (rawTuteeIds, mappingPairs) => {
+          const executionByRaw = new Map<string, string>(mappingPairs);
+          const planned = planCanonicalExecutionTargets(
+            rawTuteeIds,
+            executionByRaw,
+          );
+          const expected = [
+            ...new Set(
+              rawTuteeIds.map((id) => executionByRaw.get(id) ?? id),
+            ),
+          ].sort();
+          expect(planned).toEqual(expected);
+          for (let i = 1; i < planned.length; i++) {
+            expect(planned[i - 1]! < planned[i]!).toBe(true);
+          }
+          expect(
+            planCanonicalExecutionTargets(
+              [...rawTuteeIds].reverse(),
+              executionByRaw,
+            ),
+          ).toEqual(planned);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

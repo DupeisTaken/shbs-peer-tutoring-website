@@ -103,27 +103,28 @@ export class ApprovalQueued extends Error {
   }
 }
 
-/** Acquire the student request or legacy signup review lock before tutee:<id>,
- * matching live discipline/status handlers so neither queue nor replay inverts the DAG. */
-async function lockTuteeReviewAndEntity(
+/** Acquire canonical two-phase tutee review and entity locks across
+ * `[tuteeId, executionId, ...activeCoTuteeIds]` (Phase 1 ascending `(email, id, tuteeId)`
+ * `student-survey:*` + `StudentSurvey FOR UPDATE`; Phase 2 ascending `tuteeId` uniform
+ * `tutee:*` + `Tutee FOR UPDATE`), matching `lockParticipantDomain`, `correctCardReview`,
+ * and `student.decideAppeal` so neither queue capture nor approval replay inverts the DAG. */
+async function lockTuteeScopeInCanonicalOrder(
   client: TransactionDb,
   tuteeId: string,
 ) {
-  const { lockLegacySignupReview, lockStudentRequestReview } =
-    await import("./request-invalidity");
-  const signup =
-    typeof client.studentSurvey?.findUnique === "function"
-      ? await client.studentSurvey.findUnique({
-          where: { tuteeId },
-          select: { id: true, email: true },
-        })
-      : null;
-  if (signup) {
-    await lockStudentRequestReview(client, signup);
-    await lockEntity(client, `tutee:${tuteeId}`);
-  } else {
-    await lockLegacySignupReview(client, tuteeId);
+  const { lockTuteeReviewsInOrder, resolveActivePairingCoTuteeIds } =
+    await import("./request-review");
+  const scopeIds = new Set<string>([tuteeId]);
+  if (typeof client.participantConsolidation?.findUnique === "function") {
+    const { executionParticipantId } = await import("./participant-execution");
+    scopeIds.add(await executionParticipantId(client, "TUTEE", tuteeId));
   }
+  for (const coId of await resolveActivePairingCoTuteeIds(client, [
+    ...scopeIds,
+  ])) {
+    scopeIds.add(coId);
+  }
+  await lockTuteeReviewsInOrder(client, [...scopeIds]);
 }
 
 /** A slot's submitted attendance can include merged siblings now linked elsewhere. */
@@ -1327,8 +1328,10 @@ export async function proposalTargets(
           "This language code is not a valid locale and can't be enabled.",
       });
     }
-    await lockUsernameNamespace(client);
-    await lockEntity(client, "translation:destinations");
+    if (!options?.prelockedScope) {
+      await lockUsernameNamespace(client);
+      await lockEntity(client, "translation:destinations");
+    }
     await lockEntity(client, "i18n:languages");
     const existing = await client.language.findUnique({ where: { code } });
     if (!existing && !isLocale(code)) {
@@ -1348,8 +1351,10 @@ export async function proposalTargets(
     }
   }
   if (operation === "i18n.deleteLanguage") {
-    await lockUsernameNamespace(client);
-    await lockEntity(client, "translation:destinations");
+    if (!options?.prelockedScope) {
+      await lockUsernameNamespace(client);
+      await lockEntity(client, "translation:destinations");
+    }
     await lockEntity(client, "i18n:languages");
     const code = z.string().parse(fields.code);
     const { isLocale } = await import("~/i18n/config");
@@ -1368,8 +1373,10 @@ export async function proposalTargets(
     }
   }
   if (operation === "i18n.reorderLanguages") {
-    await lockUsernameNamespace(client);
-    await lockEntity(client, "translation:destinations");
+    if (!options?.prelockedScope) {
+      await lockUsernameNamespace(client);
+      await lockEntity(client, "translation:destinations");
+    }
     await lockEntity(client, "i18n:languages");
     const { mergeLanguages } = await import("./i18n/languages");
     const storedRows = await client.language.findMany({
@@ -2081,7 +2088,8 @@ export async function proposalTargets(
       where: { id: fields.id },
       select: { tuteeId: true },
     });
-    if (cardMeta) await lockTuteeReviewAndEntity(client, cardMeta.tuteeId);
+    if (cardMeta)
+      await lockTuteeScopeInCanonicalOrder(client, cardMeta.tuteeId);
     if (fields.expectedUpdatedAt !== undefined) {
       const expectedTime = z.coerce
         .date()
@@ -2188,11 +2196,14 @@ export async function proposalTargets(
     operation === "admin.assignTuteeToTutor" &&
     typeof fields.tuteeId === "string"
   ) {
-    await lockEntity(client, "program:period");
-    await lockUsernameNamespace(client);
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
     const { lockCatalogue } = await import("./qualifications");
     await lockCatalogue(client);
-    await lockTuteeReviewAndEntity(client, fields.tuteeId);
+    const { lockTuteeReviewsInOrder } = await import("./request-review");
+    await lockTuteeReviewsInOrder(client, [fields.tuteeId]);
     if (fields.expectedUpdatedAt !== undefined) {
       const expectedTime = z.coerce
         .date()
@@ -2243,12 +2254,14 @@ export async function proposalTargets(
     }
   }
   if (operation === "admin.setTuteeStatus" && typeof fields.id === "string") {
-    await lockEntity(client, "program:period");
-    await lockUsernameNamespace(client);
+    if (!options?.prelockedScope) {
+      await lockEntity(client, "program:period");
+      await lockUsernameNamespace(client);
+    }
     const { lockCorrectionAssignments } =
       await import("./recovery/adapters/correction-state");
     await lockCorrectionAssignments(client);
-    await lockTuteeReviewAndEntity(client, fields.id);
+    await lockTuteeScopeInCanonicalOrder(client, fields.id);
     if (fields.expectedUpdatedAt !== undefined) {
       const expectedTime = z.coerce
         .date()
@@ -2292,9 +2305,7 @@ export async function proposalTargets(
     typeof fields.applicationId === "string"
   ) {
     if (!options?.prelockedScope) {
-      if (operation === "admin.assignInterviewers") {
-        await lockEntity(client, "program:period");
-      }
+      await lockEntity(client, "program:period");
       await lockUsernameNamespace(client);
     }
     if (operation === "admin.assignInterviewers") {
@@ -2911,7 +2922,10 @@ export async function proposalTargets(
       where: { id: appealId },
     });
     if (operation === "student.decideAppeal" && appeal) {
-      await lockTuteeReviewAndEntity(client, appeal.studentId);
+      // program:period, identity:username-namespace, and lockCorrectionAssignments
+      // (course-catalogue -> planned-room-schedule -> session-planning) were already
+      // acquired earlier in proposalTargets before locking tutee/survey scope here.
+      await lockTuteeScopeInCanonicalOrder(client, appeal.studentId);
       appeal = await client.studentAppeal.findUnique({
         where: { id: appealId },
       });
@@ -3233,7 +3247,10 @@ export async function proposalTargets(
   if (primary === "TranslationDraft") {
     const draftId = z.string().parse(fields.id);
     if (operation === "translationReview.decide") {
-      await lockEntity(client, "translation:destinations");
+      if (!options?.prelockedScope) {
+        await lockUsernameNamespace(client);
+        await lockEntity(client, "translation:destinations");
+      }
       await lockEntity(client, `translation:${draftId}`);
     }
     const draft = await client.translationDraft.findUnique({
@@ -3331,7 +3348,11 @@ export async function proposalTargets(
   if (primary === "PageLayout") {
     const ownerKey = z.string().parse(fields.owner);
     if (operation === "home.setLayout") {
-      await lockUsernameNamespace(client);
+      if (!options?.prelockedScope) {
+        await lockUsernameNamespace(client);
+        await lockEntity(client, "translation:destinations");
+      }
+      await lockEntity(client, "home:images");
       await lockEntity(client, `home:layout:${ownerKey}`);
     }
     const layoutRows = await client.pageLayout.findMany({
@@ -3623,6 +3644,40 @@ const QUEUE_LEADERSHIP_OPERATIONS = new Set([
   "admin.decideAppeal",
 ]);
 
+/** Operations whose direct handlers acquire `translation:destinations` immediately
+ * after `identity:username-namespace` (via `withTranslationWrite` or `lockIntentActor`).
+ * Shared by `queueProposal` and `approval.decide` so queueing and replay always lock
+ * `username-namespace -> translation:destinations` before any `account-profile:*`,
+ * `User` row lock, `proposal:*`/`approval:*`, `home:images`, `home:layout:*`, or `i18n:languages`. */
+export const TRANSLATION_DESTINATION_APPROVAL_OPERATIONS: ReadonlySet<string> =
+  new Set([
+    "home.createNews",
+    "home.removeNewsTranslation",
+    "home.deleteNews",
+    "home.deleteImage",
+    "home.createSection",
+    "home.removeSectionTranslation",
+    "home.deleteSection",
+    "home.setLayout",
+    "home.deletePage",
+    "home.setContent",
+    "home.setNewsTranslation",
+    "home.setSectionTranslation",
+    "home.setPageTitle",
+    "localization.setString",
+    "i18n.addLanguage",
+    "i18n.setLanguageEnabled",
+    "i18n.reorderLanguages",
+    "i18n.deleteLanguage",
+    "translationReview.decide",
+  ]);
+
+export function isTranslationDestinationApprovalOperation(
+  operation: string,
+): boolean {
+  return TRANSLATION_DESTINATION_APPROVAL_OPERATIONS.has(operation);
+}
+
 const QUEUE_ASSIGNMENT_OPERATIONS = new Set([
   "admin.createPairing",
   "admin.updatePairing",
@@ -3737,9 +3792,10 @@ export async function queueProposal(
               "This interview service is already recorded. Retry against the current evidence to read its receipt.",
           });
       } else if (operation === "tutor.decideInterview") {
-        // Match tutor.decideInterview's namespace -> User FOR SHARE -> policy:tutor-policy
-        // -> catalogue -> planned-room-schedule -> session-planning -> application lock order
-        // before taking the proposal lock.
+        // Match tutor.decideInterview's program:period -> namespace -> User FOR SHARE
+        // -> policy:tutor-policy -> catalogue -> planned-room-schedule -> session-planning
+        // -> application lock order before taking the proposal lock.
+        await lockEntity(tx, "program:period");
         await lockUsernameNamespace(tx);
         await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${session.user.id} FOR SHARE`;
         const { lockPolicy } = await import("./policy-acceptance");
@@ -3769,6 +3825,9 @@ export async function queueProposal(
           await lockEntity(tx, "program:period");
         }
         await lockUsernameNamespace(tx);
+        if (TRANSLATION_DESTINATION_APPROVAL_OPERATIONS.has(operation)) {
+          await lockEntity(tx, "translation:destinations");
+        }
         if (
           operation === "program.setProfilePolicy" ||
           operation === "program.setNameFields"

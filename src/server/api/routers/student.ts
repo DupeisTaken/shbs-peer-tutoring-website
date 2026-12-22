@@ -44,8 +44,8 @@ import { filterCurrentSessionPlanIds } from "~/server/session-planning";
 import { lockCorrectionAssignments } from "~/server/recovery/adapters/correction-state";
 import { participantOwnerIds } from "~/server/recovery/adapters/participant";
 import {
-  lockLegacySignupReview,
-  lockStudentRequestReview,
+  lockTuteeReviewsInOrder,
+  resolveActivePairingCoTuteeIds,
 } from "~/server/request-review";
 import { assertFeatureEnabled } from "~/server/program/features";
 import { requireSchoolParticipation } from "~/server/school-departure";
@@ -1635,14 +1635,14 @@ export const studentRouter = createTRPCRouter({
         await assertFeatureEnabled(tx, "DISCIPLINE");
         if (input.overturn) {
           await lockCorrectionAssignments(tx);
-          for (const tuteeId of overturnTuteeIds) {
-            const survey = await tx.studentSurvey.findUnique({
-              where: { tuteeId },
-            });
-            if (survey) await lockStudentRequestReview(tx, survey);
-            else await lockLegacySignupReview(tx, tuteeId);
-            await lockEntity(tx, `tutee:${tuteeId}`);
-          }
+          const coTuteeIds = await resolveActivePairingCoTuteeIds(
+            tx,
+            overturnTuteeIds,
+          );
+          await lockTuteeReviewsInOrder(tx, [
+            ...overturnTuteeIds,
+            ...coTuteeIds,
+          ]);
         } else {
           await lockEntity(tx, `tutee:${appeal.studentId}`);
         }
