@@ -2888,19 +2888,23 @@ export const participantArticles: HelpArticle[] = [
           "核对提示、提交并查看回执",
         ),
         body: t(
-          "Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a held session of at least 5 minutes—or a non-held 00:00–00:00 entry with a non-time warning—holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; held sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked; Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
-          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次实际授课时长至少 5 分钟，或未实际授课（00:00–00:00）记录命中非时间类提示，在存在服务器审核提示的情况下确认提交时，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的实际授课不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定；“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
+          "Before saving, the form checks for manually edited times outside 06:00–22:00 and server review warnings (overlapping saved attendance on the same date, duration over 135 minutes, missing room, stale schedule version, or roster/schedule drift). When any apply, Confirm Attendance Submission opens with Edit and Submit. Confirming a submission with server review warnings for a held session of at least 5 minutes—or a non-held 00:00–00:00 entry with a non-time warning—holds its service hours at 0, creates a pending Attendance Flag on /admin/session-flags, and notifies both you and management (odd-hour-only edits prompt without holding hours; held sessions under 5 minutes do not trigger review warnings); if management dismisses the flag as valid, the computed hours are restored. Submit once and read the saved receipt. The accepted entry is locked, the session leaves Upcoming and moves immediately into History (even when submitted earlier on the same day before the planned end time), and any open scheduling requests or unused time suggestions on that session are closed automatically. Submit Another starts a new entry. If totals fail to refresh use Retry refresh. Ask management for corrections to a saved or unplanned historical lesson.",
+          "保存前，表单会检查手动修改的时间是否超出 06:00–22:00，以及服务器审核提示（同日考勤时段重叠、时长超过 135 分钟、所选教室不存在、课表版本过期或名单／排期变更）。命中任意提示时，会弹出“确认提交考勤记录”，提供“修改”和“提交”。若本次实际授课时长至少 5 分钟，或未实际授课（00:00–00:00）记录命中非时间类提示，在存在服务器审核提示的情况下确认提交时，服务时数将暂记为 0，系统会在 /admin/session-flags 创建待审核的考勤标记并通知你和管理人员（仅非常规时间提示不会暂扣时数；不足 5 分钟的实际授课不触发审核提示）；若管理人员确认有效并撤销该标记，计算所得服务时数会自动恢复。确认后仅提交一次并查看回执。已接受记录会锁定，该课次会立即离开“近期”并移入“历史”（即使在计划结束时间前的当日提前提交也是如此），该课次上未完成的时间安排申请和未使用的时间建议也会自动关闭。“再提交一条”用于新记录。总数刷新失败时使用“重试刷新”。已存记录或未计划历史课次的更正需联系管理团队。",
         ),
       },
     ],
     expected: t(
-      "One attendance record and its calculated consequences (or pending review hold) are saved for the exact lesson.",
-      "指定课次保存一条出勤记录及其计算结果（或待审核暂记状态）。",
+      "One attendance record and its calculated consequences (or pending review hold) are saved for the exact lesson, and the session moves immediately from Upcoming to History.",
+      "指定课次保存一条出勤记录及其计算结果（或待审核暂记状态），且该课次会立即从“近期”移入“历史”。",
     ),
     explanation: [
       t(
         "An identical retry does not award another credit; changed answers after saving require correction. Moving the time cannot create duplicate attendance. Adjacent non-overlapping sessions remain valid. Extra/rescheduled labels come from the schedule rather than an attendance checkbox.",
         "相同重试不会再次计时；保存后修改答案需更正流程。移动时间不能创建重复出勤。相邻不重叠课次允许分别记录。加课或改期标签来自课表，而非出勤复选框。",
+      ),
+      t(
+        "Submitting attendance early on the planned date (before the planned start or end time, whether for a regular, combined, rescheduled, or extra/exception session) immediately moves the lesson out of Upcoming into History, closes any open reschedule, extra, or cancellation requests and unused time suggestions on that lesson, and prevents new scheduling proposals on it. Saved links to a recorded session open directly in History.",
+        "在计划日期当天提前提交考勤（早于计划开始或结束时间，无论常规课、组合课、已改期课还是额外／例外课次），都会立即将该课次移出“近期”并转入“历史”，自动关闭该课次上未完成的改期、加课或取消申请及未使用的时间建议，并阻止对其发起新的排课提议。指向已记录课次的链接会直接在“历史”中打开。",
       ),
     ],
     troubleshooting: [
@@ -2941,6 +2945,7 @@ export const participantArticles: HelpArticle[] = [
       "attendance receipt",
       "submit another",
       "duplicate attendance prevention",
+      "early attendance history transition",
     ],
   },
   {
@@ -3003,8 +3008,8 @@ export const participantArticles: HelpArticle[] = [
         "改期改变具体日期安排；加课保留常规课。项目配置的自动接受窗口（默认 24 小时，可在项目设置中调整）仅在邮件传输接受必需通知后开始。短窗口需在较早开始前明确同意；课次开始后才处理的延迟情况需审核，不会追溯改课。",
       ),
       t(
-        "Add Extra Session opens a source picker showing the actual weekly pairing slot; choose Choose session to continue. Eligible paused sources offer Arrange exception there. Fully paused or cancelled commitments leave Upcoming; use All or History to inspect their retained cancellation evidence. These controls do not change your private calendar subscription settings.",
-        "添加额外辅导会打开来源选择器，显示实际每周配对时段；点击选择辅导继续。符合条件的暂停来源会在此提供安排例外辅导。完全暂停或取消的约定不再显示于近期；可在全部或历史中检查保留的取消证据。这些控件不会改变私密日历订阅设置。",
+        "Add Extra Session opens a source picker showing the actual weekly pairing slot; choose Choose session to continue. Eligible paused sources offer Arrange exception there. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.",
+        "添加额外辅导会打开来源选择器，显示实际每周配对时段；点击选择辅导继续。符合条件的暂停来源会在此提供安排例外辅导。完全暂停或取消的约定不再显示于“近期”（可在“全部”或“历史”中检查保留的取消证据）；已记录考勤的课次也会立即移入“历史”，并关闭该课次上未完成的时间安排申请与时间建议。这些控件不会改变私密日历订阅设置。",
       ),
     ],
     troubleshooting: [

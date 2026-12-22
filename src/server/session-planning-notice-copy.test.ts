@@ -542,3 +542,143 @@ it.each(["en", "zh"] as const)(
       );
   },
 );
+
+it.each([1, 12, 24, 48] as const)(
+  "interpolates responseWindowHours=%i across all 4 reply-window templates in EN and ZH (#1464)",
+  (hours) => {
+    const cases = [
+      {
+        event: "proposed",
+        context: { isActionable: true, responseWindowHours: hours },
+        enExpected: `the ${hours}-hour window starts when the notice is sent`,
+        zhExpected: `${hours} 小时回复期自通知发出起算`,
+      },
+      {
+        event: "proposed",
+        context: { kind: "CANCEL", isActionable: true, responseWindowHours: hours },
+        enExpected: `the ${hours}-hour window starts when the notice is sent`,
+        zhExpected: `${hours} 小时回复期自通知发出起算`,
+      },
+      {
+        event: "autoaccepted",
+        context: { responseWindowHours: hours },
+        enExpected: `The ${hours}-hour reply window ended after the notice was sent`,
+        zhExpected: `通知发出后的 ${hours} 小时回复期限已过`,
+      },
+      {
+        event: "response_autoaccepted",
+        context: { responseWindowHours: hours },
+        enExpected: `A participant's ${hours}-hour reply window ended after the notice was sent`,
+        zhExpected: `通知发出后的 ${hours} 小时回复期限已过`,
+      },
+      {
+        event: "response_autoaccepted",
+        context: { kind: "CANCEL", responseWindowHours: hours },
+        enExpected: `A participant's ${hours}-hour reply window ended after the notice was sent`,
+        zhExpected: `通知发出后的 ${hours} 小时回复期限已过`,
+      },
+    ] as const;
+
+    for (const item of cases) {
+      const en = sessionPlanningNoticeCopy(item.event, item.context, false, "en");
+      const zh = sessionPlanningNoticeCopy(item.event, item.context, false, "zh");
+      expect(en.text).toContain(item.enExpected);
+      expect(zh.text).toContain(item.zhExpected);
+      if (hours !== 24) {
+        expect(en.text).not.toContain("24-hour");
+        expect(zh.text).not.toContain("24 小时");
+      }
+
+      // Also verify live fallback parameter when context omits responseWindowHours.
+      const legacyContext = Object.fromEntries(
+        Object.entries(item.context).filter(([k]) => k !== "responseWindowHours"),
+      );
+      const enFallback = sessionPlanningNoticeCopy(
+        item.event,
+        legacyContext,
+        false,
+        "en",
+        hours,
+      );
+      const zhFallback = sessionPlanningNoticeCopy(
+        item.event,
+        legacyContext,
+        false,
+        "zh",
+        hours,
+      );
+      expect(enFallback.text).toContain(item.enExpected);
+      expect(zhFallback.text).toContain(item.zhExpected);
+    }
+  },
+);
+
+it("validates responseWindowHours bounds and falls back cleanly to 24 when omitted or invalid (#1464)", () => {
+  expect(sessionNoticeContext({ responseWindowHours: 1 })).toEqual({
+    responseWindowHours: 1,
+  });
+  expect(sessionNoticeContext({ responseWindowHours: 168 })).toEqual({
+    responseWindowHours: 168,
+  });
+  for (const invalid of [0, -1, 169, 12.5, Number.NaN, Number.POSITIVE_INFINITY, "12", null]) {
+    expect(sessionNoticeContext({ responseWindowHours: invalid })).toEqual({});
+    const en = sessionPlanningNoticeCopy(
+      "autoaccepted",
+      { responseWindowHours: invalid },
+      false,
+      "en",
+      invalid as unknown as number,
+    );
+    const zh = sessionPlanningNoticeCopy(
+      "autoaccepted",
+      { responseWindowHours: invalid },
+      false,
+      "zh",
+      invalid as unknown as number,
+    );
+    expect(en.text).toContain("The 24-hour reply window ended");
+    expect(zh.text).toContain("通知发出后的 24 小时回复期限已过");
+  }
+
+  // Context value takes precedence over fallback arg; invalid context falls back to valid fallback arg.
+  expect(
+    sessionPlanningNoticeCopy(
+      "autoaccepted",
+      { responseWindowHours: 12 },
+      false,
+      "en",
+      48,
+    ).text,
+  ).toContain("The 12-hour reply window ended");
+  expect(
+    sessionPlanningNoticeCopy(
+      "autoaccepted",
+      { responseWindowHours: 0 },
+      false,
+      "en",
+      48,
+    ).text,
+  ).toContain("The 48-hour reply window ended");
+});
+
+it.each(["en", "zh"] as const)(
+  "omits Subjects line cleanly when subjectLabel is empty or whitespace in %s (#1463)",
+  (locale) => {
+    for (const subjectLabel of ["", "   "]) {
+      expect(sessionNoticeContext({ subjectLabel })).toEqual({});
+      const copy = sessionPlanningNoticeCopy(
+        "cancelled",
+        {
+          subjectLabel,
+          startsAt: "2026-11-02T04:00:00.000Z",
+          endsAt: "2026-11-02T04:45:00.000Z",
+          timeZone: "Asia/Shanghai",
+        },
+        false,
+        locale,
+      );
+      expect(copy.text).not.toContain("Subjects:");
+      expect(copy.text).not.toContain("辅导科目：");
+    }
+  },
+);

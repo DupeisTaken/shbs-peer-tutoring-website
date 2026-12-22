@@ -75,10 +75,25 @@ may require action but never acquires an invented dated appointment. The preview
 is independent of event filters and paged event lists; its three rows are not a
 total count of all available records.
 
-The event filters default to **Upcoming (2 weeks)**: the current and next school
-weeks in the program timezone, plus ended tutoring missing attendance. Upcoming
-events appear earliest first. **All** and **History** show newest events first,
-using each source's authorized scope. Interviews and meetings keep their original
+The event filters default to **Upcoming** (the current and next school weeks in
+the program timezone, plus ended tutoring missing attendance). Per
+[schedule-overview.ts](../../src/lib/schedule-overview.ts), **Upcoming**
+(`isCohortInUpcomingAgenda`) includes only unpaused `SCHEDULED` cohorts within
+the current two-week window (`endsAt > now`) or awaiting attendance
+(`needsAttendance`), and **History** (`isCohortInHistoryAgenda`) includes
+cohorts that have ended (`endsAt <= now`) or already have recorded attendance
+(`status === "RECORDED"`). As soon as attendance is recorded—including same-day
+early submissions before `endsAt` across regular, combined, rescheduled, and
+`EXTRA` or arranged pause-exception cohorts—the cohort leaves **Upcoming** (as
+well as the compact three-item preview and the tutee dashboard preview, while
+the standalone tutee weekly agenda retains recorded cards) and appears
+immediately in **History** (even before the history query cache refetches, via
+merged live-agenda cohorts). Inactive cached history pages are kept out of
+**Upcoming** so previously loaded overdue sessions cannot linger after
+attendance is recorded, and `#session-<id>` deep links (`sessionDeepLinkView`)
+route early-recorded cohorts directly to **History** rather than **All**.
+Upcoming events appear earliest first; **All** and **History** show newest
+events first, using each source's authorized scope. Interviews and meetings keep their original
 workflow and personal-history readers. The room grid and both calendar notices
 appear below the personal agenda at `/schedule#room-schedule`. New tutor calendar
 notices use `/schedule#school-calendar/YYYY-MM-DD`; tutee notices retain
@@ -100,10 +115,15 @@ Session history reads captured published planning evidence rather than rebuildin
 the past from current Pairings. It includes retained cancellation/move evidence
 and recorded planned sessions; older attendance without a published plan remains
 in personal attendance history. There is no standalone historical-attendance union
-in this agenda. The self-scoped
-[history reader](../../src/server/session-planning/index.ts) returns bounded pages
-with stable timestamp/ID cursors, without publishing plans or running scheduling
-writes. Interview and meeting event pages use independent bounded cursors in the
+in this agenda. By default (`view !== "all"`), the self-scoped
+[history reader](../../src/server/session-planning/index.ts) returns cohorts
+that have ended (`endsAt <= now`) or were recorded early (`refreshSuppressed: false`
+with `status === "RECORDED"` or linked `Session` rows; for tutees, requiring at
+least one non-`CANCELLED` owned participant row so refresh-suppressed cohorts
+and future cancelled peer participations never leak into **History** before
+`endsAt`). Its history predicate, tutee ownership scope, and stable timestamp/ID
+cursor compose via `AND`, returning bounded pages without publishing plans,
+running scheduling writes, or leaking future unrecorded cohorts. Interview and meeting event pages use independent bounded cursors in the
 [personal-source router](../../src/server/api/routers/personal-schedule.ts).
 Each source has its own **Load more** and refresh recovery. A partial page is not
 presented as the complete history.
@@ -161,7 +181,9 @@ The preview creates no reservation, request, response, receipt or notification.
 Review shows the suggested room (or unassigned space prompt). Because room
 assignments are non-binding, a concurrently occupied room does not block submission
 or agreement, and a removed room falls back to `roomId: null` rather than failing
-the write. Existing explicit-room and no-room historical evidence is unchanged. A
+the write (preserving explicit/affirmative consent on paused-date exceptions and
+carried split consent via `nonBindingRoomMatches` when a room is deleted between
+offer creation and acceptance or split). Existing explicit-room and no-room historical evidence is unchanged. A
 formalized suggestion carries agreement forward only if date, time, room and Online
 status still match; changed automatic allocation requires fresh agreement.
 
@@ -682,6 +704,20 @@ from earning a second credit on an already-recorded cohort; exact retries replay
 the original result, even if the assignment has since been transferred.
 Non-cohort submissions on a superseded (transferred) assignment are rejected.
 Planned records do not inherit mutable catalog-slot links.
+
+Once actual attendance is saved inside the transaction,
+`markSessionCohortRecorded` (with canonical planning prerequisites already held
+before `lockSessionPlanning`) updates the cohort to `status: "RECORDED"` and
+increments its `version`. Recording attendance—including same-day early
+submissions before `startsAt` or `endsAt`, across single-tutee, combined,
+rescheduled, and `EXTRA` or arranged pause-exception cohorts—immediately closes
+any open scheduling requests (reschedule, extra, or cancellation) on that cohort
+as `STALE` (`reconcileCohortPendingRequests`, since `sourceStatusAllowsRequest`
+disallows `RECORDED` cohorts), marks unused `SessionPlanningSuggestion` rows on
+that cohort as used (`usedAt = now`), and blocks any further scheduling writes
+or suggestions on the cohort (`ensureWritable` rejects `RECORDED` cohorts with
+`CONFLICT`). The cohort leaves **Upcoming** (and previews) immediately and moves
+into **History** even before `endsAt`.
 
 Legacy attendance payloads and historical corrections remain compatible. They are
 not exposed as a generic future-planning form. Combining unrelated dated cohorts

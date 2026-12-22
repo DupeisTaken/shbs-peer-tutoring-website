@@ -388,6 +388,74 @@ it("propagates notice insertion failures to the enclosing publication transactio
   ).rejects.toBe(failure);
 });
 
+it("scopes subjectLabel per tutee in multi-subject group publications while giving the tutor the active union (#1463)", async () => {
+  const assignments = [
+    { pairingId: "pair-math", subject: "Mathematics", tuteeIds: ["tutee-a"] },
+    { pairingId: "pair-chem", subject: "Chemistry", tuteeIds: ["tutee-a"] },
+    { pairingId: "pair-phys", subject: "Physics", tuteeIds: ["tutee-b"] },
+    { pairingId: "pair-bio", subject: "Biology", tuteeIds: ["tutee-c"] },
+  ];
+  const continuationMembers: Array<{
+    pairingId: string;
+    tuteeId: string;
+    releasedAt: Date | null;
+  }> = [
+    { pairingId: "pair-bio", tuteeId: "tutee-c", releasedAt: new Date("2026-11-01T00:00:00Z") },
+  ];
+  const descriptor = capturePublicationNotice(
+    input("group-cohort", {
+      subjects: ["Mathematics", "Chemistry", "Physics", "Biology"],
+      assignments,
+      continuationMembers,
+      tuteeIds: ["tutee-a", "tutee-b", "tutee-c"],
+    }),
+  );
+  // Mutating caller inputs after capture must not mutate the frozen snapshot.
+  assignments[0]!.tuteeIds.push("tutee-b");
+  continuationMembers[0]!.releasedAt = null;
+
+  const sharedOwner = user("parent-owner");
+  const { tx, stored } = fixture({
+    users: [
+      user("tutor-user", { tutorId: "tutor" }),
+      sharedOwner,
+      user("student-c", { studentId: "tutee-c" }),
+    ],
+    // Same user owns both tutee-a and tutee-b: each profile's notice stays scoped to that profile.
+    ownerships: [
+      { tuteeId: "tutee-a", userId: sharedOwner.id },
+      { tuteeId: "tutee-b", userId: sharedOwner.id },
+    ],
+  });
+  await queuePublicationNotices(tx, [descriptor]);
+
+  expect(
+    stored.get("cohort:group-cohort:1:schedule_updated:tutor:tutor")?.context,
+  ).toMatchObject({
+    recipientRole: "tutor",
+    subjectLabel: "Mathematics / Chemistry / Physics",
+  });
+  expect(
+    stored.get("cohort:group-cohort:1:schedule_updated:tutee:tutee-a")?.context,
+  ).toMatchObject({
+    recipientRole: "tutee",
+    subjectLabel: "Mathematics / Chemistry",
+  });
+  expect(
+    stored.get("cohort:group-cohort:1:schedule_updated:tutee:tutee-b")?.context,
+  ).toMatchObject({
+    recipientRole: "tutee",
+    subjectLabel: "Physics",
+  });
+  // Released tutee fails closed to "" and never inherits sibling subjects.
+  expect(
+    stored.get("cohort:group-cohort:1:schedule_updated:tutee:tutee-c")?.context,
+  ).toMatchObject({
+    recipientRole: "tutee",
+    subjectLabel: "",
+  });
+});
+
 it("rolls back real publication parents and notice rows when finalization cannot commit", async () => {
   assertIsolatedTestDatabase(process.env.DATABASE_URL);
   const { db } = await import("~/server/db");
