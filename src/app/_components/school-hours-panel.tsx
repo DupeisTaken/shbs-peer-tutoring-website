@@ -165,15 +165,15 @@ function SchoolHoursController() {
   const baselineReviewCount =
     baseline.data?.participants.filter((person) => person.needsReview).length ??
     0;
-  const snapshot =
+  const requestedPreview = requested === month ? preview.data : undefined;
+  const previewChanged =
     data &&
-    requested === month &&
-    !dirty &&
-    preview.data?.configVersion === data.config.version &&
-    preview.data.baselineVersion === data.config.baselineVersion &&
-    preview.data.expectedHeadId === data.headReportId
-      ? preview.data
-      : undefined;
+    requestedPreview &&
+    (requestedPreview.configVersion !== data.config.version ||
+      requestedPreview.baselineVersion !== data.config.baselineVersion ||
+      requestedPreview.expectedHeadId !== data.headReportId);
+  const snapshot =
+    data && !dirty && !previewChanged ? requestedPreview : undefined;
   const update = (patch: Partial<Draft>) => {
     setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
     setRequested("");
@@ -185,18 +185,23 @@ function SchoolHoursController() {
       throw new Error("Baseline read failed");
     return result.data;
   }
-  async function refresh(acceptConfig = false) {
+  async function refresh({
+    acceptConfig = false,
+    keepPreview = false,
+  }: { acceptConfig?: boolean; keepPreview?: boolean } = {}) {
     const started = readGeneration.current;
-    const [fresh, basis] = await Promise.all([
+    const [fresh, basis, refreshedPreview] = await Promise.all([
       settings.refetch(),
       baseline.refetch(),
+      keepPreview && requested ? preview.refetch() : undefined,
     ]);
     if (
       started !== readGeneration.current ||
       !fresh.isSuccess ||
       !fresh.data ||
       !basis.isSuccess ||
-      !basis.data
+      !basis.data ||
+      (refreshedPreview && !refreshedPreview.isSuccess)
     )
       throw new Error("School hours refresh failed");
     if (acceptConfig) {
@@ -204,7 +209,8 @@ function SchoolHoursController() {
       setEditingRecipient(false);
       resetSettingsValidation();
     }
-    setRequested("");
+    // A setup change can refresh the same preview. Issuance consumes the review.
+    if (!keepPreview) setRequested("");
     resetIssueValidation();
     return basis.data;
   }
@@ -280,7 +286,7 @@ function SchoolHoursController() {
         </ul>
       ),
       commit: () => save.mutateAsync(input),
-      refresh: () => refresh(true),
+      refresh: () => refresh({ acceptConfig: true }),
       renderError: () => t("writeFailed"),
     });
   }
@@ -408,7 +414,7 @@ function SchoolHoursController() {
                     blocked={blocked}
                     review={review}
                     reload={reloadBaseline}
-                    refresh={() => refresh()}
+                    refresh={() => refresh({ keepPreview: true })}
                   />
                 </DisclosureSection>
               )}
@@ -688,6 +694,7 @@ function SchoolHoursController() {
                       !month ||
                       dirty ||
                       blocked ||
+                      previewChanged ||
                       preview.isFetching ||
                       !data.serviceHoursEnabled
                     }
@@ -714,6 +721,33 @@ function SchoolHoursController() {
                     retryLabel={t("retryRead")}
                     onRetry={() => void preview.refetch()}
                   />
+                )}
+                {previewChanged && !preview.isFetching && !preview.error && (
+                  <InlineNotice
+                    tone="warning"
+                    announcement="status"
+                    action={
+                      <Button
+                        size="compact"
+                        disabled={
+                          settings.isFetching ||
+                          baseline.isFetching ||
+                          review.blocked("controls")
+                        }
+                        onClick={async () => {
+                          try {
+                            await refresh();
+                          } catch {
+                            // Each read already exposes its own retry feedback.
+                          }
+                        }}
+                      >
+                        {t("reload")}
+                      </Button>
+                    }
+                  >
+                    {t("previewChanged")}
+                  </InlineNotice>
                 )}
                 {snapshot && (
                   <div ref={issueRef} className="space-y-3">
