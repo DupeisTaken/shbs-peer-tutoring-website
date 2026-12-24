@@ -43,6 +43,10 @@ import {
 } from "~/app/_components/signed-in-signup-notice";
 import { nameDraft, fullPersonName } from "~/lib/person-name";
 import { normalizeEmailCode, isEmailCodeFormat } from "~/lib/registration-code";
+import {
+  resolveSignedInCrewView,
+  type SignedInCrewPendingReceipt,
+} from "~/lib/crew-signup-state";
 import { api, type RouterOutputs } from "~/trpc/react";
 
 type Mode = "new" | "existing";
@@ -50,7 +54,7 @@ type Step = "details" | "code" | "status";
 type CrewStatus = RouterOutputs["crew"]["verifyApplication"];
 type FormError = {
   message: string;
-  data?: { retryAfterSeconds?: number | null } | null;
+  data?: { retryAfterSeconds?: number | null; code?: string | null } | null;
 };
 
 /** Signed-in verified accounts apply and check status directly without email challenges. */
@@ -63,11 +67,7 @@ function SignedInCrewSignup() {
   const { containerRef, attempted, markAttempted } =
     useFormValidation<HTMLFormElement>();
   const statusQuery = api.crew.myApplication.useQuery();
-  const submitSignedIn = api.crew.submitSignedInApplication.useMutation({
-    onSuccess: () => {
-      void statusQuery.refetch();
-    },
-  });
+  const submitSignedIn = api.crew.submitSignedInApplication.useMutation();
   const claimInvitation = api.crew.claimMyInvitation.useMutation();
   const [grade, setGrade] = useState("");
   const [gradeTouched, setGradeTouched] = useState(false);
@@ -76,7 +76,71 @@ function SignedInCrewSignup() {
   const [message, setMessage] = useState("");
   const [claimedReceipt, setClaimedReceipt] =
     useState<InvitationReceiptData | null>(null);
+  const [pendingReceipt, setPendingReceipt] =
+    useState<SignedInCrewPendingReceipt | null>(null);
+  const [refreshError, setRefreshError] = useState<{
+    error: FormError;
+    dataUpdatedAt: number;
+  } | null>(null);
+  const refreshSeqRef = useRef(0);
   const admitted = useRef(false);
+
+  async function refreshStatus(options?: { explicit?: boolean }) {
+    const seq = ++refreshSeqRef.current;
+    const errorUpdatedAt = statusQuery.dataUpdatedAt ?? 0;
+    setRefreshError(null);
+    claimInvitation.reset?.();
+    if (options?.explicit) {
+      submitSignedIn.reset?.();
+    }
+    try {
+      const result = await statusQuery.refetch();
+      if (seq !== refreshSeqRef.current) return;
+      if (result?.isError || result?.error) {
+        setRefreshError({
+          error: result.error ?? {
+            message: t("refreshFailed"),
+          },
+          dataUpdatedAt: statusQuery.dataUpdatedAt ?? errorUpdatedAt,
+        });
+        return;
+      }
+      if (result?.isSuccess && result.data !== undefined) {
+        const nextAccount = result.data;
+        setPendingReceipt((current) => {
+          if (!current) return null;
+          if (options?.explicit) return null;
+          if (
+            !nextAccount ||
+            !nextAccount.ready ||
+            nextAccount.crewStatus != null ||
+            nextAccount.departed
+          ) {
+            return null;
+          }
+          const nextApp = nextAccount.application;
+          if (
+            nextApp != null &&
+            (nextApp.id === current.applicationId ||
+              nextApp.id !== current.previousApplicationId)
+          ) {
+            return null;
+          }
+          return current;
+        });
+        submitSignedIn.reset?.();
+      }
+    } catch (failure) {
+      if (seq !== refreshSeqRef.current) return;
+      setRefreshError({
+        error:
+          failure instanceof Error
+            ? failure
+            : { message: t("refreshFailed") },
+        dataUpdatedAt: statusQuery.dataUpdatedAt ?? errorUpdatedAt,
+      });
+    }
+  }
 
   const account = statusQuery.data;
   if (
@@ -209,10 +273,54 @@ function SignedInCrewSignup() {
     );
   }
 
-  if (
-    account.application?.status === "PENDING" ||
-    submitSignedIn.isSuccess
-  ) {
+  const queryUpdatedAt = statusQuery.dataUpdatedAt ?? 0;
+  const liveRefreshError =
+    refreshError && queryUpdatedAt <= refreshError.dataUpdatedAt
+      ? refreshError.error
+      : null;
+  const activeRefreshError: FormError | null =
+    liveRefreshError ??
+    (statusQuery.isError
+      ? (statusQuery.error ?? {
+          message: t("refreshFailed"),
+        })
+      : null);
+
+  const renderRefreshError = () => {
+    if (!activeRefreshError) return null;
+    const knownCode =
+      activeRefreshError.message === "CREW_DISABLED" ||
+      activeRefreshError.message === "SIGNUP_RETRY" ||
+      activeRefreshError.message === "SIGNUP_MAIL_FAILED" ||
+      activeRefreshError.message === "SIGNUP_CREW_INVALID" ||
+      activeRefreshError.message === "EMAIL_VERIFICATION_REQUIRED" ||
+      activeRefreshError.message === "UNAUTHORIZED" ||
+      activeRefreshError.message === "FORBIDDEN";
+    const authCode =
+      !knownCode &&
+      (activeRefreshError.data?.code === "UNAUTHORIZED" ||
+        activeRefreshError.data?.code === "FORBIDDEN")
+        ? activeRefreshError.data.code
+        : null;
+    return (
+      <p role="alert" className="text-sm text-red-700">
+        {knownCode ? (
+          <CaptchaError error={activeRefreshError} />
+        ) : authCode ? (
+          <CaptchaError error={{ ...activeRefreshError, message: authCode }} />
+        ) : (
+          t("refreshFailed")
+        )}
+      </p>
+    );
+  };
+
+  const view = resolveSignedInCrewView({
+    application: account.application,
+    pendingReceipt,
+  });
+
+  if (view.kind === "pending") {
     return (
       <div className="card space-y-4 p-6">
         <SignedInSignupNotice
@@ -224,12 +332,13 @@ function SignedInCrewSignup() {
           <p className="font-semibold">{t("statuses.PENDING.title")}</p>
           <p className="mt-1">{t("statuses.PENDING.body")}</p>
         </InlineNotice>
+        {renderRefreshError()}
         <FormActions>
           <Button
             type="button"
             variant="secondary"
             disabled={statusQuery.isFetching}
-            onClick={() => void statusQuery.refetch()}
+            onClick={() => void refreshStatus({ explicit: true })}
           >
             {t("refreshStatus")}
           </Button>
@@ -238,8 +347,8 @@ function SignedInCrewSignup() {
     );
   }
 
-  if (account.application?.status === "ACCEPTED") {
-    const stateKey = account.application.invitationState ?? "UNAVAILABLE";
+  if (view.kind === "accepted") {
+    const stateKey = view.invitationState;
     return (
       <div className="card space-y-4 p-6">
         <SignedInSignupNotice
@@ -259,12 +368,13 @@ function SignedInCrewSignup() {
             <CaptchaError error={claimInvitation.error} />
           </p>
         )}
+        {renderRefreshError()}
         <FormActions>
           {stateKey === "AVAILABLE" && (
             <Button
               type="button"
               variant="primary"
-              disabled={claimInvitation.isPending}
+              disabled={claimInvitation.isPending || statusQuery.isFetching}
               onClick={async () => {
                 if (admitted.current || claimInvitation.isPending) return;
                 admitted.current = true;
@@ -285,7 +395,7 @@ function SignedInCrewSignup() {
             type="button"
             variant="secondary"
             disabled={statusQuery.isFetching || claimInvitation.isPending}
-            onClick={() => void statusQuery.refetch()}
+            onClick={() => void refreshStatus({ explicit: true })}
           >
             {t("refreshStatus")}
           </Button>
@@ -299,12 +409,32 @@ function SignedInCrewSignup() {
 
   return (
     <div className="card space-y-5 p-6">
-      {account.application?.status === "REJECTED" && (
+      {view.priorOutcome === "REJECTED" && (
         <InlineNotice tone="warning" announcement="status">
           <p className="font-semibold">{t("statuses.REJECTED.title")}</p>
           <p className="mt-1">{t("statuses.REJECTED.body")}</p>
         </InlineNotice>
       )}
+      {view.priorOutcome === "EXPIRED" && (
+        <InlineNotice
+          tone="warning"
+          announcement="status"
+          action={
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={statusQuery.isFetching || busy}
+              onClick={() => void refreshStatus({ explicit: true })}
+            >
+              {t("refreshStatus")}
+            </Button>
+          }
+        >
+          <p className="font-semibold">{t("statuses.EXPIRED.title")}</p>
+          <p className="mt-1">{signedInCopy("crewExpiredReapply")}</p>
+        </InlineNotice>
+      )}
+      {renderRefreshError()}
       <fieldset disabled={busy} aria-busy={busy} className="min-w-0">
         <form
           ref={containerRef}
@@ -312,17 +442,28 @@ function SignedInCrewSignup() {
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (busy || admitted.current) return;
+            if (busy || statusQuery.isFetching || admitted.current) return;
             if (!gradeValid) {
               markAttempted();
               return;
             }
             admitted.current = true;
+            const previousApplicationId = account.application?.id ?? null;
+            setRefreshError(null);
             void submitSignedIn
               .mutateAsync({
                 gradeLevel: grade.trim() ? Number(grade) : null,
                 preferredContact: contact.trim() || undefined,
                 message: message.trim() || undefined,
+              })
+              .then((result) => {
+                // Supersede any earlier in-flight refresh so it cannot clear this receipt.
+                refreshSeqRef.current += 1;
+                setPendingReceipt({
+                  applicationId: result.applicationId,
+                  previousApplicationId,
+                });
+                void refreshStatus();
               })
               .catch(() => undefined)
               .finally(() => {
@@ -433,7 +574,7 @@ function SignedInCrewSignup() {
               type="submit"
               variant="primary"
               className="w-full"
-              disabled={busy}
+              disabled={busy || statusQuery.isFetching}
             >
               {busy ? t("submitting") : signedInCopy("crewSubmit")}
             </Button>

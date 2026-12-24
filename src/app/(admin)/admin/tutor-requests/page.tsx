@@ -37,7 +37,7 @@ const invalidateIfPresent = (target?: InvalidationTarget) =>
 
 /**
  * Admin review of tutor lifecycle requests (opt-out / reentry). Opt-out approvals are gated until
- * the one-week cooldown elapses; on approval a follow-up prompt offers to re-queue the tutor's
+ * the request's stamped cooldown elapses; on approval a follow-up prompt offers to re-queue the tutor's
  * tutees onto the signup page. VIEWER is read-only.
  */
 export default function TutorRequestsPage() {

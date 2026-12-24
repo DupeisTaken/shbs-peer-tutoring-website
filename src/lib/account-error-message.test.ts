@@ -703,8 +703,8 @@ describe("localizeAccountError", () => {
         "无法修改已停用或已因恢复作废账号的成员身份。",
       ],
       [
-        "The one-week cooldown hasn't elapsed yet.",
-        "一周冷静期尚未结束。",
+        "The opt-out cooldown hasn't elapsed yet.",
+        "退出冷静期尚未结束。",
       ],
       [
         "Membership changed since this request. Decline it and review the current roster.",

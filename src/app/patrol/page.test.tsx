@@ -35,7 +35,15 @@ const state = vi.hoisted(() => ({
   configCold: false,
   optOutError: null as { message: string } | null,
   recallError: null as { message: string } | null,
-  pendingRequest: null as { id: string; requestedAt: Date; reason: string | null } | null,
+  pendingRequest: null as {
+    id: string;
+    kind?: "OPT_OUT" | "REENTRY";
+    eligibleAt?: Date | null;
+    cooldownActive?: boolean;
+    requestedAt?: Date;
+    reason?: string | null;
+  } | null,
+  optOutCooldownDays: undefined as number | undefined,
   refetch: vi.fn(),
   optOut: vi.fn(),
   invalidateStatus: vi.fn(),
@@ -64,7 +72,13 @@ vi.mock("~/trpc/react", () => ({
         useQuery: () => ({
           data: state.cold
             ? undefined
-            : { status: state.status, pendingRequest: state.pendingRequest },
+            : {
+                status: state.status,
+                pendingRequest: state.pendingRequest,
+                ...(state.optOutCooldownDays !== undefined
+                  ? { optOutCooldownDays: state.optOutCooldownDays }
+                  : {}),
+              },
           error: state.readError.status,
           isSuccess: !state.cold && !state.readError.status,
           isFetching: false,
@@ -153,6 +167,7 @@ beforeEach(() => {
   state.optOutError = null;
   state.recallError = null;
   state.pendingRequest = null;
+  state.optOutCooldownDays = undefined;
   state.refetch.mockReset();
   state.optOut.mockReset().mockResolvedValue({ id: "opt-out-1" });
   state.invalidateStatus.mockReset().mockResolvedValue(undefined);
@@ -849,3 +864,66 @@ it("shows top-layer StatusToast confirmations for opt-out recall and reentry req
     messages.crew.patrol.reentry.pending,
   );
 });
+
+it.each([
+  ["en", 0, /right away/, /cooldown|one-week|one week/i],
+  ["en", 1, /1-day cooldown/, /one-week|one week/i],
+  ["en", 2, /2-day cooldown/, /one-week|one week/i],
+  ["zh", 2, /2 天冷静期/, /一周/],
+  ["en", 7, /7-day cooldown/, /one-week|one week/i],
+] as const)(
+  "uses configured optOutCooldownDays=%i in Crew %s opt-out review and displays stamped eligibleAt (#1500)",
+  async (locale, cooldownDays, expectedPattern, forbiddenPattern) => {
+    const copy = locale === "zh" ? chinese : messages;
+    state.optOutCooldownDays = cooldownDays;
+    const stamped = new Date("2026-12-25T12:00:00Z");
+    const cooldownActive = cooldownDays > 0;
+    state.optOut.mockResolvedValueOnce({
+      ok: true,
+      id: "crew-req-1",
+      eligibleAt: stamped,
+      cooldownActive,
+    });
+    const rendered = show(locale);
+    const review = openCrewReview(locale);
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toMatch(expectedPattern);
+    expect(dialog.textContent).not.toMatch(forbiddenPattern);
+
+    act(() => {
+      state.reviewTime += 3_000;
+      fireEvent.focus(window);
+    });
+    fireEvent.click(
+      review.getByRole("button", { name: copy.crew.patrol.optOut.submit }),
+    );
+    expect(
+      await review.findByText(copy.tutor.settings.optOutSubmitted),
+    ).toBeTruthy();
+    if (cooldownActive) {
+      expect(dialog.textContent).toMatch(/Dec 25, 2026|2026年12月25日/);
+    } else {
+      expect(dialog.textContent).toContain(copy.crew.patrol.optOut.pending);
+      expect(dialog.textContent).not.toMatch(/Dec 25, 2026|2026年12月25日/);
+    }
+    rendered.unmount();
+
+    // Existing pending Crew opt-out uses its own stamped eligibility even if settings change.
+    state.optOutCooldownDays = 14;
+    state.pendingRequest = {
+      id: "crew-req-1",
+      kind: "OPT_OUT",
+      eligibleAt: stamped,
+      cooldownActive,
+    };
+    show(locale);
+    if (cooldownActive) {
+      expect(document.body.textContent).toMatch(/Dec 25, 2026|2026年12月25日/);
+    } else {
+      expect(document.body.textContent).toContain(
+        copy.crew.patrol.optOut.pending,
+      );
+    }
+    expect(document.body.textContent).not.toContain("14");
+  },
+);

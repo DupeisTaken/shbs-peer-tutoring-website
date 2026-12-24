@@ -26,6 +26,23 @@ const state = vi.hoisted(() => ({
   captchaEmail: "",
   captchaPending: false,
   myApplication: null as Record<string, unknown> | null,
+  myApplicationIsError: false,
+  myApplicationError: null as {
+    message: string;
+    data?: { code?: string | null } | null;
+  } | null,
+  myApplicationFetching: false,
+  myApplicationUpdatedAt: 0,
+  myApplicationRefetch: vi.fn(),
+  submitSignedIn: vi.fn(),
+  submitSignedInPending: false,
+  submitSignedInSuccess: false,
+  submitSignedInError: null as { message: string } | null,
+  submitSignedInReset: vi.fn(),
+  claimMyInvitation: vi.fn(),
+  claimMyInvitationPending: false,
+  claimMyInvitationError: null as { message: string } | null,
+  claimMyInvitationReset: vi.fn(),
 }));
 vi.mock("~/trpc/react", async () => ({
   api: {
@@ -49,24 +66,28 @@ vi.mock("~/trpc/react", async () => ({
         useQuery: () => ({
           data: state.myApplication,
           isLoading: false,
-          isError: false,
-          isFetching: false,
-          refetch: vi.fn(),
+          isError: state.myApplicationIsError,
+          error: state.myApplicationError,
+          isFetching: state.myApplicationFetching,
+          dataUpdatedAt: state.myApplicationUpdatedAt,
+          refetch: state.myApplicationRefetch,
         }),
       },
       submitSignedInApplication: {
         useMutation: () => ({
-          mutateAsync: vi.fn(),
-          isPending: false,
-          isSuccess: false,
-          error: null,
+          mutateAsync: state.submitSignedIn,
+          isPending: state.submitSignedInPending,
+          isSuccess: state.submitSignedInSuccess,
+          error: state.submitSignedInError,
+          reset: state.submitSignedInReset,
         }),
       },
       claimMyInvitation: {
         useMutation: () => ({
-          mutateAsync: vi.fn(),
-          isPending: false,
-          error: null,
+          mutateAsync: state.claimMyInvitation,
+          isPending: state.claimMyInvitationPending,
+          error: state.claimMyInvitationError,
+          reset: state.claimMyInvitationReset,
         }),
       },
       submitApplication: { useMutation: () => ({ mutateAsync: state.apply }) },
@@ -180,12 +201,33 @@ async function verified(result: unknown = pending) {
 beforeEach(() => {
   state.nameStates = undefined;
   state.myApplication = null;
+  state.myApplicationIsError = false;
+  state.myApplicationError = null;
+  state.myApplicationFetching = false;
+  state.myApplicationUpdatedAt = 0;
+  state.submitSignedInPending = false;
+  state.submitSignedInSuccess = false;
+  state.submitSignedInError = null;
+  state.claimMyInvitationPending = false;
+  state.claimMyInvitationError = null;
   vi.resetAllMocks();
   state.captchaPending = false;
   state.apply.mockResolvedValue({ ok: true });
   state.request.mockResolvedValue({ ok: true });
   state.verify.mockResolvedValue(pending);
   state.refresh.mockResolvedValue(pending);
+  state.myApplicationRefetch.mockImplementation(async () => ({
+    isSuccess: true,
+    isError: false,
+    data: state.myApplication,
+  }));
+  state.submitSignedIn.mockResolvedValue({
+    ok: true,
+    status: "PENDING",
+    applicationId: "signed-in-app-1",
+    alreadyPending: false,
+  });
+  state.claimMyInvitation.mockResolvedValue(available.invitation);
   state.captchaRun.mockImplementation(
     async (work: (grant?: string) => Promise<unknown>) => work("captcha-grant"),
   );
@@ -622,3 +664,357 @@ it("never renders a bouncing /patrol link when canParticipate is false on a non-
     unmount();
   }
 });
+
+it("prefers fresh authoritative ACCEPTED/REJECTED status over the temporary submission receipt on the same mount (#1481)", async () => {
+  const baseAccount = {
+    ready: true,
+    needsOnboarding: false,
+    name: "Signed In Applicant",
+    email: "applicant@example.test",
+    role: "STUDENT",
+    crewStatus: null,
+    departed: false,
+    canParticipate: true,
+    gradeLevel: "9",
+    preferredContact: "WeChat",
+  };
+  state.myApplication = { ...baseAccount, application: null };
+  // Keep submitSignedIn.isSuccess = true after mutation to mirror real TanStack Query state.
+  state.submitSignedIn.mockImplementationOnce(async () => {
+    state.submitSignedInSuccess = true;
+    return {
+      ok: true,
+      status: "PENDING",
+      applicationId: "app-1",
+      alreadyPending: false,
+    };
+  });
+  let resolveInitialRefetch!: () => void;
+  state.myApplicationRefetch.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveInitialRefetch = () => {
+          state.myApplication = {
+            ...baseAccount,
+            application: { id: "app-1", status: "PENDING", invitationState: null },
+          };
+          resolve({ isSuccess: true, isError: false, data: state.myApplication });
+        };
+      }),
+  );
+
+  const rendered = render(view("en", true));
+  fireEvent.submit(document.querySelector("form")!);
+  // While the post-submit refresh is still in flight, the temporary receipt renders Pending.
+  await waitFor(() =>
+    expect(screen.getByText("Awaiting Admin Review")).toBeTruthy(),
+  );
+  await act(async () => {
+    resolveInitialRefetch();
+  });
+  rendered.rerender(view("en", true));
+  expect(screen.getByText("Awaiting Admin Review")).toBeTruthy();
+
+  // Staff rejects the application while the page stays mounted; Refresh status reveals REJECTED + form.
+  state.myApplicationRefetch.mockImplementationOnce(async () => {
+    state.myApplication = {
+      ...baseAccount,
+      application: { id: "app-1", status: "REJECTED", invitationState: null },
+    };
+    return { isSuccess: true, isError: false, data: state.myApplication };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await waitFor(() =>
+    expect(state.myApplicationRefetch).toHaveBeenCalledTimes(2),
+  );
+  rendered.rerender(view("en", true));
+  expect(screen.getByText("Application Not Approved")).toBeTruthy();
+  expect(screen.queryByText("Awaiting Admin Review")).toBeNull();
+  expect(
+    screen.getByRole("button", { name: en.public.signedInSignup.crewSubmit }),
+  ).toBeTruthy();
+
+  // Reapply on the same mount -> PENDING -> staff accepts with AVAILABLE -> Refresh status transitions to ACCEPTED.
+  state.submitSignedIn.mockImplementationOnce(async () => {
+    state.submitSignedInSuccess = true;
+    return {
+      ok: true,
+      status: "PENDING",
+      applicationId: "app-2",
+      alreadyPending: false,
+    };
+  });
+  state.myApplicationRefetch.mockImplementationOnce(async () => {
+    state.myApplication = {
+      ...baseAccount,
+      application: { id: "app-2", status: "PENDING", invitationState: null },
+    };
+    return { isSuccess: true, isError: false, data: state.myApplication };
+  });
+  fireEvent.submit(document.querySelector("form")!);
+  await waitFor(() => expect(state.submitSignedIn).toHaveBeenCalledTimes(2));
+  await waitFor(() =>
+    expect(state.myApplicationRefetch).toHaveBeenCalledTimes(3),
+  );
+  rendered.rerender(view("en", true));
+  expect(screen.getByText("Awaiting Admin Review")).toBeTruthy();
+
+  state.myApplicationRefetch.mockImplementationOnce(async () => {
+    state.myApplication = {
+      ...baseAccount,
+      application: {
+        id: "app-2",
+        status: "ACCEPTED",
+        invitationState: "AVAILABLE",
+      },
+    };
+    return { isSuccess: true, isError: false, data: state.myApplication };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await waitFor(() =>
+    expect(state.myApplicationRefetch).toHaveBeenCalledTimes(4),
+  );
+  rendered.rerender(view("en", true));
+  expect(screen.getByText("Application Approved")).toBeTruthy();
+  expect(screen.queryByText("Awaiting Admin Review")).toBeNull();
+  expect(
+    screen.getByRole("button", {
+      name: en.public.signedInSignup.activateCrewAccess,
+    }),
+  ).toBeTruthy();
+});
+
+it("handles UNAUTHORIZED refresh errors, rejected refetches, ACCEPTED refresh errors, and background recovery (#1481)", async () => {
+  const baseAccount = {
+    ready: true,
+    needsOnboarding: false,
+    name: "Signed In Applicant",
+    email: "applicant@example.test",
+    role: "STUDENT",
+    crewStatus: null,
+    departed: false,
+    canParticipate: true,
+    gradeLevel: null,
+    preferredContact: null,
+    application: {
+      id: "accepted-app",
+      status: "ACCEPTED",
+      invitationState: "AVAILABLE",
+    },
+  };
+  state.myApplication = baseAccount;
+  state.myApplicationUpdatedAt = 100;
+
+  const rendered = render(view("en", true));
+
+  // UNAUTHORIZED refresh failure surfaces sign-in guidance instead of generic retry copy.
+  state.myApplicationRefetch.mockResolvedValueOnce({
+    isSuccess: false,
+    isError: true,
+    error: { message: "Session expired", data: { code: "UNAUTHORIZED" } },
+    data: state.myApplication,
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Sign in again to continue.",
+    ),
+  );
+
+  // Automatic background query recovery clears stale local refreshError without another click.
+  state.myApplicationUpdatedAt = 200;
+  rendered.rerender(view("en", true));
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  // Rejected refetch promise renders refreshFailed cleanly.
+  state.myApplicationRefetch.mockRejectedValueOnce(new Error("Socket closed"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.public.crewSignup.refreshFailed,
+    ),
+  );
+});
+
+it("shows refresh failures on signed-in status views while keeping the temporary receipt until refresh succeeds (#1481)", async () => {
+  const baseAccount = {
+    ready: true,
+    needsOnboarding: false,
+    name: "Signed In Applicant",
+    email: "applicant@example.test",
+    role: "STUDENT",
+    crewStatus: null,
+    departed: false,
+    canParticipate: true,
+    gradeLevel: null,
+    preferredContact: null,
+  };
+  state.myApplication = { ...baseAccount, application: null };
+  state.submitSignedIn.mockImplementationOnce(async () => {
+    state.submitSignedInSuccess = true;
+    return {
+      ok: true,
+      status: "PENDING",
+      applicationId: "app-fail-refresh",
+      alreadyPending: false,
+    };
+  });
+  state.myApplicationRefetch.mockResolvedValueOnce({
+    isSuccess: false,
+    isError: true,
+    error: new Error("Network offline"),
+    data: state.myApplication,
+  });
+
+  const rendered = render(view("en", true));
+  fireEvent.submit(document.querySelector("form")!);
+  await waitFor(() =>
+    expect(screen.getByText("Awaiting Admin Review")).toBeTruthy(),
+  );
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.getByRole("alert").textContent).toBe(
+    en.public.crewSignup.refreshFailed,
+  );
+
+  // Subsequent refresh succeeds with REJECTED -> error clears and authoritative decision renders.
+  state.myApplicationRefetch.mockImplementationOnce(async () => {
+    state.myApplication = {
+      ...baseAccount,
+      application: {
+        id: "app-fail-refresh",
+        status: "REJECTED",
+        invitationState: null,
+      },
+    };
+    return { isSuccess: true, isError: false, data: state.myApplication };
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+  await waitFor(() =>
+    expect(state.myApplicationRefetch).toHaveBeenCalledTimes(2),
+  );
+  rendered.rerender(view("en", true));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("Application Not Approved")).toBeTruthy();
+});
+
+it.each(["en", "zh"] as const)(
+  "allows eligible signed-in reapplication after invitation expiry on a fresh visit in %s while preserving guards (#1481)",
+  async (locale) => {
+    const copy = locale === "en" ? en : zh;
+    state.myApplication = {
+      ready: true,
+      needsOnboarding: false,
+      name: "Expired Applicant",
+      email: "expired@example.test",
+      role: "STUDENT",
+      crewStatus: null,
+      departed: false,
+      canParticipate: true,
+      gradeLevel: "12",
+      preferredContact: null,
+      application: {
+        id: "expired-app",
+        status: "ACCEPTED",
+        invitationState: "EXPIRED",
+      },
+    };
+
+    const rendered = render(view(locale, true));
+    expect(
+      screen.getByText(copy.public.crewSignup.statuses.EXPIRED.title),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(copy.public.signedInSignup.crewExpiredReapply),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: copy.public.crewSignup.refreshStatus }),
+    ).toBeTruthy();
+    const submitBtn = screen.getByRole("button", {
+      name: copy.public.signedInSignup.crewSubmit,
+    });
+    expect(submitBtn).toBeTruthy();
+
+    // Refresh error in EXPIRED state shows alert while keeping the form draft intact.
+    input("#crew-message", "Reapplying after expiry");
+    state.myApplicationRefetch.mockResolvedValueOnce({
+      isSuccess: false,
+      isError: true,
+      error: new Error("CREW_DISABLED"),
+      data: state.myApplication,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: copy.public.crewSignup.refreshStatus }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        copy.public.crewSignup.disabled,
+      ),
+    );
+    expect(
+      document.querySelector<HTMLTextAreaElement>("#crew-message")!.value,
+    ).toBe("Reapplying after expiry");
+
+    // Submitting reapplies with the entered answers.
+    fireEvent.submit(document.querySelector("form")!);
+    await waitFor(() =>
+      expect(state.submitSignedIn).toHaveBeenCalledWith({
+        gradeLevel: 12,
+        preferredContact: undefined,
+        message: "Reapplying after expiry",
+      }),
+    );
+    rendered.unmount();
+
+    // Guard preservation: usable AVAILABLE invitation, USED, UNAVAILABLE, and active members never show the form.
+    for (const guarded of [
+      {
+        crewStatus: null,
+        application: {
+          id: "a1",
+          status: "ACCEPTED",
+          invitationState: "AVAILABLE",
+        },
+      },
+      {
+        crewStatus: null,
+        application: { id: "a2", status: "ACCEPTED", invitationState: "USED" },
+      },
+      {
+        crewStatus: null,
+        application: {
+          id: "a3",
+          status: "ACCEPTED",
+          invitationState: "UNAVAILABLE",
+        },
+      },
+      {
+        crewStatus: "ACTIVE",
+        application: {
+          id: "a4",
+          status: "ACCEPTED",
+          invitationState: "EXPIRED",
+        },
+      },
+    ]) {
+      state.myApplication = {
+        ready: true,
+        needsOnboarding: false,
+        name: "Guarded Applicant",
+        email: "guarded@example.test",
+        role: "STUDENT",
+        departed: false,
+        canParticipate: true,
+        gradeLevel: null,
+        preferredContact: null,
+        ...guarded,
+      };
+      const { unmount } = render(view(locale, true));
+      expect(
+        screen.queryByRole("button", {
+          name: copy.public.signedInSignup.crewSubmit,
+        }),
+      ).toBeNull();
+      unmount();
+    }
+  },
+);

@@ -2226,18 +2226,25 @@ export const tutorRouter = createTRPCRouter({
     }),
 
   /** The signed-in tutor's own domain record (used to gate the read-only inactive state). */
-  me: tutorProcedure.query(({ ctx }) =>
-    ctx.db.tutor.findUniqueOrThrow({
-      where: { id: ctx.session.tutorId },
-      select: {
-        id: true,
-        englishName: true,
-        status: true,
-        email: true,
-        gradeLevel: true,
-      },
-    }),
-  ),
+  me: tutorProcedure.query(async ({ ctx }) => {
+    const [tutor, timing] = await Promise.all([
+      ctx.db.tutor.findUniqueOrThrow({
+        where: { id: ctx.session.tutorId },
+        select: {
+          id: true,
+          englishName: true,
+          status: true,
+          email: true,
+          gradeLevel: true,
+        },
+      }),
+      getProgramTimingSettings(ctx.db),
+    ]);
+    return {
+      ...tutor,
+      optOutCooldownDays: timing.optOutCooldownDays,
+    };
+  }),
 
   // --------------------------------------------------------------------------
   // Self-service profile (a tutor editing their own personal information)
@@ -3581,12 +3588,18 @@ export const tutorRouter = createTRPCRouter({
         createdAt: true,
       },
     });
-    return req;
+    if (!req) return null;
+    return {
+      ...req,
+      cooldownActive:
+        req.kind === "OPT_OUT" &&
+        Boolean(req.eligibleAt && req.eligibleAt > new Date()),
+    };
   }),
 
   /**
-   * Submit an opt-out request. Requires an ACTIVE tutor with no other open request. A one-week
-   * cooldown (`eligibleAt`) must pass before an admin can approve it; the tutor may recall it
+   * Submit an opt-out request. Requires an ACTIVE tutor with no other open request. The configured
+   * opt-out cooldown (`eligibleAt`) must pass before an admin can approve it; the tutor may recall it
    * meanwhile. The tutor stays ACTIVE until an admin approves.
    */
   requestOptOut: activeTutorProcedure

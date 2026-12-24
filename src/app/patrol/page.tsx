@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useId, useLayoutEffect } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { api, type RouterInputs } from "~/trpc/react";
+import { api, type RouterInputs, type RouterOutputs } from "~/trpc/react";
 import { trpcQueryKey } from "~/lib/trpc-query-key";
 import { Button } from "~/app/_components/ui/button";
 import { AcademicError } from "~/app/_components/academic-error";
@@ -199,10 +199,16 @@ export default function PatrolPage() {
   const reviewOptOut = () => {
     if (optOutBlocked || !optOutAllowedNow.current) return;
     const reason = optOutReason.trim();
+    const cooldownDays = myStatus.data?.optOutCooldownDays;
     optOutReview.open({
       key: optOutKey,
       title: t("crew.patrol.optOut.request"),
-      description: t("tutor.settings.optOutReviewHelp"),
+      description:
+        cooldownDays !== undefined
+          ? t("tutor.settings.optOutReviewHelpWithCooldown", {
+              days: cooldownDays,
+            })
+          : t("tutor.settings.optOutReviewHelp"),
       confirmLabel: t("crew.patrol.optOut.submit"),
       confirmVariant: "danger",
       confirmDelayMs: 3_000,
@@ -220,7 +226,22 @@ export default function PatrolPage() {
         return optOut.mutateAsync({ reason: reason || undefined });
       },
       refresh: () => invalidateAndReport(utils.crew.myStatus),
-      renderResult: () => <p>{t("crew.patrol.optOut.pending")}</p>,
+      renderResult: (result) => {
+        const request = result as
+          | RouterOutputs["crew"]["requestOptOut"]
+          | undefined;
+        return (
+          <p>
+            {request?.eligibleAt && request.cooldownActive !== false
+              ? t("tutor.settings.optOutPending", {
+                  date: programFormat.dateTime(new Date(request.eligibleAt), {
+                    dateStyle: "medium",
+                  }),
+                })
+              : t("crew.patrol.optOut.pending")}
+          </p>
+        );
+      },
       repeatAfterRefresh: true,
     });
   };
@@ -338,7 +359,13 @@ export default function PatrolPage() {
       {pending?.kind === "OPT_OUT" ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs leading-5 text-slate-600">
-            {t("crew.patrol.optOut.pending")}
+            {pending.eligibleAt && pending.cooldownActive !== false
+              ? t("tutor.settings.optOutPending", {
+                  date: programFormat.dateTime(new Date(pending.eligibleAt), {
+                    dateStyle: "medium",
+                  }),
+                })
+              : t("crew.patrol.optOut.pending")}
           </span>
           <button
             className="btn-secondary btn-sm"

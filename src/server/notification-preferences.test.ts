@@ -515,3 +515,216 @@ it("builds private-message and announcement mail only from their bounded factual
   expect(JSON.stringify(rows)).not.toMatch(/PRIVATE_BODY|private@example/);
   expect(rows[0]?.denied).toBeNull();
 });
+
+it("preserves concurrent opt-out, secondary-delivery, badge, and language saves across tabs in both orders (#1485)", async () => {
+  await db.user.update({
+    where: { id: userId },
+    data: {
+      emailLocale: "en",
+      emailMessages: true,
+      emailSecondaryRecipients: true,
+    },
+  });
+  const initialRead = await caller().account.notificationPreferences();
+  const expectedLocks = initialRead.categories.map(
+    ({ category, badgeLocked, emailLocked }) => ({
+      category,
+      badgeLocked,
+      emailLocked,
+    }),
+  );
+
+  // Order 1: Tab B disables optional message email and secondary recipients first;
+  // Tab A then saves its language-only draft without undoing Tab B's opt-outs.
+  const pendingBeforeOptOut = await db.emailDelivery.create({
+    data: {
+      userId,
+      category: "messages",
+      preferenceTopic: "messages",
+      event: "message_received",
+      recipient: address,
+    },
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [
+      { category: "messages", emailEnabled: false, expectedEmailEnabled: true },
+    ],
+    emailSecondaryRecipients: false,
+    expectedEmailSecondaryRecipients: true,
+  });
+  // Sparse email opt-out still skips pending deliveries for that category.
+  expect(
+    (
+      await db.emailDelivery.findUniqueOrThrow({
+        where: { id: pendingBeforeOptOut.id },
+      })
+    ).status,
+  ).toBe("SKIPPED");
+  // Idempotent concurrent opt-out from a second tab succeeds without a false conflict.
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [
+      { category: "messages", emailEnabled: false, expectedEmailEnabled: true },
+    ],
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [],
+    emailLocale: "zh",
+    expectedEmailLocale: "en",
+  });
+  const afterOrder1 = await caller().account.notificationPreferences();
+  expect(afterOrder1.emailLocale).toBe("zh");
+  expect(afterOrder1.emailSecondaryRecipients).toBe(false);
+  expect(
+    afterOrder1.categories.find((row) => row.category === "messages"),
+  ).toMatchObject({ badgeEnabled: true, emailEnabled: false });
+
+  // Opposite order: Tab A saves language first, then Tab B disables message email & secondary recipients.
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [
+      { category: "messages", emailEnabled: true, expectedEmailEnabled: false },
+    ],
+    emailSecondaryRecipients: true,
+    expectedEmailSecondaryRecipients: false,
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [],
+    emailLocale: "en",
+    expectedEmailLocale: "zh",
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [
+      { category: "messages", emailEnabled: false, expectedEmailEnabled: true },
+    ],
+    emailSecondaryRecipients: false,
+    expectedEmailSecondaryRecipients: true,
+  });
+  const afterOpposite = await caller().account.notificationPreferences();
+  expect(afterOpposite.emailLocale).toBe("en");
+  expect(afterOpposite.emailSecondaryRecipients).toBe(false);
+  expect(
+    afterOpposite.categories.find((row) => row.category === "messages"),
+  ).toMatchObject({ badgeEnabled: true, emailEnabled: false });
+
+  // Explicit opt-in & badge-only edits preserve concurrent language and email edits.
+  const pendingMessage = await db.emailDelivery.create({
+    data: {
+      userId,
+      category: "messages",
+      preferenceTopic: "messages",
+      event: "message_received",
+      recipient: address,
+    },
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [
+      { category: "messages", emailEnabled: true, expectedEmailEnabled: false },
+    ],
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [],
+    emailLocale: "zh",
+    expectedEmailLocale: "en",
+  });
+  await caller().account.setNotificationPreferences({
+    expectedLocks,
+    categories: [
+      { category: "messages", badgeEnabled: false, expectedBadgeEnabled: true },
+    ],
+  });
+  const afterOrder2 = await caller().account.notificationPreferences();
+  expect(afterOrder2.emailLocale).toBe("zh");
+  expect(
+    afterOrder2.categories.find((row) => row.category === "messages"),
+  ).toMatchObject({ badgeEnabled: false, emailEnabled: true });
+  // A badge-only save must never skip pending email deliveries for that category.
+  expect(
+    (
+      await db.emailDelivery.findUniqueOrThrow({
+        where: { id: pendingMessage.id },
+      })
+    ).status,
+  ).toBe("PENDING");
+});
+
+it("rejects stale expected personal values with CONFLICT and zero partial writes (#1485)", async () => {
+  await db.user.update({
+    where: { id: userId },
+    data: {
+      emailLocale: "en",
+      emailMessages: false,
+      emailSecondaryRecipients: false,
+    },
+  });
+  await db.notificationPreference.upsert({
+    where: { userId_category: { userId, category: "messages" } },
+    create: {
+      userId,
+      category: "messages",
+      badgeEnabled: false,
+      emailEnabled: false,
+    },
+    update: { badgeEnabled: false, emailEnabled: false },
+  });
+
+  // Stale caller asserting messages email was still true while also changing emailLocale -> atomic CONFLICT.
+  await expect(
+    caller().account.setNotificationPreferences({
+      categories: [
+        { category: "messages", emailEnabled: true, expectedEmailEnabled: true },
+      ],
+      emailLocale: "zh",
+      expectedEmailLocale: "en",
+    }),
+  ).rejects.toMatchObject({
+    code: "CONFLICT",
+    message:
+      "Your notification settings changed in another session. Reload your settings before saving.",
+  });
+
+  // Stale caller asserting messages badge was still true -> atomic CONFLICT.
+  await expect(
+    caller().account.setNotificationPreferences({
+      categories: [
+        { category: "messages", badgeEnabled: true, expectedBadgeEnabled: true },
+      ],
+      emailLocale: "zh",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // Stale caller asserting secondary delivery was still true -> atomic CONFLICT.
+  await expect(
+    caller().account.setNotificationPreferences({
+      categories: [],
+      emailSecondaryRecipients: true,
+      expectedEmailSecondaryRecipients: true,
+      emailLocale: "zh",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // Stale caller asserting emailLocale was still zh while DB is en -> atomic CONFLICT.
+  await expect(
+    caller().account.setNotificationPreferences({
+      categories: [
+        { category: "messages", emailEnabled: true, expectedEmailEnabled: false },
+      ],
+      emailLocale: "zh",
+      expectedEmailLocale: "zh",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // None of the conflicted attempts modified any field.
+  const unchanged = await caller().account.notificationPreferences();
+  expect(unchanged.emailLocale).toBe("en");
+  expect(unchanged.emailSecondaryRecipients).toBe(false);
+  expect(
+    unchanged.categories.find((row) => row.category === "messages"),
+  ).toMatchObject({ badgeEnabled: false, emailEnabled: false });
+});

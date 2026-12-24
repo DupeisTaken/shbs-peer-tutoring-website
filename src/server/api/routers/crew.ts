@@ -1,6 +1,7 @@
 import { emailLocaleFromHeaders } from "~/lib/email-locale";
 import { accountHistoryIds } from "~/server/account-history";
 import { getProgramTimeZone } from "~/server/program/time-zone";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
 import { programDateKey } from "~/lib/program-time";
 import { requestMembership, recallMembership } from "~/server/membership";
 import { createHash } from "node:crypto";
@@ -48,7 +49,7 @@ import {
 /** Service hours credited per completed patrol (policy). */
 export { PATROL_HOURS } from "~/server/crew/patrol-credit";
 
-/** Recall window before a crew opt-out becomes admin-approvable (mirrors the tutor opt-out). */
+/** Default recall window (days) before a crew opt-out becomes admin-approvable (configurable in ProgramSettings). */
 export const CREW_OPT_OUT_COOLDOWN_DAYS = 7;
 
 const HEADCOUNTS = ["ZERO", "ONE", "TWO", "THREE", "FOUR_PLUS"] as const;
@@ -302,16 +303,30 @@ export const crewRouter = createTRPCRouter({
 
   /** The caller's crew lifecycle state + any pending opt-out/reentry request, for the portal. */
   myStatus: protectedProcedure.query(async ({ ctx }) => {
-    const me = await ctx.db.user.findUnique({
-      where: { id: ctx.session.user.id },
-      select: { crewStatus: true },
-    });
-    const pending = await ctx.db.crewStatusRequest.findFirst({
-      where: { userId: ctx.session.user.id, state: "PENDING" },
-      orderBy: { createdAt: "desc" },
-      select: { id: true, kind: true, eligibleAt: true, createdAt: true },
-    });
-    return { status: me?.crewStatus ?? null, pendingRequest: pending };
+    const [me, pending, timing] = await Promise.all([
+      ctx.db.user.findUnique({
+        where: { id: ctx.session.user.id },
+        select: { crewStatus: true },
+      }),
+      ctx.db.crewStatusRequest.findFirst({
+        where: { userId: ctx.session.user.id, state: "PENDING" },
+        orderBy: { createdAt: "desc" },
+        select: { id: true, kind: true, eligibleAt: true, createdAt: true },
+      }),
+      getProgramTimingSettings(ctx.db),
+    ]);
+    return {
+      status: me?.crewStatus ?? null,
+      pendingRequest: pending
+        ? {
+            ...pending,
+            cooldownActive:
+              pending.kind === "OPT_OUT" &&
+              Boolean(pending.eligibleAt && pending.eligibleAt > new Date()),
+          }
+        : null,
+      optOutCooldownDays: timing.optOutCooldownDays,
+    };
   }),
 
   /** Request to opt out of the crew (ACTIVE members only). Starts a recall cooldown; an admin

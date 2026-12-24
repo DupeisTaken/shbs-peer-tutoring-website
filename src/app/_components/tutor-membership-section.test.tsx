@@ -12,6 +12,7 @@ import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import en from "../../../messages/en.json";
+import zh from "../../../messages/zh.json";
 import { createTestQueryClient } from "~/test/query-client";
 import { TutorMembershipSection } from "./tutor-membership-section";
 
@@ -19,12 +20,14 @@ type TutorMe = {
   id: string;
   englishName: string;
   status: "ACTIVE" | "OPTED_OUT" | "GRADUATED" | "ARCHIVED" | "PENDING";
+  optOutCooldownDays?: number;
 };
 
 type StatusRequest = {
   id: string;
   kind: "OPT_OUT" | "REENTRY";
   eligibleAt: Date | null;
+  cooldownActive?: boolean;
 };
 
 type InvalidateFilter = {
@@ -136,7 +139,7 @@ function advanceClock(ms: number) {
   });
 }
 
-function mount(hidden = false) {
+function mount(hidden = false, locale: "en" | "zh" = "en") {
   state.client = createTestQueryClient({
     defaultOptions: {
       queries: { retry: false, refetchOnWindowFocus: false },
@@ -145,7 +148,11 @@ function mount(hidden = false) {
   });
   return render(
     <QueryClientProvider client={state.client}>
-      <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
+      <NextIntlClientProvider
+        locale={locale}
+        messages={locale === "zh" ? zh : en}
+        timeZone="UTC"
+      >
         <TutorMembershipSection hidden={hidden} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
@@ -439,3 +446,92 @@ it("evicts caches and revokes an open review on access denial, then recovers on 
     await screen.findByRole("button", { name: en.tutor.settings.optOutBtn }),
   ).toBeTruthy();
 });
+
+it.each([
+  ["en", 1, /1-day cooldown/, /one-week|one week/i],
+  ["en", 2, /2-day cooldown/, /one-week|one week/i],
+  ["en", 7, /7-day cooldown/, /one-week|one week/i],
+  ["en", 0, /right away/, /cooldown|one-week|one week/i],
+  ["zh", 1, /1 天冷静期/, /一周/],
+  ["zh", 2, /2 天冷静期/, /一周/],
+  ["zh", 7, /7 天冷静期/, /一周/],
+  ["zh", 0, /立即审核/, /冷静期|一周/],
+] as const)(
+  "reflects configured optOutCooldownDays=%i in %s help and timed review, and keeps stamped eligibleAt on existing requests (#1500)",
+  async (locale, cooldownDays, expectedPattern, forbiddenPattern) => {
+    const copy = locale === "zh" ? zh : en;
+    state.me.mockResolvedValue({
+      id: "tutor-1",
+      englishName: "Alex Chen",
+      status: "ACTIVE",
+      optOutCooldownDays: cooldownDays,
+    });
+    const first = mount(false, locale);
+    const reasonBox = await screen.findByLabelText<HTMLTextAreaElement>(
+      copy.tutor.settings.optOutReasonLabel,
+    );
+    const helpText =
+      document.getElementById(reasonBox.getAttribute("aria-describedby")!)
+        ?.textContent ?? "";
+    expect(helpText).toMatch(expectedPattern);
+    expect(helpText).not.toMatch(forbiddenPattern);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: copy.tutor.settings.optOutBtn }),
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toMatch(expectedPattern);
+    expect(dialog.textContent).not.toMatch(forbiddenPattern);
+
+    advanceClock(3_000);
+    const stamped = new Date("2026-12-25T12:00:00Z");
+    const cooldownActive = cooldownDays > 0;
+    state.requestOptOut.mockResolvedValueOnce({
+      id: "req-48h",
+      kind: "OPT_OUT",
+      eligibleAt: stamped,
+      cooldownActive,
+    });
+    state.statusReq.mockResolvedValue({
+      id: "req-48h",
+      kind: "OPT_OUT",
+      eligibleAt: stamped,
+      cooldownActive,
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: copy.tutor.settings.optOutBtn,
+      }),
+    );
+    expect(
+      await within(dialog).findByText(copy.tutor.settings.optOutSubmitted),
+    ).toBeTruthy();
+    if (cooldownActive) {
+      expect(dialog.textContent).toMatch(/Dec 25, 2026|2026年12月25日/);
+    } else {
+      expect(dialog.textContent).toContain(copy.tutor.settings.optOutPendingNoDate);
+      expect(dialog.textContent).not.toMatch(/Dec 25, 2026|2026年12月25日/);
+    }
+    first.unmount();
+
+    // Even if ProgramSettings.optOutCooldownDays changes later, an existing request uses its own stamped eligibility.
+    state.me.mockResolvedValue({
+      id: "tutor-1",
+      englishName: "Alex Chen",
+      status: "ACTIVE",
+      optOutCooldownDays: 14,
+    });
+    mount(false, locale);
+    expect(
+      await screen.findByRole("button", { name: copy.tutor.settings.recall }),
+    ).toBeTruthy();
+    if (cooldownActive) {
+      expect(document.body.textContent).toMatch(/Dec 25, 2026|2026年12月25日/);
+    } else {
+      expect(document.body.textContent).toContain(
+        copy.tutor.settings.optOutPendingNoDate,
+      );
+    }
+    expect(document.body.textContent).not.toContain("14");
+  },
+);
