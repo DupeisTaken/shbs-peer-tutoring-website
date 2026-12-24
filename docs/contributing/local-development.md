@@ -92,7 +92,7 @@ account without seeding, run `npm run admin:create` per
 
 ### Option A — Docker / Podman (`start-database.sh`)
 
-Run `./start-database.sh` (from WSL on Windows; directly on Linux/macOS). It reads
+Run `bash start-database.sh` (from WSL on Windows; directly on Linux/macOS). It reads
 `DATABASE_URL` from `.env` and binds `127.0.0.1:<port>:5432` by default.
 
 - Optional `DB_BIND_ADDRESS` (host-only literal IPv4, default `127.0.0.1`) allows
