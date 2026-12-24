@@ -8,9 +8,9 @@ set -euo pipefail
 # - Docker Desktop for Windows - https://docs.docker.com/docker-for-windows/install/
 # - Podman Desktop - https://podman.io/getting-started/installation
 # 3. Open WSL - `wsl`
-# 4. Run this script - `./start-database.sh`
+# 4. Run this script - `bash start-database.sh`
 
-# On Linux and macOS you can run this script directly - `./start-database.sh`
+# On Linux and macOS you can run this script with `bash start-database.sh`
 
 # Safely load DATABASE_URL (and optional DB_BIND_ADDRESS) from .env without shell execution.
 parse_env_file() {
