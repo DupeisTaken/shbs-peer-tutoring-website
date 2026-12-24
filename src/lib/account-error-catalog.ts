@@ -2177,14 +2177,14 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     el: "Δεν είναι δυνατή η τροποποίηση της ιδιότητας μέλους για αποσυρμένο ή ακυρωμένο λόγω ανάκτησης λογαριασμό.",
     de: "Die Mitgliedschaft eines deaktivierten oder durch Wiederherstellung ungültig gewordenen Kontos kann nicht geändert werden.",
   },
-  "The one-week cooldown hasn't elapsed yet.": {
-    zh: "一周冷静期尚未结束。",
-    es: "El periodo de espera de una semana aún no ha terminado.",
-    fr: "Le délai de réflexion d'une semaine n'est pas encore écoulé.",
-    ja: "1週間の待機期間がまだ経過していません。",
-    ko: "1주일의 대기 기간이 아직 지나지 않았습니다.",
-    el: "Η περίοδος αναμονής μίας εβδομάδας δεν έχει παρέλθει ακόμη.",
-    de: "Die einwöchige Wartefrist ist noch nicht abgelaufen.",
+  "The opt-out cooldown hasn't elapsed yet.": {
+    zh: "退出冷静期尚未结束。",
+    es: "El período de espera de baja aún no ha terminado.",
+    fr: "Le délai de réflexion pour le retrait n’est pas encore écoulé.",
+    ja: "辞退の待機期間がまだ経過していません。",
+    ko: "탈퇴 대기 기간이 아직 끝나지 않았습니다.",
+    el: "Η περίοδος αναμονής αποχώρησης δεν έχει παρέλθει ακόμη.",
+    de: "Die Austritts-Wartefrist ist noch nicht abgelaufen.",
   },
   "Membership changed since this request. Decline it and review the current roster.": {
     zh: "自此申请提交以来成员身份已变更。请拒绝此申请并查看当前名单。",

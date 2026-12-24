@@ -47,6 +47,9 @@ vi.mock("./audit/log", () => ({
 vi.mock("./recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: vi.fn(async (_tx, _src, fn: () => Promise<unknown>) => fn()),
 }));
+vi.mock("~/server/program/timing-settings-reader", () => ({
+  getProgramTimingSettings: vi.fn(async () => ({ optOutCooldownDays: 7 })),
+}));
 vi.mock("./transactions", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
@@ -60,7 +63,8 @@ vi.mock("./transactions", async (importOriginal) => {
 
 import { requireParticipantSourceParticipation } from "./participant-source-restrictions";
 import { executionParticipantId } from "./participant-execution";
-import { decideMembership } from "./membership";
+import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
+import { decideMembership, requestMembership } from "./membership";
 
 function makeCrewTx(userOverrides: Record<string, unknown> = {}) {
   const userRow = {
@@ -86,11 +90,16 @@ function makeCrewTx(userOverrides: Record<string, unknown> = {}) {
     userId: "crew-1",
     kind: "REENTRY",
     state: "PENDING",
-    eligibleAt: null,
+    eligibleAt: null as Date | null,
   };
   return {
     $queryRaw: vi.fn(async () => []),
     crewStatusRequest: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: "created-crew-req",
+        ...data,
+      })),
       findUniqueOrThrow: vi.fn(async () => requestRow),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
@@ -133,11 +142,16 @@ function makeTutorTx(ownerOverrides: Record<string, unknown> | null = {}) {
     tutorId: "tutor-1",
     kind: "REENTRY",
     state: "PENDING",
-    eligibleAt: null,
+    eligibleAt: null as Date | null,
   };
   return {
     $queryRaw: vi.fn(async () => []),
     tutorStatusRequest: {
+      findFirst: vi.fn(async () => null),
+      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+        id: "created-tutor-req",
+        ...data,
+      })),
       findUniqueOrThrow: vi.fn(async () => requestRow),
       updateMany: vi.fn(async () => ({ count: 1 })),
     },
@@ -269,6 +283,130 @@ describe("decideMembership REENTRY guards (#1110)", () => {
     expect(eligibleTx.tutor.update).toHaveBeenCalledWith({
       where: { id: "tutor-1" },
       data: { status: "ACTIVE" },
+    });
+  });
+
+  it("stamps eligibleAt and cooldownActive from configured optOutCooldownDays (0 and 2 days) and enforces stamped deadlines on Tutor and Crew (#1500)", async () => {
+    // 1. requestMembership stamps 48h + cooldownActive=true when optOutCooldownDays=2.
+    vi.mocked(getProgramTimingSettings).mockResolvedValueOnce({
+      optOutCooldownDays: 2,
+    } as never);
+    const activeTutorTx = makeTutorTx({});
+    activeTutorTx.tutor.findUniqueOrThrow.mockResolvedValue({
+      id: "tutor-1",
+      englishName: "Tutor One",
+      status: "ACTIVE",
+    });
+    const before2d = Date.now();
+    const res2d = await requestMembership(
+      activeTutorTx as unknown as DomainDb,
+      { kind: "tutor", id: "tutor-1" },
+      "OPT_OUT",
+    );
+    expect(res2d.cooldownActive).toBe(true);
+    expect(res2d.eligibleAt).toBeInstanceOf(Date);
+    expect(res2d.eligibleAt!.getTime() - before2d).toBeGreaterThanOrEqual(
+      48 * 60 * 60 * 1000 - 1_000,
+    );
+    expect(res2d.eligibleAt!.getTime() - before2d).toBeLessThanOrEqual(
+      48 * 60 * 60 * 1000 + 5_000,
+    );
+
+    // 2. requestMembership stamps immediate eligibleAt + cooldownActive=false when optOutCooldownDays=0.
+    vi.mocked(getProgramTimingSettings).mockResolvedValueOnce({
+      optOutCooldownDays: 0,
+    } as never);
+    const activeCrewTx = makeCrewTx({ crewStatus: "ACTIVE" });
+    const before0d = Date.now();
+    const res0d = await requestMembership(
+      activeCrewTx as unknown as DomainDb,
+      { kind: "crew", id: "crew-1" },
+      "OPT_OUT",
+    );
+    expect(res0d.cooldownActive).toBe(false);
+    expect(res0d.eligibleAt).toBeInstanceOf(Date);
+    expect(Math.abs(res0d.eligibleAt!.getTime() - before0d)).toBeLessThan(5_000);
+
+    // 3. decideMembership rejects early OPT_OUT approval for both Tutor and Crew with duration-neutral copy.
+    const futureEligibleAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const tutorTx = makeTutorTx({});
+    tutorTx.tutor.findUniqueOrThrow.mockResolvedValue({
+      id: "tutor-1",
+      englishName: "Tutor One",
+      status: "ACTIVE",
+    });
+    tutorTx.tutorStatusRequest.findUniqueOrThrow.mockResolvedValue({
+      id: "req-opt-out",
+      tutorId: "tutor-1",
+      kind: "OPT_OUT",
+      state: "PENDING",
+      eligibleAt: futureEligibleAt,
+    });
+    await expect(
+      decideMembership(
+        tutorTx as unknown as DomainDb,
+        "tutor",
+        "req-opt-out",
+        true,
+        { id: "admin-1", name: "Admin" },
+      ),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "The opt-out cooldown hasn't elapsed yet.",
+    });
+    expect(tutorTx.tutor.update).not.toHaveBeenCalled();
+
+    const crewEarlyTx = makeCrewTx({ crewStatus: "ACTIVE" });
+    crewEarlyTx.crewStatusRequest.findUniqueOrThrow.mockResolvedValue({
+      id: "crew-opt-out",
+      userId: "crew-1",
+      kind: "OPT_OUT",
+      state: "PENDING",
+      eligibleAt: futureEligibleAt,
+    });
+    await expect(
+      decideMembership(
+        crewEarlyTx as unknown as DomainDb,
+        "crew",
+        "crew-opt-out",
+        true,
+        { id: "admin-1", name: "Admin" },
+      ),
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "The opt-out cooldown hasn't elapsed yet.",
+    });
+    expect(crewEarlyTx.user.update).not.toHaveBeenCalled();
+
+    // 4. An existing request whose stamped eligibleAt has elapsed is approvable even if settings later increase.
+    vi.mocked(getProgramTimingSettings).mockResolvedValueOnce({
+      optOutCooldownDays: 30,
+    } as never);
+    const elapsedTutorTx = makeTutorTx({});
+    elapsedTutorTx.tutor.findUniqueOrThrow.mockResolvedValue({
+      id: "tutor-1",
+      englishName: "Tutor One",
+      status: "ACTIVE",
+    });
+    elapsedTutorTx.tutorStatusRequest.findUniqueOrThrow.mockResolvedValue({
+      id: "req-opt-out-elapsed",
+      tutorId: "tutor-1",
+      kind: "OPT_OUT",
+      state: "PENDING",
+      eligibleAt: new Date(Date.now() - 60_000),
+    });
+    await expect(
+      decideMembership(
+        elapsedTutorTx as unknown as DomainDb,
+        "tutor",
+        "req-opt-out-elapsed",
+        true,
+        { id: "admin-1", name: "Admin" },
+      ),
+    ).resolves.toEqual({ ok: true });
+    expect(elapsedTutorTx.tutor.update).toHaveBeenCalledWith({
+      where: { id: "tutor-1" },
+      data: { status: "OPTED_OUT" },
     });
   });
 });
