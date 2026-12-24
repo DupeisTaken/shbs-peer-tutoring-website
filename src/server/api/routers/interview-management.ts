@@ -21,6 +21,97 @@ import {
 } from "~/server/interview-hours";
 import { safeAuditSnapshot } from "~/server/audit/evidence";
 
+export type InterviewOptionsFilterInput = {
+  applicationId?: string;
+  completion: "OPEN" | "COMPLETED" | "ALL";
+  status: "" | "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED";
+  search: string;
+};
+
+/** Pure queue filter for Interview Records so OPEN excludes terminal no-interview
+ * qualifications (direct approvals and administrative closures) while keeping
+ * them in ALL and preserving real rejected interviews that need service follow-up. */
+export function buildInterviewOptionsWhere(
+  input: InterviewOptionsFilterInput,
+): Prisma.TutorApplicationWhereInput {
+  return {
+    ...(input.applicationId ? { id: input.applicationId } : {}),
+    // Include waiting applicants so staff can reach panel setup from this queue.
+    AND: [
+      // Status intersects the completion scope; it must not overwrite OPEN's recalled exclusion.
+      ...(input.status ? [{ status: input.status }] : []),
+      {
+        OR: [
+          { interviewers: { some: {} } },
+          { status: { in: ["PENDING", "INTERVIEW"] } },
+          // Retained evidence still belongs to history after a panelist leaves.
+          { interviewCompletedAt: { not: null } },
+          { interviewAt: { not: null } },
+          { votes: { some: {} } },
+          { decidedByTutorId: { not: null } },
+          { decisionComment: { not: null } },
+        ],
+      },
+    ],
+    ...(input.completion === "OPEN"
+      ? {
+          interviewCompletedAt: null,
+          status: { not: "RECALLED" },
+          invalidatedAt: null,
+          // A direct subject approval or administrative closure resolves the
+          // qualification request without interview work. Its decision note
+          // remains history in ALL, not unfinished interview service.
+          // Retain genuine interview evidence, including legacy follow-up.
+          NOT: {
+            type: { not: "INITIAL" },
+            status: { in: ["ACCEPTED", "REJECTED"] },
+            interviewers: { none: {} },
+            interviewAt: null,
+            votes: { none: {} },
+            decidedByTutorId: null,
+          },
+        }
+      : input.completion === "COMPLETED"
+        ? { interviewCompletedAt: { not: null } }
+        : {}),
+    ...(input.search
+      ? {
+          OR: [
+            { name: { contains: input.search, mode: "insensitive" } },
+            { email: { contains: input.search, mode: "insensitive" } },
+            {
+              interviewers: {
+                some: {
+                  tutor: {
+                    englishName: {
+                      contains: input.search,
+                      mode: "insensitive",
+                    },
+                  },
+                },
+              },
+            },
+            {
+              subjectIntents: {
+                some: {
+                  subject: {
+                    name: { contains: input.search, mode: "insensitive" },
+                  },
+                },
+              },
+            },
+            {
+              preferredContact: {
+                contains: input.search,
+                mode: "insensitive",
+              },
+            },
+          ],
+        }
+      : {}),
+  };
+}
+
 export const interviewManagementRouter = createTRPCRouter({
   // Counts/legacy history stay readable without fabricating service evidence.
   // Open the exact, authorized service source only when staff request its editor.
@@ -119,81 +210,7 @@ export const interviewManagementRouter = createTRPCRouter({
     )
     .query(async ({ ctx, input }) => {
       const pageSize = 20;
-      const where: Prisma.TutorApplicationWhereInput = {
-        ...(input.applicationId ? { id: input.applicationId } : {}),
-        // Include waiting applicants so staff can reach panel setup from this queue.
-        AND: [
-          // Status intersects the completion scope; it must not overwrite OPEN's recalled exclusion.
-          ...(input.status ? [{ status: input.status }] : []),
-          {
-            OR: [
-              { interviewers: { some: {} } },
-              { status: { in: ["PENDING", "INTERVIEW"] } },
-              // Retained evidence still belongs to history after a panelist leaves.
-              { interviewCompletedAt: { not: null } },
-              { interviewAt: { not: null } },
-              { votes: { some: {} } },
-              { decidedByTutorId: { not: null } },
-              { decisionComment: { not: null } },
-            ],
-          },
-        ],
-        ...(input.completion === "OPEN"
-          ? {
-              interviewCompletedAt: null,
-              status: { not: "RECALLED" },
-              invalidatedAt: null,
-              // A direct subject approval resolves the interview request. Its
-              // decision note remains history, not unfinished interview service.
-              // Retain genuine interview evidence, including legacy follow-up.
-              NOT: {
-                type: { not: "INITIAL" },
-                status: "ACCEPTED",
-                interviewers: { none: {} },
-                interviewAt: null,
-                votes: { none: {} },
-                decidedByTutorId: null,
-              },
-            }
-          : input.completion === "COMPLETED"
-            ? { interviewCompletedAt: { not: null } }
-            : {}),
-        ...(input.search
-          ? {
-              OR: [
-                { name: { contains: input.search, mode: "insensitive" } },
-                { email: { contains: input.search, mode: "insensitive" } },
-                {
-                  interviewers: {
-                    some: {
-                      tutor: {
-                        englishName: {
-                          contains: input.search,
-                          mode: "insensitive",
-                        },
-                      },
-                    },
-                  },
-                },
-                {
-                  subjectIntents: {
-                    some: {
-                      subject: {
-                        name: { contains: input.search, mode: "insensitive" },
-                      },
-                    },
-                  },
-                },
-                {
-                  preferredContact: {
-                    contains: input.search,
-                    mode: "insensitive",
-                  },
-                },
-              ],
-            }
-          : {}),
-      };
+      const where = buildInterviewOptionsWhere(input);
       // Order the entire matching queue before pagination. Null completion dates
       // stay last in either direction, and IDs settle imported timestamp/name ties.
       const orderBy: Prisma.TutorApplicationOrderByWithRelationInput[] =

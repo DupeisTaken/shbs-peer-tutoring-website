@@ -1252,3 +1252,183 @@ it("blocks admin.setApplicationStatus for ADDITIONAL_SUBJECT and HIGHER_LEVEL un
       .status,
   ).toBe("ACCEPTED");
 });
+
+it("keeps administratively closed no-interview qualifications out of Open Interview Records while preserving ALL history and real rejected interviews (#1489)", async () => {
+  // 1. Admitted tutor with a PENDING additional-subject request (no panel, appointment, votes, or completion).
+  const initialApp = await db.tutorApplication.create({
+    data: {
+      type: "INITIAL",
+      name: "Applicant Tutor",
+      email: "applicant@example.test",
+      status: "ACCEPTED",
+      promotedTutorId: "applicant-tutor",
+    },
+  });
+  const { id: pendingQualId } = await request("history-ap");
+
+  // Confirm the pending qualification appears in Open Interview Records before reversal.
+  const queue = caller("admin").interviewManagement;
+  expect(
+    (await queue.options({ applicationId: pendingQualId, completion: "OPEN" }))
+      .applications,
+  ).toMatchObject({ total: 1, rows: [{ id: pendingQualId, status: "PENDING" }] });
+
+  // Reverse the initial admission so reconcileApplication administratively closes the pending qualification.
+  await db.tutorApplication.update({
+    where: { id: initialApp.id },
+    data: { status: "REJECTED" },
+  });
+  await reconcileApplication(db, initialApp.id, { id: "head", name: "Head" });
+
+  const closedQual = await db.tutorApplication.findUniqueOrThrow({
+    where: { id: pendingQualId },
+  });
+  expect(closedQual).toMatchObject({
+    status: "REJECTED",
+    decisionComment: "Closed due to initial application reversal.",
+    qualificationDecidedById: "head",
+    decidedByTutorId: null,
+    interviewAt: null,
+    interviewCompletedAt: null,
+  });
+
+  // Administrative closure without interview work stays out of OPEN (both unfiltered and status=REJECTED) and COMPLETED.
+  for (const status of ["", "REJECTED"] as const) {
+    expect(
+      (
+        await queue.options({
+          applicationId: pendingQualId,
+          completion: "OPEN",
+          status,
+        })
+      ).applications,
+    ).toMatchObject({ total: 0, rows: [] });
+  }
+  expect(
+    (
+      await queue.options({
+        applicationId: pendingQualId,
+        completion: "COMPLETED",
+      })
+    ).applications,
+  ).toMatchObject({ total: 0, rows: [] });
+  // Retained in ALL history (both unfiltered and status=REJECTED).
+  for (const status of ["", "REJECTED"] as const) {
+    expect(
+      (
+        await queue.options({
+          applicationId: pendingQualId,
+          completion: "ALL",
+          status,
+        })
+      ).applications,
+    ).toMatchObject({
+      total: 1,
+      rows: [{ id: pendingQualId, status: "REJECTED", interviewCompletedAt: null }],
+    });
+  }
+
+  // 2. A real rejected qualification interview (panel + votes + chair decision, uncompleted service)
+  //    MUST remain in Open Interview Records for service follow-up.
+  await db.tutor.update({
+    where: { id: "applicant-tutor" },
+    data: { status: "ACTIVE" },
+  });
+  const { id: interviewedQualId } = await request("history-ap");
+  await db.tutorApplication.update({
+    where: { id: interviewedQualId },
+    data: { status: "INTERVIEW" },
+  });
+  await db.interviewAssignment.createMany({
+    data: [
+      { applicationId: interviewedQualId, tutorId: "admin-tutor", isHead: true },
+      { applicationId: interviewedQualId, tutorId: "panel-a-tutor", isHead: false },
+      { applicationId: interviewedQualId, tutorId: "panel-b-tutor", isHead: false },
+    ],
+  });
+  await db.interviewVote.createMany({
+    data: [
+      { applicationId: interviewedQualId, tutorId: "admin-tutor", accept: false },
+      { applicationId: interviewedQualId, tutorId: "panel-a-tutor", accept: false },
+      { applicationId: interviewedQualId, tutorId: "panel-b-tutor", accept: false },
+    ],
+  });
+  await decide(interviewedQualId, false, "admin");
+
+  for (const status of ["", "REJECTED"] as const) {
+    expect(
+      (
+        await queue.options({
+          applicationId: interviewedQualId,
+          completion: "OPEN",
+          status,
+        })
+      ).applications,
+    ).toMatchObject({
+      total: 1,
+      rows: [
+        {
+          id: interviewedQualId,
+          status: "REJECTED",
+          interviewCompletedAt: null,
+        },
+      ],
+    });
+  }
+
+  // 3. Even if panel rows are later removed on a legacy rejected interview,
+  //    retained decidedByTutorId evidence keeps it in Open Interview Records.
+  await db.interviewAssignment.deleteMany({
+    where: { applicationId: interviewedQualId },
+  });
+  await db.interviewVote.deleteMany({
+    where: { applicationId: interviewedQualId },
+  });
+  expect(
+    (
+      await queue.options({
+        applicationId: interviewedQualId,
+        completion: "OPEN",
+        status: "REJECTED",
+      })
+    ).applications,
+  ).toMatchObject({
+    total: 1,
+    rows: [{ id: interviewedQualId, status: "REJECTED" }],
+  });
+
+  // 4. Administrative closure from school departure on a pending qualification
+  //    likewise stays out of OPEN and remains in ALL history.
+  const { id: departedQualId } = await request("history-ap");
+  await changeSchoolDeparture(
+    db,
+    {
+      userId: "applicant",
+      action: "GRADUATED",
+      expectedRevision: 0,
+      explanation: "Synthetic departure",
+    },
+    "head",
+  );
+  expect(
+    (
+      await queue.options({
+        applicationId: departedQualId,
+        completion: "OPEN",
+        status: "REJECTED",
+      })
+    ).applications,
+  ).toMatchObject({ total: 0, rows: [] });
+  expect(
+    (
+      await queue.options({
+        applicationId: departedQualId,
+        completion: "ALL",
+        status: "REJECTED",
+      })
+    ).applications,
+  ).toMatchObject({
+    total: 1,
+    rows: [{ id: departedQualId, status: "REJECTED", interviewCompletedAt: null }],
+  });
+});

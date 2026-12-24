@@ -636,18 +636,31 @@ describe("Round-4 tutor router PostgreSQL integration (#1267, #1291, #1292, #131
         body: "Policy body",
       },
     });
-    await db.tutor.create({
-      data: { id: "t-chair", englishName: "Chair Tutor", status: "ACTIVE" },
+    await db.tutor.createMany({
+      data: [
+        { id: "t-chair", englishName: "Chair Tutor", status: "ACTIVE" },
+        { id: "t-panel", englishName: "Panel Tutor", status: "ACTIVE" },
+      ],
     });
-    await db.user.create({
-      data: {
-        id: "u-chair",
-        name: "Chair Tutor",
-        email: "chair@example.test",
-        emailVerifiedAt: new Date(),
-        role: "HEAD",
-        tutorId: "t-chair",
-      },
+    await db.user.createMany({
+      data: [
+        {
+          id: "u-chair",
+          name: "Chair Tutor",
+          email: "chair@example.test",
+          emailVerifiedAt: new Date(),
+          role: "HEAD",
+          tutorId: "t-chair",
+        },
+        {
+          id: "u-panel",
+          name: "Panel Tutor",
+          email: "panel@example.test",
+          emailVerifiedAt: new Date(),
+          role: "TUTOR",
+          tutorId: "t-panel",
+        },
+      ],
     });
     const policy = await currentPolicy(db, "tutor-policy");
     await db.policyAcceptance.create({
@@ -667,12 +680,15 @@ describe("Round-4 tutor router PostgreSQL integration (#1267, #1291, #1292, #131
         status: "INTERVIEW",
         type: "INITIAL",
         interviewers: {
-          create: { tutorId: "t-chair", isHead: true },
+          create: [
+            { tutorId: "t-chair", isHead: true },
+            { tutorId: "t-panel", isHead: false },
+          ],
         },
       },
     });
 
-    // 1. emailNotificationsEnabled = false suppresses outbound email
+    // 1. emailNotificationsEnabled = false suppresses outbound email but notifies panel once
     await db.programSettings.upsert({
       where: { id: "program" },
       create: { id: "program", emailNotificationsEnabled: false },
@@ -684,6 +700,9 @@ describe("Round-4 tutor router PostgreSQL integration (#1267, #1291, #1292, #131
       interviewAt: t1,
     });
     expect(mocks.emailSend).not.toHaveBeenCalled();
+    expect(
+      await db.notification.count({ where: { userId: "u-panel" } }),
+    ).toBe(1);
 
     // 2. emailNotificationsEnabled = true delivers post-commit outside databaseScope
     await db.programSettings.update({
@@ -695,12 +714,35 @@ describe("Round-4 tutor router PostgreSQL integration (#1267, #1291, #1292, #131
       sawDbScope = Boolean(databaseScope.getStore());
     });
     const t2 = new Date("2026-06-02T10:00:00Z");
-    await callerFor("u-chair", "HEAD", "t-chair").tutor.setInterviewTime({
+    const savedT2 = await callerFor(
+      "u-chair",
+      "HEAD",
+      "t-chair",
+    ).tutor.setInterviewTime({
       applicationId: app.id,
       interviewAt: t2,
     });
     expect(mocks.emailSend).toHaveBeenCalledTimes(1);
     expect(sawDbScope).toBe(false);
+    expect(
+      await db.notification.count({ where: { userId: "u-panel" } }),
+    ).toBe(2);
+
+    // 2b. #1487: Re-saving the unchanged instant t2 is a no-op (no version bump, no duplicate panelist notice or candidate email)
+    const repeatedT2 = await callerFor(
+      "u-chair",
+      "HEAD",
+      "t-chair",
+    ).tutor.setInterviewTime({
+      applicationId: app.id,
+      interviewAt: new Date(t2.getTime()),
+      expectedUpdatedAt: savedT2.updatedAt,
+    });
+    expect(repeatedT2.updatedAt).toEqual(savedT2.updatedAt);
+    expect(mocks.emailSend).toHaveBeenCalledTimes(1);
+    expect(
+      await db.notification.count({ where: { userId: "u-panel" } }),
+    ).toBe(2);
 
     // 3. Post-commit SMTP failure does NOT roll back or write a DELIVERY_FAILED audit entry
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -715,6 +757,9 @@ describe("Round-4 tutor router PostgreSQL integration (#1267, #1291, #1292, #131
         (await db.tutorApplication.findUniqueOrThrow({ where: { id: app.id } }))
           .interviewAt,
       ).toEqual(t3);
+      expect(
+        await db.notification.count({ where: { userId: "u-panel" } }),
+      ).toBe(3);
       expect(
         await db.auditLog.count({ where: { entity: "EmailDelivery" } }),
       ).toBe(0);

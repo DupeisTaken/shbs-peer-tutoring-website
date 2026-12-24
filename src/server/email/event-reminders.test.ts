@@ -625,6 +625,86 @@ describe("upcoming event reminders", () => {
     ).toBe(false);
   });
 
+  it("routes panelist interview reminders to /schedule#tutor-interviews and non-panel qualification applicants to /dashboard#qualification-requests across both 24h and 1h windows (#1491)", async () => {
+    const f = fixture("interview");
+    const panelistUser = {
+      ...f.user,
+      id: "panelist-user",
+      email: "panelist@example.test",
+      tutorId: "tutor",
+      emails: [{ email: "panelist@example.test", verifiedAt: new Date() }],
+    };
+    const applicantUser = {
+      ...f.user,
+      id: "applicant-user",
+      email: "applicant-tutor@example.test",
+      tutorId: "applicant",
+      emails: [
+        { email: "applicant-tutor@example.test", verifiedAt: new Date() },
+      ],
+    };
+    f.client.user.findMany.mockImplementation(async () => [
+      panelistUser,
+      applicantUser,
+    ]);
+    f.client.user.findFirst.mockImplementation(async (args?: unknown) => {
+      const serialized = JSON.stringify(args ?? {});
+      if (serialized.includes("applicant-user")) return applicantUser;
+      if (serialized.includes("panelist-user")) return panelistUser;
+      return null;
+    });
+
+    const dayBefore = new Date(start.getTime() - 1440 * 60_000);
+    for (const [nowWindow, expectedLead] of [
+      [dayBefore, 1440],
+      [hourBefore, 60],
+    ] as const) {
+      expect(await queueEventReminders(f.db, nowWindow)).toBe(2);
+      const windowRows = [...f.rows.values()].filter(
+        (row) => row.context.leadMinutes === expectedLead,
+      );
+      expect(windowRows).toHaveLength(2);
+      const panelRow = windowRows.find((r) => r.userId === "panelist-user")!;
+      const applicantRow = windowRows.find(
+        (r) => r.userId === "applicant-user",
+      )!;
+      expect(panelRow.destination).toBe("/schedule#tutor-interviews");
+      expect(applicantRow.destination).toBe("/dashboard#qualification-requests");
+      expect(panelRow.context.fingerprint).not.toBe(
+        applicantRow.context.fingerprint,
+      );
+      expect(await validateEventReminder(f.db, panelRow, nowWindow)).toBe(true);
+      expect(await validateEventReminder(f.db, applicantRow, nowWindow)).toBe(
+        true,
+      );
+      // A stale or tampered row sending the non-panel applicant to the panel schedule must fail preflight.
+      expect(
+        await validateEventReminder(
+          f.db,
+          { ...applicantRow, destination: "/schedule#tutor-interviews" },
+          nowWindow,
+        ),
+      ).toBe(false);
+    }
+
+    // An existing unsent PENDING row with the old destination/fingerprint is refreshed in place.
+    const applicantHourRow = [...f.rows.values()].find(
+      (r) => r.userId === "applicant-user" && r.context.leadMinutes === 60,
+    )!;
+    applicantHourRow.destination = "/schedule#tutor-interviews";
+    applicantHourRow.context = {
+      ...applicantHourRow.context,
+      fingerprint: "0".repeat(64),
+    };
+    expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+    expect(applicantHourRow.destination).toBe(
+      "/dashboard#qualification-requests",
+    );
+    expect(
+      await validateEventReminder(f.db, applicantHourRow, hourBefore),
+    ).toBe(true);
+  });
+
   it("excludes excused meeting attendees and inactive/departed/merged accounts in the database audience", async () => {
     const f = fixture();
     await queueEventReminders(f.db, hourBefore);

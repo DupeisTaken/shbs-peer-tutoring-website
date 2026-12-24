@@ -498,6 +498,201 @@ describe("Round-4 tutor router fixes (#1267, #1291, #1292, #1314)", () => {
       });
       expect(mocks.emailSend).not.toHaveBeenCalled();
     });
+
+    it("#1487: treats an unchanged interview time as a no-op after access/version checks without bumping updatedAt or re-notifying panelists or candidates", async () => {
+      const initialUpdatedAt = new Date("2026-05-01T09:00:00Z");
+      const firstTime = new Date("2026-05-05T10:00:00Z");
+      const secondTime = new Date("2026-05-06T11:30:00Z");
+
+      // Stateful mock: mimics real updatedAt and interviewAt persistence across saves.
+      let storedInterviewAt: Date | null = null;
+      let storedUpdatedAt = initialUpdatedAt;
+      const f = makeDb({
+        emailNotificationsEnabled: true,
+        assignments: [{ tutorId: "panel-2" }, { tutorId: "panel-3" }],
+      });
+      f.raw.tutorApplication.findUniqueOrThrow.mockImplementation(async () => ({
+        id: "app-1",
+        type: "INITIAL" as const,
+        status: "INTERVIEW" as const,
+        name: "Applicant One",
+        email: "applicant@example.test",
+        emailLocale: "en",
+        interviewAt: storedInterviewAt,
+        invalidatedAt: null,
+        updatedAt: storedUpdatedAt,
+        requestedTutorId: null,
+      }));
+      f.raw.tutorApplication.update.mockImplementation(
+        async ({ data }: { data: { interviewAt: Date | null } }) => {
+          storedInterviewAt = data.interviewAt;
+          storedUpdatedAt = new Date(storedUpdatedAt.getTime() + 1000);
+          return {
+            id: "app-1",
+            type: "INITIAL" as const,
+            status: "INTERVIEW" as const,
+            name: "Applicant One",
+            email: "applicant@example.test",
+            emailLocale: "en",
+            interviewAt: storedInterviewAt,
+            invalidatedAt: null,
+            updatedAt: storedUpdatedAt,
+            requestedTutorId: null,
+          };
+        },
+      );
+
+      const caller = createCaller({
+        db: f.db,
+        headers: new Headers(),
+        session: makeSession(),
+      });
+
+      // 0. Saving null when already null is a no-op (no write, no notifications).
+      const noopNull = await caller.tutor.setInterviewTime({
+        applicationId: "app-1",
+        interviewAt: null,
+        expectedUpdatedAt: storedUpdatedAt,
+      });
+      expect(noopNull.updatedAt).toEqual(initialUpdatedAt);
+      expect(f.raw.tutorApplication.update).not.toHaveBeenCalled();
+      expect(mocks.notifyTutors).not.toHaveBeenCalled();
+      expect(mocks.emailSend).not.toHaveBeenCalled();
+
+      // 1. First genuine schedule notifies panelists once and sends candidate email once.
+      const firstSave = await caller.tutor.setInterviewTime({
+        applicationId: "app-1",
+        interviewAt: firstTime,
+        expectedUpdatedAt: storedUpdatedAt,
+      });
+      expect(firstSave.interviewAt).toEqual(firstTime);
+      expect(firstSave.updatedAt.getTime()).toBeGreaterThan(
+        initialUpdatedAt.getTime(),
+      );
+      expect(f.raw.tutorApplication.update).toHaveBeenCalledTimes(1);
+      expect(mocks.notifyTutors).toHaveBeenCalledTimes(1);
+      expect(mocks.notifyTutors.mock.calls[0]?.[0]).toEqual([
+        "panel-2",
+        "panel-3",
+      ]);
+      expect(mocks.emailSend).toHaveBeenCalledTimes(1);
+
+      // 2. Saving the identical instant again is a no-op: no update, no version bump, no notices.
+      const versionAfterFirst = firstSave.updatedAt;
+      const identicalSave = await caller.tutor.setInterviewTime({
+        applicationId: "app-1",
+        interviewAt: new Date(firstTime.getTime()),
+        expectedUpdatedAt: versionAfterFirst,
+      });
+      expect(identicalSave.updatedAt).toEqual(versionAfterFirst);
+      expect(identicalSave.interviewAt).toEqual(firstTime);
+      expect(f.raw.tutorApplication.update).toHaveBeenCalledTimes(1);
+      expect(mocks.notifyTutors).toHaveBeenCalledTimes(1);
+      expect(mocks.emailSend).toHaveBeenCalledTimes(1);
+
+      // 3. Stale expectedUpdatedAt STILL fails with CONFLICT even when the instant is unchanged.
+      await expect(
+        caller.tutor.setInterviewTime({
+          applicationId: "app-1",
+          interviewAt: new Date(firstTime.getTime()),
+          expectedUpdatedAt: initialUpdatedAt,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      // 4. Genuine reschedule notifies each panelist once and sends rescheduled candidate email.
+      const rescheduled = await caller.tutor.setInterviewTime({
+        applicationId: "app-1",
+        interviewAt: secondTime,
+        expectedUpdatedAt: versionAfterFirst,
+      });
+      expect(rescheduled.interviewAt).toEqual(secondTime);
+      expect(rescheduled.updatedAt.getTime()).toBeGreaterThan(
+        versionAfterFirst.getTime(),
+      );
+      expect(f.raw.tutorApplication.update).toHaveBeenCalledTimes(2);
+      expect(mocks.notifyTutors).toHaveBeenCalledTimes(2);
+      expect(mocks.notifyTutors.mock.calls[1]?.[0]).toEqual([
+        "panel-2",
+        "panel-3",
+      ]);
+      expect(mocks.emailSend).toHaveBeenCalledTimes(2);
+      expect(
+        (mocks.emailSend.mock.calls[1]?.[0] as { subject?: string })?.subject,
+      ).toMatch(/reschedul/i);
+
+      // 5. Qualification request: unchanged save notifies neither panelists nor applicant; change notifies both.
+      mocks.notifyTutors.mockClear();
+      let qualTime: Date | null = null;
+      let qualUpdatedAt = new Date("2026-05-02T00:00:00Z");
+      const q = makeDb({
+        emailNotificationsEnabled: true,
+        assignments: [{ tutorId: "panel-2" }],
+      });
+      q.raw.tutorApplication.findUniqueOrThrow.mockImplementation(async () => ({
+        id: "qual-1",
+        type: "ADDITIONAL_SUBJECT" as const,
+        status: "INTERVIEW" as const,
+        name: "Qual Applicant",
+        email: "qual@example.test",
+        emailLocale: "en",
+        interviewAt: qualTime,
+        invalidatedAt: null,
+        updatedAt: qualUpdatedAt,
+        requestedTutorId: "applicant-tutor",
+      }));
+      q.raw.tutorApplication.update.mockImplementation(
+        async ({ data }: { data: { interviewAt: Date | null } }) => {
+          qualTime = data.interviewAt;
+          qualUpdatedAt = new Date(qualUpdatedAt.getTime() + 1000);
+          return {
+            id: "qual-1",
+            type: "ADDITIONAL_SUBJECT" as const,
+            status: "INTERVIEW" as const,
+            name: "Qual Applicant",
+            email: "qual@example.test",
+            emailLocale: "en",
+            interviewAt: qualTime,
+            invalidatedAt: null,
+            updatedAt: qualUpdatedAt,
+            requestedTutorId: "applicant-tutor",
+          };
+        },
+      );
+      const qCaller = createCaller({
+        db: q.db,
+        headers: new Headers(),
+        session: makeSession(),
+      });
+      await qCaller.tutor.setInterviewTime({
+        applicationId: "qual-1",
+        interviewAt: firstTime,
+      });
+      expect(mocks.notifyTutors).toHaveBeenCalledTimes(2);
+      expect(mocks.notifyTutors.mock.calls[0]?.[0]).toEqual(["panel-2"]);
+      expect(mocks.notifyTutors.mock.calls[1]?.[0]).toEqual([
+        "applicant-tutor",
+      ]);
+
+      // Identical second save: zero additional notifications and no update.
+      await qCaller.tutor.setInterviewTime({
+        applicationId: "qual-1",
+        interviewAt: new Date(firstTime.getTime()),
+      });
+      expect(q.raw.tutorApplication.update).toHaveBeenCalledTimes(1);
+      expect(mocks.notifyTutors).toHaveBeenCalledTimes(2);
+
+      // Genuine change notifies panelist and applicant again.
+      await qCaller.tutor.setInterviewTime({
+        applicationId: "qual-1",
+        interviewAt: secondTime,
+      });
+      expect(q.raw.tutorApplication.update).toHaveBeenCalledTimes(2);
+      expect(mocks.notifyTutors).toHaveBeenCalledTimes(4);
+      expect(mocks.notifyTutors.mock.calls[2]?.[0]).toEqual(["panel-2"]);
+      expect(mocks.notifyTutors.mock.calls[3]?.[0]).toEqual([
+        "applicant-tutor",
+      ]);
+    });
   });
 
   describe("#1291 tutor.myInterviews privacy masking & active canChair gating", () => {

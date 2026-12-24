@@ -11,6 +11,7 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { interviewHoursId } from "~/server/interview-hours";
 import { lockAccountProfile } from "~/server/account-profile";
 import { promoteApplicantToTutor } from "~/server/tutors/promote";
+import { decideMembership } from "~/server/membership";
 import { reconcileApplication } from "~/server/tutors/application-status";
 import {
   applyAdmissionRecovery,
@@ -1542,6 +1543,160 @@ it.each(["ARCHIVED", "OPTED_OUT"] as const)(
     );
   },
 );
+
+it("readmitting an OPTED_OUT tutor reconciles pending REENTRY requests atomically, preserves history, prevents second activation, and allows a later opt-out (#1509)", async () => {
+  const { app, input } = await fixture();
+  const { tutor, account } = await existingApplicant();
+  await db.tutor.update({ where: { id: tutor.id }, data: { status: "OPTED_OUT" } });
+
+  const historicalOptOut = await db.tutorStatusRequest.create({
+    data: {
+      tutorId: tutor.id,
+      kind: "OPT_OUT",
+      state: "APPROVED",
+      reason: "Earlier semester break",
+      resolvedAt: new Date("2026-08-01T00:00:00Z"),
+      resolvedById: "head",
+      resolvedByName: "Synthetic head",
+    },
+  });
+  const pendingReentry = await db.tutorStatusRequest.create({
+    data: {
+      tutorId: tutor.id,
+      kind: "REENTRY",
+      state: "PENDING",
+      reason: "Ready to return",
+    },
+  });
+
+  await expect(caller().tutor.decideInterview(input)).resolves.toEqual({
+    ok: true,
+  });
+
+  const saved = await outcome(app.id);
+  expect(saved.app).toMatchObject({
+    status: "ACCEPTED",
+    promotedTutorId: tutor.id,
+  });
+  expect(
+    await db.tutor.findUniqueOrThrow({ where: { id: tutor.id } }),
+  ).toMatchObject({ status: "ACTIVE" });
+
+  // No pending request remains on the reactivated tutor.
+  expect(
+    await db.tutorStatusRequest.count({
+      where: { tutorId: tutor.id, state: "PENDING" },
+    }),
+  ).toBe(0);
+  expect(await caller(account.id).tutor.myStatusRequest()).toBeNull();
+
+  // The stale REENTRY request is preserved as resolved history (DENIED), never deleted.
+  const reconciled = await db.tutorStatusRequest.findUniqueOrThrow({
+    where: { id: pendingReentry.id },
+  });
+  expect(reconciled).toMatchObject({
+    id: pendingReentry.id,
+    kind: "REENTRY",
+    state: "DENIED",
+    resolvedById: "chair",
+    resolvedByName: "Tutor readmission",
+  });
+  expect(reconciled.resolvedAt).toBeInstanceOf(Date);
+
+  // Earlier decision history stays completely intact.
+  expect(
+    await db.tutorStatusRequest.findUniqueOrThrow({
+      where: { id: historicalOptOut.id },
+    }),
+  ).toEqual(historicalOptOut);
+
+  // Late approval of the superseded REENTRY request is rejected (no second activation).
+  await expect(
+    decideMembership(db, "tutor", pendingReentry.id, true, {
+      id: "head",
+      name: "Synthetic head",
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+
+  // Admission recovery recognizes the TutorStatusRequest reconciliation cleanly.
+  const recoveryAction = await db.recoveryAction.findFirstOrThrow({
+    where: { applicationId: app.id },
+  });
+  const inspection = await inspectAdmissionRecovery(db, {
+    actionId: recoveryAction.id,
+  });
+  expect(inspection).toMatchObject({
+    coverage: "COMPLETE",
+    websiteEligible: true,
+    blockers: [],
+  });
+
+  // The reactivated tutor can immediately submit a new OPT_OUT request.
+  const optOut = await caller(account.id).tutor.requestOptOut({
+    reason: "Schedule changed",
+  });
+  expect(optOut.ok).toBe(true);
+  expect(
+    await db.tutorStatusRequest.findUniqueOrThrow({ where: { id: optOut.id } }),
+  ).toMatchObject({
+    tutorId: tutor.id,
+    kind: "OPT_OUT",
+    state: "PENDING",
+    reason: "Schedule changed",
+  });
+
+  // Promoting an already-ACTIVE tutor with a pending OPT_OUT request must leave that OPT_OUT request untouched.
+  const secondApp = await db.tutorApplication.create({
+    data: {
+      name: "Synthetic Returning Candidate",
+      email: "candidate@example.test",
+      status: "ACCEPTED",
+      type: "INITIAL",
+    },
+  });
+  await promoteApplicantToTutor(secondApp.id, db, {
+    id: "chair",
+    name: "Synthetic chair",
+  });
+  expect(
+    await db.tutorStatusRequest.findUniqueOrThrow({ where: { id: optOut.id } }),
+  ).toMatchObject({
+    kind: "OPT_OUT",
+    state: "PENDING",
+    resolvedAt: null,
+  });
+});
+
+it("a failed readmission leaves an OPTED_OUT tutor's pending REENTRY request untouched (#1509)", async () => {
+  const { input } = await fixture();
+  const { tutor, account } = await existingApplicant();
+  await db.tutor.update({ where: { id: tutor.id }, data: { status: "OPTED_OUT" } });
+  await db.user.update({
+    where: { id: account.id },
+    data: { tutorAccessRevoked: true },
+  });
+  const pendingReentry = await db.tutorStatusRequest.create({
+    data: {
+      tutorId: tutor.id,
+      kind: "REENTRY",
+      state: "PENDING",
+      reason: "Awaiting restoration",
+    },
+  });
+
+  await expect(caller().tutor.decideInterview(input)).rejects.toMatchObject({
+    code: "FORBIDDEN",
+  });
+
+  expect(
+    await db.tutor.findUniqueOrThrow({ where: { id: tutor.id } }),
+  ).toMatchObject({ status: "OPTED_OUT" });
+  expect(
+    await db.tutorStatusRequest.findUniqueOrThrow({
+      where: { id: pendingReentry.id },
+    }),
+  ).toEqual(pendingReentry);
+});
 
 it("an in-flight real Head revocation serializes with chair acceptance without restoring access", async () => {
   const { app, input } = await fixture();

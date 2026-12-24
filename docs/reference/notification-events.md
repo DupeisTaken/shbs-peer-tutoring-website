@@ -1178,7 +1178,7 @@ with the effective weekday localized by the shared formatter.
 
 - Recipient: Opted-in active interview panel accounts (including the chair) and the linked qualification applicant account. No accountless applicant email is inferred.
 - Trigger: A still-undecided scheduled interview reaches either reminder threshold; effective Interviews feature must be enabled. [Emitter and preflight](../../src/server/email/event-reminders.ts).
-- Authorized destination: /dashboard. Email only; no bell backlog.
+- Authorized destination: /schedule#tutor-interviews (panelists) or /dashboard#qualification-requests (qualification applicants). Email only; no bell backlog.
 
 | Language | Title | Description | Action |
 | --- | --- | --- | --- |

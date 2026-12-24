@@ -2885,16 +2885,6 @@ export const tutorRouter = createTRPCRouter({
         await requirePolicy(tx, ctx.session.user.id, "tutor-policy");
         const application = await tx.tutorApplication.findUniqueOrThrow({
           where: { id: input.applicationId },
-          select: {
-            status: true,
-            invalidatedAt: true,
-            updatedAt: true,
-            interviewAt: true,
-            type: true,
-            email: true,
-            emailLocale: true,
-            requestedTutorId: true,
-          },
         });
         assertRequestProcessable(application);
         if (application.status === "RECALLED")
@@ -2919,6 +2909,14 @@ export const tutorRouter = createTRPCRouter({
             message:
               "This interview changed since you loaded it. Reload and try again.",
           });
+        const timeChanged =
+          (application.interviewAt?.getTime() ?? null) !==
+          (input.interviewAt?.getTime() ?? null);
+        // Saving the same instant (or leaving it unset) after access/version checks
+        // is a no-op: do not churn updatedAt or re-notify panelists/applicants.
+        if (!timeChanged) {
+          return application;
+        }
         const saved = await tx.tutorApplication.update({
           where: { id: input.applicationId },
           data: { interviewAt: input.interviewAt },
@@ -2953,55 +2951,51 @@ export const tutorRouter = createTRPCRouter({
             },
             tx,
           );
-          const timeChanged =
-            application.interviewAt?.getTime() !== input.interviewAt.getTime();
-          if (timeChanged) {
+          if (
+            application.type !== "INITIAL" &&
+            application.requestedTutorId &&
+            application.requestedTutorId !== ctx.session.tutorId &&
+            !panel.some((p) => p.tutorId === application.requestedTutorId)
+          ) {
+            // Existing tutor requesting an additional subject or higher level.
+            await notifyTutors(
+              [application.requestedTutorId],
+              {
+                ...notificationInAppEvent(
+                  "interview_scheduled",
+                  {
+                    startsAt: input.interviewAt.toISOString(),
+                    timeZone: tz,
+                  },
+                  {
+                    en: `Your qualification interview is scheduled for ${notificationInstant(input.interviewAt, tz, "en")}.`,
+                    zh: `你的科目资格面试已安排在 ${notificationInstant(input.interviewAt, tz, "zh")}。`,
+                  },
+                ),
+                title: "Interview scheduled",
+                body: `Your qualification interview is scheduled for ${new Intl.DateTimeFormat("en", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }).format(input.interviewAt)}.`,
+                link: "/dashboard#qualification-requests",
+              },
+              tx,
+            );
+          } else if (application.type === "INITIAL") {
+            const email = application.email.trim().toLowerCase();
+            const programSettings = await tx.programSettings.findUnique({
+              where: { id: "program" },
+              select: { emailNotificationsEnabled: true },
+            });
             if (
-              application.type !== "INITIAL" &&
-              application.requestedTutorId &&
-              application.requestedTutorId !== ctx.session.tutorId &&
-              !panel.some((p) => p.tutorId === application.requestedTutorId)
+              programSettings?.emailNotificationsEnabled &&
+              z.string().email().safeParse(email).success &&
+              isEmailDeliveryAvailable("PROGRAM")
             ) {
-              // Existing tutor requesting an additional subject or higher level.
-              await notifyTutors(
-                [application.requestedTutorId],
-                {
-                  ...notificationInAppEvent(
-                    "interview_scheduled",
-                    {
-                      startsAt: input.interviewAt.toISOString(),
-                      timeZone: tz,
-                    },
-                    {
-                      en: `Your qualification interview is scheduled for ${notificationInstant(input.interviewAt, tz, "en")}.`,
-                      zh: `你的科目资格面试已安排在 ${notificationInstant(input.interviewAt, tz, "zh")}。`,
-                    },
-                  ),
-                  title: "Interview scheduled",
-                  body: `Your qualification interview is scheduled for ${new Intl.DateTimeFormat("en", { timeZone: tz, dateStyle: "medium", timeStyle: "short" }).format(input.interviewAt)}.`,
-                  link: "/dashboard#qualification-requests",
-                },
-                tx,
-              );
-            } else if (application.type === "INITIAL") {
-              const email = application.email.trim().toLowerCase();
-              const programSettings = await tx.programSettings.findUnique({
-                where: { id: "program" },
-                select: { emailNotificationsEnabled: true },
-              });
-              if (
-                programSettings?.emailNotificationsEnabled &&
-                z.string().email().safeParse(email).success &&
-                isEmailDeliveryAvailable("PROGRAM")
-              ) {
-                candidateEmail = {
-                  to: email,
-                  startsAt: input.interviewAt,
-                  timeZone: tz,
-                  rescheduled: application.interviewAt !== null,
-                  locale: normalizeEmailLocale(application.emailLocale),
-                };
-              }
+              candidateEmail = {
+                to: email,
+                startsAt: input.interviewAt,
+                timeZone: tz,
+                rescheduled: application.interviewAt !== null,
+                locale: normalizeEmailLocale(application.emailLocale),
+              };
             }
           }
         }

@@ -4,6 +4,7 @@ import {
   reconcileApplication,
   reconcileApplicationPrelocked,
 } from "./application-status";
+import { interviewManagementRouter } from "~/server/api/routers/interview-management";
 
 const mocks = vi.hoisted(() => ({
   events: [] as string[],
@@ -851,6 +852,218 @@ describe("reconcileApplicationPrelocked reversal invariants (#1036)", () => {
         qualificationSnapshot: [],
       },
     });
+
+    // #1489: Feed the exact fields written by reversal into a real
+    // interviewManagement.options queue read alongside a real rejected interview.
+    type ReversedAppRow = {
+      id: string;
+      name: string;
+      type: "INITIAL" | "ADDITIONAL_SUBJECT" | "HIGHER_LEVEL";
+      status: "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED";
+      updatedAt: Date;
+      decisionComment: string | null;
+      promotedTutorId: string | null;
+      invalidatedAt: Date | null;
+      interviewAt: Date | null;
+      interviewCompletedAt: Date | null;
+      interviewDurationMin: number | null;
+      decidedByTutorId: string | null;
+      subjectIntents: Array<{ subject: { name: string } }>;
+      interviewers: Array<{
+        tutorId: string;
+        attended: boolean;
+        isHead: boolean;
+        tutor: { englishName: string };
+      }>;
+      votes: Array<{ tutorId: string }>;
+    };
+    const updateCall = (
+      qualAppUpdateMany.mock.calls as unknown as Array<
+        [{ data: { status: "REJECTED"; decisionComment: string } }]
+      >
+    )[0]?.[0];
+    expect(updateCall).toBeDefined();
+    const queueRows: ReversedAppRow[] = [
+      {
+        id: "qual-pending",
+        name: "Idle Tutor",
+        type: "ADDITIONAL_SUBJECT",
+        status: updateCall!.data.status,
+        updatedAt: new Date("2026-09-01T00:00:00Z"),
+        decisionComment: updateCall!.data.decisionComment,
+        promotedTutorId: null,
+        invalidatedAt: null,
+        interviewAt: null,
+        interviewCompletedAt: null,
+        interviewDurationMin: null,
+        decidedByTutorId: null,
+        subjectIntents: [{ subject: { name: "Physics" } }],
+        interviewers: [],
+        votes: [],
+      },
+      {
+        id: "qual-real-rejected",
+        name: "Interviewed Tutor",
+        type: "ADDITIONAL_SUBJECT",
+        status: "REJECTED",
+        updatedAt: new Date("2026-09-01T00:00:00Z"),
+        decisionComment: "Panel rejected after interview",
+        promotedTutorId: null,
+        invalidatedAt: null,
+        interviewAt: new Date("2026-08-30T10:00:00Z"),
+        interviewCompletedAt: null,
+        interviewDurationMin: null,
+        decidedByTutorId: "chair-1",
+        subjectIntents: [{ subject: { name: "Chemistry" } }],
+        interviewers: [
+          {
+            tutorId: "chair-1",
+            attended: false,
+            isHead: true,
+            tutor: { englishName: "Chair" },
+          },
+        ],
+        votes: [{ tutorId: "chair-1" }],
+      },
+    ];
+    const matchesQueueWhere = (
+      row: ReversedAppRow,
+      where: Record<string, unknown>,
+    ): boolean => {
+      const andList = Array.isArray(where.AND)
+        ? (where.AND as Record<string, unknown>[])
+        : [];
+      for (const clause of andList) {
+        if (typeof clause.status === "string" && row.status !== clause.status) {
+          return false;
+        }
+        if (Array.isArray(clause.OR)) {
+          const matchedOr = (clause.OR as Record<string, unknown>[]).some(
+            (branch) => {
+              if ("interviewers" in branch) return row.interviewers.length > 0;
+              if (
+                "status" in branch &&
+                typeof branch.status === "object" &&
+                branch.status &&
+                "in" in branch.status
+              ) {
+                return (
+                  (branch.status as { in: string[] }).in.includes(row.status)
+                );
+              }
+              if ("interviewCompletedAt" in branch)
+                return row.interviewCompletedAt !== null;
+              if ("interviewAt" in branch) return row.interviewAt !== null;
+              if ("votes" in branch) return row.votes.length > 0;
+              if ("decidedByTutorId" in branch)
+                return row.decidedByTutorId !== null;
+              if ("decisionComment" in branch)
+                return row.decisionComment !== null;
+              return false;
+            },
+          );
+          if (!matchedOr) return false;
+        }
+      }
+      if (where.interviewCompletedAt === null && row.interviewCompletedAt !== null)
+        return false;
+      if (where.invalidatedAt === null && row.invalidatedAt !== null)
+        return false;
+      if (
+        typeof where.status === "object" &&
+        where.status &&
+        "not" in where.status &&
+        row.status === (where.status as { not: string }).not
+      )
+        return false;
+      if (where.NOT && typeof where.NOT === "object" && !Array.isArray(where.NOT)) {
+        const notClause = where.NOT as {
+          type?: { not?: string };
+          status?: string | { in?: string[] };
+          interviewers?: { none?: Record<string, never> };
+          interviewAt?: null;
+          votes?: { none?: Record<string, never> };
+          decidedByTutorId?: null;
+        };
+        const excludedStatuses =
+          typeof notClause.status === "string"
+            ? [notClause.status]
+            : (notClause.status?.in ?? []);
+        if (
+          row.type !== notClause.type?.not &&
+          excludedStatuses.includes(row.status) &&
+          row.interviewers.length === 0 &&
+          row.interviewAt === null &&
+          row.votes.length === 0 &&
+          row.decidedByTutorId === null
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const adminUser = {
+      id: "admin-1",
+      name: "Admin",
+      username: "admin",
+      email: "admin@example.test",
+      role: "ADMIN",
+      tutorId: null,
+      studentId: null,
+      tuteeMember: false,
+      crewStatus: null,
+      canTranslate: false,
+      tutorAccessRevoked: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      mustChangePassword: false,
+      historyAccessRevision: 0,
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+      schoolDeparture: null,
+      tutor: null,
+    };
+    const queueDb = {
+      user: { findUnique: vi.fn(async () => adminUser) },
+      tutorApplication: {
+        findMany: vi.fn(
+          async ({ where }: { where: Record<string, unknown> }) =>
+            queueRows.filter((row) => matchesQueueWhere(row, where)),
+        ),
+        count: vi.fn(
+          async ({ where }: { where: Record<string, unknown> }) =>
+            queueRows.filter((row) => matchesQueueWhere(row, where)).length,
+        ),
+      },
+      registrationCode: { findMany: vi.fn(async () => []) },
+      tutor: { findMany: vi.fn(async () => []) },
+      approvalRequest: { findMany: vi.fn(async () => []) },
+      subject: { findMany: vi.fn(async () => []) },
+      tutorQualification: { findMany: vi.fn(async () => []) },
+    };
+    const queueCaller = interviewManagementRouter.createCaller({
+      db: queueDb as never,
+      headers: new Headers(),
+      session: {
+        user: { id: "admin-1", name: "Admin", email: "admin@example.test" },
+        role: "ADMIN",
+        tutorId: null,
+        expires: "2099-01-01",
+      },
+    });
+    for (const status of ["", "REJECTED"] as const) {
+      const open = await queueCaller.options({ completion: "OPEN", status });
+      expect(open.applications.rows.map((r) => r.id)).toEqual([
+        "qual-real-rejected",
+      ]);
+      expect(open.applications.total).toBe(1);
+    }
+    const all = await queueCaller.options({ completion: "ALL" });
+    expect(all.applications.rows.map((r) => r.id)).toEqual([
+      "qual-pending",
+      "qual-real-rejected",
+    ]);
+    expect(all.applications.total).toBe(2);
   });
 
   it("reconciles empty non-superseded active-term pairings (0 PairingTutee rows) with residual execution, continuation, review, reservation, and stranded-tutee coverage (#1444)", async () => {
