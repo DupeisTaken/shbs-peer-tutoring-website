@@ -467,6 +467,19 @@ export function SessionAgenda({
       const request = editor.request
         ? result.data.requests.find((item) => item.id === editor.request!.id)
         : undefined;
+      const suggestion = editor.suggestion
+        ? result.data.suggestions.find(
+            (item) => item.id === editor.suggestion!.id,
+          )
+        : undefined;
+      if (editor.suggestion && !suggestion) {
+        // The suggestion became obsolete (e.g. a group split bumped the cohort
+        // version). Close the stale Formalize modal so the tutor sees the
+        // refreshed agenda instead of retrying an impossible suggestion ID.
+        setEditor(null);
+        clearError();
+        return;
+      }
       if (cohort) {
         setEditor({
           ...editor,
@@ -480,6 +493,7 @@ export function SessionAgenda({
               }
             : cohort,
           request,
+          suggestion,
         });
         setEditorGeneration((value) => value + 1);
         clearError();
@@ -1948,6 +1962,11 @@ export function SessionAgenda({
               );
               const canRespond =
                 request.status === "PENDING" && response?.state === "PENDING";
+              const canRequestSplit =
+                request.status === "PENDING" &&
+                request.kind !== "CANCEL" &&
+                request.scope === "ALL" &&
+                Boolean(offer?.canRequestSplit);
               return (
                 <article
                   key={request.id}
@@ -2048,45 +2067,51 @@ export function SessionAgenda({
                       </ul>
                     </>
                   )}
-                  {canRespond && offer && (
+                  {(canRespond || canRequestSplit) && offer && (
                     <div className="flex flex-wrap gap-2">
-                      <Button
-                        disabled={blocked}
-                        onClick={() => beginDecision(request, "ACCEPT")}
-                      >
-                        {t(
-                          request.kind === "CANCEL"
-                            ? "acceptCancellation"
-                            : "accept",
-                        )}
-                      </Button>
-                      {offer.canReject && (
-                        <Button
-                          disabled={blocked || !cohort}
-                          onClick={() => {
-                            if (
-                              request.kind === "CANCEL" ||
-                              (request.scope === "ONE" && request.stage === 3)
-                            )
-                              beginDecision(request, "REJECT");
-                            else if (cohort)
-                              openEditor({
-                                mode: "alternative",
-                                request,
-                                cohort,
-                              });
-                          }}
-                        >
-                          {t(
-                            request.kind === "CANCEL"
-                              ? "declineCancellation"
-                              : request.scope === "ONE" && request.stage === 3
-                                ? "finalReject"
-                                : "alternative",
+                      {canRespond && (
+                        <>
+                          <Button
+                            disabled={blocked}
+                            onClick={() => beginDecision(request, "ACCEPT")}
+                          >
+                            {t(
+                              request.kind === "CANCEL"
+                                ? "acceptCancellation"
+                                : "accept",
+                            )}
+                          </Button>
+                          {offer.canReject && (
+                            <Button
+                              disabled={blocked || !cohort}
+                              onClick={() => {
+                                if (
+                                  request.kind === "CANCEL" ||
+                                  (request.scope === "ONE" &&
+                                    request.stage === 3)
+                                )
+                                  beginDecision(request, "REJECT");
+                                else if (cohort)
+                                  openEditor({
+                                    mode: "alternative",
+                                    request,
+                                    cohort,
+                                  });
+                              }}
+                            >
+                              {t(
+                                request.kind === "CANCEL"
+                                  ? "declineCancellation"
+                                  : request.scope === "ONE" &&
+                                      request.stage === 3
+                                    ? "finalReject"
+                                    : "alternative",
+                              )}
+                            </Button>
                           )}
-                        </Button>
+                        </>
                       )}
-                      {request.kind !== "CANCEL" && offer.canRequestSplit && (
+                      {canRequestSplit && (
                         <Button
                           disabled={blocked}
                           onClick={() => beginDecision(request, "SPLIT")}
@@ -2116,45 +2141,76 @@ export function SessionAgenda({
             })}
           </section>
         )}
-        {!preview && role === "tutor" && data.suggestions.length > 0 && (
-          <section className="space-y-3">
-            <h3 className="section-title">{t("suggestions")}</h3>
-            {data.suggestions.map((suggestion) => {
+        {!preview &&
+          role === "tutor" &&
+          data.canTutorWrite &&
+          (() => {
+            const usableSuggestions = data.suggestions.flatMap((suggestion) => {
               const cohort = data.cohorts.find(
                 (item) => item.id === suggestion.cohortId,
               );
-              return cohort ? (
-                <article
-                  key={suggestion.id}
-                  className="card flex flex-wrap items-center justify-between gap-3 p-4"
-                >
-                  <p>
-                    {cohortLabel(cohort, t("scheduleUnavailable"))} ·{" "}
-                    {suggestion.date} ·{" "}
-                    {String(Math.floor(suggestion.startMin / 60)).padStart(
-                      2,
-                      "0",
-                    )}
-                    :{String(suggestion.startMin % 60).padStart(2, "0")}
-                  </p>
-                  <Button
-                    disabled={blocked}
-                    onClick={() =>
-                      openEditor({
-                        mode: "propose",
-                        cohort,
-                        suggestion,
-                        kind: "RESCHEDULE",
-                      })
-                    }
+              if (!cohort || cohort.unavailable) return [];
+              if (
+                cohort.status !== "SCHEDULED" &&
+                !cohort.canArrangeException
+              ) {
+                return [];
+              }
+              if (new Date(cohort.startsAt).getTime() <= now.getTime()) {
+                return [];
+              }
+              if (
+                typeof suggestion.sourceVersion === "number" &&
+                suggestion.sourceVersion !== cohort.version
+              ) {
+                return [];
+              }
+              const participantPresent =
+                cohort.tutees.some((item) => item.id === suggestion.tuteeId) ||
+                Boolean(
+                  cohort.pausedTutees?.some(
+                    (item) => item.id === suggestion.tuteeId,
+                  ),
+                );
+              if (!participantPresent) return [];
+              return [{ suggestion, cohort }];
+            });
+            if (!usableSuggestions.length) return null;
+            return (
+              <section className="space-y-3">
+                <h3 className="section-title">{t("suggestions")}</h3>
+                {usableSuggestions.map(({ suggestion, cohort }) => (
+                  <article
+                    key={suggestion.id}
+                    className="card flex flex-wrap items-center justify-between gap-3 p-4"
                   >
-                    {t("formalize")}
-                  </Button>
-                </article>
-              ) : null;
-            })}
-          </section>
-        )}
+                    <p>
+                      {cohortLabel(cohort, t("scheduleUnavailable"))} ·{" "}
+                      {suggestion.date} ·{" "}
+                      {String(Math.floor(suggestion.startMin / 60)).padStart(
+                        2,
+                        "0",
+                      )}
+                      :{String(suggestion.startMin % 60).padStart(2, "0")}
+                    </p>
+                    <Button
+                      disabled={blocked}
+                      onClick={() =>
+                        openEditor({
+                          mode: "propose",
+                          cohort,
+                          suggestion,
+                          kind: "RESCHEDULE",
+                        })
+                      }
+                    >
+                      {t("formalize")}
+                    </Button>
+                  </article>
+                ))}
+              </section>
+            );
+          })()}
         {extraPicker && (
           <ProfileDialog
             title={t("addExtra")}
@@ -3174,6 +3230,7 @@ function SessionPlanningEditor({
   const [review, setReview] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewConflict, setPreviewConflict] = useState(false);
   const [roomName, setRoomName] = useState<string | null>(null);
   const [roomUnavailable, setRoomUnavailable] = useState(false);
   const [oddTimeConfirmed, setOddTimeConfirmed] = useState(false);
@@ -3196,6 +3253,7 @@ function SessionPlanningEditor({
     previewGuard.current = true;
     setPreviewing(true);
     setPreviewError(null);
+    setPreviewConflict(false);
     try {
       const allocation = await utils.sessionPlanning.previewLocation.fetch(
         {
@@ -3230,6 +3288,12 @@ function SessionPlanningEditor({
       setReview(true);
     } catch (failure) {
       if (mounted.current) {
+        const isConflict =
+          typeof failure === "object" &&
+          failure !== null &&
+          "data" in failure &&
+          typeof (failure as { data?: { code?: unknown } }).data === "object" &&
+          (failure as { data?: { code?: unknown } }).data?.code === "CONFLICT";
         const message =
           failure instanceof Error &&
           failure.message === SESSION_REFRESH_BOUNDARY_ERROR
@@ -3244,6 +3308,7 @@ function SessionPlanningEditor({
                 )
               : t("allocationFailed");
         setPreviewError(message);
+        setPreviewConflict(isConflict);
       }
     } finally {
       previewGuard.current = false;
@@ -3320,15 +3385,28 @@ function SessionPlanningEditor({
           {t("refreshFailed")}
         </InlineNotice>
       )}
-      {previewError && (
-        <StatusToast
-          tone="error"
-          announcement="alert"
-          onDismiss={() => setPreviewError(null)}
-        >
-          {previewError}
-        </StatusToast>
-      )}
+      {previewError &&
+        (previewConflict ? (
+          <InlineNotice
+            tone="error"
+            announcement="alert"
+            action={
+              <Button disabled={working} onClick={onReload}>
+                {t("reload")}
+              </Button>
+            }
+          >
+            {previewError}
+          </InlineNotice>
+        ) : (
+          <StatusToast
+            tone="error"
+            announcement="alert"
+            onDismiss={() => setPreviewError(null)}
+          >
+            {previewError}
+          </StatusToast>
+        ))}
       <p className="text-sm">
         <span className="font-medium">
           {cohortLabel(editor.cohort, t("scheduleUnavailable"))}
