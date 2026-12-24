@@ -613,6 +613,129 @@ it.each([1, 12, 24, 48] as const)(
   },
 );
 
+it.each(["en", "zh"] as const)(
+  "distinguishes stage-3 reschedule cancellation from failed extra-session requests and preserves agreed extra cancellations in %s (#1505)",
+  (locale) => {
+    const nov2Start = "2026-11-02T07:00:00.000Z";
+    const nov2End = "2026-11-02T07:45:00.000Z";
+    const nov5Start = "2026-11-05T07:00:00.000Z";
+    const nov5End = "2026-11-05T07:45:00.000Z";
+
+    // 1) Stage-3 rejected RESCHEDULE: Nov 2 was cancelled; Nov 5 was only proposed.
+    const reschedule = sessionPlanningNoticeCopy(
+      "cancelled",
+      {
+        kind: "RESCHEDULE",
+        startsAt: nov2Start,
+        endsAt: nov2End,
+        originalStartsAt: nov2Start,
+        proposedStartsAt: nov5Start,
+        proposedEndsAt: nov5End,
+        timeZone: "Asia/Shanghai",
+      },
+      false,
+      locale,
+    );
+    expect(reschedule.subject).toBe(
+      locale === "en" ? "Session Cancelled" : "辅导已取消",
+    );
+    expect(reschedule.text).toContain(
+      locale === "en"
+        ? "Cancelled session time: November 2, 2026, 3:00 PM–3:45 PM"
+        : "已取消辅导时间：2026年11月2日 15:00–15:45",
+    );
+    expect(reschedule.text).toContain(
+      locale === "en"
+        ? "Proposed time: November 5, 2026, 3:00 PM–3:45 PM"
+        : "提议时间：2026年11月5日 15:00–15:45",
+    );
+    expect(reschedule.text).not.toContain(
+      locale === "en"
+        ? "Cancelled session time: November 5"
+        : "已取消辅导时间：2026年11月5日",
+    );
+
+    // 2) Legacy stored RESCHEDULE cancelled notice where startsAt held the rejected Nov 5 offer
+    // and originalStartsAt held the actual Nov 2 session.
+    const legacyReschedule = sessionPlanningNoticeCopy(
+      "cancelled",
+      {
+        kind: "RESCHEDULE",
+        startsAt: nov5Start,
+        endsAt: nov5End,
+        originalStartsAt: nov2Start,
+        timeZone: "Asia/Shanghai",
+      },
+      false,
+      locale,
+    );
+    expect(legacyReschedule.text).toContain(
+      locale === "en"
+        ? "Cancelled session start: November 2, 2026, 3:00 PM"
+        : "已取消辅导开始时间：2026年11月2日 15:00",
+    );
+    expect(legacyReschedule.text).toContain(
+      locale === "en"
+        ? "Proposed time: November 5, 2026, 3:00 PM–3:45 PM"
+        : "提议时间：2026年11月5日 15:00–15:45",
+    );
+    expect(legacyReschedule.text).not.toContain(
+      locale === "en"
+        ? "Cancelled session time: November 5"
+        : "已取消辅导时间：2026年11月5日",
+    );
+
+    // 3) Stage-3 rejected EXTRA request: no appointment was cancelled; Nov 5 was only proposed.
+    const extraRejected = sessionPlanningNoticeCopy(
+      "cancelled",
+      {
+        kind: "EXTRA",
+        startsAt: nov5Start,
+        endsAt: nov5End,
+        originalStartsAt: nov2Start,
+        timeZone: "Asia/Shanghai",
+      },
+      false,
+      locale,
+    );
+    expect(extraRejected.subject).toBe(
+      locale === "en" ? "Extra Session Not Scheduled" : "额外辅导未安排",
+    );
+    expect(extraRejected.text).toContain(
+      locale === "en"
+        ? "Proposed time: November 5, 2026, 3:00 PM–3:45 PM"
+        : "提议时间：2026年11月5日 15:00–15:45",
+    );
+    expect(extraRejected.text).not.toContain(
+      locale === "en" ? "Cancelled session time:" : "已取消辅导时间：",
+    );
+    expect(extraRejected.text).not.toContain(
+      locale === "en" ? "Original start:" : "原开始时间：",
+    );
+
+    // 4) Genuine agreed extra-session cancellation (kind: "CANCEL") stays a cancelled session.
+    const agreedExtraCancel = sessionPlanningNoticeCopy(
+      "cancelled",
+      {
+        kind: "CANCEL",
+        startsAt: nov5Start,
+        endsAt: nov5End,
+        timeZone: "Asia/Shanghai",
+      },
+      false,
+      locale,
+    );
+    expect(agreedExtraCancel.subject).toBe(
+      locale === "en" ? "Session Cancelled" : "辅导已取消",
+    );
+    expect(agreedExtraCancel.text).toContain(
+      locale === "en"
+        ? "Cancelled session time: November 5, 2026, 3:00 PM–3:45 PM"
+        : "已取消辅导时间：2026年11月5日 15:00–15:45",
+    );
+  },
+);
+
 it("validates responseWindowHours bounds and falls back cleanly to 24 when omitted or invalid (#1464)", () => {
   expect(sessionNoticeContext({ responseWindowHours: 1 })).toEqual({
     responseWindowHours: 1,
