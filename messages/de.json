@@ -3098,7 +3098,9 @@
         "preferredContact": "Wähle oben einen Kontaktweg oder nenne uns die beste Art und Zeit, dich zu deiner Nachhilfe zu erreichen.",
         "multiSubjectAvailability": "Wählen Sie mindestens {count} verfügbare Zeitfenster für Ihre {count} gewünschten Fächer aus.",
         "phone": "Gib eine Telefonnummer an, wenn wir dir eine SMS schreiben oder dich anrufen sollen.",
-        "phoneNeededForContact": "Gib oben deine Telefonnummer an, damit wir dir eine SMS schreiben oder dich anrufen können."
+        "phoneNeededForContact": "Gib oben deine Telefonnummer an, damit wir dir eine SMS schreiben oder dich anrufen können.",
+        "removedUnavailableSlots": "{count, plural, one {# zuvor ausgewähltes Zeitfenster ist nicht mehr verfügbar und wurde entfernt. Überprüfen Sie Ihre Verfügbarkeit vor dem Absenden.} other {# zuvor ausgewählte Zeitfenster sind nicht mehr verfügbar und wurden entfernt. Überprüfen Sie Ihre Verfügbarkeit vor dem Absenden.}}",
+        "removedUnavailableSubjects": "{count, plural, one {# zuvor ausgewähltes Fach ist nicht mehr verfügbar und wurde entfernt. Überprüfen Sie Ihre Fachauswahl vor dem Absenden.} other {# zuvor ausgewählte Fächer sind nicht mehr verfügbar und wurden entfernt. Überprüfen Sie Ihre Fachauswahl vor dem Absenden.}}"
       },
       "noSlots": "Noch keine Zeitfenster veröffentlicht. Bitte später wiederkommen.",
       "agree": "Ich habe die <policy>{appTitle}-Richtlinie</policy> gelesen und stimme zu, sie einzuhalten.",

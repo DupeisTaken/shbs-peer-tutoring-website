@@ -144,6 +144,75 @@ export type TutorSubjectFields = {
 };
 export const subjectFieldKey = (index: number) =>
   ["firstSubject", "secondSubject", "thirdSubject"][index]!;
+
+/**
+ * Returns the minimum number of distinct active subjects required to satisfy
+ * a signup form's configured subject fields (`firstSubject` is always required).
+ */
+export function requiredSignupSubjectCount(
+  kind: SignupFormKind,
+  fields: FieldSettings,
+): number {
+  const additionalKeys =
+    kind === "tutee"
+      ? (["secondSubject"] as const)
+      : (["secondSubject", "thirdSubject"] as const);
+  return 1 + additionalKeys.filter((key) => fields[key] === "required").length;
+}
+
+/**
+ * Checks whether the available active subjects provide enough distinct courses
+ * to satisfy all required subject fields on the given signup form.
+ */
+export function hasEnoughDistinctSubjects(
+  subjects: readonly { id: string }[],
+  kind: SignupFormKind,
+  fields: FieldSettings,
+): boolean {
+  const distinct = new Set<string>();
+  for (const subject of subjects) {
+    const id = subject.id.trim();
+    if (id) distinct.add(id);
+  }
+  return distinct.size >= requiredSignupSubjectCount(kind, fields);
+}
+
+/**
+ * Reconciles a draft's selected IDs against a fresh set of active option IDs,
+ * preserving original order and deduplicating while reporting any removed IDs.
+ */
+export function reconcileSelectedIds(
+  selectedIds: readonly string[],
+  availableIds: readonly string[],
+): { validIds: string[]; removedIds: string[] } {
+  const available = new Set<string>();
+  for (const id of availableIds) {
+    if (id) available.add(id);
+  }
+  const seen = new Set<string>();
+  const validIds: string[] = [];
+  const removedIds: string[] = [];
+  for (const id of selectedIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (available.has(id)) validIds.push(id);
+    else removedIds.push(id);
+  }
+  return { validIds, removedIds };
+}
+
+/**
+ * Updates a tutor signup course row to a newly selected subject, clearing all
+ * subject-specific qualification evidence whenever the chosen subject changes.
+ */
+export function changeTutorSubjectRow<T extends TutorSubjectFields>(
+  row: T,
+  nextSubjectId: string,
+  empty: Omit<T, "subjectId">,
+): T {
+  if (row.subjectId === nextSubjectId) return row;
+  return { ...empty, subjectId: nextSubjectId } as T;
+}
 /** Conditional details only apply to a visible, affirmative parent answer (and AP subjects).
  * Required yes/no questions require an explicit answer, never an assertion of qualification. */
 export function normalizeTutorSubject(

@@ -3098,7 +3098,9 @@
         "preferredContact": "Elige un método arriba o indícanos la mejor forma y horario para contactarte sobre tu tutoría.",
         "multiSubjectAvailability": "Selecciona al menos {count} franjas horarias disponibles para tus {count} asignaturas solicitadas.",
         "phone": "Incluye un número de teléfono si prefieres que te enviemos un mensaje o te llamemos.",
-        "phoneNeededForContact": "Ingresa tu número de teléfono arriba para que podamos enviarte un mensaje o llamarte."
+        "phoneNeededForContact": "Ingresa tu número de teléfono arriba para que podamos enviarte un mensaje o llamarte.",
+        "removedUnavailableSlots": "{count, plural, one {# franja horaria seleccionada anteriormente ya no está disponible y se quitó. Revisa tu disponibilidad antes de enviar.} other {# franjas horarias seleccionadas anteriormente ya no están disponibles y se quitaron. Revisa tu disponibilidad antes de enviar.}}",
+        "removedUnavailableSubjects": "{count, plural, one {# asignatura seleccionada anteriormente ya no está disponible y se quitó. Revisa tus asignaturas antes de enviar.} other {# asignaturas seleccionadas anteriormente ya no están disponibles y se quitaron. Revisa tus asignaturas antes de enviar.}}"
       },
       "noSlots": "Aún no se han publicado horarios. Vuelve más tarde.",
       "agree": "He leído y acepto cumplir la <policy>Política de {appTitle}</policy>.",

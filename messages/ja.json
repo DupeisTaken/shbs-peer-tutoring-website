@@ -3098,7 +3098,9 @@
         "preferredContact": "上の方法を選ぶか、マッチング連絡に都合のよい方法と時間帯を入力してください。",
         "multiSubjectAvailability": "{count}科目を希望する場合は、少なくとも{count}つの利用可能な時間帯を選択してください。",
         "phone": "SMSや電話での連絡を希望する場合は電話番号を入力してください。",
-        "phoneNeededForContact": "SMSや電話で連絡できるよう、上の欄に電話番号を入力してください。"
+        "phoneNeededForContact": "SMSや電話で連絡できるよう、上の欄に電話番号を入力してください。",
+        "removedUnavailableSlots": "以前選択した{count}件の時間帯は利用できなくなったため削除されました。送信前に希望時間帯を確認してください。",
+        "removedUnavailableSubjects": "以前選択した{count}科目は利用できなくなったため削除されました。送信前に希望科目を確認してください。"
       },
       "noSlots": "タイムスロットはまだ公開されていません。後でご確認ください。",
       "agree": "<policy>{appTitle} ポリシー</policy>を読み、遵守することに同意します。",

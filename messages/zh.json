@@ -3098,7 +3098,9 @@
         "preferredContact": "可在上方选择首选方式，或告诉我们最方便联系你确认辅导安排的方式和时间。",
         "multiSubjectAvailability": "申请 {count} 门科目时，请至少选择 {count} 个可用时间段。",
         "phone": "如果你希望我们发短信或打电话联系你，请填写电话号码。",
-        "phoneNeededForContact": "请在上方填写电话号码，以便我们通过短信或电话联系你。"
+        "phoneNeededForContact": "请在上方填写电话号码，以便我们通过短信或电话联系你。",
+        "removedUnavailableSlots": "{count} 个先前选择的可用时段已不再开放并已移除，请在提交前重新确认你的可用时间。",
+        "removedUnavailableSubjects": "{count} 门先前选择的科目已不再开放并已移除，请在提交前重新确认你的科目选择。"
       },
       "noSlots": "目前还没有发布任何时间段，请稍后再来查看。",
       "agree": "我已阅读并同意遵守 <policy>{appTitle} 政策</policy>。",

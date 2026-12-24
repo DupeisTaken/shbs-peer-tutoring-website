@@ -59,11 +59,16 @@ const mocks = vi.hoisted(() => ({
   signedInReceiptReset: vi.fn(),
   captchaRun: vi.fn(),
   captchaPending: false,
+  translationParams: new Map<string, Record<string, unknown>>(),
 }));
 vi.mock("next-intl", () => ({
   useLocale: () => mocks.locale,
   useTimeZone: () => "Asia/Shanghai",
-  useTranslations: () => (key: string) => key,
+  useTranslations:
+    () => (key: string, params?: Record<string, unknown>) => {
+      if (params) mocks.translationParams.set(key, params);
+      return key;
+    },
 }));
 vi.mock("~/trpc/react", async () => ({
   api: {
@@ -172,6 +177,7 @@ vi.mock("./survey-resend", () => ({ SurveyResend: () => null }));
 beforeEach(() => {
   mocks.locale = "en";
   mocks.submitError = null;
+  mocks.translationParams.clear();
   vi.clearAllMocks();
   mocks.retry.mockReset();
   mocks.mutate.mockResolvedValue({
@@ -1675,4 +1681,873 @@ it("renders admin-defined contact methods, editable samples, and custom requires
   expect(contactInput.value).toBe("WhatsApp");
   expect(contactInput.placeholder).toBe("e.g. Best after 5pm");
   expect(phoneInput.hasAttribute("required")).toBe(true);
+});
+
+it("blocks tutee signup setup when secondSubject is required with only 1 active course and recovers when a second course activates (#1499)", async () => {
+  const fields = signupSettings({
+    tutee: {
+      preferredContact: "hidden",
+      phone: "hidden",
+      gradeLevel: "hidden",
+      signatureName: "hidden",
+      availability: "hidden",
+      secondSubject: "required",
+    },
+  }).tutee;
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields,
+    },
+    refetch: mocks.retry,
+  });
+  const view = render(<SignupForm />);
+  expect(screen.getByRole("status").textContent).toContain("setup");
+  expect(screen.getByRole("status").textContent).toContain("missing");
+  expect(
+    screen.getAllByRole("textbox").every((input) => input.matches(":disabled")),
+  ).toBe(true);
+  expect(
+    screen
+      .getByRole("button", { name: "public.signup.submit" })
+      .matches(":disabled"),
+  ).toBe(true);
+  fireEvent.submit(view.container.querySelector("form")!);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+
+  // Optional second subject with 1 course stays usable.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: { ...fields, secondSubject: "optional" },
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(
+    screen
+      .getByRole("button", { name: "public.signup.submit" })
+      .matches(":disabled"),
+  ).toBe(false);
+
+  // Back to required secondSubject + 2 active courses -> unlocked with distinct-choice guard intact.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [
+        { id: "math", name: "Math" },
+        { id: "physics", name: "Physics" },
+      ],
+      slots: [],
+      fields,
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Student" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "student@example.test" },
+  });
+  const firstSelect = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: "public.signup.fields.firstChoice signupFields.required",
+  });
+  const secondSelect = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: /signupFields.labels.secondSubject/,
+  });
+  fireEvent.change(firstSelect, { target: { value: "math" } });
+  expect(
+    Array.from(secondSelect.options).map((option) => option.value),
+  ).toEqual(["", "physics"]);
+  fireEvent.change(secondSelect, { target: { value: "physics" } });
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    firstChoiceId: "math",
+    secondChoiceId: "physics",
+  });
+});
+
+it("reconciles a retired availability slot on options refresh, informs the applicant, and submits only active slots (#1507)", async () => {
+  const fields = signupSettings({
+    tutee: {
+      preferredContact: "hidden",
+      phone: "hidden",
+      gradeLevel: "hidden",
+      signatureName: "hidden",
+      secondSubject: "optional",
+      availability: "required",
+    },
+  }).tutee;
+  const subjects = [
+    { id: "math", name: "Math" },
+    { id: "physics", name: "Physics" },
+  ];
+  const slotMon = {
+    id: "slot-mon",
+    label: "Mon A",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin: 960,
+  };
+  const slotWed = {
+    id: "slot-wed",
+    label: "Wed A",
+    dayOfWeek: 3,
+    startMin: 900,
+    endMin: 960,
+  };
+  const slotFri = {
+    id: "slot-fri",
+    label: "Fri A",
+    dayOfWeek: 5,
+    startMin: 900,
+    endMin: 960,
+  };
+
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: { subjects, slots: [slotMon, slotWed], fields },
+    refetch: mocks.retry,
+  });
+  const view = render(<SignupForm />);
+
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Alex" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "alex@example.test" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/public\.signup\.fields\.firstChoice/),
+    { target: { value: "math" } },
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields\.labels\.secondSubject/),
+    { target: { value: "physics" } },
+  );
+  fireEvent.click(screen.getByLabelText(/Mon A/));
+  fireEvent.click(screen.getByLabelText(/Wed A/));
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+
+  // Staff retires Monday while keeping Wednesday (and adds Friday).
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: { subjects, slots: [slotWed, slotFri], fields },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+
+  // Applicant is informed about the removed slot while other answers and Wed survive.
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeTruthy();
+  expect(
+    screen.getByLabelText<HTMLInputElement>("firstName signupFields.required")
+      .value,
+  ).toBe("Alex");
+  expect(screen.getByLabelText<HTMLInputElement>(/Wed A/).checked).toBe(true);
+
+  // Two subjects still selected with only 1 surviving active slot -> blocked by minimum count!
+  fireEvent.submit(view.container.querySelector("form")!);
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("selectAtLeastSlotsForSubjects")).toBeTruthy();
+
+  // Clearing optional second subject leaves 1 subject + 1 surviving active slot -> submits ONLY slot-wed.
+  fireEvent.change(
+    screen.getByLabelText(/signupFields\.labels\.secondSubject/),
+    { target: { value: "" } },
+  );
+  fireEvent.submit(view.container.querySelector("form")!);
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    firstChoiceId: "math",
+    secondChoiceId: undefined,
+    slotIds: ["slot-wed"],
+  });
+});
+
+it("reconciles retired slots in a restored recovery draft only after options load cleanly (#1507)", async () => {
+  const fields = signupSettings({
+    tutee: {
+      preferredContact: "hidden",
+      phone: "hidden",
+      gradeLevel: "hidden",
+      signatureName: "hidden",
+      secondSubject: "hidden",
+      availability: "required",
+    },
+  }).tutee;
+  const recoveryDraft: RecoverySignupDraft = {
+    draftId: "draft-retired-slot",
+    version: 1,
+    answers: {
+      firstName: "Recovered",
+      lastName: "Student",
+      englishName: "Recovered Student",
+      firstChoiceId: "math",
+      slotIds: ["slot-retired", "slot-wed"],
+      preferredContact: "",
+    },
+  };
+
+  // While loading, do not drop draft slotIds.
+  mocks.options.mockReturnValue({
+    isLoading: true,
+    isFetchedAfterMount: false,
+    refetch: mocks.retry,
+  });
+  const view = render(<SignupForm recoveryDraft={recoveryDraft} />);
+  expect(screen.getByRole("status").textContent).toContain("loading");
+
+  // Once options load with only slot-wed active, reconcile retired slot and keep surviving selection.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [
+        {
+          id: "slot-wed",
+          label: "Wed A",
+          dayOfWeek: 3,
+          startMin: 900,
+          endMin: 960,
+        },
+      ],
+      fields,
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm recoveryDraft={recoveryDraft} />);
+
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>(/Wed A/).checked).toBe(true);
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "recovered@example.test" },
+  });
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.submit(view.container.querySelector("form")!);
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    slotIds: ["slot-wed"],
+  });
+});
+
+it("enforces requiresPhone for the Other contact option with free-text notes, standalone phone, and embedded digits (#1511)", async () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "optional",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+      contactConfig: {
+        version: 2,
+        phoneSample: "",
+        contactSample: "",
+        methods: [
+          { id: "email", label: "", requiresPhone: false, sample: "" },
+          { id: "other", label: "", requiresPhone: true, sample: "" },
+        ],
+      },
+    },
+    refetch: mocks.retry,
+  });
+  render(<SignupForm />);
+
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Sam" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "sam@example.test" },
+  });
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "public.signup.fields.firstChoice signupFields.required",
+    }),
+    { target: { value: "math" } },
+  );
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+
+  fireEvent.click(
+    screen.getByRole("button", { name: "public.signup.contactMethods.other" }),
+  );
+  const contactInput = screen.getByLabelText<HTMLInputElement>(
+    /signupFields.labels.preferredContact/,
+  );
+  const phoneInput = screen.getByLabelText<HTMLInputElement>(
+    /public.signup.fields.phone/,
+  );
+  fireEvent.change(contactInput, { target: { value: "Meet by the library" } });
+
+  // Free text under Other with requiresPhone: true must require a phone number.
+  expect(phoneInput.hasAttribute("required")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("enterPhoneForContact")).toBeTruthy();
+
+  // Embedding a phone number in the free-text note satisfies the requirement.
+  fireEvent.change(contactInput, {
+    target: { value: "Meet by the library (555-123-4567)" },
+  });
+  expect(phoneInput.hasAttribute("required")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    preferredContact: "Meet by the library (555-123-4567)",
+  });
+});
+
+it("handles Other requiresPhone with standalone phone, hidden phone inline check, and default optional behavior (#1511)", async () => {
+  // 1. Other with requiresPhone: true satisfied by standalone phone field.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "optional",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+      contactConfig: {
+        version: 2,
+        phoneSample: "",
+        contactSample: "",
+        methods: [
+          { id: "email", label: "", requiresPhone: false, sample: "" },
+          { id: "other", label: "", requiresPhone: true, sample: "" },
+        ],
+      },
+    },
+    refetch: mocks.retry,
+  });
+  const firstView = render(<SignupForm />);
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Sam" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "sam@example.test" },
+  });
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "public.signup.fields.firstChoice signupFields.required",
+    }),
+    { target: { value: "math" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "public.signup.contactMethods.other" }),
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields.labels.preferredContact/),
+    { target: { value: "Meet by the library" } },
+  );
+  fireEvent.change(screen.getByLabelText(/public.signup.fields.phone/), {
+    target: { value: "555-123-4567" },
+  });
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    phone: "555-123-4567",
+    preferredContact: "Meet by the library",
+  });
+  firstView.unmount();
+
+  // 2. Other with requiresPhone: true and phone hidden asks for inline phone digits.
+  mocks.mutate.mockClear();
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "hidden",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+      contactConfig: {
+        version: 2,
+        phoneSample: "",
+        contactSample: "",
+        methods: [
+          { id: "email", label: "", requiresPhone: false, sample: "" },
+          { id: "other", label: "", requiresPhone: true, sample: "" },
+        ],
+      },
+    },
+    refetch: mocks.retry,
+  });
+  const secondView = render(<SignupForm />);
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Jordan" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "jordan@example.test" },
+  });
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "public.signup.fields.firstChoice signupFields.required",
+    }),
+    { target: { value: "math" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "public.signup.contactMethods.other" }),
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields.labels.preferredContact/),
+    { target: { value: "Meet by the library" } },
+  );
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  expect(mocks.mutate).not.toHaveBeenCalled();
+  expect(screen.getByText("includePhoneInContact")).toBeTruthy();
+  secondView.unmount();
+
+  // 3. Default optional Other (requiresPhone: false) submits an ordinary free-text note without phone.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "optional",
+          preferredContact: "required",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+    },
+    refetch: mocks.retry,
+  });
+  render(<SignupForm />);
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Riley" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "riley@example.test" },
+  });
+  fireEvent.change(
+    screen.getByRole("combobox", {
+      name: "public.signup.fields.firstChoice signupFields.required",
+    }),
+    { target: { value: "math" } },
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: "public.signup.contactMethods.other" }),
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields.labels.preferredContact/),
+    { target: { value: "Meet by the library" } },
+  );
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+  fireEvent.click(screen.getByRole("button", { name: "public.signup.submit" }));
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    preferredContact: "Meet by the library",
+  });
+});
+
+it("keeps selected slots intact on failed options refresh and reconciles retired subjects on clean refresh (#1507)", async () => {
+  const fields = signupSettings({
+    tutee: {
+      preferredContact: "hidden",
+      phone: "hidden",
+      gradeLevel: "hidden",
+      signatureName: "hidden",
+      secondSubject: "optional",
+      availability: "required",
+    },
+  }).tutee;
+  const slotMon = {
+    id: "slot-mon",
+    label: "Mon A",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin: 960,
+  };
+  const slotWed = {
+    id: "slot-wed",
+    label: "Wed A",
+    dayOfWeek: 3,
+    startMin: 900,
+    endMin: 960,
+  };
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [
+        { id: "math", name: "Math" },
+        { id: "physics", name: "Physics" },
+      ],
+      slots: [slotMon, slotWed],
+      fields,
+    },
+    refetch: mocks.retry,
+  });
+  const view = render(<SignupForm />);
+  fireEvent.change(screen.getByLabelText("firstName signupFields.required"), {
+    target: { value: "Alex" },
+  });
+  fireEvent.change(screen.getByLabelText(/survey.emailLabel/), {
+    target: { value: "alex@example.test" },
+  });
+  fireEvent.change(
+    screen.getByLabelText(/public\.signup\.fields\.firstChoice/),
+    { target: { value: "math" } },
+  );
+  fireEvent.change(
+    screen.getByLabelText(/signupFields\.labels\.secondSubject/),
+    { target: { value: "physics" } },
+  );
+  fireEvent.click(screen.getByLabelText(/Mon A/));
+  fireEvent.click(screen.getByLabelText(/Wed A/));
+  fireEvent.click(screen.getByLabelText("Accept policy"));
+
+  // Failed options refresh with empty/partial data must NOT wipe selections or warn.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isError: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotWed],
+      fields,
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(
+    screen.queryByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeNull();
+  expect(
+    screen.queryByText("public.signup.help.removedUnavailableSubjects"),
+  ).toBeNull();
+
+  // Recovery with full options restores both slots intact, then retiring Physics reconciles subject cleanly.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isError: false,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotMon, slotWed],
+      fields,
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSubjects"),
+  ).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>(/Mon A/).checked).toBe(true);
+  expect(screen.getByLabelText<HTMLInputElement>(/Wed A/).checked).toBe(true);
+  fireEvent.submit(view.container.querySelector("form")!);
+  await waitFor(() => expect(mocks.mutate).toHaveBeenCalledTimes(1));
+  expect(mocks.mutate.mock.calls[0]?.[0]).toMatchObject({
+    firstChoiceId: "math",
+    secondChoiceId: undefined,
+    slotIds: ["slot-mon", "slot-wed"],
+  });
+});
+
+it("does not wipe slots during in-flight refetch, reconciles signed-in account slot retirement without false positives, and keeps notice on Account->Custom switch (#1507)", async () => {
+  const fields = signupSettings({
+    tutee: {
+      preferredContact: "hidden",
+      phone: "hidden",
+      gradeLevel: "hidden",
+      signatureName: "hidden",
+      secondSubject: "hidden",
+      availability: "required",
+    },
+  }).tutee;
+  const slotMon = {
+    id: "slot-mon",
+    label: "Mon A",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin: 960,
+  };
+  const slotWed = {
+    id: "slot-wed",
+    label: "Wed A",
+    dayOfWeek: 3,
+    startMin: 900,
+    endMin: 960,
+  };
+  const signedInBase = {
+    ready: true as const,
+    needsOnboarding: false as const,
+    name: "Signed Student",
+    firstName: "Signed",
+    lastName: "Student",
+    preferredName: null,
+    alternativeNames: null,
+    legacyName: null,
+    email: "signed@example.test",
+    role: "STUDENT",
+    gradeLevel: null,
+    phone: null,
+    preferredContact: null,
+    hasOpenConfirmedRequest: false,
+    accountSlotIds: ["slot-mon", "slot-wed"],
+  };
+
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotMon, slotWed],
+      fields,
+      signedInAccount: signedInBase,
+    },
+    refetch: mocks.retry,
+  });
+  const view = render(<SignupForm />);
+
+  // In-flight refetch must not prematurely fire removal notices.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotWed],
+      fields,
+      signedInAccount: { ...signedInBase, accountSlotIds: ["slot-wed"] },
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(
+    screen.queryByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeNull();
+
+  // Settled refresh where server already filtered slot-mon out of accountSlotIds surfaces the notice.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotWed],
+      fields,
+      signedInAccount: { ...signedInBase, accountSlotIds: ["slot-wed"] },
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeTruthy();
+
+  // Switching to custom availability preserves the removal notice and only copies active slot-wed.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "public.signedInSignup.chooseDifferentTimes",
+    }),
+  );
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeTruthy();
+  expect(
+    mocks.translationParams.get("public.signup.help.removedUnavailableSlots"),
+  ).toEqual({ count: 1 });
+  expect(screen.getByLabelText<HTMLInputElement>(/Wed A/).checked).toBe(true);
+
+  // Switching back to Account availability keeps the removal notice with count=1.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "public.signedInSignup.useAccountAvailability",
+    }),
+  );
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeTruthy();
+  expect(
+    mocks.translationParams.get("public.signup.help.removedUnavailableSlots"),
+  ).toEqual({ count: 1 });
+});
+
+it("avoids double-counting when the last account slot retires after a prior Custom visit (#1507)", () => {
+  const fields = signupSettings({
+    tutee: {
+      preferredContact: "hidden",
+      phone: "hidden",
+      gradeLevel: "hidden",
+      signatureName: "hidden",
+      secondSubject: "hidden",
+      availability: "required",
+    },
+  }).tutee;
+  const slotMon = {
+    id: "slot-mon",
+    label: "Mon A",
+    dayOfWeek: 1,
+    startMin: 900,
+    endMin: 960,
+  };
+  const slotWed = {
+    id: "slot-wed",
+    label: "Wed A",
+    dayOfWeek: 3,
+    startMin: 900,
+    endMin: 960,
+  };
+  const slotFri = {
+    id: "slot-fri",
+    label: "Fri A",
+    dayOfWeek: 5,
+    startMin: 900,
+    endMin: 960,
+  };
+  const signedInBase = {
+    ready: true as const,
+    needsOnboarding: false as const,
+    name: "Signed Student",
+    firstName: "Signed",
+    lastName: "Student",
+    preferredName: null,
+    alternativeNames: null,
+    legacyName: null,
+    email: "signed@example.test",
+    role: "STUDENT",
+    gradeLevel: null,
+    phone: null,
+    preferredContact: null,
+    hasOpenConfirmedRequest: false,
+    accountSlotIds: ["slot-mon"],
+  };
+
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotMon, slotWed, slotFri],
+      fields,
+      signedInAccount: signedInBase,
+    },
+    refetch: mocks.retry,
+  });
+  const view = render(<SignupForm />);
+
+  // Visit Custom (copies slot-mon into hidden custom draft) then return to Account mode.
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "public.signedInSignup.chooseDifferentTimes",
+    }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "public.signedInSignup.useAccountAvailability",
+    }),
+  );
+
+  // Staff retires slot-mon (the sole account slot) -> count must be 1, not 2.
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotWed, slotFri],
+      fields,
+      signedInAccount: { ...signedInBase, accountSlotIds: [] },
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(
+    screen.getByText("public.signup.help.removedUnavailableSlots"),
+  ).toBeTruthy();
+  expect(
+    mocks.translationParams.get("public.signup.help.removedUnavailableSlots"),
+  ).toEqual({ count: 1 });
+
+  // User picks slot-wed in fallback picker; if slot-wed later retires too, total becomes 2.
+  fireEvent.click(screen.getByLabelText(/Wed A/));
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    isFetching: false,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [slotFri],
+      fields,
+      signedInAccount: { ...signedInBase, accountSlotIds: [] },
+    },
+    refetch: mocks.retry,
+  });
+  view.rerender(<SignupForm />);
+  expect(
+    mocks.translationParams.get("public.signup.help.removedUnavailableSlots"),
+  ).toEqual({ count: 2 });
+});
+
+it("applies Other requiresPhone when typing free text directly without clicking Other and clears requirement when emptied (#1511)", () => {
+  mocks.options.mockReturnValue({
+    isFetchedAfterMount: true,
+    data: {
+      subjects: [{ id: "math", name: "Math" }],
+      slots: [],
+      fields: signupSettings({
+        tutee: {
+          phone: "optional",
+          preferredContact: "optional",
+          availability: "hidden",
+          signatureName: "hidden",
+          secondSubject: "hidden",
+        },
+      }).tutee,
+      contactConfig: {
+        version: 2,
+        phoneSample: "",
+        contactSample: "",
+        methods: [
+          { id: "email", label: "", requiresPhone: false, sample: "" },
+          { id: "other", label: "", requiresPhone: true, sample: "" },
+        ],
+      },
+    },
+    refetch: mocks.retry,
+  });
+  render(<SignupForm />);
+  const contactInput = screen.getByLabelText<HTMLInputElement>(
+    /signupFields.labels.preferredContact/,
+  );
+  const phoneInput = screen.getByLabelText<HTMLInputElement>(
+    /public.signup.fields.phone/,
+  );
+
+  // Typing free text directly without clicking Other triggers phone requirement.
+  fireEvent.change(contactInput, { target: { value: "Meet by the library" } });
+  expect(phoneInput.hasAttribute("required")).toBe(true);
+
+  // Clearing preferredContact back to empty releases the phone requirement.
+  fireEvent.change(contactInput, { target: { value: "" } });
+  expect(phoneInput.hasAttribute("required")).toBe(false);
 });

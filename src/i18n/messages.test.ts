@@ -57,6 +57,8 @@ describe("UI recovery and persistent field labels", () => {
   const paths = [
     "common.goBack",
     "public.signupFormLoadFailed",
+    "public.signup.help.removedUnavailableSlots",
+    "public.signup.help.removedUnavailableSubjects",
     "participantRecovery.loading",
     "participantRecovery.loadFailed",
     "participantRecovery.refreshFailed",
