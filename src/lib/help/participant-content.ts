@@ -221,8 +221,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Complete the request", "填写申请"),
         body: t(
-          "Choose Request a Tutor. Enter the required names, select a Preferred Contact Method and fill in your contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any custom method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.",
-          "选择“申请辅导”，填写必填姓名，选择“首选联系方式”并填写联系信息（选择“短信”“电话”或任意标明需要电话号码的自定义方式时，须填写电话号码），再选择科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段）。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
+          "Choose Request a Tutor. Enter the required names, select a Preferred Contact Method and fill in your contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.",
+          "选择“申请辅导”，填写必填姓名，选择“首选联系方式”并填写联系信息（选择“短信”“电话”或任意标明需要电话号码的方式时，须填写电话号码），再选择科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段）。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
         ),
         screenshot: "signup",
       },

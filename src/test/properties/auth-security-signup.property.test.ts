@@ -130,9 +130,13 @@ import {
 } from "~/lib/public-signup-transition";
 import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
 import {
+  changeTutorSubjectRow,
   fieldStateSchema,
+  hasEnoughDistinctSubjects,
   normalizeTuteeFields,
   normalizeTutorSubject,
+  reconcileSelectedIds,
+  requiredSignupSubjectCount,
   SIGNUP_FIELDS,
   signupSettings,
   type FieldSettings,
@@ -2371,6 +2375,99 @@ describe("Cluster 5: Signup windows, public transition state machine, signup fie
           if (!once.taken) expect(once.grade).toBeUndefined();
           if (!once.hasApScore) expect(once.apScore).toBeUndefined();
           if (!once.selfStudied) expect(once.selfStudyNote).toBeUndefined();
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Distinct required subject count & availability sufficiency invariant (#1499).
+    fc.assert(
+      fc.property(
+        fc.constantFrom("tutee" as const, "tutor" as const),
+        fieldStateArb,
+        fieldStateArb,
+        fc.array(safeIdArb(1, 6), { maxLength: 6 }),
+        (kind, secondState, thirdState, rawIds) => {
+          const fields = signupSettings({
+            [kind]:
+              kind === "tutee"
+                ? { secondSubject: secondState }
+                : { secondSubject: secondState, thirdSubject: thirdState },
+          })[kind];
+          const expectedRequired =
+            1 +
+            (secondState === "required" ? 1 : 0) +
+            (kind === "tutor" && thirdState === "required" ? 1 : 0);
+          expect(requiredSignupSubjectCount(kind, fields)).toBe(
+            expectedRequired,
+          );
+          const subjects = rawIds.map((id) => ({ id }));
+          const distinctCount = new Set(rawIds).size;
+          expect(hasEnoughDistinctSubjects(subjects, kind, fields)).toBe(
+            distinctCount >= expectedRequired,
+          );
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Selected-ID reconciliation invariant (#1507): validIds is an order-preserving
+    // deduplicated subset of availableIds, removedIds is disjoint, and reconciliation is idempotent.
+    fc.assert(
+      fc.property(
+        fc.array(safeIdArb(1, 6), { maxLength: 8 }),
+        fc.array(safeIdArb(1, 6), { maxLength: 8 }),
+        (selectedIds, availableIds) => {
+          const available = new Set(availableIds);
+          const { validIds, removedIds } = reconcileSelectedIds(
+            selectedIds,
+            availableIds,
+          );
+          expect(new Set(validIds).size).toBe(validIds.length);
+          expect(new Set(removedIds).size).toBe(removedIds.length);
+          expect(validIds.every((id) => available.has(id))).toBe(true);
+          expect(removedIds.every((id) => !available.has(id))).toBe(true);
+          expect(new Set([...validIds, ...removedIds])).toEqual(
+            new Set(selectedIds),
+          );
+          // Idempotence: reconciling validIds again removes nothing.
+          expect(reconcileSelectedIds(validIds, availableIds)).toEqual({
+            validIds,
+            removedIds: [],
+          });
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+
+    // Tutor subject change invariant (#1512): switching to a different subject (including "")
+    // clears all course-specific evidence; keeping the same subject preserves the row.
+    const emptyTutorRow = {
+      taken: undefined,
+      grade: "",
+      hasApScore: undefined,
+      apScore: "",
+      selfStudied: undefined,
+      selfStudyNote: "",
+    };
+    fc.assert(
+      fc.property(
+        tutorSubjectArb,
+        fc.oneof(safeIdArb(1, 8), fc.constant("")),
+        (row, nextSubjectId) => {
+          const updated = changeTutorSubjectRow(
+            row,
+            nextSubjectId,
+            emptyTutorRow,
+          );
+          if (nextSubjectId === row.subjectId) {
+            expect(updated).toEqual(row);
+          } else {
+            expect(updated).toEqual({
+              ...emptyTutorRow,
+              subjectId: nextSubjectId,
+            });
+          }
         },
       ),
       { numRuns: PROP_RUNS.standard },

@@ -3096,7 +3096,9 @@
         "preferredContact": "Choisissez un moyen ci-dessus ou précisez comment et quand vous joindre au sujet de votre tutorat.",
         "multiSubjectAvailability": "Sélectionnez au moins {count} créneaux horaires disponibles pour vos {count} matières demandées.",
         "phone": "Indiquez un numéro de téléphone si vous souhaitez être joint par SMS ou par appel.",
-        "phoneNeededForContact": "Saisissez votre numéro de téléphone ci-dessus pour que nous puissions vous envoyer un SMS ou vous appeler."
+        "phoneNeededForContact": "Saisissez votre numéro de téléphone ci-dessus pour que nous puissions vous envoyer un SMS ou vous appeler.",
+        "removedUnavailableSlots": "{count, plural, one {# créneau horaire sélectionné précédemment n’est plus disponible et a été retiré. Vérifiez vos disponibilités avant d’envoyer.} other {# créneaux horaires sélectionnés précédemment ne sont plus disponibles et ont été retirés. Vérifiez vos disponibilités avant d’envoyer.}}",
+        "removedUnavailableSubjects": "{count, plural, one {# matière sélectionnée précédemment n’est plus disponible et a été retirée. Vérifiez vos choix de matières avant d’envoyer.} other {# matières sélectionnées précédemment ne sont plus disponibles et ont été retirées. Vérifiez vos choix de matières avant d’envoyer.}}"
       },
       "noSlots": "Aucun créneau n'est encore publié. Revenez plus tard.",
       "agree": "J'ai lu et j'accepte de respecter la <policy>politique {appTitle}</policy>.",
