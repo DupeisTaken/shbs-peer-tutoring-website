@@ -157,15 +157,15 @@ export async function requestMembership(
       });
     const timing =
       kind === "OPT_OUT" ? await getProgramTimingSettings(tx) : null;
-    const eligibleAt =
+    const cooldownMs =
       kind === "OPT_OUT"
-        ? new Date(
-            Date.now() +
-              (timing
-                ? optOutCooldownMs(timing.optOutCooldownDays)
-                : COOLDOWN_MS),
-          )
-        : null;
+        ? timing
+          ? optOutCooldownMs(timing.optOutCooldownDays)
+          : COOLDOWN_MS
+        : 0;
+    const eligibleAt =
+      kind === "OPT_OUT" ? new Date(Date.now() + cooldownMs) : null;
+    const cooldownActive = kind === "OPT_OUT" && cooldownMs > 0;
     const trimmedReason = reason?.trim() ?? "";
     const data = {
       kind,
@@ -217,7 +217,7 @@ export async function requestMembership(
           tx,
         ),
     );
-    return { ok: true, id: request.id, eligibleAt };
+    return { ok: true, id: request.id, eligibleAt, cooldownActive };
   });
 }
 
@@ -398,7 +398,7 @@ export async function decideMembership(
       ) {
         throw new TRPCError({
           code: "BAD_REQUEST",
-          message: "The one-week cooldown hasn't elapsed yet.",
+          message: "The opt-out cooldown hasn't elapsed yet.",
         });
       }
       // A historical pending request cannot reverse a later manual archive or membership change.

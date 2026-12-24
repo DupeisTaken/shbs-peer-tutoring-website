@@ -123,8 +123,10 @@ export const accountRouter = createTRPCRouter({
           .array(
             z.object({
               category: z.enum(notificationCategories),
-              badgeEnabled: z.boolean(),
-              emailEnabled: z.boolean(),
+              badgeEnabled: z.boolean().optional(),
+              emailEnabled: z.boolean().optional(),
+              expectedBadgeEnabled: z.boolean().optional(),
+              expectedEmailEnabled: z.boolean().optional(),
             }),
           )
           .max(notificationCategories.length)
@@ -132,9 +134,13 @@ export const accountRouter = createTRPCRouter({
             (rows) =>
               new Set(rows.map((row) => row.category)).size === rows.length,
             "Each category can be submitted once.",
-          ),
+          )
+          .optional()
+          .default([]),
         emailSecondaryRecipients: z.boolean().optional(),
+        expectedEmailSecondaryRecipients: z.boolean().optional(),
         emailLocale: z.enum(["en", "zh"]).optional(),
+        expectedEmailLocale: z.enum(["en", "zh"]).optional(),
         expectedLocks: expectedNotificationLocksSchema.optional(),
       }),
     )
@@ -171,7 +177,30 @@ export const accountRouter = createTRPCRouter({
             message:
               "Notification requirements changed. Reload your settings before saving.",
           });
+
+        const stalePersonalSettingsConflict = () =>
+          new TRPCError({
+            code: "CONFLICT",
+            message:
+              "Your notification settings changed in another session. Reload your settings before saving.",
+          });
+
+        // Validate every submitted field before mutating so conflicts and
+        // permission errors fail atomically with zero partial writes.
+        const pendingCategoryWrites: {
+          category: NotificationCategory;
+          badgeEnabled: boolean;
+          emailEnabled: boolean;
+          disabledEmail: boolean;
+        }[] = [];
+
         for (const row of input.categories) {
+          if (
+            row.badgeEnabled === undefined &&
+            row.emailEnabled === undefined
+          ) {
+            continue;
+          }
           const current = effectiveNotificationPreference(
             user,
             row.category,
@@ -182,8 +211,8 @@ export const accountRouter = createTRPCRouter({
             row.category,
           );
           if (
-            (required.badgeLocked && !row.badgeEnabled) ||
-            (required.emailLocked && !row.emailEnabled)
+            (required.badgeLocked && row.badgeEnabled === false) ||
+            (required.emailLocked && row.emailEnabled === false)
           )
             throw new TRPCError({
               code: "FORBIDDEN",
@@ -192,6 +221,7 @@ export const accountRouter = createTRPCRouter({
             });
           if (
             row.category === "reminders" &&
+            row.badgeEnabled !== undefined &&
             row.badgeEnabled !== current.badgeEnabled
           )
             throw new TRPCError({
@@ -199,8 +229,24 @@ export const accountRouter = createTRPCRouter({
               message: "Upcoming reminders are email-only.",
             });
           if (
+            !required.badgeLocked &&
+            row.badgeEnabled !== undefined &&
+            row.expectedBadgeEnabled !== undefined &&
+            current.badgeEnabled !== row.expectedBadgeEnabled &&
+            current.badgeEnabled !== row.badgeEnabled
+          )
+            throw stalePersonalSettingsConflict();
+          if (
             !required.emailLocked &&
-            row.emailEnabled &&
+            row.emailEnabled !== undefined &&
+            row.expectedEmailEnabled !== undefined &&
+            current.emailEnabled !== row.expectedEmailEnabled &&
+            current.emailEnabled !== row.emailEnabled
+          )
+            throw stalePersonalSettingsConflict();
+          if (
+            !required.emailLocked &&
+            row.emailEnabled === true &&
             row.emailEnabled !== current.emailEnabled &&
             (!settings?.emailNotificationsEnabled ||
               (row.category === "reviews" && !eligibleReviewRecipient(user)))
@@ -210,28 +256,29 @@ export const accountRouter = createTRPCRouter({
               message:
                 "Email cannot be enabled for this category with your current access and program settings.",
             });
-          // Saving another choice must not replace a locked channel's underlying preference.
-          const saved = {
+          // Saving another choice must not replace a locked or omitted channel's underlying preference.
+          pendingCategoryWrites.push({
             category: row.category,
-            badgeEnabled: required.badgeLocked
-              ? current.badgeEnabled
-              : row.badgeEnabled,
-            emailEnabled: required.emailLocked
-              ? current.emailEnabled
-              : row.emailEnabled,
-          };
-          await tx.notificationPreference.upsert({
-            where: {
-              userId_category: { userId: user.id, category: row.category },
-            },
-            create: { userId: user.id, ...saved },
-            update: {
-              badgeEnabled: saved.badgeEnabled,
-              emailEnabled: saved.emailEnabled,
-            },
+            badgeEnabled:
+              required.badgeLocked || row.badgeEnabled === undefined
+                ? current.badgeEnabled
+                : row.badgeEnabled,
+            emailEnabled:
+              required.emailLocked || row.emailEnabled === undefined
+                ? current.emailEnabled
+                : row.emailEnabled,
+            disabledEmail: !required.emailLocked && row.emailEnabled === false,
           });
         }
+
         if (input.emailSecondaryRecipients !== undefined) {
+          if (
+            input.expectedEmailSecondaryRecipients !== undefined &&
+            user.emailSecondaryRecipients !==
+              input.expectedEmailSecondaryRecipients &&
+            user.emailSecondaryRecipients !== input.emailSecondaryRecipients
+          )
+            throw stalePersonalSettingsConflict();
           if (
             input.emailSecondaryRecipients &&
             !user.emailSecondaryRecipients &&
@@ -242,23 +289,62 @@ export const accountRouter = createTRPCRouter({
               message:
                 "Email notifications are disabled by the program administrator.",
             });
-          await tx.user.update({
-            where: { id: user.id },
-            data: { emailSecondaryRecipients: input.emailSecondaryRecipients },
+        }
+
+        const currentLocale = normalizeEmailLocale(user.emailLocale);
+        if (
+          input.emailLocale !== undefined &&
+          input.expectedEmailLocale !== undefined &&
+          currentLocale !== input.expectedEmailLocale &&
+          currentLocale !== input.emailLocale
+        )
+          throw stalePersonalSettingsConflict();
+
+        for (const saved of pendingCategoryWrites) {
+          await tx.notificationPreference.upsert({
+            where: {
+              userId_category: { userId: user.id, category: saved.category },
+            },
+            create: {
+              userId: user.id,
+              category: saved.category,
+              badgeEnabled: saved.badgeEnabled,
+              emailEnabled: saved.emailEnabled,
+            },
+            update: {
+              badgeEnabled: saved.badgeEnabled,
+              emailEnabled: saved.emailEnabled,
+            },
           });
+        }
+
+        const userUpdate: {
+          emailSecondaryRecipients?: boolean;
+          emailLocale?: "en" | "zh";
+        } = {};
+        if (
+          input.emailSecondaryRecipients !== undefined &&
+          input.emailSecondaryRecipients !== user.emailSecondaryRecipients
+        ) {
+          userUpdate.emailSecondaryRecipients = input.emailSecondaryRecipients;
         }
         // Language controls presentation for essential and optional mail alike. Saving it
         // never opts into delivery and remains available when optional mail is disabled.
         if (
           input.emailLocale !== undefined &&
           input.emailLocale !== user.emailLocale
-        )
+        ) {
+          userUpdate.emailLocale = input.emailLocale;
+        }
+        if (Object.keys(userUpdate).length > 0) {
           await tx.user.update({
             where: { id: user.id },
-            data: { emailLocale: input.emailLocale },
+            data: userUpdate,
           });
-        const disabled = input.categories
-          .filter((row) => !row.emailEnabled)
+        }
+
+        const disabled = pendingCategoryWrites
+          .filter((row) => row.disabledEmail)
           .map((row) => row.category);
         if (disabled.length)
           await tx.emailDelivery.updateMany({

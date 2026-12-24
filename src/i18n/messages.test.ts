@@ -715,15 +715,53 @@ describe("catalog regressions (#749, #769, #771, #774)", () => {
     }
   });
 
-  it("clarifies Tutor Status Requests reentry review vs approval effect (#771)", () => {
-    expect(en.admin.tutorRequests.help).toContain("one-week cooldown");
+  it("clarifies Tutor Status Requests reentry review vs approval effect and avoids hardcoded one-week cooldowns across all locales (#771, #1500)", () => {
+    expect(en.admin.tutorRequests.help).toContain("cooldown");
+    expect(en.admin.tutorRequests.help).not.toMatch(/one-week|one week/i);
     expect(en.admin.tutorRequests.help).toContain("review reentry");
     expect(en.admin.tutorRequests.help).toContain("after approval");
     expect(en.admin.tutorRequests.help).not.toContain("reentry is immediate");
-    expect(zh.admin.tutorRequests.help).toContain("一周冷静期");
+    expect(zh.admin.tutorRequests.help).toContain("冷静期");
+    expect(zh.admin.tutorRequests.help).not.toContain("一周");
     expect(zh.admin.tutorRequests.help).toContain("立即审核");
     expect(zh.admin.tutorRequests.help).toContain("审批通过后生效");
     expect(zh.admin.tutorRequests.help).not.toContain("立即生效");
+
+    for (const locale of LOCALES) {
+      const m = bundledMessages[locale];
+      for (const fixed of [
+        m.tutor.settings.optOutHelp,
+        m.tutor.settings.optOutReviewHelp,
+        m.tutor.pairings.removalHelp,
+        m.tutor.tasks.confirmRemoval,
+        m.tutor.tasks.removalSubmitted,
+        m.admin.tutorRequests.help,
+        m.admin.tutorRequests.notYet,
+        m.admin.tuteeRequests.pendingHelp,
+      ]) {
+        expect(fixed.trim(), `${locale}: ${fixed}`).not.toBe("");
+        expect(fixed, `${locale}: no hardcoded one-week or 7-day`).not.toMatch(
+          /one-week|one week|seven-day|7-day|7 days|7 días|7 jours|7 Tage|7-tägig|7ήμερο|7 ημερών|7日間|7일|一周|七天|7 天|1週間|1주일|일주일|einwöchig|μίας εβδομάδας|una semana|une semaine/i,
+        );
+      }
+
+      const t = createTranslator({ locale, messages: m });
+      for (const days of [0, 1, 2, 7] as const) {
+        const help = t("tutor.settings.optOutHelpWithCooldown", { days });
+        const review = t("tutor.settings.optOutReviewHelpWithCooldown", {
+          days,
+        });
+        expect(help.trim(), `${locale} help (${days}d)`).not.toBe("");
+        expect(review.trim(), `${locale} review (${days}d)`).not.toBe("");
+        if (days > 0) {
+          expect(help, `${locale} help (${days}d)`).toContain(String(days));
+          expect(review, `${locale} review (${days}d)`).toContain(String(days));
+        } else {
+          expect(help, `${locale} help (0d)`).not.toContain("0");
+          expect(review, `${locale} review (0d)`).not.toContain("0");
+        }
+      }
+    }
   });
 
   it("provides distinct first-time calendar creation help and password-code delivery failure copy across all locales (#774, #749)", () => {
