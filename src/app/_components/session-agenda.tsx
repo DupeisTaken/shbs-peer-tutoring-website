@@ -101,6 +101,13 @@ type Editor = {
   pausedOnly?: boolean;
 };
 
+function exceptionCohort(cohort: AgendaCohort): AgendaCohort {
+  return {
+    ...cohort,
+    tutees: (cohort.pausedTutees ?? []).map((person) => ({ ...person, excuse: null })),
+  };
+}
+
 /** The clock explains a persisted deadline. Only a server read can settle consent. */
 export function SessionResponseDeadline({
   deadline,
@@ -483,15 +490,7 @@ export function SessionAgenda({
       if (cohort) {
         setEditor({
           ...editor,
-          cohort: editor.pausedOnly
-            ? {
-                ...cohort,
-                tutees: (cohort.pausedTutees ?? []).map((p) => ({
-                  ...p,
-                  excuse: null,
-                })),
-              }
-            : cohort,
+          cohort: editor.pausedOnly ? exceptionCohort(cohort) : cohort,
           request,
           suggestion,
         });
@@ -1716,12 +1715,7 @@ export function SessionAgenda({
                                   onClick={() =>
                                     openEditor({
                                       mode: "propose",
-                                      cohort: {
-                                        ...cohort,
-                                        tutees: (cohort.pausedTutees ?? []).map(
-                                          (p) => ({ ...p, excuse: null }),
-                                        ),
-                                      },
+                                      cohort: exceptionCohort(cohort),
                                       kind: "RESCHEDULE",
                                       pausedOnly: true,
                                     })
@@ -2165,21 +2159,18 @@ export function SessionAgenda({
               ) {
                 return [];
               }
-              const participantPresent =
-                cohort.tutees.some((item) => item.id === suggestion.tuteeId) ||
-                Boolean(
-                  cohort.pausedTutees?.some(
-                    (item) => item.id === suggestion.tuteeId,
-                  ),
-                );
-              if (!participantPresent) return [];
-              return [{ suggestion, cohort }];
+              const pausedOnly = cohort.pausedTutees?.some(
+                (person) => person.id === suggestion.tuteeId,
+              );
+              if (!pausedOnly && !cohort.tutees.some((person) => person.id === suggestion.tuteeId))
+                return [];
+              return [{ suggestion, cohort, pausedOnly }];
             });
             if (!usableSuggestions.length) return null;
             return (
               <section className="space-y-3">
                 <h3 className="section-title">{t("suggestions")}</h3>
-                {usableSuggestions.map(({ suggestion, cohort }) => (
+                {usableSuggestions.map(({ suggestion, cohort, pausedOnly }) => (
                   <article
                     key={suggestion.id}
                     className="card flex flex-wrap items-center justify-between gap-3 p-4"
@@ -2198,7 +2189,8 @@ export function SessionAgenda({
                       onClick={() =>
                         openEditor({
                           mode: "propose",
-                          cohort,
+                          cohort: pausedOnly ? exceptionCohort(cohort) : cohort,
+                          pausedOnly,
                           suggestion,
                           kind: "RESCHEDULE",
                         })

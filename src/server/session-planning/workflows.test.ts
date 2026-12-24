@@ -1571,6 +1571,50 @@ describe("regular tutoring pauses and affirmative exceptions", () => {
     expect(await readCurrentSessionReminderCohort(db, original.id)).not.toBeNull();
   });
 
+  it("keeps ordinary group proposals confined to the scheduled roster of a mixed cohort", async () => {
+    const { original } = await returnOneToOrdinaryCohort();
+    await pause();
+    const cohort = await db.sessionPlanCohort.findUniqueOrThrow({ where: { id: original.id } });
+    const input = {
+      cohortId: cohort.id, expectedVersion: cohort.version,
+      kind: "RESCHEDULE", scope: "ALL", ...time("2026-11-04"),
+    } as const;
+    const preview = { ...input, mode: "propose" } as const;
+    await previewSessionLocation(db, tutor, preview);
+    const ordinary = await proposeSession(db, tutor, { ...input, clientKey: randomUUID() });
+    const { request, offer } = await current(ordinary.id);
+    expect(request.participantIds).toEqual(["planning-one"]);
+    expect(offer.responses.map((row) => row.actorUserId).sort()).toEqual([one.id, tutor.id].sort());
+    expect(await db.sessionNotice.count({
+      where: { requestId: request.id, recipientUserId: two.id },
+    })).toBe(0);
+    await respond(request.id, one, "ACCEPT");
+    expect((await read(request.id)).status).toBe("ACCEPTED");
+    expect(await members(original.id)).toMatchObject([
+      { tuteeId: "planning-two", tutoringPauseSuppressed: true, status: "CANCELLED" },
+    ]);
+  });
+
+  it("selects paused learners only through the mixed cohort's exception action", async () => {
+    const { original } = await returnOneToOrdinaryCohort();
+    await pause();
+    const cohort = await db.sessionPlanCohort.findUniqueOrThrow({ where: { id: original.id } });
+    const input = {
+      cohortId: cohort.id, expectedVersion: cohort.version,
+      kind: "RESCHEDULE", scope: "ONE", tuteeId: "planning-two", ...time(),
+    } as const;
+    await expect(previewSessionLocation(db, tutor, { ...input, mode: "propose" }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(proposeSession(db, tutor, { ...input, clientKey: randomUUID() }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const exception = { ...input, scope: "ALL", pausedOnly: true } as const;
+    await previewSessionLocation(db, tutor, { ...exception, mode: "propose" });
+    const proposed = await proposeSession(db, tutor, { ...exception, clientKey: randomUUID() });
+    expect((await read(proposed.id)).participantIds).toEqual(["planning-two"]);
+    await respond(proposed.id, two, "ACCEPT");
+    expect(await members(original.id)).toMatchObject([{ tuteeId: "planning-one", status: "SCHEDULED" }]);
+  });
+
   it("does not treat an old timeout or scheduleOverride flag as explicit pause consent", async () => {
     const first = await propose();
     const { offer } = await current(first.id);
@@ -2588,6 +2632,72 @@ describe("whole-group agreement and split", () => {
     expect(context.kind).toBe("EXTRA");
     expect(context.pairingIds).toEqual(["planning-pairing"]);
   });
+  it.each([
+    { sweep: false, timing: "before the deadline sweep" },
+    { sweep: true, timing: "after the deadline sweep" },
+    { sweep: false, timing: "with two profiles owned by the same account", shared: true },
+  ])("accepts a timely group response $timing when another learner times out", async ({ sweep, shared }) => {
+    if (shared) {
+      await db.user.update({ where: { id: two.id }, data: { studentId: null } });
+      await db.studentProfileOwnership.create({ data: { tuteeId: "planning-two", userId: one.id } });
+    }
+    const responder = shared ? one : two;
+    const { id } = await propose("ALL");
+    const original = await current(id);
+    const first = original.offer.responses.find((row) => row.actorKey === "tutee:planning-one")!;
+    const second = original.offer.responses.find((row) => row.actorKey === "tutee:planning-two")!;
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, first.id, now));
+    const laterDelivery = new Date(now.getTime() + 3_600_000);
+    vi.setSystemTime(laterDelivery);
+    await db.$transaction((tx) => markSessionResponseDelivered(tx, second.id, laterDelivery));
+    const responseTime = new Date(now.getTime() + 86_400_001);
+    vi.setSystemTime(responseTime);
+
+    if (sweep) await sweepSessionPlanning(db, responseTime);
+    const pending = await current(id);
+    expect(pending.request).toMatchObject({ status: "PENDING", currentOfferId: original.offer.id });
+    expect(pending.offer.responses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: first.id, state: sweep ? "ACCEPTED" : "PENDING", acceptedBy: sweep ? "TIMEOUT" : null }),
+      expect.objectContaining({ id: second.id, state: "PENDING", deadline: new Date(laterDelivery.getTime() + 86_400_000) }),
+    ]));
+
+    const input = {
+      requestId: id,
+      offerId: original.offer.id,
+      expectedVersion: pending.request.version,
+      clientKey: randomUUID(),
+      decision: "ACCEPT" as const,
+    };
+    await expect(respondSession(db, responder, {
+      ...input,
+      expectedVersion: sweep ? original.request.version : input.expectedVersion - 1,
+    })).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await read(id)).toEqual(pending.request);
+
+    await expect(respondSession(db, responder, input)).resolves.toEqual({ id });
+    const completed = await current(id);
+    expect(completed.request).toMatchObject({ status: "ACCEPTED", currentOfferId: original.offer.id });
+    expect(completed.offer.responses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ actorUserId: tutor.id, state: "ACCEPTED", acceptedBy: "AUTHOR" }),
+      expect.objectContaining({ id: first.id, state: "ACCEPTED", acceptedBy: "TIMEOUT", respondedAt: responseTime }),
+      expect.objectContaining({ id: second.id, state: "ACCEPTED", acceptedBy: "EXPLICIT", respondedAt: responseTime }),
+    ]));
+    const commitments = await db.sessionPlanParticipant.findMany({
+      where: { planId: completed.request.planId },
+      include: { cohort: true },
+      orderBy: { tuteeId: "asc" },
+    });
+    expect(commitments.map((row) => row.tuteeId)).toEqual(["planning-one", "planning-two"]);
+    for (const row of commitments) {
+      expect(row).toMatchObject({
+        status: "SCHEDULED",
+        cohort: { startsAt: original.offer.startsAt, rescheduled: true },
+      });
+    }
+    await expect(respondSession(db, responder, input)).resolves.toEqual({ id });
+    expect(await read(id)).toEqual(completed.request);
+  });
+
   it("serializes concurrent acceptance and counteroffer against one captured version", async () => {
     const { id } = await propose("ALL");
     const { request, offer } = await current(id);

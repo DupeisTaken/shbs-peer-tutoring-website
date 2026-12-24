@@ -234,7 +234,7 @@ The portal records your response and shows whether the dated commitment actually
 
 ### How it works
 
-The configured response window (default 24 hours, configurable in Program Settings) begins only after essential email is accepted by the mail server; failure blocks automatic acceptance. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment; rejected extras leave the regular lesson intact.
+Your response window (default 24 hours, configurable in Program Settings) starts when the mail server accepts your required email. Delivery failure blocks automatic acceptance. Group members may have different deadlines. You can respond while your offer is open even if another group member has reached their deadline. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment. Rejected extras leave the regular lesson intact.
 
 Declined or expired extra-cancellation requests preserve the lesson. Scheduling changes do not create attendance or absence records.
 

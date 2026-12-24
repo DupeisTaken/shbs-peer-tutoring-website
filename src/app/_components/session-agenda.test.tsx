@@ -1805,6 +1805,36 @@ it.each([false, true])("reveals a linked future cancellation in All and an ended
   }
 });
 
+it.each([["en", en], ["zh", zh]] as const)(
+  "formalizes a paused learner's suggestion with the exception roster (%s)",
+  async (locale, catalog) => {
+    const cohort = state.data!.cohorts[0]!;
+    cohort.startsAt = new Date("2099-01-01T07:00:00Z");
+    cohort.canArrangeException = true;
+    cohort.pausedTutees = [{ id: "paused", name: "Paused Learner" }];
+    state.data!.suggestions = [{
+      id: "suggestion", version: 1, sourceVersion: cohort.version, planId: cohort.planId, cohortId: cohort.id,
+      tuteeId: "paused", tuteeName: "Paused Learner", date: "2099-01-02",
+      startMin: 900, roomId: null, online: true,
+    }];
+    render(
+      <NextIntlClientProvider locale={locale} timeZone="Asia/Shanghai" messages={catalog}>
+        <SessionAgenda role="tutor" />
+      </NextIntlClientProvider>,
+    );
+    const labels = catalog.sessionPlanning;
+    fireEvent.click(screen.getByRole("button", { name: labels.formalize }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("Paused Learner")).toBeTruthy();
+    expect(dialog.queryByText("Remaining Learner")).toBeNull();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: labels.review })));
+    const selection = { pausedOnly: true, scope: "ONE", tuteeId: "paused" };
+    expect(state.previewLocation).toHaveBeenCalledWith(expect.objectContaining(selection), { staleTime: 0 });
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: labels.sendProposal })));
+    expect(state.propose).toHaveBeenCalledWith(expect.objectContaining({ ...selection, suggestionId: "suggestion" }));
+  },
+);
+
 it("keeps a mixed cohort attendance roster separate from the paused exception audience", () => {
   state.data!.windowStart = "2099-01-01";
   state.data!.windowEnd = "2099-01-14";
