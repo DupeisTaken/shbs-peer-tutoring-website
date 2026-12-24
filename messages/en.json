@@ -8768,7 +8768,9 @@
     "allEmailsOff": "Stop optional emails",
     "lockedShort": "Required",
     "reviewersOnly": "Admin & Head only",
-    "reviewersOnlyDemo": "Simulate non-reviewer account (reviews email unavailable)"
+    "reviewersOnlyDemo": "Simulate non-reviewer account (reviews email unavailable)",
+    "reload": "Reload latest settings",
+    "reloadFailed": "The latest settings could not be loaded. Your draft is retained. Retry the read before saving."
   },
   "scheduledRefresh": {
     "title": "Schedule the Next Refresh",

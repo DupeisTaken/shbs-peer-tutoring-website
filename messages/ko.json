@@ -8768,7 +8768,9 @@
     "allEmailsOff": "선택 이메일 중지",
     "lockedShort": "필수",
     "reviewersOnly": "관리자 및 책임자 전용",
-    "reviewersOnlyDemo": "비검토자 계정 시뮬레이션 (검토 이메일 비활성)"
+    "reviewersOnlyDemo": "비검토자 계정 시뮬레이션 (검토 이메일 비활성)",
+    "reload": "최신 설정 다시 불러오기",
+    "reloadFailed": "최신 설정을 불러오지 못했습니다. 초안은 유지됩니다. 저장하기 전에 읽기를 다시 시도하세요."
   },
   "scheduledRefresh": {
     "title": "다음 갱신 예약",

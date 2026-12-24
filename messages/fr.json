@@ -8768,7 +8768,9 @@
     "allEmailsOff": "Arrêter les e-mails facultatifs",
     "lockedShort": "Requis",
     "reviewersOnly": "Admin et Responsable uniquement",
-    "reviewersOnlyDemo": "Simuler un compte non examinateur (e-mails d’examen indisponibles)"
+    "reviewersOnlyDemo": "Simuler un compte non examinateur (e-mails d’examen indisponibles)",
+    "reload": "Recharger les derniers paramètres",
+    "reloadFailed": "Impossible de charger les derniers paramètres. Votre brouillon est conservé. Réessayez le chargement avant d’enregistrer."
   },
   "scheduledRefresh": {
     "title": "Planifier le prochain renouvellement",

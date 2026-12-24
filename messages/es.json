@@ -8768,7 +8768,9 @@
     "allEmailsOff": "Detener correos opcionales",
     "lockedShort": "Obligatorio",
     "reviewersOnly": "Solo Administración y Dirección",
-    "reviewersOnlyDemo": "Simular cuenta sin revisión (correo de revisiones no disponible)"
+    "reviewersOnlyDemo": "Simular cuenta sin revisión (correo de revisiones no disponible)",
+    "reload": "Recargar configuración actual",
+    "reloadFailed": "No se pudo cargar la configuración más reciente. Tu borrador se conserva. Vuelve a intentar la lectura antes de guardar."
   },
   "scheduledRefresh": {
     "title": "Programar la próxima actualización",

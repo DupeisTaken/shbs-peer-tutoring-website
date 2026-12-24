@@ -8768,7 +8768,9 @@
     "allEmailsOff": "Optionale E-Mails stoppen",
     "lockedShort": "Erforderlich",
     "reviewersOnly": "Nur Admin & Leitung",
-    "reviewersOnlyDemo": "Nicht-Prüfer-Konto simulieren (Prüfungs-E-Mails nicht verfügbar)"
+    "reviewersOnlyDemo": "Nicht-Prüfer-Konto simulieren (Prüfungs-E-Mails nicht verfügbar)",
+    "reload": "Aktuelle Einstellungen neu laden",
+    "reloadFailed": "Die aktuellen Einstellungen konnten nicht geladen werden. Ihr Entwurf bleibt erhalten. Versuchen Sie das Laden erneut, bevor Sie speichern."
   },
   "scheduledRefresh": {
     "title": "Nächste Aktualisierung planen",

@@ -8768,7 +8768,9 @@
     "allEmailsOff": "任意のメールを停止",
     "lockedShort": "必須",
     "reviewersOnly": "管理者・責任者のみ",
-    "reviewersOnlyDemo": "審査権限なしアカウントを再現（承認待ちメール不可）"
+    "reviewersOnlyDemo": "審査権限なしアカウントを再現（承認待ちメール不可）",
+    "reload": "最新の設定を再読み込み",
+    "reloadFailed": "最新の設定を読み込めませんでした。下書きは保持されています。保存する前に読み込みを再試行してください。"
   },
   "scheduledRefresh": {
     "title": "次回のプログラム更新を予約",

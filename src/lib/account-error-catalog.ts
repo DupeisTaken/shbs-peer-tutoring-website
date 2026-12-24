@@ -354,6 +354,15 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     el: "Οι απαιτήσεις ειδοποιήσεων άλλαξαν. Επαναφορτώστε τις ρυθμίσεις σας πριν αποθηκεύσετε.",
     de: "Die Benachrichtigungsanforderungen haben sich geändert. Laden Sie Ihre Einstellungen neu, bevor Sie speichern.",
   },
+  "Your notification settings changed in another session. Reload your settings before saving.": {
+    zh: "你的通知设置已在其他会话中更新，请重新加载设置后再保存。",
+    es: "Tu configuración de notificaciones cambió en otra sesión. Recarga tu configuración antes de guardar.",
+    fr: "Vos paramètres de notification ont été modifiés dans une autre session. Rechargez vos paramètres avant d'enregistrer.",
+    ja: "通知設定が別のセッションで変更されました。保存する前に設定を再読み込みしてください。",
+    ko: "다른 세션에서 알림 설정이 변경되었습니다. 저장하기 전에 설정을 새로고침하세요.",
+    el: "Οι ρυθμίσεις ειδοποιήσεων άλλαξαν σε άλλη συνεδρία. Επαναφορτώστε τις ρυθμίσεις σας πριν αποθηκεύσετε.",
+    de: "Ihre Benachrichtigungseinstellungen wurden in einer anderen Sitzung geändert. Laden Sie Ihre Einstellungen neu, bevor Sie speichern.",
+  },
   "This notification choice is required by the program administrator. Reload your settings.": {
     zh: "此通知选项为项目管理员强制要求，请重新加载设置。",
     es: "Esta opción de notificación es obligatoria según el administrador del programa. Recarga tu configuración.",

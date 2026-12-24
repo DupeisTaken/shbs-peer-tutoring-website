@@ -8768,7 +8768,9 @@
     "allEmailsOff": "关闭可选邮件",
     "lockedShort": "必开",
     "reviewersOnly": "仅管理员和负责人",
-    "reviewersOnlyDemo": "模拟非审核角色（待审核邮件不可用）"
+    "reviewersOnlyDemo": "模拟非审核角色（待审核邮件不可用）",
+    "reload": "重新加载最新设置",
+    "reloadFailed": "暂时无法加载最新设置，你的草稿已保留。请重试加载后再保存。"
   },
   "scheduledRefresh": {
     "title": "预约下一次刷新",

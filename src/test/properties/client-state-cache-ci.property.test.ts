@@ -51,6 +51,17 @@ import {
   type InvalidationTarget,
 } from "~/lib/invalidate-refresh";
 import {
+  buildSetNotificationPreferencesPayload,
+  editEmailLocale,
+  editNotificationCategoryBatch,
+  editNotificationCategoryChannel,
+  editSecondaryRecipients,
+  resolveDisplayedNotificationPreferences,
+  type NotificationPreferencePatchDraft,
+  type NotificationPreferencesServerSnapshot,
+} from "~/lib/notification-preference-draft";
+import { notificationCategories } from "~/lib/notification-categories";
+import {
   CREW_PANELS,
   USER_VIEW_ACCOUNTS,
   USER_VIEW_ROLES,
@@ -3611,6 +3622,181 @@ describe("11. Realtime auth-revoke filtering & school calendar accepted-version 
               kind: "accepted",
               invitationState: inviteState ?? "UNAVAILABLE",
             });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("notification preference sparse drafts commute across concurrent tabs without undoing opt-outs (#1485)", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            badgeEnabled: fc.boolean(),
+            emailEnabled: fc.boolean(),
+            badgeLocked: fc.boolean(),
+            emailLocked: fc.boolean(),
+          }),
+          {
+            minLength: notificationCategories.length,
+            maxLength: notificationCategories.length,
+          },
+        ),
+        fc.boolean(),
+        fc.constantFrom<"en" | "zh">("en", "zh"),
+        fc.integer({ min: 0, max: notificationCategories.length - 1 }),
+        fc.boolean(),
+        (initialRows, initialSecondary, initialLocale, targetIdx, editSecondary) => {
+          const baseSnapshot: NotificationPreferencesServerSnapshot = {
+            emailEnabled: true,
+            emailSecondaryRecipients: initialSecondary,
+            emailLocale: initialLocale,
+            categories: notificationCategories.map((category, idx) => {
+              const cfg = initialRows[idx]!;
+              return {
+                category,
+                badgeEnabled: cfg.badgeLocked ? true : cfg.badgeEnabled,
+                emailEnabled: cfg.emailLocked ? true : cfg.emailEnabled,
+                badgeAvailable: category !== "reminders",
+                emailEditable: !cfg.emailLocked,
+                badgeLocked: cfg.badgeLocked,
+                emailLocked: cfg.emailLocked,
+                permitted: true,
+              };
+            }),
+          };
+
+          const targetRow = baseSnapshot.categories[targetIdx]!;
+          const nextLocale = initialLocale === "en" ? "zh" : "en";
+
+          // Tab A edits only emailLocale.
+          const draftA = editEmailLocale(baseSnapshot, null, nextLocale);
+          const payloadA = buildSetNotificationPreferencesPayload(
+            baseSnapshot,
+            draftA,
+          );
+          expect(payloadA.categories).toEqual([]);
+          expect(payloadA.emailSecondaryRecipients).toBeUndefined();
+          expect(payloadA.emailLocale).toBe(nextLocale);
+          expect(payloadA.expectedEmailLocale).toBe(initialLocale);
+
+          // Tab B edits a category channel and/or secondary delivery (never emailLocale).
+          let draftB: NotificationPreferencePatchDraft | null = null;
+          if (!targetRow.emailLocked) {
+            draftB = editNotificationCategoryChannel(
+              baseSnapshot,
+              draftB,
+              targetRow.category,
+              "emailEnabled",
+              !targetRow.emailEnabled,
+            );
+          }
+          if (editSecondary) {
+            draftB = editSecondaryRecipients(
+              baseSnapshot,
+              draftB,
+              !initialSecondary,
+            );
+          }
+          const payloadB = buildSetNotificationPreferencesPayload(
+            baseSnapshot,
+            draftB,
+          );
+          expect(payloadB.emailLocale).toBeUndefined();
+
+          // Applying A then B or B then A yields identical final personal state.
+          const apply = (
+            state: {
+              locale: string;
+              secondary: boolean;
+              emails: Record<string, boolean>;
+            },
+            payload: ReturnType<typeof buildSetNotificationPreferencesPayload>,
+          ) => {
+            const emails = { ...state.emails };
+            for (const row of payload.categories) {
+              if (row.emailEnabled !== undefined) {
+                emails[row.category] = row.emailEnabled;
+              }
+            }
+            return {
+              locale: payload.emailLocale ?? state.locale,
+              secondary: payload.emailSecondaryRecipients ?? state.secondary,
+              emails,
+            };
+          };
+
+          const startState = {
+            locale: initialLocale,
+            secondary: initialSecondary,
+            emails: Object.fromEntries(
+              baseSnapshot.categories.map((row) => [
+                row.category,
+                row.emailEnabled,
+              ]),
+            ),
+          };
+          const orderBA = apply(apply(startState, payloadB), payloadA);
+          const orderAB = apply(apply(startState, payloadA), payloadB);
+          expect(orderBA).toEqual(orderAB);
+          expect(orderBA.locale).toBe(nextLocale);
+          if (!targetRow.emailLocked) {
+            expect(orderBA.emails[targetRow.category]).toBe(
+              !targetRow.emailEnabled,
+            );
+          }
+          if (editSecondary) {
+            expect(orderBA.secondary).toBe(!initialSecondary);
+          }
+
+          // Mid-draft background refetch + toggling back never snaps back to the refetched value.
+          if (!targetRow.emailLocked) {
+            const toggled = editNotificationCategoryChannel(
+              baseSnapshot,
+              null,
+              targetRow.category,
+              "emailEnabled",
+              !targetRow.emailEnabled,
+            );
+            const refetched: NotificationPreferencesServerSnapshot = {
+              ...baseSnapshot,
+              categories: baseSnapshot.categories.map((row) =>
+                row.category === targetRow.category
+                  ? { ...row, emailEnabled: !targetRow.emailEnabled }
+                  : row,
+              ),
+            };
+            const reEnabled = editNotificationCategoryChannel(
+              refetched,
+              toggled,
+              targetRow.category,
+              "emailEnabled",
+              targetRow.emailEnabled,
+            );
+            const displayed = resolveDisplayedNotificationPreferences(
+              refetched,
+              reEnabled,
+            );
+            expect(
+              displayed.categories.find(
+                (row) => row.category === targetRow.category,
+              )?.emailEnabled,
+            ).toBe(targetRow.emailEnabled);
+            const batchCleared = editNotificationCategoryBatch(
+              refetched,
+              reEnabled,
+              refetched.categories.map(({ category, badgeEnabled, emailEnabled }) => ({
+                category,
+                badgeEnabled,
+                emailEnabled,
+              })),
+            );
+            expect(
+              buildSetNotificationPreferencesPayload(refetched, batchCleared)
+                .categories,
+            ).toEqual([]);
           }
         },
       ),
