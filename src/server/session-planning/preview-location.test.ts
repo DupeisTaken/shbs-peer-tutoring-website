@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRPCError } from "@trpc/server";
+import { parseProgramDateTime } from "~/lib/program-time";
 
 const mocks = vi.hoisted(() => ({
   readOverlappingCohorts: vi.fn(),
@@ -72,14 +73,19 @@ function makePreviewDb(options: {
   holdOccupiedRooms?: string[];
   recurringOccupiedRooms?: string[];
   overlapParticipant?: boolean;
+  timeZone?: string;
+  sourceDate?: string;
+  termBounds?: { startDate: Date | null; endDate: Date | null };
 }) {
-  const start = new Date("2026-11-02T07:00:00.000Z"); // 15:00 Asia/Shanghai
-  const end = new Date("2026-11-02T07:45:00.000Z");
+  const timeZone = options.timeZone ?? "Asia/Shanghai";
+  const date = options.sourceDate ?? "2026-11-02";
+  const start = parseProgramDateTime(`${date}T15:00`, timeZone);
+  const end = parseProgramDateTime(`${date}T15:45`, timeZone);
   const cohortRow = {
     id: "cohort-1",
     planId: "plan-1",
     version: 1,
-    date: "2026-11-02",
+    date,
     startMin: 900,
     endMin: 945,
     startsAt: start,
@@ -96,13 +102,14 @@ function makePreviewDb(options: {
       termId: "term-1",
       tutorId: "tutor-1",
       kind: "REGULAR",
-      originalDate: "2026-11-02",
-      timeZone: "Asia/Shanghai",
+      originalDate: date,
+      timeZone,
       term: {
         id: "term-1",
         active: true,
         startDate: new Date("2026-09-01T00:00:00.000Z"),
         endDate: new Date("2027-01-31T00:00:00.000Z"),
+        ...options.termBounds,
       },
       assignments: [
         { pairingId: "pair-1", subject: "Math", primary: true, tuteeIds: ["tutee-1"] },
@@ -243,6 +250,7 @@ describe("previewSessionLocation O(1) room conflict snapshot", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-11-01T00:00:00.000Z"));
   });
+  afterEach(() => vi.useRealTimers());
 
   it("queries conflict tables once even when 25 rooms are scanned and first 24 are busy", async () => {
     const rooms = makeRooms(25);
@@ -346,6 +354,51 @@ describe("previewSessionLocation O(1) room conflict snapshot", () => {
     ).rejects.toBeInstanceOf(TRPCError);
     expect(db.room.findMany).not.toHaveBeenCalled();
   });
+});
+
+describe("reschedule target term dates", () => {
+  it.each(["America/New_York", "Asia/Shanghai"])(
+    "uses the inclusive calendar bounds in %s and permits missing bounds",
+    async (timeZone) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-26T12:00:00Z"));
+      try {
+        const termBounds: { startDate: Date | null; endDate: Date | null } = {
+          startDate: new Date("2026-10-28T00:00:00Z"),
+          endDate: new Date("2026-10-30T00:00:00Z"),
+        };
+        const preview = (date: string) => previewSessionLocation(
+          makePreviewDb({ rooms: [], timeZone, sourceDate: "2026-10-29", termBounds }) as never,
+          { id: "user-1", tutorId: "tutor-1" },
+          {
+            mode: "propose",
+            cohortId: "cohort-1",
+            expectedVersion: 1,
+            scope: "ALL",
+            kind: "RESCHEDULE",
+            date,
+            startMin: 900,
+            online: true,
+          },
+        );
+
+        await expect(preview("2026-10-28")).resolves.toMatchObject({ online: true });
+        await expect(preview("2026-10-30")).resolves.toMatchObject({ online: true });
+        for (const outside of ["2026-10-27", "2026-11-02"])
+          await expect(preview(outside)).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: "Choose a date within this program period.",
+          });
+
+        termBounds.startDate = null;
+        termBounds.endDate = null;
+        await expect(preview("2026-10-27")).resolves.toMatchObject({ online: true });
+        await expect(preview("2026-11-02")).resolves.toMatchObject({ online: true });
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 });
 
 describe("sweepSessionPlanning worker fast path", () => {

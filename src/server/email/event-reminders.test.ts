@@ -781,19 +781,26 @@ describe("upcoming event reminders", () => {
     });
   });
 
-  it("honors optional term date bounds by calendar date", async () => {
+  it.each([
+    { timeZone: "Asia/Shanghai", now: hourBefore },
+    { timeZone: "America/New_York", now: new Date("2026-10-28T18:30:00Z") },
+  ])("honors optional term calendar dates in $timeZone", async ({ timeZone, now }) => {
     const f = fixture("tutoring");
-    // Session is on 2026-10-28 in Asia/Shanghai (15:30 local = 07:30Z).
+    f.settings.timeZone = timeZone;
+    // The recurring session is on October 28 at 15:30 in each program zone.
     f.pairing.term.endDate = new Date("2026-10-27T00:00:00.000Z");
-    expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    expect(await queueEventReminders(f.db, now)).toBe(0);
     f.pairing.term.endDate = new Date("2026-10-28T00:00:00.000Z");
-    expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+    expect(await queueEventReminders(f.db, now)).toBe(1);
     f.rows.clear();
     f.pairing.term.endDate = null;
     f.pairing.term.startDate = new Date("2026-10-29T00:00:00.000Z");
-    expect(await queueEventReminders(f.db, hourBefore)).toBe(0);
+    expect(await queueEventReminders(f.db, now)).toBe(0);
     f.pairing.term.startDate = new Date("2026-10-28T00:00:00.000Z");
-    expect(await queueEventReminders(f.db, hourBefore)).toBe(1);
+    expect(await queueEventReminders(f.db, now)).toBe(1);
+    f.rows.clear();
+    f.pairing.term.startDate = null;
+    expect(await queueEventReminders(f.db, now)).toBe(1);
   });
 
   it("does not queue or deliver a superseded recurring assignment", async () => {

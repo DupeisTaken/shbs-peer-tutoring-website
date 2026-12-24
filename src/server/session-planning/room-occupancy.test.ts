@@ -120,7 +120,7 @@ describe("dated recurring room availability", () => {
     expect(await datedUnavailableRooms(db, schedule, ["room"], now)).toEqual(new Set());
     await expect(assertDatedRoomBlackoutAvailable(db, { roomId: "room", dayOfWeek: 1, startMin: 900, endMin: 945 }, now)).rejects.toThrow("agreed dated session");
   });
-  it("uses mapped weekdays, reset defaults and inclusive program-zone term bounds", async () => {
+  it("uses mapped weekdays, reset defaults and inclusive calendar term bounds", async () => {
     const dates = [
       "2026-11-07",
       "2026-11-02",
@@ -141,18 +141,41 @@ describe("dated recurring room availability", () => {
         { date: "2026-11-09", isSchoolDay: false },
       ],
       cohorts: dates.map((date) => booking(date, date)),
-      // UTC dates differ from the authoritative Shanghai date labels.
       term: {
-        startDate: new Date("2026-11-01T16:00:00Z"),
-        endDate: new Date("2026-11-16T15:59:59Z"),
+        startDate: new Date("2026-11-02T00:00:00Z"),
+        endDate: new Date("2026-11-16T00:00:00Z"),
       },
     });
-    const bounds = vi.spyOn(programTime, "programDateKey");
+    const bounds = vi.spyOn(programTime, "storedCalendarDateKey");
     expect(await datedUnavailableRooms(db, schedule, dates, now)).toEqual(
       new Set(["2026-11-07", "2026-11-02", "2026-11-16"]),
     );
     expect(bounds).toHaveBeenCalledTimes(2);
   });
+
+  it.each(["America/New_York", "Asia/Shanghai"])(
+    "matches room occupancy to the inclusive calendar dates in %s",
+    async (timeZone) => {
+      vi.mocked(getProgramTimeZone).mockResolvedValue(timeZone);
+      const dates = ["2026-10-27", "2026-10-28", "2026-10-30", "2026-11-02"];
+      const term: { startDate: Date | null; endDate: Date | null } = {
+        startDate: new Date("2026-10-28T00:00:00Z"),
+        endDate: new Date("2026-10-30T00:00:00Z"),
+      };
+      const { db } = fixture({
+        calendar: dates.map((date) => ({ date, isSchoolDay: true, timetableWeekday: 1 })),
+        cohorts: dates.map((date) => booking(date, date)),
+        term,
+      });
+      expect(await datedUnavailableRooms(db, schedule, dates, now)).toEqual(
+        new Set(["2026-10-28", "2026-10-30"]),
+      );
+
+      term.startDate = null;
+      term.endDate = null;
+      expect(await datedUnavailableRooms(db, schedule, dates, now)).toEqual(new Set(dates));
+    },
+  );
 
   it("reads changed calendar and term facts in a new operation", async () => {
     const day: SchoolCalendarOverride = { date: "2026-11-02", isSchoolDay: true };

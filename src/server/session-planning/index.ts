@@ -61,6 +61,7 @@ import { pairingEntries } from "~/lib/pairing-groups";
 import {
   createProgramDateTimeParser,
   programDateKey,
+  storedCalendarDateKey,
 } from "~/lib/program-time";
 import { createSchoolCalendarSnapshot } from "~/lib/school-calendar";
 import {
@@ -235,6 +236,58 @@ function regularPublicationRevision(generationKey: string, baseKey: string) {
   if (!generationKey.startsWith(`${baseKey}:r`)) return null;
   const suffix = generationKey.slice(baseKey.length + 2);
   return /^[1-9]\d*$/.test(suffix) ? Number(suffix) : null;
+}
+
+// Generation keys change with the roster and group. Attendance belongs to
+// the original pairing/date, including when a split learner met separately.
+// Read once per publication pass under the planning lock.
+async function readRecordedOccurrences(
+  tx: TransactionDb,
+  pairingIds: string[],
+  start: string,
+  end: string,
+) {
+  const records = await tx.sessionPlanCohort.findMany({
+    where: {
+      status: "RECORDED",
+      plan: {
+        kind: "REGULAR",
+        originalDate: { gte: start, lte: end },
+        assignments: { some: { pairingId: { in: pairingIds } } },
+      },
+    },
+    select: {
+      startsAt: true,
+      plan: { select: { originalDate: true, assignments: { select: { pairingId: true } } } },
+      participants: { where: { status: "SCHEDULED" }, select: { tuteeId: true } },
+    },
+  });
+  const byPairing = new Map<string, typeof records>();
+  for (const record of records) {
+    for (const { pairingId } of record.plan.assignments) {
+      const prior = byPairing.get(pairingId) ?? [];
+      prior.push(record);
+      byPairing.set(pairingId, prior);
+    }
+  }
+  return (
+    pairings: { id: string; tutees: { tuteeId: string }[] }[],
+    date: string,
+    startsAt: Date,
+  ) => {
+    const completed = new Set<string>();
+    for (const pairing of pairings) {
+      for (const record of byPairing.get(pairing.id) ?? []) {
+        if (record.plan.originalDate !== date) continue;
+        if (record.startsAt.getTime() === startsAt.getTime()) return [];
+        for (const person of record.participants) completed.add(person.tuteeId);
+      }
+    }
+    // Preserve the complete assignment snapshot for later source checks.
+    // Only the still-unserved learners receive a new dated commitment.
+    return [...new Set(pairings.flatMap((row) => row.tutees.map((item) => item.tuteeId)))]
+      .filter((id) => !completed.has(id));
+  };
 }
 
 function continuationPublication(
@@ -1395,9 +1448,9 @@ async function validateTarget(
     fail(SESSION_REFRESH_BOUNDARY_ERROR, "CONFLICT");
   if (
     (plan.term.startDate &&
-      time.date < programDateKey(plan.term.startDate, plan.timeZone)) ||
+      time.date < storedCalendarDateKey(plan.term.startDate)) ||
     (plan.term.endDate &&
-      time.date > programDateKey(plan.term.endDate, plan.timeZone))
+      time.date > storedCalendarDateKey(plan.term.endDate))
   )
     fail("Choose a date within this program period.");
   if (
@@ -2126,6 +2179,7 @@ async function reconcileOrdinaryPlans(
   tx: TransactionDb,
   prefix: string,
   schedule: {
+    term: Pick<Plan["term"], "startDate" | "endDate">;
     dayOfWeek: number;
     startMin: number;
     roomId: string | null;
@@ -2152,12 +2206,18 @@ async function reconcileOrdinaryPlans(
     // Keep the ordinary five-element publication identity byte-for-byte stable.
     ...(semanticPauses.length ? [semanticPauses] : []),
   ]);
+  // A previous publisher could have scheduled the day before a western
+  // term's start under an otherwise current schedule fingerprint.
+  const termStart = schedule?.term.startDate && storedCalendarDateKey(schedule.term.startDate);
+  const termEnd = schedule?.term.endDate && storedCalendarDateKey(schedule.term.endDate);
   const candidateWhere: Prisma.SessionPlanWhereInput = {
     generationKey: { startsWith: prefix },
     kind: "REGULAR",
     sourceScheduleFingerprint: { not: INVALIDATED_SCHEDULE_FINGERPRINT },
     OR: [
       { sourceScheduleFingerprint: { not: scheduleHash } },
+      ...(termStart ? [{ originalDate: { lt: termStart } }] : []),
+      ...(termEnd ? [{ originalDate: { gt: termEnd } }] : []),
       { cohorts: { some: { sourceInvalidated: true } } },
       { participants: { some: { calendarSuppressed: true } } },
     ],
@@ -2310,6 +2370,8 @@ async function reconcileOrdinaryPlans(
       );
       const applies =
         schedule !== null &&
+        (!termStart || effectiveDate >= termStart) &&
+        (!termEnd || effectiveDate <= termEnd) &&
         day.isSchoolDay &&
         cohortTimetableWeekdayMatchesPlan(
           day.effectiveTimetableWeekday,
@@ -2714,6 +2776,9 @@ async function runSessionPlanningWindow(
   await reconcileSessionRefreshBoundaries(tx, computation.refreshSchedules!, now);
   const publicationNotices: PublicationNotice[] = [];
   const evidencePairingIds = await pairingEvidenceIds(tx, rows.map((row) => row.id));
+  const publicationRoster = await readRecordedOccurrences(
+    tx, evidencePairingIds, weeks.start, weeks.prepareEnd,
+  );
   const continuationPairingIds = await readContinuationPairingIds(tx, evidencePairingIds);
   const successorRows = await tx.pairingExecutionSuccessor.findMany({ where: { sourcePairingId: { in: evidencePairingIds } } });
   for (;;) {
@@ -2810,12 +2875,9 @@ async function runSessionPlanningWindow(
       if (
         (primary.term.startDate &&
           date <
-            (termStart ??= programDateKey(
-              primary.term.startDate,
-              timeZone,
-            ))) ||
+            (termStart ??= storedCalendarDateKey(primary.term.startDate))) ||
         (primary.term.endDate &&
-          date > (termEnd ??= programDateKey(primary.term.endDate, timeZone)))
+          date > (termEnd ??= storedCalendarDateKey(primary.term.endDate)))
       )
         continue;
       if (continuing) {
@@ -2897,13 +2959,8 @@ async function runSessionPlanningWindow(
       if (sessionExceedsRefresh(window, computation.refreshSchedules?.get(primary.termId))) continue;
       const planId = randomUUID(),
         cohortId = randomUUID();
-      const roster = [
-        ...new Set(
-          entry.pairings.flatMap((row) =>
-            row.tutees.map((item) => item.tuteeId),
-          ),
-        ),
-      ];
+      const roster = publicationRoster(entry.pairings, date, window.startsAt);
+      if (!roster.length) continue;
       // Both inserts keep database defaults and recovery triggers. No returned
       // plan row is needed: validation uses these immutable publication facts.
       await tx.sessionPlan.createMany({
@@ -5441,9 +5498,9 @@ function resolveNewScheduleMove(
   if (!targetDate) return null;
   if (
     (row.plan.term.startDate &&
-      targetDate < programDateKey(row.plan.term.startDate, row.plan.timeZone)) ||
+      targetDate < storedCalendarDateKey(row.plan.term.startDate)) ||
     (row.plan.term.endDate &&
-      targetDate > programDateKey(row.plan.term.endDate, row.plan.timeZone))
+      targetDate > storedCalendarDateKey(row.plan.term.endDate))
   )
     return null;
   let targetWindow: ReturnType<typeof plannedWindow>;
@@ -6894,6 +6951,11 @@ export async function syncContinuationPlanMembership(
       );
       if (window.startsAt <= now) continue;
       if (sessionExceedsRefresh(window, refreshSchedules.get(plan.termId))) continue;
+      // A same-day attendance submission can precede the default clock.
+      // A separate earlier move is still compatible with a future default.
+      if (plan.cohorts.some((cohort) =>
+        cohort.status === "RECORDED" && cohort.startsAt.getTime() === window.startsAt.getTime()
+      )) continue;
       // Returning to the weekly clock does not erase peers' explicit consent.
       // Share only a live physical cohort; cancelled UIDs remain tombstones.
       const shared = plan.cohorts.find(
@@ -7346,9 +7408,9 @@ export async function assertSessionPlanningWeeklyAvailable(
       day.effectiveTimetableWeekday === schedule.dayOfWeek &&
       (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
       (!term.startDate ||
-        date >= (termStart ??= programDateKey(term.startDate, timeZone))) &&
+        date >= (termStart ??= storedCalendarDateKey(term.startDate))) &&
       (!term.endDate ||
-        date <= (termEnd ??= programDateKey(term.endDate, timeZone))) &&
+        date <= (termEnd ??= storedCalendarDateKey(term.endDate))) &&
       (scheduledRefresh?.state !== "SCHEDULED" || !sessionRefreshSuppressed(plannedWindow({ date, startMin: schedule.startMin, online: false }, timeZone), scheduledRefresh, now))
     );
   };
@@ -7583,6 +7645,9 @@ export async function materializePreCutoverPlansForPairings(
     tx,
     rows.map((row) => row.id),
   );
+  const publicationRoster = await readRecordedOccurrences(
+    tx, evidencePairingIds, weeks.start, lastKeptDate,
+  );
   const continuationPairingIds = await readContinuationPairingIds(
     tx,
     evidencePairingIds,
@@ -7688,9 +7753,9 @@ export async function materializePreCutoverPlansForPairings(
       if (
         (primary.term.startDate &&
           date <
-            (termStart ??= programDateKey(primary.term.startDate, timeZone))) ||
+            (termStart ??= storedCalendarDateKey(primary.term.startDate))) ||
         (primary.term.endDate &&
-          date > (termEnd ??= programDateKey(primary.term.endDate, timeZone)))
+          date > (termEnd ??= storedCalendarDateKey(primary.term.endDate)))
       )
         continue;
       if (continuing) {
@@ -7768,13 +7833,8 @@ export async function materializePreCutoverPlansForPairings(
         continue;
       const planId = randomUUID();
       const cohortId = randomUUID();
-      const roster = [
-        ...new Set(
-          entry.pairings.flatMap((row) =>
-            row.tutees.map((item) => item.tuteeId),
-          ),
-        ),
-      ];
+      const roster = publicationRoster(entry.pairings, date, window.startsAt);
+      if (!roster.length) continue;
       await tx.sessionPlan.createMany({
         data: {
           id: planId,

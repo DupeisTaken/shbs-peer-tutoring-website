@@ -2,7 +2,8 @@ import { inTransaction, type DomainDb, type TransactionDb } from "~/server/trans
 import { databaseScope } from "~/server/db-scope";
 
 /** This is an accelerator version, never a version of scheduling authority. */
-export const SCHEDULING_MAINTENANCE_VERSION = 3;
+// Revisit cached publication windows created with zone-shifted term bounds.
+export const SCHEDULING_MAINTENANCE_VERSION = 4;
 export const SCHEDULING_MAINTENANCE_EVENT_LIMIT = 1000;
 export const SCHEDULING_INVALIDATION_PAGE_SIZE = 200;
 

@@ -581,7 +581,10 @@ describe("#1453: invalidateSessionPlansForPairings preserves early-recorded futu
     ).toBe(0);
   });
 
-  it("ensureSessionPlanningWindow preserves an early-recorded future cohort with a suppressed participant after pairing membership changes", async () => {
+  it.each(["maintenance", "pre-cutover", "split"] as const)(
+    "%s preserves an early-recorded future cohort without republishing it after a roster change",
+    async (path) => {
+    const split = path === "split";
     const pairing = await db.pairing.create({
       data: {
         id: "lc-pairing-1453-window",
@@ -594,11 +597,11 @@ describe("#1453: invalidateSessionPlansForPairings preserves early-recorded futu
         scheduleConfirmed: true,
         roomId: "lc-room-a",
         roomMode: "FIXED",
-        tutees: { create: [{ tuteeId: "lc-one" }, { tuteeId: "lc-two" }] },
+        tutees: { create: [{ tuteeId: "lc-one" }, { tuteeId: "lc-two" }, ...(split ? [{ tuteeId: "lc-three" }] : [])] },
       },
     });
     const window = plannedWindow(
-      { date: "2026-10-26", startMin: 900, roomId: "lc-room-a", online: false },
+      { date: "2026-10-26", startMin: split ? 780 : 900, roomId: "lc-room-a", online: false },
       TZ,
     );
     const plan = await db.sessionPlan.create({
@@ -614,7 +617,7 @@ describe("#1453: invalidateSessionPlansForPairings preserves early-recorded futu
           create: {
             pairingId: pairing.id,
             subject: "Geography",
-            tuteeIds: ["lc-one", "lc-two"],
+            tuteeIds: split ? ["lc-one", "lc-two", "lc-three"] : ["lc-one", "lc-two"],
             primary: true,
           },
         },
@@ -624,6 +627,7 @@ describe("#1453: invalidateSessionPlansForPairings preserves early-recorded futu
       data: {
         planId: plan.id,
         ...window,
+        rescheduled: split,
         status: "RECORDED",
         version: 1,
       },
@@ -641,10 +645,20 @@ describe("#1453: invalidateSessionPlansForPairings preserves early-recorded futu
           cohortId: cohort.id,
           tuteeId: "lc-two",
           status: "CANCELLED",
-          calendarSuppressed: true,
+          calendarSuppressed: path !== "pre-cutover",
+          tutoringPauseSuppressed: path === "pre-cutover",
         },
       ],
     });
+    if (split) {
+      await db.sessionPlanCohort.create({
+        data: {
+          planId: plan.id,
+          ...plannedWindow({ date: plan.originalDate, startMin: 900, roomId: "lc-room-a", online: false }, TZ),
+          participants: { create: { planId: plan.id, tuteeId: "lc-three" } },
+        },
+      });
+    }
     const savedSession = await db.session.create({
       data: {
         planningCohortId: cohort.id,
@@ -676,7 +690,32 @@ describe("#1453: invalidateSessionPlansForPairings preserves early-recorded futu
     await db.pairingTutee.delete({
       where: { pairingId_tuteeId: { pairingId: pairing.id, tuteeId: "lc-two" } },
     });
-    await ensureSessionPlanningWindow(db, baseNow, { force: true });
+    if (path !== "pre-cutover") {
+      await ensureSessionPlanningWindow(db, baseNow, { force: true });
+    } else {
+      await inTransaction(db, async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockEntity(tx, "planned-room-schedule");
+        await materializePreCutoverPlansForPairings(
+          tx, [pairing.id], "2026-11-09", baseNow,
+        );
+      });
+    }
+
+    expect(await db.sessionPlanCohort.count({
+      where: { plan: { tutorId: tutor.tutorId }, startsAt: window.startsAt, status: "SCHEDULED" },
+    })).toBe(0);
+    expect(await db.sessionNotice.count({
+      where: { event: "schedule_updated", context: { path: ["startsAt"], equals: window.startsAt.toISOString() } },
+    })).toBe(0);
+    expect(await db.sessionPlanParticipant.findMany({
+      where: { cohort: { date: plan.originalDate, status: "SCHEDULED" } },
+      select: { tuteeId: true },
+    })).toEqual(split ? [{ tuteeId: "lc-three" }] : []);
+    expect(await db.sessionPlanCohort.findMany({
+      where: { plan: { tutorId: tutor.tutorId }, date: "2026-11-02", status: "SCHEDULED" },
+      select: { participants: { select: { tuteeId: true }, orderBy: { tuteeId: "asc" } } },
+    })).toEqual([{ participants: [{ tuteeId: "lc-one" }, ...(split ? [{ tuteeId: "lc-three" }] : [])] }]);
 
     expect(
       await db.sessionPlanCohort.findUniqueOrThrow({ where: { id: cohort.id } }),

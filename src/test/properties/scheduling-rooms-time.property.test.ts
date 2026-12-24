@@ -98,6 +98,7 @@ import {
   programDayEnd,
   programDayStart,
   programWallClock,
+  storedCalendarDateKey,
 } from "~/lib/program-time";
 import { recruitmentStatus, type RecruitmentWindow } from "~/lib/recruitment";
 import {
@@ -1732,6 +1733,19 @@ describe("5. Program wall-clock time, DST, planned session windows, cutoffs & re
           expect(isProgramTimeZone(invalidTz)).toBe(false);
         },
       ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("keeps stored term civil dates aligned with lessons on the same local date (#1488)", () => {
+    fc.assert(
+      fc.property(isoDateKeyArb, ianaTimeZoneArb, (day, timeZone) => {
+        const termBound = new Date(`${day}T00:00:00Z`);
+        const lesson = parseProgramDateTime(`${day}T15:00`, timeZone);
+        expect(storedCalendarDateKey(termBound)).toBe(
+          programDateKey(lesson, timeZone),
+        );
+      }),
       { numRuns: PROP_RUNS.fast },
     );
   });
