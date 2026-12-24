@@ -9,6 +9,51 @@ import { importedRecordKey } from "~/server/imported-records";
 
 export { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 
+/** Preserved history cannot renew an approval target. Dismissal still reads
+ * the live slot for a legacy no-show, so finish those decisions before a
+ * slot edit would change the amount being approved. */
+export async function assertPreservedNoShowCredit(
+  tx: TransactionDb,
+  slotId: string,
+  preservedBlockIds?: string[],
+) {
+  const pending = await tx.session.findMany({
+    where: {
+      timeSlotId: slotId,
+      ...(preservedBlockIds && { id: { in: preservedBlockIds } }),
+      planningCohortId: null,
+      startMin: 0,
+      endMin: 0,
+      tutorStatus: { not: "TUTOR_ABSENT" },
+      flags: {
+        some: {
+          state: "PENDING",
+          OR: [{ expected: { lt: 0 } }, { observed: { lt: 0 } }],
+        },
+      },
+    },
+    select: { id: true },
+  });
+  if (!pending.length) return;
+  const ids = pending.map((row) => row.id);
+  const absence = await tx.sessionTutee.findFirst({
+    where: {
+      status: "UNEXCUSED_ABSENT",
+      OR: [
+        { sessionId: { in: ids } },
+        { session: { mergeGroupId: { in: ids } } },
+      ],
+    },
+    select: { sessionId: true },
+  });
+  if (absence)
+    throw new TRPCError({
+      code: "CONFLICT",
+      message:
+        "Review pending no-show warnings before changing this slot's service hours.",
+    });
+}
+
 /** Called while holding the exclusive attendance barrier, in the same transaction as the
  * catalogue and pairing updates. A merged block is indivisible even if legacy siblings have
  * different catalogue links. Only its primary row receives service credit. */
@@ -17,6 +62,7 @@ export async function propagateSlotAttendance(
   slotId: string,
   window: { startMin: number; endMin: number },
   actor: { id: string; name?: string | null },
+  baselineChanged = true,
 ) {
   const linked = await tx.session.findMany({
     where: { timeSlotId: slotId },
@@ -89,6 +135,8 @@ export async function propagateSlotAttendance(
       .filter((session) => importedIds.has(session.id))
       .map((session) => session.mergeGroupId ?? session.id),
   );
+  if (baselineChanged && frozenBlocks.size)
+    await assertPreservedNoShowCredit(tx, slotId, [...frozenBlocks]);
   const nativeSessions = sessions.filter(
     (session) => !frozenBlocks.has(session.mergeGroupId ?? session.id),
   );

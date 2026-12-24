@@ -1042,6 +1042,10 @@ export const managementArticles: HelpArticle[] = [
         "Edit defaults to Preserve past attendance and completed periods. Linked current assignments follow the new timetable without rewriting recorded attendance or hours. Separately agreed sessions and pending offers still keep their conflict protection. Uncheck this option only when deliberately correcting linked historical attendance.",
         "编辑时默认勾选保留历史出勤和已结束周期。当前周期中关联的配对按新课表调整，已记录的出勤和时数保持不变。另行协商的课程及待回复提议仍受冲突检查保护。仅在确需修正关联历史出勤时取消勾选。",
       ),
+      t(
+        "If a pending no-show or imported warning blocks the edit, review it in Attendance Flags first. A slot change can affect the hours a no-show would earn even when past attendance is preserved.",
+        "若待审核的无故缺席记录或导入的标记导致无法修改时段，请先在考勤标记中审核。即使保留历史出勤，更改时段也可能影响无故缺席记录可获得的服务时数。",
+      ),
     ],
     troubleshooting: [
       {
@@ -1055,6 +1059,7 @@ export const managementArticles: HelpArticle[] = [
     sources: [
       "src/app/(admin)/admin/time-slots/page.tsx",
       "src/lib/approval-policy.ts",
+      "src/server/attendance-schedule.ts",
     ],
     covers: [
       "time slot creation",

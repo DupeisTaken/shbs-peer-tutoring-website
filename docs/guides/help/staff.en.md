@@ -436,6 +436,8 @@ The reviewed slot and active state are visible with any required approval receip
 
 Edit defaults to Preserve past attendance and completed periods. Linked current assignments follow the new timetable without rewriting recorded attendance or hours. Separately agreed sessions and pending offers still keep their conflict protection. Uncheck this option only when deliberately correcting linked historical attendance.
 
+If a pending no-show or imported warning blocks the edit, review it in Attendance Flags first. A slot change can affect the hours a no-show would earn even when past attendance is preserved.
+
 ### Troubleshooting
 
 - **The form or list cannot reload** Keep the draft open and use Retry for the required read. If the source changed, use explicit Reload and reread the values. Do not create a near-duplicate slot to bypass the error.

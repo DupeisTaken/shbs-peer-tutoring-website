@@ -3269,7 +3269,8 @@
     "route": "/admin/time-slots",
     "sources": [
       "src/app/(admin)/admin/time-slots/page.tsx",
-      "src/lib/approval-policy.ts"
+      "src/lib/approval-policy.ts",
+      "src/server/attendance-schedule.ts"
     ],
     "covers": [
       "time slot creation",

@@ -703,7 +703,10 @@ renews a pending warning's ID while keeping its reasons and queue age, so a
 stale decision cannot approve different hours. This includes a no-show whose
 window stays at midnight but whose baseline credit uses the slot duration.
 If a native block has a frozen imported pending warning, the slot change rolls
-back because the warning cannot be renewed. Dismissal uses the latest saved
+back because the warning cannot be renewed. For future-only edits and imported
+blocks, resolve pending legacy no-show warnings before changing the rounded
+credit they would award. Preserved history cannot renew those decisions.
+Dismissal uses the latest saved
 window and credits only the primary row. Restoring a checkpoint follows the
 same evidence rule, even when refreshing the patrol comparison. A correction
 that changes attendance evidence must clear any overlap before releasing the

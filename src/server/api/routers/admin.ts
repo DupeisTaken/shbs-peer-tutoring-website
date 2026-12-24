@@ -213,6 +213,7 @@ import {
   cleanServiceHoursSum,
   computeSessionHours,
   monthKey,
+  roundToHalfHour,
 } from "~/lib/service-hours";
 import {
   aggregateSessionBlocksSql,
@@ -228,6 +229,7 @@ import {
 } from "~/server/period-report-helpers";
 import { lockAdjustmentDeletion } from "~/server/interview-adjustment-source";
 import {
+  assertPreservedNoShowCredit,
   lockAttendanceSchedule,
   propagateSlotAttendance,
 } from "~/server/attendance-schedule";
@@ -4673,6 +4675,11 @@ export const adminRouter = createTRPCRouter({
           current.endMin !== data.endMin;
         const timeChanged =
           current.startMin !== data.startMin || current.endMin !== data.endMin;
+        const baselineChanged =
+          roundToHalfHour(current.endMin - current.startMin) !==
+          roundToHalfHour(data.endMin - data.startMin);
+        if (preserveHistory && baselineChanged)
+          await assertPreservedNoShowCredit(tx, id);
 
         const slot = await tx.timeSlot.update({ where: { id }, data });
         // Catalogue edits change tutor availability too. Release only the commitments
@@ -4787,6 +4794,7 @@ export const adminRouter = createTRPCRouter({
           id,
           { startMin: data.startMin, endMin: data.endMin },
           ctx.session.user,
+          baselineChanged,
         );
 
         return {

@@ -1267,6 +1267,48 @@ it.each(["clean", "correct", "dismiss"] as const)(
   },
 );
 
+it.each(["future-only", "imported"] as const)(
+  "a %s edit cannot change pending no-show credit behind a preserved warning",
+  async (mode) => {
+    await session();
+    const { id } = await caller("TUTOR").tutor.submitAttendance({
+      pairingId,
+      date,
+      tutorStatus: "PRESENT",
+      tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+      comments: "Duplicate no-show",
+    });
+    if (mode === "imported")
+      await db.importedRecordProvenance.create({
+        data: { entity: "Session", recordId: id },
+      });
+    const before = await snapshot();
+    const change = (endMin: number) =>
+      caller().admin.updateTimeSlot({
+        id: slotId,
+        label: "Updated slot",
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin,
+        active: true,
+        preserveHistory: mode === "future-only",
+      });
+    await expect(change(990)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await snapshot()).toEqual(before);
+    // The existing approval remains valid when rounding leaves credit unchanged.
+    await change(965);
+    expect(await db.sessionFlag.findMany()).toEqual(before.flags);
+    await caller().admin.decideSessionFlag({
+      flagId: before.flags[0]!.id,
+      action: "DISMISS",
+    });
+    expect(await db.session.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      shCount: 1,
+    });
+    await change(990);
+  },
+);
+
 it.each([
   { endMin: 990, leaked: false, restored: 1.5 },
   { endMin: 965, leaked: true, restored: 1 },
