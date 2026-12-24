@@ -2,9 +2,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getLocale } from "next-intl/server";
 import { helpLocale } from "~/lib/help/types";
+import { brandingMetadata } from "~/server/branding-metadata";
 import { getHelpAccess } from "~/server/help/access";
 import { helpCopy } from "~/app/help/copy";
 import { HelpHandbookDownloads } from "~/app/help/handbook-downloads";
+
+export async function generateMetadata() {
+  const [rawLocale, access] = await Promise.all([getLocale(), getHelpAccess()]);
+  if (!access.canDownload) return brandingMetadata();
+  const locale = helpLocale(rawLocale);
+  return brandingMetadata(helpCopy[locale].downloads);
+}
 
 export default async function HelpDownloadsPage() {
   const [rawLocale, access] = await Promise.all([getLocale(), getHelpAccess()]);
