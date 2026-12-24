@@ -363,19 +363,43 @@ it("queues interview reminders for the current panel and linked qualification ap
           interviewers: { create: { tutorId, isHead: true } },
         },
       });
+      const dayBefore = new Date(start.getTime() - 1440 * 60_000);
+      await queueEventReminders(tx, dayBefore);
       await queueEventReminders(tx, now);
       const rows = await tx.emailDelivery.findMany({
         where: {
           category: "reminder",
           userId: { in: [userId, studentUserId] },
         },
+        orderBy: [{ userId: "asc" }, { createdAt: "asc" }],
       });
-      expect(rows).toHaveLength(2);
+      expect(rows).toHaveLength(4);
       expect(rows.map((row) => row.recipient)).not.toContain(
         "unlinked-application@example.test",
       );
-      for (const row of rows)
-        expect(await validateEventReminder(tx, row, now)).toBe(true);
+      const panelRows = rows.filter((row) => row.userId === userId);
+      const applicantRows = rows.filter((row) => row.userId === studentUserId);
+      expect(panelRows).toHaveLength(2);
+      expect(applicantRows).toHaveLength(2);
+      for (const row of panelRows) {
+        expect(row.destination).toBe("/schedule#tutor-interviews");
+        const lead = (row.context as { leadMinutes: number }).leadMinutes;
+        const windowNow = lead === 1440 ? dayBefore : now;
+        expect(await validateEventReminder(tx, row, windowNow)).toBe(true);
+      }
+      for (const row of applicantRows) {
+        expect(row.destination).toBe("/dashboard#qualification-requests");
+        const lead = (row.context as { leadMinutes: number }).leadMinutes;
+        const windowNow = lead === 1440 ? dayBefore : now;
+        expect(await validateEventReminder(tx, row, windowNow)).toBe(true);
+        expect(
+          await validateEventReminder(
+            tx,
+            { ...row, destination: "/schedule#tutor-interviews" },
+            windowNow,
+          ),
+        ).toBe(false);
+      }
       await tx.tutorApplication.update({
         where: { id: applicationId },
         data: {
@@ -386,8 +410,16 @@ it("queues interview reminders for the current panel and linked qualification ap
           qualificationSnapshot: { subjectIds: [subjectId] },
         },
       });
-      for (const row of rows)
-        expect(await validateEventReminder(tx, row, now)).toBe(false);
+      for (const row of rows) {
+        const lead = (row.context as { leadMinutes: number }).leadMinutes;
+        expect(
+          await validateEventReminder(
+            tx,
+            row,
+            lead === 1440 ? dayBefore : now,
+          ),
+        ).toBe(false);
+      }
       throw rollback;
     }),
   ).rejects.toBe(rollback);

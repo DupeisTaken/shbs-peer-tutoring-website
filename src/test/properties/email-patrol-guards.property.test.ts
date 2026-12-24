@@ -69,6 +69,7 @@ import {
   weeklyScheduleIsoWeekday,
 } from "~/lib/weekly-schedule-reminder";
 import {
+  interviewReminderDestination,
   queueEventReminders,
   validateEventReminder,
 } from "~/server/email/event-reminders";
@@ -5579,6 +5580,38 @@ describe("Cluster 26: Event & weekly reminder scheduleEffectiveFrom, sibling sub
         },
       ),
       { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("interviewReminderDestination routes assigned panelists to /schedule#tutor-interviews, non-panel qualification applicants to /dashboard#qualification-requests, and fails closed for others (#1491)", () => {
+    const idArb = fc.stringMatching(/^[a-z0-9_-]{1,12}$/);
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(idArb, { maxLength: 8 }),
+        fc.option(idArb, { nil: null }),
+        fc.option(idArb, { nil: null }),
+        (panelIds, requestedTutorId, recipientTutorId) => {
+          const panelSet = new Set(panelIds);
+          const destination = interviewReminderDestination(
+            panelSet,
+            requestedTutorId,
+            recipientTutorId,
+          );
+          if (!recipientTutorId) {
+            expect(destination).toBeNull();
+          } else if (panelSet.has(recipientTutorId)) {
+            expect(destination).toBe("/schedule#tutor-interviews");
+          } else if (
+            requestedTutorId !== null &&
+            recipientTutorId === requestedTutorId
+          ) {
+            expect(destination).toBe("/dashboard#qualification-requests");
+          } else {
+            expect(destination).toBeNull();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
     );
   });
 });

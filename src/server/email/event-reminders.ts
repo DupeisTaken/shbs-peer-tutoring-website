@@ -165,8 +165,25 @@ type ResolvedRecipient = {
     | "/student?view=schedule#sessions"
     | "/schedule#sessions"
     | "/schedule#tutor-interviews"
-    | "/schedule#tutor-meetings";
+    | "/schedule#tutor-meetings"
+    | "/dashboard#qualification-requests";
 };
+
+/** Route interview reminders to the destination the recipient can actually open:
+ * assigned panelists open the interview panel schedule; non-panel qualification
+ * applicants open their qualification requests card. */
+export function interviewReminderDestination(
+  panelTutorIds: ReadonlySet<string>,
+  requestedTutorId: string | null | undefined,
+  recipientTutorId: string | null | undefined,
+): "/schedule#tutor-interviews" | "/dashboard#qualification-requests" | null {
+  if (!recipientTutorId) return null;
+  if (panelTutorIds.has(recipientTutorId)) return "/schedule#tutor-interviews";
+  if (requestedTutorId && recipientTutorId === requestedTutorId) {
+    return "/dashboard#qualification-requests";
+  }
+  return null;
+}
 
 type Occurrence = {
   userWhere: Prisma.UserWhereInput;
@@ -632,29 +649,43 @@ async function occurrence(
       row.interviewAt?.getTime() !== startsAt.getTime()
     )
       return null;
+    const panelTutorIds = new Set(
+      row.interviewers.map((item) => item.tutorId),
+    );
     const tutors = [
       ...new Set([
-        ...row.interviewers.map((item) => item.tutorId),
+        ...panelTutorIds,
         ...(row.requestedTutorId ? [row.requestedTutorId] : []),
       ]),
     ].sort();
     const interviewLabel = safeLabel(row.name);
-    const interviewFingerprint = hash([
-      kind,
-      row.id,
-      row.name,
-      startsAt.toISOString(),
-      timeZone,
-      tutors,
-    ]);
     return {
       userWhere: { ...activeTutor, tutorId: { in: tutors } },
-      resolveRecipient: async () => ({
-        role: "other",
-        fingerprint: interviewFingerprint,
-        label: { en: interviewLabel, zh: interviewLabel },
-        destination: "/schedule#tutor-interviews",
-      }),
+      resolveRecipient: async (_client, user) => {
+        if (!isActiveOccurrenceTutor(user.tutorId ?? undefined, user)) {
+          return null;
+        }
+        const destination = interviewReminderDestination(
+          panelTutorIds,
+          row.requestedTutorId,
+          user.tutorId,
+        );
+        if (!destination) return null;
+        return {
+          role: "other",
+          fingerprint: hash([
+            kind,
+            row.id,
+            row.name,
+            startsAt.toISOString(),
+            timeZone,
+            tutors,
+            destination,
+          ]),
+          label: { en: interviewLabel, zh: interviewLabel },
+          destination,
+        };
+      },
     };
   }
   if (kind === "meeting") {
@@ -1492,6 +1523,7 @@ export async function validateEventReminder(
     event: string;
     context: unknown;
     reminderKey?: string | null;
+    destination?: string | null;
   },
   now = new Date(),
   options?: { preloadedCohort?: PreloadedReminderCohort | null },
@@ -1541,6 +1573,8 @@ export async function validateEventReminder(
   return (
     !!resolved &&
     resolved.fingerprint === context.fingerprint &&
+    (row.destination === undefined ||
+      row.destination === resolved.destination) &&
     JSON.stringify(context.emailDetail) ===
       JSON.stringify(
         detail(
