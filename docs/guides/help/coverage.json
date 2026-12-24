@@ -130,11 +130,15 @@
     "sources": [
       "src/app/signup/signup-form.tsx",
       "src/app/signup/survey-verification.tsx",
+      "src/app/_components/signed-in-signup-notice.tsx",
+      "src/server/student-signup-signed-in.ts",
       "src/app/register/register-flow.tsx",
       "docs/guides/user-guide.md"
     ],
     "covers": [
       "public tutee request",
+      "signed-in direct tutee request",
+      "saved account availability choice",
       "policy signature",
       "request email verification",
       "resend request code",
@@ -195,10 +199,12 @@
     "route": "/tutor-signup",
     "sources": [
       "src/app/tutor-signup/tutor-signup-form.tsx",
+      "src/app/_components/signed-in-signup-notice.tsx",
       "src/server/api/routers/application.ts"
     ],
     "covers": [
       "tutor application",
+      "signed-in tutor application",
       "qualification answers",
       "closed tutor intake",
       "duplicate tutor submission",
@@ -243,10 +249,13 @@
     "route": "/crew-signup",
     "sources": [
       "src/app/crew-signup/crew-signup-form.tsx",
+      "src/app/_components/signed-in-signup-notice.tsx",
+      "src/server/crew/signup.ts",
       "src/server/api/routers/crew.ts"
     ],
     "covers": [
       "crew application",
+      "signed-in crew application and activation",
       "crew mailbox verification",
       "crew application status",
       "crew invitation retrieval"
@@ -294,6 +303,7 @@
     ],
     "covers": [
       "viewer registration",
+      "signed-in viewer notice",
       "existing account viewer login",
       "viewer email verification"
     ],

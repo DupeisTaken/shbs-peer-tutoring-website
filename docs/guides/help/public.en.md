@@ -66,7 +66,7 @@ Open: `/signin`
 
 ### Walkthrough
 
-1. **Choose what you need** From Home, choose Request a Tutor, Become a Tutor, Join the Crew, or Sign In if you already have an account. Directly below the hero, use the Program Information bar for About the Program, Help Center, Privacy Policy, and Follow the Program (read-only Viewer registration when enabled).
+1. **Choose what you need** From Home, choose Request a Tutor, Become a Tutor, Join the Crew, or Sign In if you already have an account. Directly below the hero, use the Program Information bar for About the Program, Help Center, Privacy Policy, and Follow the Program (read-only Viewer registration when enabled). Verified signed-in accounts can apply directly on the tutee, tutor and Crew forms with their account name and email prefilled read only (or choose Sign out to use another account on a shared device).
 
 2. **Use an invitation when you have one** Choose Register with an Invitation Code. Existing accounts can use Add access from their account menu instead of creating another account.
 
@@ -79,6 +79,8 @@ You are on the application or invitation page for your intended access.
 ### How it works
 
 An application, an approved roster entry, email verification and a ready login are different stages. Participation and management authority are separate.
+
+Verified signed-in accounts skip guest mailbox challenges on tutee, tutor and Crew forms; unverified accounts are asked to finish account setup at /onboarding/email first. Visiting /viewer-signup while already signed in directs you back to your workspace or lets you sign out to register a separate Viewer account.
 
 Tutor and tutee opening times can differ. A configured opening may still need activation and review. Return when the form is open to submit it.
 
@@ -99,15 +101,15 @@ Open: `/tutee-signup`
 
 ### Walkthrough
 
-1. **Complete the request** Choose Request a Tutor. Enter the required names, select a Preferred Contact Method and fill in your contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any custom method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.
+1. **Complete the request** Choose Request a Tutor. Guests enter the required names, email, Preferred Contact Method and contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any custom method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects), then scroll through, agree to and sign the policy before Save and verify email. Eligible signed-in accounts see their name and verified email prefilled read only (with Sign out to use another account), can choose Use saved account availability or Choose different times when saved times exist, and click Submit tutoring request to confirm directly.
 
-2. **Verify this submission** Enter the four-digit emailed verification code, keeping leading zeros. An existing emailed confirmation link can also be opened and explicitly confirmed. Use the code step's resend if mail is missing.
+2. **Verify this submission (guests only)** If you applied while signed out, enter the four-digit emailed verification code, keeping leading zeros, or open and explicitly confirm an emailed confirmation link. Use the code step's resend if mail is missing. Verified signed-in accounts skip this step and immediately see Tutoring Request Confirmed.
 
-3. **Finish the shared account review** In the invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts complete normal sign-in and any two-factor check, then explicitly accept the request.
+3. **Finish the shared account review (guests only)** In the guest invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts that submitted while signed out complete normal sign-in and any two-factor check, then explicitly accept the request.
 
    Look for: The shared account-review page (/register-account) opened from your invitation popup or code
 
-4. **Check the confirmed request** Open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.
+4. **Check the confirmed request** Select View my requests or open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. Guests may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.
 
 ### What happens next
 
@@ -115,7 +117,9 @@ Requests shows your confirmed request, with assignment and scheduling states sho
 
 ### How it works
 
-The first eligible saved submission establishes queue priority; mailbox verification alone does not complete signup. A proven replacement of an existing open request preserves its original priority, assignments, attendance and original agreement while recording the new submission's consent.
+The first eligible saved submission establishes queue priority; for signed-out visitors, mailbox verification alone does not complete signup. A proven replacement of an existing open request preserves its original priority, assignments, attendance and original agreement while recording the new submission's consent.
+
+Signed-in accounts that have not finished email verification or password setup are sent to Finish account setup (/onboarding/email) first. Signed-in accounts that already have an open confirmed request for the period are directed to View my requests instead of submitting again, and signed-in Viewers see a notice that submitting switches their read-only Viewer account to tutee participation.
 
 A first assignment starts a fixed verification deadline (default 7 days, configurable in Program Settings). Resends, reassignment and replacement submissions do not extend it.
 
@@ -137,19 +141,21 @@ Open: `/tutor-signup`
 
 ### Walkthrough
 
-1. **Enter your application** Choose Become a Tutor. Fill required identity and contact fields, select up to three offered subjects and explain the requested qualifications, grades, AP scores or self-study experience when applicable.
+1. **Enter your application** Choose Become a Tutor. Guests fill required identity and contact fields; verified signed-in accounts see their account name and email prefilled read only (with Sign out to use another account) and Start tutoring as the final stage. Select up to three offered subjects and explain the requested qualifications, grades, AP scores or self-study experience when applicable.
 
 2. **Read and submit** Read the displayed tutor policy and complete its agreement. Check the saved application receipt; wait for the team to arrange screening or an interview.
 
-3. **Follow your accepted invitation** After acceptance, use the supplied Tutor code or setup invitation, verify your email and finish shared account review. Then open the tutor workspace and check activation and current policy requirements.
+3. **Activate accepted tutor access** After acceptance, accountless applicants redeem the emailed seven-day Tutor code at /register-account, verify their email and finish shared account review. When you applied with a verified signed-in account, tutor access is added to your existing account automatically upon acceptance with no registration code needed. Then open /dashboard to check activation, required profile fields and current policy requirements.
 
 ### What happens next
 
-A submission is recorded for review; only the later approved invitation/account workflow grants tutor access.
+A submission is recorded for review; only later interview acceptance grants tutor access (automatically for verified signed-in accounts or through the registration code for new accounts).
 
 ### How it works
 
 Submitting again while the same email's application is under review preserves the original answers and does not notify the team again. Interview completion, admission and awarded interview hours are distinct evidence.
+
+Signed-in accounts that still need setup are directed to /onboarding/email first. Already-active tutors see a notice to request additional subjects from /dashboard, restricted accounts or existing pending applications see their status directly, and signed-in Viewers see a notice that acceptance switches their read-only Viewer account to tutor participation.
 
 ### Troubleshooting
 
@@ -169,11 +175,11 @@ Open: `/crew-signup`
 
 ### Walkthrough
 
-1. **Apply and verify** Complete Join the crew and enter the emailed verification code. This sends the application to staff; it does not create a login or Crew membership. To check an existing application later, return here and choose the Check Existing Application tab.
+1. **Apply and verify** If signed out, complete Join the crew and enter the emailed verification code; this sends the application to staff without creating a login or Crew membership, and you can later return and choose the Check Existing Application tab. If already signed in with a verified account, your name and email are prefilled read only (with Sign out to use another account) and Submit crew application queues your application directly with no email code.
 
-2. **Check an existing application** On the same page, enter its email in the status-check flow and verify a fresh mailbox code. Pending and rejected applications show their status without an invitation.
+2. **Check an existing application** Signed-out applicants enter their email in Check Existing Application and verify a fresh mailbox code. Verified signed-in accounts see their live application status immediately on /crew-signup and can use Refresh status without email verification. Pending and rejected applications show their status without an invitation (signed-in users with a rejected application can reapply inline).
 
-3. **Accept approved access** An approved, usable invitation opens a popup. Copy the code, optionally Email code, or continue through the prefilled account review link. Existing accounts add approved Crew access while retaining credentials and other eligible access.
+3. **Accept approved access** For signed-out status checks, an approved usable invitation opens a popup where you can Copy code, optionally Email code, or continue through the prefilled account review link. Signed-in accounts see Activate Crew access when approved and usable, opening that pre-verified receipt directly without a mailbox code. Existing accounts add approved Crew access while retaining credentials and other eligible access.
 
 ### What happens next
 
@@ -183,9 +189,11 @@ Your status is visible, or approved Crew access is explicitly accepted through a
 
 Repeating an under-review Crew application keeps its original answers. Checking status or verifying email never substitutes for staff approval.
 
+On /crew-signup, signed-in accounts with unfinished setup are directed to /onboarding/email, confirmed school departures link to /my-account, active or opted-out Crew members link to /patrol (opted-out members request reentry there instead of reapplying), inactive Crew accounts are told to contact Head, and signed-in Viewers see a notice that activating Crew access switches their read-only Viewer account to Crew participation.
+
 ### Troubleshooting
 
-- **Approval has no usable invitation** Follow the displayed expiry, revocation or already-used guidance and contact the team. Resending or changing the email requires a new verification code.
+- **Approval has no usable invitation** Follow the displayed expiry, revocation or already-used guidance and contact the team. For signed-out lookups, resending or changing the email requires a new verification code.
 
 ## Register for read-only Viewer access
 
@@ -199,19 +207,19 @@ Open: `/viewer-signup`
 
 ### Walkthrough
 
-1. **Enter Viewer details** Choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page) and supply the requested name, affiliation and email. Verify the initial emailed code.
+1. **Enter Viewer details** While signed out, choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page), supply the requested name, affiliation and email, and verify the initial emailed code. If you are already signed in, /viewer-signup shows an existing-account notice with Return to workspace and Sign out to register a Viewer account instead of the form.
 
 2. **Continue from the invitation** Use the invitation popup's continuation link. A new account reviews the prefilled details and creates missing credentials. You can copy or optionally email its separate invitation code.
 
-3. **Read the permitted summaries** Open the read-only management area. If the email already belongs to an account, this public flow signs into that existing account without adding Viewer or changing its access.
+3. **Read the permitted summaries** Open the read-only management area. If a signed-out visitor enters an email that already belongs to an account, this public flow signs into that existing account without adding Viewer or changing its access.
 
 ### What happens next
 
-A new eligible account receives Viewer access; an existing account keeps its established access.
+A new eligible account receives Viewer access; an existing account keeps its established access (and already-signed-in visitors are directed back to their workspace unless they sign out first).
 
 ### How it works
 
-Viewer is exclusive of participant, translation and other badges. Read-only summaries show some names and program information but hide private contact, reasons, signatures and application evidence.
+Viewer is exclusive of participant, translation and other badges. Read-only summaries show some names and program information but hide private contact, reasons, signatures and application evidence. Signed-in Viewers who later want to participate can apply directly on /tutee-signup, /tutor-signup or /crew-signup (or use Add access with an invitation), which switches their exclusive Viewer role upon submission, acceptance or activation.
 
 ### Troubleshooting
 
@@ -243,13 +251,13 @@ The receipt names the access actually accepted; opening a code alone grants noth
 
 ### How it works
 
-New invitations last up to 15 minutes, subject to earlier authorization deadlines. A copied invitation in another browser needs recipient mailbox proof. Management invitations retain the higher rank, never grant Head, and participation invitations do not bypass suspension or reviewed school-return rules.
+Staff-issued registration keys (Tutor admission, Crew admission, Coordinator/Admin, or staff-issued setup keys) remain valid for 7 days (maximum 10 attempts) unless used, revoked or replaced. Onscreen self-service receipt invitations (shown after Tutee signup, Viewer signup, Alumni history claim or Crew status-check verification) last up to 15 minutes (maximum 6 attempts), capped earlier if the underlying authorization or verification deadline expires first. A copied receipt invitation in another browser needs recipient mailbox proof. Management invitations retain the higher rank, never grant Head, and participation invitations do not bypass suspension or reviewed school-return rules.
 
 An authorized participation or management addition replaces exclusive Viewer access after review. Historical access requires its separate exact-record linking confirmation.
 
 ### Troubleshooting
 
-- **Expired, replaced or used code** Return to the original application's recovery/status action or ask the issuer for a usable invitation. Do not enter the mailbox code into the invitation field.
+- **Expired, replaced, revoked or used code** A staff-issued registration key stays usable for 7 days (up to 10 attempts) unless revoked or replaced, so you do not need a replacement after 15 minutes. If a 15-minute receipt invitation expired, return to the original application's recovery or status-check action; if a 7-day staff key expired, was revoked or ran out of attempts, ask the issuer for a replacement. Do not enter the blue mailbox code into the green invitation field.
 
 ## Sign in or recover your password
 
