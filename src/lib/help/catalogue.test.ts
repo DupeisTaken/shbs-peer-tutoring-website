@@ -242,4 +242,75 @@ describe("maintained help catalogue completeness", () => {
       );
     }
   });
+
+  it("distinguishes 7-day staff registration keys from 15-minute receipt invitations in accept-invitation (#1479)", () => {
+    const article = helpArticles.find(
+      (item) => item.slug === "accept-invitation",
+    );
+    expect(article).toBeDefined();
+    const enExplanation = article!.explanation.map((e) => e.en).join("\n");
+    const zhExplanation = article!.explanation.map((e) => e.zh).join("\n");
+    const enTroubleshooting = article!.troubleshooting
+      .map((item) => `${item.problem.en} ${item.solution.en}`)
+      .join("\n");
+    const zhTroubleshooting = article!.troubleshooting
+      .map((item) => `${item.problem.zh} ${item.solution.zh}`)
+      .join("\n");
+
+    expect(enExplanation).toContain("7 days");
+    expect(enExplanation).toContain("10 attempts");
+    expect(enExplanation).toContain("15 minutes");
+    expect(enExplanation).toContain("6 attempts");
+    expect(enTroubleshooting).toContain("7 days");
+    expect(enTroubleshooting).toContain("15 minutes");
+
+    expect(zhExplanation).toContain("7 天");
+    expect(zhExplanation).toContain("10 次");
+    expect(zhExplanation).toContain("15 分钟");
+    expect(zhExplanation).toContain("6 次");
+    expect(zhTroubleshooting).toContain("7 天");
+    expect(zhTroubleshooting).toContain("15 分钟");
+  });
+
+  it("documents signed-in registration paths across public signup guides in EN and ZH (#1493)", () => {
+    const bySlug = (slug: string) => {
+      const article = helpArticles.find((item) => item.slug === slug);
+      expect(article, slug).toBeDefined();
+      const en = [
+        ...article!.steps.map((s) => `${s.title.en} ${s.body.en}`),
+        ...article!.explanation.map((e) => e.en),
+      ].join("\n");
+      const zh = [
+        ...article!.steps.map((s) => `${s.title.zh} ${s.body.zh}`),
+        ...article!.explanation.map((e) => e.zh),
+      ].join("\n");
+      return { en, zh };
+    };
+
+    const tutee = bySlug("request-tutoring");
+    expect(tutee.en).toContain("Submit tutoring request");
+    expect(tutee.en).toContain("Use saved account availability");
+    expect(tutee.en).toContain("/onboarding/email");
+    expect(tutee.zh).toContain("提交辅导申请");
+    expect(tutee.zh).toContain("使用账号已保存的可用时间");
+    expect(tutee.zh).toContain("/onboarding/email");
+
+    const crew = bySlug("apply-crew");
+    expect(crew.en).toContain("Submit crew application");
+    expect(crew.en).toContain("Activate Crew access");
+    expect(crew.zh).toContain("提交巡查队申请");
+    expect(crew.zh).toContain("启用巡查队权限");
+
+    const viewer = bySlug("register-viewer");
+    expect(viewer.en).toContain("Return to workspace");
+    expect(viewer.en).toContain("Sign out to register a Viewer account");
+    expect(viewer.zh).toContain("返回工作区");
+    expect(viewer.zh).toContain("退出以注册观察员账号");
+
+    const tutor = bySlug("apply-tutor");
+    expect(tutor.en).toContain("Start tutoring");
+    expect(tutor.en).toContain("automatically");
+    expect(tutor.zh).toContain("开始参与辅导");
+    expect(tutor.zh).toContain("自动添加");
+  });
 });

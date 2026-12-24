@@ -287,8 +287,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "/tutee-signup\n（旧路径 /signup）",
         ),
         grantMethod: t(
-          "Public recruitment form + 4-digit blue email code (or invitation code if issued).",
-          "公开招募表单 + 蓝色 4 位邮箱验证码（或工作人员签发的邀请码）。",
+          "Signed-out visitors: public recruitment form + 4-digit blue email code (or invitation code if issued). Verified signed-in accounts: submit and confirm directly with no email code.",
+          "未登录访客：公开招募表单 + 蓝色 4 位邮箱验证码（或工作人员签发的邀请码）。已完成验证的已登录账号：直接提交并确认，无需邮箱验证码。",
         ),
         workspace: t("/student", "/student 学习伙伴页"),
         keyRule: t(
@@ -319,8 +319,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
           "/crew-signup →\n/register-account",
         ),
         grantMethod: t(
-          "Public application → staff review → status check → 5-char green invitation code.",
-          "公开申请 → 工作人员审核 → 查询申请状态 → 领取绿色 5 位邀请码。",
+          "Signed-out visitors: public application → staff review → status check → 5-char green invitation code. Verified signed-in accounts: apply and check status directly, then click Activate Crew access once approved.",
+          "未登录访客：公开申请 → 工作人员审核 → 查询申请状态 → 领取绿色 5 位邀请码。已完成验证的已登录账号：直接申请并查看实时状态，获批后点击「启用巡查队权限」。",
         ),
         workspace: t("/patrol", "/patrol 巡查工作区"),
         keyRule: t(
@@ -332,8 +332,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         role: t("4. Viewer", "4. 观察员"),
         entryRoute: t("/viewer-signup", "/viewer-signup"),
         grantMethod: t(
-          "Self-registration when enabled + 4-digit blue email verification.",
-          "开放期间自主注册并通过蓝色 4 位邮箱验证。",
+          "Self-registration when enabled + 4-digit blue email verification (for new read-only accounts; already-signed-in users see a workspace/sign-out notice).",
+          "开放期间自主注册并通过蓝色 4 位邮箱验证（仅用于创建新的只读账号；已登录用户会看到返回工作区或退出登录的提示）。",
         ),
         workspace: t("/admin (read-only)", "/admin 项目概览（只读）"),
         keyRule: t(
@@ -553,16 +553,16 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
       "辅导伙伴端到端设置流程（从申请到首次辅导）",
     ),
     onboardingIntro: t(
-      "Follow these six stages in order. If you already have an account (for example, as a former Tutee or Crew member), do not register a second login at Step 4 — sign in and redeem via Account Settings → Add Access with an Invitation instead.",
-      "请依次完成以下六个阶段。若你已有账号（例如曾任学习伙伴或巡查成员），请在第 4 步直接登录并通过「账号设置 → 使用邀请码添加权限」激活，切勿重复注册。",
+      "Follow these six stages in order. If you already have a verified account (for example, as a former Tutee or Crew member), apply while signed in at Step 1 so tutor access activates automatically upon approval (or, if you received a code, sign in and redeem via Account Settings → Add Access with an Invitation at Step 4 instead of registering a second login).",
+      "请依次完成以下六个阶段。若你已有经验证的账号（例如曾任学习伙伴或巡查成员），建议在第 1 步登录后直接申请，获批时将自动开通辅导伙伴权限（若收到了邀请码，请在第 4 步直接登录并通过「账号设置 → 使用邀请码添加权限」激活，切勿重复注册）。",
     ),
     onboardingSteps: [
       {
         step: "01",
         title: t("Apply at /tutor-signup", "在 /tutor-signup 提交辅导伙伴申请"),
         detail: t(
-          "Enter your name and email (or apply while signed in with your existing account), select up to 3 subjects, answer the qualification questions for each subject, and agree to the Tutor Policy to submit directly. Mailbox verification happens later at /register-account after interview approval.",
-          "填写姓名与邮箱（或登录已有账号直接申请），最多选择 3 门学科并填写各科资质说明，同意辅导伙伴政策后即可直接提交。邮箱核验将在面试通过后于 /register-account 完成。",
+          "Enter your name and email (or apply while signed in with your existing account), select up to 3 subjects, answer the qualification questions for each subject, and agree to the Tutor Policy to submit directly. For new or accountless applicants, mailbox verification happens later at /register-account after interview approval.",
+          "填写姓名与邮箱（或登录已有账号直接申请），最多选择 3 门学科并填写各科资质说明，同意辅导伙伴政策后即可直接提交。对于新申请人或尚无账号者，邮箱核验将在面试通过后于 /register-account 完成。",
         ),
         figureId: "apply-tutor-step-1",
       },
@@ -576,10 +576,10 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
       },
       {
         step: "03",
-        title: t("Chair Approval Issues Your Green Code (or Links Directly)", "面试组长批准后签发绿色邀请码（或直接关联）"),
+        title: t("Chair Approval Issues Your Green Code (or Activates Directly)", "面试组长批准后签发绿色邀请码（或自动开通）"),
         detail: t(
-          "When the interview chair approves your application, the system automatically emails you an email-bound 5-character green code (XXXXX) — or links directly if your verified existing account already matches.",
-          "面试组长批准申请后，系统会自动向你的邮箱发送绑定该邮箱的绿色 5 位邀请码（XXXXX）；若你已有经验证的同邮箱账号，系统也可直接完成关联。",
+          "When the interview chair approves your application, the system automatically emails an email-bound 5-character green code (XXXXX) for new accounts — or adds tutor access automatically to your verified existing account with no code required (skip Step 04 and go straight to Step 05/06).",
+          "面试组长批准申请后，系统会自动向新账号邮箱发送绑定该邮箱的绿色 5 位邀请码（XXXXX）；若你使用已验证的现有账号申请，系统会自动为该账号开通辅导伙伴权限，无需邀请码（可直接跳过第 04 步，进入第 05/06 步）。",
         ),
       },
       {
@@ -926,8 +926,8 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
             "在 /tutee-signup 查看招募开放窗口预览。申请两门及以上科目时，请至少选择与科目数量相同的可用时间段。你的排队优先级在首次保存提交时即被记录。",
           ),
           t(
-            "Verify your email with the blue 4-digit code and complete registration. Once your first tutor assignment is created, the verification deadline (default 7 days, configurable in Program Settings) begins — once started, resends or replacement codes NEVER extend that deadline.",
-            "使用蓝色 4 位邮箱验证码完成验证并注册。首次分配辅导伙伴后即开启核验期限（默认 7 天，可在项目设置中配置）— 开始计时后，重发或补发验证码均不会延长该期限。",
+            "Signed-out visitors verify their email with the blue 4-digit code and complete registration. Verified signed-in accounts see their name and email prefilled read only, can reuse saved account availability or choose different times, and confirm immediately via Submit tutoring request with no email code or /register-account step (signed-in Viewers are notified that submitting switches them to tutee participation). Once your first tutor assignment is created, the verification deadline (default 7 days, configurable in Program Settings) begins — once started, resends or replacement codes NEVER extend that deadline.",
+            "未登录访客使用蓝色 4 位邮箱验证码完成验证并注册。已完成验证的已登录账号会以只读方式预填姓名与邮箱，可直接使用账号已保存的可用时间或重新选择时间，点击「提交辅导申请」即可立即确认，无需邮箱验证码或 /register-account 确认步骤（已登录观察员会看到提示，说明提交后将切换为学习伙伴参与权限）。首次分配辅导伙伴后即开启核验期限（默认 7 天，可在项目设置中配置）— 开始计时后，重发或补发验证码均不会延长该期限。",
           ),
           t(
             "At quarter boundaries, watch for the 1-hour quarter continuation window to confirm continuing pairings.",
@@ -959,12 +959,12 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ),
         steps: [
           t(
-            "Submit the Crew application at /crew-signup while Crew recruitment is open.",
-            "在巡查队招募开放期间，通过 /crew-signup 提交申请。",
+            "Submit the Crew application at /crew-signup while Crew recruitment is open. Guests verify a blue 4-digit email code; verified signed-in accounts submit directly with prefilled read-only identity (and see a role-switch notice if currently a Viewer).",
+            "在巡查队招募开放期间，通过 /crew-signup 提交申请。访客需通过蓝色 4 位邮箱验证码核验；已完成验证的已登录账号会以只读方式预填身份信息并直接提交（当前为观察员时会显示身份切换提示）。",
           ),
           t(
-            "After staff review, use the status check page to claim your 5-character green invitation code.",
-            "工作人员审核通过后，前往申请状态查询页领取绿色 5 位邀请码。",
+            "After staff review, signed-out applicants use the status check tab with a fresh email code to claim their 5-character green invitation code. Verified signed-in accounts see live status directly on /crew-signup and click Activate Crew access once approved to open the pre-verified receipt (opted-out Crew members request reentry from /patrol instead of reapplying).",
+            "工作人员审核通过后，未登录申请人通过状态查询页签与新的邮箱验证码领取绿色 5 位邀请码；已完成验证的已登录账号可在 /crew-signup 直接查看实时状态，获批后点击「启用巡查队权限」打开已预核验的邀请回执（已退出的巡查成员请在 /patrol 申请重新加入，无需重复申请）。",
           ),
           t(
             "Redeem at /register-account (new user) or Account Settings → Add Access with an Invitation (/my-account#account-access) for an existing account to unlock /patrol.",
@@ -988,16 +988,16 @@ export const accountSetupGuideContent: AccountSetupGuideContent = {
         ),
         steps: [
           t(
-            "Open /viewer-signup when enabled by administration and verify your mailbox with a blue 4-digit code.",
-            "在管理团队开放注册时打开 /viewer-signup，并使用蓝色 4 位邮箱验证码完成核验。",
+            "While signed out, open /viewer-signup when enabled by administration and verify your mailbox with a blue 4-digit code. Already-signed-in users see an existing-account notice with Return to workspace and Sign out to register a Viewer account.",
+            "未登录时，在管理团队开放注册期间打开 /viewer-signup，并使用蓝色 4 位邮箱验证码完成核验。已登录用户会看到已有账号提示，提供「返回工作区」和「退出以注册观察员账号」。",
           ),
           t(
             "Sign in with your email address and password (Viewers do not create a username).",
             "使用邮箱与密码登录（观察员账号不设用户名）。",
           ),
           t(
-            "Browse the read-only Program Overview at /admin. Editing controls and private participant actions remain disabled.",
-            "在 /admin 浏览只读「项目概览」，所有修改类操作与参与者私密操作均保持禁用。",
+            "Browse the read-only Program Overview at /admin. Editing controls and private participant actions remain disabled; signed-in Viewers who later apply on /tutee-signup, /tutor-signup, or /crew-signup switch out of Viewer automatically upon submission, acceptance, or activation.",
+            "在 /admin 浏览只读「项目概览」，所有修改类操作与参与者私密操作均保持禁用；已登录的观察员若后续在 /tutee-signup、/tutor-signup 或 /crew-signup 提交申请，会在提交、获批或启用时自动从观察员身份切换。",
           ),
         ],
         watchOut: t(

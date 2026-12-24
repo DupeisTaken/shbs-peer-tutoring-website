@@ -6,11 +6,17 @@ import {
   type HelpArticle,
   type HelpLocale,
 } from "~/lib/help/types";
+import { brandingMetadata } from "~/server/branding-metadata";
 import { getHelpAccess } from "~/server/help/access";
 import { SectionJumpLink } from "~/app/_components/page-contents-nav";
 import { HelpCatalogue, type HelpCatalogueEntry } from "./catalogue";
 import { helpCategory, helpCopy } from "./copy";
 import { HelpHandbookDownloads } from "./handbook-downloads";
+
+export async function generateMetadata() {
+  const locale = helpLocale(await getLocale());
+  return brandingMetadata(helpCopy[locale].title);
+}
 
 export function toHelpCatalogueEntry(
   article: HelpArticle,

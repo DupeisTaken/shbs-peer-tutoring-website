@@ -1710,7 +1710,7 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Verify the resulting standing", "验证最终纪律状态"),
         t(
-          "In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Tutee Withdrawals.",
+          "In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows Removal pending, track the participation change separately in Tutee Withdrawals.",
           "在“学习伙伴纪律状态”中核对当前状态，并选择“查看详情”查看有效纪律卡。在“学习伙伴申诉”中选择“已处理”可查看申诉决定。若纪律状态显示“待移除”，请在“退出申请与移除”中单独跟进参与状态变更。",
         ),
       ],
@@ -3075,8 +3075,8 @@ export const managementArticles: HelpArticle[] = [
           "归属冲突或当前工作阻止设置",
         ),
         solution: t(
-          "Open the exact ownership/current-participation review and resolve its stated sources. Do not send a broader replacement invitation or link by email alone. Cancel only a reviewed obsolete invitation, then load fresh evidence.",
-          "打开准确归属或当前参与审核，解决所述来源。不要发送范围更广替代邀请或仅按邮箱关联。只取消已审核过时邀请，再读取最新证据。",
+          "Open the exact ownership/current-participation review and resolve its stated sources. If the blocker reports differing school service-hours identifiers, resolve the school-hours account mapping first before linking archived tutor history. Do not send a broader replacement invitation or link by email alone. Cancel only a reviewed obsolete invitation, then load fresh evidence.",
+          "打开准确归属或当前参与审核，解决所述来源。若系统提示学校服务时数账号标识不同，须先处理学校服务时数账号对应关系再关联归档辅导历史。不要发送范围更广替代邀请或仅按邮箱关联。只取消已审核过时邀请，再读取最新证据。",
         ),
       },
     ],
@@ -3163,8 +3163,8 @@ export const managementArticles: HelpArticle[] = [
           "响应不确定或仍有阻碍",
         ),
         solution: t(
-          "Check the operation receipt first. If none is visible, use the same frozen-operation retry with current password as offered; do not alter sources mid-retry. Resolve exact source restrictions/workflow blockers and obtain a fresh review before a new intent.",
-          "先检查操作回执。若仍无回执，按界面使用当前密码重试同一固定操作，不要在重试中更改来源。解决具体来源限制及流程阻碍，再为新意图获取新审阅。",
+          "Check the operation receipt first. If none is visible, use the same frozen-operation retry with current password as offered; do not alter sources mid-retry. Resolve exact source restrictions/workflow blockers (including differing school service-hours identifiers across selected tutor records before running Merge Active Participation) and obtain a fresh review before a new intent.",
+          "先检查操作回执。若仍无回执，按界面使用当前密码重试同一固定操作，不要在重试中更改来源。解决具体来源限制及流程阻碍（包括在执行合并活跃参与前先处理所选辅导伙伴记录之间不同的学校服务时数账号对应关系），再为新意图获取新审阅。",
         ),
       },
     ],

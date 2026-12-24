@@ -714,7 +714,7 @@ Open: `/admin/discipline`
 
 3. **Open card appeals** In Tutee Support, open Tutee Appeals and select Pending. Read the card reason and appeal, choose Overturn Card or Reject Appeal, enter the required reason in the confirmation dialog (Overturn Card also waits through a 3-second countdown) and choose Submit. Use the School calendar in Program Settings link to check which days count as school days.
 
-4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows removal pending, track the participation change separately in Tutee Withdrawals.
+4. **Verify the resulting standing** In Tutee Standing, check the current status and choose View details to see the valid cards. Select Resolved in Tutee Appeals for any appeal decision. If standing shows Removal pending, track the participation change separately in Tutee Withdrawals.
 
 ### What happens next
 
