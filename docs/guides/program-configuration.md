@@ -384,7 +384,8 @@ of `PENDING` `SessionFlag` items for staff review:
   undercount), and notifies the tutor.
 - **Corrections & read safety:** Editing only comments, ratings or the catalogue
   time slot leaves a pending submission warning and its zero credit in place.
-  Dismissal uses the updated time. Correcting attendance evidence such as a
+  Reopen the warning after a slot edit to review the updated time. Resolve any
+  imported warning that blocks the slot edit first. Correcting attendance evidence such as a
   wrong date clears the submission warning, recalculates hours, removes linked
   deductions and rechecks patrol evidence. Like dismissal, it issues any
   deferred automatic absence card still due under current discipline settings

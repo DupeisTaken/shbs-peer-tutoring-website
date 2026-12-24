@@ -1642,8 +1642,8 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "Changing only comments, ratings or a catalogue time slot keeps the submission warning open and hours at zero. Dismiss as Valid uses the updated time. Correcting the attendance date or other attendance evidence also recalculates hours. Either review issues any automatic absence card still due for an overlap, without replacing a card staff invalidated.",
-        "仅修改评语、评分或时段目录中的时间，提交提示类标记仍待审核，服务时数仍为零。选择“确认有效（撤销标记）”时，系统会按更新后的时间计算时数。更正出勤日期等考勤事实也会重新计算时数。两种审核方式都会按现行规则补发因时段重叠而未发的缺席红牌，工作人员已判无效的红牌不会重新发放。",
+        "Changing only comments, ratings or a catalogue time slot keeps the submission warning open and hours at zero. After a slot edit, reopen the warning to review the updated time. Dismiss as Valid or a correction that resolves the overlap recalculates hours and issues any automatic absence card still due. Cards staff invalidated stay invalid.",
+        "仅修改评语、评分或时段目录中的时间，提交提示类标记仍待审核，服务时数仍为零。修改时段后，请重新打开标记，核对更新后的时间。选择“确认有效（撤销标记）”或更正考勤以消除时段重叠后，系统会重新计算时数，并按现行规则补发因时段重叠而未发的缺席红牌。工作人员已判无效的红牌不会重新发放。",
       ),
       t(
         "A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned held submissions of at least 5 minutes and for non-held 00:00–00:00 records (such as an unexcused no-show) with non-time warnings until staff decide them (dismissing restores computed hours; held sessions shorter than 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.",

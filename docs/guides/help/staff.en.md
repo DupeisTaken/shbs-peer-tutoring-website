@@ -690,7 +690,7 @@ The reviewed flag has a recorded outcome, restored hours when a submission-warni
 
 ### How it works
 
-Changing only comments, ratings or a catalogue time slot keeps the submission warning open and hours at zero. Dismiss as Valid uses the updated time. Correcting the attendance date or other attendance evidence also recalculates hours. Either review issues any automatic absence card still due for an overlap, without replacing a card staff invalidated.
+Changing only comments, ratings or a catalogue time slot keeps the submission warning open and hours at zero. After a slot edit, reopen the warning to review the updated time. Dismiss as Valid or a correction that resolves the overlap recalculates hours and issues any automatic absence card still due. Cards staff invalidated stay invalid.
 
 A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned held submissions of at least 5 minutes and for non-held 00:00–00:00 records (such as an unexcused no-show) with non-time warnings until staff decide them (dismissing restores computed hours; held sessions shorter than 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.
 

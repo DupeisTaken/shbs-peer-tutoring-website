@@ -1194,6 +1194,8 @@ it("rolls back a credit release when an imported warning cannot be cleared", asy
     data: { entity: "SessionFlag", recordId },
   });
   const before = await snapshot();
+  await expect(editSlot()).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await snapshot()).toEqual(before);
   await expect(
     caller().corrections.correctAttendance({
       ...(await savedCorrection(id)),
@@ -1265,34 +1267,63 @@ it.each(["clean", "correct", "dismiss"] as const)(
   },
 );
 
-it("a slot edit repairs leaked credit on a held zero-window no-show", async () => {
-  await session();
-  const { id } = await caller("TUTOR").tutor.submitAttendance({
-    pairingId,
-    date,
-    tutorStatus: "PRESENT",
-    tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
-    comments: "Duplicate no-show",
-  });
-  await db.session.update({
-    where: { id },
-    data: { shFactor: 1, shCount: 1 },
-  });
-  await editSlot();
-  expect(
-    await db.session.findUniqueOrThrow({
-      where: { id },
-      include: { flags: true, cards: true },
-    }),
-  ).toMatchObject({
-    startMin: 0,
-    endMin: 0,
-    shFactor: 0,
-    shCount: 0,
-    flags: [{ state: "PENDING" }],
-    cards: [],
-  });
-});
+it.each([
+  { endMin: 990, leaked: false, restored: 1.5 },
+  { endMin: 965, leaked: true, restored: 1 },
+])(
+  "a slot ending at $endMin renews the zero-window no-show hold, including rounded credit",
+  async ({ endMin, leaked, restored }) => {
+    await session();
+    const { id } = await caller("TUTOR").tutor.submitAttendance({
+      pairingId,
+      date,
+      tutorStatus: "PRESENT",
+      tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+      comments: "Duplicate no-show",
+    });
+    const old = await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: id },
+    });
+    if (leaked)
+      await db.session.update({
+        where: { id },
+        data: { shFactor: 1, shCount: 1 },
+      });
+    await editSlot(900, endMin);
+    const read = () =>
+      db.session.findUniqueOrThrow({
+        where: { id },
+        include: { flags: true, cards: true },
+      });
+    const held = await read();
+    expect(held).toMatchObject({
+      startMin: 0,
+      endMin: 0,
+      shFactor: 0,
+      shCount: 0,
+      flags: [
+        {
+          state: "PENDING",
+          createdAt: old.createdAt,
+          decisionNote: old.decisionNote,
+        },
+      ],
+      cards: [],
+    });
+    const dismiss = (flagId: string) =>
+      caller().admin.decideSessionFlag({ flagId, action: "DISMISS" });
+    await expect(dismiss(old.id)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await read()).toEqual(held);
+    await dismiss(held.flags[0]!.id);
+    expect(await read()).toMatchObject({
+      shFactor: 1,
+      shCount: restored,
+      cards: [{ source: "AUTO", reviewStatus: "VALID" }],
+    });
+  },
+);
 
 it.each([
   { durationMin: 90, endMin: 990, restoredHours: 3 },

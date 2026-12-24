@@ -11,7 +11,9 @@
  * no longer does. It runs both when a tutor submits attendance and when a patrol is recorded, so
  * whichever arrives second triggers the check. Node runtime only.
  */
+import { TRPCError } from "@trpc/server";
 import type { Headcount } from "../../../generated/prisma";
+import { holdsSubmissionCredit } from "~/lib/attendance-submission";
 
 import {
   inTransaction,
@@ -125,7 +127,21 @@ export async function reconsiderSessionFlag(
       select: { id: true, mergeGroupId: true },
     }),
   ]);
-  if (session && (await frozenFlagEvidence(tx, session, flag))) return;
+  if (session && (await frozenFlagEvidence(tx, session, flag))) {
+    // Imported warnings cannot be renewed. Do not let a stale approval
+    // target a new window or a different no-show credit amount.
+    if (
+      source === "catalogue" &&
+      flag?.state === "PENDING" &&
+      holdsSubmissionCredit(flag)
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Review the imported attendance warning before changing this slot.",
+      });
+    return;
+  }
   if (flag) {
     const isSubmissionWarning =
       (flag.expected ?? 0) < 0 || (flag.observed ?? 0) < 0;

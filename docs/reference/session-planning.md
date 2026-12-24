@@ -700,7 +700,10 @@ observation. Neither patrol corrections nor catalogue time changes clear
 submission warnings or their deductions. Editing only notes or ratings leaves
 the hold intact, including on merged blocks. A changed catalogue window
 renews a pending warning's ID while keeping its reasons and queue age, so a
-stale decision cannot approve different hours. Dismissal uses the latest saved
+stale decision cannot approve different hours. This includes a no-show whose
+window stays at midnight but whose baseline credit uses the slot duration.
+If a native block has a frozen imported pending warning, the slot change rolls
+back because the warning cannot be renewed. Dismissal uses the latest saved
 window and credits only the primary row. Restoring a checkpoint follows the
 same evidence rule, even when refreshing the patrol comparison. A correction
 that changes attendance evidence must clear any overlap before releasing the

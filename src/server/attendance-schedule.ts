@@ -132,18 +132,26 @@ export async function propagateSlotAttendance(
         session.endMin !== window.endMin,
     ),
   );
-  // Non-held 00:00–00:00 blocks keep their zero window so they never collide with
-  // other sessions, while unexcused no-show blocks (shFactor > 0) still refresh
-  // their 1× baseline credit when the linked catalog slot duration changes.
+  // A pending no-show still depends on the slot for its eventual credit.
+  // Look up holds before comparing rounded hours. An older correction may
+  // have given a held record a positive factor even when the total matches.
+  const affectedIds = nativeSessions.map((session) => session.id);
+  const nativeFlags = await tx.sessionFlag.findMany({
+    where: { sessionId: { in: affectedIds } },
+  });
+  const heldIds = new Set(
+    nativeFlags.filter(holdsSubmissionCredit).map((flag) => flag.sessionId),
+  );
   const changedZeroCredit = blocks.filter(
     (block) =>
       isZeroNoSessionBlock(block) &&
-      block.primary.shFactor > 0 &&
-      shCount(durationMin, block.primary.shFactor) !== block.primary.shCount,
+      (heldIds.has(block.id) ||
+        (block.primary.shFactor > 0 &&
+          shCount(durationMin, block.primary.shFactor) !==
+            block.primary.shCount)),
   );
   const changed = [...changedTimed, ...changedZeroCredit];
   if (!changed.length) return nativeSessions.length;
-  const affectedIds = nativeSessions.map((session) => session.id);
   const days = [
     ...new Map(
       timedBlocks.map(({ primary }) => [
@@ -196,16 +204,10 @@ export async function propagateSlotAttendance(
   const changedTimedIds = changedTimed.flatMap((block) =>
     block.members.map((session) => session.id),
   );
-  // Include credit-only no-shows too. An earlier correction may have
-  // left a positive factor on a record that is still awaiting review.
-  const flags = await tx.sessionFlag.findMany({
-    where: { sessionId: { in: changedIds } },
-  });
+  const changedIdSet = new Set(changedIds);
+  const flags = nativeFlags.filter((flag) => changedIdSet.has(flag.sessionId));
   // Slot propagation changes the patrol window, but cannot approve a
   // submission or reverse a penalty attached to its warning.
-  const heldIds = new Set(
-    flags.filter(holdsSubmissionCredit).map((flag) => flag.sessionId),
-  );
   const timedIds = new Set(changedTimedIds);
   const patrolFlags = flags.filter(
     (flag) =>
@@ -247,6 +249,10 @@ export async function propagateSlotAttendance(
       data: { shFactor: 0, shCount: 0 },
     });
   const flaggedIds = new Set(flags.map((flag) => flag.sessionId));
+  for (const block of changedZeroCredit) {
+    if (heldIds.has(block.id))
+      await reconsiderSessionFlag(tx, block.id, { source: "catalogue" });
+  }
   for (const block of changedTimed) {
     // Roomless/online records cannot gain discrepancy evidence; legacy flags still need clearing.
     if (
@@ -307,10 +313,10 @@ export async function propagateSlotAttendance(
     }
     if (changedZeroCredit.length) {
       enParts.push(
-        `${changedZeroCredit.length} non-held unexcused-absence block(s) kept 00:00–00:00 and recalculated baseline service hours for the ${durationMin}-minute slot.`,
+        `${changedZeroCredit.length} absence record(s) kept 00:00–00:00. Eligible credit uses the ${durationMin}-minute slot. Hours under review remain at zero.`,
       );
       zhParts.push(
-        `${changedZeroCredit.length} 个未实际授课的无故缺席记录保持 00:00–00:00，并按 ${durationMin} 分钟时段重新计算了基础服务时数。`,
+        `${changedZeroCredit.length} 条缺席记录保持 00:00–00:00。符合条件的服务时数按 ${durationMin} 分钟时段计算，待审核的时数仍为零。`,
       );
     }
     await tx.notification.createMany({
