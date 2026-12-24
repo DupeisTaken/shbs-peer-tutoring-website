@@ -19,6 +19,9 @@ const mocks = vi.hoisted(() => ({
     emailSecondaryRecipients: false,
     emailLocale: "en",
   },
+  preferenceRefetch: vi.fn(),
+  preferenceError: null as { message: string; data?: { code?: string } } | null,
+  preferenceReset: vi.fn(),
   request: vi.fn(),
   confirm: vi.fn(),
   manage: vi.fn(),
@@ -59,7 +62,10 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       notificationPreferences: {
-        useQuery: () => ({ data: mocks.preferenceData }),
+        useQuery: () => ({
+          data: mocks.preferenceData,
+          refetch: mocks.preferenceRefetch,
+        }),
       },
       requestSecondaryEmail: {
         useMutation: () => ({ mutate: mocks.request, reset: vi.fn() }),
@@ -80,7 +86,11 @@ vi.mock("~/trpc/react", () => ({
         useMutation: () => ({ mutate: mocks.confirmEmailChange, reset: vi.fn(), isPending: false }),
       },
       setNotificationPreferences: {
-        useMutation: () => ({ mutate: mocks.preferences }),
+        useMutation: () => ({
+          mutate: mocks.preferences,
+          error: mocks.preferenceError,
+          reset: mocks.preferenceReset,
+        }),
       },
     },
     program: {
@@ -140,6 +150,12 @@ beforeEach(() => {
   mocks.emailRefetch.mockReset().mockImplementation(async () => ({
     isSuccess: true,
     data: mocks.data,
+  }));
+  mocks.preferenceError = null;
+  mocks.preferenceReset.mockReset();
+  mocks.preferenceRefetch.mockReset().mockImplementation(async () => ({
+    isSuccess: true,
+    data: mocks.preferenceData,
   }));
   mocks.preferenceData = {
     categories: notificationCategories.map((category) => ({
@@ -255,18 +271,25 @@ it("saves badge and email categories independently", () => {
   fireEvent.click(screen.getByRole("checkbox", { name: /Include verified/ }));
   fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
   expect(mocks.preferences).toHaveBeenCalledWith({
-    emailLocale: "en",
     expectedLocks: notificationCategories.map((category) => ({
       category,
       badgeLocked: false,
       emailLocked: false,
     })),
-    categories: notificationCategories.map((category) => ({
-      category,
-      badgeEnabled: category !== "tutoring",
-      emailEnabled: category === "attendance",
-    })),
+    categories: [
+      {
+        category: "tutoring",
+        badgeEnabled: false,
+        expectedBadgeEnabled: true,
+      },
+      {
+        category: "attendance",
+        emailEnabled: true,
+        expectedEmailEnabled: false,
+      },
+    ],
     emailSecondaryRecipients: true,
+    expectedEmailSecondaryRecipients: false,
   });
 });
 
@@ -398,15 +421,17 @@ it("stages global and per-group bulk toggles without altering locked or unpermit
   fireEvent.click(screen.getByRole("button", { name: t.save }));
   expect(mocks.preferences).toHaveBeenCalledWith(
     expect.objectContaining({
-      categories: notificationCategories.map((category) => ({
-        category,
-        badgeEnabled:
-          category === "messages" ||
-          category === "reminders" ||
-          category === "reviews" ||
-          category === "management",
-        emailEnabled: category !== "reviews" && category !== "management",
-      })),
+      categories: notificationCategories
+        .filter((category) => category !== "reviews" && category !== "management")
+        .filter((category) => category !== "messages")
+        .map((category) => ({
+          category,
+          ...(category !== "reminders"
+            ? { badgeEnabled: false, expectedBadgeEnabled: true }
+            : {}),
+          emailEnabled: true,
+          expectedEmailEnabled: false,
+        })),
     }),
   );
 });
@@ -478,17 +503,18 @@ it("keeps badge preferences editable when optional email is disabled", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
   expect(mocks.preferences).toHaveBeenCalledWith({
-    emailLocale: "en",
     expectedLocks: notificationCategories.map((category) => ({
       category,
       badgeLocked: false,
       emailLocked: false,
     })),
-    categories: notificationCategories.map((category) => ({
-      category,
-      badgeEnabled: category !== "tutoring",
-      emailEnabled: false,
-    })),
+    categories: [
+      {
+        category: "tutoring",
+        badgeEnabled: false,
+        expectedBadgeEnabled: true,
+      },
+    ],
   });
 });
 
@@ -560,17 +586,18 @@ it("does not submit a stale email enabling draft after the global gate closes", 
   );
   fireEvent.click(screen.getByRole("button", { name: "Save preferences" }));
   expect(mocks.preferences).toHaveBeenCalledWith({
-    emailLocale: "en",
     expectedLocks: notificationCategories.map((category) => ({
       category,
       badgeLocked: false,
       emailLocked: false,
     })),
-    categories: notificationCategories.map((category) => ({
-      category,
-      badgeEnabled: category !== "reviews",
-      emailEnabled: false,
-    })),
+    categories: [
+      {
+        category: "reviews",
+        badgeEnabled: false,
+        expectedBadgeEnabled: true,
+      },
+    ],
   });
 });
 it.each(["en", "zh"] as const)(
@@ -710,12 +737,204 @@ it("binds a language-only draft to the original locks through an administrative 
   expect(mocks.preferences).toHaveBeenCalledWith(
     expect.objectContaining({
       emailLocale: "zh",
+      expectedEmailLocale: "en",
+      categories: [],
       expectedLocks: notificationCategories.map((category) => ({
         category,
         badgeLocked: false,
         emailLocked: category === "messages",
       })),
     }),
+  );
+  expect(mocks.preferences.mock.calls[0]![0]).not.toHaveProperty(
+    "emailSecondaryRecipients",
+  );
+});
+
+it("submits only language changes from a language-only draft so another tab's opt-out or secondary-delivery edit survives (#1485)", () => {
+  mocks.preferenceData = {
+    ...mocks.preferenceData,
+    emailSecondaryRecipients: true,
+    categories: mocks.preferenceData.categories.map((row) =>
+      row.category === "messages" ? { ...row, emailEnabled: true } : row,
+    ),
+  };
+  const rendered = view(<EmailPreferences />);
+  const language = screen.getByRole<HTMLSelectElement>("combobox", {
+    name: messages.emailPreferences.language,
+  });
+  fireEvent.change(language, { target: { value: "zh" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.notificationPreferences.save }),
+  );
+  const payload = mocks.preferences.mock.calls[0]![0] as Record<
+    string,
+    unknown
+  >;
+  expect(payload).toEqual({
+    expectedLocks: notificationCategories.map((category) => ({
+      category,
+      badgeLocked: false,
+      emailLocked: false,
+    })),
+    categories: [],
+    emailLocale: "zh",
+    expectedEmailLocale: "en",
+  });
+  expect(payload).not.toHaveProperty("emailSecondaryRecipients");
+
+  // Live background refetch from another tab updates untouched channels while keeping the language draft.
+  mocks.preferenceData = {
+    ...mocks.preferenceData,
+    emailSecondaryRecipients: false,
+    categories: mocks.preferenceData.categories.map((row) =>
+      row.category === "messages" ? { ...row, emailEnabled: false } : row,
+    ),
+  };
+  rendered.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <EmailPreferences />
+    </NextIntlClientProvider>,
+  );
+  expect(language.value).toBe("zh");
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Private messages: email",
+    }).checked,
+  ).toBe(false);
+  expect(
+    screen.getByRole<HTMLInputElement>("checkbox", {
+      name: /Include verified/,
+    }).checked,
+  ).toBe(false);
+});
+
+it("submits only touched opt-out or secondary-delivery edits without overwriting concurrent language changes (#1485)", () => {
+  mocks.preferenceData = {
+    ...mocks.preferenceData,
+    emailLocale: "en",
+    emailSecondaryRecipients: true,
+    categories: mocks.preferenceData.categories.map((row) =>
+      row.category === "messages" ? { ...row, emailEnabled: true } : row,
+    ),
+  };
+  view(<EmailPreferences />);
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "Private messages: email" }),
+  );
+  fireEvent.click(screen.getByRole("checkbox", { name: /Include verified/ }));
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.notificationPreferences.save }),
+  );
+  const payload = mocks.preferences.mock.calls[0]![0] as Record<
+    string,
+    unknown
+  >;
+  expect(payload).toEqual({
+    expectedLocks: notificationCategories.map((category) => ({
+      category,
+      badgeLocked: false,
+      emailLocked: false,
+    })),
+    categories: [
+      {
+        category: "messages",
+        emailEnabled: false,
+        expectedEmailEnabled: true,
+      },
+    ],
+    emailSecondaryRecipients: false,
+    expectedEmailSecondaryRecipients: true,
+  });
+  expect(payload).not.toHaveProperty("emailLocale");
+});
+
+it("avoids snap-back when re-enabling a field after a mid-draft background refetch matches the draft, and clears CONFLICT on Retry recovery (#1485)", async () => {
+  mocks.preferenceData = {
+    ...mocks.preferenceData,
+    categories: mocks.preferenceData.categories.map((row) =>
+      row.category === "messages" ? { ...row, emailEnabled: true } : row,
+    ),
+  };
+  const rendered = view(<EmailPreferences />);
+  const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
+    name: "Private messages: email",
+  });
+  // Uncheck in Tab A -> draft records { value: false, baseline: true }.
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(false);
+
+  // Tab B also disables messages email and saves; Tab A receives a background refetch.
+  mocks.preferenceData = {
+    ...mocks.preferenceData,
+    categories: mocks.preferenceData.categories.map((row) =>
+      row.category === "messages" ? { ...row, emailEnabled: false } : row,
+    ),
+  };
+  rendered.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <EmailPreferences />
+    </NextIntlClientProvider>,
+  );
+
+  // Clicking the checkbox to opt back in must immediately check it (no snap-back) and rebase expectedEmailEnabled to false.
+  fireEvent.click(checkbox);
+  expect(checkbox.checked).toBe(true);
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.notificationPreferences.save }),
+  );
+  expect(mocks.preferences).toHaveBeenCalledWith(
+    expect.objectContaining({
+      categories: [
+        {
+          category: "messages",
+          emailEnabled: true,
+          expectedEmailEnabled: false,
+        },
+      ],
+    }),
+  );
+
+  // Simulate a personal-settings CONFLICT -> Reload fails once -> Retry succeeds and resets the mutation error.
+  mocks.preferenceError = {
+    message:
+      "Your notification settings changed in another session. Reload your settings before saving.",
+    data: { code: "CONFLICT" },
+  };
+  mocks.preferenceRefetch
+    .mockRejectedValueOnce(new Error("Offline"))
+    .mockResolvedValueOnce({ isSuccess: true, data: mocks.preferenceData });
+  rendered.rerender(
+    <NextIntlClientProvider
+      locale="en"
+      messages={messages}
+      timeZone="Asia/Shanghai"
+    >
+      <EmailPreferences />
+    </NextIntlClientProvider>,
+  );
+  const reloadBtn = screen.getByRole("button", {
+    name: messages.notificationPreferences.reload,
+  });
+  fireEvent.click(reloadBtn);
+  expect(
+    await screen.findByText(messages.notificationPreferences.reloadFailed),
+  ).toBeTruthy();
+  expect(mocks.preferenceReset).not.toHaveBeenCalled();
+
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.uiPatterns.retry }),
+  );
+  await vi.waitFor(() =>
+    expect(mocks.preferenceReset).toHaveBeenCalledTimes(1),
   );
 });
 it("blocks additions and pending verification while keeping existing addresses manageable", () => {

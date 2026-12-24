@@ -354,6 +354,15 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     el: "Οι απαιτήσεις ειδοποιήσεων άλλαξαν. Επαναφορτώστε τις ρυθμίσεις σας πριν αποθηκεύσετε.",
     de: "Die Benachrichtigungsanforderungen haben sich geändert. Laden Sie Ihre Einstellungen neu, bevor Sie speichern.",
   },
+  "Your notification settings changed in another session. Reload your settings before saving.": {
+    zh: "你的通知设置已在其他会话中更新，请重新加载设置后再保存。",
+    es: "Tu configuración de notificaciones cambió en otra sesión. Recarga tu configuración antes de guardar.",
+    fr: "Vos paramètres de notification ont été modifiés dans une autre session. Rechargez vos paramètres avant d'enregistrer.",
+    ja: "通知設定が別のセッションで変更されました。保存する前に設定を再読み込みしてください。",
+    ko: "다른 세션에서 알림 설정이 변경되었습니다. 저장하기 전에 설정을 새로고침하세요.",
+    el: "Οι ρυθμίσεις ειδοποιήσεων άλλαξαν σε άλλη συνεδρία. Επαναφορτώστε τις ρυθμίσεις σας πριν αποθηκεύσετε.",
+    de: "Ihre Benachrichtigungseinstellungen wurden in einer anderen Sitzung geändert. Laden Sie Ihre Einstellungen neu, bevor Sie speichern.",
+  },
   "This notification choice is required by the program administrator. Reload your settings.": {
     zh: "此通知选项为项目管理员强制要求，请重新加载设置。",
     es: "Esta opción de notificación es obligatoria según el administrador del programa. Recarga tu configuración.",
@@ -2168,14 +2177,14 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     el: "Δεν είναι δυνατή η τροποποίηση της ιδιότητας μέλους για αποσυρμένο ή ακυρωμένο λόγω ανάκτησης λογαριασμό.",
     de: "Die Mitgliedschaft eines deaktivierten oder durch Wiederherstellung ungültig gewordenen Kontos kann nicht geändert werden.",
   },
-  "The one-week cooldown hasn't elapsed yet.": {
-    zh: "一周冷静期尚未结束。",
-    es: "El periodo de espera de una semana aún no ha terminado.",
-    fr: "Le délai de réflexion d'une semaine n'est pas encore écoulé.",
-    ja: "1週間の待機期間がまだ経過していません。",
-    ko: "1주일의 대기 기간이 아직 지나지 않았습니다.",
-    el: "Η περίοδος αναμονής μίας εβδομάδας δεν έχει παρέλθει ακόμη.",
-    de: "Die einwöchige Wartefrist ist noch nicht abgelaufen.",
+  "The opt-out cooldown hasn't elapsed yet.": {
+    zh: "退出冷静期尚未结束。",
+    es: "El período de espera de baja aún no ha terminado.",
+    fr: "Le délai de réflexion pour le retrait n’est pas encore écoulé.",
+    ja: "辞退の待機期間がまだ経過していません。",
+    ko: "탈퇴 대기 기간이 아직 끝나지 않았습니다.",
+    el: "Η περίοδος αναμονής αποχώρησης δεν έχει παρέλθει ακόμη.",
+    de: "Die Austritts-Wartefrist ist noch nicht abgelaufen.",
   },
   "Membership changed since this request. Decline it and review the current roster.": {
     zh: "自此申请提交以来成员身份已变更。请拒绝此申请并查看当前名单。",

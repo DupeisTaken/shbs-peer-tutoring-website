@@ -221,10 +221,16 @@ export function TutorMembershipSection({
     const tutor = me.data;
     if (!tutor) return;
     const reason = optOutReason.trim();
+    const cooldownDays = tutor.optOutCooldownDays;
     optOutReview.open({
       key: optOutKey,
       title: t("tutor.settings.optOutBtn"),
-      description: t("tutor.settings.optOutReviewHelp"),
+      description:
+        cooldownDays !== undefined
+          ? t("tutor.settings.optOutReviewHelpWithCooldown", {
+              days: cooldownDays,
+            })
+          : t("tutor.settings.optOutReviewHelp"),
       confirmLabel: t("tutor.settings.optOutBtn"),
       confirmVariant: "danger",
       confirmDelayMs: 3_000,
@@ -267,7 +273,7 @@ export function TutorMembershipSection({
         const request = result as RouterOutputs["tutor"]["requestOptOut"];
         return (
           <p>
-            {request.eligibleAt
+            {request.eligibleAt && request.cooldownActive !== false
               ? t("tutor.settings.optOutPending", {
                   date: programFormat.dateTime(new Date(request.eligibleAt), {
                     dateStyle: "medium",
@@ -332,7 +338,8 @@ export function TutorMembershipSection({
               <div className="space-y-3">
                 <p className="text-sm text-slate-700">
                   {statusReq.data.kind === "OPT_OUT"
-                    ? statusReq.data.eligibleAt
+                    ? statusReq.data.eligibleAt &&
+                      statusReq.data.cooldownActive !== false
                       ? t("tutor.settings.optOutPending", {
                           date: programFormat.dateTime(
                             new Date(statusReq.data.eligibleAt),
@@ -364,7 +371,11 @@ export function TutorMembershipSection({
               // Active tutor — offer opt-out (with optional reason).
               <div className="space-y-3">
                 <p id="tutor-opt-out-help" className="muted max-w-prose text-sm">
-                  {t("tutor.settings.optOutHelp")}
+                  {me.data.optOutCooldownDays !== undefined
+                    ? t("tutor.settings.optOutHelpWithCooldown", {
+                        days: me.data.optOutCooldownDays,
+                      })
+                    : t("tutor.settings.optOutHelp")}
                 </p>
                 <label
                   className="block max-w-xl space-y-1"

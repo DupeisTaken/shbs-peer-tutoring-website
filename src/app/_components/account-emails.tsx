@@ -15,12 +15,18 @@ import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { useSessionAccessDenied } from "./session-view-state";
 import { EmailChange } from "./email-change";
-import { normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
-import type { NotificationLockValue } from "~/lib/notification-categories";
+import { useSafeLocale } from "./use-safe-locale";
+import { localizeAccountError } from "~/lib/account-error-message";
 import {
-  NotificationPreferenceFields,
-  type NotificationPreferenceChoice,
-} from "./notification-preference-fields";
+  buildSetNotificationPreferencesPayload,
+  editEmailLocale,
+  editNotificationCategoryBatch,
+  editNotificationCategoryChoice,
+  editSecondaryRecipients,
+  resolveDisplayedNotificationPreferences,
+  type NotificationPreferencePatchDraft,
+} from "~/lib/notification-preference-draft";
+import { NotificationPreferenceFields } from "./notification-preference-fields";
 
 /** One shared address manager for account and tutor settings. Passwords remain local to the form.
  * Form actions retain 44px touch targets; compact desktop address actions share 32px rows. */
@@ -499,18 +505,12 @@ export function AccountEmails() {
   );
 }
 
-type PreferenceDraft = {
-  categories: NotificationPreferenceChoice[];
-  emailSecondaryRecipients: boolean;
-  emailLocale: EmailLocale;
-  expectedLocks: NotificationLockValue[];
-};
-
-/** A dirty draft owns its choices. Background reads can change availability,
- * but only Cancel or a successful post-save read replaces the draft. */
+/** A dirty draft owns only the fields edited in this tab. Background reads can
+ * update untouched choices and availability, while only Cancel or a successful
+ * post-save read clears the active edits. */
 export function EmailPreferences() {
+  const locale = useSafeLocale();
   const t = useTranslations("notificationPreferences");
-  const locks = useTranslations("notificationLocks");
   const emailText = useTranslations("emailPreferences");
   const recovery = useTranslations("participantRecovery");
   const ui = useTranslations("uiPatterns");
@@ -518,7 +518,9 @@ export function EmailPreferences() {
   const utils = api.useUtils();
   const denied = useSessionAccessDenied(settings);
   const [saved, setSaved] = useState(false);
-  const [draft, setDraft] = useState<PreferenceDraft | null>(null);
+  const [draft, setDraft] = useState<NotificationPreferencePatchDraft | null>(
+    null,
+  );
   const [committed, setCommitted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -554,6 +556,11 @@ export function EmailPreferences() {
       admitted.current = false;
     },
   });
+  const retrySaved = () => {
+    void refreshSaved().then((refreshed) => {
+      if (refreshed) save.reset?.();
+    });
+  };
   const retry = () => {
     if (committed) void refreshSaved();
     else void settings.refetch();
@@ -600,24 +607,7 @@ export function EmailPreferences() {
     );
   }
   const data = settings.data;
-  const preferences = draft ?? {
-    categories: data.categories.map(
-      ({ category, badgeEnabled, emailEnabled }) => ({
-        category,
-        badgeEnabled,
-        emailEnabled,
-      }),
-    ),
-    emailSecondaryRecipients: data.emailSecondaryRecipients,
-    emailLocale: normalizeEmailLocale(data.emailLocale),
-    expectedLocks: data.categories.map(
-      ({ category, badgeLocked, emailLocked }) => ({
-        category,
-        badgeLocked: badgeLocked ?? false,
-        emailLocked: emailLocked ?? false,
-      }),
-    ),
-  };
+  const preferences = resolveDisplayedNotificationPreferences(data, draft);
   const blocked =
     !!settings.error ||
     save.isPending ||
@@ -646,41 +636,10 @@ export function EmailPreferences() {
           if (blocked || admitted.current) return;
           admitted.current = true;
           setSaved(false);
-          setDraft(preferences);
-          // A gate/role change must not enable an email choice retained in an
-          // older draft. Badge changes remain available with email disabled.
-          save.mutate({
-            emailLocale: preferences.emailLocale,
-            // Keep the policy captured when this draft began. An admin unlock
-            // must not turn an old forced-on display into a personal opt-in.
-            expectedLocks: preferences.expectedLocks,
-            categories: data.categories.map((row) => {
-              const choice =
-                preferences.categories.find(
-                  (item) => item.category === row.category,
-                ) ?? row;
-              const allowed = row.permitted !== false;
-              return {
-                category: row.category,
-                badgeEnabled:
-                  row.badgeLocked ||
-                  (allowed && row.badgeAvailable
-                    ? choice.badgeEnabled
-                    : row.badgeEnabled),
-                emailEnabled:
-                  row.emailLocked ||
-                  (allowed && row.emailEditable
-                    ? choice.emailEnabled
-                    : row.emailEnabled),
-              };
-            }),
-            ...(data.emailEnabled
-              ? {
-                  emailSecondaryRecipients:
-                    preferences.emailSecondaryRecipients,
-                }
-              : {}),
-          });
+          // Submit only the fields edited in this draft alongside their baseline
+          // values and policy locks captured when editing started, so saving one
+          // field (such as email language) cannot overwrite another tab's opt-out.
+          save.mutate(buildSetNotificationPreferencesPayload(data, draft));
         }}
       >
         <fieldset
@@ -698,10 +657,9 @@ export function EmailPreferences() {
               aria-describedby="email-language-help"
               onChange={(event) => {
                 setSaved(false);
-                setDraft({
-                  ...preferences,
-                  emailLocale: normalizeEmailLocale(event.target.value),
-                });
+                setDraft((current) =>
+                  editEmailLocale(data, current, event.target.value),
+                );
               }}
             >
               <option value="en">{emailText("english")}</option>
@@ -718,19 +676,15 @@ export function EmailPreferences() {
             emailEnabled={data.emailEnabled}
             onChange={(choice) => {
               setSaved(false);
-              setDraft({
-                ...preferences,
-                categories: preferences.categories.map((row) =>
-                  row.category === choice.category ? choice : row,
-                ),
-              });
+              setDraft((current) =>
+                editNotificationCategoryChoice(data, current, choice),
+              );
             }}
             onBatchChange={(categories) => {
               setSaved(false);
-              setDraft({
-                ...preferences,
-                categories,
-              });
+              setDraft((current) =>
+                editNotificationCategoryBatch(data, current, categories),
+              );
             }}
           />
           <label
@@ -747,10 +701,9 @@ export function EmailPreferences() {
               }
               onChange={(event) => {
                 setSaved(false);
-                setDraft({
-                  ...preferences,
-                  emailSecondaryRecipients: event.target.checked,
-                });
+                setDraft((current) =>
+                  editSecondaryRecipients(data, current, event.target.checked),
+                );
               }}
             />
             <span>
@@ -789,7 +742,7 @@ export function EmailPreferences() {
                 : () => save.reset?.()
             }
           >
-            {save.error.message}
+            {localizeAccountError(save.error.message, locale)}
           </StatusToast>
         )}
         {save.error?.data?.code === "CONFLICT" && (
@@ -797,12 +750,10 @@ export function EmailPreferences() {
             disabled={blocked}
             onClick={() => {
               setSaved(false);
-              void refreshSaved().then((refreshed) => {
-                if (refreshed) save.reset();
-              });
+              retrySaved();
             }}
           >
-            {locks("reload")}
+            {t("reload")}
           </Button>
         )}
       </form>
@@ -820,12 +771,12 @@ export function EmailPreferences() {
           tone="warning"
           announcement="alert"
           action={
-            <Button disabled={refreshing} onClick={() => void refreshSaved()}>
+            <Button disabled={refreshing} onClick={retrySaved}>
               {ui("retry")}
             </Button>
           }
         >
-          {committed ? recovery("refreshFailed") : locks("loadFailed")}
+          {committed ? recovery("refreshFailed") : t("reloadFailed")}
         </InlineNotice>
       )}
     </section>
