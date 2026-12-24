@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { APP_TITLE } from "~/lib/branding";
 import type * as ScreenshotsModule from "~/lib/help/screenshots";
 import type { HelpArticle, HelpAudience } from "~/lib/help/types";
-import HelpPage from "./page";
-import HelpArticlePage from "./[slug]/page";
-import HelpDownloadsPage from "~/app/(admin)/admin/help/page";
+import HelpPage, { generateMetadata as generateHelpIndexMetadata } from "./page";
+import HelpArticlePage, {
+  generateMetadata as generateHelpArticleMetadata,
+} from "./[slug]/page";
+import HelpDownloadsPage, {
+  generateMetadata as generateHelpDownloadsMetadata,
+} from "~/app/(admin)/admin/help/page";
 import { helpCopy } from "./copy";
 
 const mock = vi.hoisted(() => {
@@ -14,10 +19,11 @@ const mock = vi.hoisted(() => {
     slug: string,
     audience: HelpAudience,
     title: string,
+    zhTitle = title,
   ): HelpArticle => ({
     slug,
     audience,
-    title: t(title),
+    title: { en: title, zh: zhTitle },
     summary: t(`Summary for ${title}`),
     route: "/signin",
     prerequisites: [t("A synthetic prerequisite")],
@@ -48,15 +54,22 @@ const mock = vi.hoisted(() => {
       canDownload: false,
     },
     screenshot: vi.fn(),
+    connection: vi.fn(async () => undefined),
     articles: [
-      makeArticle("getting-started", "public", "Public starting guide"),
-      makeArticle("tutor-only", "tutor", "Tutoring training"),
-      makeArticle("staff-tasks", "staff", "Staff training"),
-      makeArticle("admin-tasks", "admin", "Administrator training"),
-      makeArticle("head-only", "head", "Head authority training"),
+      makeArticle(
+        "getting-started",
+        "public",
+        "Public starting guide",
+        "公开入门指南",
+      ),
+      makeArticle("tutor-only", "tutor", "Tutoring training", "辅导培训指南"),
+      makeArticle("staff-tasks", "staff", "Staff training", "工作人员指南"),
+      makeArticle("admin-tasks", "admin", "Administrator training", "管理员指南"),
+      makeArticle("head-only", "head", "Head authority training", "负责人权限指南"),
     ],
   };
 });
+vi.mock("next/server", () => ({ connection: mock.connection }));
 vi.mock("next-intl/server", () => ({ getLocale: async () => mock.locale }));
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -392,3 +405,92 @@ it("includes the Head edition only when the current allowlist contains Head auth
       ),
   ).toBe(true);
 });
+
+it.each([
+  ["en", "Help Center"],
+  ["zh", "帮助中心"],
+  ["de", "Help Center"],
+] as const)(
+  "generates localized runtime-branded metadata for /help in %s",
+  async (locale, expectedHeading) => {
+    mock.locale = locale;
+    const meta = await generateHelpIndexMetadata();
+    expect(mock.connection).toHaveBeenCalledTimes(1);
+    expect(meta.title).toBe(`${expectedHeading} · ${APP_TITLE}`);
+    expect(meta.title).not.toBe(APP_TITLE);
+  },
+);
+
+it.each([
+  ["en", "Public starting guide", "Help Center"],
+  ["zh", "公开入门指南", "帮助中心"],
+  ["de", "Public starting guide", "Help Center"],
+] as const)(
+  "generates localized runtime-branded metadata for an authorized Help article in %s",
+  async (locale, articleTitle, helpTitle) => {
+    mock.locale = locale;
+    const meta = await generateHelpArticleMetadata({
+      params: Promise.resolve({ slug: "getting-started" }),
+    });
+    expect(mock.connection).toHaveBeenCalledTimes(1);
+    expect(meta.title).toBe(`${articleTitle} · ${helpTitle} · ${APP_TITLE}`);
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "generates localized metadata for role-restricted Help articles only when authorized in %s",
+  async (locale) => {
+    mock.locale = locale;
+    const deniedTutor = await generateHelpArticleMetadata({
+      params: Promise.resolve({ slug: "tutor-only" }),
+    });
+    const deniedHead = await generateHelpArticleMetadata({
+      params: Promise.resolve({ slug: "head-only" }),
+    });
+    const missing = await generateHelpArticleMetadata({
+      params: Promise.resolve({ slug: "missing-article" }),
+    });
+    const fallbackTitle = `${helpCopy[locale].title} · ${APP_TITLE}`;
+    expect(deniedTutor.title).toBe(fallbackTitle);
+    expect(deniedHead.title).toBe(fallbackTitle);
+    expect(missing.title).toBe(fallbackTitle);
+    expect(typeof deniedTutor.title === "string" ? deniedTutor.title : "").not.toMatch(
+      /Tutoring training|辅导培训指南/,
+    );
+    expect(typeof deniedHead.title === "string" ? deniedHead.title : "").not.toMatch(
+      /Head authority training|负责人权限指南/,
+    );
+
+    mock.access.audiences = ["public", "account", "tutor"];
+    const allowedTutor = await generateHelpArticleMetadata({
+      params: Promise.resolve({ slug: "tutor-only" }),
+    });
+    const expectedTutorTitle =
+      locale === "zh" ? "辅导培训指南" : "Tutoring training";
+    expect(allowedTutor.title).toBe(
+      `${expectedTutorTitle} · ${helpCopy[locale].title} · ${APP_TITLE}`,
+    );
+  },
+);
+
+it.each([
+  ["en", "PDF Handbooks"],
+  ["zh", "PDF 操作手册"],
+  ["de", "PDF Handbooks"],
+] as const)(
+  "generates localized runtime-branded metadata for /admin/help only when authorized in %s",
+  async (locale, downloadsTitle) => {
+    mock.locale = locale;
+    mock.access.canDownload = false;
+    const denied = await generateHelpDownloadsMetadata();
+    expect(denied.title).toBe(APP_TITLE);
+    expect(typeof denied.title === "string" ? denied.title : "").not.toContain(
+      downloadsTitle,
+    );
+
+    mock.access.canDownload = true;
+    const allowed = await generateHelpDownloadsMetadata();
+    expect(allowed.title).toBe(`${downloadsTitle} · ${APP_TITLE}`);
+    expect(mock.connection).toHaveBeenCalledTimes(2);
+  },
+);

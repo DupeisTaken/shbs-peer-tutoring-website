@@ -249,7 +249,7 @@ Several archived profiles may belong to one login without replacing its current 
 
 ### Troubleshooting
 
-- **A conflicting owner or current work blocks setup** Open the exact ownership/current-participation review and resolve its stated sources. Do not send a broader replacement invitation or link by email alone. Cancel only a reviewed obsolete invitation, then load fresh evidence.
+- **A conflicting owner or current work blocks setup** Open the exact ownership/current-participation review and resolve its stated sources. If the blocker reports differing school service-hours identifiers, resolve the school-hours account mapping first before linking archived tutor history. Do not send a broader replacement invitation or link by email alone. Cancel only a reviewed obsolete invitation, then load fresh evidence.
 
 ## Correct a mistaken grouping or history reader
 
@@ -281,7 +281,7 @@ Directory grouping, private ownership and active execution are separate. Origina
 
 ### Troubleshooting
 
-- **The response is uncertain or a blocker remains** Check the operation receipt first. If none is visible, use the same frozen-operation retry with current password as offered; do not alter sources mid-retry. Resolve exact source restrictions/workflow blockers and obtain a fresh review before a new intent.
+- **The response is uncertain or a blocker remains** Check the operation receipt first. If none is visible, use the same frozen-operation retry with current password as offered; do not alter sources mid-retry. Resolve exact source restrictions/workflow blockers (including differing school service-hours identifiers across selected tutor records before running Merge Active Participation) and obtain a fresh review before a new intent.
 
 ## Review a management change request
 

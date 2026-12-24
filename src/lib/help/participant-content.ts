@@ -121,8 +121,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Choose what you need", "选择所需服务"),
         body: t(
-          "From Home, choose Request a Tutor, Become a Tutor, Join the Crew, or Sign In if you already have an account. Directly below the hero, use the Program Information bar for About the Program, Help Center, Privacy Policy, and Follow the Program (read-only Viewer registration when enabled).",
-          "在首页直接选择“申请辅导”、“成为辅导伙伴”、“加入巡查队”，已有账号可点击“登录”。首屏下方的“项目信息”栏提供关于项目、帮助中心、隐私政策，以及观察员注册开放时的“关注项目”。",
+          "From Home, choose Request a Tutor, Become a Tutor, Join the Crew, or Sign In if you already have an account. Directly below the hero, use the Program Information bar for About the Program, Help Center, Privacy Policy, and Follow the Program (read-only Viewer registration when enabled). Verified signed-in accounts can apply directly on the tutee, tutor and Crew forms with their account name and email prefilled read only (or choose Sign out to use another account on a shared device).",
+          "在首页直接选择“申请辅导”、“成为辅导伙伴”、“加入巡查队”，已有账号可点击“登录”。首屏下方的“项目信息”栏提供关于项目、帮助中心、隐私政策，以及观察员注册开放时的“关注项目”。已完成验证的已登录账号可直接在学习伙伴、辅导伙伴与巡查申请页提交，系统会以只读方式预填账号姓名与邮箱（在共用设备上也可选择“退出以切换其他账号”）。",
         ),
         screenshot: "signin",
       },
@@ -152,6 +152,10 @@ export const participantArticles: HelpArticle[] = [
       t(
         "An application, an approved roster entry, email verification and a ready login are different stages. Participation and management authority are separate.",
         "提交申请、名册获批、邮箱验证和可用登录账号属于不同阶段。参与资格与管理权限也相互独立。",
+      ),
+      t(
+        "Verified signed-in accounts skip guest mailbox challenges on tutee, tutor and Crew forms; unverified accounts are asked to finish account setup at /onboarding/email first. Visiting /viewer-signup while already signed in directs you back to your workspace or lets you sign out to register a separate Viewer account.",
+        "已完成验证的已登录账号在学习伙伴、辅导伙伴及巡查表单中无需重复进行访客邮箱验证；未完成验证的账号须先在 /onboarding/email 完成账号设置。已登录状态访问 /viewer-signup 时，页面会引导返回工作区，或退出后再注册独立的观察员账号。",
       ),
       t(
         "Tutor and tutee opening times can differ. A configured opening may still need activation and review. Return when the form is open to submit it.",
@@ -221,23 +225,23 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Complete the request", "填写申请"),
         body: t(
-          "Choose Request a Tutor. Enter the required names, select a Preferred Contact Method and fill in your contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any custom method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects). Read the policy, scroll to its end, agree and sign before Save and verify email.",
-          "选择“申请辅导”，填写必填姓名，选择“首选联系方式”并填写联系信息（选择“短信”“电话”或任意标明需要电话号码的自定义方式时，须填写电话号码），再选择科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段）。阅读政策并滚动到底部，勾选同意并签名，然后选择“保存并验证邮箱”。",
+          "Choose Request a Tutor. Guests enter the required names, email, Preferred Contact Method and contact details (choosing a phone-based method such as Text / SMS or Phone Call—or any custom method marked as requiring a phone number—requires entering your phone number), pick subject choices and available catalogue times (when requesting two or more subjects, select at least as many available time slots as requested subjects), then scroll through, agree to and sign the policy before Save and verify email. Eligible signed-in accounts see their name and verified email prefilled read only (with Sign out to use another account), can choose Use saved account availability or Choose different times when saved times exist, and click Submit tutoring request to confirm directly.",
+          "选择“申请辅导”。访客填写必填姓名、邮箱、首选联系方式及联系信息（选择“短信”“电话”或任意标明需要电话号码的自定义方式时，须填写电话号码），再选择科目和可用时间（申请两门及以上科目时，至少须选择与科目数量相同的可用时间段），阅读政策并滚动到底部，勾选同意并签名后选择“保存并验证邮箱”。符合条件的已登录账号会以只读方式预填姓名与已验证邮箱（可选择“退出以切换其他账号”），已有可用时间时可切换“使用账号已保存的可用时间”或“重新选择时间”，并点击“提交辅导申请”直接确认。",
         ),
         screenshot: "signup",
       },
       {
-        title: t("Verify this submission", "验证本次提交"),
+        title: t("Verify this submission (guests only)", "验证本次提交（仅限访客）"),
         body: t(
-          "Enter the four-digit emailed verification code, keeping leading zeros. An existing emailed confirmation link can also be opened and explicitly confirmed. Use the code step's resend if mail is missing.",
-          "输入邮件中的四位验证码，并保留开头的零。已有确认邮件链接也可打开后明确确认。未收到邮件时使用验证码步骤中的重发操作。",
+          "If you applied while signed out, enter the four-digit emailed verification code, keeping leading zeros, or open and explicitly confirm an emailed confirmation link. Use the code step's resend if mail is missing. Verified signed-in accounts skip this step and immediately see Tutoring Request Confirmed.",
+          "未登录提交时，请输入邮件中的四位验证码（保留开头的零），或打开确认邮件链接并明确确认；未收到邮件时可使用验证码步骤中的重发操作。已完成验证的已登录账号会跳过此步骤，直接显示“辅导申请已确认”。",
         ),
       },
       {
-        title: t("Finish the shared account review", "完成统一账号确认"),
+        title: t("Finish the shared account review (guests only)", "完成统一账号确认（仅限访客）"),
         body: t(
-          "In the invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts complete normal sign-in and any two-factor check, then explicitly accept the request.",
-          "在邀请弹窗中选择“完成账号确认”。核对本次答案和已签政策，仅补充缺少的登录资料。已有账号需完成正常登录和双重验证，再明确接受本次申请。",
+          "In the guest invitation popup choose Finish account review. Review this submission's answers and signed policy; create only missing credentials. Existing accounts that submitted while signed out complete normal sign-in and any two-factor check, then explicitly accept the request.",
+          "在访客邀请弹窗中选择“完成账号确认”，核对本次答案与已签政策，仅补充缺少的登录资料。未登录提交但邮箱属于已有账号时，需完成正常登录与双重验证，再明确接受本次申请。",
         ),
         screenshot: "invitation",
         focus: t(
@@ -248,8 +252,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Check the confirmed request", "查看确认后的申请"),
         body: t(
-          "Open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. You may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.",
-          "从顶部工作区切换菜单打开“学习伙伴”→“申请”。分别查看申请确认、辅导伙伴分配和排课状态。在邀请仍有效时，可以关闭并重新打开邀请回执，无需重复邮箱验证。",
+          "Select View my requests or open Tutee → Requests from the top-bar workspace switcher. Check request confirmation separately from tutor assignment and schedule status. Guests may close and reopen the invitation receipt without repeating mailbox verification while it remains valid.",
+          "点击“查看我的申请”，或从顶部工作区切换菜单打开“学习伙伴”→“申请”。分别查看申请确认、辅导伙伴分配和排课状态。访客在邀请仍有效时，可以关闭并重新打开邀请回执，无需重复邮箱验证。",
         ),
       },
     ],
@@ -259,8 +263,12 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "The first eligible saved submission establishes queue priority; mailbox verification alone does not complete signup. A proven replacement of an existing open request preserves its original priority, assignments, attendance and original agreement while recording the new submission's consent.",
-        "首次符合条件的保存确定排队优先时间；仅验证邮箱并不代表报名完成。经验证后替换现有未结申请，会保留原优先时间、分配、出勤和原协议，同时记录新提交的同意证据。",
+        "The first eligible saved submission establishes queue priority; for signed-out visitors, mailbox verification alone does not complete signup. A proven replacement of an existing open request preserves its original priority, assignments, attendance and original agreement while recording the new submission's consent.",
+        "首次符合条件的保存确定排队优先时间；对未登录访客而言，仅验证邮箱并不代表报名完成。经验证后替换现有未结申请，会保留原优先时间、分配、出勤和原协议，同时记录新提交的同意证据。",
+      ),
+      t(
+        "Signed-in accounts that have not finished email verification or password setup are sent to Finish account setup (/onboarding/email) first. Signed-in accounts that already have an open confirmed request for the period are directed to View my requests instead of submitting again, and signed-in Viewers see a notice that submitting switches their read-only Viewer account to tutee participation.",
+        "尚未完成邮箱验证或密码设置的已登录账号会先被引导至“完成账号设置”（/onboarding/email）。本期已有已确认未结申请的已登录账号会直接看到前往“查看我的申请”的提示而无需重复提交；已登录的观察员会看到提示，说明提交后将把只读观察员账号切换为学习伙伴参与权限。",
       ),
       t(
         "A first assignment starts a fixed verification deadline (default 7 days, configurable in Program Settings). Resends, reassignment and replacement submissions do not extend it.",
@@ -290,11 +298,15 @@ export const participantArticles: HelpArticle[] = [
     sources: [
       "src/app/signup/signup-form.tsx",
       "src/app/signup/survey-verification.tsx",
+      "src/app/_components/signed-in-signup-notice.tsx",
+      "src/server/student-signup-signed-in.ts",
       "src/app/register/register-flow.tsx",
       "docs/guides/user-guide.md",
     ],
     covers: [
       "public tutee request",
+      "signed-in direct tutee request",
+      "saved account availability choice",
       "policy signature",
       "request email verification",
       "resend request code",
@@ -322,8 +334,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Enter your application", "填写申请"),
         body: t(
-          "Choose Become a Tutor. Fill required identity and contact fields, select up to three offered subjects and explain the requested qualifications, grades, AP scores or self-study experience when applicable.",
-          "选择“成为辅导伙伴”，填写必填身份和联系信息，选择最多三个开放科目，并按要求说明资质、成绩、AP分数或自学经历。",
+          "Choose Become a Tutor. Guests fill required identity and contact fields; verified signed-in accounts see their account name and email prefilled read only (with Sign out to use another account) and Start tutoring as the final stage. Select up to three offered subjects and explain the requested qualifications, grades, AP scores or self-study experience when applicable.",
+          "选择“成为辅导伙伴”。访客填写必填身份与联系信息；已完成验证的已登录账号会以只读方式预填账号姓名与邮箱（可选择“退出以切换其他账号”），最后一步显示为“开始参与辅导”。选择最多三个开放科目，并按要求说明资质、成绩、AP分数或自学经历。",
         ),
         screenshot: "tutor-signup",
       },
@@ -335,21 +347,25 @@ export const participantArticles: HelpArticle[] = [
         ),
       },
       {
-        title: t("Follow your accepted invitation", "使用获批后的邀请"),
+        title: t("Activate accepted tutor access", "启用获批的辅导权限"),
         body: t(
-          "After acceptance, use the supplied Tutor code or setup invitation, verify your email and finish shared account review. Then open the tutor workspace and check activation and current policy requirements.",
-          "获批后，使用提供的辅导伙伴邀请码或设置邀请，验证邮箱并完成统一账号确认。随后进入辅导伙伴页面，检查激活状态及当前政策要求。",
+          "After acceptance, accountless applicants redeem the emailed seven-day Tutor code at /register-account, verify their email and finish shared account review. When you applied with a verified signed-in account, tutor access is added to your existing account automatically upon acceptance with no registration code needed. Then open /dashboard to check activation, required profile fields and current policy requirements.",
+          "获批后，尚无账号的申请人请在 7 天内使用邮件中的辅导伙伴邀请码前往 /register-account 验证邮箱并完成统一账号确认；若你使用已验证的登录账号提交申请，审核通过后辅导伙伴权限会自动添加到你的现有账号，无需兑换邀请码。随后打开 /dashboard 检查激活状态、必填资料与当前政策要求。",
         ),
       },
     ],
     expected: t(
-      "A submission is recorded for review; only the later approved invitation/account workflow grants tutor access.",
-      "申请进入审核；之后获批的邀请和账号流程才会授予辅导权限。",
+      "A submission is recorded for review; only later interview acceptance grants tutor access (automatically for verified signed-in accounts or through the registration code for new accounts).",
+      "申请进入审核；之后面试获批才会授予辅导权限（已验证登录账号自动开通，新账号通过邀请码完成设置）。",
     ),
     explanation: [
       t(
         "Submitting again while the same email's application is under review preserves the original answers and does not notify the team again. Interview completion, admission and awarded interview hours are distinct evidence.",
         "同一邮箱的申请仍在审核时重复提交，会保留原答案，也不会再次通知团队。面试完成、录取决定和面试时数分别记录。",
+      ),
+      t(
+        "Signed-in accounts that still need setup are directed to /onboarding/email first. Already-active tutors see a notice to request additional subjects from /dashboard, restricted accounts or existing pending applications see their status directly, and signed-in Viewers see a notice that acceptance switches their read-only Viewer account to tutor participation.",
+        "尚未完成设置的已登录账号会先被引导至 /onboarding/email。已是活跃辅导伙伴的账号会看到前往 /dashboard 申请新增科目的提示，权限受限或已有待审申请的账号会直接显示当前状态，已登录的观察员会看到提示，说明获批后将把只读观察员账号切换为辅导伙伴参与权限。",
       ),
     ],
     troubleshooting: [
@@ -374,10 +390,12 @@ export const participantArticles: HelpArticle[] = [
     related: ["accept-invitation", "start-tutoring"],
     sources: [
       "src/app/tutor-signup/tutor-signup-form.tsx",
+      "src/app/_components/signed-in-signup-notice.tsx",
       "src/server/api/routers/application.ts",
     ],
     covers: [
       "tutor application",
+      "signed-in tutor application",
       "qualification answers",
       "closed tutor intake",
       "duplicate tutor submission",
@@ -406,23 +424,23 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Apply and verify", "申请并验证"),
         body: t(
-          "Complete Join the crew and enter the emailed verification code. This sends the application to staff; it does not create a login or Crew membership. To check an existing application later, return here and choose the Check Existing Application tab.",
-          "填写“加入巡查团队”并输入邮件验证码。此操作仅将申请送交工作人员，不会创建登录账号或巡查资格。之后如需查询已有申请，返回本页并切换至“查询已有申请”页签。",
+          "If signed out, complete Join the crew and enter the emailed verification code; this sends the application to staff without creating a login or Crew membership, and you can later return and choose the Check Existing Application tab. If already signed in with a verified account, your name and email are prefilled read only (with Sign out to use another account) and Submit crew application queues your application directly with no email code.",
+          "未登录时，请填写“加入巡查团队”并输入邮件验证码，将申请送交工作人员（不会创建登录账号或巡查资格）；之后可返回本页并切换至“查询已有申请”页签。若已使用完成验证的账号登录，系统会以只读方式预填姓名与邮箱（可选择“退出以切换其他账号”），点击“提交巡查队申请”即可直接提交，无需邮箱验证码。",
         ),
         screenshot: "crew-signup",
       },
       {
         title: t("Check an existing application", "查询现有申请"),
         body: t(
-          "On the same page, enter its email in the status-check flow and verify a fresh mailbox code. Pending and rejected applications show their status without an invitation.",
-          "在同一页面的状态查询流程中输入申请邮箱，并验证新的邮件验证码。待审核或已拒绝申请仅显示状态，不会提供邀请。",
+          "Signed-out applicants enter their email in Check Existing Application and verify a fresh mailbox code. Verified signed-in accounts see their live application status immediately on /crew-signup and can use Refresh status without email verification. Pending and rejected applications show their status without an invitation (signed-in users with a rejected application can reapply inline).",
+          "未登录申请人在“查询已有申请”流程中输入申请邮箱并验证新的邮件验证码。已完成验证的已登录账号打开 /crew-signup 即可直接查看实时申请状态，并使用“刷新状态”更新，无需邮箱验证。待审核或已拒绝申请仅显示状态、不提供邀请（已登录账号在申请被拒后可直接在页面重新提交）。",
         ),
       },
       {
         title: t("Accept approved access", "接受获批权限"),
         body: t(
-          "An approved, usable invitation opens a popup. Copy the code, optionally Email code, or continue through the prefilled account review link. Existing accounts add approved Crew access while retaining credentials and other eligible access.",
-          "获批且可用的邀请会打开弹窗。可复制邀请码、选择发送至邮箱，或通过预填链接继续账号确认。已有账号会添加获批巡查权限，并保留登录资料及其他符合条件的权限。",
+          "For signed-out status checks, an approved usable invitation opens a popup where you can Copy code, optionally Email code, or continue through the prefilled account review link. Signed-in accounts see Activate Crew access when approved and usable, opening that pre-verified receipt directly without a mailbox code. Existing accounts add approved Crew access while retaining credentials and other eligible access.",
+          "未登录查询到已获批且可用的邀请时会打开弹窗，可复制邀请码、选择发送至邮箱，或通过预填链接继续账号确认。已登录账号在获批且邀请可用时会看到“启用巡查队权限”，点击后无需邮箱验证码即可直接打开已预核验的邀请回执。已有账号会添加获批巡查权限，并保留登录资料及其他符合条件的权限。",
         ),
       },
     ],
@@ -435,23 +453,30 @@ export const participantArticles: HelpArticle[] = [
         "Repeating an under-review Crew application keeps its original answers. Checking status or verifying email never substitutes for staff approval.",
         "重复提交审核中的巡查申请会保留原答案。查询状态或验证邮箱不能代替工作人员批准。",
       ),
+      t(
+        "On /crew-signup, signed-in accounts with unfinished setup are directed to /onboarding/email, confirmed school departures link to /my-account, active or opted-out Crew members link to /patrol (opted-out members request reentry there instead of reapplying), inactive Crew accounts are told to contact Head, and signed-in Viewers see a notice that activating Crew access switches their read-only Viewer account to Crew participation.",
+        "在 /crew-signup，尚未完成设置的已登录账号会被引导至 /onboarding/email；已确认离校的账号会显示前往 /my-account 的提示；活跃或已退出的巡查成员会看到前往 /patrol 的入口（已退出成员应在巡查页面申请重新加入而无需重新提交新申请）；停用状态会提示联系负责人；已登录的观察员会看到提示，说明启用巡查队权限后将把只读观察员账号切换为巡查队参与权限。",
+      ),
     ],
     troubleshooting: [
       {
         problem: t("Approval has no usable invitation", "已获批但邀请不可用"),
         solution: t(
-          "Follow the displayed expiry, revocation or already-used guidance and contact the team. Resending or changing the email requires a new verification code.",
-          "根据页面上的过期、撤销或已使用提示操作，并联系团队。重发或修改邮箱后需要新的验证码。",
+          "Follow the displayed expiry, revocation or already-used guidance and contact the team. For signed-out lookups, resending or changing the email requires a new verification code.",
+          "根据页面上的过期、撤销或已使用提示操作，并联系团队。未登录查询时，重发或修改邮箱后需要新的验证码。",
         ),
       },
     ],
     related: ["accept-invitation", "record-patrol", "crew-membership"],
     sources: [
       "src/app/crew-signup/crew-signup-form.tsx",
+      "src/app/_components/signed-in-signup-notice.tsx",
+      "src/server/crew/signup.ts",
       "src/server/api/routers/crew.ts",
     ],
     covers: [
       "crew application",
+      "signed-in crew application and activation",
       "crew mailbox verification",
       "crew application status",
       "crew invitation retrieval",
@@ -476,8 +501,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Enter Viewer details", "填写观察员信息"),
         body: t(
-          "Choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page) and supply the requested name, affiliation and email. Verify the initial emailed code.",
-          "在首页点击“关注项目”（或在登录页选择“注册为观察员”），填写所需姓名、所属机构和邮箱，然后验证邮件中的初始验证码。",
+          "While signed out, choose Follow the Program on the homepage (or Register as a Viewer on the sign-in page), supply the requested name, affiliation and email, and verify the initial emailed code. If you are already signed in, /viewer-signup shows an existing-account notice with Return to workspace and Sign out to register a Viewer account instead of the form.",
+          "未登录时，在首页点击“关注项目”（或在登录页选择“注册为观察员”），填写所需姓名、所属机构和邮箱，然后验证邮件中的初始验证码。若当前已处于登录状态，/viewer-signup 会显示已有账号提示，提供“返回工作区”和“退出以注册观察员账号”，而不会显示注册表单。",
         ),
         screenshot: "viewer-signup",
       },
@@ -491,19 +516,19 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Read the permitted summaries", "查看允许访问的概览"),
         body: t(
-          "Open the read-only management area. If the email already belongs to an account, this public flow signs into that existing account without adding Viewer or changing its access.",
-          "进入只读管理区。如果邮箱已属于某个账号，此公开流程仅登录原账号，不会新增观察员身份或改变其权限。",
+          "Open the read-only management area. If a signed-out visitor enters an email that already belongs to an account, this public flow signs into that existing account without adding Viewer or changing its access.",
+          "进入只读管理区。如果未登录访客填写的邮箱已属于某个账号，此公开流程仅登录原账号，不会新增观察员身份或改变其权限。",
         ),
       },
     ],
     expected: t(
-      "A new eligible account receives Viewer access; an existing account keeps its established access.",
-      "符合条件的新账号获得观察员权限；已有账号保留原权限。",
+      "A new eligible account receives Viewer access; an existing account keeps its established access (and already-signed-in visitors are directed back to their workspace unless they sign out first).",
+      "符合条件的新账号获得观察员权限；已有账号保留原权限（已登录用户会看到返回工作区或先退出登录的提示）。",
     ),
     explanation: [
       t(
-        "Viewer is exclusive of participant, translation and other badges. Read-only summaries show some names and program information but hide private contact, reasons, signatures and application evidence.",
-        "观察员身份不能与参与资格、翻译或其他徽章共存。只读概览可能显示姓名及项目信息，但隐藏私人联系方式、原因、签名和申请证据。",
+        "Viewer is exclusive of participant, translation and other badges. Read-only summaries show some names and program information but hide private contact, reasons, signatures and application evidence. Signed-in Viewers who later want to participate can apply directly on /tutee-signup, /tutor-signup or /crew-signup (or use Add access with an invitation), which switches their exclusive Viewer role upon submission, acceptance or activation.",
+        "观察员身份不能与参与资格、翻译或其他徽章共存。只读概览可能显示姓名及项目信息，但隐藏私人联系方式、原因、签名和申请证据。已登录的观察员若后续希望参与项目，可直接前往 /tutee-signup、/tutor-signup 或 /crew-signup 申请（或通过“添加权限”兑换邀请码），在提交、获批或启用时自动从独占观察员身份切换为对应参与权限。",
       ),
     ],
     troubleshooting: [
@@ -522,6 +547,7 @@ export const participantArticles: HelpArticle[] = [
     ],
     covers: [
       "viewer registration",
+      "signed-in viewer notice",
       "existing account viewer login",
       "viewer email verification",
     ],
@@ -581,8 +607,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "New invitations last up to 15 minutes, subject to earlier authorization deadlines. A copied invitation in another browser needs recipient mailbox proof. Management invitations retain the higher rank, never grant Head, and participation invitations do not bypass suspension or reviewed school-return rules.",
-        "新邀请最长有效十五分钟，且受更早授权期限约束。复制到另一浏览器的邀请码需要收件人邮箱验证。管理邀请保留更高的现有职级，不能授予负责人权限；参与邀请也不能绕过停用或返校审核。",
+        "Staff-issued registration keys (Tutor admission, Crew admission, Coordinator/Admin, or staff-issued setup keys) remain valid for 7 days (maximum 10 attempts) unless used, revoked or replaced. Onscreen self-service receipt invitations (shown after Tutee signup, Viewer signup, Alumni history claim or Crew status-check verification) last up to 15 minutes (maximum 6 attempts), capped earlier if the underlying authorization or verification deadline expires first. A copied receipt invitation in another browser needs recipient mailbox proof. Management invitations retain the higher rank, never grant Head, and participation invitations do not bypass suspension or reviewed school-return rules.",
+        "工作人员签发的注册密钥（辅导伙伴录取、巡查成员录取、协调员/管理员或工作人员签发设置码）有效期为 7 天（最多尝试 10 次），直至已使用、被撤销或被替换。自助流程屏幕回执邀请码（学习伙伴报名、观察员注册、校友历史认领或巡查状态查询验证后显示的弹窗代码）最长有效 15 分钟（最多尝试 6 次），若原授权或核验期限到期更早，则以较早时间为准。复制到另一浏览器的回执邀请码需要收件人邮箱验证。管理邀请保留更高的现有职级，不能授予负责人权限；参与邀请也不能绕过停用或返校审核。",
       ),
       t(
         "An authorized participation or management addition replaces exclusive Viewer access after review. Historical access requires its separate exact-record linking confirmation.",
@@ -592,12 +618,12 @@ export const participantArticles: HelpArticle[] = [
     troubleshooting: [
       {
         problem: t(
-          "Expired, replaced or used code",
-          "邀请码已过期、被替换或已使用",
+          "Expired, replaced, revoked or used code",
+          "邀请码已过期、被替换、被撤销或已使用",
         ),
         solution: t(
-          "Return to the original application's recovery/status action or ask the issuer for a usable invitation. Do not enter the mailbox code into the invitation field.",
-          "返回原申请的恢复或状态查询操作，或请签发人提供可用邀请。不要把邮箱验证码填入邀请码框。",
+          "A staff-issued registration key stays usable for 7 days (up to 10 attempts) unless revoked or replaced, so you do not need a replacement after 15 minutes. If a 15-minute receipt invitation expired, return to the original application's recovery or status-check action; if a 7-day staff key expired, was revoked or ran out of attempts, ask the issuer for a replacement. Do not enter the blue mailbox code into the green invitation field.",
+          "工作人员签发的注册密钥在未被撤销或替换时可于 7 天内使用（最多 10 次尝试），超过 15 分钟后无需重新申请替换。若 15 分钟的屏幕回执邀请码过期，请返回原申请的恢复或状态查询操作；若 7 天工作人员密钥已过期、被撤销或达到尝试次数上限，请联系签发人补发。不要把蓝色邮箱验证码填入绿色邀请码框。",
         ),
       },
     ],
