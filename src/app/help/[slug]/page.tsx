@@ -8,10 +8,32 @@ import {
 } from "~/lib/help/screenshots";
 import { getStepFocus } from "~/lib/help/screenshot-copy";
 import { helpLocale } from "~/lib/help/types";
+import { brandingMetadata } from "~/server/branding-metadata";
 import { getHelpAccess } from "~/server/help/access";
 import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { captureDate, helpCopy } from "../copy";
 import { StepScreenshotGallery } from "../step-screenshot-gallery";
+
+/** Resolve guide metadata only after checking live role access so restricted
+ * guide titles are never disclosed to unauthorized visitors. */
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  const [{ slug }, rawLocale, access] = await Promise.all([
+    params,
+    getLocale(),
+    getHelpAccess(),
+  ]);
+  const locale = helpLocale(rawLocale);
+  const copy = helpCopy[locale];
+  const article = helpArticles.find((item) => item.slug === slug);
+  if (!article || !access.audiences.includes(article.audience)) {
+    return brandingMetadata(copy.title);
+  }
+  return brandingMetadata(`${article.title[locale]} · ${copy.title}`);
+}
 
 /** The page guard runs before article text, related links or screenshots render.
  * An unavailable article is indistinguishable from an unknown slug. */

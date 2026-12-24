@@ -8,10 +8,57 @@ import {
   stepForCaptureView,
 } from "~/lib/help/screenshots";
 import { helpLocale } from "~/lib/help/types";
+import { brandingMetadata } from "~/server/branding-metadata";
 import { getHelpAccess } from "~/server/help/access";
 import { AnnotatedScreenshot } from "../../../annotated-screenshot";
 import { helpCopy } from "../../../copy";
 import { annotationLabels } from "../../../screenshot-annotations";
+
+/** Gate full-screenshot titles behind the same article, step, view and capture
+ * checks so restricted guide or step names are never leaked. */
+export async function generateMetadata({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string; step: string }>;
+  searchParams?: Promise<{ view?: string | string[] }>;
+}) {
+  const [requested, rawLocale, access, query] = await Promise.all([
+    params,
+    getLocale(),
+    getHelpAccess(),
+    searchParams ?? Promise.resolve({} as { view?: string | string[] }),
+  ]);
+  const locale = helpLocale(rawLocale);
+  const article = helpArticles.find((item) => item.slug === requested.slug);
+  if (!article || !access.audiences.includes(article.audience)) {
+    return brandingMetadata(helpCopy[locale].title);
+  }
+  if (!/^[1-9]\d*$/.test(requested.step)) {
+    return brandingMetadata(helpCopy[locale].title);
+  }
+  const stepNumber = Number(requested.step);
+  if (!Number.isSafeInteger(stepNumber) || stepNumber > article.steps.length) {
+    return brandingMetadata(helpCopy[locale].title);
+  }
+  const step = article.steps[stepNumber - 1]!;
+  const viewNumber =
+    query.view === undefined
+      ? 1
+      : typeof query.view === "string" && /^[1-9]\d*$/.test(query.view)
+        ? Number(query.view)
+        : Number.NaN;
+  if (!Number.isSafeInteger(viewNumber)) {
+    return brandingMetadata(helpCopy[locale].title);
+  }
+  const selected = getStepCaptureViews(step).find(
+    (view) => view.view === viewNumber,
+  );
+  if (!selected || !getHelpScreenshot(selected.id, locale)) {
+    return brandingMetadata(helpCopy[locale].title);
+  }
+  return brandingMetadata(`${step.title[locale]} · ${article.title[locale]}`);
+}
 
 /** Resolve the live article allowlist before returning a full-size image view.
  * The underlying unchanged JPEG also retains its separate protected route. */

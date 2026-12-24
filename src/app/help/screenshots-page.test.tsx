@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { APP_TITLE } from "~/lib/branding";
 import type * as ScreenshotsModule from "~/lib/help/screenshots";
 import type { HelpArticle, HelpAudience } from "~/lib/help/types";
-import HelpStepScreenshotPage from "./[slug]/screenshots/[step]/page";
+import HelpStepScreenshotPage, {
+  generateMetadata as generateHelpScreenshotMetadata,
+} from "./[slug]/screenshots/[step]/page";
 
 const mock = vi.hoisted(() => ({
   locale: "en",
   audiences: ["staff"] as HelpAudience[],
   screenshot: vi.fn(),
   access: vi.fn(),
+  connection: vi.fn(async () => undefined),
 }));
+vi.mock("next/server", () => ({ connection: mock.connection }));
 vi.mock("next-intl/server", () => ({ getLocale: async () => mock.locale }));
 vi.mock("next/navigation", () => ({
   notFound: () => {
@@ -26,16 +31,18 @@ vi.mock("~/server/help/access", () => ({
 }));
 vi.mock("~/lib/help/catalogue", () => {
   const text = { en: "Staff evidence", zh: "工作人员证据" };
+  const articleTitle = { en: "Staff review guide", zh: "工作人员审核指南" };
+  const stepTitle = { en: "Inspect staff evidence", zh: "检查工作人员证据" };
   const article: HelpArticle = {
     slug: "staff-guide",
     audience: "staff",
     route: "/admin",
-    title: text,
+    title: articleTitle,
     summary: text,
     prerequisites: [text],
     steps: [
       {
-        title: text,
+        title: stepTitle,
         body: text,
         screenshot: "staff-state",
         supplementaryScreenshots: ["staff-detail"],
@@ -198,3 +205,71 @@ it("selects only the authorized step's supplementary frame and its own labels", 
   ).rejects.toThrow("NOT_FOUND");
   expect(mock.screenshot).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ["en", "Inspect staff evidence", "Staff review guide", "Help Center"],
+  ["zh", "检查工作人员证据", "工作人员审核指南", "帮助中心"],
+  ["de", "Inspect staff evidence", "Staff review guide", "Help Center"],
+] as const)(
+  "generates localized screenshot metadata only for authorized valid steps and views in %s",
+  async (locale, stepTitle, articleTitle, fallbackHelpTitle) => {
+    mock.locale = locale;
+    const allowed = await generateHelpScreenshotMetadata({
+      params: Promise.resolve({ slug: "staff-guide", step: "1" }),
+    });
+    expect(mock.connection).toHaveBeenCalledTimes(1);
+    expect(allowed.title).toBe(
+      `${stepTitle} · ${articleTitle} · ${APP_TITLE}`,
+    );
+
+    // Valid supplementary view resolves its own capture and keeps the localized title.
+    mock.screenshot.mockClear();
+    const supplementary = await generateHelpScreenshotMetadata({
+      params: Promise.resolve({ slug: "staff-guide", step: "1" }),
+      searchParams: Promise.resolve({ view: "2" }),
+    });
+    expect(mock.screenshot).toHaveBeenCalledWith(
+      "staff-detail",
+      locale === "zh" ? "zh" : "en",
+    );
+    expect(supplementary.title).toBe(
+      `${stepTitle} · ${articleTitle} · ${APP_TITLE}`,
+    );
+
+    mock.screenshot.mockClear();
+    mock.audiences = ["public"];
+    const denied = await generateHelpScreenshotMetadata({
+      params: Promise.resolve({ slug: "staff-guide", step: "1" }),
+    });
+    expect(denied.title).toBe(`${fallbackHelpTitle} · ${APP_TITLE}`);
+    const deniedTitle = typeof denied.title === "string" ? denied.title : "";
+    expect(deniedTitle).not.toContain(stepTitle);
+    expect(deniedTitle).not.toContain(articleTitle);
+    expect(mock.screenshot).not.toHaveBeenCalled();
+
+    mock.audiences = ["staff"];
+    const badStep = await generateHelpScreenshotMetadata({
+      params: Promise.resolve({ slug: "staff-guide", step: "2" }),
+    });
+    expect(badStep.title).toBe(`${fallbackHelpTitle} · ${APP_TITLE}`);
+    expect(mock.screenshot).not.toHaveBeenCalled();
+
+    for (const badView of ["99", ["1", "2"]]) {
+      const invalidView = await generateHelpScreenshotMetadata({
+        params: Promise.resolve({ slug: "staff-guide", step: "1" }),
+        searchParams: Promise.resolve({ view: badView }),
+      });
+      expect(invalidView.title).toBe(`${fallbackHelpTitle} · ${APP_TITLE}`);
+      expect(mock.screenshot).not.toHaveBeenCalled();
+    }
+
+    mock.screenshot.mockReturnValueOnce(undefined);
+    const missingCapture = await generateHelpScreenshotMetadata({
+      params: Promise.resolve({ slug: "staff-guide", step: "1" }),
+    });
+    expect(missingCapture.title).toBe(`${fallbackHelpTitle} · ${APP_TITLE}`);
+    expect(
+      typeof missingCapture.title === "string" ? missingCapture.title : "",
+    ).not.toContain(stepTitle);
+  },
+);
