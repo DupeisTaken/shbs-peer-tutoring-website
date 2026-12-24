@@ -88,6 +88,14 @@ const descriptions = {
     "This tutoring session was cancelled. Your regular weekly schedule is unchanged—view the details on the website.",
     "本次辅导已取消，你的每周常规安排不受影响。请在网站查看详情。",
   ],
+  reschedule_cancelled: [
+    "This reschedule request was declined on the final offer, so this scheduled tutoring session was cancelled. Your regular weekly schedule is unchanged—view the details on the website.",
+    "本次改期请求的最终提议已被拒绝，原定辅导已取消。你的每周常规安排不受影响，请在网站查看详情。",
+  ],
+  extra_request_cancelled: [
+    "This extra tutoring session request was declined, so no extra session was scheduled. Your regular tutoring schedule is unchanged—view your current schedule on the website.",
+    "本次额外辅导请求已被拒绝，未安排额外辅导。你的常规辅导安排不受影响，请在网站查看当前安排。",
+  ],
   expired: [
     "This schedule request expired before everyone agreed. Any confirmed session keeps its original time.",
     "时间请求在达成一致前已过期，已确认的辅导保留原定时间。",
@@ -158,6 +166,11 @@ const subjects: Record<keyof typeof descriptions, { en: string; zh: string }> =
       zh: "小组辅导已拆分",
     },
     cancelled: { en: "Session Cancelled", zh: "辅导已取消" },
+    reschedule_cancelled: { en: "Session Cancelled", zh: "辅导已取消" },
+    extra_request_cancelled: {
+      en: "Extra Session Not Scheduled",
+      zh: "额外辅导未安排",
+    },
     expired: {
       en: "Time Request Expired",
       zh: "辅导时间请求已过期",
@@ -173,13 +186,15 @@ const subjects: Record<keyof typeof descriptions, { en: string; zh: string }> =
   };
 
 type SafeContext = {
-  kind?: "CANCEL";
+  kind?: "CANCEL" | "RESCHEDULE" | "EXTRA";
   subjectLabel?: string;
   roomLabel?: string;
   online?: boolean;
   startsAt?: string;
   endsAt?: string;
   originalStartsAt?: string;
+  proposedStartsAt?: string;
+  proposedEndsAt?: string;
   timeZone?: string;
   stage?: "A" | "B" | "C";
   isActionable?: boolean;
@@ -204,7 +219,13 @@ export function sessionNoticeContext(input: unknown): SafeContext {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const source = input as Record<string, unknown>;
   const result: SafeContext = {};
-  if (source.kind === "CANCEL") result.kind = "CANCEL";
+  if (
+    source.kind === "CANCEL" ||
+    source.kind === "RESCHEDULE" ||
+    source.kind === "EXTRA"
+  ) {
+    result.kind = source.kind;
+  }
   for (const [key, max] of [
     ["subjectLabel", 200],
     ["roomLabel", 120],
@@ -222,7 +243,13 @@ export function sessionNoticeContext(input: unknown): SafeContext {
       result[key] = value.trim();
   }
   if (typeof source.online === "boolean") result.online = source.online;
-  for (const key of ["startsAt", "endsAt", "originalStartsAt"] as const) {
+  for (const key of [
+    "startsAt",
+    "endsAt",
+    "originalStartsAt",
+    "proposedStartsAt",
+    "proposedEndsAt",
+  ] as const) {
     const value = source[key];
     if (
       typeof value === "string" &&
@@ -288,17 +315,21 @@ export function sessionPlanningNoticeCopy(
   const effectiveWindowHours =
     safe.responseWindowHours ??
     normalizeResponseWindowHours(responseWindowHours);
-  const cancellationEvent =
+  const resolvedEvent =
     safe.kind === "CANCEL" &&
     ["proposed", "response_accepted", "response_autoaccepted"].includes(event)
       ? `cancellation_${event}`
-      : event;
+      : event === "cancelled" && safe.kind === "EXTRA"
+        ? "extra_request_cancelled"
+        : event === "cancelled" && safe.kind === "RESCHEDULE"
+          ? "reschedule_cancelled"
+          : event;
   const known = Object.prototype.hasOwnProperty.call(
     descriptions,
-    cancellationEvent,
+    resolvedEvent,
   );
   const key = known
-    ? (cancellationEvent as keyof typeof descriptions)
+    ? (resolvedEvent as keyof typeof descriptions)
     : "stale";
   const rawCopy = descriptions[key];
   const copy =
@@ -409,6 +440,17 @@ export function sessionPlanningNoticeCopy(
   const confirmed = ["accepted", "autoaccepted", "schedule_updated"].includes(
     key,
   );
+  // Legacy stage-3 RESCHEDULE cancellation rows stored the rejected offer in
+  // `startsAt`/`endsAt` and the cancelled original session start in `originalStartsAt`.
+  // Never label that unaccepted offer as a cancelled appointment.
+  const legacyRescheduleCancelled =
+    key === "reschedule_cancelled" &&
+    !safe.proposedStartsAt &&
+    Boolean(
+      safe.originalStartsAt &&
+        safe.startsAt &&
+        safe.originalStartsAt !== safe.startsAt,
+    );
   const timeLabel: readonly [string, string] = obsolete
     ? confirmed
       ? ["Earlier confirmed time", "此前确认时间"]
@@ -419,11 +461,21 @@ export function sessionPlanningNoticeCopy(
         ? ["Confirmed time", "确认时间"]
         : key === "suggestion"
           ? ["Suggested time", "建议时间"]
-          : key === "cancelled"
-            ? ["Cancelled session time", "已取消辅导时间"]
-            : key === "expired" || key === "stale"
-              ? ["Earlier proposed time", "此前提议时间"]
-              : ["Proposed time", "提议时间"];
+          : key === "extra_request_cancelled" || legacyRescheduleCancelled
+            ? ["Proposed time", "提议时间"]
+            : key === "cancelled" || key === "reschedule_cancelled"
+              ? ["Cancelled session time", "已取消辅导时间"]
+              : key === "expired" || key === "stale"
+                ? ["Earlier proposed time", "此前提议时间"]
+                : ["Proposed time", "提议时间"];
+  if (legacyRescheduleCancelled && safe.originalStartsAt && safe.timeZone) {
+    details.push(
+      t(
+        `Cancelled session start: ${range(safe.originalStartsAt, undefined, language)}`,
+        `已取消辅导开始时间：${range(safe.originalStartsAt, undefined, language)}`,
+      ),
+    );
+  }
   if (safe.startsAt && safe.timeZone) {
     details.push(
       t(
@@ -433,6 +485,24 @@ export function sessionPlanningNoticeCopy(
     );
   }
   if (
+    key === "reschedule_cancelled" &&
+    safe.proposedStartsAt &&
+    safe.timeZone &&
+    safe.proposedStartsAt !== safe.startsAt
+  ) {
+    const proposedLabel: readonly [string, string] = obsolete
+      ? ["Earlier proposed time", "此前提议时间"]
+      : ["Proposed time", "提议时间"];
+    details.push(
+      t(
+        `${proposedLabel[0]}: ${range(safe.proposedStartsAt, safe.proposedEndsAt, language)}`,
+        `${proposedLabel[1]}：${range(safe.proposedStartsAt, safe.proposedEndsAt, language)}`,
+      ),
+    );
+  }
+  if (
+    !legacyRescheduleCancelled &&
+    key !== "extra_request_cancelled" &&
     safe.originalStartsAt &&
     safe.timeZone &&
     safe.originalStartsAt !== safe.startsAt
@@ -443,7 +513,10 @@ export function sessionPlanningNoticeCopy(
         `原开始时间：${range(safe.originalStartsAt, undefined, language)}`,
       ),
     );
-  if (safe.timeZone && (safe.startsAt || safe.originalStartsAt))
+  if (
+    safe.timeZone &&
+    (safe.startsAt || safe.originalStartsAt || safe.proposedStartsAt)
+  )
     details.push(t(`Time zone: ${safe.timeZone}`, `时区：${safe.timeZone}`));
   if (safe.online) details.push(t("Location: Online", "地点：线上"));
   else if (safe.roomLabel)
@@ -491,7 +564,7 @@ export function sessionPlanningNoticeCopy(
       eyebrow: t("SESSION UPDATE", "辅导安排通知"),
       action: {
         label:
-          obsolete || pauseRange
+          obsolete || pauseRange || key === "extra_request_cancelled"
             ? t("View current schedule", "查看当前安排")
             : safe.isActionable
               ? safe.kind === "CANCEL"

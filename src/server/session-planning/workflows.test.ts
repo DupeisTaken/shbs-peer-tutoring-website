@@ -26,6 +26,7 @@ import { plannedWindow, SESSION_REFRESH_BOUNDARY_ERROR, type PlanningTime } from
 import { schoolCalendarRangeDates } from "~/lib/school-calendar";
 import { assertNoPublishedTuteeDeletion } from "./deletion-guards";
 import { sessionCalendarFeed } from "~/server/session-planning-calendar";
+import { sessionPlanningNoticeCopy } from "~/server/session-planning-notice-copy";
 import { readPairingGroups, savePairingGroups } from "~/server/pairing-groups";
 import {
   ensureSessionPlanningWindow,
@@ -4985,5 +4986,204 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
       slotId: monSlot.id,
     });
     expect(afterCutoff.scheduleEffectiveFrom).toBe("2026-11-09");
+  });
+
+  it("drops obsolete suggestions from the tutor agenda after a group split while preserving the server version check (#1504)", async () => {
+    const original = await source();
+    expect(original.version).toBe(1);
+
+    // Learner B suggests November 4 while the two-person cohort is at version 1.
+    const suggestion = await suggestSessionTime(db, two, {
+      cohortId: original.id,
+      expectedVersion: original.version,
+      clientKey: randomUUID(),
+      ...time("2026-11-04"),
+    });
+    const beforeSplitAgenda = await readSessionAgenda(db, tutor, "tutor", now);
+    expect(beforeSplitAgenda.suggestions.map((s) => s.id)).toContain(
+      suggestion.id,
+    );
+
+    // Move learner A alone to November 3 and have A accept; source cohort advances to version 2.
+    const moveA = await proposeSession(db, tutor, {
+      cohortId: original.id,
+      expectedVersion: original.version,
+      clientKey: randomUUID(),
+      scope: "ONE",
+      tuteeId: "planning-one",
+      kind: "RESCHEDULE",
+      ...time("2026-11-03"),
+    });
+    await respond(moveA.id, one, "ACCEPT");
+
+    const updatedSource = await db.sessionPlanCohort.findUniqueOrThrow({
+      where: { id: original.id },
+    });
+    expect(updatedSource.version).toBe(2);
+
+    // Tutor agenda must exclude B's obsolete v1 suggestion.
+    const afterSplitAgenda = await readSessionAgenda(db, tutor, "tutor", now);
+    expect(afterSplitAgenda.suggestions.map((s) => s.id)).not.toContain(
+      suggestion.id,
+    );
+
+    // Server version check must still reject direct attempts to reuse the obsolete suggestion.
+    await expect(
+      proposeSession(db, tutor, {
+        cohortId: original.id,
+        expectedVersion: updatedSource.version,
+        clientKey: randomUUID(),
+        scope: "ONE",
+        tuteeId: "planning-two",
+        kind: "RESCHEDULE",
+        suggestionId: suggestion.id,
+        ...time("2026-11-04"),
+      }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "The suggestion changed or does not exactly match this proposal.",
+    });
+  });
+
+  it("distinguishes stage-3 RESCHEDULE cancellations from rejected EXTRA requests in stored SessionNotices (#1505)", async () => {
+    // 1) EXTRA: propose Nov 3, counter Nov 4, counter Nov 5, reject final offer -> Nov 2 regular session untouched.
+    const extraReq = await propose("ONE", "EXTRA", "2026-11-03");
+    await respond(extraReq.id, one, "REJECT", time("2026-11-04"));
+    await respond(extraReq.id, tutor, "REJECT", time("2026-11-05"));
+    await respond(extraReq.id, one, "REJECT");
+
+    const extraCancelNotice = await db.sessionNotice.findFirstOrThrow({
+      where: {
+        requestId: extraReq.id,
+        event: "cancelled",
+        recipientUserId: one.id,
+      },
+    });
+    for (const locale of ["en", "zh"] as const) {
+      const rendered = sessionPlanningNoticeCopy(
+        extraCancelNotice.event,
+        extraCancelNotice.context,
+        false,
+        locale,
+      );
+      expect(rendered.subject).toBe(
+        locale === "en" ? "Extra Session Not Scheduled" : "额外辅导未安排",
+      );
+      expect(rendered.text).toContain(
+        locale === "en"
+          ? "Proposed time: November 5, 2026, 3:00 PM–3:45 PM"
+          : "提议时间：2026年11月5日 15:00–15:45",
+      );
+      expect(rendered.text).not.toContain(
+        locale === "en" ? "Cancelled session time:" : "已取消辅导时间：",
+      );
+      expect(rendered.text).not.toContain(
+        locale === "en" ? "Original start:" : "原开始时间：",
+      );
+    }
+
+    // 2) Genuine agreed extra-session cancellation (kind: "CANCEL") stays a cancelled session.
+    // Run before the stage-3 RESCHEDULE cancellation so planning-one is still SCHEDULED on source().
+    const agreedExtra = await propose("ONE", "EXTRA", "2026-11-06");
+    await respond(agreedExtra.id, one, "ACCEPT");
+    const extraCohort = await db.sessionPlanCohort.findFirstOrThrow({
+      where: { date: "2026-11-06", plan: { kind: "EXTRA" } },
+    });
+    const cancelExtraReq = await proposeSessionCancellation(db, tutor, {
+      cohortId: extraCohort.id,
+      expectedVersion: extraCohort.version,
+      clientKey: randomUUID(),
+      scope: "ONE",
+      tuteeId: "planning-one",
+    });
+    await respond(cancelExtraReq.id, one, "ACCEPT");
+    const agreedCancelNotice = await db.sessionNotice.findFirstOrThrow({
+      where: {
+        requestId: cancelExtraReq.id,
+        event: "cancelled",
+        recipientUserId: one.id,
+      },
+    });
+    for (const locale of ["en", "zh"] as const) {
+      const rendered = sessionPlanningNoticeCopy(
+        agreedCancelNotice.event,
+        agreedCancelNotice.context,
+        false,
+        locale,
+      );
+      expect(rendered.subject).toBe(
+        locale === "en" ? "Session Cancelled" : "辅导已取消",
+      );
+      expect(rendered.text).toContain(
+        locale === "en"
+          ? "Cancelled session time: November 6, 2026, 3:00 PM–3:45 PM"
+          : "已取消辅导时间：2026年11月6日 15:00–15:45",
+      );
+    }
+
+    // 3) RESCHEDULE: propose Nov 3, counter Nov 4, counter Nov 5, reject final offer -> Nov 2 commitment cancelled.
+    const reschedReq = await propose("ONE", "RESCHEDULE", "2026-11-03");
+    await respond(reschedReq.id, one, "REJECT", time("2026-11-04"));
+    await respond(reschedReq.id, tutor, "REJECT", time("2026-11-05"));
+    await respond(reschedReq.id, one, "REJECT");
+
+    const reschedCancelNotice = await db.sessionNotice.findFirstOrThrow({
+      where: {
+        requestId: reschedReq.id,
+        event: "cancelled",
+        recipientUserId: one.id,
+      },
+    });
+    for (const locale of ["en", "zh"] as const) {
+      const rendered = sessionPlanningNoticeCopy(
+        reschedCancelNotice.event,
+        reschedCancelNotice.context,
+        false,
+        locale,
+      );
+      expect(rendered.subject).toBe(
+        locale === "en" ? "Session Cancelled" : "辅导已取消",
+      );
+      expect(rendered.text).toContain(
+        locale === "en"
+          ? "Cancelled session time: November 2, 2026, 3:00 PM–3:45 PM"
+          : "已取消辅导时间：2026年11月2日 15:00–15:45",
+      );
+      expect(rendered.text).toContain(
+        locale === "en"
+          ? "Proposed time: November 5, 2026, 3:00 PM–3:45 PM"
+          : "提议时间：2026年11月5日 15:00–15:45",
+      );
+      expect(rendered.text).not.toContain(
+        locale === "en"
+          ? "Cancelled session time: November 5"
+          : "已取消辅导时间：2026年11月5日",
+      );
+    }
+  });
+
+  it("exposes canRequestSplit to the counterproposing tutee whose own response is ACCEPTED (#1514)", async () => {
+    const groupReq = await propose("ALL", "RESCHEDULE", "2026-11-03");
+    await respond(groupReq.id, one, "REJECT", time("2026-11-04"));
+
+    const tuteeAgenda = await readSessionAgenda(db, one, "tutee", now);
+    const reqView = tuteeAgenda.requests.find((r) => r.id === groupReq.id);
+    expect(reqView).toMatchObject({
+      status: "PENDING",
+      scope: "ALL",
+      kind: "RESCHEDULE",
+      currentOffer: {
+        canReject: false,
+        canRequestSplit: true,
+        myResponse: { state: "ACCEPTED" },
+      },
+    });
+
+    await requestSeparateSession(db, one, {
+      requestId: groupReq.id,
+      expectedVersion: reqView!.version,
+      clientKey: randomUUID(),
+    });
+    expect((await read(groupReq.id)).status).toBe("SPLIT_REQUESTED");
   });
 });

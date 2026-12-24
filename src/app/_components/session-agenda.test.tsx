@@ -3895,3 +3895,232 @@ it("does not keep a stale cached history entry visible in Upcoming after live ag
   );
   expect(screen.queryByText("Stale Overdue Cached Session")).toBeNull();
 });
+
+it("shows Request separate rescheduling to a tutee whose counteroffer is already ACCEPTED on a pending group request (#1514)", async () => {
+  const myAcceptedResponse = {
+    id: "resp-me",
+    actorKey: "tutee:me",
+    name: "Counterproposing Learner",
+    state: "ACCEPTED" as const,
+    deadline: null,
+    deliveredAt: new Date("2099-01-01T07:00:00Z"),
+    acceptedBy: "AUTHOR",
+    isMe: true,
+  };
+  const peerPendingResponse = {
+    id: "resp-peer",
+    actorKey: "tutee:peer",
+    name: "Waiting Peer",
+    state: "PENDING" as const,
+    deadline: new Date("2099-01-02T07:00:00Z"),
+    deliveredAt: new Date("2099-01-01T07:00:00Z"),
+    acceptedBy: null,
+    isMe: false,
+  };
+  state.data!.requests = [
+    {
+      id: "group-counter-req",
+      version: 2,
+      planId: "plan-synthetic",
+      cohortId: "cohort-synthetic",
+      kind: "RESCHEDULE",
+      scope: "ALL",
+      status: "PENDING",
+      stage: 1,
+      participantIds: ["me", "peer"],
+      currentOffer: {
+        id: "offer-2",
+        date: "2099-01-04",
+        startMin: 900,
+        endMin: 945,
+        roomId: null,
+        online: true,
+        startsAt: new Date("2099-01-04T07:00:00Z"),
+        endsAt: new Date("2099-01-04T07:45:00Z"),
+        cutoffAt: new Date("2099-01-03T07:00:00Z"),
+        schoolClosed: false,
+        requiresExplicitAcceptance: false,
+        responses: [myAcceptedResponse, peerPendingResponse],
+        myResponse: myAcceptedResponse,
+        canReject: false,
+        canRequestSplit: true,
+      },
+    },
+    {
+      id: "cancel-req",
+      version: 1,
+      planId: "plan-synthetic",
+      cohortId: "cohort-synthetic",
+      kind: "CANCEL",
+      scope: "ALL",
+      status: "PENDING",
+      stage: 1,
+      participantIds: ["me", "peer"],
+      currentOffer: {
+        id: "offer-cancel",
+        date: "2099-01-05",
+        startMin: 900,
+        endMin: 945,
+        roomId: null,
+        online: true,
+        startsAt: new Date("2099-01-05T07:00:00Z"),
+        endsAt: new Date("2099-01-05T07:45:00Z"),
+        cutoffAt: new Date("2099-01-04T07:00:00Z"),
+        schoolClosed: false,
+        requiresExplicitAcceptance: false,
+        responses: [myAcceptedResponse, peerPendingResponse],
+        myResponse: myAcceptedResponse,
+        canReject: false,
+        canRequestSplit: true,
+      },
+    },
+    {
+      id: "completed-req",
+      version: 4,
+      planId: "plan-synthetic",
+      cohortId: "cohort-synthetic",
+      kind: "RESCHEDULE",
+      scope: "ALL",
+      status: "ACCEPTED",
+      stage: 1,
+      participantIds: ["me", "peer"],
+      currentOffer: {
+        id: "offer-done",
+        date: "2099-01-06",
+        startMin: 900,
+        endMin: 945,
+        roomId: null,
+        online: true,
+        startsAt: new Date("2099-01-06T07:00:00Z"),
+        endsAt: new Date("2099-01-06T07:45:00Z"),
+        cutoffAt: new Date("2099-01-05T07:00:00Z"),
+        schoolClosed: false,
+        requiresExplicitAcceptance: false,
+        responses: [myAcceptedResponse],
+        myResponse: myAcceptedResponse,
+        canReject: false,
+        canRequestSplit: true,
+      },
+    },
+  ];
+
+  show("tutee");
+
+  const splitButtons = screen.getAllByRole("button", {
+    name: messages.requestSeparate,
+  });
+  expect(splitButtons).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: messages.accept })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: messages.alternative }),
+  ).toBeNull();
+
+  fireEvent.click(splitButtons[0]!);
+  expect(state.split).not.toHaveBeenCalled();
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.requestSeparate,
+      }),
+    );
+  });
+  expect(state.split).toHaveBeenCalledOnce();
+  expect(state.split.mock.calls[0]?.[0]).toMatchObject({
+    requestId: "group-counter-req",
+    expectedVersion: 2,
+  });
+});
+
+it("hides obsolete suggestions whose source version no longer matches the cohort and closes a stale Formalize editor on Reload (#1504)", async () => {
+  const cohort = state.data!.cohorts[0]!;
+  state.data!.cohorts = [
+    {
+      ...cohort,
+      version: 2,
+      date: "2099-01-02",
+      startsAt: new Date("2099-01-02T07:00:00Z"),
+      endsAt: new Date("2099-01-02T07:45:00Z"),
+    },
+  ];
+  state.data!.suggestions = [
+    {
+      id: "stale-suggestion",
+      planId: cohort.planId,
+      cohortId: cohort.id,
+      tuteeId: cohort.tutees[0]!.id,
+      date: "2099-01-04",
+      startMin: 900,
+      roomId: null,
+      online: true,
+      version: 1,
+      sourceVersion: 1,
+      tuteeName: cohort.tutees[0]!.name,
+    },
+  ];
+
+  show("tutor");
+  expect(screen.queryByRole("button", { name: messages.formalize })).toBeNull();
+  expect(screen.queryByText(messages.suggestions)).toBeNull();
+});
+
+it("closes a stale Formalize dialog on Reload when a concurrent group split removes the suggestion (#1504)", async () => {
+  const cohort = state.data!.cohorts[0]!;
+  const futureCohort = {
+    ...cohort,
+    version: 1,
+    date: "2099-01-02",
+    startsAt: new Date("2099-01-02T07:00:00Z"),
+    endsAt: new Date("2099-01-02T07:45:00Z"),
+  };
+  state.data!.cohorts = [futureCohort];
+  state.data!.suggestions = [
+    {
+      id: "valid-then-stale-suggestion",
+      planId: cohort.planId,
+      cohortId: cohort.id,
+      tuteeId: cohort.tutees[0]!.id,
+      date: "2099-01-04",
+      startMin: 900,
+      roomId: null,
+      online: true,
+      version: 1,
+      sourceVersion: 1,
+      tuteeName: cohort.tutees[0]!.name,
+    },
+  ];
+  state.propose.mockRejectedValueOnce({
+    data: { code: "CONFLICT" },
+    message: "The suggestion changed or does not exactly match this proposal.",
+  });
+  state.refetch.mockImplementationOnce(async () => {
+    state.data = {
+      ...state.data!,
+      cohorts: [{ ...futureCohort, version: 2 }],
+      suggestions: [],
+    };
+    return { data: state.data };
+  });
+
+  show("tutor");
+  fireEvent.click(screen.getByRole("button", { name: messages.formalize }));
+  const dialog = screen.getByRole("dialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.sendProposal,
+      }),
+    );
+  });
+  const reloadButton = within(screen.getByRole("dialog")).getByRole("button", {
+    name: messages.reload,
+  });
+  await act(async () => {
+    fireEvent.click(reloadButton);
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

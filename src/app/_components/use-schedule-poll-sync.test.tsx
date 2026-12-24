@@ -15,8 +15,14 @@ const mocks = vi.hoisted(() => ({
   invalidateAgenda: vi.fn(),
   invalidateHistory: vi.fn(),
   invalidateCalendar: vi.fn(),
+  invalidateProgramCalendar: vi.fn(),
   invalidateInterviews: vi.fn(),
+  invalidateTutorInterviews: vi.fn(),
   invalidateMeetings: vi.fn(),
+  invalidateMeetingDetail: vi.fn(),
+  invalidateTutorMeetings: vi.fn(),
+  invalidateTutorMeetingPeriods: vi.fn(),
+  invalidateTutorMeetingRecords: vi.fn(),
 }));
 
 vi.mock("~/trpc/react", () => ({
@@ -28,10 +34,18 @@ vi.mock("~/trpc/react", () => ({
       },
       program: {
         schoolCalendar: { invalidate: mocks.invalidateCalendar },
+        calendar: { invalidate: mocks.invalidateProgramCalendar },
       },
       personalSchedule: {
         interviews: { invalidate: mocks.invalidateInterviews },
         meetings: { invalidate: mocks.invalidateMeetings },
+        meetingDetail: { invalidate: mocks.invalidateMeetingDetail },
+      },
+      tutor: {
+        myInterviews: { invalidate: mocks.invalidateTutorInterviews },
+        myMeetings: { invalidate: mocks.invalidateTutorMeetings },
+        meetingPeriods: { invalidate: mocks.invalidateTutorMeetingPeriods },
+        meetingRecords: { invalidate: mocks.invalidateTutorMeetingRecords },
       },
     }),
   },
@@ -722,6 +736,479 @@ describe("useSchedulePollSync (ETag 304, adaptive backoff, cross-tab sync)", () 
     // Bounded retry fires even though SSE is still live, and applies the remote change.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(SSE_POLL_RETRY_BASE_MS);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconciles missed changes after a brief visibility hide and SSE reconnect without duplicate polls (#1484)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c1", i: "i1", m: "m1" }, '"etag-1"'),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c1", i: "i1", m: "m2" }, '"etag-2"'),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "visibilityState",
+    );
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+
+    try {
+      render(
+        <Harness
+          role="tutor"
+          includeRecurringSchedule
+          includeInterviews
+          includeMeetings
+        />,
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(sources).toHaveLength(1);
+
+      await act(async () => {
+        sources[0]!.emit("ready");
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Hide the tab for 10 seconds (well under the 60s fingerprint interval).
+      await act(async () => {
+        visibility = "hidden";
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(sources[0]!.close).toHaveBeenCalledTimes(1);
+
+      // Restore visibility (with back-to-back focus event like real browsers),
+      // then deliver ready + 18 healthy heartbeats 50 seconds apart (15 minutes).
+      await act(async () => {
+        visibility = "visible";
+        document.dispatchEvent(new Event("visibilitychange"));
+        window.dispatchEvent(new Event("focus"));
+        sources[1]?.emit("ready");
+        await vi.advanceTimersByTimeAsync(0);
+        for (let i = 0; i < 18; i++) {
+          await vi.advanceTimersByTimeAsync(50_000);
+          sources[1]?.emit("heartbeat");
+        }
+      });
+
+      // Exactly one catch-up poll reconciles the missed meeting change; no duplicate poll!
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mocks.invalidateMeetings).toHaveBeenCalledTimes(1);
+      expect(mocks.invalidateTutorMeetings).toHaveBeenCalledTimes(1);
+      expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+      expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
+    } finally {
+      if (visibilityDescriptor) {
+        Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+      } else {
+        delete (document as { visibilityState?: unknown }).visibilityState;
+      }
+    }
+  });
+
+  it("reconciles missed changes after a brief SSE transport error and reconnect (#1484)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    render(<Harness role="tutor" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      sources[0]!.emit("ready");
+    });
+
+    // Brief transport error after 10s; reconnect happens at 30s before the 60s fallback poll.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      sources[0]!.onerror?.();
+      await vi.advanceTimersByTimeAsync(30_000);
+      sources[1]?.emit("ready");
+      await vi.advanceTimersByTimeAsync(0);
+      for (let i = 0; i < 6; i++) {
+        await vi.advanceTimersByTimeAsync(50_000);
+        sources[1]?.emit("heartbeat");
+      }
+    });
+
+    expect(sources).toHaveLength(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateCalendar).not.toHaveBeenCalled();
+  });
+
+  it("invalidates sibling tutor dashboard task readers and program calendar notices on changed fingerprints (#1497)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c1", i: "i1", m: "m1" }, '"etag-1"'),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c2", i: "i1", m: "m1" }, '"etag-2"'),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c2", i: "i2", m: "m1" }, '"etag-3"'),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c2", i: "i2", m: "m2" }, '"etag-4"'),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { rerender } = render(
+      <WorkspacePanelVisibilityProvider visible={true}>
+        <Harness
+          role="tutor"
+          includeRecurringSchedule
+          includeInterviews
+          includeMeetings
+        />
+      </WorkspacePanelVisibilityProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 1) Program calendar change refreshes both schoolCalendar and program.calendar notices.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(mocks.invalidateCalendar).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateProgramCalendar).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorInterviews).not.toHaveBeenCalled();
+    expect(mocks.invalidateTutorMeetings).not.toHaveBeenCalled();
+    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+
+    // 2) Interview vote/tally change refreshes both personalSchedule.interviews and tutor.myInterviews.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SCHEDULE_POLL_FINGERPRINT_INTERVAL_MS);
+    });
+    expect(mocks.invalidateInterviews).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorInterviews).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorMeetings).not.toHaveBeenCalled();
+    expect(mocks.invalidateProgramCalendar).toHaveBeenCalledTimes(1);
+
+    // 3) Returning to the panel after a meeting creation refreshes personalSchedule and tutor meeting readers.
+    rerender(
+      <WorkspacePanelVisibilityProvider visible={false}>
+        <Harness
+          role="tutor"
+          includeRecurringSchedule
+          includeInterviews
+          includeMeetings
+        />
+      </WorkspacePanelVisibilityProvider>,
+    );
+    rerender(
+      <WorkspacePanelVisibilityProvider visible={true}>
+        <Harness
+          role="tutor"
+          includeRecurringSchedule
+          includeInterviews
+          includeMeetings
+        />
+      </WorkspacePanelVisibilityProvider>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mocks.invalidateMeetings).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateMeetingDetail).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorMeetings).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorMeetingPeriods).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorMeetingRecords).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateTutorInterviews).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateAgenda).not.toHaveBeenCalled();
+  });
+
+  it("reconciles post-poll blind gap when SSE reconnects after a longer outage and honors suppress flags on sibling readers (#1484, #1497)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a1", c: "c1", i: "i1", m: "m1" }, '"etag-1"'),
+      )
+      .mockResolvedValueOnce(notModifiedResponse('"etag-1"'))
+      .mockResolvedValueOnce(
+        jsonResponse({ a: "a2", c: "c1", i: "i2", m: "m2" }, '"etag-2"'),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    render(
+      <Harness
+        role="tutor"
+        includeInterviews
+        includeMeetings
+        suppressInterviews
+        suppressMeetings
+      />,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      sources[0]!.emit("ready");
+    });
+
+    // Transport drops at t=10s; first reconnect at t=40s ALSO fails -> fallback poll runs at t=70s (304).
+    // Then SSE reconnects at t=100s (60s retry step) and receives `ready` -> must reconcile the 30s gap since t=70s!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      sources[0]!.onerror?.();
+      await vi.advanceTimersByTimeAsync(30_000);
+      sources[1]!.onerror?.();
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      sources[2]!.emit("ready");
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(sources).toHaveLength(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
+    // Denied/suppressed interview & meeting buckets must NOT invalidate sibling tutor readers.
+    expect(mocks.invalidateInterviews).not.toHaveBeenCalled();
+    expect(mocks.invalidateTutorInterviews).not.toHaveBeenCalled();
+    expect(mocks.invalidateMeetings).not.toHaveBeenCalled();
+    expect(mocks.invalidateMeetingDetail).not.toHaveBeenCalled();
+    expect(mocks.invalidateTutorMeetings).not.toHaveBeenCalled();
+    expect(mocks.invalidateTutorMeetingPeriods).not.toHaveBeenCalled();
+    expect(mocks.invalidateTutorMeetingRecords).not.toHaveBeenCalled();
+  });
+
+  it("reconciles on visibility return even if a hidden tab received a leader fp broadcast before the leader disconnected (#1484)", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockResolvedValueOnce(jsonResponse({ a: "a3", c: "c1" }, '"etag-3"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const channels: FakeBroadcastChannel[] = [];
+    class FakeBroadcastChannel {
+      onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+      constructor(public name: string) {
+        channels.push(this);
+      }
+      postMessage = vi.fn();
+      close = vi.fn();
+    }
+    vi.stubGlobal("BroadcastChannel", FakeBroadcastChannel);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    const visibilityDescriptor = Object.getOwnPropertyDescriptor(
+      Document.prototype,
+      "visibilityState",
+    );
+    let visibility: DocumentVisibilityState = "visible";
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => visibility,
+    });
+
+    try {
+      render(<Harness role="tutee" />);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      // Hide tab -> blind interval begins.
+      await act(async () => {
+        visibility = "hidden";
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(5_000);
+        // Remote leader broadcasts an intermediate fp while we are hidden, then closes.
+        channels[0]?.onmessage?.(
+          new MessageEvent("message", {
+            data: {
+              type: "fp",
+              key: "/api/schedule-fingerprint?role=tutee",
+              fp: { a: "a2", c: "c1" },
+              etag: '"etag-2"',
+              at: Date.now(),
+            },
+          }),
+        );
+        channels[0]?.onmessage?.(
+          new MessageEvent("message", {
+            data: { type: "sse-status", live: false },
+          }),
+        );
+        await vi.advanceTimersByTimeAsync(5_000);
+      });
+
+      // Return visible within 10s -> must still run a catch-up poll to pick up a3!
+      await act(async () => {
+        visibility = "visible";
+        document.dispatchEvent(new Event("visibilitychange"));
+        sources.at(-1)?.emit("ready");
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(2);
+    } finally {
+      if (visibilityDescriptor) {
+        Object.defineProperty(document, "visibilityState", visibilityDescriptor);
+      } else {
+        delete (document as { visibilityState?: unknown }).visibilityState;
+      }
+    }
+  });
+
+  it("queues a post-ready resync when SSE reconnects while a pre-reconnect fallback poll is still in flight (#1484)", async () => {
+    let resolveFallback!: (val: unknown) => void;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ a: "a1", c: "c1" }, '"etag-1"'))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFallback = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(jsonResponse({ a: "a2", c: "c1" }, '"etag-2"'));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sources: FakeEventSource[] = [];
+    class FakeEventSource {
+      onerror: (() => void) | null = null;
+      listeners = new Map<string, Array<() => void>>();
+      constructor(public url: string) {
+        sources.push(this);
+      }
+      addEventListener = vi.fn((type: string, cb: () => void) => {
+        const list = this.listeners.get(type) ?? [];
+        list.push(cb);
+        this.listeners.set(type, list);
+      });
+      emit(type: string) {
+        for (const cb of this.listeners.get(type) ?? []) cb();
+      }
+      close = vi.fn();
+    }
+    vi.stubGlobal("EventSource", FakeEventSource);
+
+    render(<Harness role="tutee" />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      sources[0]!.emit("ready");
+    });
+
+    // Transport drops at t=10s; first reconnect at t=40s also errors; fallback poll starts at t=70s.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      sources[0]!.onerror?.();
+      await vi.advanceTimersByTimeAsync(30_000);
+      sources[1]!.onerror?.();
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // While the t=70s fallback poll is STILL in flight, SSE reconnects at t=100s and emits ready!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+      sources[2]!.emit("ready");
+      // Pre-reconnect poll resolves with 304 -> must trigger queued post-ready resync!
+      resolveFallback(notModifiedResponse('"etag-1"'));
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(mocks.invalidateAgenda).toHaveBeenCalledTimes(1);
