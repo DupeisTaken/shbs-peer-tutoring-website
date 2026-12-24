@@ -131,7 +131,11 @@ detect_compose_target() {
   if [[ -f "$UPSTREAM_CADDY" && -r "$UPSTREAM_CADDY" ]]; then
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line%$'\r'}"
-      if [[ "$line" =~ (app-blue|app-green) ]]; then
+      [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
+      if [[ "$line" =~ reverse_proxy[[:space:]]+(app-blue|app-green|app):3000([[:space:]{]|$) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+      elif [[ "$line" =~ (app-blue|app-green) ]]; then
         printf '%s' "${BASH_REMATCH[1]}"
         return 0
       fi
@@ -196,6 +200,702 @@ fetch_internal_status() {
   return 0
 }
 
+# Pure-Bash strict RFC 8259 JSON parser and /api/internal/status schema validator.
+# Avoids jq/node/python3 host dependencies while rejecting malformed, empty, partial,
+# duplicate-key, or wrong-type payloads so incidents are never cleared without a valid
+# health signal.
+JSON_SRC=""
+JSON_LEN=0
+JSON_POS=0
+JSON_DEPTH=0
+JSON_MAX_DEPTH=16
+JSON_MAX_BYTES=65536
+JSON_TOK_TYPE=""
+JSON_TOK_VAL=""
+
+ST_SCHEMA_INVALID=0
+ST_HAS_OK=0
+ST_OK=""
+ST_HAS_READY=0
+ST_READY=""
+ST_HAS_DEGRADED=0
+ST_DEGRADED=""
+ST_HAS_SHUTTING_DOWN=0
+ST_SHUTTING_DOWN=""
+ST_HAS_REASONS=0
+ST_REASONS_COUNT=0
+declare -a ST_REASONS=()
+ST_READINESS_REASONS_COUNT=0
+ST_QUEUE_REASONS_COUNT=0
+ST_HAS_DB_POOL=0
+ST_DB_POOL_HAS_CONFIGURED=0
+ST_DB_POOL_HAS_WAITING=0
+ST_DB_POOL_WAITING=0
+ST_HAS_PG_LISTENER=0
+ST_PG_HAS_STARTED=0
+ST_PG_STARTED=""
+ST_PG_HAS_CONNECTED=0
+ST_PG_CONNECTED=""
+ST_HAS_WORKERS=0
+ST_WORKERS_HAS_DEGRADED=0
+ST_WORKERS_HAS_DEGRADED_WORKERS=0
+ST_WORKERS_HAS_WORKERS=0
+ST_WORKERS_DEGRADED=""
+ST_WORKERS_DEGRADED_WORKERS_COUNT=0
+ST_ANY_WORKER_DEGRADED=0
+ST_WORKERS_TICK_STUCK=0
+ST_WORKERS_TICK_OVERDUE=0
+ST_WORKERS_CONSEC_FAIL=0
+ST_HAS_QUEUES=0
+ST_QUEUES_HAS_AVAILABLE=0
+ST_QUEUES_AVAILABLE=""
+
+json_skip_ws() {
+  local ch
+  while (( JSON_POS < JSON_LEN )); do
+    ch="${JSON_SRC:JSON_POS:1}"
+    if [[ "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+    else
+      break
+    fi
+  done
+}
+
+json_is_delim() {
+  local ch="$1"
+  [[ -z "$ch" || "$ch" == " " || "$ch" == $'\t' || "$ch" == $'\r' || "$ch" == $'\n' || "$ch" == "," || "$ch" == "]" || "$ch" == "}" ]]
+}
+
+json_parse_string() {
+  local out="" ch esc hex code oct dec chunk
+  local chunk_re='^([^[:cntrl:]\\"]+)'
+  if (( JSON_POS >= JSON_LEN )) || [[ "${JSON_SRC:JSON_POS:1}" != '"' ]]; then
+    return 1
+  fi
+  JSON_POS=$(( JSON_POS + 1 ))
+
+  while (( JSON_POS < JSON_LEN )); do
+    if [[ "${JSON_SRC:JSON_POS}" =~ $chunk_re ]]; then
+      chunk="${BASH_REMATCH[1]}"
+      out="${out}${chunk}"
+      JSON_POS=$(( JSON_POS + ${#chunk} ))
+      if (( JSON_POS >= JSON_LEN )); then
+        return 1
+      fi
+    fi
+
+    ch="${JSON_SRC:JSON_POS:1}"
+    if [[ "$ch" == '"' ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+      JSON_TOK_TYPE="string"
+      JSON_TOK_VAL="$out"
+      return 0
+    elif [[ "$ch" == '\' ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+      if (( JSON_POS >= JSON_LEN )); then
+        return 1
+      fi
+      esc="${JSON_SRC:JSON_POS:1}"
+      JSON_POS=$(( JSON_POS + 1 ))
+      case "$esc" in
+        '"') out="${out}\"" ;;
+        '\') out="${out}\\" ;;
+        '/') out="${out}/" ;;
+        'b') out="${out}"$'\b' ;;
+        'f') out="${out}"$'\f' ;;
+        'n') out="${out}"$'\n' ;;
+        'r') out="${out}"$'\r' ;;
+        't') out="${out}"$'\t' ;;
+        'u')
+          if (( JSON_POS + 4 > JSON_LEN )); then
+            return 1
+          fi
+          hex="${JSON_SRC:JSON_POS:4}"
+          if [[ ! "$hex" =~ ^[0-9a-fA-F]{4}$ ]]; then
+            return 1
+          fi
+          JSON_POS=$(( JSON_POS + 4 ))
+          code=$(( 16#$hex ))
+          if (( code >= 32 && code <= 126 )); then
+            printf -v oct '%03o' "$code"
+            printf -v dec '%b' "\\0${oct}"
+            out="${out}${dec}"
+          else
+            out="${out}\\u${hex}"
+          fi
+          ;;
+        *)
+          return 1
+          ;;
+      esac
+    else
+      # Unescaped control character inside string is illegal in RFC 8259.
+      return 1
+    fi
+  done
+  return 1
+}
+
+json_parse_number() {
+  local num next_ch
+  if [[ "${JSON_SRC:JSON_POS}" =~ ^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? ]]; then
+    num="${BASH_REMATCH[0]}"
+    JSON_POS=$(( JSON_POS + ${#num} ))
+    if (( JSON_POS < JSON_LEN )); then
+      next_ch="${JSON_SRC:JSON_POS:1}"
+      if ! json_is_delim "$next_ch"; then
+        return 1
+      fi
+    fi
+    JSON_TOK_TYPE="number"
+    JSON_TOK_VAL="$num"
+    return 0
+  fi
+  return 1
+}
+
+json_parse_literal() {
+  local next_ch
+  if [[ "${JSON_SRC:JSON_POS:4}" == "true" ]]; then
+    JSON_POS=$(( JSON_POS + 4 ))
+    if (( JSON_POS < JSON_LEN )); then
+      next_ch="${JSON_SRC:JSON_POS:1}"
+      json_is_delim "$next_ch" || return 1
+    fi
+    JSON_TOK_TYPE="boolean"
+    JSON_TOK_VAL="true"
+    return 0
+  elif [[ "${JSON_SRC:JSON_POS:5}" == "false" ]]; then
+    JSON_POS=$(( JSON_POS + 5 ))
+    if (( JSON_POS < JSON_LEN )); then
+      next_ch="${JSON_SRC:JSON_POS:1}"
+      json_is_delim "$next_ch" || return 1
+    fi
+    JSON_TOK_TYPE="boolean"
+    JSON_TOK_VAL="false"
+    return 0
+  elif [[ "${JSON_SRC:JSON_POS:4}" == "null" ]]; then
+    JSON_POS=$(( JSON_POS + 4 ))
+    if (( JSON_POS < JSON_LEN )); then
+      next_ch="${JSON_SRC:JSON_POS:1}"
+      json_is_delim "$next_ch" || return 1
+    fi
+    JSON_TOK_TYPE="null"
+    JSON_TOK_VAL="null"
+    return 0
+  fi
+  return 1
+}
+
+json_parse_array() {
+  local path="$1"
+  local ch child_path=""
+  if (( JSON_POS >= JSON_LEN )) || [[ "${JSON_SRC:JSON_POS:1}" != "[" ]]; then
+    return 1
+  fi
+  JSON_POS=$(( JSON_POS + 1 ))
+  json_skip_ws
+  if (( JSON_POS < JSON_LEN )) && [[ "${JSON_SRC:JSON_POS:1}" == "]" ]]; then
+    JSON_POS=$(( JSON_POS + 1 ))
+    JSON_TOK_TYPE="array"
+    JSON_TOK_VAL=""
+    return 0
+  fi
+
+  if [[ "$path" == '$.workers.workers' ]]; then
+    child_path='$.workers.workers[]'
+  fi
+
+  while true; do
+    json_skip_ws
+    json_parse_value "$child_path" || return 1
+
+    case "$path" in
+      '$.reasons')
+        if [[ "$JSON_TOK_TYPE" != "string" ]]; then
+          ST_SCHEMA_INVALID=1
+        else
+          ST_REASONS+=("$JSON_TOK_VAL")
+          ST_REASONS_COUNT=$(( ST_REASONS_COUNT + 1 ))
+        fi
+        ;;
+      '$.readinessReasons')
+        if [[ "$JSON_TOK_TYPE" != "string" ]]; then
+          ST_SCHEMA_INVALID=1
+        else
+          ST_READINESS_REASONS_COUNT=$(( ST_READINESS_REASONS_COUNT + 1 ))
+        fi
+        ;;
+      '$.queueReasons')
+        if [[ "$JSON_TOK_TYPE" != "string" ]]; then
+          ST_SCHEMA_INVALID=1
+        else
+          ST_QUEUE_REASONS_COUNT=$(( ST_QUEUE_REASONS_COUNT + 1 ))
+        fi
+        ;;
+      '$.workers.degradedWorkers')
+        if [[ "$JSON_TOK_TYPE" != "string" ]]; then
+          ST_SCHEMA_INVALID=1
+        else
+          ST_WORKERS_DEGRADED_WORKERS_COUNT=$(( ST_WORKERS_DEGRADED_WORKERS_COUNT + 1 ))
+        fi
+        ;;
+      '$.workers.workers')
+        if [[ "$JSON_TOK_TYPE" != "object" ]]; then
+          ST_SCHEMA_INVALID=1
+        fi
+        ;;
+      '$.workers.workers[].degradedReasons')
+        if [[ "$JSON_TOK_TYPE" != "string" ]]; then
+          ST_SCHEMA_INVALID=1
+        elif [[ "$JSON_TOK_VAL" == "tick_stuck" ]]; then
+          ST_WORKERS_TICK_STUCK=1
+        elif [[ "$JSON_TOK_VAL" == "tick_overdue" ]]; then
+          ST_WORKERS_TICK_OVERDUE=1
+        fi
+        ;;
+    esac
+
+    json_skip_ws
+    if (( JSON_POS >= JSON_LEN )); then
+      return 1
+    fi
+    ch="${JSON_SRC:JSON_POS:1}"
+    if [[ "$ch" == "]" ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+      JSON_TOK_TYPE="array"
+      JSON_TOK_VAL=""
+      return 0
+    elif [[ "$ch" == "," ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+    else
+      return 1
+    fi
+  done
+}
+
+json_parse_object() {
+  local path="$1"
+  local ch key child_path seen_keys=" "
+  if (( JSON_POS >= JSON_LEN )) || [[ "${JSON_SRC:JSON_POS:1}" != "{" ]]; then
+    return 1
+  fi
+  JSON_POS=$(( JSON_POS + 1 ))
+  json_skip_ws
+  if (( JSON_POS < JSON_LEN )) && [[ "${JSON_SRC:JSON_POS:1}" == "}" ]]; then
+    JSON_POS=$(( JSON_POS + 1 ))
+    if [[ "$path" == '$.workers.workers[]' ]]; then
+      ST_SCHEMA_INVALID=1
+    fi
+    JSON_TOK_TYPE="object"
+    JSON_TOK_VAL=""
+    return 0
+  fi
+
+  while true; do
+    json_skip_ws
+    json_parse_string || return 1
+    key="$JSON_TOK_VAL"
+    json_skip_ws
+    if (( JSON_POS >= JSON_LEN )) || [[ "${JSON_SRC:JSON_POS:1}" != ":" ]]; then
+      return 1
+    fi
+    JSON_POS=$(( JSON_POS + 1 ))
+    json_skip_ws
+
+    child_path=""
+    case "$path" in
+      '$')
+        case "$key" in
+          ok|ready|degraded|shuttingDown|reasons|readinessReasons|queueReasons|dbPool|pgListener|workers|queues)
+            if [[ "$seen_keys" == *" ${key} "* ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}${key} "
+            fi
+            child_path="\$.${key}"
+            ;;
+        esac
+        ;;
+      '$.dbPool')
+        case "$key" in
+          configured|waiting)
+            if [[ "$seen_keys" == *" ${key} "* ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}${key} "
+            fi
+            ;;
+        esac
+        ;;
+      '$.pgListener')
+        case "$key" in
+          started|connected)
+            if [[ "$seen_keys" == *" ${key} "* ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}${key} "
+            fi
+            ;;
+        esac
+        ;;
+      '$.workers')
+        case "$key" in
+          degraded|degradedWorkers|workers)
+            if [[ "$seen_keys" == *" ${key} "* ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}${key} "
+            fi
+            child_path="\$.workers.${key}"
+            ;;
+        esac
+        ;;
+      '$.workers.workers[]')
+        case "$key" in
+          consecutiveFailures|degraded|degradedReasons)
+            if [[ "$seen_keys" == *" ${key} "* ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              seen_keys="${seen_keys}${key} "
+            fi
+            if [[ "$key" == "degradedReasons" ]]; then
+              child_path='$.workers.workers[].degradedReasons'
+            fi
+            ;;
+        esac
+        ;;
+      '$.queues')
+        if [[ "$key" == "available" ]]; then
+          if [[ "$seen_keys" == *" available "* ]]; then
+            ST_SCHEMA_INVALID=1
+          else
+            seen_keys="${seen_keys}available "
+          fi
+        fi
+        ;;
+    esac
+
+    json_parse_value "$child_path" || return 1
+
+    case "$path" in
+      '$')
+        case "$key" in
+          ok)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_OK=1
+              ST_OK="$JSON_TOK_VAL"
+            fi
+            ;;
+          ready)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_READY=1
+              ST_READY="$JSON_TOK_VAL"
+            fi
+            ;;
+          degraded)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_DEGRADED=1
+              ST_DEGRADED="$JSON_TOK_VAL"
+            fi
+            ;;
+          shuttingDown)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_SHUTTING_DOWN=1
+              ST_SHUTTING_DOWN="$JSON_TOK_VAL"
+            fi
+            ;;
+          reasons)
+            if [[ "$JSON_TOK_TYPE" != "array" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_REASONS=1
+            fi
+            ;;
+          readinessReasons|queueReasons)
+            if [[ "$JSON_TOK_TYPE" != "array" ]]; then
+              ST_SCHEMA_INVALID=1
+            fi
+            ;;
+          dbPool)
+            if [[ "$JSON_TOK_TYPE" != "object" && "$JSON_TOK_TYPE" != "null" ]]; then
+              ST_SCHEMA_INVALID=1
+            elif [[ "$JSON_TOK_TYPE" == "object" ]]; then
+              ST_HAS_DB_POOL=1
+            fi
+            ;;
+          pgListener)
+            if [[ "$JSON_TOK_TYPE" != "object" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_PG_LISTENER=1
+            fi
+            ;;
+          workers)
+            if [[ "$JSON_TOK_TYPE" != "object" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_WORKERS=1
+            fi
+            ;;
+          queues)
+            if [[ "$JSON_TOK_TYPE" != "object" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_HAS_QUEUES=1
+            fi
+            ;;
+        esac
+        ;;
+      '$.dbPool')
+        case "$key" in
+          configured)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_DB_POOL_HAS_CONFIGURED=1
+            fi
+            ;;
+          waiting)
+            if [[ "$JSON_TOK_TYPE" != "number" || ! "$JSON_TOK_VAL" =~ ^(0|[1-9][0-9]*)$ ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_DB_POOL_HAS_WAITING=1
+              if [[ "$JSON_TOK_VAL" != "0" ]]; then
+                ST_DB_POOL_WAITING=1
+              fi
+            fi
+            ;;
+        esac
+        ;;
+      '$.pgListener')
+        case "$key" in
+          started)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_PG_HAS_STARTED=1
+              ST_PG_STARTED="$JSON_TOK_VAL"
+            fi
+            ;;
+          connected)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_PG_HAS_CONNECTED=1
+              ST_PG_CONNECTED="$JSON_TOK_VAL"
+            fi
+            ;;
+        esac
+        ;;
+      '$.workers')
+        case "$key" in
+          degraded)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_WORKERS_HAS_DEGRADED=1
+              ST_WORKERS_DEGRADED="$JSON_TOK_VAL"
+            fi
+            ;;
+          degradedWorkers)
+            if [[ "$JSON_TOK_TYPE" != "array" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_WORKERS_HAS_DEGRADED_WORKERS=1
+            fi
+            ;;
+          workers)
+            if [[ "$JSON_TOK_TYPE" != "array" ]]; then
+              ST_SCHEMA_INVALID=1
+            else
+              ST_WORKERS_HAS_WORKERS=1
+            fi
+            ;;
+        esac
+        ;;
+      '$.workers.workers[]')
+        case "$key" in
+          consecutiveFailures)
+            if [[ "$JSON_TOK_TYPE" != "number" || ! "$JSON_TOK_VAL" =~ ^(0|[1-9][0-9]*)$ ]]; then
+              ST_SCHEMA_INVALID=1
+            elif [[ "$JSON_TOK_VAL" =~ ^([3-9]|[1-9][0-9]+)$ ]]; then
+              # Match DEGRADED_CONSECUTIVE_FAILURES = 3 from src/server/observability/worker-monitor.ts.
+              ST_WORKERS_CONSEC_FAIL=1
+            fi
+            ;;
+          degraded)
+            if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+              ST_SCHEMA_INVALID=1
+            elif [[ "$JSON_TOK_VAL" == "true" ]]; then
+              ST_ANY_WORKER_DEGRADED=1
+            fi
+            ;;
+          degradedReasons)
+            if [[ "$JSON_TOK_TYPE" != "array" ]]; then
+              ST_SCHEMA_INVALID=1
+            fi
+            ;;
+        esac
+        ;;
+      '$.queues')
+        if [[ "$key" == "available" ]]; then
+          if [[ "$JSON_TOK_TYPE" != "boolean" ]]; then
+            ST_SCHEMA_INVALID=1
+          else
+            ST_QUEUES_HAS_AVAILABLE=1
+            ST_QUEUES_AVAILABLE="$JSON_TOK_VAL"
+          fi
+        fi
+        ;;
+    esac
+
+    json_skip_ws
+    if (( JSON_POS >= JSON_LEN )); then
+      return 1
+    fi
+    ch="${JSON_SRC:JSON_POS:1}"
+    if [[ "$ch" == "}" ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+      if [[ "$path" == '$.workers.workers[]' ]]; then
+        if [[ "$seen_keys" != *" consecutiveFailures "* || "$seen_keys" != *" degraded "* || "$seen_keys" != *" degradedReasons "* ]]; then
+          ST_SCHEMA_INVALID=1
+        fi
+      fi
+      JSON_TOK_TYPE="object"
+      JSON_TOK_VAL=""
+      return 0
+    elif [[ "$ch" == "," ]]; then
+      JSON_POS=$(( JSON_POS + 1 ))
+    else
+      return 1
+    fi
+  done
+}
+
+json_parse_value() {
+  local path="$1"
+  local ch
+  JSON_DEPTH=$(( JSON_DEPTH + 1 ))
+  if (( JSON_DEPTH > JSON_MAX_DEPTH )); then
+    JSON_DEPTH=$(( JSON_DEPTH - 1 ))
+    return 1
+  fi
+  if (( JSON_POS >= JSON_LEN )); then
+    JSON_DEPTH=$(( JSON_DEPTH - 1 ))
+    return 1
+  fi
+
+  local rc=0
+  ch="${JSON_SRC:JSON_POS:1}"
+  case "$ch" in
+    "{") json_parse_object "$path" || rc=1 ;;
+    "[") json_parse_array "$path" || rc=1 ;;
+    '"') json_parse_string || rc=1 ;;
+    t|f|n) json_parse_literal || rc=1 ;;
+    -|0|1|2|3|4|5|6|7|8|9) json_parse_number || rc=1 ;;
+    *) rc=1 ;;
+  esac
+  JSON_DEPTH=$(( JSON_DEPTH - 1 ))
+  return "$rc"
+}
+
+parse_and_validate_status_json() {
+  local LC_ALL=C
+  JSON_SRC="$1"
+  JSON_LEN=${#JSON_SRC}
+  JSON_POS=0
+  JSON_DEPTH=0
+  JSON_TOK_TYPE=""
+  JSON_TOK_VAL=""
+
+  ST_SCHEMA_INVALID=0
+  ST_HAS_OK=0
+  ST_OK=""
+  ST_HAS_READY=0
+  ST_READY=""
+  ST_HAS_DEGRADED=0
+  ST_DEGRADED=""
+  ST_HAS_SHUTTING_DOWN=0
+  ST_SHUTTING_DOWN=""
+  ST_HAS_REASONS=0
+  ST_REASONS_COUNT=0
+  ST_REASONS=()
+  ST_READINESS_REASONS_COUNT=0
+  ST_QUEUE_REASONS_COUNT=0
+  ST_HAS_DB_POOL=0
+  ST_DB_POOL_HAS_CONFIGURED=0
+  ST_DB_POOL_HAS_WAITING=0
+  ST_DB_POOL_WAITING=0
+  ST_HAS_PG_LISTENER=0
+  ST_PG_HAS_STARTED=0
+  ST_PG_STARTED=""
+  ST_PG_HAS_CONNECTED=0
+  ST_PG_CONNECTED=""
+  ST_HAS_WORKERS=0
+  ST_WORKERS_HAS_DEGRADED=0
+  ST_WORKERS_HAS_DEGRADED_WORKERS=0
+  ST_WORKERS_HAS_WORKERS=0
+  ST_WORKERS_DEGRADED=""
+  ST_WORKERS_DEGRADED_WORKERS_COUNT=0
+  ST_ANY_WORKER_DEGRADED=0
+  ST_WORKERS_TICK_STUCK=0
+  ST_WORKERS_TICK_OVERDUE=0
+  ST_WORKERS_CONSEC_FAIL=0
+  ST_HAS_QUEUES=0
+  ST_QUEUES_HAS_AVAILABLE=0
+  ST_QUEUES_AVAILABLE=""
+
+  if (( JSON_LEN == 0 || JSON_LEN > JSON_MAX_BYTES )); then
+    return 1
+  fi
+
+  json_skip_ws
+  if (( JSON_POS >= JSON_LEN )) || [[ "${JSON_SRC:JSON_POS:1}" != "{" ]]; then
+    return 1
+  fi
+  if ! json_parse_object '$'; then
+    return 1
+  fi
+  json_skip_ws
+  if (( JSON_POS != JSON_LEN )); then
+    return 1
+  fi
+
+  # Enforce required core /api/internal/status health fields and nested object contracts.
+  if (( ST_SCHEMA_INVALID != 0 || ST_HAS_OK == 0 || ST_HAS_DEGRADED == 0 || ST_HAS_SHUTTING_DOWN == 0 || ST_HAS_REASONS == 0 )); then
+    return 1
+  fi
+  if (( ST_HAS_DB_POOL == 1 )) && (( ST_DB_POOL_HAS_CONFIGURED == 0 || ST_DB_POOL_HAS_WAITING == 0 )); then
+    return 1
+  fi
+  if (( ST_HAS_PG_LISTENER == 1 )) && (( ST_PG_HAS_STARTED == 0 || ST_PG_HAS_CONNECTED == 0 )); then
+    return 1
+  fi
+  if (( ST_HAS_WORKERS == 1 )) && (( ST_WORKERS_HAS_DEGRADED == 0 || ST_WORKERS_HAS_DEGRADED_WORKERS == 0 || ST_WORKERS_HAS_WORKERS == 0 )); then
+    return 1
+  fi
+  if (( ST_HAS_QUEUES == 1 )) && (( ST_QUEUES_HAS_AVAILABLE == 0 )); then
+    return 1
+  fi
+  # A response claiming ok=true & degraded=false while reporting non-empty failure reasons
+  # or degraded workers is contradictory and must never clear an active incident.
+  if [[ "$ST_OK" == "true" && "$ST_DEGRADED" == "false" && "$ST_SHUTTING_DOWN" == "false" ]] && \
+     (( ST_REASONS_COUNT > 0 || ST_READINESS_REASONS_COUNT > 0 || ST_QUEUE_REASONS_COUNT > 0 || ST_WORKERS_DEGRADED_WORKERS_COUNT > 0 || ST_ANY_WORKER_DEGRADED == 1 )); then
+    return 1
+  fi
+  return 0
+}
+
 if ! fetch_internal_status; then
   add_alert "app_unreachable"
 else
@@ -205,59 +905,51 @@ else
     add_alert "app_http_${STATUS_HTTP_CODE}"
   fi
 
-  # Collapse whitespace/newlines for reliable pattern evaluation without jq/host node.
-  FLAT_BODY="${STATUS_BODY//$'\r'/ }"
-  FLAT_BODY="${FLAT_BODY//$'\n'/ }"
-
-  if [[ ! "$FLAT_BODY" =~ ^[[:space:]]*\{.*\}[[:space:]]*$ ]]; then
+  if ! parse_and_validate_status_json "$STATUS_BODY"; then
     add_alert "app_invalid_status_payload"
   else
-    # Match real src/app/api/internal/status/route.ts JSON schema fields.
-    if [[ "$FLAT_BODY" =~ \"ready\"[[:space:]]*:[[:space:]]*false ]]; then
+    # Evaluate real src/app/api/internal/status/route.ts typed JSON fields.
+    if (( ST_HAS_READY == 1 )) && [[ "$ST_READY" == "false" ]]; then
       add_alert "app_not_ready"
     fi
-    if [[ "$FLAT_BODY" =~ \"degraded\"[[:space:]]*:[[:space:]]*true ]] || [[ "$FLAT_BODY" =~ \"ok\"[[:space:]]*:[[:space:]]*false ]]; then
+    if [[ "$ST_DEGRADED" == "true" || "$ST_OK" == "false" || "$ST_WORKERS_DEGRADED" == "true" ]] || (( ST_ANY_WORKER_DEGRADED == 1 || ST_WORKERS_DEGRADED_WORKERS_COUNT > 0 )); then
       add_alert "app_degraded"
     fi
-    if [[ "$FLAT_BODY" =~ \"shuttingDown\"[[:space:]]*:[[:space:]]*true ]]; then
+    if [[ "$ST_SHUTTING_DOWN" == "true" ]]; then
       add_alert "app_shutting_down"
     fi
-    if [[ "$FLAT_BODY" =~ \"pgListener\"[[:space:]]*:[[:space:]]*\{[^}]*\"started\"[[:space:]]*:[[:space:]]*true[^}]*\"connected\"[[:space:]]*:[[:space:]]*false ]] || \
-       [[ "$FLAT_BODY" =~ \"pgListener\"[[:space:]]*:[[:space:]]*\{[^}]*\"connected\"[[:space:]]*:[[:space:]]*false[^}]*\"started\"[[:space:]]*:[[:space:]]*true ]]; then
+    if (( ST_HAS_PG_LISTENER == 1 )) && [[ "$ST_PG_STARTED" == "true" && "$ST_PG_CONNECTED" == "false" ]]; then
       add_alert "pg_listener_disconnected"
     fi
-    if [[ "$FLAT_BODY" =~ \"dbPool\"[[:space:]]*:[[:space:]]*\{[^}]*\"waiting\"[[:space:]]*:[[:space:]]*[1-9][0-9]* ]]; then
+    if (( ST_DB_POOL_WAITING == 1 )); then
       add_alert "db_pool_waiting"
     fi
-    if [[ "$FLAT_BODY" =~ \"tick_stuck\" ]]; then
+    if (( ST_WORKERS_TICK_STUCK == 1 )); then
       add_alert "worker_tick_stuck"
     fi
-    if [[ "$FLAT_BODY" =~ \"tick_overdue\" ]]; then
+    if (( ST_WORKERS_TICK_OVERDUE == 1 )); then
       add_alert "worker_tick_overdue"
     fi
-    # Match DEGRADED_CONSECUTIVE_FAILURES = 3 from src/server/observability/worker-monitor.ts.
-    if [[ "$FLAT_BODY" =~ \"consecutiveFailures\"[[:space:]]*:[[:space:]]*([3-9]|[1-9][0-9]+)([^0-9]|$) ]]; then
+    if (( ST_WORKERS_CONSEC_FAIL == 1 )); then
       add_alert "worker_consecutive_failures"
     fi
-    if [[ "$FLAT_BODY" =~ \"queues\"[[:space:]]*:[[:space:]]*\{[^}]*\"available\"[[:space:]]*:[[:space:]]*false ]]; then
+    if (( ST_HAS_QUEUES == 1 )) && [[ "$ST_QUEUES_AVAILABLE" == "false" ]]; then
       add_alert "queues_unavailable"
     fi
-    # Extract sanitized safe reason codes from "reasons": [...].
-    if [[ "$FLAT_BODY" =~ \"reasons\"[[:space:]]*:[[:space:]]*\[([^]]*)\] ]]; then
-      reasons_raw="${BASH_REMATCH[1]}"
-      while [[ "$reasons_raw" =~ \"([^\"]*)\"(.*) ]]; do
-        token="${BASH_REMATCH[1]}"
-        reasons_raw="${BASH_REMATCH[2]}"
-        if [[ "$token" =~ ^[a-zA-Z0-9_.:-]{1,64}$ ]]; then
-          add_alert "reason:${token}"
-          if [[ "$token" == queue_backlog:* ]]; then
-            add_alert "queue_backlog"
-          elif [[ "$token" == "queues_unavailable" ]]; then
-            add_alert "queues_unavailable"
-          fi
+    for token in "${ST_REASONS[@]+"${ST_REASONS[@]}"}"; do
+      if [[ "$token" =~ ^[a-zA-Z0-9_.:-]{1,64}$ ]]; then
+        add_alert "reason:${token}"
+        if [[ "$token" == queue_backlog:* ]]; then
+          add_alert "queue_backlog"
+        elif [[ "$token" == "queues_unavailable" ]]; then
+          add_alert "queues_unavailable"
+        elif [[ "$token" == "tick_stuck" || "$token" == *:tick_stuck ]]; then
+          add_alert "worker_tick_stuck"
+        elif [[ "$token" == "tick_overdue" || "$token" == *:tick_overdue ]]; then
+          add_alert "worker_tick_overdue"
         fi
-      done
-    fi
+      fi
+    done
   fi
 fi
 

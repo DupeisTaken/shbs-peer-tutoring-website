@@ -203,6 +203,194 @@ if [[ -e "$LOCK_DIR" || -L "$LOCK_DIR" ]]; then
   exit 1
 fi
 
+resolve_existing_path() {
+  local target="$1"
+  target="${target%/}"
+  if [[ -z "$target" ]]; then
+    printf '/'
+    return 0
+  fi
+  if [[ -d "$target" ]]; then
+    (cd -- "$target" 2>/dev/null && pwd -P) || printf '%s' "$target"
+  elif [[ -e "$target" ]]; then
+    local dir="${target%/*}"
+    local base="${target##*/}"
+    if [[ "$dir" == "$target" ]]; then
+      dir="."
+    elif [[ -z "$dir" ]]; then
+      dir="/"
+    fi
+    local resolved_dir
+    resolved_dir="$(cd -- "$dir" 2>/dev/null && pwd -P || true)"
+    if [[ -n "$resolved_dir" ]]; then
+      printf '%s/%s' "${resolved_dir%/}" "$base"
+    else
+      printf '%s' "$target"
+    fi
+  else
+    printf '%s' "$target"
+  fi
+}
+
+print_bluegreen_transition_instructions() {
+  printf '%s\n' >&2 \
+    "[deploy] One-time transition from single-slot Compose to blue/green:" \
+    "[deploy]   1. Confirm legacy 'app' is serving traffic (docker compose ps), then seed .caddy-state/upstream.caddy:" \
+    "[deploy]        mkdir -p -m 755 .caddy-state" \
+    "[deploy]        printf 'reverse_proxy app:3000 {\n\timport proxy_common\n}\n' > .caddy-state/upstream.caddy" \
+    "[deploy]        chmod 644 .caddy-state/upstream.caddy" \
+    "[deploy]   2. Recreate Caddy with docker-compose.bluegreen.yml (brief one-time proxy restart):" \
+    "[deploy]        docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d --no-deps --force-recreate caddy" \
+    "[deploy]   3. Re-run:" \
+    "[deploy]        bash scripts/deploy.sh ${IMAGE_REF}"
+}
+
+verify_caddy_bluegreen_mounts() {
+  local caddy_cid_raw="" caddy_cid=""
+  caddy_cid_raw="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running -q caddy 2>/dev/null || true)"
+  IFS= read -r caddy_cid <<< "$caddy_cid_raw" || true
+  caddy_cid="${caddy_cid%$'\r'}"
+  if [[ -z "$caddy_cid" ]]; then
+    echo "[deploy] Running Caddy container not found for blue/green Compose stack; aborting before migrations." >&2
+    print_bluegreen_transition_instructions
+    return 1
+  fi
+
+  local mounts=""
+  if ! mounts="$(docker inspect --format '{{range .Mounts}}{{.Destination}}={{.Source}}{{"\n"}}{{end}}' "$caddy_cid" 2>/dev/null)"; then
+    echo "[deploy] Failed to inspect mounts on running Caddy container (${caddy_cid}); aborting before migrations." >&2
+    print_bluegreen_transition_instructions
+    return 1
+  fi
+
+  local caddyfile_src="" state_src="" line dest src
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ "$line" == *=* ]] || continue
+    dest="${line%%=*}"
+    src="${line#*=}"
+    if [[ "$dest" == "/etc/caddy/Caddyfile" ]]; then
+      caddyfile_src="$src"
+    elif [[ "$dest" == "/etc/caddy/state" ]]; then
+      state_src="${src%/}"
+    fi
+  done <<< "$mounts"
+
+  local resolved_project_dir expected_caddyfile expected_state_dir
+  resolved_project_dir="$(resolve_existing_path "$PROJECT_DIR")"
+  expected_caddyfile="${resolved_project_dir}/Caddyfile.bluegreen"
+  expected_state_dir="${resolved_project_dir}/.caddy-state"
+
+  local caddyfile_ok=0 state_ok=0
+  if [[ -n "$caddyfile_src" ]]; then
+    local resolved_caddyfile_src
+    resolved_caddyfile_src="$(resolve_existing_path "$caddyfile_src")"
+    if [[ "$resolved_caddyfile_src" == "$expected_caddyfile" || "$caddyfile_src" == "$PROJECT_DIR/Caddyfile.bluegreen" ]]; then
+      caddyfile_ok=1
+    fi
+  fi
+
+  if [[ -n "$state_src" ]]; then
+    local resolved_state_src
+    resolved_state_src="$(resolve_existing_path "$state_src")"
+    if [[ "$resolved_state_src" == "$expected_state_dir" || "$state_src" == "$CADDY_STATE_DIR" ]]; then
+      state_ok=1
+    fi
+  fi
+
+  if (( caddyfile_ok == 0 || state_ok == 0 )); then
+    echo "[deploy] Running Caddy container (${caddy_cid}) has incompatible mounts for blue/green cutover; aborting before migrations." >&2
+    echo "[deploy]   /etc/caddy/Caddyfile: ${caddyfile_src:-<missing>} (expected: ${expected_caddyfile})" >&2
+    echo "[deploy]   /etc/caddy/state:     ${state_src:-<missing>} (expected: ${expected_state_dir})" >&2
+    print_bluegreen_transition_instructions
+    return 1
+  fi
+  return 0
+}
+
+read_upstream_caddy_slot() {
+  local line
+  if [[ -f "$UPSTREAM_CADDY" && -r "$UPSTREAM_CADDY" ]]; then
+    while IFS= read -r line || [[ -n "$line" ]]; do
+      line="${line%$'\r'}"
+      [[ "$line" =~ ^[[:space:]]*($|#) ]] && continue
+      if [[ "$line" =~ reverse_proxy[[:space:]]+(app-blue|app-green|app):3000([[:space:]{]|$) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+      elif [[ "$line" =~ (app-blue|app-green) ]]; then
+        printf '%s' "${BASH_REMATCH[1]}"
+        return 0
+      fi
+    done < "$UPSTREAM_CADDY"
+  fi
+  printf ''
+}
+
+query_caddy_live_upstreams() {
+  local config_json=""
+  if ! config_json="$(
+    docker compose "${COMPOSE_ARGS[@]}" exec -T caddy \
+      wget -qO- -T 5 http://127.0.0.1:2019/config/apps/http 2>/dev/null
+  )" || [[ -z "$config_json" ]]; then
+    return 1
+  fi
+
+  local flat="${config_json//$'\r'/ }"
+  flat="${flat//$'\n'/ }"
+
+  local slot dial_re matched=""
+  for slot in app app-blue app-green; do
+    dial_re="\"dial\"[[:space:]]*:[[:space:]]*\"${slot}:3000\""
+    if [[ "$flat" =~ $dial_re ]]; then
+      if [[ -n "$matched" ]]; then
+        matched="${matched},${slot}"
+      else
+        matched="$slot"
+      fi
+    fi
+  done
+  printf '%s' "$matched"
+  return 0
+}
+
+CADDY_LIVE_SLOT=""
+
+verify_caddy_live_alignment() {
+  local live_slots=""
+  if ! live_slots="$(query_caddy_live_upstreams)"; then
+    echo "[deploy] Unable to query Caddy live HTTP config from admin API (http://127.0.0.1:2019/config/apps/http); aborting before migrations." >&2
+    return 1
+  fi
+
+  if [[ "$live_slots" == *,* ]]; then
+    echo "[deploy] Caddy live config references multiple competing upstreams (${live_slots}); resolve before deploying." >&2
+    return 1
+  fi
+
+  CADDY_LIVE_SLOT="$live_slots"
+  local file_slot
+  file_slot="$(read_upstream_caddy_slot)"
+
+  if [[ -n "$CADDY_LIVE_SLOT" && -n "$file_slot" && "$CADDY_LIVE_SLOT" != "$file_slot" ]]; then
+    printf '%s\n' >&2 \
+      "[deploy] Split-brain Caddy routing detected before migrations: ${UPSTREAM_CADDY} specifies ${file_slot}:3000, but Caddy's live config is serving ${CADDY_LIVE_SLOT}:3000." \
+      "[deploy] Refusing to deploy until on-disk upstream state and Caddy's live config agree (reconcile Caddy before re-running deploy.sh)." \
+      "[deploy]   1. Inspect on-disk file: cat \"${UPSTREAM_CADDY}\"" \
+      "[deploy]   2. Inspect live config:  docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml exec -T caddy wget -qO- http://127.0.0.1:2019/config/apps/http" \
+      "[deploy]   3. Align ${UPSTREAM_CADDY} with the intended live slot and run caddy reload, then re-run bash scripts/deploy.sh ${IMAGE_REF}."
+    return 1
+  fi
+  return 0
+}
+
+# 2c. Fail closed before pull/migrations if Caddy lacks blue/green mounts, has an unreachable admin API, or is in split-brain routing state.
+if ! verify_caddy_bluegreen_mounts; then
+  exit 1
+fi
+if ! verify_caddy_live_alignment; then
+  exit 1
+fi
+
 # 3. Storage capacity preflight.
 if (( SKIP_STORAGE_CHECK == 0 )); then
   echo "[deploy] Checking storage capacity (${STORAGE_PEAK_GIB} GiB peak budget)..."
@@ -213,26 +401,28 @@ fi
 echo "[deploy] Pulling image ${IMAGE_REF}..."
 docker pull -- "$IMAGE_REF"
 
-# 5. Inspect active slot (app-blue vs app-green) and choose inactive target slot.
+# 5. Inspect active slot (app-blue, app-green, or legacy single-slot app) and choose inactive target slot.
 detect_active_slot() {
-  local line
-  if [[ -f "$UPSTREAM_CADDY" && -r "$UPSTREAM_CADDY" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      line="${line%$'\r'}"
-      if [[ "$line" =~ (app-blue|app-green) ]]; then
-        printf '%s' "${BASH_REMATCH[1]}"
-        return 0
-      fi
-    done < "$UPSTREAM_CADDY"
+  if [[ -n "$CADDY_LIVE_SLOT" ]]; then
+    printf '%s' "$CADDY_LIVE_SLOT"
+    return 0
   fi
 
-  local running
+  local file_slot
+  file_slot="$(read_upstream_caddy_slot)"
+  if [[ -n "$file_slot" ]]; then
+    printf '%s' "$file_slot"
+    return 0
+  fi
+
+  local line running
   running="$(docker compose "${COMPOSE_ARGS[@]}" ps --status running --services 2>/dev/null || true)"
-  local has_blue=0 has_green=0
+  local has_blue=0 has_green=0 has_legacy_app=0
   while IFS= read -r line; do
     line="${line%$'\r'}"
     if [[ "$line" == "app-blue" ]]; then has_blue=1; fi
     if [[ "$line" == "app-green" ]]; then has_green=1; fi
+    if [[ "$line" == "app" ]]; then has_legacy_app=1; fi
   done <<< "$running"
 
   if (( has_green == 1 && has_blue == 0 )); then
@@ -240,7 +430,21 @@ detect_active_slot() {
   elif (( has_blue == 1 )); then
     printf 'app-blue'
   else
-    printf ''
+    # docker-compose.bluegreen.yml places legacy `app` under profiles: [legacy-single-slot],
+    # so query docker-compose.yml directly to detect a running single-slot `app` container.
+    if (( has_legacy_app == 0 )); then
+      local legacy_running
+      legacy_running="$(docker compose -f "$PROJECT_DIR/docker-compose.yml" ps --status running --services 2>/dev/null || true)"
+      while IFS= read -r line; do
+        line="${line%$'\r'}"
+        if [[ "$line" == "app" ]]; then has_legacy_app=1; fi
+      done <<< "$legacy_running"
+    fi
+    if (( has_legacy_app == 1 )); then
+      printf 'app'
+    else
+      printf ''
+    fi
   fi
 }
 
@@ -251,6 +455,9 @@ if [[ "$ACTIVE_SLOT" == "app-blue" ]]; then
 elif [[ "$ACTIVE_SLOT" == "app-green" ]]; then
   TARGET_SLOT="app-blue"
   PREVIOUS_SLOT="app-green"
+elif [[ "$ACTIVE_SLOT" == "app" ]]; then
+  TARGET_SLOT="app-blue"
+  PREVIOUS_SLOT="app"
 else
   TARGET_SLOT="app-blue"
   PREVIOUS_SLOT=""
@@ -390,25 +597,64 @@ while true; do
   fi
 done
 
+stop_slot() {
+  local slot="$1"
+  if [[ "$slot" == "app" ]]; then
+    docker compose -f "$PROJECT_DIR/docker-compose.yml" stop --timeout 20 app
+  else
+    docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$slot"
+  fi
+}
+
 if (( SLOT_READY == 0 )); then
   echo "[deploy] Target slot ${TARGET_SLOT} did not become healthy within ${DEPLOY_HEALTH_TIMEOUT}s; stopping ${TARGET_SLOT} (active slot ${PREVIOUS_SLOT:-none} untouched)." >&2
-  docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$TARGET_SLOT" >/dev/null 2>&1 || true
+  stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
   exit 1
 fi
 
-# 8. Atomically persist ./.caddy-state/upstream.caddy, reload Caddy, verify post-cutover, and auto-rollback on failure.
+# 8. Atomically persist ./.caddy-state/upstream.caddy, reload Caddy, verify Caddy's live
+# upstream and public health, and roll back safely without stopping a live backend on error.
 write_upstream_caddy() {
   local slot="$1"
-  mkdir -p -m 755 -- "$CADDY_STATE_DIR"
+  mkdir -p -m 755 -- "$CADDY_STATE_DIR" || return 1
   local tmp="${UPSTREAM_CADDY}.tmp.$$"
-  printf 'reverse_proxy %s:3000 {\n\timport proxy_common\n}\n' "$slot" > "$tmp"
-  chmod 644 -- "$tmp"
-  mv -f -- "$tmp" "$UPSTREAM_CADDY"
+  if ! printf 'reverse_proxy %s:3000 {\n\timport proxy_common\n}\n' "$slot" > "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if ! chmod 644 -- "$tmp"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  if ! mv -f -- "$tmp" "$UPSTREAM_CADDY"; then
+    rm -f -- "$tmp" 2>/dev/null || true
+    return 1
+  fi
+  return 0
 }
 
 reload_caddy() {
   docker compose "${COMPOSE_ARGS[@]}" exec -T caddy \
     caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+}
+
+verify_caddy_upstream() {
+  local expected_slot="$1"
+  local live_slots=""
+  if ! live_slots="$(query_caddy_live_upstreams)"; then
+    echo "[deploy] Unable to query Caddy live HTTP config from admin API (http://127.0.0.1:2019/config/apps/http)." >&2
+    return 1
+  fi
+
+  if [[ "$live_slots" != "$expected_slot" ]]; then
+    if [[ "$live_slots" == *,* ]]; then
+      echo "[deploy] Caddy live config references competing upstreams (${live_slots}) instead of only ${expected_slot}:3000." >&2
+    else
+      echo "[deploy] Caddy live config does not route to expected upstream ${expected_slot}:3000 (active: ${live_slots:-none})." >&2
+    fi
+    return 1
+  fi
+  return 0
 }
 
 verify_live_health() {
@@ -424,34 +670,88 @@ verify_live_health() {
   return 1
 }
 
-echo "[deploy] Cutting Caddy upstream over to ${TARGET_SLOT}:3000..."
-write_upstream_caddy "$TARGET_SLOT"
-if ! reload_caddy; then
-  echo "[deploy] Caddy reload failed for ${TARGET_SLOT}:3000!" >&2
-  if [[ -n "$PREVIOUS_SLOT" ]]; then
-    echo "[deploy] Restoring upstream configuration to ${PREVIOUS_SLOT}:3000." >&2
-    write_upstream_caddy "$PREVIOUS_SLOT" || true
-    reload_caddy >/dev/null 2>&1 || true
+report_uncertain_routing_state() {
+  local reason="$1"
+  printf '%s\n' >&2 \
+    "[deploy] UNCERTAIN ROUTING STATE: ${reason}." \
+    "[deploy] Keeping both ${PREVIOUS_SLOT} and ${TARGET_SLOT} running so live traffic is not dropped." \
+    "[deploy] Recovery steps:" \
+    "[deploy]   1. Inspect on-disk upstream state:" \
+    "[deploy]        cat \"${UPSTREAM_CADDY}\"" \
+    "[deploy]   2. Inspect Caddy's live in-memory HTTP config:" \
+    "[deploy]        docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml exec -T caddy wget -qO- http://127.0.0.1:2019/config/apps/http" \
+    "[deploy]   3. Restore \"${UPSTREAM_CADDY}\" to ${PREVIOUS_SLOT}:3000 and reload Caddy:" \
+    "[deploy]        printf 'reverse_proxy ${PREVIOUS_SLOT}:3000 {\n\timport proxy_common\n}\n' > \"${UPSTREAM_CADDY}\"" \
+    "[deploy]        docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile" \
+    "[deploy]   4. Confirm ${VERIFY_URL} succeeds and Caddy dials ${PREVIOUS_SLOT}:3000 before stopping ${TARGET_SLOT}."
+}
+
+rollback_cutover() {
+  local failure_context="$1"
+  echo "[deploy] ${failure_context} Rolling back Caddy to ${PREVIOUS_SLOT:-none}." >&2
+  if [[ -z "$PREVIOUS_SLOT" ]]; then
+    stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
+    exit 1
   fi
-  docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$TARGET_SLOT" >/dev/null 2>&1 || true
+
+  if ! write_upstream_caddy "$PREVIOUS_SLOT"; then
+    report_uncertain_routing_state "failed to write ${UPSTREAM_CADDY} for rollback to ${PREVIOUS_SLOT}:3000"
+    exit 1
+  fi
+
+  if ! reload_caddy; then
+    report_uncertain_routing_state "rollback Caddy reload to ${PREVIOUS_SLOT}:3000 failed"
+    exit 1
+  fi
+
+  if ! verify_caddy_upstream "$PREVIOUS_SLOT"; then
+    report_uncertain_routing_state "Caddy live config did not confirm ${PREVIOUS_SLOT}:3000 after rollback reload"
+    exit 1
+  fi
+
+  if ! verify_live_health; then
+    report_uncertain_routing_state "live health verification at ${VERIFY_URL} failed after rollback to ${PREVIOUS_SLOT}:3000"
+    exit 1
+  fi
+
+  echo "[deploy] Rollback to ${PREVIOUS_SLOT}:3000 confirmed; stopping ${TARGET_SLOT} (--timeout 20)." >&2
+  stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
   exit 1
+}
+
+echo "[deploy] Cutting Caddy upstream over to ${TARGET_SLOT}:3000..."
+if ! write_upstream_caddy "$TARGET_SLOT"; then
+  echo "[deploy] Failed to write ${UPSTREAM_CADDY} for ${TARGET_SLOT}:3000!" >&2
+  if [[ -n "$PREVIOUS_SLOT" ]]; then
+    if verify_caddy_upstream "$PREVIOUS_SLOT"; then
+      stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
+    else
+      report_uncertain_routing_state "failed to write ${UPSTREAM_CADDY} and could not confirm Caddy remains on ${PREVIOUS_SLOT}:3000"
+    fi
+  else
+    stop_slot "$TARGET_SLOT" >/dev/null 2>&1 || true
+  fi
+  exit 1
+fi
+
+if ! reload_caddy; then
+  rollback_cutover "Caddy reload failed for ${TARGET_SLOT}:3000!"
+fi
+
+echo "[deploy] Verifying Caddy live upstream routes to ${TARGET_SLOT}:3000..."
+if ! verify_caddy_upstream "$TARGET_SLOT"; then
+  rollback_cutover "Caddy live upstream did not switch to ${TARGET_SLOT}:3000!"
 fi
 
 echo "[deploy] Verifying live health post-cutover at ${VERIFY_URL}..."
 if ! verify_live_health; then
-  echo "[deploy] Post-cutover health verification failed! Rolling back Caddy to ${PREVIOUS_SLOT:-none}." >&2
-  if [[ -n "$PREVIOUS_SLOT" ]]; then
-    write_upstream_caddy "$PREVIOUS_SLOT" || true
-    reload_caddy || echo "[deploy] Warning: rollback Caddy reload failed; inspect Caddy immediately." >&2
-  fi
-  docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$TARGET_SLOT" >/dev/null 2>&1 || true
-  exit 1
+  rollback_cutover "Post-cutover health verification failed!"
 fi
 
 # 9. Gracefully stop the previous slot.
 if [[ -n "$PREVIOUS_SLOT" ]]; then
   echo "[deploy] Gracefully stopping previous slot ${PREVIOUS_SLOT} (--timeout 20)..."
-  docker compose "${COMPOSE_ARGS[@]}" stop --timeout 20 "$PREVIOUS_SLOT"
+  stop_slot "$PREVIOUS_SLOT"
 fi
 
 echo "[deploy] Cutover complete: ${TARGET_SLOT} is now serving ${IMAGE_REF}."

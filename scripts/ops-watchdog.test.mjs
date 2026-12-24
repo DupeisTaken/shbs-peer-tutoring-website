@@ -166,7 +166,8 @@ printf '%s|%s\\n' "$url" "$config_stdin" >> status_calls.log
 if [[ "$STUB_STATUS_UNREACHABLE" = 1 ]]; then
   exit 7
 fi
-printf '%s\\n%s' "\${STUB_STATUS_BODY:-{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]}}" "\${STUB_STATUS_CODE:-200}"
+default_body='{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]}'
+printf '%s\\n%s' "\${STUB_STATUS_BODY:-$default_body}" "\${STUB_STATUS_CODE:-200}"
 `;
 
   stubs.docker = `#!/bin/bash
@@ -179,7 +180,8 @@ printf 'docker %s\\n' "$*" >> docker_calls.log
 if [[ "$STUB_STATUS_UNREACHABLE" = 1 ]]; then
   exit 1
 fi
-printf '%s\\n%s' "\${STUB_STATUS_BODY:-{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]}}" "\${STUB_STATUS_CODE:-200}"
+default_body='{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]}'
+printf '%s\\n%s' "\${STUB_STATUS_BODY:-$default_body}" "\${STUB_STATUS_CODE:-200}"
 `;
 
   if (options.withTimeoutStub) {
@@ -675,4 +677,144 @@ test("separates historical-only backlog (OK), recent queue backlog (degraded but
   const hook2 = f.webhooks().at(-1);
   assert.ok(hook2.alerts.includes("app_not_ready"));
   assert.ok(hook2.alerts.includes("app_degraded"));
+});
+
+test("never resolves an active incident on empty {}, malformed {bad}, partial, or wrong-type HTTP 200 status payloads and recovers only on a valid healthy payload (#1490)", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+
+  // 1. Trigger an active app incident.
+  const incident = f.run({ STUB_NOW: "1793700000", STUB_STATUS_UNREACHABLE: "1" });
+  assert.notEqual(incident.status, 0);
+  assert.equal(f.webhooks().length, 1);
+  assert.equal(f.webhooks()[0].status, "alert");
+  assert.deepEqual(f.webhooks()[0].alerts, ["app_unreachable"]);
+
+  // 2. HTTP 200 with {} must NOT resolve the incident; emits sanitized app_invalid_status_payload alert.
+  const emptyObj = f.run({
+    STUB_NOW: "1793700060",
+    STUB_STATUS_CODE: "200",
+    STUB_STATUS_BODY: "{}",
+  });
+  assert.notEqual(emptyObj.status, 0);
+  assert.equal(f.webhooks().length, 2);
+  assert.equal(f.webhooks()[1].status, "alert");
+  assert.deepEqual(f.webhooks()[1].alerts, ["app_invalid_status_payload"]);
+
+  // 3. HTTP 200 with {bad} must NOT resolve the incident (stays active & deduplicated within cooldown).
+  const malformedObj = f.run({
+    STUB_NOW: "1793700120",
+    STUB_STATUS_CODE: "200",
+    STUB_STATUS_BODY: "{bad}",
+  });
+  assert.notEqual(malformedObj.status, 0);
+  assert.equal(f.webhooks().length, 2);
+  assert.equal(f.webhooks().some((h) => h.status === "resolved"), false);
+
+  // 4. Genuine recovery with a complete, validly typed healthy status payload emits resolved once.
+  const healthyBody = JSON.stringify(makeHealthyStatusPayload({ ready: true }));
+  const recovered = f.run({
+    STUB_NOW: "1793700180",
+    STUB_STATUS_CODE: "200",
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.equal(recovered.status, 0, recovered.stderr);
+  assert.equal(f.webhooks().length, 3);
+  assert.equal(f.webhooks()[2].status, "resolved");
+  assert.deepEqual(f.webhooks()[2].alerts, []);
+
+  // 5. Subsequent healthy probe stays quiet.
+  const steady = f.run({
+    STUB_NOW: "1793700240",
+    STUB_STATUS_CODE: "200",
+    STUB_STATUS_BODY: healthyBody,
+  });
+  assert.equal(steady.status, 0, steady.stderr);
+  assert.equal(f.webhooks().length, 3);
+});
+
+test("rejects malformed, partial, wrong-type, duplicate-key, and contradictory status payloads with sanitized app_invalid_status_payload (#1490)", (t) => {
+  const cases = [
+    ["empty object", "{}"],
+    ["malformed bareword object", "{bad}"],
+    ["trailing comma", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],}'],
+    ["trailing garbage after object", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]} {"extra":1}'],
+    ["non-object array", "[]"],
+    ["HTML error page", "<html><body>secret user@example.com</body></html>"],
+    ["partial missing degraded/shuttingDown/reasons", '{"ok":true}'],
+    ["partial missing reasons", '{"ok":true,"degraded":false,"shuttingDown":false}'],
+    ["partial missing ok", '{"degraded":false,"shuttingDown":false,"reasons":[]}'],
+    ["partial queues missing available", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"queues":{}}'],
+    ["partial pgListener missing connected", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"pgListener":{"started":true}}'],
+    ["partial dbPool empty object", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"dbPool":{}}'],
+    ["partial workers empty object", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"workers":{}}'],
+    ["partial worker entry empty object", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"workers":{"degraded":false,"degradedWorkers":[],"workers":[{}]}}'],
+    ["wrong type ok string", '{"ok":"true","degraded":false,"shuttingDown":false,"reasons":[]}'],
+    ["wrong type ok number", '{"ok":1,"degraded":false,"shuttingDown":false,"reasons":[]}'],
+    ["wrong type degraded string", '{"ok":true,"degraded":"false","shuttingDown":false,"reasons":[]}'],
+    ["wrong type shuttingDown number", '{"ok":true,"degraded":false,"shuttingDown":0,"reasons":[]}'],
+    ["wrong type reasons string", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":"none"}'],
+    ["wrong type reasons element", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[123]}'],
+    ["wrong type ready string", '{"ok":true,"ready":"true","degraded":false,"shuttingDown":false,"reasons":[]}'],
+    ["wrong type dbPool.waiting string", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"dbPool":{"configured":true,"waiting":"0"}}'],
+    ["wrong type queues.available string", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"queues":{"available":"true"}}'],
+    ["wrong type workers.degraded string", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":[],"workers":{"degraded":"false","degradedWorkers":[],"workers":[]}}'],
+    ["duplicate ok key", '{"ok":false,"ok":true,"degraded":false,"shuttingDown":false,"reasons":[]}'],
+    ["contradictory ok=true with non-empty reasons", '{"ok":true,"degraded":false,"shuttingDown":false,"reasons":["secret user@example.com leak"]}'],
+    ["contradictory ok=true with non-empty readinessReasons", '{"ok":true,"ready":true,"degraded":false,"shuttingDown":false,"reasons":[],"readinessReasons":["db_pool_waiting"]}'],
+    ["contradictory ok=true with non-empty queueReasons", '{"ok":true,"ready":true,"degraded":false,"shuttingDown":false,"reasons":[],"queueReasons":["queue_backlog:email_delivery"]}'],
+    ["contradictory ok=true with non-empty degradedWorkers", '{"ok":true,"ready":true,"degraded":false,"shuttingDown":false,"reasons":[],"workers":{"degraded":false,"degradedWorkers":["notifications"],"workers":[]}}'],
+    ["contradictory ok=true with degraded worker entry", '{"ok":true,"ready":true,"degraded":false,"shuttingDown":false,"reasons":[],"workers":{"degraded":false,"degradedWorkers":[],"workers":[{"name":"notifications","started":true,"consecutiveFailures":0,"degraded":true,"degradedReasons":[]}]}}'],
+  ];
+
+  for (const [label, body] of cases) {
+    const f = fixture(t, {
+      statusUrl: "http://127.0.0.1:3000/api/internal/status",
+      webhookUrl: "https://alerts.invalid/hook",
+    });
+    f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+    const res = f.run({ STUB_STATUS_CODE: "200", STUB_STATUS_BODY: body });
+    assert.notEqual(res.status, 0, `expected non-zero exit for ${label}: ${body}`);
+    const hooks = f.webhooks();
+    assert.equal(hooks.length, 1, `expected alert webhook for ${label}`);
+    assert.equal(hooks[0].status, "alert", label);
+    assert.deepEqual(hooks[0].alerts, ["app_invalid_status_payload"], label);
+    const rawWebhook = JSON.stringify(hooks[0]);
+    assert.equal(rawWebhook.includes("user@example.com"), false, `${label}: must not leak PII`);
+    assert.equal(res.stderr.includes("user@example.com"), false, `${label}: must not leak PII to stderr`);
+  }
+});
+
+test("evaluates typed JSON paths without false positives from unrelated nested strings", (t) => {
+  const f = fixture(t, {
+    statusUrl: "http://127.0.0.1:3000/api/internal/status",
+    webhookUrl: "https://alerts.invalid/hook",
+  });
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  const payload = makeHealthyStatusPayload({
+    ready: true,
+    note: '"ready":false "degraded":true "tick_stuck" "tick_overdue" "consecutiveFailures":9',
+    nestedMeta: { ready: false, degraded: true, waiting: 5, available: false },
+  });
+  const res = f.run({ STUB_STATUS_CODE: "200", STUB_STATUS_BODY: JSON.stringify(payload) });
+  assert.equal(res.status, 0, res.stderr);
+  assert.deepEqual(f.webhooks(), []);
+});
+
+test("ignores comment lines in .caddy-state/upstream.caddy when selecting Compose target", (t) => {
+  const f = fixture(t);
+  f.writeBackupProm({ lastSuccess: 1793690000, exitCode: 0, lockBlocked: 0 });
+  mkdirSync(path.join(f.directory, ".caddy-state"), { recursive: true });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state/upstream.caddy"),
+    "# previously app-blue\nreverse_proxy app-green:3000 {\n\timport proxy_common\n}\n",
+  );
+  const res = f.run({ STUB_STATUS_BODY: JSON.stringify(makeHealthyStatusPayload()) });
+  assert.equal(res.status, 0, res.stderr);
+  const calls = f.dockerCalls();
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes("exec -T app-green"));
 });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -1023,4 +1023,121 @@ test("proxy policy preserves the single client-IP overwrite and enforces strict 
   );
   assert.match(caddy, /\blb_try_duration\b/);
   assert.match(caddy, /\bhealth_uri\s+\/api\/trpc\/health\b/);
+});
+
+test("operator and local shell scripts track 100755 executable bits, LF line endings, and explicit Bash invocations in docs (#1480)", () => {
+  const expectedExecutableScripts = [
+    "entrypoint.sh",
+    "start-database.sh",
+    "scripts/setup.sh",
+    "scripts/backup.sh",
+    "scripts/ops-watchdog.sh",
+    "scripts/deploy.sh",
+    "scripts/restore-rehearsal.sh",
+    "scripts/check-storage-capacity.sh",
+    "scripts/collect-network-evidence.sh",
+    "scripts/smoke-image.sh",
+  ];
+
+  const stageLines = execFileSync(
+    "git",
+    ["ls-files", "--stage", "--", ...expectedExecutableScripts],
+    { cwd: root, encoding: "utf8" },
+  )
+    .trim()
+    .split(/\r?\n/)
+    .filter(Boolean);
+
+  const modesByPath = new Map();
+  for (const line of stageLines) {
+    const match = /^([0-7]{6})\s+[0-9a-f]{40}\s+\d+\t(.+)$/.exec(line);
+    assert.ok(match, `Unexpected git ls-files --stage line: ${line}`);
+    modesByPath.set(match[2], match[1]);
+  }
+
+  for (const scriptPath of expectedExecutableScripts) {
+    assert.equal(
+      modesByPath.get(scriptPath),
+      "100755",
+      `${scriptPath} must be tracked as executable (100755) in Git so fresh Unix checkouts can run it directly`,
+    );
+    const source = readFileSync(path.join(root, scriptPath), "utf8");
+    assert.equal(
+      source.includes("\r"),
+      false,
+      `${scriptPath} must use LF line endings for Unix shebang compatibility`,
+    );
+    assert.match(
+      source,
+      /^#!\//,
+      `${scriptPath} must start with a Unix shebang`,
+    );
+  }
+
+  const deploymentGuide = readFileSync(
+    path.join(root, "docs/guides/deployment.md"),
+    "utf8",
+  );
+  const localDevGuide = readFileSync(
+    path.join(root, "docs/contributing/local-development.md"),
+    "utf8",
+  );
+  const backupScript = readFileSync(
+    path.join(root, "scripts/backup.sh"),
+    "utf8",
+  );
+  const startDbScript = readFileSync(
+    path.join(root, "start-database.sh"),
+    "utf8",
+  );
+
+  // Docs and cron comments must invoke scripts explicitly via bash / /bin/bash
+  // so commands work even if execute bits are absent (e.g. archive extracts or noexec mounts).
+  assert.doesNotMatch(
+    deploymentGuide,
+    /(?:^|[\s`"'(\[])(?:sudo\s+)?\.\/scripts\/[\w.-]+\.sh\b/m,
+    "docs/guides/deployment.md must invoke scripts via explicit bash rather than ./scripts/*.sh",
+  );
+  assert.doesNotMatch(
+    deploymentGuide,
+    /^\s*#?\s*(?:[\d*,/-]+\s+){5}\/opt\/shbs\/scripts\/[\w.-]+\.sh\b/m,
+    "docs/guides/deployment.md cron examples must invoke /bin/bash explicitly before script paths",
+  );
+  assert.match(
+    deploymentGuide,
+    /sudo bash scripts\/setup\.sh/,
+  );
+  assert.match(
+    deploymentGuide,
+    /^bash scripts\/backup\.sh\b/m,
+  );
+  assert.match(
+    deploymentGuide,
+    /0 3 \* \* \*\s+\/bin\/bash \/opt\/shbs\/scripts\/backup\.sh\b/,
+  );
+  assert.match(
+    deploymentGuide,
+    /\* \* \* \* \*\s+\/bin\/bash \/opt\/shbs\/scripts\/ops-watchdog\.sh\b/,
+  );
+  assert.doesNotMatch(
+    localDevGuide,
+    /`\.\/start-database\.sh`/,
+    "docs/contributing/local-development.md must invoke start-database.sh via bash",
+  );
+  assert.match(
+    localDevGuide,
+    /`bash start-database\.sh`/,
+  );
+  assert.match(
+    backupScript,
+    /0 3 \* \* \*\s+\/bin\/bash \/opt\/shbs\/scripts\/backup\.sh\b/,
+  );
+  assert.doesNotMatch(
+    startDbScript,
+    /`\.\/start-database\.sh`/,
+  );
+  assert.match(
+    startDbScript,
+    /`bash start-database\.sh`/,
+  );
 });

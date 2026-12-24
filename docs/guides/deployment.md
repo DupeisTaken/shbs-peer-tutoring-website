@@ -119,7 +119,7 @@ Confirm the target GHCR image is published before stopping the stack:
 ## 2. Host setup (once)
 
 ```bash
-sudo ./scripts/setup.sh          # installs Docker + Compose and configures UFW rules
+sudo bash scripts/setup.sh       # installs Docker + Compose and configures UFW rules
 ```
 
 Optional `DEPLOY_USER` adds that non-root user to the `docker` group when run as
@@ -389,7 +389,28 @@ docker compose up -d app
 
 For zero-downtime single-VPS cutovers, combine `docker-compose.yml` with
 [`docker-compose.bluegreen.yml`](../../docker-compose.bluegreen.yml) via
-[`scripts/deploy.sh`](../../scripts/deploy.sh):
+[`scripts/deploy.sh`](../../scripts/deploy.sh).
+
+**One-time transition from a standard single-slot stack:** `docker-compose.yml`
+mounts `./Caddyfile` (pointing to `app:3000`) without `./.caddy-state`. Confirm
+legacy `app` is currently serving traffic (`docker compose ps`), then seed
+`.caddy-state/upstream.caddy` to keep routing to `app` and recreate `caddy` once
+with the blue/green overlay (a brief one-time proxy restart; `deploy.sh` fails
+closed before migrations if Caddy still has single-slot mounts or if Caddy's
+live config disagrees with `.caddy-state/upstream.caddy`):
+
+```bash
+cd /opt/shbs
+docker compose ps
+mkdir -p -m 755 .caddy-state
+printf 'reverse_proxy app:3000 {\n\timport proxy_common\n}\n' > .caddy-state/upstream.caddy
+chmod 644 .caddy-state/upstream.caddy
+docker compose -f docker-compose.yml -f docker-compose.bluegreen.yml up -d --no-deps --force-recreate caddy
+```
+
+Then run `scripts/deploy.sh` (the first cutover transitions `app` → `app-blue`
+and gracefully stops legacy `app`; subsequent deploys alternate `app-blue` ↔
+`app-green` with zero downtime):
 
 ```bash
 cd /opt/shbs
@@ -401,12 +422,15 @@ bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website:sha-<7-char>
 - **Immutable pin, locks & preflights:** Rejects mutable tags (such as `:latest`)
   unless `--allow-mutable` is explicitly passed. Acquires an atomic
   `.deploy.lock` mutex across slot selection, migrations, and cutover (cleaned up
-  on exit/signal) and refuses to deploy while `$BACKUP_DIR/.backup.lock` exists.
+  on exit/signal), refuses to deploy while `$BACKUP_DIR/.backup.lock` exists, and
+  verifies that the running `caddy` container mounts `Caddyfile.bluegreen` at
+  `/etc/caddy/Caddyfile` and `.caddy-state` at `/etc/caddy/state` before pulling
+  or running migrations.
   Runs `scripts/check-storage-capacity.sh` (default `4` GiB peak budget via
   `--storage-peak-gib`, skip with `--skip-storage-check`), pulls the image, and
-  targets the inactive slot (`app-blue` vs `app-green`, persisted in
-  `.caddy-state/upstream.caddy` and imported by
-  [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)). Caller-supplied
+  targets the inactive slot (`app-blue` vs `app-green`, or `app` → `app-blue`
+  during the first transition, persisted in `.caddy-state/upstream.caddy` and
+  imported by [`Caddyfile.bluegreen`](../../Caddyfile.bluegreen)). Caller-supplied
   environment overrides take precedence over `.env` in `deploy.sh`, `backup.sh`,
   `restore-rehearsal.sh`, and `ops-watchdog.sh`.
 - **Pre-deploy backup & bounded-lock migration:** Checks `prisma migrate status`
@@ -420,16 +444,21 @@ bash scripts/deploy.sh ghcr.io/<owner>/shbs-peer-tutoring-website:sha-<7-char>
   (merged into `DATABASE_URL` options by `prisma.config.ts`) before releasing
   `.backup.lock`. Any migration failure aborts before cutover with zero downtime
   on the active slot.
-- **Cutover & automatic rollback:** Starts the target slot with
+- **Cutover & safe automatic rollback:** Starts the target slot with
   `SKIP_MIGRATIONS=1`, waits for internal `/api/trpc/health` and slot readiness
   (`/api/internal/status` HTTP 200 with `ready: true` and `shuttingDown !== true`,
   default 60 s — decoupled from historical or transient business-queue alerts),
   atomically writes `.caddy-state/upstream.caddy`, reloads Caddy
-  (`Caddyfile.bluegreen`), and verifies live HTTPS health
-  (`https://${DOMAIN}/api/trpc/health`). If reload or post-cutover verification
-  fails, `deploy.sh` automatically restores `.caddy-state/upstream.caddy`,
-  reloads Caddy, and stops the failed slot; on success it gracefully stops the
-  previous slot (`--timeout 20`).
+  (`Caddyfile.bluegreen`), confirms Caddy's live in-memory HTTP config
+  (`http://127.0.0.1:2019/config/apps/http`) routes exclusively to the selected
+  slot, and verifies live HTTPS health (`https://${DOMAIN}/api/trpc/health`). If
+  reload, live upstream verification, or post-cutover health verification fails,
+  `deploy.sh` restores `.caddy-state/upstream.caddy`, reloads Caddy, and verifies
+  both Caddy's live upstream and live health on the previous slot before stopping
+  the failed slot. If rollback write, reload, or verification cannot be
+  confirmed, `deploy.sh` keeps **both** slots running and prints explicit
+  recovery commands instead of stopping a slot that may still serve live traffic;
+  on confirmed cutover it gracefully stops the previous slot (`--timeout 20`).
 
 ### Retain current and previous tested images
 
@@ -495,9 +524,9 @@ TEST_BASE_URL=https://<host> node --test scripts/test-security-headers.mjs
 ## 7. Backups
 
 ```bash
-./scripts/backup.sh            # validated private daily dump + configured offload + rotation
+bash scripts/backup.sh         # validated private daily dump + configured offload + rotation
 # Cron example (03:00 daily):
-# 0 3 * * *  /opt/shbs/scripts/backup.sh >> /var/log/shbs-backup.log 2>&1
+# 0 3 * * *  /bin/bash /opt/shbs/scripts/backup.sh >> /var/log/shbs-backup.log 2>&1
 ```
 
 - **Preflight headroom, atomic validation & SHA-256 sidecars:** Holds
@@ -600,7 +629,7 @@ bash scripts/restore-rehearsal.sh backups/<file>.sql.gz
   cron or a systemd timer:
   ```bash
   # Cron example (every minute):
-  # * * * * *  /opt/shbs/scripts/ops-watchdog.sh >> /var/log/shbs-watchdog.log 2>&1
+  # * * * * *  /bin/bash /opt/shbs/scripts/ops-watchdog.sh >> /var/log/shbs-watchdog.log 2>&1
   ```
   Probes `/api/internal/status` inside the active Compose app container
   (detecting `app-blue`/`app-green` from `.caddy-state/upstream.caddy` —
