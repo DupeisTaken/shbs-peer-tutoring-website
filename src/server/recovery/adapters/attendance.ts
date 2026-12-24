@@ -6,7 +6,7 @@ import {
   resolveActivePairingCoTuteeIds,
 } from "~/server/corrections/attendance";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
-import { reconsiderSessionFlag } from "~/server/crew/flags";
+import { holdsSubmissionCredit } from "~/lib/attendance-submission";
 import { executionParticipantId } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
 import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
@@ -477,6 +477,9 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
           nextTuteeStatus: desired.status,
           disciplineEnabled: current.features.DISCIPLINE,
           beforeSessions: current.sessions,
+          releasingSubmissionHold: current.primary.flags.some(
+            holdsSubmissionCredit,
+          ),
           excusedAbsencesPerRedCard:
             current.timing.tuteeExcusedAbsencesPerRedCard,
           otherEffectiveExcusedCount,
@@ -639,9 +642,9 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
         reason: reason.slice(0, 1000),
       },
       actor,
+      // A compensation reviews the evidence even when date and roster match.
+      { freshReview: true },
     );
-    // A compensation is fresh evidence review even when its date/roster match.
-    await reconsiderSessionFlag(tx, current.primary.id);
     return {
       sessionId: current.primary.id,
       mergedSessionIds: current.sessions.map((row) => row.id),

@@ -2,6 +2,7 @@ import { managementNotificationRecipients } from "~/server/notifications/create"
 import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../generated/prisma";
 import { shCount } from "~/lib/service-hours";
+import { holdsSubmissionCredit } from "~/lib/attendance-submission";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 import { importedRecordKey } from "~/server/imported-records";
@@ -200,9 +201,17 @@ export async function propagateSlotAttendance(
         where: { sessionId: { in: changedTimedIds } },
       })
     : [];
-  const adjustments = flags.length
+  // Slot propagation changes the patrol window, but cannot approve a
+  // submission or reverse a penalty attached to its warning.
+  const heldIds = new Set(
+    flags.filter(holdsSubmissionCredit).map((flag) => flag.sessionId),
+  );
+  const patrolFlags = flags.filter(
+    (flag) => flag.expected >= 0 && flag.observed >= 0,
+  );
+  const adjustments = patrolFlags.length
     ? await tx.serviceHourAdjustment.findMany({
-        where: { id: { in: flags.map((flag) => `flag:${flag.id}`) } },
+        where: { id: { in: patrolFlags.map((flag) => `flag:${flag.id}`) } },
       })
     : [];
   if (changedTimedIds.length) {
@@ -213,6 +222,7 @@ export async function propagateSlotAttendance(
   }
   const primaryCredits = new Map<number, string[]>();
   for (const block of changed) {
+    if (heldIds.has(block.id)) continue;
     const credit = shCount(durationMin, block.primary.shFactor);
     const ids = primaryCredits.get(credit) ?? [];
     ids.push(block.id);
@@ -224,12 +234,14 @@ export async function propagateSlotAttendance(
       where: { id: { in: ids } },
       data: { shCount: credit },
     });
-  const siblingIds = changed.flatMap((block) =>
-    block.members.filter((row) => row.id !== block.id).map((row) => row.id),
+  const zeroCreditIds = changed.flatMap((block) =>
+    block.members
+      .filter((row) => row.id !== block.id || heldIds.has(row.id))
+      .map((row) => row.id),
   );
-  if (siblingIds.length)
+  if (zeroCreditIds.length)
     await tx.session.updateMany({
-      where: { id: { in: siblingIds } },
+      where: { id: { in: zeroCreditIds } },
       data: { shFactor: 0, shCount: 0 },
     });
   const flaggedIds = new Set(flags.map((flag) => flag.sessionId));
@@ -239,10 +251,10 @@ export async function propagateSlotAttendance(
       flaggedIds.has(block.id) ||
       (!block.primary.online && block.primary.actualRoomId)
     )
-      await reconsiderSessionFlag(tx, block.id);
+      await reconsiderSessionFlag(tx, block.id, { source: "catalogue" });
     for (const row of block.members)
       if (row.id !== block.id && flaggedIds.has(row.id))
-        await reconsiderSessionFlag(tx, row.id);
+        await reconsiderSessionFlag(tx, row.id, { source: "catalogue" });
   }
   await tx.auditLog.create({
     data: {
@@ -285,10 +297,10 @@ export async function propagateSlotAttendance(
         ),
       );
       enParts.push(
-        `${changedTimed.length} historical teaching block(s) changed from ${oldWindows} to ${clock(window.startMin)}–${clock(window.endMin)}. Attendance flags and linked deductions were reconsidered.`,
+        `${changedTimed.length} historical teaching block(s) changed from ${oldWindows} to ${clock(window.startMin)}–${clock(window.endMin)}. Patrol discrepancies were rechecked. Submission warnings still require a separate review.`,
       );
       zhParts.push(
-        `${changedTimed.length} 个历史教学时段由 ${oldWindows} 改为 ${clock(window.startMin)}–${clock(window.endMin)}，考勤标记及关联扣分已重新核算。`,
+        `${changedTimed.length} 个历史教学时段由 ${oldWindows} 改为 ${clock(window.startMin)}–${clock(window.endMin)}，已重新核查巡查人数差异。提交提示类标记仍需单独审核。`,
       );
     }
     if (changedZeroCredit.length) {

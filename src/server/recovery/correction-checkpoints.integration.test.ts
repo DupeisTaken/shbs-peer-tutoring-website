@@ -392,6 +392,49 @@ it("card preview reflects the current discipline feature instead of advertising 
   expect(await db.recoveryReceipt.count()).toBe(0);
 });
 
+it("recovering a comment edit reviews the warning and releases held credit together", async () => {
+  const session = await attendance();
+  const original = await db.session.update({
+    where: { id: session.id },
+    data: {
+      shFactor: 0,
+      shCount: 0,
+      flags: {
+        create: { tutorId: session.tutorId, expected: -1, observed: -1 },
+      },
+    },
+  });
+  await correctAttendance(
+    db,
+    {
+      ...original,
+      expectedUpdatedAt: original.updatedAt,
+      comments: "Updated comment",
+      reason: "Clarify notes",
+      tutees: [{ tuteeId: "learner", status: "PRESENT", absenceReason: null }],
+    },
+    actor,
+  );
+  const read = () =>
+    db.session.findUniqueOrThrow({
+      where: { id: original.id },
+      include: { flags: true },
+    });
+  expect(await read()).toMatchObject({
+    shCount: 0,
+    flags: [{ state: "PENDING" }],
+  });
+  const checkpoint = await db.recoveryCheckpoint.findFirstOrThrow({
+    where: { adapter: "ATTENDANCE" },
+  });
+  const plan = await inspectRecoveryCheckpoint(db, {
+    checkpointId: checkpoint.id,
+  });
+  expect(plan.blockers).toEqual([]);
+  await applyRecoveryCheckpoint(db, intent(plan), actor);
+  expect(await read()).toMatchObject({ shCount: 2, shFactor: 2, flags: [] });
+});
+
 it("ordinary attendance correction captures before-state atomically and recovery recomputes merged credit", async () => {
   const original = await attendance();
   await db.session.create({

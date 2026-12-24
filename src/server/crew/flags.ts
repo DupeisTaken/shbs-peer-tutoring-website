@@ -48,7 +48,7 @@ export function headcountMin(h: Headcount): number {
 /** A small grace (minutes) around a session window so a patrol just inside the door still matches. */
 export const MATCH_GRACE_MIN = 15;
 
-export type FlagReconsiderationSource = "attendance" | "patrol";
+export type FlagReconsiderationSource = "attendance" | "patrol" | "catalogue";
 
 /**
  * Pure check for whether a patrol observation matches an in-person session's
@@ -109,7 +109,7 @@ export function resolveMergedSurvivorId(
 
 /** A change to actual attendance or patrol evidence invalidates its reviewed flag and linked deduction.
  * Callers preserve the previous state in their audit snapshot before invoking this helper.
- * Patrol-originated reconsideration (`source: "patrol"`) never deletes or resets
+ * Patrol and catalogue edits never delete or reset
  * `expected < 0 || observed < 0` submission-warning flags or their service-hour adjustments. */
 export async function reconsiderSessionFlag(
   tx: TransactionDb,
@@ -125,13 +125,12 @@ export async function reconsiderSessionFlag(
       select: { id: true, mergeGroupId: true },
     }),
   ]);
-  if (session && (await frozenFlagEvidence(tx, session, flag))) return;
+  if (session && (await frozenFlagEvidence(tx, session, flag))) return "frozen";
   if (flag) {
     const isSubmissionWarning =
       (flag.expected ?? 0) < 0 || (flag.observed ?? 0) < 0;
     if (isSubmissionWarning) {
-      if (source === "patrol") {
-        // Never delete or reset submission-warning flags (or their penalties) on a patrol edit.
+      if (source !== "attendance") {
         // Approved/DISMISSED submission warnings can still be evaluated for crew discrepancies.
         if (flag.state === "DISMISSED") {
           await syncSessionFlag(tx, sessionId);

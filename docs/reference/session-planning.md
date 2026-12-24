@@ -696,8 +696,15 @@ headcount comparison. If that comparison finds an undercount, the dismissed
 warning is replaced by a new `PENDING` Crew flag with a new id, so a repeated
 dismiss of the old flag cannot close it. Patrol corrections reconsider only
 in-person sessions whose window (±15 minutes) overlaps an old or new
-observation. They never delete or reset submission-warning flags or their
-deductions; only explicit attendance corrections clear those. Extra and rescheduled
+observation. Neither patrol corrections nor catalogue time changes clear
+submission warnings or their deductions. Editing only notes or ratings leaves
+the hold intact, including on merged blocks. Dismissal uses the latest saved
+window and credits only the primary row. A correction that changes attendance
+evidence (or a reviewed checkpoint restoration) clears the warning, recalculates
+credit and catches up on withheld automatic absence cards under the same policy
+as dismissal. Any prior automatic card for that learner in the block, including
+a manually invalidated one, prevents duplicate issuance on release.
+Extra and rescheduled
 provenance still comes from planning, while tutor/tutee attendance outcomes
 remain explicit. A cohort-based immutable receipt still prevents changed clocks
 from earning a second credit on an already-recorded cohort; exact retries replay

@@ -3730,12 +3730,16 @@
       "src/server/api/routers/tutor.ts",
       "src/server/api/routers/admin.ts",
       "src/server/api/routers/corrections.ts",
-      "src/server/api/routers/crew.ts"
+      "src/server/api/routers/crew.ts",
+      "src/server/corrections/attendance.ts",
+      "src/server/attendance-schedule.ts",
+      "src/server/crew/flags.ts"
     ],
     "covers": [
       "attendance flag evidence",
       "submission-warning flags",
       "0-hour hold restoration",
+      "deferred automatic absence cards",
       "flag approval/rejection",
       "patrol correction",
       "flag deductions",

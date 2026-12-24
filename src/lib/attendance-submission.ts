@@ -5,6 +5,16 @@ import type {
   TuteeAttendanceStatus,
 } from "./service-hours";
 
+/** A negative headcount identifies a submission warning. Only dismissal
+ * approves it for credit, even if another decision closed the review. */
+export function holdsSubmissionCredit(flag: {
+  expected: number;
+  observed: number;
+  state: string;
+}): boolean {
+  return flag.state !== "DISMISSED" && (flag.expected < 0 || flag.observed < 0);
+}
+
 /**
  * Normalize unchecked radio groups (`null`) and blank string inputs (`""`) to
  * `undefined` before numeric coercion. Without this, Zod's `z.coerce.number()`

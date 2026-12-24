@@ -382,9 +382,13 @@ of `PENDING` `SessionFlag` items for staff review:
   `DISCIPLINE` is enabled and the tutor was present), re-checks Crew headcounts
   (replacing the dismissed warning with a fresh `PENDING` Crew flag on an
   undercount), and notifies the tutor.
-- **Corrections & read safety:** Attendance corrections remove linked flag
-  deductions, reopen patrol discrepancy flags, and clear submission-warning
-  flags before rechecking patrol evidence. Patrol corrections affect only
+- **Corrections & read safety:** Editing only comments, ratings or the catalogue
+  time slot leaves a pending submission warning and its zero credit in place.
+  Dismissal uses the updated time. Correcting attendance evidence such as a
+  wrong date clears the submission warning, recalculates hours, removes linked
+  deductions and rechecks patrol evidence. Like dismissal, it issues any
+  deferred automatic absence card still due under current discipline settings
+  and respects prior invalidations. Patrol corrections affect only
   overlapping in-person sessions (±15 minutes), reopen patrol discrepancy flags,
   and never delete or reset submission-warning flags or their deductions. Failed
   reads never render as an empty queue; denied access conceals flags until a

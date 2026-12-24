@@ -1642,6 +1642,10 @@ export const managementArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
+        "Changing only comments, ratings or a catalogue time slot keeps the submission warning open and hours at zero. Dismiss as Valid uses the updated time. Correcting the attendance date or other attendance evidence also recalculates hours. Either review issues any automatic absence card still due for an overlap, without replacing a card staff invalidated.",
+        "仅修改评语、评分或时段目录中的时间，提交提示类标记仍待审核，服务时数仍为零。选择“确认有效（撤销标记）”时，系统会按更新后的时间计算时数。更正出勤日期等考勤事实也会重新计算时数。两种审核方式都会按现行规则补发因时段重叠而未发的缺席红牌，工作人员已判无效的红牌不会重新发放。",
+      ),
+      t(
         "A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned held submissions of at least 5 minutes and for non-held 00:00–00:00 records (such as an unexcused no-show) with non-time warnings until staff decide them (dismissing restores computed hours; held sessions shorter than 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.",
         "巡查观察是支持证据，不是自动裁决。提交提示类标记会将至少 5 分钟且命中提示的实际授课记录，以及命中非时间类警告的 00:00–00:00 未实际授课记录（例如学习伙伴无故缺席）的服务时数暂计为 0，待管理人员决定（确认有效并撤销后恢复计算时数；时长不足 5 分钟的实际授课不触发审核提示）。更正观察可重新考虑相关标记、扣减，但保留已保存巡查时数，不会重新授予巡查时数。",
       ),
@@ -1665,11 +1669,15 @@ export const managementArticles: HelpArticle[] = [
       "src/server/api/routers/admin.ts",
       "src/server/api/routers/corrections.ts",
       "src/server/api/routers/crew.ts",
+      "src/server/corrections/attendance.ts",
+      "src/server/attendance-schedule.ts",
+      "src/server/crew/flags.ts",
     ],
     covers: [
       "attendance flag evidence",
       "submission-warning flags",
       "0-hour hold restoration",
+      "deferred automatic absence cards",
       "flag approval/rejection",
       "patrol correction",
       "flag deductions",

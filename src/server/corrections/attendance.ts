@@ -15,6 +15,7 @@ import {
   type TuteeAttendanceStatus,
 } from "~/lib/service-hours";
 import {
+  holdsSubmissionCredit,
   isNoActualSession,
   resolvePlannedSessionDurationMin,
 } from "~/lib/attendance-submission";
@@ -204,6 +205,7 @@ export function planAutoAbsenceCardReconciliation(args: {
   nextTuteeStatus: TuteeAttendanceStatus;
   disciplineEnabled: boolean;
   beforeSessions: readonly PriorBlockSessionSnapshot[];
+  releasingSubmissionHold?: boolean;
 }): AutoAbsenceCardPlan {
   const {
     tuteeId,
@@ -240,11 +242,12 @@ export function planAutoAbsenceCardReconciliation(args: {
     (c) => c.reviewStatus === "VALID",
   );
 
-  return {
-    invalidateIds: [],
-    createCard:
-      disciplineEnabled && !wasPreviouslyCardableUnexcused && !hasValidAutoCard,
-  };
+  // An overlap can defer issuance even though the absence was already
+  // recorded. Like dismissal, catch up only if no AUTO judgment exists.
+  const shouldIssue = args.releasingSubmissionHold
+    ? oldAutoCards.length === 0
+    : !wasPreviouslyCardableUnexcused && !hasValidAutoCard;
+  return { invalidateIds: [], createCard: disciplineEnabled && shouldIssue };
 }
 
 /** Pure combined reconciliation plan for one tutee's session-linked unexcused AUTO
@@ -256,6 +259,7 @@ export function planAttendanceAutoCardReconciliation(args: {
   nextTuteeStatus: TuteeAttendanceStatus;
   disciplineEnabled: boolean;
   beforeSessions: readonly PriorBlockSessionSnapshot[];
+  releasingSubmissionHold?: boolean;
   excusedAbsencesPerRedCard: number;
   otherEffectiveExcusedCount: number;
   validAutoExcuseCards: readonly ValidAutoExcuseCardSnapshot[];
@@ -269,6 +273,7 @@ export function planAttendanceAutoCardReconciliation(args: {
     nextTuteeStatus: args.nextTuteeStatus,
     disciplineEnabled: args.disciplineEnabled,
     beforeSessions: args.beforeSessions,
+    releasingSubmissionHold: args.releasingSubmissionHold,
   });
 
   const wasEffectivelyExcused = args.beforeSessions.some(
@@ -464,6 +469,7 @@ export async function correctAttendance(
   db: DomainDb,
   raw: z.input<typeof attendanceCorrectionInput>,
   actor: { id: string; name?: string | null },
+  options?: { freshReview: boolean },
 ) {
   const input = attendanceCorrectionInput.parse(raw);
   return inTransaction(db, async (tx) => {
@@ -604,6 +610,11 @@ export async function correctAttendance(
         tutees,
       },
     });
+    // Recovery explicitly reviews the whole block. Ordinary metadata edits
+    // leave the decision, its zero credit and any deferred cards together.
+    const reviewEvidence = evidenceChanged || options?.freshReview === true;
+    const held = primary.flags.some(holdsSubmissionCredit);
+    const creditPrimary = !held || reviewEvidence;
     const dateChanged =
       primary.date.toISOString().slice(0, 10) !==
       input.date.toISOString().slice(0, 10);
@@ -682,8 +693,10 @@ export async function correctAttendance(
                   ? raw.tutorAbsentReason
                   : null,
               ...computed,
-              shFactor: s.id === primaryId ? computed.shFactor : 0,
-              shCount: s.id === primaryId ? computed.shCount : 0,
+              shFactor:
+                s.id === primaryId && creditPrimary ? computed.shFactor : 0,
+              shCount:
+                s.id === primaryId && creditPrimary ? computed.shCount : 0,
             },
           });
           for (const tt of s.tutees) {
@@ -761,6 +774,7 @@ export async function correctAttendance(
             nextTuteeStatus: tt.status,
             disciplineEnabled: features.DISCIPLINE,
             beforeSessions: before,
+            releasingSubmissionHold: held && reviewEvidence,
           });
           // Keep issued cards as historical evidence, but withdraw non-INVALID AUTO
           // absence cards when the absence was corrected or the tutor was absent.
@@ -818,7 +832,17 @@ export async function correctAttendance(
             prelockedProfiles: true,
           });
         }
-        if (evidenceChanged) await reconsiderSessionFlag(tx, primaryId);
+        if (reviewEvidence) {
+          const result = await reconsiderSessionFlag(tx, primaryId);
+          // Imported evidence cannot be reinterpreted. Roll back the entire
+          // correction if its warning would otherwise outlive the hold.
+          if (held && result === "frozen")
+            throw new TRPCError({
+              code: "CONFLICT",
+              message:
+                "Review the imported attendance warning before correcting this session.",
+            });
+        }
         const scopedActor = auditActorScope.getStore();
         const actorName =
           liveActor.name !== undefined || liveActor.username !== undefined
