@@ -149,4 +149,59 @@ describe("useUserActivityState and useIdlePollInterval (#1215)", () => {
     expect(onResumeA).toHaveBeenCalledTimes(2);
     expect(onResumeB).toHaveBeenCalledTimes(2);
   });
+
+  it("suspends idle timers and resume callbacks while disabled across idle/active cycles (#1482)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-15T12:00:00Z"));
+    vi.resetModules();
+
+    const { useIdlePollInterval, resetUserActivityForTest } = await import(
+      "./use-idle-poll"
+    );
+    const onResume = vi.fn();
+
+    function Probe({ enabled }: { enabled: boolean }) {
+      const interval = useIdlePollInterval({
+        enabled,
+        activeIntervalMs: 60_000,
+        idleAfterMs: 10_000,
+        onResume,
+      });
+      return <output data-testid="interval">{String(interval)}</output>;
+    }
+
+    const view = render(<Probe enabled />);
+    expect(screen.getByTestId("interval").textContent).toBe("60000");
+
+    // Go idle while enabled, then disable (e.g. dialog closed while user was idle).
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByTestId("interval").textContent).toBe("false");
+
+    view.rerender(<Probe enabled={false} />);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // User resumes activity while disabled -> zero resume callbacks and zero timers scheduled.
+    act(() => {
+      resetUserActivityForTest(Date.now());
+    });
+    expect(onResume).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Re-enabling while active must not fire a spurious resume callback from the stale pre-disable idle state.
+    view.rerender(<Probe enabled />);
+    expect(screen.getByTestId("interval").textContent).toBe("60000");
+    expect(onResume).not.toHaveBeenCalled();
+
+    // Subsequent genuine idle -> active transition while enabled still fires onResume once.
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(screen.getByTestId("interval").textContent).toBe("false");
+    act(() => {
+      resetUserActivityForTest(Date.now());
+    });
+    expect(onResume).toHaveBeenCalledTimes(1);
+  });
 });

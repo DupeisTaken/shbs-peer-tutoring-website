@@ -66,6 +66,7 @@ import {
   getSessionReadReceipts,
   installSessionReadReceipts,
 } from "~/lib/session-read-receipts";
+import { createSnapshotRefreshOwners } from "~/app/student/signup-restriction";
 import {
   VIEW_STATE_PREFIX,
   clearOtherViewIdentities,
@@ -1527,6 +1528,218 @@ describe("5. Clock-independent access-denial latch & read-receipt proof fencing 
               c.clear();
             }
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("session read receipts prune retired key revisions once evicted and unsubscribed while preserving active removal notifications (#1483)", () => {
+    type KeyOp =
+      | { kind: "set"; keyIdx: number }
+      | { kind: "remove"; keyIdx: number }
+      | { kind: "subscribe"; keyIdx: number }
+      | { kind: "unsubscribe"; keyIdx: number };
+
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.oneof(
+            fc.record({
+              kind: fc.constant("set" as const),
+              keyIdx: fc.integer({ min: 0, max: 7 }),
+            }),
+            fc.record({
+              kind: fc.constant("remove" as const),
+              keyIdx: fc.integer({ min: 0, max: 7 }),
+            }),
+            fc.record({
+              kind: fc.constant("subscribe" as const),
+              keyIdx: fc.integer({ min: 0, max: 7 }),
+            }),
+            fc.record({
+              kind: fc.constant("unsubscribe" as const),
+              keyIdx: fc.integer({ min: 0, max: 7 }),
+            }),
+          ),
+          { minLength: 1, maxLength: 50 },
+        ),
+        (ops: KeyOp[]) => {
+          const client = createTestQueryClient({
+            defaultOptions: { queries: { retry: false } },
+          });
+          const ledger = installSessionReadReceipts(client);
+          const keys = Array.from({ length: 8 }, (_, i) => [
+            "prop-receipt",
+            `k-${i}`,
+          ] as const);
+          const hashes = keys.map(
+            (queryKey) =>
+              client.defaultQueryOptions({ queryKey }).queryHash,
+          );
+          const unsubs = new Map<number, Array<() => void>>();
+
+          try {
+            let step = 0;
+            for (const op of ops) {
+              step += 1;
+              const queryKey = keys[op.keyIdx]!;
+              const hash = hashes[op.keyIdx]!;
+              if (op.kind === "set") {
+                client.setQueryData(queryKey, { step });
+              } else if (op.kind === "remove") {
+                const cached = client
+                  .getQueryCache()
+                  .find({ queryKey, exact: true });
+                const subs = unsubs.get(op.keyIdx) ?? [];
+                const beforeRev = ledger.getKeyRevision(hash);
+                if (cached) {
+                  client.getQueryCache().remove(cached);
+                  if (subs.length > 0) {
+                    expect(ledger.getKeyRevision(hash)).toBeGreaterThan(
+                      beforeRev,
+                    );
+                  }
+                }
+              } else if (op.kind === "subscribe") {
+                const list = unsubs.get(op.keyIdx) ?? [];
+                list.push(ledger.subscribeKey(hash, () => undefined));
+                unsubs.set(op.keyIdx, list);
+              } else {
+                const list = unsubs.get(op.keyIdx);
+                const stop = list?.pop();
+                stop?.();
+              }
+
+              // Invariant: any key absent from the cache AND with zero active
+              // keyed subscribers must never retain a positive revision entry.
+              for (let i = 0; i < keys.length; i += 1) {
+                const inCache = !!client.getQueryCache().get(hashes[i]!);
+                const activeSubs = (unsubs.get(i)?.length ?? 0) > 0;
+                if (!inCache && !activeSubs) {
+                  expect(ledger.getKeyRevision(hashes[i]!)).toBe(0);
+                }
+              }
+            }
+
+            // Final cleanup: remove every query and unsubscribe every listener -> all 0.
+            for (const list of unsubs.values()) {
+              while (list.length > 0) list.pop()?.();
+            }
+            client.clear();
+            for (const hash of hashes) {
+              expect(ledger.getKeyRevision(hash)).toBe(0);
+            }
+          } finally {
+            client.clear();
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("createSnapshotRefreshOwners releases idle entries and prevents obsolete completions from removing newer owners (#1498)", async () => {
+    type OwnerOp =
+      | { kind: "run"; snapIdx: number }
+      | { kind: "retire"; snapIdx: number }
+      | { kind: "finish"; workIdx: number }
+      | { kind: "clear" };
+
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.oneof(
+            fc.record({
+              kind: fc.constant("run" as const),
+              snapIdx: fc.integer({ min: 0, max: 5 }),
+            }),
+            fc.record({
+              kind: fc.constant("retire" as const),
+              snapIdx: fc.integer({ min: 0, max: 5 }),
+            }),
+            fc.record({
+              kind: fc.constant("finish" as const),
+              workIdx: fc.integer({ min: 0, max: 10 }),
+            }),
+            fc.record({
+              kind: fc.constant("clear" as const),
+            }),
+          ),
+          { minLength: 1, maxLength: 35 },
+        ),
+        async (ops: OwnerOp[]) => {
+          const owners = createSnapshotRefreshOwners();
+          type PendingStep = {
+            snap: string;
+            token: symbol;
+            resolve: () => void;
+          };
+          const inflight: PendingStep[] = [];
+          const expectedActive = new Map<
+            string,
+            { token: symbol; queued: boolean }
+          >();
+
+          for (const op of ops) {
+            if (op.kind === "run") {
+              const snap = `snap-${op.snapIdx}`;
+              const current = expectedActive.get(snap);
+              if (current) {
+                current.queued = true;
+                void owners.run(snap, async () => undefined);
+              } else {
+                const token = Symbol(snap);
+                expectedActive.set(snap, { token, queued: false });
+                void owners.run(snap, async (owner) => {
+                  while (owner.queued) {
+                    owner.queued = false;
+                    await new Promise<void>((resolve) => {
+                      inflight.push({ snap, token, resolve });
+                    });
+                  }
+                });
+              }
+              expect(owners.hasActive(snap)).toBe(true);
+            } else if (op.kind === "retire") {
+              const snap = `snap-${op.snapIdx}`;
+              owners.retire(snap);
+              expectedActive.delete(snap);
+              expect(owners.hasActive(snap)).toBe(false);
+            } else if (op.kind === "clear") {
+              owners.clear();
+              expectedActive.clear();
+              expect(owners.size).toBe(0);
+            } else if (inflight.length > 0) {
+              const idx = op.workIdx % inflight.length;
+              const [step] = inflight.splice(idx, 1);
+              const current = expectedActive.get(step!.snap);
+              const isCurrent = current?.token === step!.token;
+              if (isCurrent) {
+                if (current.queued) {
+                  // Follow-up loop will run immediately and stay active.
+                  current.queued = false;
+                } else {
+                  expectedActive.delete(step!.snap);
+                }
+              }
+              step!.resolve();
+              await flushMicrotasks(4);
+              // An obsolete step resolving must NEVER clear a newer owner for the same snap.
+              for (const snap of expectedActive.keys()) {
+                expect(owners.hasActive(snap)).toBe(true);
+              }
+            }
+            expect(owners.size).toBe(expectedActive.size);
+          }
+
+          // Drain all remaining steps; map must return strictly to 0.
+          while (inflight.length > 0) {
+            const step = inflight.shift()!;
+            step.resolve();
+            await flushMicrotasks(4);
+          }
+          expect(owners.size).toBe(0);
         },
       ),
       { numRuns: PROP_RUNS.fast },

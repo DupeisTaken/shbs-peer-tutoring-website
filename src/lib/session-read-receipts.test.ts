@@ -727,3 +727,138 @@ it("C31: immutable error actions retain denial after an observer clears current 
     stop();
   }
 });
+
+it("C32: evicting queries after final unsubscribe releases retired key revisions (#1483)", () => {
+  const client = makeClient();
+  const ledger = installSessionReadReceipts(client);
+  const hashes: string[] = [];
+
+  for (let i = 0; i < 100; i += 1) {
+    const key = ["search", `synthetic-${i}`] as const;
+    client.setQueryData(key, { label: `Result ${i}` });
+    const current = query(client, key);
+    hashes.push(current.queryHash);
+    const stop = ledger.subscribeKey(current.queryHash, vi.fn());
+    expect(ledger.getKeyRevision(current.queryHash)).toBeGreaterThan(0);
+    stop();
+    client.getQueryCache().remove(current);
+  }
+
+  expect(client.getQueryCache().getAll()).toHaveLength(0);
+  for (const hash of hashes) {
+    expect(ledger.getKeyRevision(hash)).toBe(0);
+  }
+});
+
+it("C33: removal notifies active keyed subscribers and prunes only after final unsubscribe (#1483)", async () => {
+  const client = makeClient();
+  const ledger = installSessionReadReceipts(client);
+
+  // Even a query added with initialData (revision 0 before removal) must notify
+  // active subscribers when removed.
+  client.getQueryCache().build(client, {
+    queryKey: mainKey,
+    initialData: { label: "Initial only" },
+  });
+  const current = query(client);
+  const hash = current.queryHash;
+  const firstListener = vi.fn();
+  const secondListener = vi.fn();
+  const stopFirst = ledger.subscribeKey(hash, firstListener);
+  const stopSecond = ledger.subscribeKey(hash, secondListener);
+  const beforeRemove = ledger.getKeyRevision(hash);
+
+  client.getQueryCache().remove(current);
+  expect(firstListener).toHaveBeenCalledTimes(1);
+  expect(secondListener).toHaveBeenCalledTimes(1);
+  const afterRemove = ledger.getKeyRevision(hash);
+  expect(afterRemove).toBeGreaterThan(beforeRemove);
+
+  // First unsubscribe keeps revision live for the remaining subscriber.
+  stopFirst();
+  expect(ledger.getKeyRevision(hash)).toBe(afterRemove);
+
+  // Idempotent duplicate unsubscribe of the first handle must not disturb the second.
+  stopFirst();
+  expect(ledger.getKeyRevision(hash)).toBe(afterRemove);
+
+  // Final unsubscribe prunes the retired key once absent from the cache.
+  stopSecond();
+  expect(ledger.getKeyRevision(hash)).toBe(0);
+});
+
+it("C34: same-key recreation after eviction and denial recovery advances key revision cleanly (#1483)", async () => {
+  const client = makeClient();
+  const ledger = installSessionReadReceipts(client);
+  await deny(client, "FORBIDDEN", mainKey);
+  const denied = query(client);
+  const hash = denied.queryHash;
+  const denialOrder = ledger.read(denied).denialOrder;
+  const revOnDenial = ledger.getKeyRevision(hash);
+  expect(revOnDenial).toBeGreaterThan(0);
+
+  // Evict without active subscribers -> retired hash is released.
+  client.getQueryCache().remove(denied);
+  expect(ledger.getKeyRevision(hash)).toBe(0);
+  expect(ledger.read(denied).denialOrder).toBe(denialOrder);
+
+  // Recreate same key and subscribe for denial recovery.
+  const listener = vi.fn();
+  const stop = ledger.subscribeKey(hash, listener);
+  await fetch(client, async () => ({ label: "Recovered" }), mainKey);
+  const recreated = query(client);
+  expect(recreated).not.toBe(denied);
+  expect(ledger.read(recreated).proof).toBeDefined();
+  expect(ledger.read(recreated).proof?.order).toBeGreaterThan(denialOrder);
+  // Strictly greater than the pre-eviction revision (no collision across recreate).
+  expect(ledger.getKeyRevision(hash)).toBeGreaterThan(revOnDenial);
+  expect(listener).toHaveBeenCalled();
+
+  stop();
+  client.getQueryCache().remove(recreated);
+  expect(ledger.getKeyRevision(hash)).toBe(0);
+});
+
+it("C35: 1,000 retired search keys and observer-triggered removals leave zero retained revisions (#1483)", () => {
+  const client = makeClient();
+  const ledger = installSessionReadReceipts(client);
+  const hashes: string[] = [];
+
+  for (let i = 0; i < 1_000; i += 1) {
+    const key = ["search", `bulk-${i}`] as const;
+    client.setQueryData(key, { label: `Row ${i}` });
+    const current = query(client, key);
+    hashes.push(current.queryHash);
+    const stop = ledger.subscribeKey(current.queryHash, vi.fn());
+    stop();
+    client.getQueryCache().remove(current);
+  }
+  expect(client.getQueryCache().getAll()).toHaveLength(0);
+  for (const hash of hashes) {
+    expect(ledger.getKeyRevision(hash)).toBe(0);
+  }
+
+  // An observer removing the query synchronously during an updated event must
+  // not leave a zombie key revision behind.
+  const transientKey = ["search", "observer-removed"] as const;
+  const observer = new QueryObserver<Data, Error>(client, {
+    queryKey: transientKey,
+    enabled: false,
+  });
+  let removedHash = "";
+  const stopObserver = observer.subscribe((result) => {
+    if (result.data && !removedHash) {
+      const current = query(client, transientKey);
+      removedHash = current.queryHash;
+      client.getQueryCache().remove(current);
+    }
+  });
+  try {
+    client.setQueryData(transientKey, { label: "Immediately evicted" });
+    expect(removedHash).not.toBe("");
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    expect(ledger.getKeyRevision(removedHash)).toBe(0);
+  } finally {
+    stopObserver();
+  }
+});

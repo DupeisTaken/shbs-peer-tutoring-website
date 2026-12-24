@@ -1,5 +1,5 @@
 "use client";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type SetStateAction } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
@@ -34,6 +34,7 @@ type Contact = {
 };
 type MessageDraft = { selected: Contact[]; body: string; clientKey: string };
 type InboxView = { page: number; contactPage: number; search: string };
+const INITIAL_INBOX_VIEW: InboxView = { page: 0, contactPage: 0, search: "" };
 function parseInboxView(value: unknown): InboxView | undefined {
   if (
     !value ||
@@ -77,15 +78,34 @@ export function MessageInbox({
   const [sendRefreshFailed, setSendRefreshFailed] = useState(false);
   const [refreshingSent, setRefreshingSent] = useState(false);
   const scopeRecoveryAdmission = useRef(false);
-  // Only the visible list/search choices persist; recipients, body, reply drafts
-  // and accepted-operation keys keep their existing private mounted lifetime.
-  const [view, setView] = useSessionViewState<InboxView>({
+  // Only standalone views persist list/search choices in sessionStorage; dialog
+  // composers keep transient local list/search state without writing private
+  // search terms to storage. Recipients, body, reply drafts and send keys keep
+  // their private mounted lifetime.
+  const [persistedView, setPersistedView] = useSessionViewState<InboxView>({
     id: "message-lists-v1",
     scope: viewScope,
-    initialState: { page: 0, contactPage: 0, search: "" },
+    initialState: INITIAL_INBOX_VIEW,
     parse: parseInboxView,
     enabled: !accessLost && !dialog,
   });
+  const [dialogView, setDialogView] = useState<InboxView>(INITIAL_INBOX_VIEW);
+  const view = dialog
+    ? accessLost
+      ? INITIAL_INBOX_VIEW
+      : dialogView
+    : persistedView;
+  const setView = (next: SetStateAction<InboxView>) => {
+    if (dialog) {
+      if (accessLost) return;
+      setDialogView((current) => {
+        const proposed = typeof next === "function" ? next(current) : next;
+        return parseInboxView(proposed) ?? current;
+      });
+      return;
+    }
+    setPersistedView(next);
+  };
   const { page, contactPage, search } = view;
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   useEffect(() => {
@@ -123,6 +143,10 @@ export function MessageInbox({
         usable ? null : composerContext.current,
       );
   }, [focusRequest]);
+  // Keep the private draft owner mounted while its optional dialog is closed,
+  // but suspend polling, resume callbacks and unnecessary reads until reopened.
+  const showBody = !dialog || dialog.open;
+  const queriesEnabled = showBody && !accessLost;
   const contactsInput = {
     search: effectiveSearch,
     page: contactPage,
@@ -130,27 +154,40 @@ export function MessageInbox({
   };
   const inboxInput = { page, sessionCohortId };
   const contacts = api.messaging.recipients.useQuery(contactsInput, {
-    enabled: !accessLost,
+    enabled: queriesEnabled,
   });
   const permission = api.messaging.permission.useQuery(undefined, {
-    enabled: !accessLost,
+    enabled: queriesEnabled,
   });
-  const inboxRefetchRef = useRef<(() => Promise<unknown>) | null>(null);
+  const contactsRefetchRef = useRef<
+    ((options?: { cancelRefetch?: boolean }) => Promise<unknown>) | null
+  >(null);
+  const permissionRefetchRef = useRef<
+    ((options?: { cancelRefetch?: boolean }) => Promise<unknown>) | null
+  >(null);
+  const inboxRefetchRef = useRef<
+    ((options?: { cancelRefetch?: boolean }) => Promise<unknown>) | null
+  >(null);
+  const queriesEnabledRef = useRef(queriesEnabled);
   const inboxPollInterval = useIdlePollInterval({
-    enabled: !accessLost,
+    enabled: queriesEnabled,
     activeIntervalMs: 60_000,
     onResume: () => {
-      void inboxRefetchRef.current?.();
+      if (!queriesEnabledRef.current) return;
+      void inboxRefetchRef.current?.({ cancelRefetch: false });
     },
   });
   const inbox = api.messaging.inboxPage.useQuery(inboxInput, {
-    enabled: !accessLost,
+    enabled: queriesEnabled,
     refetchInterval: inboxPollInterval,
     refetchIntervalInBackground: false,
   });
   useEffect(() => {
+    queriesEnabledRef.current = queriesEnabled;
+    contactsRefetchRef.current = contacts.refetch;
+    permissionRefetchRef.current = permission.refetch;
     inboxRefetchRef.current = inbox.refetch;
-  }, [inbox.refetch]);
+  }, [queriesEnabled, contacts.refetch, permission.refetch, inbox.refetch]);
   const accessDenied = useSessionAccessDenied(
     {
       ...contacts,
@@ -184,8 +221,21 @@ export function MessageInbox({
   if (accessDenied && !accessLost) {
     setAccessLost(true);
     setSendRefreshFailed(false);
+    if (dialog) setDialogView(INITIAL_INBOX_VIEW);
   }
   const concealScope = accessDenied || accessLost;
+  const wasVisibleRef = useRef(showBody);
+  useEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = showBody;
+    // Revalidate suspended dialog reads on reopen without cancelling an already
+    // admitted stale refetch or bypassing an active access-denial latch.
+    if (!wasVisible && showBody && !concealScope) {
+      void contactsRefetchRef.current?.({ cancelRefetch: false });
+      void permissionRefetchRef.current?.({ cancelRefetch: false });
+      void inboxRefetchRef.current?.({ cancelRefetch: false });
+    }
+  }, [showBody, concealScope]);
   useEffect(() => {
     if (!concealScope) return;
     queryClient?.removeQueries({
@@ -355,9 +405,7 @@ export function MessageInbox({
       )}
     </>
   );
-  // Keep the private draft owner mounted while its optional dialog is closed.
   // The dialog receives only this owner's write, so pending sends block dismissal.
-  const showBody = !dialog || dialog.open;
   const content = !showBody ? null : concealScope ? (
     <StatePanel
       kind="denied"
