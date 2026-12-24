@@ -462,8 +462,8 @@ export const participantArticles: HelpArticle[] = [
       {
         problem: t("Approval has no usable invitation", "已获批但邀请不可用"),
         solution: t(
-          "Follow the displayed expiry, revocation or already-used guidance and contact the team. For signed-out lookups, resending or changing the email requires a new verification code.",
-          "根据页面上的过期、撤销或已使用提示操作，并联系团队。未登录查询时，重发或修改邮箱后需要新的验证码。",
+          "Follow the displayed expiry, revocation or already-used guidance and contact the team. Signed-in accounts without Crew access can submit a new application after an invitation expires, or refresh status if the team issued a replacement. For signed-out lookups, resending or changing the email requires a new verification code.",
+          "根据页面上的过期、撤销或已使用提示操作，并联系团队。尚未获得巡查权限的已登录账号可在邀请过期后重新提交申请，或在团队重新发放后刷新状态。未登录查询时，重发或修改邮箱后需要新的验证码。",
         ),
       },
     ],

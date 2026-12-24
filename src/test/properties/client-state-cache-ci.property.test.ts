@@ -42,6 +42,11 @@ import {
   type AnchoredConfirmation,
 } from "~/lib/confirmation-timing";
 import {
+  resolveSignedInCrewView,
+  type SignedInCrewApplicationStatus,
+  type SignedInCrewInvitationState,
+} from "~/lib/crew-signup-state";
+import {
   invalidateAndReport,
   type InvalidationTarget,
 } from "~/lib/invalidate-refresh";
@@ -3528,5 +3533,88 @@ describe("11. Realtime auth-revoke filtering & school calendar accepted-version 
     ]) {
       expect(parseServerNowMs(invalid)).toBeUndefined();
     }
+  });
+
+  it("resolveSignedInCrewView prefers fresh authoritative decisions over temporary submission receipts and allows eligible expiry reapplication (#1481)", () => {
+    const statusArb = fc.constantFrom<SignedInCrewApplicationStatus>(
+      "PENDING",
+      "ACCEPTED",
+      "REJECTED",
+    );
+    const inviteArb = fc.constantFrom<SignedInCrewInvitationState | null>(
+      "AVAILABLE",
+      "USED",
+      "EXPIRED",
+      "UNAVAILABLE",
+      null,
+    );
+    const idArb = fc.stringMatching(/^app-[0-9a-z]{1,8}$/);
+
+    fc.assert(
+      fc.property(
+        idArb,
+        fc.option(idArb, { nil: null }),
+        statusArb,
+        inviteArb,
+        (submittedId, prevId, decidedStatus, inviteState) => {
+          // 1. Before the query reflects the submitted application (still seeing null or the prior app),
+          //    the temporary receipt keeps the UI in the pending state.
+          if (prevId !== submittedId) {
+            const staleApp = prevId
+              ? { id: prevId, status: decidedStatus, invitationState: inviteState }
+              : null;
+            expect(
+              resolveSignedInCrewView({
+                application: staleApp,
+                pendingReceipt: {
+                  applicationId: submittedId,
+                  previousApplicationId: prevId,
+                },
+              }),
+            ).toEqual({ kind: "pending", temporaryReceipt: true });
+          }
+
+          // 2. Once the query returns the submitted application, authoritative status wins even if
+          //    pendingReceipt has not been cleared yet.
+          const freshView = resolveSignedInCrewView({
+            application: {
+              id: submittedId,
+              status: decidedStatus,
+              invitationState: inviteState,
+            },
+            pendingReceipt: {
+              applicationId: submittedId,
+              previousApplicationId: prevId,
+            },
+          });
+          const noReceiptView = resolveSignedInCrewView({
+            application: {
+              id: submittedId,
+              status: decidedStatus,
+              invitationState: inviteState,
+            },
+            pendingReceipt: null,
+          });
+          expect(freshView).toEqual(noReceiptView);
+
+          if (decidedStatus === "PENDING") {
+            expect(freshView).toEqual({
+              kind: "pending",
+              temporaryReceipt: false,
+            });
+          } else if (decidedStatus === "REJECTED") {
+            expect(freshView).toEqual({ kind: "form", priorOutcome: "REJECTED" });
+          } else if (inviteState === "EXPIRED") {
+            expect(freshView).toEqual({ kind: "form", priorOutcome: "EXPIRED" });
+          } else {
+            expect(freshView).toEqual({
+              kind: "accepted",
+              invitationState: inviteState ?? "UNAVAILABLE",
+            });
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 });

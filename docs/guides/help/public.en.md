@@ -193,7 +193,7 @@ On /crew-signup, signed-in accounts with unfinished setup are directed to /onboa
 
 ### Troubleshooting
 
-- **Approval has no usable invitation** Follow the displayed expiry, revocation or already-used guidance and contact the team. For signed-out lookups, resending or changing the email requires a new verification code.
+- **Approval has no usable invitation** Follow the displayed expiry, revocation or already-used guidance and contact the team. Signed-in accounts without Crew access can submit a new application after an invitation expires, or refresh status if the team issued a replacement. For signed-out lookups, resending or changing the email requires a new verification code.
 
 ## Register for read-only Viewer access
 
