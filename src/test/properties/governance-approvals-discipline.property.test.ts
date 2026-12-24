@@ -62,6 +62,7 @@ import {
   planApplicationReversalLocks,
   reconcileApplicationPrelocked,
 } from "~/server/tutors/application-status";
+import { buildInterviewOptionsWhere } from "~/server/api/routers/interview-management";
 import {
   assignmentIdentity,
   assignmentOperations,
@@ -6309,6 +6310,189 @@ describe("Initial tutor application reversal reconciliation & lock-DAG invariant
         expect(statusReqRows).toEqual(snapshotAfterFirst.statusReqRows);
         expect(qualAppRows).toEqual(snapshotAfterFirst.qualAppRows);
       }),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("buildInterviewOptionsWhere excludes terminal no-interview qualifications (ACCEPTED & REJECTED) from OPEN while keeping them in ALL and preserving real rejected interviews (#1489)", () => {
+    type Row = {
+      type: "INITIAL" | "ADDITIONAL_SUBJECT" | "HIGHER_LEVEL";
+      status: "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED";
+      hasInterviewers: boolean;
+      interviewAt: Date | null;
+      hasVotes: boolean;
+      decidedByTutorId: string | null;
+      decisionComment: string | null;
+      interviewCompletedAt: Date | null;
+      invalidatedAt: Date | null;
+    };
+    const matchesWhere = (
+      row: Row,
+      where: ReturnType<typeof buildInterviewOptionsWhere>,
+    ): boolean => {
+      const andClauses = Array.isArray(where.AND)
+        ? where.AND
+        : where.AND
+          ? [where.AND]
+          : [];
+      for (const clause of andClauses) {
+        if (typeof clause.status === "string" && row.status !== clause.status) {
+          return false;
+        }
+        if (clause.OR) {
+          const anyOr = clause.OR.some((branch) => {
+            if ("interviewers" in branch) return row.hasInterviewers;
+            if (
+              "status" in branch &&
+              typeof branch.status === "object" &&
+              branch.status &&
+              "in" in branch.status
+            ) {
+              return (branch.status.in as string[]).includes(row.status);
+            }
+            if ("interviewCompletedAt" in branch)
+              return row.interviewCompletedAt !== null;
+            if ("interviewAt" in branch) return row.interviewAt !== null;
+            if ("votes" in branch) return row.hasVotes;
+            if ("decidedByTutorId" in branch)
+              return row.decidedByTutorId !== null;
+            if ("decisionComment" in branch)
+              return row.decisionComment !== null;
+            return false;
+          });
+          if (!anyOr) return false;
+        }
+      }
+      if (where.interviewCompletedAt === null && row.interviewCompletedAt !== null)
+        return false;
+      if (
+        typeof where.interviewCompletedAt === "object" &&
+        where.interviewCompletedAt !== null &&
+        "not" in where.interviewCompletedAt &&
+        row.interviewCompletedAt === null
+      )
+        return false;
+      if (
+        typeof where.status === "object" &&
+        where.status &&
+        "not" in where.status &&
+        row.status === where.status.not
+      )
+        return false;
+      if (where.invalidatedAt === null && row.invalidatedAt !== null)
+        return false;
+      if (where.NOT && !Array.isArray(where.NOT)) {
+        const notClause = where.NOT;
+        const excludedStatuses =
+          typeof notClause.status === "object" &&
+          notClause.status &&
+          "in" in notClause.status
+            ? (notClause.status.in as string[])
+            : typeof notClause.status === "string"
+              ? [notClause.status]
+              : [];
+        const matchesNot =
+          row.type !== "INITIAL" &&
+          excludedStatuses.includes(row.status) &&
+          !row.hasInterviewers &&
+          row.interviewAt === null &&
+          !row.hasVotes &&
+          row.decidedByTutorId === null;
+        if (matchesNot) return false;
+      }
+      return true;
+    };
+
+    const rowArb: fc.Arbitrary<Row> = fc.record({
+      type: fc.constantFrom("INITIAL", "ADDITIONAL_SUBJECT", "HIGHER_LEVEL"),
+      status: fc.constantFrom(
+        "PENDING",
+        "INTERVIEW",
+        "ACCEPTED",
+        "REJECTED",
+        "RECALLED",
+      ),
+      hasInterviewers: fc.boolean(),
+      interviewAt: fc.option(fc.constant(new Date("2026-09-10T08:00:00Z")), {
+        nil: null,
+      }),
+      hasVotes: fc.boolean(),
+      decidedByTutorId: fc.option(fc.constant("chair-1"), { nil: null }),
+      decisionComment: fc.option(
+        fc.constant("Closed due to initial application reversal."),
+        { nil: null },
+      ),
+      interviewCompletedAt: fc.option(
+        fc.constant(new Date("2026-09-11T08:00:00Z")),
+        { nil: null },
+      ),
+      invalidatedAt: fc.option(fc.constant(new Date("2026-09-12T08:00:00Z")), {
+        nil: null,
+      }),
+    });
+
+    fc.assert(
+      fc.property(
+        rowArb,
+        fc.constantFrom<"" | "PENDING" | "INTERVIEW" | "ACCEPTED" | "REJECTED" | "RECALLED">(
+          "",
+          "PENDING",
+          "INTERVIEW",
+          "ACCEPTED",
+          "REJECTED",
+          "RECALLED",
+        ),
+        (row, statusFilter) => {
+          const inOpen = matchesWhere(
+            row,
+            buildInterviewOptionsWhere({
+              completion: "OPEN",
+              status: statusFilter,
+              search: "",
+            }),
+          );
+          const inAll = matchesWhere(
+            row,
+            buildInterviewOptionsWhere({
+              completion: "ALL",
+              status: statusFilter,
+              search: "",
+            }),
+          );
+          const hasInterviewEvidence =
+            row.hasInterviewers ||
+            row.interviewAt !== null ||
+            row.hasVotes ||
+            row.decidedByTutorId !== null;
+          const isTerminalNoInterviewQual =
+            row.type !== "INITIAL" &&
+            (row.status === "ACCEPTED" || row.status === "REJECTED") &&
+            !hasInterviewEvidence;
+
+          // Any terminal qualification without interview evidence must NEVER appear in OPEN.
+          if (isTerminalNoInterviewQual) {
+            expect(inOpen).toBe(false);
+            // If it carries a decision comment (and matches statusFilter), it stays in ALL history.
+            if (
+              row.decisionComment !== null &&
+              (!statusFilter || statusFilter === row.status)
+            ) {
+              expect(inAll).toBe(true);
+            }
+          }
+
+          // Real rejected interviews with interview evidence (uncompleted, valid) MUST remain in OPEN.
+          if (
+            row.status === "REJECTED" &&
+            hasInterviewEvidence &&
+            row.interviewCompletedAt === null &&
+            row.invalidatedAt === null &&
+            (!statusFilter || statusFilter === "REJECTED")
+          ) {
+            expect(inOpen).toBe(true);
+          }
+        },
+      ),
       { numRuns: PROP_RUNS.standard },
     );
   });
