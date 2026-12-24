@@ -38,6 +38,8 @@ function fixture(t, options = {}) {
   );
   writeFileSync(path.join(directory, "docker-compose.yml"), "services: {}\n");
   writeFileSync(path.join(directory, "docker-compose.bluegreen.yml"), "services: {}\n");
+  writeFileSync(path.join(directory, "Caddyfile"), "reverse_proxy app:3000\n");
+  writeFileSync(path.join(directory, "Caddyfile.bluegreen"), "import /etc/caddy/state/upstream.caddy\n");
   writeFileSync(
     path.join(directory, ".env"),
     [
@@ -88,11 +90,26 @@ fi
       `reverse_proxy ${options.activeUpstream}:3000 {\n\timport proxy_common\n}\n`,
     );
   }
+  writeFileSync(
+    path.join(directory, "caddy-live-upstream.txt"),
+    `${options.liveUpstream ?? options.activeUpstream ?? "app-blue"}\n`,
+  );
 
   const stubs = {};
-  for (const cmd of ["bash", "dirname", "mkdir", "rm", "rmdir", "mv", "chmod", "date", "sleep"]) {
+  for (const cmd of ["bash", "dirname", "mkdir", "rm", "rmdir", "chmod", "date", "sleep"]) {
     stubs[cmd] = `#!/bin/bash\nexec /usr/bin/${cmd} "$@"\n`;
   }
+
+  stubs.mv = `#!/bin/bash
+if [[ "$SCENARIO" = rollback-write-fail && "$*" == *"upstream.caddy"* ]]; then
+  live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
+  if [[ "$live" = "app-green" ]]; then
+    echo "mv: cannot move upstream.caddy: Read-only file system" >&2
+    exit 1
+  fi
+fi
+exec /usr/bin/mv "$@"
+`;
 
   stubs.docker = `#!/bin/bash
 printf 'docker %s\\n' "$*" >> calls.log
@@ -105,14 +122,56 @@ if [[ "$1" = pull ]]; then
   [[ "$2" = -- ]] || exit 91
   exit 0
 fi
+if [[ "$1" = inspect ]]; then
+  case "\${STUB_CADDY_MOUNTS:-bluegreen}" in
+    bluegreen)
+      printf '/etc/caddy/Caddyfile=%s/Caddyfile.bluegreen\\n' "$PWD"
+      printf '/etc/caddy/state=%s/.caddy-state\\n' "$PWD"
+      printf '/data=/var/lib/docker/volumes/caddy-data/_data\\n'
+      exit 0
+      ;;
+    single-slot)
+      printf '/etc/caddy/Caddyfile=%s/Caddyfile\\n' "$PWD"
+      printf '/data=/var/lib/docker/volumes/caddy-data/_data\\n'
+      exit 0
+      ;;
+    wrong-dir)
+      printf '/etc/caddy/Caddyfile=/other/Caddyfile.bluegreen\\n'
+      printf '/etc/caddy/state=/other/.caddy-state\\n'
+      exit 0
+      ;;
+    inspect-fail)
+      echo "Error: No such object" >&2
+      exit 1
+      ;;
+  esac
+  exit 1
+fi
 if [[ "$1" = compose ]]; then
   shift
-  while [[ "$1" = -f ]]; do shift 2; done
+  has_bluegreen=0
+  while [[ "$1" = -f ]]; do
+    if [[ "$2" == *"docker-compose.bluegreen.yml" ]]; then
+      has_bluegreen=1
+    fi
+    shift 2
+  done
   sub="$1"
   shift
   case "$sub" in
     ps)
-      printf '%s\\n' "\${STUB_RUNNING_SERVICES:-app-blue}"
+      if [[ "$*" == *"-q"* && "$*" == *"caddy"* ]]; then
+        if [[ "\${STUB_CADDY_MOUNTS:-bluegreen}" = "missing-caddy" ]]; then
+          exit 0
+        fi
+        printf 'caddy-cid-123\\n'
+        exit 0
+      fi
+      if (( has_bluegreen == 0 )); then
+        printf '%s\\n' "\${STUB_LEGACY_RUNNING_SERVICES:-}"
+      else
+        printf '%s\\n' "\${STUB_RUNNING_SERVICES:-app-blue}"
+      fi
       exit 0
       ;;
     run)
@@ -172,11 +231,42 @@ if [[ "$1" = compose ]]; then
     exec)
       if [[ "$*" == *"caddy reload"* ]]; then
         active="$(/usr/bin/cat .caddy-state/upstream.caddy 2>/dev/null || true)"
+        live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
         printf 'caddy-reload-target:%s\\n' "$(printf '%s' "$active" | /usr/bin/head -n 1)" >> calls.log
         if [[ "$SCENARIO" = caddy-reload-fail && "$active" == *"app-green:3000"* ]]; then
           echo "caddy reload error" >&2
           exit 1
         fi
+        if [[ "$SCENARIO" = rollback-reload-fail && "$live" = "app-green" && "$active" == *"app-blue:3000"* ]]; then
+          echo "rollback caddy reload error" >&2
+          exit 1
+        fi
+        if [[ "$SCENARIO" = unchanged-mounts-stale-config ]]; then
+          exit 0
+        fi
+        if [[ "$SCENARIO" = rollback-upstream-mismatch && "$live" = "app-green" && "$active" == *"app-blue:3000"* ]]; then
+          exit 0
+        fi
+        if [[ "$active" == *"app-green:3000"* ]]; then
+          printf 'app-green\\n' > caddy-live-upstream.txt
+        elif [[ "$active" == *"app-blue:3000"* ]]; then
+          printf 'app-blue\\n' > caddy-live-upstream.txt
+        elif [[ "$active" == *"app:3000"* ]]; then
+          printf 'app\\n' > caddy-live-upstream.txt
+        fi
+        : > caddy-reloaded.flag
+        exit 0
+      fi
+      if [[ "$*" == *"127.0.0.1:2019/config/apps/http"* ]]; then
+        live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
+        printf 'caddy-admin-check:%s\\n' "$live" >> calls.log
+        if [[ "$SCENARIO" = preflight-admin-unreachable ]]; then
+          exit 1
+        fi
+        if [[ "$SCENARIO" = rollback-admin-unreachable && "$live" = "app-blue" && -f caddy-reloaded.flag ]]; then
+          exit 1
+        fi
+        printf '{"servers":{"srv0":{"routes":[{"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"%s:3000"}]}]}]}}}\\n' "$live"
         exit 0
       fi
       if [[ "$*" == *"/api/trpc/health"* ]]; then
@@ -210,9 +300,15 @@ exit 93
 `;
 
   stubs.curl = `#!/bin/bash
-printf 'curl %s\\n' "$*" >> calls.log
-if [[ "$SCENARIO" = post-cutover-fail ]]; then
+live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
+printf 'curl %s [live=%s]\\n' "$*" "$live" >> calls.log
+if [[ "$SCENARIO" = rollback-health-fail ]]; then
   exit 22
+fi
+if [[ "$SCENARIO" = post-cutover-fail || "$SCENARIO" = rollback-reload-fail || "$SCENARIO" = rollback-write-fail || "$SCENARIO" = rollback-upstream-mismatch || "$SCENARIO" = rollback-admin-unreachable ]]; then
+  if [[ "$live" = "\${STUB_FAIL_LIVE_SLOT:-app-green}" ]]; then
+    exit 22
+  fi
 fi
 exit 0
 `;
@@ -248,6 +344,7 @@ exit 0
           DEPLOY_HEALTH_INTERVAL: "0",
           DEPLOY_VERIFY_RETRIES: "2",
           DEPLOY_VERIFY_INTERVAL: "0",
+          STUB_CADDY_MOUNTS: options.caddyMounts ?? "bluegreen",
           ...extraEnv,
         },
       },
@@ -428,11 +525,12 @@ test("performs full blue->green cutover with persisted .caddy-state/upstream.cad
   assert.ok(existsSync(holdPath), "expected .hold marker on pre-deploy backup");
 });
 
-test("post-cutover verification failure automatically rolls back .caddy-state/upstream.caddy and Caddy to app-blue", (t) => {
+test("post-cutover verification failure automatically rolls back .caddy-state/upstream.caddy, verifies Caddy live upstream + health on app-blue, then stops app-green", (t) => {
   const f = fixture(t, { activeUpstream: "app-blue" });
   const res = f.run([immutableShaRef], "post-cutover-fail");
   assert.notEqual(res.status, 0);
   assert.match(res.stderr, /Rolling back Caddy to app-blue/);
+  assert.match(res.stderr, /Rollback to app-blue:3000 confirmed/);
 
   const calls = f.calls();
   const forwardReload = calls.findIndex(
@@ -441,17 +539,280 @@ test("post-cutover verification failure automatically rolls back .caddy-state/up
   const rollbackReload = calls.findIndex(
     (c) => c === "caddy-reload-target:reverse_proxy app-blue:3000 {",
   );
+  const rollbackAdminVerify = calls.findIndex(
+    (c, idx) => idx > rollbackReload && c === "caddy-admin-check:app-blue",
+  );
+  const rollbackHealthVerify = calls.findIndex(
+    (c, idx) =>
+      idx > rollbackAdminVerify &&
+      c.startsWith("curl -fsS --max-time 10 -- https://tutoring.invalid/api/trpc/health") &&
+      c.includes("[live=app-blue]"),
+  );
+  const stopGreen = calls.findIndex((c) => c.includes(" stop --timeout 20 app-green"));
+
   assert.ok(forwardReload >= 0, "expected initial cutover reload to app-green");
   assert.ok(
     rollbackReload > forwardReload,
     "expected automatic rollback reload back to app-blue after verification failure",
   );
+  assert.ok(
+    rollbackAdminVerify > rollbackReload,
+    "expected Caddy live upstream verification on app-blue after rollback reload",
+  );
+  assert.ok(
+    rollbackHealthVerify > rollbackAdminVerify,
+    "expected live health verification on app-blue before stopping app-green",
+  );
+  assert.ok(
+    stopGreen > rollbackHealthVerify,
+    "expected app-green to be stopped only after rollback verification succeeded",
+  );
   assert.equal(
     f.upstreamCaddy(),
     "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
   );
+  assert.equal(calls.some((c) => c.includes(" stop --timeout 20 app-blue")), false);
+});
+
+test("aborts before pull and migrations when Caddy has incompatible single-slot or missing mounts (#1477)", (t) => {
+  for (const [label, caddyMounts] of [
+    ["single-slot Caddyfile mount", "single-slot"],
+    ["missing running Caddy container", "missing-caddy"],
+    ["mounts from another directory", "wrong-dir"],
+  ]) {
+    const f = fixture(t, { caddyMounts, liveUpstream: "app" });
+    const res = f.run([immutableShaRef], "pending-migrations", {
+      STUB_RUNNING_SERVICES: "",
+      STUB_LEGACY_RUNNING_SERVICES: "app",
+    });
+    assert.notEqual(res.status, 0, `expected failure for ${label}`);
+    assert.match(res.stderr, /One-time transition from single-slot Compose to blue\/green/);
+    assert.match(res.stderr, /docker-compose\.bluegreen\.yml up -d --no-deps --force-recreate caddy/);
+    const calls = f.calls();
+    assert.equal(calls.some((c) => c.startsWith("storage ")), false, `${label}: must abort before storage check`);
+    assert.equal(calls.some((c) => c.startsWith("docker pull")), false, `${label}: must abort before docker pull`);
+    assert.equal(calls.some((c) => c.includes("migrate status")), false, `${label}: must abort before migrate status`);
+    assert.equal(calls.includes("backup"), false, `${label}: must abort before pre-deploy backup`);
+    assert.equal(calls.some((c) => c.includes("migrate deploy")), false, `${label}: must abort before DDL`);
+    assert.equal(calls.some((c) => c.includes(" up -d ")), false, `${label}: must not start extra worker`);
+    assert.equal(calls.some((c) => c.includes(" stop ")), false, `${label}: must not stop existing app`);
+  }
+});
+
+test("fails cutover and rolls back when Caddy live config still serves healthy old app instead of target slot (#1477)", (t) => {
+  const f = fixture(t, { activeUpstream: "app", liveUpstream: "app" });
+  const res = f.run([immutableShaRef], "unchanged-mounts-stale-config", {
+    STUB_RUNNING_SERVICES: "",
+    STUB_LEGACY_RUNNING_SERVICES: "app",
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /Caddy live config does not route to expected upstream app-blue:3000/);
+  assert.match(res.stderr, /Rolling back Caddy to app/);
+  assert.match(res.stderr, /Rollback to app:3000 confirmed/);
+
+  const calls = f.calls();
+  assert.equal(
+    f.upstreamCaddy(),
+    "reverse_proxy app:3000 {\n\timport proxy_common\n}\n",
+  );
+  assert.ok(calls.some((c) => c.includes(" stop --timeout 20 app-blue")));
+  assert.equal(
+    calls.some((c) => c.includes(" stop --timeout 20 app") && !c.includes("app-blue")),
+    false,
+    "must keep healthy legacy app running when cutover did not reach app-blue",
+  );
+});
+
+test("performs first blue/green cutover from legacy app to app-blue and stops legacy app via base compose (#1477)", (t) => {
+  const f = fixture(t, { activeUpstream: "app", liveUpstream: "app" });
+  const res = f.run([immutableShaRef], "normal", {
+    STUB_RUNNING_SERVICES: "",
+    STUB_LEGACY_RUNNING_SERVICES: "app",
+  });
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /Active slot: app; target slot: app-blue/);
+  assert.match(res.stdout, /Cutover complete: app-blue is now serving/);
+  assert.equal(
+    f.upstreamCaddy(),
+    "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
+  );
+  const calls = f.calls();
+  assert.ok(calls.includes("caddy-admin-check:app-blue"));
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.includes("docker compose -f ") &&
+        !c.includes("docker-compose.bluegreen.yml") &&
+        c.endsWith(" stop --timeout 20 app"),
+    ),
+    `must stop legacy app using base docker-compose.yml (outside legacy-single-slot profile):\n${calls.join("\n")}`,
+  );
+});
+
+test("rolls back first blue/green cutover to legacy app when app-blue fails post-cutover health (#1477)", (t) => {
+  const f = fixture(t, { activeUpstream: "app", liveUpstream: "app" });
+  const res = f.run([immutableShaRef], "post-cutover-fail", {
+    STUB_RUNNING_SERVICES: "",
+    STUB_LEGACY_RUNNING_SERVICES: "app",
+    STUB_FAIL_LIVE_SLOT: "app-blue",
+  });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /Rolling back Caddy to app/);
+  assert.match(res.stderr, /Rollback to app:3000 confirmed/);
+  assert.equal(
+    f.upstreamCaddy(),
+    "reverse_proxy app:3000 {\n\timport proxy_common\n}\n",
+  );
+  const calls = f.calls();
+  assert.ok(calls.some((c) => c.includes(" stop --timeout 20 app-blue")));
+  assert.equal(
+    calls.some((c) => c.endsWith(" stop --timeout 20 app")),
+    false,
+    "must not stop legacy app on rollback",
+  );
+});
+
+test("keeps both app-blue and app-green running and reports recovery steps when rollback state write fails (#1478)", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run([immutableShaRef], "rollback-write-fail");
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /UNCERTAIN ROUTING STATE/);
+  assert.match(res.stderr, /Keeping both app-blue and app-green running/);
+  assert.match(res.stderr, /Recovery steps:/);
+
+  const calls = f.calls();
+  const reloadCalls = calls.filter((c) => c.startsWith("caddy-reload-target:"));
+  assert.equal(
+    reloadCalls.length,
+    1,
+    "must not reload Caddy again when restoring upstream.caddy failed",
+  );
+  assert.equal(
+    calls.some((c) => c.includes(" stop --timeout 20 app-green")),
+    false,
+    "must keep app-green running when rollback write failed",
+  );
+  assert.equal(
+    calls.some((c) => c.includes(" stop --timeout 20 app-blue")),
+    false,
+    "must keep app-blue running when rollback write failed",
+  );
+});
+
+test("keeps both app-blue and app-green running and reports recovery steps when rollback Caddy reload fails (#1478)", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run([immutableShaRef], "rollback-reload-fail");
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /UNCERTAIN ROUTING STATE: rollback Caddy reload to app-blue:3000 failed/);
+  assert.match(res.stderr, /Keeping both app-blue and app-green running/);
+  assert.match(res.stderr, /127\.0\.0\.1:2019\/config\/apps\/http/);
+
+  const calls = f.calls();
+  assert.equal(
+    calls.some((c) => c.includes(" stop --timeout 20 app-green")),
+    false,
+    "must NOT stop app-green while Caddy may still serve live traffic from app-green",
+  );
+  assert.equal(
+    calls.some((c) => c.includes(" stop --timeout 20 app-blue")),
+    false,
+    "must keep app-blue running as well",
+  );
+});
+
+test("aborts before pull, migrations, and recreate when upstream.caddy and Caddy live config disagree (split-brain) or Caddy admin API is unreachable (#1477, #1478)", (t) => {
+  // Split-brain: upstream.caddy says app-blue, but Caddy live config is still serving app-green.
+  const splitBrain = fixture(t, {
+    activeUpstream: "app-blue",
+    liveUpstream: "app-green",
+  });
+  const splitRes = splitBrain.run([immutableShaRef], "pending-migrations");
+  assert.notEqual(splitRes.status, 0);
+  assert.match(splitRes.stderr, /Split-brain Caddy routing detected before migrations/);
+  assert.match(splitRes.stderr, /app-blue:3000.*app-green:3000/);
+  const splitCalls = splitBrain.calls();
+  assert.equal(splitCalls.some((c) => c.startsWith("storage ")), false);
+  assert.equal(splitCalls.some((c) => c.startsWith("docker pull")), false);
+  assert.equal(splitCalls.some((c) => c.includes("migrate status")), false);
+  assert.equal(splitCalls.some((c) => c.includes(" up -d ")), false, "must NOT recreate live app-green slot");
+
+  // Unreachable Caddy admin API aborts before pull and migrations.
+  const adminDown = fixture(t, { activeUpstream: "app-blue" });
+  const adminRes = adminDown.run([immutableShaRef], "preflight-admin-unreachable");
+  assert.notEqual(adminRes.status, 0);
+  assert.match(adminRes.stderr, /Unable to query Caddy live HTTP config from admin API.*aborting before migrations/);
+  const adminCalls = adminDown.calls();
+  assert.equal(adminCalls.some((c) => c.startsWith("docker pull")), false);
+  assert.equal(adminCalls.some((c) => c.includes("migrate status")), false);
+  assert.equal(adminCalls.some((c) => c.includes(" up -d ")), false);
+});
+
+test("forward Caddy reload failure rolls back upstream.caddy, verifies app-blue, and stops app-green (#1478)", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue" });
+  const res = f.run([immutableShaRef], "caddy-reload-fail");
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /Caddy reload failed for app-green:3000! Rolling back Caddy to app-blue/);
+  assert.match(res.stderr, /Rollback to app-blue:3000 confirmed/);
+  assert.equal(
+    f.upstreamCaddy(),
+    "reverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
+  );
+  const calls = f.calls();
   assert.ok(calls.some((c) => c.includes(" stop --timeout 20 app-green")));
   assert.equal(calls.some((c) => c.includes(" stop --timeout 20 app-blue")), false);
+});
+
+test("ignores comment lines in .caddy-state/upstream.caddy when checking slot alignment", (t) => {
+  const f = fixture(t, { activeUpstream: "app-blue", liveUpstream: "app-blue" });
+  writeFileSync(
+    path.join(f.directory, ".caddy-state", "upstream.caddy"),
+    "# rolled back from app-green to app-blue\nreverse_proxy app-blue:3000 {\n\timport proxy_common\n}\n",
+  );
+  const res = f.run([immutableShaRef, "--skip-storage-check"], "normal");
+  assert.equal(res.status, 0, res.stderr);
+  assert.match(res.stdout, /Active slot: app-blue; target slot: app-green/);
+  assert.equal(
+    f.upstreamCaddy(),
+    "reverse_proxy app-green:3000 {\n\timport proxy_common\n}\n",
+  );
+});
+
+test("keeps both slots running if rollback upstream or post-rollback health cannot be confirmed (#1478)", (t) => {
+  for (const [label, scenario, expectedErr] of [
+    [
+      "Caddy live config stays on app-green after rollback reload",
+      "rollback-upstream-mismatch",
+      /Caddy live config did not confirm app-blue:3000 after rollback reload/,
+    ],
+    [
+      "Caddy admin API unreachable during rollback verification",
+      "rollback-admin-unreachable",
+      /Caddy live config did not confirm app-blue:3000 after rollback reload/,
+    ],
+    [
+      "live health verification still fails after rollback reload",
+      "rollback-health-fail",
+      /live health verification at .* failed after rollback to app-blue:3000/,
+    ],
+  ]) {
+    const f = fixture(t, { activeUpstream: "app-blue" });
+    const res = f.run([immutableShaRef], scenario);
+    assert.notEqual(res.status, 0, label);
+    assert.match(res.stderr, /UNCERTAIN ROUTING STATE/, label);
+    assert.match(res.stderr, expectedErr, label);
+    assert.match(res.stderr, /Keeping both app-blue and app-green running/, label);
+    const calls = f.calls();
+    assert.equal(
+      calls.some((c) => c.includes(" stop --timeout 20 app-green")),
+      false,
+      `${label}: must not stop app-green without confirmed rollback`,
+    );
+    assert.equal(
+      calls.some((c) => c.includes(" stop --timeout 20 app-blue")),
+      false,
+      `${label}: must keep app-blue running`,
+    );
+  }
 });
 
 test("skips backup and migrate deploy when no pending migrations exist, and respects --skip-storage-check", (t) => {

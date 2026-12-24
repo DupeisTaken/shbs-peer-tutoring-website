@@ -2,7 +2,7 @@
 # Database backup: preflight headroom check, private validated daily dumps with
 # SHA-256 integrity sidecars, off-host upload, upload-aware age/byte rotation,
 # optional dead-man's-switch heartbeats, and Prometheus textfile status telemetry.
-# Schedule via cron, e.g.:  0 3 * * *  /opt/shbs/scripts/backup.sh >> /var/log/shbs-backup.log 2>&1
+# Schedule via cron, e.g.:  0 3 * * *  /bin/bash /opt/shbs/scripts/backup.sh >> /var/log/shbs-backup.log 2>&1
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
