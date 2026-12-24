@@ -1710,6 +1710,53 @@ it("freezes corrections from every prior same-month edition so a missed revision
   ).toBe(0);
 });
 
+it("keeps a later opening editable until its own first issued report", async () => {
+  await reviewOpening();
+  await enable();
+  await issue();
+  await adjustment("late-D", "D", 3);
+  const late = `tutor:${id("D")}`;
+  const correct = async (extras: number) => {
+    const basis = await schoolHoursBaselinePreview(db);
+    expect(
+      basis.participants.find((row) => row.beneficiaryId === late),
+    ).toMatchObject({ needsReview: extras === 1, canEditOpening: true });
+    expect(
+      basis.participants.find((row) => row.beneficiaryId === `tutor:${id("A")}`)
+        ?.canEditOpening,
+    ).toBe(false);
+    await reviewSchoolHoursBaseline(
+      db,
+      {
+        expectedContentHash: basis.contentHash,
+        expectedBaselineVersion: basis.baselineVersion,
+        reason: "Checked late opening against school ledger",
+        acknowledged: true,
+        participants: [
+          {
+            beneficiaryId: late,
+            schoolAccountKey: "late-D",
+            earned: 0,
+            extras,
+            deductions: 0,
+            crew: 0,
+            reviewed: true,
+          },
+        ],
+      },
+      actorId,
+    );
+  };
+  await correct(1);
+  await correct(2);
+  const { report } = await issue("2013-10");
+  expect(participantRow(report, late).hoursToAdd).toBe(1);
+  const issued = await schoolHoursBaselinePreview(db);
+  expect(
+    issued.participants.find((row) => row.beneficiaryId === late),
+  ).toMatchObject({ canEditOpening: false, alreadyReported: { extras: 3 } });
+});
+
 it("refuses stale opening review and generation, and protects committed balances from baseline overwrite", async () => {
   const stale = await schoolHoursBaselinePreview(db);
   await session("after-opening-preview", 1);

@@ -8,3 +8,26 @@ export function schoolHoursVisibleRows<
     ? [...report.rows]
     : report.rows.filter((row) => !row.unchanged);
 }
+
+/** A different head invalidates a preview even when both versions are unchanged. */
+export function schoolHoursPreviewChanged(
+  preview: {
+    configVersion: number;
+    baselineVersion: number;
+    expectedHeadId: string | null;
+  },
+  settings: {
+    config: { version: number; baselineVersion: number };
+    headReportId: string | null;
+  },
+  opening?: { baselineVersion: number; headReportId: string | null },
+) {
+  return (
+    preview.configVersion !== settings.config.version ||
+    preview.baselineVersion !== settings.config.baselineVersion ||
+    preview.expectedHeadId !== settings.headReportId ||
+    (!!opening &&
+      (preview.baselineVersion !== opening.baselineVersion ||
+        preview.expectedHeadId !== opening.headReportId))
+  );
+}

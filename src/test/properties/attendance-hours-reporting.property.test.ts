@@ -73,7 +73,7 @@ import {
   shiftMonth as shiftMonthlyMonth,
 } from "~/server/monthly-hours-time";
 import { schoolHoursExportName } from "~/lib/school-hours-name";
-import { schoolHoursVisibleRows } from "~/lib/school-hours-visibility";
+import { schoolHoursPreviewChanged, schoolHoursVisibleRows } from "~/lib/school-hours-visibility";
 import {
   schoolHoursPriorEditions,
   type SchoolHoursPriorEdition,
@@ -1761,6 +1761,35 @@ describe("Cluster 7: School-hours names, visibility, prior editions, public proj
         name: null,
       }),
     ).toBe("Unnamed participant");
+  });
+
+  it("invalidates a preview on any independent change to its head or versions", () => {
+    fc.assert(
+      fc.property(
+        fc.option(safeIdArb(1, 8), { nil: null }),
+        fc.nat(),
+        fc.nat(),
+        fc.subarray(["head", "settings", "opening"]),
+        (headReportId, version, baselineVersion, changes) => {
+          expect(
+            schoolHoursPreviewChanged(
+              {
+                expectedHeadId: changes.includes("head")
+                  ? headReportId === null
+                    ? "new"
+                    : null
+                  : headReportId,
+                configVersion: version + Number(changes.includes("settings")),
+                baselineVersion:
+                  baselineVersion + Number(changes.includes("opening")),
+              },
+              { headReportId, config: { version, baselineVersion } },
+            ),
+          ).toBe(changes.length > 0);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
   });
 
   it("schoolHoursVisibleRows hides unchanged rows on rev 1, keeps all on rev > 1, and never mutates input", () => {

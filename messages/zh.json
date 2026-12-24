@@ -9091,7 +9091,7 @@
     "mappingReviewHelp": "请选择今后报表使用的学校账号。已报告的时数和结转余额保持不变。",
     "mappingReason": "选择此账号的原因",
     "confirmMapping": "确认账号",
-    "previewChanged": "报表数据已更改。请重新加载最新数据，然后再次预览。",
+    "previewChanged": "报表数据已更改。请重新加载当前数据，然后再次预览。",
     "sourceTutoring": "来源辅导净时数",
     "sourceCrew": "来源巡查时数",
     "reviewState": "审核状态",

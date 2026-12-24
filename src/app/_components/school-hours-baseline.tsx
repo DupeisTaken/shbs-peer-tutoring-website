@@ -120,14 +120,20 @@ export function SchoolHoursBaselineEditor({
     const fresh = await refresh();
     setCaptured(fresh);
     // Keep unrelated drafts through either write, but require fresh review.
-    setDrafts((previous) => {
-      const next = initial(fresh);
-      for (const id of Object.keys(next)) {
-        if (!submitted.has(id) && previous[id])
-          next[id] = { ...previous[id], reviewed: false };
-      }
-      return next;
-    });
+    const original = initial(captured);
+    const next = initial(fresh);
+    for (const id of Object.keys(next)) {
+      const draft = drafts[id];
+      if (submitted.has(id) || !draft || !original[id]) continue;
+      const edited = { ...draft, reviewed: false };
+      if (JSON.stringify(edited) === JSON.stringify(original[id])) continue;
+      // An intervening correction must not silently rebase a local edit onto
+      // a different opening balance. Keep it visible until explicit reload.
+      if (JSON.stringify(original[id]) !== JSON.stringify(next[id]))
+        setRejected(true);
+      next[id] = edited;
+    }
+    setDrafts(next);
     setAcknowledged(false);
   }
   function reconcile(

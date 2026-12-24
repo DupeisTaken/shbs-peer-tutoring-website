@@ -1055,8 +1055,11 @@ async function accounting(db: DomainDb) {
       carryHours: old?.carryHours ?? "0",
       needsReview: !old,
       // A saved opening can still be corrected until this person's first
-      // report. Merged identifiers need a separate, amounts-free review.
-      canEditOpening: !!live && !committedBeneficiaryIds.has(id) && !conflictingSchoolAccountKeys.length,
+      // report. Review conflicting identifiers separately from amounts.
+      canEditOpening:
+        !!live &&
+        !committedBeneficiaryIds.has(id) &&
+        !conflictingSchoolAccountKeys.length,
       sourceCount: live?.sourceCount ?? 0,
     };
   });
