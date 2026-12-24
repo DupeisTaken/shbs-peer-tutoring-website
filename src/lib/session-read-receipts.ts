@@ -77,9 +77,21 @@ export function installSessionReadReceipts(
   let order = 0;
   let revision = 0;
 
+  const pruneKeyRevision = (queryHash: string) => {
+    if (!cache.get(queryHash) && !keyListeners.has(queryHash)) {
+      keyRevisions.delete(queryHash);
+    }
+  };
   const notify = (queryHash: string) => {
     revision += 1;
-    keyRevisions.set(queryHash, (keyRevisions.get(queryHash) ?? 0) + 1);
+    // Bound keyRevisions to queries currently in the cache or actively subscribed.
+    // Using the monotonic ledger revision prevents revision collisions when a key
+    // is evicted and later recreated.
+    if (cache.get(queryHash) || keyListeners.has(queryHash)) {
+      keyRevisions.set(queryHash, revision);
+    } else {
+      keyRevisions.delete(queryHash);
+    }
     listeners.forEach((listener) => listener());
     keyListeners.get(queryHash)?.forEach((listener) => listener());
   };
@@ -109,7 +121,10 @@ export function installSessionReadReceipts(
       bucket.add(listener);
       return () => {
         bucket.delete(listener);
-        if (bucket.size === 0) keyListeners.delete(queryHash);
+        if (bucket.size === 0 && keyListeners.get(queryHash) === bucket) {
+          keyListeners.delete(queryHash);
+          pruneKeyRevision(queryHash);
+        }
       };
     },
     read: (query: SessionReadQuery) => {

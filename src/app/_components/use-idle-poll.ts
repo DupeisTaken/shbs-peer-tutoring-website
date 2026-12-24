@@ -101,11 +101,15 @@ export function resetUserActivityForTest(now = Date.now()): void {
 /**
  * Tracks whether the user is currently active on a visible tab.
  * Shares one passive set of window/document listeners across all mounted hooks.
+ * When `enabled` is false (e.g. a closed retained dialog), unsubscribes and
+ * clears its per-hook idle timer so hidden surfaces schedule zero work.
  */
 export function useUserActivityState(
   idleAfterMs = IDLE_POLL_THRESHOLD_MS,
+  enabled = true,
 ): { idle: boolean; hidden: boolean } {
   const [state, setState] = useState<{ idle: boolean; hidden: boolean }>(() => {
+    if (!enabled) return { idle: false, hidden: false };
     const snap = getActivitySnapshot();
     const idle =
       snap.hidden ||
@@ -117,7 +121,12 @@ export function useUserActivityState(
     };
   });
 
+  if (!enabled && (state.idle || state.hidden)) {
+    setState({ idle: false, hidden: false });
+  }
+
   useEffect(() => {
+    if (!enabled) return;
     let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
     const sync = () => {
@@ -146,9 +155,9 @@ export function useUserActivityState(
       clearTimeout(idleTimer);
       unsubscribe();
     };
-  }, [idleAfterMs]);
+  }, [idleAfterMs, enabled]);
 
-  return state;
+  return enabled ? state : { idle: false, hidden: false };
 }
 
 /**
@@ -168,8 +177,9 @@ export function useIdlePollInterval({
   idleAfterMs?: number;
   onResume?: () => void;
 } = {}): number | false {
-  const { idle, hidden } = useUserActivityState(idleAfterMs);
+  const { idle, hidden } = useUserActivityState(idleAfterMs, enabled);
   const wasInactiveRef = useRef(idle || hidden);
+  const wasEnabledRef = useRef(enabled);
   const onResumeRef = useRef(onResume);
   useEffect(() => {
     onResumeRef.current = onResume;
@@ -179,10 +189,12 @@ export function useIdlePollInterval({
   const inactive = idle || hidden;
   useEffect(() => {
     const wasInactive = wasInactiveRef.current;
+    const wasEnabled = wasEnabledRef.current;
     wasInactiveRef.current = inactive;
+    wasEnabledRef.current = enabled;
     // Only resume-refetch when the tab/user returns from idle or hidden while already enabled,
-    // never when `enabled` itself toggles (e.g., explicit access-denial recovery).
-    if (wasInactive && !inactive && enabled) {
+    // never when `enabled` itself toggles (e.g., explicit access-denial recovery or dialog reopen).
+    if (wasEnabled && enabled && wasInactive && !inactive) {
       const now = Date.now();
       if (now - lastResumeAtRef.current >= RESUME_REFETCH_THROTTLE_MS) {
         lastResumeAtRef.current = now;

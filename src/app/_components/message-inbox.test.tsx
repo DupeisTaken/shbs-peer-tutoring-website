@@ -913,3 +913,184 @@ it("keeps historical cohort messages readable and markable as read when no live 
   fireEvent.click(screen.getByRole("button", { name: en.workflows.send }));
   expect(mocks.send).not.toHaveBeenCalled();
 });
+
+it("allows typing, clearing, and paginating contacts and inbox inside a scoped dialog without persisting to sessionStorage (#1494)", async () => {
+  mocks.more = true;
+  mocks.inboxMore = true;
+  mocks.replies = true;
+
+  render(
+    <SessionViewProvider
+      identity="synthetic-tutor"
+      pathname="/dashboard"
+      verified
+    >
+      {scopedUI()}
+    </SessionViewProvider>,
+  );
+
+  const searchInput = screen.getByRole<HTMLInputElement>("textbox", {
+    name: en.workflows.search,
+  });
+  const bodyInput = screen.getByRole<HTMLTextAreaElement>("textbox", {
+    name: en.workflows.body,
+  });
+  fireEvent.change(bodyInput, {
+    target: { value: "Keep this cohort message body" },
+  });
+
+  // Typing filters contacts and keeps recipients + body intact.
+  fireEvent.change(searchInput, { target: { value: "xyz" } });
+  expect(searchInput.value).toBe("xyz");
+  expect(await screen.findByText(en.messaging.noMatches)).toBeTruthy();
+  expect(bodyInput.value).toBe("Keep this cohort message body");
+  expect(
+    screen.getByRole("button", { name: "Remove Alex (@alex-one)" }),
+  ).toBeTruthy();
+
+  // Clearing restores the contact list.
+  fireEvent.change(searchInput, { target: { value: "" } });
+  expect(searchInput.value).toBe("");
+  expect(await screen.findByRole("checkbox", { name: /Pat @pat/ })).toBeTruthy();
+
+  // Advancing recipient pagination works inside the dialog.
+  const recipientsNav = screen.getByRole("navigation", {
+    name: en.messaging.recipients,
+  });
+  fireEvent.click(
+    within(recipientsNav).getByRole("button", { name: en.workflows.next }),
+  );
+  expect(
+    await screen.findByRole("checkbox", { name: /Second Page/ }),
+  ).toBeTruthy();
+  expect(within(recipientsNav).getByRole("status").textContent).toContain("2");
+
+  // Advancing inbox pagination works inside the dialog.
+  const inboxNav = screen.getByRole("navigation", { name: en.messaging.inbox });
+  fireEvent.click(
+    within(inboxNav).getByRole("button", { name: en.workflows.next }),
+  );
+  expect(within(inboxNav).getByRole("status").textContent).toContain("2");
+
+  // None of the dialog-local search or pagination choices are persisted to sessionStorage.
+  expect(window.sessionStorage.length).toBe(0);
+  expect(bodyInput.value).toBe("Keep this cohort message body");
+  expect(
+    screen.getByRole("button", { name: "Remove Alex (@alex-one)" }),
+  ).toBeTruthy();
+});
+
+it("suspends queries, polling, and resume callbacks while a scoped dialog is closed, then revalidates on reopen while retaining draft and retry key (#1482)", async () => {
+  vi.useFakeTimers();
+  try {
+    const { resetUserActivityForTest } = await import("./use-idle-poll");
+    resetUserActivityForTest(Date.now());
+    const onClose = vi.fn();
+    const scoped = (open: boolean) => (
+      <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+        <MessageInbox
+          sessionCohortId="cohort-poll-test"
+          initialRecipients={[
+            { id: "1", name: "Alex", username: "alex-one", role: "STUDENT" },
+          ]}
+          dialog={{ open, title: en.sessionPlanning.message, onClose }}
+        />
+      </NextIntlClientProvider>
+    );
+
+    const view = render(scoped(true));
+    expect(mocks.inboxOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        refetchInterval: 60000,
+        refetchIntervalInBackground: false,
+      }),
+    );
+
+    // Draft a message and attempt a failed send to pin a clientKey.
+    fireEvent.change(screen.getByRole("textbox", { name: en.workflows.body }), {
+      target: { value: "Retained draft across close" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: en.workflows.send }));
+    const firstKey = (mocks.send.mock.calls[0]?.[0] as { clientKey: string })
+      .clientKey;
+
+    // Close dialog: polling and queries must suspend immediately.
+    mocks.inboxRefetch.mockClear();
+    mocks.contactsRefetch.mockClear();
+    mocks.permissionRefetch.mockClear();
+    view.rerender(scoped(false));
+    expect(mocks.inboxOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: false,
+        refetchInterval: false,
+      }),
+    );
+
+    // Go idle and resume while closed -> zero resume refetches!
+    act(() => {
+      vi.advanceTimersByTime(180_000);
+    });
+    act(() => {
+      resetUserActivityForTest(Date.now());
+    });
+    expect(mocks.inboxRefetch).not.toHaveBeenCalled();
+
+    // Reopen dialog -> revalidates contacts, permission, and inbox while retaining draft and clientKey.
+    view.rerender(scoped(true));
+    expect(mocks.inboxOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        enabled: true,
+        refetchInterval: 60000,
+      }),
+    );
+    expect(mocks.contactsRefetch).toHaveBeenCalledTimes(1);
+    expect(mocks.permissionRefetch).toHaveBeenCalledTimes(1);
+    expect(mocks.inboxRefetch).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole<HTMLTextAreaElement>("textbox", {
+        name: en.workflows.body,
+      }).value,
+    ).toBe("Retained draft across close");
+
+    fireEvent.click(screen.getByRole("button", { name: en.workflows.send }));
+    const retryKey = (mocks.send.mock.calls[1]?.[0] as { clientKey: string })
+      .clientKey;
+    expect(retryKey).toBe(firstKey);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not bypass a latched access denial or auto-refetch when a denied scoped dialog closes and reopens (#1482)", () => {
+  const onClose = vi.fn();
+  const scoped = (open: boolean) => (
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <MessageInbox
+        sessionCohortId="cohort-denied-reopen"
+        initialRecipients={[
+          { id: "1", name: "Alex", username: "alex-one", role: "STUDENT" },
+        ]}
+        dialog={{ open, title: en.sessionPlanning.message, onClose }}
+      />
+    </NextIntlClientProvider>
+  );
+
+  const view = render(scoped(true));
+  mocks.inboxCode = "FORBIDDEN";
+  view.rerender(scoped(true));
+  expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+
+  mocks.inboxCode = undefined;
+  mocks.contactsRefetch.mockClear();
+  mocks.permissionRefetch.mockClear();
+  mocks.inboxRefetch.mockClear();
+
+  view.rerender(scoped(false));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  view.rerender(scoped(true));
+  expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
+  expect(mocks.contactsRefetch).not.toHaveBeenCalled();
+  expect(mocks.permissionRefetch).not.toHaveBeenCalled();
+  expect(mocks.inboxRefetch).not.toHaveBeenCalled();
+});

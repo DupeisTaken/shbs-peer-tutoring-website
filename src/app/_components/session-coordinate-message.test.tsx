@@ -46,10 +46,14 @@ vi.mock("~/trpc/react", async () => {
     api: {
       messaging: {
         recipients: {
-          useQuery: (input: { sessionCohortId: string }) =>
+          useQuery: (
+            input: { sessionCohortId: string },
+            options?: { enabled?: boolean },
+          ) =>
             useQuery({
               queryKey: [["messaging", "recipients"], input],
               queryFn: () => state.recipients(input),
+              enabled: options?.enabled ?? true,
             }),
         },
         inboxPage: {
@@ -58,7 +62,7 @@ vi.mock("~/trpc/react", async () => {
             options?: { enabled?: boolean },
           ) =>
             useQuery({
-              queryKey: [["messaging", "inboxPage"], input],
+              queryKey: [["messaging", "inboxPage"], { input, type: "query" }],
               queryFn: () => state.inboxPage(input),
               enabled: options?.enabled ?? true,
             }),
@@ -138,10 +142,10 @@ const defer = <T,>() => {
   return { promise, resolve, reject };
 };
 
-function mount(cohortId = "cohort-1", label?: string) {
+function mount(cohortId = "cohort-1", label?: string, staleTime = 0) {
   state.client = createTestQueryClient({
     defaultOptions: {
-      queries: { retry: false, refetchOnWindowFocus: false },
+      queries: { retry: false, staleTime, refetchOnWindowFocus: false },
       mutations: { retry: false },
     },
   });
@@ -373,4 +377,135 @@ it("handles transient error and forbidden responses on cohort history fallback",
   expect(
     await screen.findByText(en.sessionPlanning.messageUnavailable),
   ).toBeTruthy();
+});
+
+it("suspends pre-inbox probe reads while closed and revalidates on reopen (#1482)", async () => {
+  state.recipients.mockResolvedValueOnce({ people: [] });
+  state.inboxPage.mockResolvedValueOnce({ rows: [], more: false });
+  mount("cohort-empty-reopen");
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+  expect(
+    await screen.findByText(en.sessionPlanning.messageUnavailable),
+  ).toBeTruthy();
+  expect(state.recipients).toHaveBeenCalledTimes(1);
+  expect(state.inboxPage).toHaveBeenCalledTimes(1);
+
+  // Close the dialog before inboxMounted becomes true.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.accountProfile.close }),
+  );
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  // Reopen -> revalidates contacts and transitions into the composer when contacts now exist,
+  // without issuing a redundant cohort history read.
+  state.recipients.mockResolvedValueOnce({
+    people: [{ id: "u-9", name: "Reopened Contact", username: "reopen", role: "TUTOR" }],
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+  expect(await screen.findByText("Reopened Contact")).toBeTruthy();
+  expect(state.recipients).toHaveBeenCalledTimes(2);
+  expect(state.inboxPage).toHaveBeenCalledTimes(1);
+});
+
+it.each(["contacts", "history"] as const)(
+  "keeps %s denial latched across close and reopen without automatic refetches until Retry (#1482)",
+  async (source) => {
+    const forbidden = Object.assign(new Error("Forbidden"), {
+      data: { code: "FORBIDDEN" },
+    });
+    if (source === "contacts") {
+      state.recipients.mockRejectedValueOnce(forbidden);
+    } else {
+      state.recipients.mockResolvedValueOnce({ people: [] });
+      state.inboxPage.mockRejectedValueOnce(forbidden);
+    }
+    mount(`cohort-denied-${source}`);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sessionPlanning.message }),
+    );
+    expect(
+      await screen.findByText(en.sessionPlanning.messageUnavailable),
+    ).toBeTruthy();
+    const callsBeforeClose = {
+      recipients: state.recipients.mock.calls.length,
+      inboxPage: state.inboxPage.mock.calls.length,
+    };
+
+    // Close and reopen: denial stays latched with zero automatic refetches.
+    fireEvent.click(
+      screen.getByRole("button", { name: en.accountProfile.close }),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sessionPlanning.message }),
+    );
+    expect(
+      await screen.findByText(en.sessionPlanning.messageUnavailable),
+    ).toBeTruthy();
+    expect(state.recipients).toHaveBeenCalledTimes(callsBeforeClose.recipients);
+    expect(state.inboxPage).toHaveBeenCalledTimes(callsBeforeClose.inboxPage);
+
+    // Explicit Retry revalidates and recovers once authorized.
+    state.recipients.mockResolvedValueOnce({
+      people: [{ id: "u-ok", name: "Recovered Peer", username: "ok", role: "TUTOR" }],
+    });
+    if (source === "history") {
+      state.inboxPage.mockResolvedValueOnce({ rows: [], more: false });
+    }
+    fireEvent.click(
+      screen.getByRole("button", { name: en.sessionPlanning.retry }),
+    );
+    expect(await screen.findByText("Recovered Peer")).toBeTruthy();
+  },
+);
+
+it("clears reopen revalidating state when reopen returns FORBIDDEN so subsequent Retry does not double-fetch (#1482)", async () => {
+  state.recipients.mockResolvedValueOnce({ people: [] });
+  state.inboxPage.mockResolvedValueOnce({ rows: [], more: false });
+  mount("cohort-reopen-denied", undefined, 30_000);
+
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+  expect(
+    await screen.findByText(en.sessionPlanning.messageUnavailable),
+  ).toBeTruthy();
+
+  // Close, then reopen while contacts returns FORBIDDEN.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.accountProfile.close }),
+  );
+  state.recipients.mockRejectedValueOnce(
+    Object.assign(new Error("Forbidden"), { data: { code: "FORBIDDEN" } }),
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.message }),
+  );
+  expect(
+    await screen.findByRole("button", { name: en.sessionPlanning.retry }),
+  ).toBeTruthy();
+
+  // Retry succeeds with empty contacts + empty history -> exactly one contacts + one history fetch, no extra reopen refetch.
+  state.recipients.mockClear().mockResolvedValue({ people: [] });
+  state.inboxPage.mockClear().mockResolvedValue({ rows: [], more: false });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.sessionPlanning.retry }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: en.sessionPlanning.retry }),
+    ).toBeNull(),
+  );
+  // Flush passive effects so any stale reopen effect or observer option sync would run.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(state.recipients).toHaveBeenCalledTimes(1);
+  expect(state.inboxPage).toHaveBeenCalledTimes(1);
 });
