@@ -6,6 +6,7 @@ import {
   configuredContactRequiresPhone,
   createCustomContactMethodId,
   detectConfiguredContactMethod,
+  missingPhoneForStoredContact,
   resolveContactMethods,
   tuteeContactConfig,
 } from "./signup-contact-config";
@@ -130,6 +131,129 @@ describe("signup-contact-config", () => {
     ).toBe(true);
     // Blank preferredContact never triggers requiresPhone even if "other" is flagged.
     expect(configuredContactRequiresPhone("", resolved, "other")).toBe(false);
+    // When "other" has requiresPhone: true, free-text entries require a phone number unless one is provided/embedded (#1511).
+    expect(
+      detectConfiguredContactMethod(
+        "Meet by the library",
+        resolved,
+        EN_BUILTIN,
+      ),
+    ).toBe("other");
+    expect(
+      configuredContactRequiresPhone("Meet by the library", resolved, "other"),
+    ).toBe(true);
+    expect(
+      configuredContactRequiresPhone("Meet by the library", resolved),
+    ).toBe(true);
+    expect(
+      missingPhoneForStoredContact("Meet by the library", null, config),
+    ).toBe(true);
+    expect(
+      missingPhoneForStoredContact(
+        "Meet by the library",
+        "555-123-4567",
+        config,
+      ),
+    ).toBe(false);
+    expect(
+      missingPhoneForStoredContact(
+        "Meet by the library (555-123-4567)",
+        null,
+        config,
+      ),
+    ).toBe(false);
+    // "Other" marked requiresPhone must not falsely flag a non-other method whose note starts with "Other".
+    const emailAndOtherConfig = tuteeContactConfig({
+      tuteeContact: {
+        version: 5,
+        phoneSample: "",
+        contactSample: "",
+        methods: [
+          { id: "email", label: "", requiresPhone: false, sample: "" },
+          { id: "other", label: "", requiresPhone: true, sample: "" },
+        ],
+      },
+    });
+    const emailAndOtherResolved = resolveContactMethods(
+      emailAndOtherConfig,
+      EN_BUILTIN,
+    );
+    expect(
+      configuredContactRequiresPhone(
+        "Email: Other afternoons work",
+        emailAndOtherResolved,
+        "email",
+      ),
+    ).toBe(false);
+    expect(
+      missingPhoneForStoredContact(
+        "Email: Other afternoons work",
+        null,
+        emailAndOtherConfig,
+      ),
+    ).toBe(false);
+    // Default optional "other" behavior: ordinary notes do not require phone, while phone phrasing still does.
+    const defaultResolved = resolveContactMethods(
+      DEFAULT_TUTEE_CONTACT_CONFIG,
+      EN_BUILTIN,
+    );
+    expect(
+      configuredContactRequiresPhone(
+        "Meet by the library",
+        defaultResolved,
+        "other",
+      ),
+    ).toBe(false);
+    expect(
+      missingPhoneForStoredContact(
+        "Meet by the library",
+        null,
+        DEFAULT_TUTEE_CONTACT_CONFIG,
+      ),
+    ).toBe(false);
+    expect(
+      missingPhoneForStoredContact(
+        "Please text me after 5pm",
+        null,
+        DEFAULT_TUTEE_CONTACT_CONFIG,
+      ),
+    ).toBe(true);
+    expect(
+      missingPhoneForStoredContact(
+        "Please text me at 555-123-4567",
+        null,
+        DEFAULT_TUTEE_CONTACT_CONFIG,
+      ),
+    ).toBe(false);
+    // Cross-locale Chinese stored-contact checks when "other" requires a phone number (#1511).
+    expect(
+      missingPhoneForStoredContact(
+        "邮箱：下午4点后",
+        null,
+        emailAndOtherConfig,
+      ),
+    ).toBe(false);
+    expect(
+      missingPhoneForStoredContact(
+        "邮箱：其他时间也可以",
+        null,
+        emailAndOtherConfig,
+      ),
+    ).toBe(false);
+    expect(
+      missingPhoneForStoredContact(
+        "图书馆门口见",
+        null,
+        emailAndOtherConfig,
+      ),
+    ).toBe(true);
+    expect(
+      missingPhoneForStoredContact(
+        "图书馆门口见 13800138000",
+        null,
+        emailAndOtherConfig,
+      ),
+    ).toBe(false);
     // Longest-label-first avoids "WeChat" shadowing "WeChat Video".
     expect(
       detectConfiguredContactMethod(
@@ -181,6 +305,64 @@ describe("signup-contact-config", () => {
             expect(
               configuredContactRequiresPhone(applied, resolved, "custom-a"),
             ).toBe(true);
+          }
+        },
+      ),
+    );
+  });
+
+  it("enforces requiresPhone consistently for the Other method across signup and stored-contact checks (property-based, #1511)", () => {
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z][A-Za-z ]{2,24}$/),
+        fc.boolean(),
+        fc.boolean(),
+        fc.boolean(),
+        (rawNote, otherRequiresPhone, hasStandalonePhone, embedDigits) => {
+          const note = rawNote.trim();
+          if (!note) return;
+          const contactText = embedDigits ? `${note} 555-123-4567` : note;
+          const config = tuteeContactConfig({
+            tuteeContact: {
+              version: 1,
+              phoneSample: "",
+              contactSample: "",
+              methods: [
+                { id: "email", label: "", requiresPhone: false, sample: "" },
+                {
+                  id: "other",
+                  label: "",
+                  requiresPhone: otherRequiresPhone,
+                  sample: "",
+                },
+              ],
+            },
+          });
+          const resolved = resolveContactMethods(config, EN_BUILTIN);
+          const detected = detectConfiguredContactMethod(
+            contactText,
+            resolved,
+            EN_BUILTIN,
+          );
+          if (detected !== "other") return;
+
+          const phone = hasStandalonePhone ? "555-0199" : null;
+          if (otherRequiresPhone) {
+            expect(
+              configuredContactRequiresPhone(contactText, resolved, "other"),
+            ).toBe(true);
+            expect(configuredContactRequiresPhone(contactText, resolved)).toBe(
+              true,
+            );
+            expect(missingPhoneForStoredContact(contactText, phone, config)).toBe(
+              !hasStandalonePhone && !embedDigits,
+            );
+          } else {
+            expect(missingPhoneForStoredContact(contactText, phone, config)).toBe(
+              !hasStandalonePhone &&
+                !embedDigits &&
+                configuredContactRequiresPhone(contactText, resolved),
+            );
           }
         },
       ),

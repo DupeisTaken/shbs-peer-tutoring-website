@@ -38,6 +38,8 @@ import {
   subjectFieldKey,
   normalizeTutorSubject,
   missingTutorSubject,
+  hasEnoughDistinctSubjects,
+  changeTutorSubjectRow,
 } from "~/lib/signup-fields";
 import {
   ProfilePolicyHint,
@@ -140,6 +142,35 @@ export function TutorSignupForm() {
 
   const courses = options.data?.subjects ?? [];
   const fields = options.data?.fields ?? signupSettings(null).tutor;
+  const [removedSubjectCount, setRemovedSubjectCount] = useState(0);
+  const optionsReady = Boolean(
+    !options.isLoading &&
+      !options.isFetching &&
+      !options.isError &&
+      options.data &&
+      Array.isArray(options.data.subjects),
+  );
+  if (optionsReady) {
+    const activeCourseIds = new Set(courses.map((c) => c.id));
+    const retiredCount = rows.filter(
+      (row, idx) =>
+        fields[subjectFieldKey(idx)] !== "hidden" &&
+        Boolean(row.subjectId) &&
+        !activeCourseIds.has(row.subjectId),
+    ).length;
+    if (retiredCount > 0) {
+      setRows(
+        rows.map((row, idx) =>
+          fields[subjectFieldKey(idx)] !== "hidden" &&
+          row.subjectId &&
+          !activeCourseIds.has(row.subjectId)
+            ? changeTutorSubjectRow(row, "", emptyRow)
+            : row,
+        ),
+      );
+      setRemovedSubjectCount(removedSubjectCount + retiredCount);
+    }
+  }
 
   const setRow = (i: number, patch: Partial<CourseRow>) =>
     setRows((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
@@ -165,7 +196,9 @@ export function TutorSignupForm() {
     });
   const status = useRecruitmentStatus(options.data?.recruitment);
   const missing = [
-    ...(!courses.length ? ["subjects"] : []),
+    ...(!hasEnoughDistinctSubjects(courses, "tutor", fields)
+      ? ["subjects"]
+      : []),
 
     ...(!policy.data?.body?.trim() || !policy.data?.revision ? ["policy"] : []),
   ];
@@ -528,6 +561,15 @@ export function TutorSignupForm() {
           </FormSection>
           <FormSection title={t("signupSections.subjectsTitle")}>
             <div>
+              {removedSubjectCount > 0 && (
+                <div className="mb-3">
+                  <InlineNotice tone="warning" announcement="status">
+                    {t("public.signup.help.removedUnavailableSubjects", {
+                      count: removedSubjectCount,
+                    })}
+                  </InlineNotice>
+                </div>
+              )}
               <p className="muted mb-2">
                 {t("public.tutorSignup.coursesHelp")}
               </p>
@@ -605,12 +647,19 @@ export function TutorSignupForm() {
                               }
                               value={row.subjectId}
                               onChange={(e) =>
-                                // Reset the AP-score flag if the new course isn't AP.
-                                setRow(i, {
-                                  subjectId: e.target.value,
-                                  hasApScore: undefined,
-                                  apScore: "",
-                                })
+                                // Clear all subject-specific qualification evidence whenever
+                                // the chosen subject changes so prior course details never carry over.
+                                setRows((rs) =>
+                                  rs.map((r, idx) =>
+                                    idx === i
+                                      ? changeTutorSubjectRow(
+                                          r,
+                                          e.target.value,
+                                          emptyRow,
+                                        )
+                                      : r,
+                                  ),
+                                )
                               }
                             >
                               <option value="">

@@ -3096,7 +3096,9 @@
         "preferredContact": "Choose a method above or tell us the best way and time to reach you about your tutoring match.",
         "multiSubjectAvailability": "Select at least {count} available time slots for your {count} requested subjects.",
         "phone": "Include a phone number if you would like us to text or call you.",
-        "phoneNeededForContact": "Enter your phone number above so we can text or call you."
+        "phoneNeededForContact": "Enter your phone number above so we can text or call you.",
+        "removedUnavailableSlots": "{count, plural, one {# previously selected time slot is no longer available and was removed. Review your availability before submitting.} other {# previously selected time slots are no longer available and were removed. Review your availability before submitting.}}",
+        "removedUnavailableSubjects": "{count, plural, one {# previously selected subject is no longer available and was removed. Review your subject choices before submitting.} other {# previously selected subjects are no longer available and were removed. Review your subject choices before submitting.}}"
       },
       "noSlots": "No time slots are published yet. Please check back later.",
       "agree": "I have read and agree to abide by the <policy>{appTitle} Policy</policy>.",

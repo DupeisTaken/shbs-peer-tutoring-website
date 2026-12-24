@@ -261,11 +261,13 @@ export function applyConfiguredContactMethod(
   return `${label}: ${existingNote}`;
 }
 
-/** Returns labels of all configured methods marked `requiresPhone: true`. */
+/** Returns labels of all configured non-"other" methods marked `requiresPhone: true`. */
 export function configuredPhoneMethodLabels(
   methods: readonly ResolvedContactMethod[],
 ): string[] {
-  return methods.filter((m) => m.requiresPhone).map((m) => m.label);
+  return methods
+    .filter((m) => m.requiresPhone && !m.isOther)
+    .map((m) => m.label);
 }
 
 /**
@@ -273,9 +275,11 @@ export function configuredPhoneMethodLabels(
  * the admin-configured `requiresPhone` methods and built-in cross-locale phone detection.
  *
  * Honors explicit admin `requiresPhone` overrides in both directions:
- * - A selected non-"other" method with `requiresPhone: true` always requires a phone number.
+ * - Any selected method (including `"other"` for unmatched free-text entries) with
+ *   `requiresPhone: true` requires a phone number.
  * - A selected non-"other" method with `requiresPhone: false` only requires a phone number
  *   if the trailing note (after stripping the method label) independently asks for a text/call.
+ * - A selected `"other"` method with `requiresPhone: false` falls back to free-text phone detection.
  * - Empty `preferredContact` never forces a phone number on its own.
  */
 export function configuredContactRequiresPhone(
@@ -290,14 +294,16 @@ export function configuredContactRequiresPhone(
   const selected = matchedId
     ? methods.find((m) => m.id === matchedId)
     : undefined;
-  if (selected && !selected.isOther) {
+  if (selected) {
     if (selected.requiresPhone) return true;
-    const remainder = stripConfiguredContactMethodPrefix(trimmed, methods);
-    if (!remainder) return false;
-    return contactMentionsPhoneMethod(
-      remainder,
-      configuredPhoneMethodLabels(methods),
-    );
+    if (!selected.isOther) {
+      const remainder = stripConfiguredContactMethodPrefix(trimmed, methods);
+      if (!remainder) return false;
+      return contactMentionsPhoneMethod(
+        remainder,
+        configuredPhoneMethodLabels(methods),
+      );
+    }
   }
   return contactMentionsPhoneMethod(
     trimmed,

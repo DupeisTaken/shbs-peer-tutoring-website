@@ -41,6 +41,9 @@ import {
   signupSettings,
   normalizeTuteeFields,
   missingTuteeFields,
+  requiredSignupSubjectCount,
+  hasEnoughDistinctSubjects,
+  reconcileSelectedIds,
 } from "~/lib/signup-fields";
 import {
   hasEnoughTuteeAvailabilitySlots,
@@ -516,15 +519,137 @@ export function SignupForm({
     () => (isSignedInReady ? (signedInAccount.accountSlotIds ?? []) : []),
     [isSignedInReady, signedInAccount],
   );
-  const hasAccountAvailability = isSignedInReady && accountSlotIds.length > 0;
-  const useAccountAvailability =
-    hasAccountAvailability && availabilityMode === "account";
-  const effectiveSlotIds = useAccountAvailability ? accountSlotIds : slotIds;
   const [signatureName, setSignatureName] = useState("");
   const agreed =
     !!policy.data?.revision && agreedRevision === policy.data.revision;
 
   const fields = options.data?.fields ?? signupSettings(null).tutee;
+  const courses = useMemo(() => options.data?.subjects ?? [], [options.data]);
+  const slots = useMemo(() => options.data?.slots ?? [], [options.data]);
+  const optionsReady = Boolean(
+    options.isFetchedAfterMount &&
+      !options.isFetching &&
+      !options.isError &&
+      options.data,
+  );
+  const activeSlotIds = useMemo(() => slots.map((s) => s.id), [slots]);
+  const activeCourseIdSet = useMemo(
+    () => new Set(courses.map((c) => c.id)),
+    [courses],
+  );
+  const [removedSlotCount, setRemovedSlotCount] = useState(0);
+  const [accountRemovedSlotCount, setAccountRemovedSlotCount] = useState(0);
+  const [seenAccountSlotIds, setSeenAccountSlotIds] = useState<string[] | null>(
+    null,
+  );
+  const [noticedRetiredAccountSlotIds, setNoticedRetiredAccountSlotIds] =
+    useState<string[]>([]);
+  const [removedSubjectCount, setRemovedSubjectCount] = useState(0);
+
+  // Reconcile draft selections only against a settled, successful current options read
+  // so loading/failed fetches never drop entered or restored draft answers.
+  const canReconcileSlots =
+    optionsReady &&
+    fields.availability !== "hidden" &&
+    Array.isArray(options.data?.slots);
+  const accountSlotReconciliation = useMemo(
+    () =>
+      canReconcileSlots
+        ? reconcileSelectedIds(accountSlotIds, activeSlotIds)
+        : null,
+    [accountSlotIds, activeSlotIds, canReconcileSlots],
+  );
+  const effectiveAccountSlotIds = useMemo(
+    () =>
+      accountSlotReconciliation
+        ? accountSlotReconciliation.validIds
+        : accountSlotIds,
+    [accountSlotIds, accountSlotReconciliation],
+  );
+  const hasAccountAvailability =
+    isSignedInReady && effectiveAccountSlotIds.length > 0;
+  const useAccountAvailability =
+    hasAccountAvailability && availabilityMode === "account";
+
+  const unnoticedRetiredAccountIds =
+    canReconcileSlots && isSignedInReady
+      ? [
+          ...new Set([
+            ...(accountSlotReconciliation?.removedIds ?? []),
+            ...(seenAccountSlotIds !== null
+              ? reconcileSelectedIds(seenAccountSlotIds, activeSlotIds)
+                  .removedIds
+              : []),
+          ]),
+        ].filter((id) => !noticedRetiredAccountSlotIds.includes(id))
+      : [];
+  const noticedAccountRetirement =
+    canReconcileSlots &&
+    isSignedInReady &&
+    availabilityMode === "account" &&
+    unnoticedRetiredAccountIds.length > 0;
+  if (canReconcileSlots && isSignedInReady) {
+    const nextSeen = effectiveAccountSlotIds;
+    const seenChanged =
+      seenAccountSlotIds?.length !== nextSeen.length ||
+      seenAccountSlotIds.some((id, idx) => id !== nextSeen[idx]);
+    if (seenChanged) {
+      setSeenAccountSlotIds(nextSeen);
+    }
+    if (noticedAccountRetirement) {
+      setNoticedRetiredAccountSlotIds([
+        ...noticedRetiredAccountSlotIds,
+        ...unnoticedRetiredAccountIds,
+      ]);
+      setAccountRemovedSlotCount(
+        accountRemovedSlotCount + unnoticedRetiredAccountIds.length,
+      );
+    }
+  }
+
+  const slotReconciliation = canReconcileSlots
+    ? reconcileSelectedIds(slotIds, activeSlotIds)
+    : null;
+  if (slotReconciliation?.removedIds.length) {
+    setSlotIds(slotReconciliation.validIds);
+    // Only warn about custom slot removals when custom availability is active;
+    // hidden custom drafts are cleaned silently while viewing Account Availability
+    // (including the render on which Account Availability loses its last slot).
+    if (!useAccountAvailability && !noticedAccountRetirement) {
+      setRemovedSlotCount(
+        removedSlotCount + slotReconciliation.removedIds.length,
+      );
+    }
+  }
+  const effectiveCustomSlotIds = slotReconciliation
+    ? slotReconciliation.validIds
+    : slotIds;
+  const effectiveSlotIds = useAccountAvailability
+    ? effectiveAccountSlotIds
+    : effectiveCustomSlotIds;
+  const visibleRemovedSlotCount = useAccountAvailability
+    ? accountRemovedSlotCount
+    : accountRemovedSlotCount + removedSlotCount;
+
+  const firstChoiceRetired =
+    optionsReady &&
+    Array.isArray(options.data?.subjects) &&
+    Boolean(firstChoiceId) &&
+    !activeCourseIdSet.has(firstChoiceId);
+  const secondChoiceRetired =
+    optionsReady &&
+    Array.isArray(options.data?.subjects) &&
+    fields.secondSubject !== "hidden" &&
+    Boolean(secondChoiceId) &&
+    !activeCourseIdSet.has(secondChoiceId);
+  if (firstChoiceRetired || secondChoiceRetired) {
+    const retiredCount =
+      (firstChoiceRetired ? 1 : 0) + (secondChoiceRetired ? 1 : 0);
+    if (firstChoiceRetired) setFirstChoiceId("");
+    if (secondChoiceRetired) setSecondChoiceId("");
+    setRemovedSubjectCount(removedSubjectCount + retiredCount);
+  }
+
   const optionalValues = {
     gradeLevel,
     phone,
@@ -533,12 +658,10 @@ export function SignupForm({
     slotIds: effectiveSlotIds,
     signatureName,
   };
-  const courses = options.data?.subjects ?? [];
-  const slots = useMemo(() => options.data?.slots ?? [], [options.data]);
   const accountSlots = useMemo(() => {
-    const selected = new Set(accountSlotIds);
+    const selected = new Set(effectiveAccountSlotIds);
     return slots.filter((s) => selected.has(s.id));
-  }, [accountSlotIds, slots]);
+  }, [effectiveAccountSlotIds, slots]);
 
   const toggleSlot = (id: string) => {
     setHasEnteredDraft(true);
@@ -551,10 +674,16 @@ export function SignupForm({
   const status = useRecruitmentStatus(options.data?.recruitment);
   const signupRestriction = options.data?.signupRestriction;
   const signupBlocked = signupRestriction?.blocked ?? false;
+  const requiredSubjects = requiredSignupSubjectCount("tutee", fields);
+  const distinctActiveSlotCount = new Set(
+    slots.map((s) => s.id.trim()).filter(Boolean),
+  ).size;
   const missing = [
-    ...(!courses.length ? ["subjects"] : []),
+    ...(!hasEnoughDistinctSubjects(courses, "tutee", fields)
+      ? ["subjects"]
+      : []),
     ...(fields.availability === "required" &&
-    slots.length < (fields.secondSubject === "required" ? 2 : 1)
+    distinctActiveSlotCount < requiredSubjects
       ? ["slots"]
       : []),
     ...(!policy.data?.body?.trim() || !policy.data?.revision ? ["policy"] : []),
@@ -993,7 +1122,7 @@ export function SignupForm({
                   gradeLevel: gradeLevel.trim() || undefined,
                   firstChoiceId,
                   secondChoiceId: secondChoiceId || undefined,
-                  slotIds,
+                  slotIds: effectiveSlotIds,
                   signatureName: signatureName.trim(),
                   agreed: true as const,
                 },
@@ -1314,6 +1443,13 @@ export function SignupForm({
           </FormSection>
           <div className="border-t border-slate-200/75 pt-7">
             <FormSection title={t("signupSections.subjectsTitle")}>
+              {removedSubjectCount > 0 && (
+                <InlineNotice tone="warning" announcement="status">
+                  {t("public.signup.help.removedUnavailableSubjects", {
+                    count: removedSubjectCount,
+                  })}
+                </InlineNotice>
+              )}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="min-w-0">
                   <label className="block space-y-1">
@@ -1418,6 +1554,13 @@ export function SignupForm({
                   {t("signupFields.labels.availability")}
                   <FieldRequirement state={fields.availability} />
                 </legend>
+                {visibleRemovedSlotCount > 0 && (
+                  <InlineNotice tone="warning" announcement="status">
+                    {t("public.signup.help.removedUnavailableSlots", {
+                      count: visibleRemovedSlotCount,
+                    })}
+                  </InlineNotice>
+                )}
                 {fields.availability === "required" &&
                   slots.length > 0 &&
                   requiredSlotCount > 1 && (
@@ -1450,7 +1593,7 @@ export function SignupForm({
                             selected={!useAccountAvailability}
                             onClick={() => {
                               if (!slotDraftTouched && slotIds.length === 0) {
-                                setSlotIds(accountSlotIds);
+                                setSlotIds(effectiveAccountSlotIds);
                               }
                               setAvailabilityMode("custom");
                             }}
@@ -1493,7 +1636,7 @@ export function SignupForm({
                       <div className="mt-2 space-y-1.5">
                         <AvailabilitySlotPicker
                           slots={slots}
-                          selectedIds={slotIds}
+                          selectedIds={effectiveCustomSlotIds}
                           onToggle={toggleSlot}
                           invalid={attempted && availabilityInvalid}
                         />
