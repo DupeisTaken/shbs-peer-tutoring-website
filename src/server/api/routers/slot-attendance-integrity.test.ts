@@ -1230,6 +1230,16 @@ it.each(["clean", "correct", "dismiss"] as const)(
       });
       expect(await cards()).toEqual([]);
       if (outcome === "correct") {
+        await expect(
+          caller().corrections.correctAttendance({
+            ...(await savedCorrection(id)),
+            tutorStatus: "RESCHEDULED",
+          }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(
+          await db.sessionFlag.findUnique({ where: { sessionId: id } }),
+        ).toMatchObject({ id: flag.id, state: "PENDING" });
+        expect(await cards()).toEqual([]);
         await caller().corrections.correctAttendance({
           ...(await savedCorrection(id)),
           date: new Date("2026-01-12T00:00:00Z"),
@@ -1254,6 +1264,35 @@ it.each(["clean", "correct", "dismiss"] as const)(
     expect(await cards()).toEqual(issued);
   },
 );
+
+it("a slot edit repairs leaked credit on a held zero-window no-show", async () => {
+  await session();
+  const { id } = await caller("TUTOR").tutor.submitAttendance({
+    pairingId,
+    date,
+    tutorStatus: "PRESENT",
+    tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+    comments: "Duplicate no-show",
+  });
+  await db.session.update({
+    where: { id },
+    data: { shFactor: 1, shCount: 1 },
+  });
+  await editSlot();
+  expect(
+    await db.session.findUniqueOrThrow({
+      where: { id },
+      include: { flags: true, cards: true },
+    }),
+  ).toMatchObject({
+    startMin: 0,
+    endMin: 0,
+    shFactor: 0,
+    shCount: 0,
+    flags: [{ state: "PENDING" }],
+    cards: [],
+  });
+});
 
 it.each([
   { durationMin: 90, endMin: 990, restoredHours: 3 },
@@ -1293,9 +1332,9 @@ it.each([
     });
 
     const admin = caller().admin;
-    expect(await admin.sessionFlags()).toMatchObject([
+    const queue = await admin.sessionFlags();
+    expect(queue).toMatchObject([
       {
-        id: flag.id,
         state: "PENDING",
         expected: -1,
         observed: -1,
@@ -1305,12 +1344,18 @@ it.each([
       },
     ]);
 
+    const flagId = queue[0]!.id;
+    expect(flagId).not.toBe(flag.id);
+    await expect(
+      admin.decideSessionFlag({ flagId: flag.id, action: "DISMISS" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await readSession()).toMatchObject({ shCount: 0, shFactor: 0 });
     const dismiss = () =>
-      admin.decideSessionFlag({ flagId: flag.id, action: "DISMISS" });
+      admin.decideSessionFlag({ flagId, action: "DISMISS" });
     await dismiss();
     expect(await admin.sessionFlags()).toEqual([]);
     expect(await admin.sessionFlags({ state: "DISMISSED" })).toMatchObject([
-      { id: flag.id, state: "DISMISSED" },
+      { id: flagId, state: "DISMISSED" },
     ]);
     const approved = await readSession();
     expect(approved).toMatchObject({

@@ -109,8 +109,8 @@ export function resolveMergedSurvivorId(
 
 /** A change to actual attendance or patrol evidence invalidates its reviewed flag and linked deduction.
  * Callers preserve the previous state in their audit snapshot before invoking this helper.
- * Patrol and catalogue edits never delete or reset
- * `expected < 0 || observed < 0` submission-warning flags or their service-hour adjustments. */
+ * Patrol and catalogue edits preserve submission warnings and their adjustments.
+ * A new catalogue window needs a fresh decision target for pending warnings. */
 export async function reconsiderSessionFlag(
   tx: TransactionDb,
   sessionId: string,
@@ -125,12 +125,20 @@ export async function reconsiderSessionFlag(
       select: { id: true, mergeGroupId: true },
     }),
   ]);
-  if (session && (await frozenFlagEvidence(tx, session, flag))) return "frozen";
+  if (session && (await frozenFlagEvidence(tx, session, flag))) return;
   if (flag) {
     const isSubmissionWarning =
       (flag.expected ?? 0) < 0 || (flag.observed ?? 0) < 0;
     if (isSubmissionWarning) {
       if (source !== "attendance") {
+        if (source === "catalogue" && flag.state === "PENDING") {
+          // Decisions identify the evidence by flag id. Preserve the reasons
+          // and queue age, but reject any dialog opened on the old window.
+          const { id, ...warning } = flag;
+          await tx.sessionFlag.delete({ where: { id } });
+          await tx.sessionFlag.create({ data: warning });
+          return;
+        }
         // Approved/DISMISSED submission warnings can still be evaluated for crew discrepancies.
         if (flag.state === "DISMISSED") {
           await syncSessionFlag(tx, sessionId);
@@ -321,7 +329,7 @@ async function reconcileFlag(
 
 /** Automatic comparison never reinterprets an imported block, flag decision or
  * deduction. Explicit reviewed source corrections remain separate operations. */
-async function frozenFlagEvidence(
+export async function frozenFlagEvidence(
   db: Db,
   session: { id: string; mergeGroupId: string | null },
   flag: { id: string } | null,

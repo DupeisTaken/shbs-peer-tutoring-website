@@ -698,9 +698,13 @@ dismiss of the old flag cannot close it. Patrol corrections reconsider only
 in-person sessions whose window (±15 minutes) overlaps an old or new
 observation. Neither patrol corrections nor catalogue time changes clear
 submission warnings or their deductions. Editing only notes or ratings leaves
-the hold intact, including on merged blocks. Dismissal uses the latest saved
-window and credits only the primary row. A correction that changes attendance
-evidence (or a reviewed checkpoint restoration) clears the warning, recalculates
+the hold intact, including on merged blocks. A changed catalogue window
+renews a pending warning's ID while keeping its reasons and queue age, so a
+stale decision cannot approve different hours. Dismissal uses the latest saved
+window and credits only the primary row. Restoring a checkpoint follows the
+same evidence rule, even when refreshing the patrol comparison. A correction
+that changes attendance evidence must clear any overlap before releasing the
+hold. It then clears the warning, recalculates
 credit and catches up on withheld automatic absence cards under the same policy
 as dismissal. Any prior automatic card for that learner in the block, including
 a manually invalidated one, prevents duplicate issuance on release.

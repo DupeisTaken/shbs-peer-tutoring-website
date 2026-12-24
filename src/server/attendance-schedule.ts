@@ -196,18 +196,20 @@ export async function propagateSlotAttendance(
   const changedTimedIds = changedTimed.flatMap((block) =>
     block.members.map((session) => session.id),
   );
-  const flags = changedTimedIds.length
-    ? await tx.sessionFlag.findMany({
-        where: { sessionId: { in: changedTimedIds } },
-      })
-    : [];
+  // Include credit-only no-shows too. An earlier correction may have
+  // left a positive factor on a record that is still awaiting review.
+  const flags = await tx.sessionFlag.findMany({
+    where: { sessionId: { in: changedIds } },
+  });
   // Slot propagation changes the patrol window, but cannot approve a
   // submission or reverse a penalty attached to its warning.
   const heldIds = new Set(
     flags.filter(holdsSubmissionCredit).map((flag) => flag.sessionId),
   );
+  const timedIds = new Set(changedTimedIds);
   const patrolFlags = flags.filter(
-    (flag) => flag.expected >= 0 && flag.observed >= 0,
+    (flag) =>
+      timedIds.has(flag.sessionId) && flag.expected >= 0 && flag.observed >= 0,
   );
   const adjustments = patrolFlags.length
     ? await tx.serviceHourAdjustment.findMany({
