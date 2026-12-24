@@ -1105,27 +1105,44 @@ async function notice(
   const offer = request.offers.find(
     (row) => row.id === (offerId ?? request.currentOfferId),
   );
+  const isRescheduleCancellation =
+    event === "cancelled" && request.kind === "RESCHEDULE";
+  const isExtraCancellation =
+    event === "cancelled" && request.kind === "EXTRA";
   const initial = await tx.sessionNotice.findFirst({
     where: { requestId: request.id, event: "proposed" },
     orderBy: { createdAt: "asc" },
     select: { context: true },
   });
   const context = initial?.context;
-  const original =
+  const initialOriginal =
     context &&
     typeof context === "object" &&
     !Array.isArray(context) &&
     typeof context.originalStartsAt === "string"
       ? context.originalStartsAt
-      : ((
-          await tx.sessionPlanCohort.findUnique({
-            where: { id: request.cohortId },
-            select: { startsAt: true },
-          })
-        )?.startsAt.toISOString() ?? null);
-  const room = offer?.roomId
+      : null;
+  // For a stage-3 RESCHEDULE cancellation, the actual cancelled appointment is
+  // the source cohort, not the final rejected offer.
+  const sourceCohort =
+    isRescheduleCancellation || (!initialOriginal && !isExtraCancellation)
+      ? await tx.sessionPlanCohort.findUnique({
+          where: { id: request.cohortId },
+          select: { startsAt: true, endsAt: true, roomId: true, online: true },
+        })
+      : null;
+  const original = isExtraCancellation
+    ? null
+    : (initialOriginal ?? sourceCohort?.startsAt.toISOString() ?? null);
+  const effectiveRoomId = isRescheduleCancellation
+    ? (sourceCohort?.roomId ?? null)
+    : (offer?.roomId ?? null);
+  const effectiveOnline = isRescheduleCancellation
+    ? (sourceCohort?.online ?? false)
+    : (offer?.online ?? false);
+  const room = effectiveRoomId
     ? await tx.room.findUnique({
-        where: { id: offer.roomId },
+        where: { id: effectiveRoomId },
         select: { name: true },
       })
     : null;
@@ -1171,17 +1188,29 @@ async function notice(
             : "tutee",
           ...(requiresExplicitAcceptance ? { requiresExplicitAcceptance: true } : {}),
           ...(responseWindowHours !== undefined ? { responseWindowHours } : {}),
-          startsAt: offer?.startsAt.toISOString() ?? null,
-          endsAt: offer?.endsAt.toISOString() ?? null,
+          startsAt: isRescheduleCancellation
+            ? (sourceCohort?.startsAt.toISOString() ?? original)
+            : (offer?.startsAt.toISOString() ?? null),
+          endsAt: isRescheduleCancellation
+            ? (sourceCohort?.endsAt.toISOString() ?? null)
+            : (offer?.endsAt.toISOString() ?? null),
           originalStartsAt: original,
+          ...(isRescheduleCancellation && offer
+            ? {
+                proposedStartsAt: offer.startsAt.toISOString(),
+                proposedEndsAt: offer.endsAt.toISOString(),
+              }
+            : {}),
           subjectLabel: resolveSessionNoticeSubjectLabel(
             subjectPlanOverride ?? request.plan,
             recipient.actorKey,
             affectedTuteeIds,
-            offer?.startsAt,
+            isRescheduleCancellation
+              ? (sourceCohort?.startsAt ?? offer?.startsAt)
+              : offer?.startsAt,
           ),
           roomLabel: room?.name.slice(0, 120) ?? null,
-          online: offer?.online ?? false,
+          online: effectiveOnline,
           timeZone: request.plan.timeZone,
           stage: ["A", "B", "C"][request.stage - 1] ?? "GROUP",
           scope: request.scope,
@@ -5829,6 +5858,89 @@ export async function readSessionAgendaHistory(
   );
 }
 
+/** Pure eligibility predicate matching `proposeSession`'s suggestion version and
+ * source-cohort writability checks so obsolete suggestions are excluded before pagination. */
+export function isFormalizableSuggestion(
+  suggestion: {
+    usedAt: Date | null;
+    cohortId: string;
+    tuteeId: string;
+    actorUserId: string;
+    sourceVersion: number;
+  },
+  source:
+    | {
+        id: string;
+        date: string;
+        startsAt: Date;
+        endsAt: Date;
+        status: string;
+        version: number;
+        sourceInvalidated: boolean;
+        refreshSuppressed: boolean;
+        sessions: readonly unknown[];
+        plan: {
+          termId: string;
+          participants: readonly {
+            cohortId: string | null;
+            tuteeId: string;
+            status: string;
+            tutoringPauseSuppressed: boolean;
+          }[];
+        };
+      }
+    | undefined,
+  options: {
+    now: Date;
+    refreshSchedule?: SessionRefreshSchedule | null;
+    tutoringPauses: readonly {
+      date: string;
+      endDate: string;
+      schedulingEffect?: string;
+      active?: boolean;
+    }[];
+    ownerUserId?: string | null;
+  },
+): boolean {
+  if (suggestion.usedAt !== null) return false;
+  if (source?.id !== suggestion.cohortId) return false;
+  if (suggestion.sourceVersion !== source.version) return false;
+  if (
+    source.refreshSuppressed ||
+    sessionRefreshSuppressed(
+      source,
+      options.refreshSchedule ?? undefined,
+      options.now,
+    )
+  ) {
+    return false;
+  }
+  if (source.startsAt <= options.now) return false;
+  if (source.status === "RECORDED" || source.sessions.length > 0) return false;
+  const pausedSource =
+    source.plan.participants.some(
+      (person) =>
+        person.cohortId === source.id && person.tutoringPauseSuppressed,
+    ) && isRegularTutoringPaused(source.date, options.tutoringPauses);
+  if (source.status !== "SCHEDULED" && !pausedSource) return false;
+  if (source.sourceInvalidated && !pausedSource) return false;
+  const participantEligible = source.plan.participants.some(
+    (person) =>
+      person.cohortId === source.id &&
+      person.tuteeId === suggestion.tuteeId &&
+      (person.status === "SCHEDULED" ||
+        (pausedSource && person.tutoringPauseSuppressed)),
+  );
+  if (!participantEligible) return false;
+  if (
+    options.ownerUserId !== undefined &&
+    options.ownerUserId !== suggestion.actorUserId
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export async function readSessionAgenda(
   db: DomainDb,
   actor: Actor,
@@ -5852,29 +5964,117 @@ export async function readSessionAgenda(
         timeZone,
         normalized: 0,
       };
-    const requests = await tx.sessionPlanningRequest.findMany({
-      where: {
-        plan: visibility,
-        status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-      },
-      include: requestInclude,
-      orderBy: { createdAt: "desc" },
-      take: 100,
-    });
-    const suggestions = await tx.sessionPlanningSuggestion.findMany({
-      where: {
+    const [requests, tutoringPauses, refreshSchedules] = await Promise.all([
+      tx.sessionPlanningRequest.findMany({
+        where: {
+          plan: visibility,
+          status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+        },
+        include: requestInclude,
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+      pauseRanges(tx),
+      readSessionRefreshSchedules(tx),
+    ]);
+    // Exclude obsolete suggestions (e.g. cohort version bumped by a group split,
+    // cancelled/started/recorded cohort, or departed learner) before applying
+    // the 100-item agenda cap so stale rows never crowd out formalizable suggestions.
+    const suggestionPageLimit = 100;
+    const maxSuggestionScanBatches = 50;
+    const suggestionCohortsById = new Map<string, AgendaCohortRow>();
+    const missingSuggestionCohortIds = new Set<string>();
+    const suggestions: Awaited<
+      ReturnType<typeof tx.sessionPlanningSuggestion.findMany>
+    > = [];
+    let suggestionCursor: { createdAt: Date; id: string } | null = null;
+    for (
+      let batchIndex = 0;
+      batchIndex < maxSuggestionScanBatches &&
+      suggestions.length < suggestionPageLimit;
+      batchIndex++
+    ) {
+      const suggestionWhere: Prisma.SessionPlanningSuggestionWhereInput = {
         usedAt: null,
         plan: visibility,
         ...(role === "tutee" ? { tuteeId: { in: owned } } : {}),
-      },
-      orderBy: { createdAt: "desc" },
-      take: 100,
+        ...(suggestionCursor
+          ? {
+              OR: [
+                { createdAt: { lt: suggestionCursor.createdAt } },
+                {
+                  createdAt: suggestionCursor.createdAt,
+                  id: { lt: suggestionCursor.id },
+                },
+              ],
+            }
+          : {}),
+      };
+      const batch = await tx.sessionPlanningSuggestion.findMany({
+        where: suggestionWhere,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: suggestionPageLimit,
+      });
+      if (!batch.length) break;
+      const uncachedCohortIds = [
+        ...new Set(
+          batch
+            .map((suggestion) => suggestion.cohortId)
+            .filter(
+              (id) =>
+                !suggestionCohortsById.has(id) &&
+                !missingSuggestionCohortIds.has(id),
+            ),
+        ),
+      ];
+      if (uncachedCohortIds.length) {
+        const loadedCohorts = await tx.sessionPlanCohort.findMany({
+          where: { plan: visibility, id: { in: uncachedCohortIds } },
+          include: agendaCohortInclude,
+        });
+        const loadedIds = new Set<string>();
+        for (const row of loadedCohorts) {
+          suggestionCohortsById.set(row.id, row);
+          loadedIds.add(row.id);
+        }
+        for (const id of uncachedCohortIds) {
+          if (!loadedIds.has(id)) missingSuggestionCohortIds.add(id);
+        }
+      }
+      for (const suggestion of batch) {
+        if (suggestions.length >= suggestionPageLimit) break;
+        const source = suggestionCohortsById.get(suggestion.cohortId);
+        if (
+          isFormalizableSuggestion(suggestion, source, {
+            now,
+            refreshSchedule: source
+              ? refreshSchedules.get(source.plan.termId)
+              : undefined,
+            tutoringPauses,
+          })
+        ) {
+          suggestions.push(suggestion);
+        }
+      }
+      if (batch.length < suggestionPageLimit) break;
+      const last = batch.at(-1)!;
+      suggestionCursor = { createdAt: last.createdAt, id: last.id };
+    }
+    const cachedSourceCohorts = [
+      ...new Set([
+        ...suggestions.map((suggestion) => suggestion.cohortId),
+        ...requests.map((request) => request.cohortId),
+      ]),
+    ].flatMap((id) => {
+      const row = suggestionCohortsById.get(id);
+      return row ? [row] : [];
     });
     const sourceIds = [
-      ...new Set([
-        ...requests.map((request) => request.cohortId),
-        ...suggestions.map((suggestion) => suggestion.cohortId),
-      ]),
+      ...new Set(
+        requests
+          .map((request) => request.cohortId)
+          .filter((id) => !suggestionCohortsById.has(id)),
+      ),
     ];
     // Bound publication and overdue work independently: old attendance backlog
     // cannot consume every slot and hide this week's actionable sessions. Sources
@@ -5927,23 +6127,25 @@ export async function readSessionAgenda(
     ]);
     const rows = [
       ...new Map(
-        [...windowRows, ...backlogRows.slice(0, 300), ...sourceRows, ...futureExtraRows].map(
-          (row) => [row.id, row],
-        ),
+        [
+          ...windowRows,
+          ...backlogRows.slice(0, 300),
+          ...sourceRows,
+          ...cachedSourceCohorts,
+          ...futureExtraRows,
+        ].map((row) => [row.id, row]),
       ).values(),
     ].sort(
       (left, right) =>
         left.startsAt.getTime() - right.startsAt.getTime() ||
         left.id.localeCompare(right.id),
     );
-    const [roomRows, calendar, tutoringPauses, refreshSchedules, excusesByCohort] = await Promise.all([
+    const [roomRows, calendar, excusesByCohort] = await Promise.all([
       tx.room.findMany({
         orderBy: { name: "asc" },
         select: { id: true, name: true },
       }),
       tx.schoolCalendarDay.findMany(),
-      pauseRanges(tx),
-      readSessionRefreshSchedules(tx),
       loadCohortExcuses(
         tx,
         rows.map((row) => row.id),
@@ -6263,12 +6465,71 @@ export async function readSessionAgenda(
     });
     // Optional at the type boundary for older consumers/fixtures, but always
     // returned by this reader. Newest work is bounded without claiming a total.
+    const projectedCohortById = new Map(cohorts.map((cohort) => [cohort.id, cohort]));
+    const suggestionOwnerByTuteeId = new Map<string, string | null>();
+    if (
+      suggestions.length > 0 &&
+      typeof tx.studentProfileOwnership?.findMany === "function" &&
+      typeof tx.user?.findMany === "function"
+    ) {
+      const rawTuteeIds = [...new Set(suggestions.map((row) => row.tuteeId))];
+      const operationalByRaw = new Map<string, string>();
+      for (const rawId of rawTuteeIds) {
+        operationalByRaw.set(
+          rawId,
+          await executionParticipantId(tx, "TUTEE", rawId),
+        );
+      }
+      const operationalIds = [...new Set(operationalByRaw.values())];
+      const [ownerships, directUsers] = await Promise.all([
+        tx.studentProfileOwnership.findMany({
+          where: { tuteeId: { in: operationalIds } },
+          select: { tuteeId: true, userId: true },
+        }),
+        tx.user.findMany({
+          where: { studentId: { in: operationalIds } },
+          select: { id: true, studentId: true },
+        }),
+      ]);
+      const ownerByOp = new Map<string, string>();
+      for (const user of directUsers) {
+        if (user.studentId) ownerByOp.set(user.studentId, user.id);
+      }
+      for (const ownership of ownerships) {
+        ownerByOp.set(ownership.tuteeId, ownership.userId);
+      }
+      for (const rawId of rawTuteeIds) {
+        const opId = operationalByRaw.get(rawId) ?? rawId;
+        suggestionOwnerByTuteeId.set(rawId, ownerByOp.get(opId) ?? null);
+      }
+    }
     const visibleSuggestions = [];
     for (const suggestion of suggestions) {
       const source = rowById.get(suggestion.cohortId);
-      if (source?.refreshSuppressed || source && sessionRefreshSuppressed(source, refreshSchedules.get(source.plan.termId), now)) continue;
+      const projectedCohort = projectedCohortById.get(suggestion.cohortId);
+      if (
+        !projectedCohort ||
+        projectedCohort.unavailable ||
+        !isFormalizableSuggestion(suggestion, source, {
+          now,
+          refreshSchedule: source
+            ? refreshSchedules.get(source.plan.termId)
+            : undefined,
+          tutoringPauses,
+          ...(suggestionOwnerByTuteeId.has(suggestion.tuteeId)
+            ? { ownerUserId: suggestionOwnerByTuteeId.get(suggestion.tuteeId) }
+            : {}),
+        })
+      ) {
+        continue;
+      }
       const sourcePlan = source?.plan;
-      if (role === "tutor" || sourcePlan && ownedSources(sourcePlan).includes(suggestion.tuteeId)) visibleSuggestions.push(suggestion);
+      if (
+        role === "tutor" ||
+        (sourcePlan && ownedSources(sourcePlan).includes(suggestion.tuteeId))
+      ) {
+        visibleSuggestions.push(suggestion);
+      }
     }
     const backlogPage: { attendanceBacklogHasMore?: boolean } = {
       attendanceBacklogHasMore: backlogRows.length > 300,
@@ -6329,18 +6590,32 @@ export async function readSessionAgenda(
       ),
       cohorts,
       requests: projected,
-      suggestions: visibleSuggestions.map((row) => ({
-        id: row.id,
-        planId: row.planId,
-        cohortId: row.cohortId,
-        tuteeId: row.tuteeId,
-        date: row.date,
-        startMin: row.startMin,
-        roomId: row.roomId,
-        online: row.online,
-        version: row.version,
-        tuteeName: tuteeNameById.get(row.tuteeId) ?? "Tutee",
-      })),
+      suggestions: visibleSuggestions.map((row) => {
+        const source = rowById.get(row.cohortId);
+        const execution = source && !source.sessions.length ? executionByPlan.get(row.planId) : undefined;
+        const participant = source?.participants.find((person) => person.tuteeId === row.tuteeId);
+        const mappedTuteeId =
+          execution && participant
+            ? (executingStudent.get(participant.id) ?? row.tuteeId)
+            : row.tuteeId;
+        const mappedTuteeName =
+          (mappedTuteeId !== row.tuteeId ? studentNames.get(mappedTuteeId) : undefined) ??
+          tuteeNameById.get(row.tuteeId) ??
+          "Tutee";
+        return {
+          id: row.id,
+          planId: row.planId,
+          cohortId: row.cohortId,
+          tuteeId: mappedTuteeId,
+          date: row.date,
+          startMin: row.startMin,
+          roomId: row.roomId,
+          online: row.online,
+          version: row.version,
+          sourceVersion: row.sourceVersion,
+          tuteeName: mappedTuteeName,
+        };
+      }),
       notices: notices.map((row) => ({
         ...row,
         context: sessionNoticeContext(row.context),

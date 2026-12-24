@@ -2179,4 +2179,334 @@ describe("finishAgreement executionPairingId resolution (#1063) & suggestSession
     expect(agenda.cohorts[0]?.subjects).toEqual(["Mathematics"]);
     expect(agenda.cohorts[0]?.pairingIds).toEqual(["pair-math"]);
   });
+
+  it("excludes obsolete suggestions whose cohort version advanced (including past the 100-row page boundary) (#1504)", async () => {
+    const now = new Date("2026-10-26T00:00:00Z");
+    const plan = {
+      id: "plan-split-sugg",
+      tutorId: "tutor-1",
+      tutor: { id: "tutor-1", englishName: "Tutor One" },
+      termId: "term-1",
+      kind: "REGULAR",
+      timeZone: "Asia/Shanghai",
+      durationMin: 45,
+      assignments: [
+        { pairingId: "pair-1", subject: "Mathematics", primary: true, tuteeIds: ["tutee-a", "tutee-b"] },
+      ],
+      continuationMembers: [],
+      participants: [
+        {
+          id: "part-b",
+          planId: "plan-split-sugg",
+          cohortId: "cohort-split-v2",
+          tuteeId: "tutee-b",
+          status: "SCHEDULED",
+          scheduleOverride: false,
+          calendarSuppressed: false,
+          tutoringPauseSuppressed: false,
+          tutee: { id: "tutee-b", englishName: "Learner B" },
+        },
+      ],
+    };
+    const splitCohortV2 = {
+      id: "cohort-split-v2",
+      planId: "plan-split-sugg",
+      date: "2026-11-02",
+      startMin: 900,
+      endMin: 945,
+      startsAt: new Date("2026-11-02T07:00:00Z"),
+      endsAt: new Date("2026-11-02T07:45:00Z"),
+      roomId: null,
+      online: false,
+      status: "SCHEDULED",
+      rescheduled: false,
+      sourceInvalidated: false,
+      refreshSuppressed: false,
+      version: 2,
+      sessions: [],
+      participants: plan.participants,
+      plan,
+    };
+    const validCohortV1 = {
+      ...splitCohortV2,
+      id: "cohort-valid-v1",
+      date: "2026-11-05",
+      startsAt: new Date("2026-11-05T07:00:00Z"),
+      endsAt: new Date("2026-11-05T07:45:00Z"),
+      version: 1,
+      participants: [
+        { ...plan.participants[0]!, id: "part-b-valid", cohortId: "cohort-valid-v1" },
+      ],
+      plan: {
+        ...plan,
+        id: "plan-valid-sugg",
+        participants: [
+          { ...plan.participants[0]!, id: "part-b-valid", cohortId: "cohort-valid-v1" },
+        ],
+      },
+    };
+    const obsoleteSuggestions = Array.from({ length: 105 }, (_, i) => ({
+      id: `sugg-obsolete-${String(i).padStart(3, "0")}`,
+      planId: "plan-split-sugg",
+      cohortId: "cohort-split-v2",
+      tuteeId: "tutee-b",
+      actorUserId: "user-b",
+      sourceVersion: 1, // stale: cohort is now at version 2!
+      date: "2026-11-04",
+      startMin: 900,
+      roomId: null,
+      online: true,
+      version: 1,
+      usedAt: null,
+      createdAt: new Date(Date.UTC(2026, 9, 25, 12, 0, 105 - i)),
+    }));
+    const validSuggestion = {
+      id: "sugg-valid-older",
+      planId: "plan-valid-sugg",
+      cohortId: "cohort-valid-v1",
+      tuteeId: "tutee-b",
+      actorUserId: "user-b",
+      sourceVersion: 1,
+      date: "2026-11-06",
+      startMin: 900,
+      roomId: null,
+      online: true,
+      version: 1,
+      usedAt: null,
+      createdAt: new Date(Date.UTC(2026, 9, 25, 10, 0, 0)),
+    };
+    const allSuggestions = [...obsoleteSuggestions, validSuggestion];
+    let suggestionCursorOffset = 0;
+
+    const agendaTx: Record<string, unknown> = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(agendaTx)),
+      programSettings: { findUnique: vi.fn().mockResolvedValue({ timeZone: "Asia/Shanghai" }) },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "tutor-user",
+          email: "tutor@example.test",
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tuteeMember: false,
+          tutorAccessRevoked: false,
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        }),
+      },
+      tutor: {
+        findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE" }),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      tutee: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlan: {
+        findMany: vi.fn().mockResolvedValue([{ id: "plan-split-sugg" }, { id: "plan-valid-sugg" }]),
+      },
+      sessionPlanParticipant: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionParticipantExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionResponseExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanCohort: {
+        findMany: vi.fn().mockImplementation(async (args?: { where?: { id?: { in?: string[] } } }) => {
+          const all = [splitCohortV2, validCohortV1];
+          const ids = args?.where?.id?.in;
+          return ids ? all.filter((c) => ids.includes(c.id)) : all;
+        }),
+      },
+      sessionPlanningRequest: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanningSuggestion: {
+        findMany: vi.fn().mockImplementation(async (args?: { take?: number }) => {
+          const take = args?.take ?? 100;
+          const slice = allSuggestions.slice(
+            suggestionCursorOffset,
+            suggestionCursorOffset + take,
+          );
+          suggestionCursorOffset += slice.length;
+          return slice;
+        }),
+      },
+      sessionTuteeExcuse: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionNotice: { findMany: vi.fn().mockResolvedValue([]) },
+      room: { findMany: vi.fn().mockResolvedValue([]) },
+      schoolCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
+      programCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
+      scheduledProgramRefresh: { findMany: vi.fn().mockResolvedValue([]) },
+      pairing: { findMany: vi.fn().mockResolvedValue([]) },
+      session: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+
+    const agenda = await readSessionAgenda(
+      agendaTx as unknown as DomainDb,
+      { id: "tutor-user", tutorId: "tutor-1" },
+      "tutor",
+      now,
+    );
+    expect(agenda.suggestions.map((s) => s.id)).toEqual(["sugg-valid-older"]);
+  });
+
+  it("retains out-of-window pending request cohorts even when also cached by an obsolete suggestion (#1504)", async () => {
+    const now = new Date("2026-10-26T00:00:00Z");
+    const outOfWindowPlan = {
+      id: "plan-oow",
+      tutorId: "tutor-1",
+      tutor: { id: "tutor-1", englishName: "Tutor One" },
+      termId: "term-1",
+      kind: "REGULAR",
+      timeZone: "Asia/Shanghai",
+      durationMin: 45,
+      assignments: [
+        { pairingId: "pair-oow", subject: "Chemistry", primary: true, tuteeIds: ["tutee-b"] },
+      ],
+      continuationMembers: [],
+      participants: [
+        {
+          id: "part-oow-b",
+          planId: "plan-oow",
+          cohortId: "cohort-oow",
+          tuteeId: "tutee-b",
+          status: "SCHEDULED",
+          scheduleOverride: false,
+          calendarSuppressed: false,
+          tutoringPauseSuppressed: false,
+          tutee: { id: "tutee-b", englishName: "Learner B" },
+        },
+      ],
+    };
+    const outOfWindowCohort = {
+      id: "cohort-oow",
+      planId: "plan-oow",
+      date: "2026-12-01",
+      startMin: 900,
+      endMin: 945,
+      startsAt: new Date("2026-12-01T07:00:00Z"),
+      endsAt: new Date("2026-12-01T07:45:00Z"),
+      roomId: null,
+      online: false,
+      status: "SCHEDULED",
+      rescheduled: false,
+      sourceInvalidated: false,
+      refreshSuppressed: false,
+      version: 2,
+      sessions: [],
+      participants: outOfWindowPlan.participants,
+      plan: outOfWindowPlan,
+    };
+    const pendingReq = {
+      id: "req-oow",
+      version: 1,
+      planId: "plan-oow",
+      cohortId: "cohort-oow",
+      kind: "RESCHEDULE",
+      scope: "ONE",
+      status: "PENDING",
+      stage: 1,
+      participantIds: ["tutee-b"],
+      rejectionKeys: [],
+      currentOfferId: "offer-oow",
+      createdAt: now,
+      plan: outOfWindowPlan,
+      offers: [
+        {
+          id: "offer-oow",
+          date: "2026-12-02",
+          startMin: 900,
+          endMin: 945,
+          roomId: null,
+          online: true,
+          startsAt: new Date("2026-12-02T07:00:00Z"),
+          endsAt: new Date("2026-12-02T07:45:00Z"),
+          cutoffAt: new Date("2026-12-01T07:00:00Z"),
+          responses: [
+            {
+              id: "resp-oow-tutor",
+              actorKey: "tutor:tutor-1",
+              actorUserId: "tutor-user",
+              state: "ACCEPTED",
+              acceptedBy: "AUTHOR",
+              deadline: null,
+              deliveredAt: null,
+            },
+          ],
+        },
+      ],
+    };
+
+    const agendaTx: Record<string, unknown> = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(agendaTx)),
+      programSettings: { findUnique: vi.fn().mockResolvedValue({ timeZone: "Asia/Shanghai" }) },
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: "tutor-user",
+          email: "tutor@example.test",
+          role: "TUTOR",
+          tutorId: "tutor-1",
+          tuteeMember: false,
+          tutorAccessRevoked: false,
+          suspendedAt: null,
+          mergedIntoId: null,
+          recoveryVoidedAt: null,
+        }),
+      },
+      tutor: {
+        findUnique: vi.fn().mockResolvedValue({ id: "tutor-1", status: "ACTIVE" }),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      tutee: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlan: { findMany: vi.fn().mockResolvedValue([{ id: "plan-oow" }]) },
+      sessionPlanParticipant: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionParticipantExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionResponseExecution: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionPlanCohort: {
+        findMany: vi.fn().mockImplementation(async (args?: { where?: { id?: { in?: string[] } } }) => {
+          // Only explicit ID lookups return outOfWindowCohort (window/backlog/futureExtra do not).
+          return args?.where?.id?.in?.includes("cohort-oow")
+            ? [outOfWindowCohort]
+            : [];
+        }),
+      },
+      sessionPlanningRequest: { findMany: vi.fn().mockResolvedValue([pendingReq]) },
+      sessionPlanningSuggestion: {
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: "sugg-oow-obsolete",
+            planId: "plan-oow",
+            cohortId: "cohort-oow",
+            tuteeId: "tutee-b",
+            actorUserId: "user-b",
+            sourceVersion: 1, // obsolete vs version 2
+            date: "2026-12-03",
+            startMin: 900,
+            roomId: null,
+            online: true,
+            version: 1,
+            usedAt: null,
+            createdAt: now,
+          },
+        ]),
+      },
+      sessionTuteeExcuse: { findMany: vi.fn().mockResolvedValue([]) },
+      sessionNotice: { findMany: vi.fn().mockResolvedValue([]) },
+      room: { findMany: vi.fn().mockResolvedValue([]) },
+      schoolCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
+      programCalendarDay: { findMany: vi.fn().mockResolvedValue([]) },
+      scheduledProgramRefresh: { findMany: vi.fn().mockResolvedValue([]) },
+      pairing: { findMany: vi.fn().mockResolvedValue([]) },
+      session: { findMany: vi.fn().mockResolvedValue([]) },
+    };
+
+    const agenda = await readSessionAgenda(
+      agendaTx as unknown as DomainDb,
+      { id: "tutor-user", tutorId: "tutor-1" },
+      "tutor",
+      now,
+    );
+    expect(agenda.suggestions).toEqual([]);
+    expect(agenda.requests.map((r) => r.id)).toEqual(["req-oow"]);
+    expect(agenda.cohorts.map((c) => c.id)).toContain("cohort-oow");
+  });
 });

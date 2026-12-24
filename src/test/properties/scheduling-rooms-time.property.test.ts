@@ -126,6 +126,7 @@ import {
   cohortTimetableWeekdayMatchesPlan,
   expectedAssignmentRoster,
   isAutoPublicationWindowEligible,
+  isFormalizableSuggestion,
   resolveSessionNoticeSubjectLabel,
 } from "~/server/session-planning";
 import {
@@ -7075,6 +7076,202 @@ describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar
               expectedSubjectsFor([tuteeId]),
             );
           }
+        },
+      ),
+      { numRuns: PROP_RUNS.fast },
+    );
+  });
+
+  it("isFormalizableSuggestion rejects any stale version, past/recorded/cancelled/suppressed cohort, missing learner, or changed owner (#1504)", () => {
+    const now = new Date("2026-10-26T00:00:00.000Z");
+    fc.assert(
+      fc.property(
+        fc.record({
+          used: fc.boolean(),
+          sourceVersion: fc.integer({ min: 1, max: 5 }),
+          cohortVersion: fc.integer({ min: 1, max: 5 }),
+          refreshSuppressed: fc.boolean(),
+          startsInFuture: fc.boolean(),
+          status: fc.constantFrom("SCHEDULED", "CANCELLED", "RECORDED"),
+          hasSessions: fc.boolean(),
+          sourceInvalidated: fc.boolean(),
+          paused: fc.boolean(),
+          participantScheduled: fc.boolean(),
+          ownerMatches: fc.boolean(),
+        }),
+        (s) => {
+          const cohortDate = "2026-11-02";
+          const cohortId = "cohort-prop";
+          const tuteeId = "tutee-prop";
+          const actorUserId = "user-prop";
+          const pauses = s.paused
+            ? [
+                {
+                  date: cohortDate,
+                  endDate: cohortDate,
+                  schedulingEffect: "PAUSE_REGULAR",
+                  active: true,
+                },
+              ]
+            : [];
+          const result = isFormalizableSuggestion(
+            {
+              usedAt: s.used ? new Date("2026-10-25T00:00:00.000Z") : null,
+              cohortId,
+              tuteeId,
+              actorUserId,
+              sourceVersion: s.sourceVersion,
+            },
+            {
+              id: cohortId,
+              date: cohortDate,
+              startsAt: new Date(
+                s.startsInFuture
+                  ? "2026-11-02T07:00:00.000Z"
+                  : "2026-10-25T07:00:00.000Z",
+              ),
+              endsAt: new Date(
+                s.startsInFuture
+                  ? "2026-11-02T07:45:00.000Z"
+                  : "2026-10-25T07:45:00.000Z",
+              ),
+              status: s.status,
+              version: s.cohortVersion,
+              sourceInvalidated: s.sourceInvalidated,
+              refreshSuppressed: s.refreshSuppressed,
+              sessions: s.hasSessions ? [{ id: "sess-1" }] : [],
+              plan: {
+                termId: "term-1",
+                participants: [
+                  {
+                    cohortId,
+                    tuteeId,
+                    status: s.participantScheduled ? "SCHEDULED" : "CANCELLED",
+                    tutoringPauseSuppressed: s.paused && !s.participantScheduled,
+                  },
+                ],
+              },
+            },
+            {
+              now,
+              tutoringPauses: pauses,
+              ownerUserId: s.ownerMatches ? actorUserId : "other-user",
+            },
+          );
+
+          const pausedSource = s.paused && !s.participantScheduled;
+          const expected =
+            !s.used &&
+            s.sourceVersion === s.cohortVersion &&
+            !s.refreshSuppressed &&
+            s.startsInFuture &&
+            s.status !== "RECORDED" &&
+            !s.hasSessions &&
+            (s.status === "SCHEDULED" || pausedSource) &&
+            (!s.sourceInvalidated || pausedSource) &&
+            (s.participantScheduled || pausedSource) &&
+            s.ownerMatches;
+          expect(result).toBe(expected);
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("sessionPlanningNoticeCopy never labels a rejected RESCHEDULE or EXTRA proposal as a cancelled appointment while preserving agreed CANCEL notices (#1505)", () => {
+    const dayArb = fc.integer({ min: 1, max: 25 });
+    fc.assert(
+      fc.property(
+        dayArb,
+        fc.integer({ min: 1, max: 4 }),
+        fc.constantFrom("en" as const, "zh" as const),
+        (origDay, offsetDays, locale) => {
+          const propDay = origDay + offsetDays;
+          const origStart = new Date(
+            Date.UTC(2026, 10, origDay, 7, 0, 0),
+          ).toISOString();
+          const origEnd = new Date(
+            Date.UTC(2026, 10, origDay, 7, 45, 0),
+          ).toISOString();
+          const propStart = new Date(
+            Date.UTC(2026, 10, propDay, 7, 0, 0),
+          ).toISOString();
+          const propEnd = new Date(
+            Date.UTC(2026, 10, propDay, 7, 45, 0),
+          ).toISOString();
+          const cancelledLabel =
+            locale === "en" ? "Cancelled session time:" : "已取消辅导时间：";
+          const proposedLabel =
+            locale === "en" ? "Proposed time:" : "提议时间：";
+          const propDateStr = new Intl.DateTimeFormat(locale, {
+            timeZone: "Asia/Shanghai",
+            dateStyle: "long",
+          }).format(new Date(propStart));
+
+          // 1) RESCHEDULE (new context): cancelled = orig, proposed = prop
+          const reschedNew = sessionPlanningNoticeCopy(
+            "cancelled",
+            {
+              kind: "RESCHEDULE",
+              startsAt: origStart,
+              endsAt: origEnd,
+              originalStartsAt: origStart,
+              proposedStartsAt: propStart,
+              proposedEndsAt: propEnd,
+              timeZone: "Asia/Shanghai",
+            },
+            false,
+            locale,
+          );
+          expect(reschedNew.text).toContain(cancelledLabel);
+          expect(reschedNew.text).toContain(`${proposedLabel}${locale === "en" ? " " : ""}${propDateStr}`);
+          expect(reschedNew.text).not.toContain(`${cancelledLabel}${locale === "en" ? " " : ""}${propDateStr}`);
+
+          // 2) RESCHEDULE (legacy context): never labels propStart as Cancelled session time
+          const reschedLegacy = sessionPlanningNoticeCopy(
+            "cancelled",
+            {
+              kind: "RESCHEDULE",
+              startsAt: propStart,
+              endsAt: propEnd,
+              originalStartsAt: origStart,
+              timeZone: "Asia/Shanghai",
+            },
+            false,
+            locale,
+          );
+          expect(reschedLegacy.text).not.toContain(cancelledLabel);
+          expect(reschedLegacy.text).toContain(`${proposedLabel}${locale === "en" ? " " : ""}${propDateStr}`);
+
+          // 3) EXTRA rejection: never uses cancelledLabel or Original start
+          const extraRej = sessionPlanningNoticeCopy(
+            "cancelled",
+            {
+              kind: "EXTRA",
+              startsAt: propStart,
+              endsAt: propEnd,
+              originalStartsAt: origStart,
+              timeZone: "Asia/Shanghai",
+            },
+            false,
+            locale,
+          );
+          expect(extraRej.text).not.toContain(cancelledLabel);
+          expect(extraRej.text).toContain(`${proposedLabel}${locale === "en" ? " " : ""}${propDateStr}`);
+
+          // 4) Agreed CANCEL extra-session cancellation preserves cancelledLabel
+          const agreedCancel = sessionPlanningNoticeCopy(
+            "cancelled",
+            {
+              kind: "CANCEL",
+              startsAt: propStart,
+              endsAt: propEnd,
+              timeZone: "Asia/Shanghai",
+            },
+            false,
+            locale,
+          );
+          expect(agreedCancel.text).toContain(`${cancelledLabel}${locale === "en" ? " " : ""}${propDateStr}`);
         },
       ),
       { numRuns: PROP_RUNS.fast },
