@@ -459,6 +459,36 @@ export function validateAdmissionRootChanges(
         id(after.subjectId)
       );
     }
+    if (change.entity === "TutorStatusRequest") {
+      // Readmitting an existing tutor closes only their still-pending REENTRY
+      // requests (`PENDING -> DENIED`) inside the admission transaction.
+      // `recovery_safe_row()` projects id/tutorId/state/resolvedById while
+      // `changedFields` covers all full-row column deltas.
+      return (
+        change.operation === "UPDATE" &&
+        context.beforeTutor != null &&
+        before !== null &&
+        after !== null &&
+        id(after.id) &&
+        identity(change, "id", after.id) &&
+        identity(change, "tutorId", context.tutorId) &&
+        before.state === "PENDING" &&
+        after.state === "DENIED" &&
+        (before.kind === undefined || before.kind === "REENTRY") &&
+        (after.kind === undefined || after.kind === "REENTRY") &&
+        (after.resolvedByName === undefined ||
+          after.resolvedByName === "Tutor readmission") &&
+        delta(change, [
+          "state",
+          "resolvedAt",
+          "resolvedById",
+          "resolvedByName",
+        ]) &&
+        fields.includes("state") &&
+        fields.includes("resolvedAt") &&
+        fields.includes("resolvedByName")
+      );
+    }
     if (change.entity === "Person") {
       if (
         !id(after?.id) ||

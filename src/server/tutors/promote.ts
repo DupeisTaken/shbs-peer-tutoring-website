@@ -289,10 +289,11 @@ async function promoteApplicantToTutorInLockedTx(
     });
   }
   if (candidateTutor) {
-    // Match historical-academic writers: account/User locks precede the roster
-    // advisory and row locks. The namespace's persistent tuple fence above also
-    // rejects a stale Serializable snapshot before it can authorize a grant.
+    // Match historical-academic and membership writers: account/User locks precede
+    // the roster advisory, membership advisory, and Tutor row locks. The namespace's
+    // persistent tuple fence above also rejects a stale Serializable snapshot.
     await lockEntity(db, `tutor:${candidateTutor.id}`);
+    await lockEntity(db, `membership:tutor:${candidateTutor.id}`);
     await db.$queryRaw`SELECT id FROM "Tutor" WHERE id = ${candidateTutor.id} FOR NO KEY UPDATE`;
   }
     const hasLogin = await db.user.findUnique({
@@ -399,6 +400,21 @@ async function promoteApplicantToTutorInLockedTx(
       await db.tutor.update({
         where: { id: existing.id },
         data: { status: "ACTIVE" },
+      });
+      // Readmission supersedes any still-open REENTRY request on the reactivated
+      // tutor without disturbing decision history or an active tutor's OPT_OUT request.
+      await db.tutorStatusRequest.updateMany({
+        where: {
+          tutorId: existing.id,
+          kind: "REENTRY",
+          state: "PENDING",
+        },
+        data: {
+          state: "DENIED",
+          resolvedAt: new Date(),
+          resolvedById: issuer?.id?.trim() ? issuer.id.trim() : null,
+          resolvedByName: "Tutor readmission",
+        },
       });
       tutorId = existing.id;
     } else {

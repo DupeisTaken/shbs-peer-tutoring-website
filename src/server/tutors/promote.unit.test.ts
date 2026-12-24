@@ -10,6 +10,7 @@ import {
   assertEmailMatchedTutorReusable,
   emailMatchedTutorBlockReason,
 } from "~/server/auth/registration";
+import { promoteApplicantToTutorPrelocked } from "./promote";
 
 function makeTx(options?: {
   linkedUserId?: string | null;
@@ -246,5 +247,221 @@ describe("emailMatchedTutorBlockReason & assertEmailMatchedTutorReusable (#1109)
         "target-user",
       ),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("promoteApplicantToTutorPrelocked pending REENTRY reconciliation & lock order (#1509)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(participantSourceRestrictions).mockResolvedValue({
+      kind: "TUTOR",
+      sourceId: "tutor-1",
+      sourceUserIds: [],
+      ownershipRevision: null,
+      retained: null,
+      direct: null,
+      receiptIds: [],
+      accounts: [],
+      blockers: [],
+    });
+  });
+
+  function makePromotionTx(options?: { tutorAccessRevoked?: boolean }) {
+    const events: string[] = [];
+    const statusRequestUpdates: Array<{ where: unknown; data: unknown }> = [];
+    const account = {
+      id: "user-1",
+      personId: "person-1",
+      email: "returning@example.test",
+      name: "Returning Tutor",
+      legacyName: null,
+      firstName: "Returning",
+      lastName: "Tutor",
+      preferredName: null,
+      alternativeNames: [],
+      tutorId: "tutor-1",
+      studentId: null,
+      tuteeMember: false,
+      crewStatus: null,
+      role: "TUTOR",
+      profileVersion: 1,
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+      username: "returning_tutor",
+      tutorAccessRevoked: options?.tutorAccessRevoked ?? false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      schoolDeparture: null,
+    };
+    const tutorRow = {
+      id: "tutor-1",
+      email: "returning@example.test",
+      englishName: "Returning Tutor",
+      firstName: "Returning",
+      lastName: "Tutor",
+      preferredName: null,
+      alternativeNames: [],
+      updatedAt: new Date("2026-01-01T00:00:00Z"),
+      status: "OPTED_OUT",
+      gradeLevel: 10,
+      gradeSchoolYear: "25-26",
+      personId: "person-1",
+      user: { id: "user-1" },
+      retainedOwner: null,
+    };
+    const tx = {
+      $executeRaw: vi.fn(
+        async (first: unknown, ...values: unknown[]) => {
+          const sql = Array.isArray(first)
+            ? first.join("?")
+            : String((first as { sql?: string } | null)?.sql ?? "");
+          if (sql.includes("pg_advisory_xact_lock")) {
+            const key = Array.isArray(first)
+              ? values[0]
+              : (first as { values?: unknown[] } | null)?.values?.[0];
+            events.push(`advisory:${String(key)}`);
+            return 0;
+          }
+          return 1;
+        },
+      ),
+      $queryRaw: vi.fn(
+        async (first: unknown, ...values: unknown[]) => {
+          const sql = Array.isArray(first)
+            ? first.join("?")
+            : String((first as { sql?: string } | null)?.sql ?? "");
+          if (sql.includes('FROM "Tutor"') && sql.includes("FOR NO KEY UPDATE")) {
+            const id = Array.isArray(first)
+              ? values[0]
+              : (first as { values?: unknown[] } | null)?.values?.[0];
+            events.push(`row:tutor:${String(id)}`);
+          }
+          return [];
+        },
+      ),
+      $transaction: vi.fn(
+        async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx),
+      ),
+      programSettings: { findUnique: vi.fn(async () => null) },
+      importedRecordProvenance: { findFirst: vi.fn(async () => null) },
+      tutorApplication: {
+        findUnique: vi.fn(async () => ({
+          id: "app-1",
+          name: "Returning Tutor",
+          firstName: "Returning",
+          lastName: "Tutor",
+          preferredName: null,
+          alternativeNames: [],
+          email: "returning@example.test",
+          emailLocale: "en",
+          type: "INITIAL",
+          invalidatedAt: null,
+        })),
+        update: vi.fn(async () => ({ id: "app-1" })),
+      },
+      user: {
+        findUnique: vi.fn(async () => account),
+        findUniqueOrThrow: vi.fn(async () => account),
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => [account]),
+        update: vi.fn(async () => account),
+      },
+      tutor: {
+        findUnique: vi.fn(async () => tutorRow),
+        findUniqueOrThrow: vi.fn(async () => tutorRow),
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => [tutorRow]),
+        update: vi.fn(async () => {
+          events.push("write:tutor.update");
+          return { id: "tutor-1", status: "ACTIVE" };
+        }),
+      },
+      tutorStatusRequest: {
+        updateMany: vi.fn(async (args: { where: unknown; data: unknown }) => {
+          events.push("write:tutorStatusRequest.updateMany");
+          statusRequestUpdates.push(args);
+          return { count: 1 };
+        }),
+      },
+      historyRowOwnership: { findUnique: vi.fn(async () => null) },
+      participantConsolidation: { findUnique: vi.fn(async () => null) },
+      schoolHoursSchedule: { findUnique: vi.fn(async () => null) },
+      schoolDeparture: { findUnique: vi.fn(async () => null) },
+      academicProfile: {
+        findUnique: vi.fn(async () => ({ userId: "user-1" })),
+        upsert: vi.fn(async () => ({ userId: "user-1" })),
+      },
+      academicConfirmation: { findFirst: vi.fn(async () => null) },
+      tutee: { findUnique: vi.fn(async () => null) },
+      term: { findFirst: vi.fn(async () => null) },
+      person: {
+        findUnique: vi.fn(async () => ({
+          id: "person-1",
+          mergedIntoId: null,
+        })),
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "person-1",
+          mergedIntoId: null,
+          firstName: "Returning",
+          lastName: "Tutor",
+          preferredName: null,
+          alternativeNames: [],
+        })),
+        update: vi.fn(async () => ({ id: "person-1" })),
+        create: vi.fn(async () => ({ id: "person-1" })),
+      },
+      personSourceInitialization: { findUnique: vi.fn(async () => ({ id: "init-1" })) },
+    };
+    return {
+      tx: tx as unknown as TransactionDb,
+      events,
+      statusRequestUpdates,
+    };
+  }
+
+  it("locks tutor -> membership:tutor -> Tutor row in canonical order and closes pending REENTRY requests on readmission", async () => {
+    const f = makePromotionTx();
+    await promoteApplicantToTutorPrelocked("app-1", f.tx, ["user-1"], {
+      id: "chair-1",
+      name: "Chair",
+    });
+
+    const tutorLockIdx = f.events.indexOf("advisory:tutor:tutor-1");
+    const membershipLockIdx = f.events.indexOf(
+      "advisory:membership:tutor:tutor-1",
+    );
+    const tutorRowIdx = f.events.indexOf("row:tutor:tutor-1");
+    const writeIdx = f.events.indexOf("write:tutorStatusRequest.updateMany");
+    expect(tutorLockIdx).toBeGreaterThan(-1);
+    expect(membershipLockIdx).toBeGreaterThan(tutorLockIdx);
+    expect(tutorRowIdx).toBeGreaterThan(membershipLockIdx);
+    expect(writeIdx).toBeGreaterThan(tutorRowIdx);
+
+    const anyDate: unknown = expect.any(Date);
+    expect(f.statusRequestUpdates).toHaveLength(1);
+    expect(f.statusRequestUpdates[0]).toEqual({
+      where: {
+        tutorId: "tutor-1",
+        kind: "REENTRY",
+        state: "PENDING",
+      },
+      data: {
+        state: "DENIED",
+        resolvedAt: anyDate,
+        resolvedById: "chair-1",
+        resolvedByName: "Tutor readmission",
+      },
+    });
+  });
+
+  it("leaves pending REENTRY requests untouched when promotion fails a restriction guard", async () => {
+    const f = makePromotionTx({ tutorAccessRevoked: true });
+    await expect(
+      promoteApplicantToTutorPrelocked("app-1", f.tx, ["user-1"], {
+        id: "chair-1",
+        name: "Chair",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(f.statusRequestUpdates).toHaveLength(0);
   });
 });

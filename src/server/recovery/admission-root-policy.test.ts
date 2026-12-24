@@ -582,4 +582,123 @@ describe("positive initial-admission root policy", () => {
       ).supported,
     ).toBe(false);
   });
+
+  it("supports returning-tutor pending REENTRY reconciliation on TutorStatusRequest and rejects invalid or fresh-tutor changes (#1509)", () => {
+    const returningContext: AdmissionRootContext = {
+      ...initial,
+      codeIds: [],
+      beforeTutor: { id: "tutor", personId: "existing-person" },
+      beforeAccount: {
+        id: "account",
+        studentId: null,
+        personId: "existing-person",
+      },
+      afterAccount: { id: "account", studentId: null },
+    };
+    const returningChanges: AdmissionRootChange[] = [
+      update(
+        "TutorApplication",
+        { id: "application", status: "INTERVIEW", promotedTutorId: null },
+        { status: "ACCEPTED", promotedTutorId: "tutor" },
+        ["status", "promotedTutorId", "decisionComment", "decidedAt"],
+      ),
+      update(
+        "Tutor",
+        { id: "tutor", personId: "existing-person", status: "OPTED_OUT" },
+        { status: "ACTIVE" },
+        ["status"],
+      ),
+    ];
+    const withActorReconcile = update(
+      "TutorStatusRequest",
+      { id: "req-1", tutorId: "tutor", state: "PENDING", resolvedById: null },
+      { state: "DENIED", resolvedById: "chair-1" },
+      ["resolvedAt", "resolvedById", "resolvedByName", "state"],
+    );
+    const systemReconcile = update(
+      "TutorStatusRequest",
+      { id: "req-2", tutorId: "tutor", state: "PENDING", resolvedById: null },
+      { state: "DENIED" },
+      ["resolvedAt", "resolvedByName", "state"],
+    );
+    expect(
+      validateAdmissionRootChanges(
+        [...returningChanges, withActorReconcile],
+        returningContext,
+      ).supported,
+    ).toBe(true);
+    expect(
+      validateAdmissionRootChanges(
+        [...returningChanges, systemReconcile],
+        returningContext,
+      ).supported,
+    ).toBe(true);
+
+    // Fresh admission (beforeTutor: null) must not accept TutorStatusRequest updates.
+    expect(
+      validateAdmissionRootChanges(
+        [...newAdmission(), withActorReconcile],
+        initial,
+      ).supported,
+    ).toBe(false);
+    const { changes: existingAccChanges, context: existingAccContext } =
+      existingAdmission();
+    expect(
+      validateAdmissionRootChanges(
+        [...existingAccChanges, withActorReconcile],
+        existingAccContext,
+      ).supported,
+    ).toBe(false);
+
+    // Foreign tutor, wrong state transition, undeclared field, or INSERT must fail closed.
+    for (const bad of [
+      update(
+        "TutorStatusRequest",
+        {
+          id: "req-1",
+          tutorId: "other-tutor",
+          state: "PENDING",
+          resolvedById: null,
+        },
+        { state: "DENIED", resolvedById: "chair-1" },
+        ["resolvedAt", "resolvedById", "resolvedByName", "state"],
+      ),
+      update(
+        "TutorStatusRequest",
+        { id: "req-1", tutorId: "tutor", state: "PENDING", resolvedById: null },
+        { state: "APPROVED", resolvedById: "chair-1" },
+        ["resolvedAt", "resolvedById", "resolvedByName", "state"],
+      ),
+      update(
+        "TutorStatusRequest",
+        { id: "req-1", tutorId: "tutor", state: "PENDING", resolvedById: null },
+        { state: "DENIED", resolvedById: "chair-1" },
+        ["reason", "resolvedAt", "resolvedById", "resolvedByName", "state"],
+      ),
+      update(
+        "TutorStatusRequest",
+        {
+          id: "req-1",
+          tutorId: "tutor",
+          kind: "OPT_OUT",
+          state: "PENDING",
+          resolvedById: null,
+        },
+        { state: "DENIED", resolvedById: "chair-1" },
+        ["resolvedAt", "resolvedById", "resolvedByName", "state"],
+      ),
+      insert("TutorStatusRequest", {
+        id: "req-3",
+        tutorId: "tutor",
+        state: "DENIED",
+      }),
+    ]) {
+      expect(
+        validateAdmissionRootChanges(
+          [...returningChanges, bad],
+          returningContext,
+        ).supported,
+      ).toBe(false);
+    }
+  });
 });
