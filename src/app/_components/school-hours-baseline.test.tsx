@@ -17,6 +17,7 @@ import { useActionReview } from "./ui/action-review";
 type Basis = RouterOutputs["schoolHours"]["baselinePreview"];
 
 const mocks = vi.hoisted(() => ({
+  reconcile: vi.fn(),
   reviewBaseline: vi.fn(),
   reload: vi.fn<() => Promise<Basis>>(),
   refresh: vi.fn<() => Promise<Basis>>(),
@@ -25,6 +26,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/trpc/react", () => ({
   api: {
     schoolHours: {
+      reconcileAccountMapping: {
+        useMutation: () => ({ mutateAsync: mocks.reconcile }),
+      },
       reviewBaseline: {
         useMutation: () => ({ mutateAsync: mocks.reviewBaseline }),
       },
@@ -44,6 +48,7 @@ function makeParticipant(
     current: { earned: 6, extras: 0.5, deductions: 0, crew: 1 },
     alreadyReported: null,
     needsReview: true,
+    canEditOpening: true,
     sourceCount: 3,
     carryHours: "0",
     ...overrides,
@@ -144,6 +149,7 @@ function fillPersonDraft(
 }
 
 beforeEach(() => {
+  mocks.reconcile.mockReset().mockResolvedValue({ ok: true });
   mocks.reviewBaseline.mockReset().mockResolvedValue({ ok: true });
   mocks.reload.mockReset();
   mocks.refresh.mockReset();
@@ -347,7 +353,8 @@ it("saves a reviewed batch and preserves another participant's unsubmitted draft
     within(reviewDialog).getByRole("button", { name: en.actionReview.close }),
   );
 
-  // Alex is now committed (view-only details); Blair's draft values remain intact.
+  // Alex is saved but still editable until included in a report.
+  expect(screen.getByRole("button", { name: `${en.schoolHours.reviewPerson}: Alex` })).toBeTruthy();
   expect(screen.getByText(en.schoolHours.baselineCommitted)).toBeTruthy();
   expect(
     screen.getByLabelText<HTMLInputElement>(
@@ -484,3 +491,186 @@ it("detects a stale baseline and resets drafts and acknowledgement upon reload",
     ).checked,
   ).toBe(false);
 });
+
+const merged = makeParticipant({
+  beneficiaryId: "user:u1",
+  exportName: "Alice Keep",
+  schoolAccountKey: "S001",
+  conflictingSchoolAccountKeys: ["S001", "S002"],
+  alreadyReported: { ...zero, crew: 3.3 },
+  carryHours: "0.12",
+  needsReview: false,
+  canEditOpening: false,
+});
+const late = makeParticipant({
+  beneficiaryId: "blair",
+  exportName: "Blair",
+  schoolAccountKey: "S003",
+  alreadyReported: { ...zero, earned: 2 },
+  needsReview: false,
+});
+const conflicted = makeBasis({ participants: [merged, late] });
+
+it("allows correcting a saved opening after another person's report only until the first issue for this person", async () => {
+  const issued = makeBasis({
+    headReportId: "head-2",
+    contentHash: "f".repeat(64),
+    participants: [{ ...late, canEditOpening: false }],
+  });
+  const view = render(<Harness basis={conflicted} />);
+  const dialog = openPersonDialog("Blair");
+  expect(
+    within(dialog).getByLabelText<HTMLInputElement>(en.schoolHours.earned)
+      .value,
+  ).toBe("2");
+  fillPersonDraft(dialog, { earned: "3", reviewed: true });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: en.tablePatterns.close }),
+  );
+  view.rerender(<Harness basis={issued} />);
+  expect(screen.getByText(en.schoolHours.staleBaseline)).toBeTruthy();
+  mocks.reload.mockResolvedValueOnce(issued);
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.reload }));
+  await screen.findByRole("button", {
+    name: `${en.schoolHours.details}: Blair`,
+  });
+  expect(
+    within(openPersonDialog("Blair", en.schoolHours.details)).queryByRole(
+      "spinbutton",
+    ),
+  ).toBeNull();
+  expect(mocks.reviewBaseline).not.toHaveBeenCalled();
+});
+
+function chooseAccount() {
+  const detail = openPersonDialog("Alice Keep", en.schoolHours.resolveMapping);
+  expect(within(detail).queryByRole("spinbutton")).toBeNull();
+  expect(within(detail).getByRole("button", { name: "S001" })).toBeTruthy();
+  fireEvent.click(within(detail).getByRole("button", { name: "S002" }));
+  const confirm = within(screen.getAllByRole("dialog").at(-1)!);
+  expect(confirm.getByText("S002")).toBeTruthy();
+  expect(mocks.reconcile).not.toHaveBeenCalled();
+  fireEvent.change(confirm.getByRole("textbox"), {
+    target: { value: "  Verified with school  " },
+  });
+  fireEvent.click(
+    confirm.getByRole("button", { name: en.schoolHours.confirmMapping }),
+  );
+  return confirm;
+}
+
+it("reconciles a merged account only after review, retaining unrelated drafts and committed amounts", async () => {
+  const fresh = makeBasis({
+    baselineVersion: 2,
+    contentHash: "c".repeat(64),
+    participants: [
+      {
+        ...merged,
+        conflictingSchoolAccountKeys: undefined,
+        schoolAccountKey: "S002",
+      },
+      late,
+    ],
+  });
+  mocks.refresh.mockResolvedValueOnce(fresh);
+  const view = render(<Harness basis={conflicted} />);
+  const draft = openPersonDialog("Blair");
+  fillPersonDraft(draft, { earned: "7", reviewed: true });
+  fireEvent.click(
+    within(draft).getByRole("button", { name: en.tablePatterns.close }),
+  );
+  const confirm = chooseAccount();
+  await confirm.findByText(en.actionReview.applied);
+  expect(mocks.reconcile).toHaveBeenCalledWith({
+    beneficiaryId: "user:u1",
+    schoolAccountKey: "S002",
+    reason: "Verified with school",
+    acknowledged: true,
+    expectedContentHash: conflicted.contentHash,
+    expectedBaselineVersion: 1,
+  });
+  expect(mocks.reviewBaseline).not.toHaveBeenCalled();
+  expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  view.rerender(<Harness basis={fresh} />);
+  fireEvent.click(confirm.getByRole("button", { name: en.actionReview.close }));
+  const details = screen.getByRole("dialog");
+  expect(within(details).queryByRole("spinbutton")).toBeNull();
+  expect(within(details).getByText("S002")).toBeTruthy();
+  fireEvent.click(
+    within(details).getByRole("button", { name: en.tablePatterns.close }),
+  );
+  const retained = openPersonDialog("Blair");
+  expect(
+    within(retained).getByLabelText<HTMLInputElement>(en.schoolHours.earned)
+      .value,
+  ).toBe("7");
+  expect(
+    within(retained).getByLabelText<HTMLInputElement>(
+      en.schoolHours.personAcknowledgement,
+    ).checked,
+  ).toBe(false);
+});
+
+it("keeps conflicting keys read-only for Coordinators and requires reload after a stale mapping write", async () => {
+  const view = render(<Harness basis={conflicted} canReview={false} />);
+  const read = within(openPersonDialog("Alice Keep", en.schoolHours.details));
+  expect(read.getByText("S001")).toBeTruthy();
+  expect(read.getByText("S002")).toBeTruthy();
+  expect(read.queryByRole("button", { name: "S001" })).toBeNull();
+  fireEvent.click(read.getByRole("button", { name: en.tablePatterns.close }));
+  view.rerender(<Harness basis={conflicted} />);
+  mocks.reconcile.mockRejectedValueOnce(
+    Object.assign(new Error("Conflict"), { data: { code: "CONFLICT" } }),
+  );
+  const confirm = chooseAccount();
+  await confirm.findByText(en.schoolHours.staleBaseline);
+  fireEvent.click(
+    confirm.getByRole("button", { name: en.actionReview.cancel }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: en.tablePatterns.close }));
+  expect(
+    screen.getByRole("button", { name: en.schoolHours.reload }),
+  ).toBeTruthy();
+  expect(mocks.reconcile).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])(
+  "adopts concurrent corrections without silently rebasing local changes (edited %s)",
+  async (edited) => {
+    const fresh = makeBasis({
+      baselineVersion: 2,
+      contentHash: "c".repeat(64),
+      participants: [
+        {
+          ...merged,
+          conflictingSchoolAccountKeys: undefined,
+          schoolAccountKey: "S002",
+        },
+        { ...late, alreadyReported: { ...zero, earned: 9 } },
+      ],
+    });
+    mocks.refresh.mockResolvedValueOnce(fresh);
+    const view = render(<Harness basis={conflicted} />);
+    if (edited) {
+      const draft = openPersonDialog("Blair");
+      fillPersonDraft(draft, { earned: "7" });
+      fireEvent.click(
+        within(draft).getByRole("button", { name: en.tablePatterns.close }),
+      );
+    }
+    const confirm = chooseAccount();
+    await confirm.findByText(en.actionReview.applied);
+    view.rerender(<Harness basis={fresh} />);
+    fireEvent.click(
+      confirm.getByRole("button", { name: en.actionReview.close }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: en.tablePatterns.close }),
+    );
+    const input = within(
+      openPersonDialog("Blair"),
+    ).getByLabelText<HTMLInputElement>(en.schoolHours.earned);
+    expect(input.value).toBe(edited ? "7" : "9");
+    expect(input.matches(":disabled")).toBe(edited);
+  },
+);

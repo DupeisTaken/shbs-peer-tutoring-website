@@ -20,12 +20,10 @@ type Draft = {
   reviewed: boolean;
 };
 const fields = ["earned", "extras", "deductions", "crew"] as const;
-const reviewable = (person: Basis["participants"][number], basis: Basis) =>
-  person.needsReview || !basis.headReportId;
 const initial = (basis: Basis) =>
   Object.fromEntries(
     basis.participants
-      .filter((person) => reviewable(person, basis))
+      .filter((person) => person.canEditOpening)
       .map((person) => [
         person.beneficiaryId,
         {
@@ -63,11 +61,14 @@ export function SchoolHoursBaselineEditor({
   const [reason, setReason] = useState("");
   const [acknowledged, setAcknowledged] = useState(false);
   const mutation = api.schoolHours.reviewBaseline.useMutation();
+  const mapping = api.schoolHours.reconcileAccountMapping.useMutation();
+  const [rejected, setRejected] = useState(false);
   const stale =
+    rejected ||
     captured.contentHash !== basis.contentHash ||
     captured.baselineVersion !== basis.baselineVersion;
-  const pending = captured.participants.filter((person) =>
-    reviewable(person, captured),
+  const pending = captured.participants.filter(
+    (person) => person.canEditOpening,
   );
   const selected = pending.filter(
     (person) => drafts[person.beneficiaryId]?.reviewed,
@@ -92,6 +93,87 @@ export function SchoolHoursBaselineEditor({
       ...previous,
       [id]: { ...previous[id]!, ...patch },
     }));
+  // A rejected version can precede any background read. Offer Reload even
+  // when the query cache still matches the captured evidence.
+  function reviewedWrite(write: (reason?: string) => Promise<unknown>) {
+    let conflict = false;
+    return {
+      allowRetry: false,
+      async commit(reason?: string) {
+        try {
+          return await write(reason);
+        } catch (error) {
+          if (
+            (error as { data?: { code?: string } } | null)?.data?.code ===
+            "CONFLICT"
+          ) {
+            conflict = true;
+            setRejected(true);
+          }
+          throw error;
+        }
+      },
+      renderError: () => t(conflict ? "staleBaseline" : "writeFailed"),
+    };
+  }
+  async function refreshReview(submitted: Set<string>) {
+    const fresh = await refresh();
+    setCaptured(fresh);
+    // Keep unrelated drafts through either write, but require fresh review.
+    const original = initial(captured);
+    const next = initial(fresh);
+    for (const id of Object.keys(next)) {
+      const draft = drafts[id];
+      if (submitted.has(id) || !draft || !original[id]) continue;
+      const edited = { ...draft, reviewed: false };
+      if (JSON.stringify(edited) === JSON.stringify(original[id])) continue;
+      // An intervening correction must not silently rebase a local edit onto
+      // a different opening balance. Keep it visible until explicit reload.
+      if (JSON.stringify(original[id]) !== JSON.stringify(next[id]))
+        setRejected(true);
+      next[id] = edited;
+    }
+    setDrafts(next);
+    setAcknowledged(false);
+  }
+  function reconcile(
+    person: Basis["participants"][number],
+    schoolAccountKey: string,
+  ) {
+    if (
+      !canReview ||
+      blocked ||
+      stale ||
+      !person.conflictingSchoolAccountKeys?.includes(schoolAccountKey)
+    )
+      return;
+    const { beneficiaryId } = person;
+    review.open({
+      key: `school-mapping:${captured.contentHash}:${beneficiaryId}`,
+      title: t("confirmMapping"),
+      description: t("mappingReviewHelp"),
+      details: (
+        <div className="[overflow-wrap:anywhere]">
+          <p>{person.exportName}</p>
+          <strong>{schoolAccountKey}</strong>
+        </div>
+      ),
+      reason: { label: t("mappingReason"), required: true },
+      confirmLabel: t("confirmMapping"),
+      confirmVariant: "primary",
+      ...reviewedWrite((reason) =>
+        mapping.mutateAsync({
+          expectedContentHash: captured.contentHash,
+          expectedBaselineVersion: captured.baselineVersion,
+          beneficiaryId,
+          schoolAccountKey,
+          acknowledged: true,
+          reason: reason ?? "",
+        }),
+      ),
+      refresh: () => refreshReview(new Set([beneficiaryId])),
+    });
+  }
   const commit = () => {
     if (
       blocked ||
@@ -121,7 +203,7 @@ export function SchoolHoursBaselineEditor({
       confirmLabel: t("confirmBaseline"),
       confirmVariant: "primary",
       details: <p>{t("baselineCount", { count: participants.length })}</p>,
-      commit: () =>
+      ...reviewedWrite(() =>
         mutation.mutateAsync({
           expectedContentHash: captured.contentHash,
           expectedBaselineVersion: captured.baselineVersion,
@@ -129,25 +211,11 @@ export function SchoolHoursBaselineEditor({
           acknowledged: true,
           participants,
         }),
-      refresh: async () => {
-        const fresh = await refresh();
-        const submitted = new Set(
-          participants.map((person) => person.beneficiaryId),
-        );
-        setCaptured(fresh);
-        // Saving one reviewed batch must not discard another person's draft.
-        // Fresh evidence still requires a new explicit per-person acknowledgement.
-        setDrafts((previous) => {
-          const next = initial(fresh);
-          for (const id of Object.keys(next)) {
-            if (!submitted.has(id) && previous[id])
-              next[id] = { ...previous[id], reviewed: false };
-          }
-          return next;
-        });
-        setAcknowledged(false);
-      },
-      renderError: () => t("writeFailed"),
+      ),
+      refresh: () =>
+        refreshReview(
+          new Set(participants.map((person) => person.beneficiaryId)),
+        ),
     });
   };
   return (
@@ -174,6 +242,7 @@ export function SchoolHoursBaselineEditor({
               onClick={() =>
                 void reload()
                   .then((fresh) => {
+                    setRejected(false);
                     setCaptured(fresh);
                     setDrafts(initial(fresh));
                     setAcknowledged(false);
@@ -239,9 +308,33 @@ export function SchoolHoursBaselineEditor({
                 <TableDetails
                   title={person.exportName}
                   label={t(
-                    reviewable(person, captured) ? "reviewPerson" : "details",
+                    canReview && person.conflictingSchoolAccountKeys
+                      ? "resolveMapping"
+                      : person.canEditOpening
+                        ? "reviewPerson"
+                        : "details",
                   )}
                 >
+                  {person.conflictingSchoolAccountKeys && (
+                    <div className="space-y-2">
+                      <p className="font-semibold">{t("schoolAccount")}</p>
+                      {canReview && <p>{t("mappingReviewHelp")}</p>}
+                      {person.conflictingSchoolAccountKeys.map((key) =>
+                        canReview ? (
+                          <Button
+                            key={key}
+                            className="w-full [overflow-wrap:anywhere] whitespace-normal"
+                            disabled={blocked || stale}
+                            onClick={() => reconcile(person, key)}
+                          >
+                            {key}
+                          </Button>
+                        ) : (
+                          <p key={key}>{key}</p>
+                        ),
+                      )}
+                    </div>
+                  )}
                   <p>{t("sourceEvidence")}</p>
                   <dl className="grid grid-cols-2 gap-3">
                     <dt>{t("sourceTutoring")}</dt>
@@ -259,8 +352,7 @@ export function SchoolHoursBaselineEditor({
                       </div>
                     ))}
                   </dl>
-                  {reviewable(person, captured) &&
-                  drafts[person.beneficiaryId] ? (
+                  {person.canEditOpening && drafts[person.beneficiaryId] ? (
                     <fieldset
                       disabled={!canReview || blocked || stale}
                       className="space-y-3"
@@ -318,6 +410,13 @@ export function SchoolHoursBaselineEditor({
                     </fieldset>
                   ) : (
                     <>
+                      {!person.conflictingSchoolAccountKeys &&
+                        person.schoolAccountKey && (
+                          <p>
+                            {t("schoolAccount")} ·{" "}
+                            <strong>{person.schoolAccountKey}</strong>
+                          </p>
+                        )}
                       <p className="font-semibold">{t("alreadyReported")}</p>
                       <dl className="grid grid-cols-2 gap-3">
                         {fields.map((key) => (

@@ -2005,15 +2005,15 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Confirm the person and account", "确认人员及账号"),
         t(
-          "Review each person's original evidence and school-account reference. Resolve missing or conflicting identities through the existing account/record workflows before reporting.",
-          "审核每个人的原始证据及学校账号参考。报告前通过现有账号或记录流程解决缺失或冲突身份。",
+          "Check identity and ownership first. If merged records have different identifiers, choose Resolve account, select the identifier verified by the school, enter a reason and choose Confirm account. Prior reports and carry stay unchanged. Coordinators can inspect the choices.",
+          "先核实身份和记录归属。若合并记录的学校账号不同，点击“核对账号”，选择经学校核实的账号，填写原因并点击“确认账号”。以往报表和结转余额保持不变。协调员可以查看选项。",
         ),
       ],
       [
         t("Record already-posted amounts", "记录已入账数量"),
         t(
-          "Enter the reviewed already-reported opening amount for each person. Confirm zero explicitly where none was previously posted. Save completed people in batches; missing values are never treated as zero.",
-          "为每人填写已核对的已报告期初数量。此前未入账者须明确确认零。可分批保存已完成人员；缺失值绝不会当作零。",
+          "Enter the reviewed already-reported opening amount for each person. Confirm zero explicitly where none was previously posted. Save completed reviews in batches. Use Review opening values to correct a saved balance until that person first appears in a report, even if others have already been reported.",
+          "为每人填写已核对的已报告期初数量。此前未入账者须明确确认零。可分批保存。即使其他人已列入报表，在该人员首次列入报表前，仍可通过“核对个人起始值”更正已保存的余额。",
         ),
       ],
       [
@@ -2087,8 +2087,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Review and issue once", "审核后发放一次"),
         t(
-          "Read the issuance review, then issue the report. Save and inspect the returned edition rather than repeating generation when a refresh fails.",
-          "阅读发放审阅后发放报表。保存并检查返回版本；刷新失败时不要重复生成。",
+          "Read the issuance review, then issue the report. If a refresh fails, retry the read. Repeating the same issue request returns its original queued count, even if zero. Check Delivery history for current status.",
+          "阅读发放审阅后发放报表。刷新失败时请重试读取。重复同一发放请求会返回最初的排队邮件数，即使为零。请在投递历史中查看当前状态。",
         ),
       ],
       [
@@ -2117,6 +2117,13 @@ export const managementArticles: HelpArticle[] = [
       ),
     ],
     troubleshooting: [
+      {
+        problem: t("Reporting data changed during preview", "预览时报表数据已更改"),
+        solution: t(
+          "Choose Reload current data and preview the month again. Check any unsaved settings before reloading the settings form. If opening evidence changed, review it again before confirming.",
+          "点击“重新加载当前数据”，再次预览该月报表。重新加载设置表单前，请检查尚未保存的设置。若期初依据已更改，请再次核对后确认。",
+        ),
+      },
       {
         problem: t(
           "School already entered an older edition",

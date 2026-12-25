@@ -5,7 +5,10 @@ import { useFormatter, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { api, type RouterOutputs } from "~/trpc/react";
-import { schoolHoursVisibleRows } from "~/lib/school-hours-visibility";
+import {
+  schoolHoursPreviewChanged,
+  schoolHoursVisibleRows,
+} from "~/lib/school-hours-visibility";
 import { schoolHoursPriorEditions } from "~/lib/school-hours-corrections";
 import {
   formatSchoolHours as hours,
@@ -512,6 +515,36 @@ export function SchoolHoursPreview({ preview }: { preview: SchoolPreview }) {
   );
 }
 
+export function SchoolHoursPreviewReload({
+  disabled,
+  reload,
+}: {
+  disabled: boolean;
+  reload: () => Promise<unknown>;
+}) {
+  const t = useTranslations("schoolHours");
+  return (
+    <InlineNotice
+      tone="warning"
+      announcement="status"
+      action={
+        <Button
+          size="compact"
+          disabled={disabled}
+          onClick={() => {
+            // Failed reads surface beside their own Retry controls.
+            void reload().catch(() => undefined);
+          }}
+        >
+          {t("reload")}
+        </Button>
+      }
+    >
+      {t("previewChanged")}
+    </InlineNotice>
+  );
+}
+
 export function ProgramSchoolHoursPreview({
   denied = false,
 }: {
@@ -583,14 +616,12 @@ function ReadSchoolPreview({ parentDenied }: { parentDenied: boolean }) {
       setDenied(false);
   };
   const data = hidden ? undefined : settings.data;
-  const snapshot =
-    data &&
-    requested === month &&
-    preview.data?.configVersion === data.config.version &&
-    preview.data.baselineVersion === data.config.baselineVersion &&
-    preview.data.expectedHeadId === data.headReportId
-      ? preview.data
-      : undefined;
+  const requestedPreview = requested === month ? preview.data : undefined;
+  const previewChanged =
+    !!data &&
+    !!requestedPreview &&
+    schoolHoursPreviewChanged(requestedPreview, data);
+  const snapshot = data && !previewChanged ? requestedPreview : undefined;
   return (
     <div className="space-y-4">
       {hidden ? (
@@ -643,6 +674,7 @@ function ReadSchoolPreview({ parentDenied }: { parentDenied: boolean }) {
                     !month ||
                     !!settings.error ||
                     settings.isFetching ||
+                    previewChanged ||
                     preview.isFetching ||
                     !data.serviceHoursEnabled
                   }
@@ -664,6 +696,15 @@ function ReadSchoolPreview({ parentDenied }: { parentDenied: boolean }) {
                   errorTitle={t("previewFailed")}
                   retryLabel={t("retryRead")}
                   onRetry={() => void preview.refetch()}
+                />
+              )}
+              {previewChanged && !preview.isFetching && !preview.error && (
+                <SchoolHoursPreviewReload
+                  disabled={settings.isFetching}
+                  reload={async () => {
+                    const fresh = await settings.refetch();
+                    if (fresh.isSuccess) setRequested("");
+                  }}
                 />
               )}
               {snapshot && <SchoolHoursPreview preview={snapshot} />}

@@ -100,6 +100,13 @@ reference and already-reported component amounts. Zero must be explicitly
 reviewed; old monthly snapshots are not a sufficient opening baseline. New
 unreviewed identities block issuance until reviewed. Once reports exist, review
 cannot overwrite already committed balances for existing people.
+The baseline preview distinguishes a missing review (`needsReview`) from an editable
+opening (`canEditOpening`). The latter requires a live participant with no committed
+balance or unresolved account conflict. A saved opening remains editable after
+other people have been reported. Consumed opening records and committed balances
+follow their resolved owner. Admin/Head can resolve an account conflict in a
+separate review pinned to the evidence hash and baseline version. The chosen
+identifier and reason are recorded without editing amounts, carry or past reports.
 Opening reviews can be saved in batches. Only explicitly reviewed people advance;
 their source ownership evidence remains anchored while other people are reviewed.
 The narrow-screen review table scrolls horizontally to keep its source headers
@@ -157,6 +164,17 @@ queues one receipt per recipient. Preview and download are read-only. Retrying a
 request uses its receipt; retrying email uses the saved edition and does not
 recalculate credit or advance the chain. Reports describe source credit and never
 write to external school accounts.
+
+The manual generation audit stores the original queued count in the issuance
+transaction. An exact retry uses that count even if delivery was initially
+blocked and later retried. Legacy audits without this evidence retain the
+historical intended-recipient count. Delivery history shows current mail status.
+
+A preview with a different head, opening version or settings version cannot be
+issued. Reload refreshes settings, history and opening evidence together while
+keeping the selected month and local edits. A separate explicit settings reload
+replaces the settings draft. Saving opening or mapping reviews also refreshes
+an active preview.
 
 Only the current head month's report can be revised. A revision identifies the
 replaced edition and shows each affected person's incremental correction alongside

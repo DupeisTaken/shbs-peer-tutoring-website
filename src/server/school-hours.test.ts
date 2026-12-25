@@ -1404,6 +1404,11 @@ describe("canonical opening.people replacement & legacy consumedOpeningIds (#130
     users[1]!.tutorId = "t2";
     const preview = await schoolHoursBaselinePreview(db);
 
+    expect(preview.participants).toMatchObject([
+      { beneficiaryId: "user:u1", needsReview: false, canEditOpening: false },
+      { beneficiaryId: "user:u2", needsReview: false, canEditOpening: true },
+    ]);
+
     // Overwriting committed Alice (now resolved as user:u1) is still forbidden.
     await expect(
       reviewSchoolHoursBaseline(
@@ -1627,6 +1632,7 @@ describe("account-key reconciliation and conflict prevention (#1443)", () => {
         conflicted.participants.find((p) => p.beneficiaryId === "user:u1"),
       ).toMatchObject({
         conflictingSchoolAccountKeys: ["S001", "S002"],
+        canEditOpening: false,
         alreadyReported: { earned: 0, extras: 0, deductions: 0, crew: 3.3 },
         carryHours: "0.12",
       });
