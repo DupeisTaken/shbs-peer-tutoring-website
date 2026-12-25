@@ -327,7 +327,7 @@ export function CheckboxListbox({
           role="region"
           aria-label={label}
           tabIndex={0}
-          className="focus-visible:ring-accent-500 max-h-60 divide-y divide-slate-100 overflow-y-auto overscroll-contain focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+          className="scrollbar-hidden focus-visible:ring-accent-500 max-h-60 divide-y divide-slate-100 overflow-y-auto overscroll-contain focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
         >
           {visibleOptions.length === 0 ? (
             <p className="px-3 py-4 text-center text-sm text-slate-500">

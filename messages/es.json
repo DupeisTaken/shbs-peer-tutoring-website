@@ -9515,6 +9515,10 @@
       "preferredSessions": "Sesiones preferidas"
     }
   },
+  "formPosition": {
+    "navLabel": "Secciones del formulario",
+    "issuesInSection": "{count, plural, one {# campo por revisar} other {# campos por revisar}}"
+  },
   "formValidation": {
     "requiredField": "Este campo es obligatorio.",
     "selectOption": "Selecciona una opción.",

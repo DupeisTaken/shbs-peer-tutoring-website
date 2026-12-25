@@ -9515,6 +9515,10 @@
       "preferredSessions": "희망 세션 수"
     }
   },
+  "formPosition": {
+    "navLabel": "양식 섹션",
+    "issuesInSection": "확인 필요 {count}건"
+  },
   "formValidation": {
     "requiredField": "필수 입력 항목입니다.",
     "selectOption": "옵션을 선택해 주세요.",

@@ -395,7 +395,7 @@ export function Modal({
       tone={tone}
       onClose={onClose}
       returnFocusFallback={returnFocusFallback}
-      className={`card fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-y-auto p-5 backdrop:bg-slate-900/50 ${warning ? "warning-surface" : "shadow-xl"} ${wide ? "max-w-2xl" : "max-w-md"}`}
+      className={`card scrollbar-hidden fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] overflow-y-auto p-5 backdrop:bg-slate-900/50 ${warning ? "warning-surface" : "shadow-xl"} ${wide ? "max-w-2xl" : "max-w-md"}`}
     >
       {(effectiveBusy) => (
         <>

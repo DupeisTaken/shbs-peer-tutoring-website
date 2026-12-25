@@ -9515,6 +9515,10 @@
       "preferredSessions": "Bevorzugte Sitzungen"
     }
   },
+  "formPosition": {
+    "navLabel": "Formularabschnitte",
+    "issuesInSection": "{count, plural, one {# Feld prüfen} other {# Felder prüfen}}"
+  },
   "formValidation": {
     "requiredField": "Dieses Feld ist erforderlich.",
     "selectOption": "Wähle eine Option aus.",

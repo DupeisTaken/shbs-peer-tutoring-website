@@ -9515,6 +9515,10 @@
       "preferredSessions": "Séances souhaitées"
     }
   },
+  "formPosition": {
+    "navLabel": "Sections du formulaire",
+    "issuesInSection": "{count, plural, one {# champ à vérifier} other {# champs à vérifier}}"
+  },
   "formValidation": {
     "requiredField": "Ce champ est obligatoire.",
     "selectOption": "Sélectionnez une option.",

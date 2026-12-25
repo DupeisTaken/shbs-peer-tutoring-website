@@ -323,7 +323,7 @@ export function ActionMenu({
                   }
                 : { position: "fixed", top: "-9999px", left: "-9999px" }
             }
-            className="popover-surface z-30 w-max max-w-[calc(100vw-1.5rem)] min-w-[13.5rem] overflow-y-auto overscroll-contain p-1.5 focus:outline-hidden"
+            className="popover-surface scrollbar-hidden z-30 w-max max-w-[calc(100vw-1.5rem)] min-w-[13.5rem] overflow-y-auto overscroll-contain p-1.5 focus:outline-hidden"
           >
             <div role="none" className="flex flex-col gap-0.5">
               {visibleItems.map((item, index) => {

@@ -4,6 +4,7 @@ import {
   AdminMobileNavWithCounts,
   AdminNavSidebarWithCounts,
 } from "~/app/_components/admin-nav-counts";
+import { NavSidebarScrollShell } from "~/app/_components/nav-sidebar-scroll";
 import type { NavCountKey } from "~/lib/admin-nav-counts";
 import { db } from "~/server/db";
 import {
@@ -267,10 +268,7 @@ export async function NavSidebar({
   const [t, features] = await Promise.all([getTranslations(), getFeatures(db)]);
   const sections = buildNavSections({ role, readOnly, features, t });
   return (
-    <aside
-      className="hidden min-h-0 w-56 shrink-0 overflow-y-auto overscroll-contain pr-2 lg:block"
-      aria-label={t("adminNavigation.title")}
-    >
+    <NavSidebarScrollShell label={t("adminNavigation.title")}>
       <AdminNavSidebarWithCounts
         sections={sections}
         navLabel={t("adminNavigation.title")}
@@ -278,7 +276,7 @@ export async function NavSidebar({
         expandAllLabel={t("common.expandAll")}
         showCounts={!readOnly}
       />
-    </aside>
+    </NavSidebarScrollShell>
   );
 }
 
