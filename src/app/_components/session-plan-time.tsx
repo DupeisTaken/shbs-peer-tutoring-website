@@ -28,12 +28,14 @@ export function SessionPlanTimeFields({
   disabled = false,
   dateInvalid = false,
   dateErrorMessage,
+  maxDate,
 }: {
   value: SessionPlanTime;
   onChange: (value: SessionPlanTime) => void;
   disabled?: boolean;
   dateInvalid?: boolean;
   dateErrorMessage?: string | null;
+  maxDate?: string;
 }) {
   const t = useTranslations("sessionPlanning");
   const id = useId();
@@ -50,6 +52,7 @@ export function SessionPlanTimeFields({
             className="input"
             type="date"
             required
+            max={maxDate}
             aria-invalid={dateInvalid ? true : undefined}
             aria-describedby={dateInvalid ? `${id}-date-err` : undefined}
             value={value.date}

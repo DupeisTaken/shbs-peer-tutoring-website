@@ -559,7 +559,12 @@ it("exports separate stable tutor cohort identities and no peer roster data", as
   const f = fixture(true);
   const calendar = await sessionCalendarFeed(f.database, token, now);
   expect(f.raw.sessionPlanCohort.findMany).toHaveBeenCalledWith(expect.objectContaining({
-    where: expect.objectContaining({ plan: { OR: [{ tutorId: "owned-tutor" }, { id: { in: [] } }] } }) as unknown,
+    where: expect.objectContaining({
+      plan: {
+        OR: [{ tutorId: "owned-tutor" }, { id: { in: [] } }],
+        generationKey: { not: { startsWith: "extra-source:" } },
+      },
+    }) as unknown,
   }));
   expect(calendar).toContain("UID:cohort-cohort-1@shbs-session");
   expect(calendar).not.toContain("commitment-participant");
@@ -618,7 +623,12 @@ it.each([false, true])("retains transferred event UIDs only for the exact execut
   expect(await sessionCalendarFeed(f.database, token, now)).toBe(before);
   if (tutor) {
     expect(f.raw.sessionPlanCohort.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ plan: { OR: [{ tutorId: "owned-tutor" }, { id: { in: ["plan-1"] } }] } }) as unknown,
+      where: expect.objectContaining({
+        plan: {
+          OR: [{ tutorId: "owned-tutor" }, { id: { in: ["plan-1"] } }],
+          generationKey: { not: { startsWith: "extra-source:" } },
+        },
+      }) as unknown,
     }));
   } else {
     expect(f.raw.sessionPlanParticipant.findMany).toHaveBeenLastCalledWith(expect.objectContaining({

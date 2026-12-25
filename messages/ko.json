@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "튜터가 이 마감 후 결석 신청을 승인하면 레드카드 1장이 발급됩니다(사유 결석 {threshold}회당 1장). 가능하면 일정을 변경해 보세요.",
     "excuseAfterMoreWillAwardRed": "이번 사유 결석 후 {count}회 더 사유 결석하면 레드카드가 발급됩니다. 가능하면 일정을 변경해 보세요.",
     "excuseAfterMoreWillAwardRedIfApproved": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다. 가능하면 일정을 변경해 보세요.",
-    "excuseAfterMoreWillAwardRedAfterStart": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다."
+    "excuseAfterMoreWillAwardRedAfterStart": "이 마감 후 결석 신청이 승인되면 이후 {count}회 더 사유 결석하면 레드카드가 발급됩니다.",
+    "dateAfterQuarterEnd": "분기 종료일({date}) 이전 날짜를 선택하세요.",
+    "extraQuarterEndHelp": "분기가 {date}에 종료됩니다. 추가 세션은 이 날짜까지 예약해야 합니다."
   },
   "nextRecruitment": {
     "savedForTarget": "{name}의 시작 시간을 저장했습니다.",
@@ -1439,7 +1441,9 @@
         "people": "계정 설정",
         "communication": "배포 구성",
         "access": "선택 기능"
-      }
+      },
+      "periodEndDate": "{date} 종료",
+      "periodEndDateUnset": "종료일 미설정"
     },
     "audit": {
       "title": "감사 로그",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 삭제",
         "admin_batchUpdateRoomUnavailabilities": "여러 교실의 사용 불가 시간대 일괄 수정",
         "program_setSignupContactOptions": "신청 연락 방법 및 예시 변경",
-        "program_setTimingSettings": "프로그램 마감 기한 및 시간 간격 변경"
+        "program_setTimingSettings": "프로그램 마감 기한 및 시간 간격 변경",
+        "program_setPeriodEndDate": "현재 분기 종료일 설정 또는 해제"
       },
       "decisionRequestHelp": "'승인 및 적용'은 원래 신청을 거부하는 작업을 포함하여 제안된 작업을 실행합니다. '피드백과 함께 거부'는 이 제안을 거부하고 변경하지 않습니다. 어느 쪽이든 결정 사유를 메모에 작성하세요.",
       "confirmPassword": "계정 비밀번호 확인",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "수업",
     "addExtra": "추가 수업 만들기",
-    "sessionsHelp": "매칭과 공개된 수업을 선택하여 45분 추가 수업을 계획하세요.",
+    "sessionsHelp": "활성 매칭 또는 예정된 수업을 선택하여 45분 추가 수업을 계획하세요.",
     "openPairings": "매칭 보기",
-    "noExtraSource": "추가 수업을 만들려면 앞으로 공개된 수업이 있는 활성 매칭이 필요합니다.",
+    "noExtraSource": "추가 수업을 만들려면 현재 분기의 활성 매칭이 필요합니다.",
     "upcoming": "예정 및 미완료",
     "upcomingHelp": "항목 세 개를 표시합니다. 조치가 필요한 항목을 먼저, 그다음 가까운 예정 항목을 표시합니다. 출석이 기록되지 않은 종료된 수업과 결정 대기 중인 면접은 계속 표시됩니다.",
     "nothingUpcoming": "미완료 항목이 없습니다.",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "면접 더 불러오기",
     "moreMeetings": "회의 더 불러오기",
     "historyScope": "수업 내역에는 공개된 수업이 포함됩니다. 이전 출석 기록은 개인 내역에 남아 있습니다.",
-    "chooseExtraHelp": "추가 수업 제안을 받을 참여자가 속한 매칭과 수업을 선택하세요.",
+    "chooseExtraHelp": "추가 수업 제안을 받을 참여자가 속한 매칭 또는 수업을 선택하세요.",
     "chooseSession": "수업 선택",
     "action": {
       "vote": "내 투표 대기",
@@ -8703,7 +8708,8 @@
       "completion": "완료 기록 필요",
       "reviewMeeting": "예정된 회의"
     },
-    "moreAttendance": "미완료 수업이 더 있습니다. 불러온 수업의 출석을 기록하면 이전 수업이 예정 및 미완료에 표시됩니다. 내역에서도 확인할 수 있습니다."
+    "moreAttendance": "미완료 수업이 더 있습니다. 불러온 수업의 출석을 기록하면 이전 수업이 예정 및 미완료에 표시됩니다. 내역에서도 확인할 수 있습니다.",
+    "noExtraAfterQuarterEnd": "이 분기는 {date}에 종료되었습니다. 추가 세션은 분기 종료일까지만 사용할 수 있습니다."
   },
   "notificationPreferences": {
     "title": "알림 환경설정",
@@ -9509,6 +9515,10 @@
       "preferredSessions": "희망 세션 수"
     }
   },
+  "formPosition": {
+    "navLabel": "양식 섹션",
+    "issuesInSection": "확인 필요 {count}건"
+  },
   "formValidation": {
     "requiredField": "필수 입력 항목입니다.",
     "selectOption": "옵션을 선택해 주세요.",
@@ -9665,5 +9675,25 @@
         "help": "사전 결석이 N회에 도달할 때마다 유효한 레드카드 1장을 자동 발급합니다 (0 입력 시 비활성화)."
       }
     }
+  },
+  "programEndDate": {
+    "title": "분기 종료일",
+    "semesterTitle": "학기 종료일",
+    "help": "분기 새로고침과 별개로 {period}의 마지막 날을 설정합니다. 추가 세션 및 새 일정은 이 날짜까지만 가능하며, 변경해도 새로고침이 실행되거나 취소되지 않습니다.",
+    "loading": "분기 종료일 불러오는 중…",
+    "dateLabel": "분기 마지막 날(당일 포함)",
+    "semesterDateLabel": "학기 마지막 날(당일 포함)",
+    "extraCutoffHint": "이 날짜까지는 분기 중 긴 방학 기간에도 추가 세션을 예약할 수 있습니다.",
+    "currentBadge": "{date} 종료",
+    "unsetBadge": "종료일 미설정",
+    "independentRefreshNote": "{refreshAt}에 프로그램 새로고침이 예약되어 있습니다. 새로고침과 이 종료일은 독립적으로 동작하며, 새 세션에는 더 빠른 마감 기준이 적용됩니다.",
+    "clear": "종료일 해제",
+    "save": "종료일 저장",
+    "savedDate": "종료일 {date}이(가) 저장되었습니다.",
+    "savedWithClosedRequests": "종료일 {date}이(가) 저장되었고 이후 예정된 대기 요청 {count}건이 종료되었습니다.",
+    "clearedDate": "분기 종료일이 해제되었습니다.",
+    "futureScheduledNotice": "{date} 이후로 이미 게시된 세션이 {count}건 있습니다. 기존 기록은 유지되며 {date} 이후에는 새 세션이나 추가 세션을 예약할 수 없습니다.",
+    "invalidDate": "유효한 달력 날짜를 선택하세요.",
+    "beforeStartDate": "종료일은 기간 시작일({startDate})과 같거나 그 이후여야 합니다."
   }
 }

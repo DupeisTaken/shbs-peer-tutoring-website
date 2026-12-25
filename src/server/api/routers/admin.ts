@@ -1,4 +1,5 @@
 import { cardReviewInput, reviewCard } from "~/server/corrections/card";
+import { termDateKey } from "~/lib/period-end-date";
 import { resolveActivePairingCoTuteeIds } from "~/server/request-review";
 import { requestAccountSummary } from "~/server/request-account-summary";
 import { bySignupPriority } from "~/lib/signup-request-groups";
@@ -1891,6 +1892,9 @@ export const adminRouter = createTRPCRouter({
       schoolYear: active.schoolYear,
       quarter: active.quarter,
       semester: active.semester,
+      quarterSystemEnabled: !curSemester,
+      startDate: termDateKey(active.startDate),
+      endDate: termDateKey(active.endDate),
       name: curSemester ? periodLabel(from, true) : active.name,
       recruitment: {
         tutor: recruitmentWindow(active, "tutor"),

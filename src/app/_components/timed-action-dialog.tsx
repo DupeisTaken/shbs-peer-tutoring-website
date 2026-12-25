@@ -153,7 +153,7 @@ function TimedActionInstance({
       tone={warning ? "warning" : "default"}
       onClose={onCancel}
       returnFocusFallback={returnFocusFallback}
-      className={`m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border bg-white p-6 text-slate-900 backdrop:bg-slate-950/60 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
+      className={`scrollbar-hidden m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto rounded-2xl border bg-white p-6 text-slate-900 backdrop:bg-slate-950/60 ${warning ? "warning-surface" : "border-slate-200 shadow-2xl"}`}
     >
       {(effectiveBusy) => {
         const pending = effectiveBusy || submission.admitted;

@@ -18,6 +18,10 @@ import {
   resetSchoolCalendar,
 } from "~/server/program/school-calendar";
 import { saveProgramCalendar, removeProgramCalendar } from "~/server/program/calendar";
+import {
+  getPeriodEndDateSettings,
+  savePeriodEndDate,
+} from "~/server/program/period-end-date";
 import { assertRoomBlackoutAvailable } from "~/server/room-bookings";
 import { changeSchoolDeparture } from "~/server/school-departure";
 import * as transactionHelpers from "~/server/transactions";
@@ -5295,5 +5299,305 @@ describe("pairing group transitions and tutor scheduling refresh", () => {
       clientKey: randomUUID(),
     });
     expect((await read(groupReq.id)).status).toBe("SPLIT_REQUESTED");
+  });
+
+  it("allows adding, countering, and confirming a pairing-backed extra session during a multi-week winter break while the quarter continues", async () => {
+    // Extend the active quarter through winter break and mark Dec 19 – Jan 10 as closed school holidays.
+    await db.term.update({
+      where: { id: "planning-term" },
+      data: {
+        startDate: new Date("2026-10-01T00:00:00Z"),
+        endDate: new Date("2027-01-31T00:00:00Z"),
+      },
+    });
+    const breakDates = schoolCalendarRangeDates("2026-12-19", "2027-01-10");
+    await saveSchoolCalendarHoliday(
+      db,
+      {
+        from: "2026-12-19",
+        to: "2027-01-10",
+        note: "Winter break",
+        expectedVersions: breakDates.map((date) => ({ date, version: 0 })),
+      },
+      admin.id,
+    );
+
+    // Christmas Day 2026 (10:30 Asia/Shanghai): every date in the two-week window is closed.
+    const christmas = new Date("2026-12-25T02:30:00Z");
+    vi.setSystemTime(christmas);
+    await ensureSessionPlanningWindow(db, christmas, { force: true });
+
+    const breakAgenda = await readSessionAgenda(db, tutor, "tutor", christmas, {
+      includeRecurringSchedule: true,
+    });
+    // No regular cohorts exist in the winter-break window, yet the active pairing is available.
+    expect(
+      breakAgenda.cohorts.filter(
+        (c) => c.status === "SCHEDULED" && c.startsAt > christmas,
+      ),
+    ).toEqual([]);
+    expect(breakAgenda.extraPairingSources).toEqual([
+      expect.objectContaining({
+        primaryPairingId: "planning-pairing",
+        subjects: ["Math"],
+        defaultDate: "2026-12-25",
+        defaultStartMin: 900,
+      }),
+    ]);
+
+    // Preview and propose a scope="ONE" extra session for learner one on Dec 26 (online).
+    const preview = await previewSessionLocation(db, tutor, {
+      mode: "propose",
+      pairingId: "planning-pairing",
+      expectedTuteeIds: ["planning-one", "planning-two"],
+      kind: "EXTRA",
+      scope: "ONE",
+      tuteeId: "planning-one",
+      date: "2026-12-26",
+      startMin: 900,
+      online: true,
+    });
+    expect(preview).toMatchObject({ online: true, roomId: null });
+
+    const extraReq = await proposeSession(db, tutor, {
+      pairingId: "planning-pairing",
+      expectedTuteeIds: ["planning-one", "planning-two"],
+      kind: "EXTRA",
+      scope: "ONE",
+      tuteeId: "planning-one",
+      date: "2026-12-26",
+      startMin: 900,
+      online: true,
+      clientKey: randomUUID(),
+    });
+
+    // Uninvited co-tutee (two) must not see the request or its EXTRA_SOURCE anchor cohort.
+    const peerAgenda = await readSessionAgenda(db, two, "tutee", christmas);
+    expect(peerAgenda.requests).toEqual([]);
+    expect(peerAgenda.cohorts.some((c) => c.kind === "EXTRA_SOURCE")).toBe(
+      false,
+    );
+
+    // EXTRA_SOURCE anchors must not leak into History/All or ICS feeds.
+    const tutorHistory = await readSessionAgendaHistory(
+      db,
+      tutor,
+      { role: "tutor", view: "all" },
+      christmas,
+    );
+    expect(tutorHistory.cohorts.some((c) => c.kind === "EXTRA_SOURCE")).toBe(
+      false,
+    );
+
+    // Learner one counters to a LATER winter-break date (Dec 30 16:00); cutoff advances to Dec 30.
+    await respond(extraReq.id, one, "REJECT", {
+      date: "2026-12-30",
+      startMin: 960,
+      online: true,
+    });
+    const afterCounter = await read(extraReq.id);
+    const counterOffer = afterCounter.offers.find(
+      (o) => o.id === afterCounter.currentOfferId,
+    )!;
+    expect(counterOffer.date).toBe("2026-12-30");
+    expect(counterOffer.cutoffAt.getTime()).toBe(
+      counterOffer.startsAt.getTime(),
+    );
+
+    // Tutor accepts on Dec 27 (after the original Dec 26 proposal time!).
+    const dec27 = new Date("2026-12-27T04:00:00Z");
+    vi.setSystemTime(dec27);
+    await sweepSessionPlanning(db, dec27);
+    expect((await read(extraReq.id)).status).toBe("PENDING");
+    await respond(extraReq.id, tutor, "ACCEPT");
+    expect((await read(extraReq.id)).status).toBe("ACCEPTED");
+
+    // Materialized EXTRA session is SCHEDULED on Dec 30 and appears in the tutor's agenda.
+    const finalAgenda = await readSessionAgenda(db, tutor, "tutor", dec27, {
+      includeRecurringSchedule: true,
+    });
+    const confirmedExtra = finalAgenda.cohorts.find(
+      (c) => c.kind === "EXTRA" && c.date === "2026-12-30",
+    );
+    expect(confirmedExtra).toMatchObject({
+      status: "SCHEDULED",
+      startMin: 960,
+      endMin: 1005,
+      online: true,
+      schoolClosed: true,
+    });
+  });
+
+  it("defines a quarter end date apart from refreshes and restricts extra sessions to on or before that end date", async () => {
+    vi.useFakeTimers();
+    const dec25 = new Date("2026-12-25T02:00:00Z"); // 2026-12-25 10:00 Asia/Shanghai
+    vi.setSystemTime(dec25);
+
+    await db.term.update({
+      where: { id: "planning-term" },
+      data: {
+        startDate: new Date("2026-09-01T00:00:00Z"),
+        endDate: null,
+      },
+    });
+    const headUser = await db.user.create({
+      data: {
+        id: "planning-head-end-date",
+        email: "head-end-date@example.test",
+        name: "Head Admin",
+        role: "HEAD",
+      },
+    });
+
+    // Mark Dec 21 - Jan 10 as Winter Break so regular sessions are paused.
+    const breakDates = schoolCalendarRangeDates("2026-12-21", "2027-01-10");
+    await saveSchoolCalendarHoliday(
+      db,
+      {
+        from: "2026-12-21",
+        to: "2027-01-10",
+        note: "Winter Break",
+        expectedVersions: breakDates.map((date) => ({ date, version: 0 })),
+      },
+      headUser.id,
+    );
+
+    // Save an independent scheduled refresh far in the future to confirm endDate
+    // does not alter or cancel refreshes.
+    const refreshRow = await db.scheduledProgramRefresh.create({
+      data: {
+        sourceTermId: "planning-term",
+        sourceSchoolYear: "26-27",
+        sourceQuarter: "Q1",
+        destinationSchoolYear: "26-27",
+        destinationQuarter: "Q2",
+        semesterMode: false,
+        executeAt: new Date("2027-01-25T08:00:00Z"),
+        timeZone: "Asia/Shanghai",
+        state: "SCHEDULED",
+        expectedPreparation: {},
+        authorizedById: headUser.id,
+        authorityRevision: 1,
+        authorizedByName: headUser.name ?? "Head Admin",
+      },
+    });
+
+    // Setting endDate before startDate is rejected.
+    await expect(
+      savePeriodEndDate(
+        db,
+        {
+          expectedTermId: "planning-term",
+          expectedEndDate: null,
+          endDate: "2026-08-31",
+        },
+        { id: headUser.id, name: headUser.name },
+        dec25,
+      ),
+    ).rejects.toThrow(/on or after the quarter start date/i);
+
+    // Define quarter end date = 2027-01-05 (apart from the Jan 25 scheduled refresh).
+    const saved = await savePeriodEndDate(
+      db,
+      {
+        expectedTermId: "planning-term",
+        expectedEndDate: null,
+        endDate: "2027-01-05",
+      },
+      { id: headUser.id, name: headUser.name },
+      dec25,
+    );
+    expect(saved.endDate).toBe("2027-01-05");
+
+    // Stale expectedEndDate triggers CONFLICT.
+    await expect(
+      savePeriodEndDate(
+        db,
+        {
+          expectedTermId: "planning-term",
+          expectedEndDate: null,
+          endDate: "2027-01-06",
+        },
+        { id: headUser.id, name: headUser.name },
+        dec25,
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // Scheduled refresh remains untouched and settings report both independently.
+    const settings = await getPeriodEndDateSettings(db, "HEAD");
+    expect(settings).toMatchObject({
+      termId: "planning-term",
+      endDate: "2027-01-05",
+      scheduledRefreshDate: "2027-01-25",
+    });
+    const persistedRefresh = await db.scheduledProgramRefresh.findUnique({
+      where: { id: refreshRow.id },
+    });
+    expect(persistedRefresh?.state).toBe("SCHEDULED");
+
+    // On Dec 25: extra sessions are allowed through 2027-01-05 (inclusive) and rejected after.
+    const dec25Agenda = await readSessionAgenda(db, tutor, "tutor", dec25, {
+      includeRecurringSchedule: true,
+    });
+    expect(dec25Agenda.extraSessionWindow).toMatchObject({
+      allowed: true,
+      closedReason: null,
+      endDate: "2027-01-05",
+    });
+    expect(dec25Agenda.extraPairingSources?.length).toBeGreaterThan(0);
+
+    await expect(
+      proposeSession(db, tutor, {
+        pairingId: "planning-pairing",
+        expectedTuteeIds: ["planning-one", "planning-two"],
+        kind: "EXTRA",
+        scope: "ALL",
+        date: "2027-01-06",
+        startMin: 900,
+        online: true,
+        clientKey: randomUUID(),
+      }),
+    ).rejects.toThrow(/within this program period/i);
+
+    // Proposing an extra session ON 2027-01-05 succeeds.
+    const onEndReq = await proposeSession(db, tutor, {
+      pairingId: "planning-pairing",
+      expectedTuteeIds: ["planning-one", "planning-two"],
+      kind: "EXTRA",
+      scope: "ALL",
+      date: "2027-01-05",
+      startMin: 900,
+      online: true,
+      clientKey: randomUUID(),
+    });
+    expect((await read(onEndReq.id)).status).toBe("PENDING");
+
+    // Tightening quarter end date to 2027-01-03 immediately marks the Jan 5 pending request STALE.
+    const tightened = await savePeriodEndDate(
+      db,
+      {
+        expectedTermId: "planning-term",
+        expectedEndDate: "2027-01-05",
+        endDate: "2027-01-03",
+      },
+      { id: headUser.id, name: headUser.name },
+      dec25,
+    );
+    expect(tightened.staleRequestsClosed).toBe(1);
+    expect((await read(onEndReq.id)).status).toBe("STALE");
+
+    // Once the clock moves past 2027-01-03 (while quarter is still active without refresh!),
+    // readSessionAgenda closes Add Extra Session cleanly with reason "term_ended".
+    const jan04 = new Date("2027-01-04T02:00:00Z");
+    vi.setSystemTime(jan04);
+    const afterEndAgenda = await readSessionAgenda(db, tutor, "tutor", jan04, {
+      includeRecurringSchedule: true,
+    });
+    expect(afterEndAgenda.extraSessionWindow).toMatchObject({
+      allowed: false,
+      closedReason: "term_ended",
+      endDate: "2027-01-03",
+    });
+    expect(afterEndAgenda.extraPairingSources).toEqual([]);
   });
 });

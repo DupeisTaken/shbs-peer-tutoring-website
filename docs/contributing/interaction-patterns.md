@@ -23,7 +23,7 @@ and `src/app/ui-gallery/recipes.tsx`).
 | Settings and reviewed changes                            | `SettingRow` and `ChangeReview` with feature-owned state                                                            |
 | Initial query state / background recovery                | `StatePanel` / `QueryFeedback` / `InlineNotice` alongside retained content; `formatClientError`; `RouteError` / `GlobalError` |
 | Transient save / error / queued-approval popups          | `StatusToast` / `ToastCard` inside the global top-layer `NotificationViewport` (`SaveNotifications`, `ApprovalNotice`) |
-| Header branding, skip navigation and public forms        | `BrandMark`, `.skip-link`, `PublicHeader` / `WorkspaceHeader`, `PageContentsNav`, `PublicFormPage`, `PublicFormCard`, `PublicPageNavigation` |
+| Header branding, skip navigation and public forms        | `BrandMark`, `.skip-link`, `PublicHeader` / `WorkspaceHeader`, `PageContentsNav`, `FormPositionBar`, `PublicFormPage`, `PublicFormCard`, `PublicPageNavigation` |
 
 Extend a shared component only when its contract fits every caller; otherwise
 compose existing components. Add a gallery example and behavior tests for any new

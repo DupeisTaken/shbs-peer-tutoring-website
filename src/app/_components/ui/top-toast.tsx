@@ -218,7 +218,7 @@ export function NotificationViewport({
       <div
         ref={stackRef}
         data-toast-stack=""
-        className="mx-auto flex max-h-[min(70dvh,32rem)] w-full max-w-lg flex-col items-center gap-2 overflow-y-auto px-3 pt-3 pb-4 sm:pt-4"
+        className="scrollbar-hidden mx-auto flex max-h-[min(70dvh,32rem)] w-full max-w-lg flex-col items-center gap-2 overflow-y-auto px-3 pt-3 pb-4 sm:pt-4"
       >
         {children}
       </div>

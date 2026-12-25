@@ -1220,7 +1220,7 @@ Open: `/admin/program`
 
 ### Walkthrough
 
-1. **Inspect the current period** Open Program Settings → Recruitment and Refresh and read the current period and displayed timezone. Inspect Tutor and Tutee intake separately, including acceptance, opening, closing and setup prerequisites.
+1. **Inspect the current period** Open Program Settings → Recruitment and Refresh and read the current period, its configured end date, and displayed timezone. Use the Quarter End Date card (separate from Program Refresh) to set or clear the active quarter's inclusive last day without triggering or cancelling a refresh; Add Extra Session and new session scheduling are only available on or before that end date. Inspect Tutor and Tutee intake separately, including acceptance, opening, closing and setup prerequisites.
 
 2. **Edit current recruitment** Use the current-period editor for the intended recruitment window. Review the saved dates/timezone and any independent acceptance switches before saving or submitting the permitted proposal.
 

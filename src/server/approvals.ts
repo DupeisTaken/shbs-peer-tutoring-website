@@ -50,6 +50,11 @@ import {
 import { announcementCandidates } from "./announcement-recipients";
 import { lockUsernameNamespace } from "./auth/username-namespace";
 import { DEFAULT_FEATURES } from "./program/features";
+import {
+  PERIOD_END_DATE_BEFORE_START_MESSAGE,
+  PERIOD_END_DATE_CONFLICT_MESSAGE,
+  termDateKey,
+} from "~/lib/period-end-date";
 import { getProgramTimeZone } from "./program/time-zone";
 import {
   schoolCalendarWrite,
@@ -1571,7 +1576,11 @@ export async function proposalTargets(
     if (featureKey === "QUARTER_SYSTEM") await lockNextRecruitment(client);
     else await lockEntity(client, "program:period");
   }
-  if (operation === "program.setSignupWindow" && !options?.prelockedScope) {
+  if (
+    (operation === "program.setSignupWindow" ||
+      operation === "program.setPeriodEndDate") &&
+    !options?.prelockedScope
+  ) {
     await lockEntity(client, "program:period");
   }
   if (operation === "student.decideAppeal") {
@@ -3102,7 +3111,10 @@ export async function proposalTargets(
         continuationQuarterTransition: true,
       },
     });
-    if (operation === "program.setSignupWindow") {
+    if (
+      operation === "program.setSignupWindow" ||
+      operation === "program.setPeriodEndDate"
+    ) {
       if (!active)
         throw new TRPCError({
           code: "PRECONDITION_FAILED",
@@ -3117,8 +3129,39 @@ export async function proposalTargets(
           code: "CONFLICT",
           message: "The program period changed. Reload before saving.",
         });
+      if (operation === "program.setPeriodEndDate") {
+        const currentEndDate = termDateKey(active.endDate);
+        const expectedEndDate =
+          typeof fields.expectedEndDate === "string"
+            ? fields.expectedEndDate
+            : null;
+        if (currentEndDate !== expectedEndDate) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: PERIOD_END_DATE_CONFLICT_MESSAGE,
+          });
+        }
+        const currentStartDate = termDateKey(active.startDate);
+        if (
+          typeof fields.endDate === "string" &&
+          currentStartDate &&
+          fields.endDate < currentStartDate
+        ) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: PERIOD_END_DATE_BEFORE_START_MESSAGE,
+          });
+        }
+      }
     }
-    targets.term = active;
+    targets.term =
+      operation === "program.setPeriodEndDate" && active
+        ? {
+            ...active,
+            startDate: termDateKey(active.startDate),
+            endDate: termDateKey(active.endDate),
+          }
+        : active;
   }
   if (operation === "messaging.restrict")
     targets.restriction = await client.messageRestriction.findUnique({
@@ -3575,6 +3618,7 @@ const QUEUE_PERIOD_LOCK_OPERATIONS = new Set([
   "recovery.voidAdmission",
   "schoolHours.save",
   "program.setSignupWindow",
+  "program.setPeriodEndDate",
   "program.setFeaturePending",
   "program.setCalendarDay",
   "program.removeCalendarDay",

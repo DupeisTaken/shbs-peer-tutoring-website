@@ -38,10 +38,19 @@ reuses the authorized personal tutor-history reader; existing historical access 
 `/history` remains available independently of current participation policy.
 
 **Sessions → Add Extra Session** selects an existing pairing's published future
-session and participants before opening the existing extra-session proposal
-editor. It requires active tutoring access and a usable published source. Selecting
+session—or, when no regular session is published in the two-week window (for
+example during a multi-week school holiday break while the active quarter
+continues, or before a pairing's recurring slot takes effect), the active
+pairing or valid combined group directly—before opening the existing
+extra-session proposal editor. It requires active tutoring access and at least
+one eligible active pairing or published source in the active term. Selecting
 the source neither submits a proposal nor changes a recurring assignment; the
-existing 45-minute, agreement, version and conflict rules still govern submission.
+existing 45-minute, agreement, version/roster, term-bound, refresh-boundary, and
+conflict rules still govern submission. Pairing-backed extra proposals anchor
+their negotiation on a non-scheduled `extra-source:` `EXTRA` plan (projected as
+`EXTRA_SOURCE` only for open request cards and excluded from Upcoming, History,
+All, and ICS feeds) and materialize a standard `EXTRA` plan and `SCHEDULED`
+cohort once agreed.
 An unavailable source leaves the action disabled; Pairings remains directly available in the workspace tabs.
 The picker displays the current primary pairing's localized weekly slot rather
 than the source occurrence's date for ordinary extra-session sources. A moved or
@@ -259,7 +268,16 @@ at zero for compatibility and never contains the publisher's global count.
 
 The source term's persisted `SCHEDULED` official refresh is an exact end boundary:
 new lessons must finish at or before `executeAt`. The earlier term date bound
-still applies. Moving or cancelling the refresh can restore eligible future
+still applies. Admins and Heads can also define or clear the active quarter's
+inclusive end date (`Term.endDate`) independently of refreshes through
+`program.setPeriodEndDate` (Coordinators submit a reviewable proposal); term
+date bounds are stored as UTC midnight calendar dates and read via
+`termDateKey()` across all time zones. Saving a quarter end date does not
+trigger, reschedule, or cancel a refresh: it bounds regular publication,
+closes open pending requests scheduled past the new end date as `STALE`, and
+restricts **Add Extra Session** (both pairing-backed and cohort-backed) to
+dates on or before that end date while at least one future 45-minute slot
+remains. Moving or cancelling the refresh can restore eligible future
 commitments; started lessons and recorded attendance retain their evidence.
 Blocked, failed, cancelled and completed schedules do not impose a future cutoff;
 actual refresh continues to own term activation and participation changes.
