@@ -1,12 +1,12 @@
 import { z } from "zod";
 import {
   attendanceCorrectionInput,
+  attendanceCorrectionReview,
   correctAttendance,
   planAttendanceAutoCardReconciliation,
   resolveActivePairingCoTuteeIds,
 } from "~/server/corrections/attendance";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
-import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { executionParticipantId } from "~/server/participant-execution";
 import { getFeatures } from "~/server/program/features";
 import { getProgramTimingSettings } from "~/server/program/timing-settings-reader";
@@ -380,6 +380,14 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
       blockers.push(
         "Attendance ownership, merge structure, roster, period or original scheduling association changed.",
       );
+    const review = await attendanceCorrectionReview(
+      tx,
+      current.primary,
+      current.sessions,
+      current.primaryCohortId,
+      saved.input,
+    );
+    if (review.blocker) blockers.push(review.blocker);
     const restorationEvidence = [];
     for (const participant of current.participants) {
       const before = saved.participants.find(
@@ -477,6 +485,7 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
           nextTuteeStatus: desired.status,
           disciplineEnabled: current.features.DISCIPLINE,
           beforeSessions: current.sessions,
+          releasingSubmissionHold: review.releasingSubmissionHold,
           excusedAbsencesPerRedCard:
             current.timing.tuteeExcusedAbsencesPerRedCard,
           otherEffectiveExcusedCount,
@@ -639,9 +648,8 @@ export const attendanceCheckpointAdapter: CheckpointAdapter = {
         reason: reason.slice(0, 1000),
       },
       actor,
+      { refreshPatrol: true },
     );
-    // A compensation is fresh evidence review even when its date/roster match.
-    await reconsiderSessionFlag(tx, current.primary.id);
     return {
       sessionId: current.primary.id,
       mergedSessionIds: current.sessions.map((row) => row.id),

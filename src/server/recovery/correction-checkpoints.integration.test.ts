@@ -392,6 +392,82 @@ it("card preview reflects the current discipline feature instead of advertising 
   expect(await db.recoveryReceipt.count()).toBe(0);
 });
 
+it("previews the imported warning that blocks a time correction", async () => {
+  const session = await attendance();
+  const checkpoint = await captureRecoveryCheckpoint(
+    db,
+    { adapter: "ATTENDANCE", sourceId: session.id },
+    actor,
+  );
+  await db.session.update({
+    where: { id: session.id },
+    data: { endMin: 1080, durationMin: 180, shFactor: 0, shCount: 0 },
+  });
+  const flag = await db.sessionFlag.create({
+    data: {
+      sessionId: session.id,
+      tutorId: session.tutorId,
+      expected: -1,
+      observed: -1,
+    },
+  });
+  await db.importedRecordProvenance.create({
+    data: { entity: "SessionFlag", recordId: flag.id },
+  });
+  const plan = await inspectRecoveryCheckpoint(db, checkpoint);
+  expect(plan.blockers).toContain(
+    "Review the imported attendance warning before correcting this session.",
+  );
+});
+
+it("recovering a comment edit preserves the submission warning and zero credit", async () => {
+  const session = await attendance();
+  const original = await db.session.update({
+    where: { id: session.id },
+    data: {
+      shFactor: 0,
+      shCount: 0,
+      flags: {
+        create: { tutorId: session.tutorId, expected: -1, observed: -1 },
+      },
+    },
+  });
+  await correctAttendance(
+    db,
+    {
+      ...original,
+      expectedUpdatedAt: original.updatedAt,
+      comments: "Updated comment",
+      reason: "Clarify notes",
+      tutees: [{ tuteeId: "learner", status: "PRESENT", absenceReason: null }],
+    },
+    actor,
+  );
+  const read = () =>
+    db.session.findUniqueOrThrow({
+      where: { id: original.id },
+      include: { flags: true },
+    });
+  expect(await read()).toMatchObject({
+    shCount: 0,
+    flags: [{ state: "PENDING" }],
+  });
+  const checkpoint = await db.recoveryCheckpoint.findFirstOrThrow({
+    where: { adapter: "ATTENDANCE" },
+  });
+  const plan = await inspectRecoveryCheckpoint(db, {
+    checkpointId: checkpoint.id,
+  });
+  expect(plan.blockers).toEqual([]);
+  await applyRecoveryCheckpoint(db, intent(plan), actor);
+  expect(await read()).toMatchObject({
+    comments: original.comments,
+    shCount: 0,
+    shFactor: 0,
+    flags: [{ state: "PENDING" }],
+  });
+});
+
 it("ordinary attendance correction captures before-state atomically and recovery recomputes merged credit", async () => {
   const original = await attendance();
   await db.session.create({

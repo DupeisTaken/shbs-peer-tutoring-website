@@ -2428,7 +2428,7 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
     );
   });
 
-  it("planAutoAbsenceCardReconciliation suppresses AUTO cards on TUTOR_ABSENT, preserves INVALID cards, handles TUTOR_ABSENT->held transitions, and is block-order invariant (#1040)", () => {
+  it("AUTO absence cards respect tutor status, prior judgments and deferred issuance across merged block permutations (#1040, #1513)", () => {
     const tutorStatusArb = fc.constantFrom<SessionTutorStatus>(
       "PRESENT",
       "RESCHEDULED",
@@ -2469,6 +2469,7 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
         tutorStatusArb,
         tuteeStatusArb,
         fc.boolean(),
+        fc.boolean(),
         fc.array(priorSessionArb, { minLength: 1, maxLength: 4 }),
         fc.array(fc.integer({ min: 0, max: 1000 }), {
           minLength: 6,
@@ -2479,6 +2480,7 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
           nextTutorStatus,
           nextTuteeStatus,
           disciplineEnabled,
+          releasingSubmissionHold,
           beforeSessions,
           permKeys,
         ) => {
@@ -2487,6 +2489,7 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
             nextTutorStatus,
             nextTuteeStatus,
             disciplineEnabled,
+            releasingSubmissionHold,
             beforeSessions,
           });
           const permutedPlan = planAutoAbsenceCardReconciliation({
@@ -2494,6 +2497,7 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
             nextTutorStatus,
             nextTuteeStatus,
             disciplineEnabled,
+            releasingSubmissionHold,
             beforeSessions: permuteWithKeys(beforeSessions, permKeys),
           });
           expect([...permutedPlan.invalidateIds].sort()).toEqual(
@@ -2551,8 +2555,14 @@ describe("Cluster 5: Discipline card escalation (8561a93ce)", () => {
                 c.source === "AUTO" &&
                 c.reviewStatus === "VALID",
             );
+            const hadAutoJudgment = allCards.some(
+              (c) => c.tuteeId === tuteeId && c.source === "AUTO",
+            );
             expect(plan.createCard).toBe(
-              disciplineEnabled && !hadHeldUnexcused && !hasValidAuto,
+              disciplineEnabled &&
+                (releasingSubmissionHold
+                  ? !hadAutoJudgment
+                  : !hadHeldUnexcused && !hasValidAuto),
             );
           }
         },

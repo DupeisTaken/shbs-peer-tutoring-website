@@ -1066,3 +1066,419 @@ it("stores 00:00–00:00 for tutor-absent and all-tutees-absent sessions without
     shCount: 1.5,
   });
 });
+
+const longAttendance = {
+  pairingId,
+  date,
+  tutorStatus: "PRESENT" as const,
+  tutees: [{ tuteeId, status: "PRESENT" as const }],
+  startMin: 900,
+  endMin: 1080,
+  online: true,
+  comments: "Held online for three hours",
+  ratingPreparedness: 4,
+  ratingParticipation: 4,
+  ratingUnderstanding: 4,
+  ratingBehavior: 4,
+  ratingProgress: 4,
+};
+
+async function savedCorrection(id: string) {
+  const saved = await db.session.findUniqueOrThrow({
+    where: { id },
+    include: { tutees: true },
+  });
+  return {
+    id,
+    expectedUpdatedAt: saved.updatedAt,
+    reason: "Correct the submitted record",
+    date: saved.date,
+    startMin: saved.startMin,
+    endMin: saved.endMin,
+    tutorStatus: saved.tutorStatus,
+    tutorAbsentReason: saved.tutorAbsentReason,
+    comments: saved.comments,
+    online: saved.online,
+    actualRoomId: saved.actualRoomId,
+    ratingPreparedness: saved.ratingPreparedness,
+    ratingParticipation: saved.ratingParticipation,
+    ratingUnderstanding: saved.ratingUnderstanding,
+    ratingBehavior: saved.ratingBehavior,
+    ratingProgress: saved.ratingProgress,
+    tutees: saved.tutees.map(({ tuteeId, status, absenceReason }) => ({
+      tuteeId,
+      status,
+      absenceReason,
+    })),
+  };
+}
+
+it.each([false, true])(
+  "comment and rating corrections keep the submission hold until dismissal (merged %s)",
+  async (merged) => {
+    const { id } = await caller("TUTOR").tutor.submitAttendance(longAttendance);
+    if (merged) {
+      await db.session.update({ where: { id }, data: { mergeGroupId: id } });
+      await db.session.create({
+        data: {
+          ...sessionData("sibling", 900, 1080, otherSlotId),
+          mergeGroupId: id,
+          shCount: 0,
+          shFactor: 0,
+        },
+      });
+    }
+    const flag = await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: id },
+    });
+    expect(flag.state).toBe("PENDING");
+    for (const change of [
+      { comments: "Edited comment" },
+      { ratingProgress: 5 },
+    ]) {
+      await caller().corrections.correctAttendance({
+        ...(await savedCorrection(id)),
+        id: merged ? "sibling" : id,
+        ...change,
+      });
+      expect(await db.sessionFlag.findMany()).toEqual([flag]);
+      for (const row of await db.session.findMany()) {
+        expect(row).toMatchObject({ ...change, shCount: 0, shFactor: 0 });
+      }
+    }
+    const dismiss = () =>
+      caller().admin.decideSessionFlag({ flagId: flag.id, action: "DISMISS" });
+    await dismiss();
+    await expect(dismiss()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    for (const row of await db.session.findMany()) {
+      expect(row.shCount).toBe(row.id === id ? 6 : 0);
+      expect(row.shFactor).toBe(row.id === id ? 2 : 0);
+    }
+  },
+);
+
+it("a catalogue edit preserves a submission penalty and its audit history", async () => {
+  const { id } = await caller("TUTOR").tutor.submitAttendance(longAttendance);
+  const { id: flagId } = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: id },
+  });
+  await caller().admin.decideSessionFlag({
+    flagId,
+    action: "PENALIZE",
+    note: "Reviewed submission",
+  });
+  const before = await snapshot();
+  await editSlot();
+  await caller().corrections.correctAttendance({
+    ...(await savedCorrection(id)),
+    comments: "Clarified comment",
+  });
+  const after = await snapshot();
+  expect(after.flags).toEqual(before.flags);
+  expect(after.adjustments).toEqual(before.adjustments);
+  expect(after.sessions).toMatchObject([
+    { endMin: 990, shFactor: 0, shCount: 0 },
+  ]);
+  const audit = await db.auditLog.findFirstOrThrow({
+    where: { entity: "TimeSlot", entityId: slotId },
+  });
+  expect(audit.details).toMatchObject({ removedFlagAdjustments: [] });
+});
+
+it("rolls back a credit release when an imported warning cannot be cleared", async () => {
+  const { id } = await caller("TUTOR").tutor.submitAttendance(longAttendance);
+  const { id: recordId } = await db.sessionFlag.findUniqueOrThrow({
+    where: { sessionId: id },
+  });
+  await db.importedRecordProvenance.create({
+    data: { entity: "SessionFlag", recordId },
+  });
+  const before = await snapshot();
+  await expect(editSlot()).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await snapshot()).toEqual(before);
+  await expect(
+    caller().corrections.correctAttendance({
+      ...(await savedCorrection(id)),
+      endMin: 960,
+    }),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  expect(await snapshot()).toEqual(before);
+});
+
+it.each(["clean", "correct", "dismiss"] as const)(
+  "an unexcused no-show receives exactly one automatic card after %s",
+  async (outcome) => {
+    if (outcome !== "clean") await session();
+    const { id } = await caller("TUTOR").tutor.submitAttendance({
+      pairingId,
+      date,
+      tutorStatus: "PRESENT",
+      tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+      comments: "Student no-show",
+    });
+    const cards = () =>
+      db.disciplinaryCard.findMany({
+        where: { sessionId: id, tuteeId, source: "AUTO" },
+      });
+    if (outcome !== "clean") {
+      const flag = await db.sessionFlag.findUniqueOrThrow({
+        where: { sessionId: id },
+        include: { session: true },
+      });
+      expect(flag).toMatchObject({
+        state: "PENDING",
+        expected: -1,
+        session: { shCount: 0, shFactor: 0 },
+      });
+      expect(await cards()).toEqual([]);
+      if (outcome === "correct") {
+        await expect(
+          caller().corrections.correctAttendance({
+            ...(await savedCorrection(id)),
+            tutorStatus: "RESCHEDULED",
+          }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(
+          await db.sessionFlag.findUnique({ where: { sessionId: id } }),
+        ).toMatchObject({ id: flag.id, state: "PENDING" });
+        expect(await cards()).toEqual([]);
+        await caller().corrections.correctAttendance({
+          ...(await savedCorrection(id)),
+          date: new Date("2026-01-12T00:00:00Z"),
+        });
+        expect(await db.sessionFlag.count()).toBe(0);
+      } else {
+        await caller().admin.decideSessionFlag({
+          flagId: flag.id,
+          action: "DISMISS",
+        });
+      }
+    }
+    expect(await db.session.findUniqueOrThrow({ where: { id } })).toMatchObject(
+      { shCount: 1, shFactor: 1 },
+    );
+    const issued = await cards();
+    expect(issued).toMatchObject([{ color: "RED", reviewStatus: "VALID" }]);
+    await caller().corrections.correctAttendance({
+      ...(await savedCorrection(id)),
+      comments: "Rechecked",
+    });
+    expect(await cards()).toEqual(issued);
+  },
+);
+
+it.each(["PRESENT", "UNEXCUSED_ABSENT"] as const)(
+  "an imported sibling warning checks the whole roster for slot-based credit (primary learner %s)",
+  async (status) => {
+    const other = await db.tutee.create({
+      data: { englishName: "Second learner", status: "ACTIVE" },
+    });
+    const block = { mergeGroupId: "primary", shFactor: 0, shCount: 0 };
+    await db.session.create({
+      data: {
+        ...sessionData("primary", 0, 0, otherSlotId),
+        ...block,
+        tutees: { create: { tuteeId: other.id, status } },
+      },
+    });
+    await db.session.create({
+      data: {
+        ...sessionData("sibling", 0, 0),
+        ...block,
+        tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+        flags: { create: { tutorId, expected: -1, observed: -1 } },
+      },
+    });
+    await db.importedRecordProvenance.create({
+      data: { entity: "Session", recordId: "sibling" },
+    });
+    const before = await snapshot();
+    if (status === "UNEXCUSED_ABSENT") {
+      await expect(editSlot()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await snapshot()).toEqual(before);
+    } else {
+      await expect(editSlot()).resolves.toMatchObject({ updatedSessions: 0 });
+      expect((await snapshot()).flags).toEqual(before.flags);
+    }
+  },
+);
+
+it.each(["future-only", "imported"] as const)(
+  "a %s edit cannot change pending no-show credit behind a preserved warning",
+  async (mode) => {
+    await session();
+    const { id } = await caller("TUTOR").tutor.submitAttendance({
+      pairingId,
+      date,
+      tutorStatus: "PRESENT",
+      tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+      comments: "Duplicate no-show",
+    });
+    if (mode === "imported")
+      await db.importedRecordProvenance.create({
+        data: { entity: "Session", recordId: id },
+      });
+    const before = await snapshot();
+    const change = (endMin: number) =>
+      caller().admin.updateTimeSlot({
+        id: slotId,
+        label: "Updated slot",
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin,
+        active: true,
+        preserveHistory: mode === "future-only",
+      });
+    await expect(change(990)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await snapshot()).toEqual(before);
+    // The existing approval remains valid when rounding leaves credit unchanged.
+    await change(965);
+    expect(await db.sessionFlag.findMany()).toEqual(before.flags);
+    await caller().admin.decideSessionFlag({
+      flagId: before.flags[0]!.id,
+      action: "DISMISS",
+    });
+    expect(await db.session.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      shCount: 1,
+    });
+    await change(990);
+  },
+);
+
+it.each([
+  { endMin: 990, leaked: false, restored: 1.5 },
+  { endMin: 965, leaked: true, restored: 1 },
+])(
+  "a slot ending at $endMin renews the zero-window no-show hold, including rounded credit",
+  async ({ endMin, leaked, restored }) => {
+    await session();
+    const { id } = await caller("TUTOR").tutor.submitAttendance({
+      pairingId,
+      date,
+      tutorStatus: "PRESENT",
+      tutees: [{ tuteeId, status: "UNEXCUSED_ABSENT" }],
+      comments: "Duplicate no-show",
+    });
+    const old = await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: id },
+    });
+    if (leaked)
+      await db.session.update({
+        where: { id },
+        data: { shFactor: 1, shCount: 1 },
+      });
+    await editSlot(900, endMin);
+    const read = () =>
+      db.session.findUniqueOrThrow({
+        where: { id },
+        include: { flags: true, cards: true },
+      });
+    const held = await read();
+    expect(held).toMatchObject({
+      startMin: 0,
+      endMin: 0,
+      shFactor: 0,
+      shCount: 0,
+      flags: [
+        {
+          state: "PENDING",
+          createdAt: old.createdAt,
+          decisionNote: old.decisionNote,
+        },
+      ],
+      cards: [],
+    });
+    const dismiss = (flagId: string) =>
+      caller().admin.decideSessionFlag({ flagId, action: "DISMISS" });
+    await expect(dismiss(old.id)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(await read()).toEqual(held);
+    await dismiss(held.flags[0]!.id);
+    expect(await read()).toMatchObject({
+      shFactor: 1,
+      shCount: restored,
+      cards: [{ source: "AUTO", reviewStatus: "VALID" }],
+    });
+  },
+);
+
+it.each([
+  { durationMin: 90, endMin: 990, restoredHours: 3 },
+  { durationMin: 150, endMin: 1050, restoredHours: 5 },
+])(
+  "a catalogue edit to $durationMin minutes keeps a pending duration warning actionable and restores credit only on dismissal",
+  async ({ durationMin, endMin, restoredHours }) => {
+    const submitted =
+      await caller("TUTOR").tutor.submitAttendance(longAttendance);
+    const readSession = () =>
+      db.session.findUniqueOrThrow({ where: { id: submitted.id } });
+    expect(await readSession()).toMatchObject({
+      timeSlotId: slotId,
+      startMin: 900,
+      endMin: 1080,
+      durationMin: 180,
+      shFactor: 0,
+      shCount: 0,
+    });
+    const flag = await db.sessionFlag.findUniqueOrThrow({
+      where: { sessionId: submitted.id },
+    });
+    expect(flag).toMatchObject({
+      state: "PENDING",
+      expected: -1,
+      observed: -1,
+    });
+    expect(flag.decisionNote).toContain("unusually long session duration");
+
+    expect(await editSlot(900, endMin)).toMatchObject({ updatedSessions: 1 });
+    expect(await readSession()).toMatchObject({
+      startMin: 900,
+      endMin,
+      durationMin,
+      shFactor: 0,
+      shCount: 0,
+    });
+
+    const admin = caller().admin;
+    const queue = await admin.sessionFlags();
+    expect(queue).toMatchObject([
+      {
+        state: "PENDING",
+        expected: -1,
+        observed: -1,
+        decisionNote: flag.decisionNote,
+        startMin: 900,
+        endMin,
+      },
+    ]);
+
+    const flagId = queue[0]!.id;
+    expect(flagId).not.toBe(flag.id);
+    await expect(
+      admin.decideSessionFlag({ flagId: flag.id, action: "DISMISS" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await readSession()).toMatchObject({ shCount: 0, shFactor: 0 });
+    const dismiss = () =>
+      admin.decideSessionFlag({ flagId, action: "DISMISS" });
+    await dismiss();
+    expect(await admin.sessionFlags()).toEqual([]);
+    expect(await admin.sessionFlags({ state: "DISMISSED" })).toMatchObject([
+      { id: flagId, state: "DISMISSED" },
+    ]);
+    const approved = await readSession();
+    expect(approved).toMatchObject({
+      startMin: 900,
+      endMin,
+      durationMin,
+      shFactor: 2,
+      shCount: restoredHours,
+    });
+
+    await expect(dismiss()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await readSession()).toEqual(approved);
+    expect(await db.serviceHourAdjustment.count({ where: { tutorId } })).toBe(
+      0,
+    );
+  },
+);

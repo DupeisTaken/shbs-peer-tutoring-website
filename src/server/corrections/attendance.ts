@@ -15,6 +15,7 @@ import {
   type TuteeAttendanceStatus,
 } from "~/lib/service-hours";
 import {
+  holdsSubmissionCredit,
   isNoActualSession,
   resolvePlannedSessionDurationMin,
 } from "~/lib/attendance-submission";
@@ -29,7 +30,7 @@ import {
   type DomainDb,
   type TransactionDb,
 } from "~/server/transactions";
-import { reconsiderSessionFlag } from "~/server/crew/flags";
+import { frozenFlagEvidence, reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockAttendanceSchedule } from "~/server/attendance-schedule-lock";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { syncPunishmentRemoval } from "~/server/discipline/removal";
@@ -204,6 +205,7 @@ export function planAutoAbsenceCardReconciliation(args: {
   nextTuteeStatus: TuteeAttendanceStatus;
   disciplineEnabled: boolean;
   beforeSessions: readonly PriorBlockSessionSnapshot[];
+  releasingSubmissionHold?: boolean;
 }): AutoAbsenceCardPlan {
   const {
     tuteeId,
@@ -240,11 +242,12 @@ export function planAutoAbsenceCardReconciliation(args: {
     (c) => c.reviewStatus === "VALID",
   );
 
-  return {
-    invalidateIds: [],
-    createCard:
-      disciplineEnabled && !wasPreviouslyCardableUnexcused && !hasValidAutoCard,
-  };
+  // An overlap can defer issuance even though the absence was already
+  // recorded. Like dismissal, catch up only if no AUTO judgment exists.
+  const shouldIssue = args.releasingSubmissionHold
+    ? oldAutoCards.length === 0
+    : !wasPreviouslyCardableUnexcused && !hasValidAutoCard;
+  return { invalidateIds: [], createCard: disciplineEnabled && shouldIssue };
 }
 
 /** Pure combined reconciliation plan for one tutee's session-linked unexcused AUTO
@@ -256,6 +259,7 @@ export function planAttendanceAutoCardReconciliation(args: {
   nextTuteeStatus: TuteeAttendanceStatus;
   disciplineEnabled: boolean;
   beforeSessions: readonly PriorBlockSessionSnapshot[];
+  releasingSubmissionHold?: boolean;
   excusedAbsencesPerRedCard: number;
   otherEffectiveExcusedCount: number;
   validAutoExcuseCards: readonly ValidAutoExcuseCardSnapshot[];
@@ -269,6 +273,7 @@ export function planAttendanceAutoCardReconciliation(args: {
     nextTuteeStatus: args.nextTuteeStatus,
     disciplineEnabled: args.disciplineEnabled,
     beforeSessions: args.beforeSessions,
+    releasingSubmissionHold: args.releasingSubmissionHold,
   });
 
   const wasEffectivelyExcused = args.beforeSessions.some(
@@ -457,6 +462,75 @@ async function resolveCohortExcuseIdForTutee(
   return excuse?.id ?? null;
 }
 
+/** Recovery previews and the writer must agree on whether a correction can
+ * release a warning. A fresh patrol comparison alone never approves it. */
+export async function attendanceCorrectionReview(
+  tx: TransactionDb,
+  primary: AttendanceEvidenceSnapshot & {
+    id: string;
+    mergeGroupId: string | null;
+    tutorId: string;
+    flags: readonly {
+      id: string;
+      state: string;
+      expected: number;
+      observed: number;
+    }[];
+  },
+  before: readonly {
+    id: string;
+    pairingId: string | null;
+    tutees: readonly AttendanceTuteeStatusSnapshot[];
+  }[],
+  primaryCohortId: string | null,
+  next: AttendanceEvidenceSnapshot & {
+    tutees: readonly AttendanceTuteeStatusSnapshot[];
+  },
+) {
+  const evidenceChanged = attendanceEvidenceChanged({
+    primary,
+    beforeSessions: before,
+    next,
+  });
+  const hold = primary.flags.find(holdsSubmissionCredit);
+  const releasingSubmissionHold = !!hold && evidenceChanged;
+  const timeChanged =
+    primary.date.getTime() !== next.date.getTime() ||
+    primary.startMin !== next.startMin ||
+    primary.endMin !== next.endMin;
+  let blocker: string | null = null;
+  // Existing overlaps may be annotated, but even an unchanged window must
+  // be checked before crediting a held block or issuing a deferred card.
+  if (timeChanged || releasingSubmissionHold) {
+    const where = buildAttendanceCorrectionOverlapWhere({
+      tutorId: primary.tutorId,
+      excludeSessionIds: before.map((session) => session.id),
+      date: next.date,
+      dateChanged:
+        primary.date.toISOString().slice(0, 10) !==
+        next.date.toISOString().slice(0, 10),
+      startMin: next.startMin,
+      endMin: next.endMin,
+      pairingIds: [
+        ...new Set(before.flatMap((s) => (s.pairingId ? [s.pairingId] : []))),
+      ],
+      planningCohortId: primaryCohortId,
+    });
+    if (where && (await tx.session.findFirst({ where, select: { id: true } })))
+      blocker =
+        "This correction overlaps another saved attendance block for the tutor.";
+    else if (hold && (await frozenFlagEvidence(tx, primary, hold)))
+      blocker =
+        "Review the imported attendance warning before correcting this session.";
+  }
+  return {
+    evidenceChanged,
+    releasingSubmissionHold,
+    creditPrimary: !hold || evidenceChanged,
+    blocker,
+  };
+}
+
 /** Shared correction writer: caller supplies current management authority; this
  * service retains schedule/merge locks, exact roster validation and derived effects.
  * Recovery uses a newly reviewed correction, never stored hour/card balances. */
@@ -464,6 +538,7 @@ export async function correctAttendance(
   db: DomainDb,
   raw: z.input<typeof attendanceCorrectionInput>,
   actor: { id: string; name?: string | null },
+  options?: { refreshPatrol: boolean },
 ) {
   const input = attendanceCorrectionInput.parse(raw);
   return inTransaction(db, async (tx) => {
@@ -591,64 +666,10 @@ export async function correctAttendance(
       tuteeStatuses: tutees.map((t) => t.status),
       plannedDurationMin,
     });
-    const evidenceChanged = attendanceEvidenceChanged({
-      primary,
-      beforeSessions: before,
-      next: {
-        date: input.date,
-        startMin: input.startMin,
-        endMin: input.endMin,
-        tutorStatus: input.tutorStatus,
-        online: input.online,
-        actualRoomId: input.actualRoomId,
-        tutees,
-      },
-    });
-    const dateChanged =
-      primary.date.toISOString().slice(0, 10) !==
-      input.date.toISOString().slice(0, 10);
-    const timeChanged =
-      primary.date.getTime() !== input.date.getTime() ||
-      primary.startMin !== input.startMin ||
-      primary.endMin !== input.endMin;
     const primaryCohortId =
       primary.planningCohortId ??
       before.find((session) => session.planningCohortId)?.planningCohortId ??
       null;
-    const blockPairingIds = [
-      ...new Set(
-        before
-          .map((session) => session.pairingId)
-          .filter((id): id is string => Boolean(id)),
-      ),
-    ];
-    // Preserve the ability to correct old overlapping data without moving its window;
-    // new overlaps (including symmetric 00:00–00:00 same-pairing collisions) need the
-    // existing block corrected rather than another credit.
-    if (timeChanged) {
-      const overlapWhere = buildAttendanceCorrectionOverlapWhere({
-        tutorId: primary.tutorId,
-        excludeSessionIds: before.map((session) => session.id),
-        date: input.date,
-        dateChanged,
-        startMin: input.startMin,
-        endMin: input.endMin,
-        pairingIds: blockPairingIds,
-        planningCohortId: primaryCohortId,
-      });
-      const overlap = overlapWhere
-        ? await tx.session.findFirst({
-            where: overlapWhere,
-            select: { id: true },
-          })
-        : null;
-      if (overlap)
-        throw new TRPCError({
-          code: "CONFLICT",
-          message:
-            "This correction overlaps another saved attendance block for the tutor.",
-        });
-    }
     const lockTutees = new Set([...roster, ...prelocked.tuteeIds]);
     if (typeof tx.participantConsolidation?.findUnique === "function") {
       for (const tuteeId of roster) {
@@ -664,6 +685,15 @@ export async function correctAttendance(
     }
     await lockTuteeReviewsInOrder(tx, [...lockTutees]);
     await lockEntity(tx, `session-flag:${primaryId}`);
+    const review = await attendanceCorrectionReview(
+      tx,
+      primary,
+      before,
+      primaryCohortId,
+      input,
+    );
+    if (review.blocker)
+      throw new TRPCError({ code: "CONFLICT", message: review.blocker });
     const { withAutomaticRecoveryCheckpoint } =
       await import("~/server/recovery/checkpoint");
     return withAutomaticRecoveryCheckpoint(
@@ -682,8 +712,10 @@ export async function correctAttendance(
                   ? raw.tutorAbsentReason
                   : null,
               ...computed,
-              shFactor: s.id === primaryId ? computed.shFactor : 0,
-              shCount: s.id === primaryId ? computed.shCount : 0,
+              shFactor:
+                s.id === primaryId && review.creditPrimary ? computed.shFactor : 0,
+              shCount:
+                s.id === primaryId && review.creditPrimary ? computed.shCount : 0,
             },
           });
           for (const tt of s.tutees) {
@@ -761,6 +793,7 @@ export async function correctAttendance(
             nextTuteeStatus: tt.status,
             disciplineEnabled: features.DISCIPLINE,
             beforeSessions: before,
+            releasingSubmissionHold: review.releasingSubmissionHold,
           });
           // Keep issued cards as historical evidence, but withdraw non-INVALID AUTO
           // absence cards when the absence was corrected or the tutor was absent.
@@ -818,7 +851,9 @@ export async function correctAttendance(
             prelockedProfiles: true,
           });
         }
-        if (evidenceChanged) await reconsiderSessionFlag(tx, primaryId);
+        if (review.evidenceChanged) await reconsiderSessionFlag(tx, primaryId);
+        else if (options?.refreshPatrol)
+          await reconsiderSessionFlag(tx, primaryId, { source: "patrol" });
         const scopedActor = auditActorScope.getStore();
         const actorName =
           liveActor.name !== undefined || liveActor.username !== undefined

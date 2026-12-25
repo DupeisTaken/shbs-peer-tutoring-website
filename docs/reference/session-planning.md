@@ -738,8 +738,25 @@ headcount comparison. If that comparison finds an undercount, the dismissed
 warning is replaced by a new `PENDING` Crew flag with a new id, so a repeated
 dismiss of the old flag cannot close it. Patrol corrections reconsider only
 in-person sessions whose window (±15 minutes) overlaps an old or new
-observation. They never delete or reset submission-warning flags or their
-deductions; only explicit attendance corrections clear those. Extra and rescheduled
+observation. Neither patrol corrections nor catalogue time changes clear
+submission warnings or their deductions. Editing only notes or ratings leaves
+the hold intact, including on merged blocks. A changed catalogue window
+renews a pending warning's ID while keeping its reasons and queue age, so a
+stale decision cannot approve different hours. This includes a no-show whose
+window stays at midnight but whose baseline credit uses the slot duration.
+If a native block has a frozen imported pending warning, the slot change rolls
+back because the warning cannot be renewed. For future-only edits and imported
+blocks, resolve pending legacy no-show warnings before changing the rounded
+credit they would award. Preserved history cannot renew those decisions.
+Dismissal uses the latest saved
+window and credits only the primary row. Restoring a checkpoint follows the
+same evidence rule, even when refreshing the patrol comparison. A correction
+that changes attendance evidence must clear any overlap before releasing the
+hold. It then clears the warning, recalculates
+credit and catches up on withheld automatic absence cards under the same policy
+as dismissal. Any prior automatic card for that learner in the block, including
+a manually invalidated one, prevents duplicate issuance on release.
+Extra and rescheduled
 provenance still comes from planning, while tutor/tutee attendance outcomes
 remain explicit. A cohort-based immutable receipt still prevents changed clocks
 from earning a second credit on an already-recorded cohort; exact retries replay

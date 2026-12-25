@@ -436,6 +436,8 @@ The reviewed slot and active state are visible with any required approval receip
 
 Edit defaults to Preserve past attendance and completed periods. Linked current assignments follow the new timetable without rewriting recorded attendance or hours. Separately agreed sessions and pending offers still keep their conflict protection. Uncheck this option only when deliberately correcting linked historical attendance.
 
+If a pending no-show or imported warning blocks the edit, review it in Attendance Flags first. A slot change can affect the hours a no-show would earn even when past attendance is preserved.
+
 ### Troubleshooting
 
 - **The form or list cannot reload** Keep the draft open and use Retry for the required read. If the source changed, use explicit Reload and reread the values. Do not create a near-duplicate slot to bypass the error.
@@ -689,6 +691,8 @@ Open: `/admin/session-flags`
 The reviewed flag has a recorded outcome, restored hours when a submission-warning flag is dismissed, and each evidence source retains its own correction trail.
 
 ### How it works
+
+Changing only comments, ratings or a catalogue time slot keeps the submission warning open and hours at zero. After a slot edit, reopen the warning to review the updated time. Dismiss as Valid or a correction that resolves the overlap recalculates hours and issues any automatic absence card still due. Cards staff invalidated stay invalid.
 
 A patrol observation is supporting evidence, not an automatic verdict. Submission-warning flags hold service hours at 0 for warned held submissions of at least 5 minutes and for non-held 00:00–00:00 records (such as an unexcused no-show) with non-time warnings until staff decide them (dismissing restores computed hours; held sessions shorter than 5 minutes do not trigger review warnings). Correcting observations can reconsider related flags/deductions while preserving saved patrol hours; it does not re-award Crew credit.
 

@@ -1204,6 +1204,46 @@ describe("correctAttendance excuse auto-red-card reconciliation (#1362)", () => 
     expect(maybeAwardExcuseRedCardMock).not.toHaveBeenCalled();
   });
 
+  it("projects a deferred absence once and preserves manual invalidation across siblings", () => {
+    const input = {
+      tuteeId: "tutee-1",
+      nextTutorStatus: "PRESENT" as const,
+      nextTuteeStatus: "UNEXCUSED_ABSENT" as const,
+      disciplineEnabled: true,
+      beforeSessions: [makeSessionFixture()],
+      excusedAbsencesPerRedCard: 3,
+      otherEffectiveExcusedCount: 0,
+      validAutoExcuseCards: [],
+    };
+    expect(planAttendanceAutoCardReconciliation(input).addedRed).toBe(0);
+    const reviewed = { ...input, releasingSubmissionHold: true };
+    expect(planAttendanceAutoCardReconciliation(reviewed).addedRed).toBe(1);
+    expect(
+      planAttendanceAutoCardReconciliation({
+        ...reviewed,
+        disciplineEnabled: false,
+      }).addedRed,
+    ).toBe(0);
+    const sibling = makeSessionFixture({
+      id: "sibling",
+      cards: [
+        {
+          id: "appealed",
+          tuteeId: "tutee-1",
+          source: "AUTO",
+          reviewStatus: "INVALID",
+          reviewNote: "Appeal upheld",
+        },
+      ],
+    });
+    expect(
+      planAttendanceAutoCardReconciliation({
+        ...reviewed,
+        beforeSessions: [...input.beforeSessions, sibling],
+      }),
+    ).toMatchObject({ invalidateIds: [], addedRed: 0 });
+  });
+
   it("planAttendanceAutoCardReconciliation projects excuse revocation, unexcused swap, and post-reinstatement cap accurately", () => {
     const excusedSession = makeSessionFixture({
       tutees: [
