@@ -61,6 +61,11 @@ export function programDateKey(
   return programDateTimeInput(date, timeZone).slice(0, 10);
 }
 
+/** Date-only fields such as term bounds store their calendar label at UTC midnight. */
+export function storedCalendarDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
 export function programMinuteOfDay(
   date: Date,
   timeZone = DEFAULT_TIME_ZONE,

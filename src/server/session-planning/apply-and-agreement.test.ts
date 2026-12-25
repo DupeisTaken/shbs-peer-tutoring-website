@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainDb } from "~/server/transactions";
+import { SCHEDULING_MAINTENANCE_VERSION } from "./maintenance";
 import { renderSessionCalendar } from "~/lib/session-calendar";
 import type * as ParticipantExecutionModule from "~/server/participant-execution";
 
@@ -1844,7 +1845,7 @@ describe("finishAgreement executionPairingId resolution (#1063) & suggestSession
             {
               valid: true,
               id: "program",
-              settlementVersion: 3,
+              settlementVersion: SCHEDULING_MAINTENANCE_VERSION,
               settlementBatchActive: false,
               stateRevision: "1",
               eventIds: [],
@@ -1860,7 +1861,7 @@ describe("finishAgreement executionPairingId resolution (#1063) & suggestSession
       $executeRaw: vi.fn().mockResolvedValue(0),
       $transaction: vi.fn(async (fn: (client: unknown) => Promise<unknown>) => fn(sweepTx)),
       schedulingMaintenanceState: {
-        findUnique: vi.fn().mockResolvedValue({ id: "program", settlementVersion: 3, settlementBatchActive: false }),
+        findUnique: vi.fn().mockResolvedValue({ id: "program", settlementVersion: SCHEDULING_MAINTENANCE_VERSION, settlementBatchActive: false }),
       },
       schedulingDirtyEvent: {
         findMany: vi.fn().mockResolvedValue([]),

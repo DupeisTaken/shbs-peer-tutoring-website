@@ -200,6 +200,21 @@ publication idempotent. An initial publication does not invent ended lessons.
 Previously published, ended lessons remain available for attendance beyond the
 visible window. Existing attendance and historical durations are not rewritten.
 
+Term start and end are inclusive calendar dates stored at UTC midnight. Compare
+their UTC date labels with the lesson's program-local date. Lesson instants,
+refresh cutoffs and the current week still use the program time zone. A missing
+bound leaves that end of the term open.
+
+Maintenance rechecks ordinary future commitments outside the term even if the
+weekly schedule is unchanged. This leaves recorded attendance and explicit
+agreements intact.
+
+Both ordinary maintenance and pre-cutover publication check recorded cohorts
+by recurring pairing and original date across roster revisions. They skip a
+completed slot even before the scheduled start. If one learner has already
+met separately, only the remaining learners can receive a replacement at the
+ordinary time. Later dates use the current roster.
+
 ### End-of-week recurring schedule cutoff
 
 Changing an already-confirmed pairing's recurring time slot (`tutor.setPairingSlot`,
