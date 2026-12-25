@@ -2414,8 +2414,8 @@ export const participantArticles: HelpArticle[] = [
     ),
     explanation: [
       t(
-        "The configured response window (default 24 hours, configurable in Program Settings) begins only after essential email is accepted by the mail server; failure blocks automatic acceptance. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment; rejected extras leave the regular lesson intact.",
-        "项目配置的回应窗口（默认 24 小时，可在项目设置中调整）仅在邮件服务器接受必需邮件后开始；发送失败不会自动接受。若在较早课次开始前不足完整窗口，则需明确同意，否则提议过期。拒绝最终单人改期仅取消该日期安排；拒绝加课不会取消常规课。",
+        "Your response window (default 24 hours, configurable in Program Settings) starts when the mail server accepts your required email. Delivery failure blocks automatic acceptance. Group members may have different deadlines. You can respond while your offer is open even if another group member has reached their deadline. When a full window cannot fit before the earlier session start, explicit agreement is required or the proposal expires. Rejecting a final single-tutee reschedule cancels only that dated commitment. Rejected extras leave the regular lesson intact.",
+        "邮件服务器接受发给你的必需邮件后，你的回应窗口才开始计时（默认 24 小时，可在项目设置中调整）。发送失败不会自动接受。小组成员的截止时间可能不同。即使其他成员的回应已截止，只要你的提议仍待回应，你仍可答复。若在较早课次开始前不足完整窗口，则需明确同意，否则提议过期。拒绝最终单人改期仅取消该日期安排；拒绝加课不会取消常规课。",
       ),
       t(
         "Declined or expired extra-cancellation requests preserve the lesson. Scheduling changes do not create attendance or absence records.",
@@ -3001,8 +3001,8 @@ export const participantArticles: HelpArticle[] = [
       {
         title: t("Choose scope, time and mode", "选择范围、时间与方式"),
         body: t(
-          "Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.",
-          "可保留“包含本次辅导的所有学习伙伴”，或取消勾选后选一人。选择“线下 — 自动分配教室”或“线上”。修改起止时间时，计划时长仍保持四十五分钟。若提议时间超出常规白天时段（06:00–22:00），发送前须勾选非常规时间确认框。",
+          "Keep Include all tutees in this session checked, or uncheck it and choose one person. If some tutees are paused, Reschedule Session includes only those still scheduled. Choose Arrange exception for the paused tutees. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.",
+          "可保留“包含本次辅导的所有学习伙伴”，或取消勾选后选一人。若部分学习伙伴已暂停辅导，常规改期只包含仍有安排的学习伙伴。要为已暂停的学习伙伴提议新时间，请选择“安排例外辅导”。选择“线下 — 自动分配教室”或“线上”。修改起止时间时，计划时长仍保持四十五分钟。若提议时间超出常规白天时段（06:00–22:00），发送前须勾选非常规时间确认框。",
         ),
         screenshot: "tutor-session-plan",
       },

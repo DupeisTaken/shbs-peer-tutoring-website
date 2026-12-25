@@ -72,6 +72,10 @@ contains both scheduled and paused learners, the paused action passes
 `pausedOnly` and the server selects only its paused roster. Ordinary attendance
 and ordinary rescheduling keep their scheduled roster. Sharing a room and time
 never transfers one learner's affirmative agreement to another learner.
+The tutor's preview and submitted proposal select the same roster, including
+for **Include all tutees in this session**. Only that roster receives the offer
+and supplies learner responses. A fully paused source has only the exception
+roster, including for older clients that omit `pausedOnly`.
 
 The compact agenda previews actionable items from up to three distinct unresolved
 items across the personal sources. Items requiring action come first, most recent first; other commitments
@@ -658,6 +662,11 @@ the configured response window (`ProgramSettings.sessionResponseWindowHours`,
 default 24 hours, 1–168 hours) accepts only when the complete interval ends
 before both the original and proposed starts. Paused-date exceptions require
 affirmative acceptance.
+Group members can have different deadlines. A response checks the submitted
+version and offer under the planning lock before settling due responses. If a
+peer times out during that transaction, a still-pending member may answer the
+same open offer without waiting for the next sweep. A version changed by an
+earlier transaction still requires a fresh read.
 Short-notice requests require explicit agreement before the earlier start;
 unresolved requests expire and retain the original arrangement. Delivery failures
 remain visible and block automatic acceptance. A server outage that misses an eligible
