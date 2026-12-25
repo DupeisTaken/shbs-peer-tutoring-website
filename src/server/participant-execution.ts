@@ -3,6 +3,7 @@ import type { Prisma } from "../../generated/prisma";
 import type { DomainDb, TransactionDb } from "./transactions";
 import { z } from "zod";
 import { participantSourceRestrictions } from "./participant-source-restrictions";
+import { isExtraSourcePlan } from "~/lib/session-planning";
 
 export type ParticipantKind = "TUTOR" | "TUTEE";
 
@@ -417,7 +418,7 @@ export const executionAssignments = z.array(z.object({ sourcePairingId: z.string
 /** Revalidate the pinned execution projection, including independent later roster
  * edits. A transfer receipt is not a blanket exception to source freshness. */
 export async function transferredPlanIsCurrent(db: DomainDb, plan: {
-  id: string; termId: string; kind?: string; term: { active: boolean };
+  id: string; termId: string; kind?: string; generationKey?: string; term: { active: boolean };
   assignments: readonly { pairingId: string; subject: string; tuteeIds: unknown }[];
   participants: readonly { id: string; tuteeId: string }[];
   continuationMembers: readonly { pairingId: string; tuteeId: string; releasedAt: Date | null }[];
@@ -449,7 +450,7 @@ export async function transferredPlanIsCurrent(db: DomainDb, plan: {
     await db.$queryRaw`SELECT "pairingId","tuteeId" FROM "PairingTutee" WHERE "pairingId"=ANY(${pairingIds}::text[]) ORDER BY "pairingId","tuteeId" FOR SHARE`;
   }
   const targets = await db.pairing.findMany({ where: { id: { in: mappings.map((row) => row.targetPairingId) } }, include: { tutees: { where: { tutee: { status: { not: "INACTIVE" } } }, select: { tuteeId: true } } } });
-  if (!allowEndedTerm && plan.kind !== "EXTRA") {
+  if (!allowEndedTerm && (plan.kind !== "EXTRA" || isExtraSourcePlan(plan))) {
     // Live recurring plans must match the current teaching unit: standalone
     // pairings cannot be grouped, and grouped plans must cover the whole group.
     if (targets.length !== plan.assignments.length) return false;

@@ -81,6 +81,9 @@ type FingerprintRow = {
   refreshCount: bigint;
   refreshMaxUpdatedAt: Date | null;
   refreshVersionSum: bigint;
+  activeTermId: string | null;
+  activeTermStartDate: Date | null;
+  activeTermEndDate: Date | null;
   roomCount: bigint;
   roomHashSum: bigint;
   pairingCount: bigint;
@@ -381,6 +384,16 @@ export async function readSchedulePollFingerprint(
         COALESCE(SUM(sr.version), 0)::bigint AS "refreshVersionSum"
       FROM "ScheduledProgramRefresh" sr
     ),
+    active_term AS (
+      SELECT
+        t.id AS "activeTermId",
+        t."startDate" AS "activeTermStartDate",
+        t."endDate" AS "activeTermEndDate"
+      FROM "Term" t
+      WHERE t.active = true
+      ORDER BY t."createdAt" DESC
+      LIMIT 1
+    ),
     room_agg AS (
       SELECT
         COUNT(*)::bigint AS "roomCount",
@@ -393,9 +406,19 @@ export async function readSchedulePollFingerprint(
         CASE WHEN ${includeRecurring} THEN COALESCE(SUM(p."roomVersion"), 0)::bigint ELSE 0::bigint END AS "pairingRoomVersionSum",
         CASE WHEN ${includeRecurring} THEN COALESCE(SUM(hashtext(
           p.id || ':' || p."dayOfWeek" || ':' || p."startMin" || ':' || p."endMin" || ':' ||
-          COALESCE(p."roomId", '') || ':' || COALESCE(p."scheduleEffectiveFrom", '') || ':' || p."scheduleConfirmed"::text
+          COALESCE(p."roomId", '') || ':' || COALESCE(p."scheduleEffectiveFrom", '') || ':' || p."scheduleConfirmed"::text || ':' ||
+          COALESCE(p."groupId", '') || ':' || COALESCE(pg."primaryPairingId", '') || ':' || p.subject || ':' || t.active::text || ':' ||
+          COALESCE(t."startDate"::text, '') || ':' || COALESCE(t."endDate"::text, '') || ':' ||
+          COALESCE((
+            SELECT string_agg(pt."tuteeId" || ':' || tu."englishName", ',' ORDER BY pt."tuteeId")
+            FROM "PairingTutee" pt
+            JOIN "Tutee" tu ON tu.id = pt."tuteeId" AND tu.status <> 'INACTIVE'
+            WHERE pt."pairingId" = p.id
+          ), '')
         )::bigint), 0)::bigint ELSE 0::bigint END AS "pairingHashSum"
       FROM "Pairing" p
+      JOIN "Term" t ON t.id = p."termId"
+      LEFT JOIN "PairingGroup" pg ON pg.id = p."groupId"
       WHERE ${includeRecurring}
         AND p.id IN (
           SELECT spa."pairingId"
@@ -591,6 +614,9 @@ export async function readSchedulePollFingerprint(
       rfa."refreshCount",
       rfa."refreshMaxUpdatedAt",
       rfa."refreshVersionSum",
+      at."activeTermId",
+      at."activeTermStartDate",
+      at."activeTermEndDate",
       rma."roomCount",
       rma."roomHashSum",
       pra."pairingCount",
@@ -633,6 +659,7 @@ export async function readSchedulePollFingerprint(
     CROSS JOIN school_cal_agg sca
     CROSS JOIN program_cal_agg pca
     CROSS JOIN refresh_agg rfa
+    LEFT JOIN active_term at ON true
     CROSS JOIN room_agg rma
     CROSS JOIN pairing_agg pra
     CROSS JOIN interview_agg ia
@@ -725,6 +752,9 @@ export async function readSchedulePollFingerprint(
     row.refreshCount,
     row.refreshMaxUpdatedAt,
     row.refreshVersionSum,
+    row.activeTermId,
+    row.activeTermStartDate,
+    row.activeTermEndDate,
     row.roomCount,
     row.roomHashSum,
     ...(includeRecurring

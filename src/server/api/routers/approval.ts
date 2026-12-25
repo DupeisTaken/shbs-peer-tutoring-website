@@ -181,6 +181,7 @@ const IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "program.setSecondaryEmailBinding",
   "program.setTimeZone",
   "program.setTimingSettings",
+  "program.setPeriodEndDate",
   "program.setSignupWindow",
   "program.setFeaturePending",
   // School delivery owns namespace/account before schedule admission.
@@ -286,6 +287,7 @@ const IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
 const PERIOD_IDENTITY_APPROVAL_OPERATIONS: ReadonlySet<string> = new Set([
   "schoolHours.save",
   "program.setTimeZone",
+  "program.setPeriodEndDate",
   "program.setSignupWindow",
   "program.setFeaturePending",
   "admin.updateTutor",

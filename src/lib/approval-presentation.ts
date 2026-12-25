@@ -310,6 +310,12 @@ export function approvalPresentation(
     }
   }
 
+  if (operation === "program.setPeriodEndDate") {
+    const term = rows(evidence.term)[0];
+    facts.length = 0;
+    add("periodName", term?.name);
+  }
+
   if (operation === "program.setSignupWindow") {
     const term = rows(evidence.term)[0];
     const audience = input.audience ?? "tutee";

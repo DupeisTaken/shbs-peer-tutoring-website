@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "Si tu tutor aprueba esta justificación tardía, recibirás una tarjeta roja (1 cada {threshold} ausencias justificadas). Reprograma la sesión si puedes.",
     "excuseAfterMoreWillAwardRed": "Después de esta justificación, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja. Reprograma si puedes.",
     "excuseAfterMoreWillAwardRedIfApproved": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja. Reprograma si puedes.",
-    "excuseAfterMoreWillAwardRedAfterStart": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja."
+    "excuseAfterMoreWillAwardRedAfterStart": "Si se aprueba esta justificación tardía, {count, plural, one {# ausencia justificada más emitirá} other {# ausencias justificadas más emitirán}} una tarjeta roja.",
+    "dateAfterQuarterEnd": "Elige una fecha igual o anterior a la fecha de fin del trimestre ({date}).",
+    "extraQuarterEndHelp": "El trimestre termina el {date}: las sesiones extra deben programarse en esa fecha o antes."
   },
   "nextRecruitment": {
     "savedForTarget": "Apertura guardada para {name}.",
@@ -1439,7 +1441,9 @@
         "people": "Configuración de cuentas",
         "communication": "Configuración del despliegue",
         "access": "Funciones opcionales"
-      }
+      },
+      "periodEndDate": "Termina el {date}",
+      "periodEndDateUnset": "Sin fecha de fin"
     },
     "audit": {
       "title": "Registro de auditoría",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "Quitar periodos bloqueados en varias aulas",
         "admin_batchUpdateRoomUnavailabilities": "Actualizar periodos bloqueados en varias aulas",
         "program_setSignupContactOptions": "Cambiar métodos de contacto y ejemplos de inscripción",
-        "program_setTimingSettings": "Cambiar plazos e intervalos del programa"
+        "program_setTimingSettings": "Cambiar plazos e intervalos del programa",
+        "program_setPeriodEndDate": "Definir o borrar la fecha de fin del trimestre activo"
       },
       "decisionRequestHelp": "Aprobar y aplicar ejecuta la acción solicitada, incluso cuando esta consiste en rechazar una solicitud. Rechazar con comentarios descarta esta propuesta sin aplicar cambios. Añade una nota para explicar tu decisión.",
       "confirmPassword": "Confirma la contraseña de tu cuenta",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "Sesiones",
     "addExtra": "Añadir sesión extra",
-    "sessionsHelp": "Elige una pareja y una sesión publicada para organizar una sesión extra de 45 minutos.",
+    "sessionsHelp": "Elige una pareja activa o una sesión próxima para organizar una sesión extra de 45 minutos.",
     "openPairings": "Ver parejas",
-    "noExtraSource": "Para añadir una sesión extra se necesita una pareja activa con una sesión futura publicada.",
+    "noExtraSource": "Para añadir una sesión extra se necesita una pareja activa en el trimestre actual.",
     "upcoming": "Próximos",
     "upcomingHelp": "Tres asuntos: primero los que requieren una acción y después los próximos eventos más cercanos. Las sesiones sin asistencia registrada y las entrevistas pendientes de decisión siguen visibles.",
     "nothingUpcoming": "No hay asuntos pendientes.",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "Cargar más entrevistas",
     "moreMeetings": "Cargar más reuniones",
     "historyScope": "El historial de sesiones incluye las sesiones publicadas. Los registros de asistencia anteriores permanecen en tu historial personal.",
-    "chooseExtraHelp": "Elige la pareja y la sesión cuyos participantes deban recibir la propuesta de sesión extra.",
+    "chooseExtraHelp": "Elige la pareja o la sesión cuyos participantes deban recibir la propuesta de sesión extra.",
     "chooseSession": "Elegir sesión",
     "action": {
       "vote": "Pendiente de tu voto",
@@ -8703,7 +8708,8 @@
       "completion": "Se necesita constancia de finalización",
       "reviewMeeting": "Próxima reunión"
     },
-    "moreAttendance": "Hay más sesiones pendientes. Registra la asistencia de las sesiones cargadas para que las anteriores aparezcan en Próximos, o consúltalas en Historial."
+    "moreAttendance": "Hay más sesiones pendientes. Registra la asistencia de las sesiones cargadas para que las anteriores aparezcan en Próximos, o consúltalas en Historial.",
+    "noExtraAfterQuarterEnd": "Este trimestre terminó el {date}. Añadir sesión extra solo está disponible hasta la fecha de fin del trimestre."
   },
   "notificationPreferences": {
     "title": "Preferencias de notificaciones",
@@ -9665,5 +9671,25 @@
         "help": "Emite automáticamente 1 tarjeta roja válida cada N ausencias justificadas (0 para desactivar)."
       }
     }
+  },
+  "programEndDate": {
+    "title": "Fecha de fin del trimestre",
+    "semesterTitle": "Fecha de fin del semestre",
+    "help": "Define el último día de {period} de forma independiente a las renovaciones trimestrales. Añadir sesión extra y nuevas sesiones solo están disponibles en esta fecha o antes; cambiarla no inicia ni cancela ninguna renovación.",
+    "loading": "Cargando fecha de fin…",
+    "dateLabel": "Último día del trimestre (inclusive)",
+    "semesterDateLabel": "Último día del semestre (inclusive)",
+    "extraCutoffHint": "Las sesiones y las sesiones extra siguen disponibles hasta esta fecha, incluso durante descansos escolares largos mientras el trimestre continúa.",
+    "currentBadge": "Termina el {date}",
+    "unsetBadge": "Sin fecha de fin",
+    "independentRefreshNote": "Hay una renovación programada para {refreshAt}. La renovación y esta fecha de fin funcionan por separado; las nuevas sesiones deben caber antes del límite más temprano.",
+    "clear": "Borrar fecha de fin",
+    "save": "Guardar fecha de fin",
+    "savedDate": "Fecha de fin {date} guardada.",
+    "savedWithClosedRequests": "Fecha de fin {date} guardada y {count} solicitud(es) pendiente(s) posterior(es) cerrada(s).",
+    "clearedDate": "Fecha de fin del trimestre borrada.",
+    "futureScheduledNotice": "Aún hay {count} sesión(es) publicada(s) después del {date}. Los registros existentes se conservan; no se podrán programar nuevas sesiones ni sesiones extra después del {date}.",
+    "invalidDate": "Elige una fecha de calendario válida.",
+    "beforeStartDate": "La fecha de fin debe ser igual o posterior a la fecha de inicio ({startDate})."
   }
 }

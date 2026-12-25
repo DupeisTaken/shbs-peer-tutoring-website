@@ -4,6 +4,12 @@ import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../../generated/prisma";
 import {
   assignmentRoster,
+  DEFAULT_EXTRA_START_MIN,
+  eligibleExtraPairingDefaultDate,
+  EXTRA_SOURCE_GENERATION_PREFIX,
+  EXTRA_SOURCE_PLAN_KIND,
+  extraSessionWindowStatus,
+  isExtraSourcePlan,
   plannedWindow,
   isOddSessionTime,
   SESSION_REFRESH_BOUNDARY_ERROR,
@@ -16,6 +22,7 @@ import {
   type AttendanceSubmissionWarning,
   type PlanningTime,
 } from "~/lib/session-planning";
+import { termDateKey } from "~/lib/period-end-date";
 export { assignmentRoster } from "~/lib/session-planning";
 export type { AttendanceSubmissionWarning } from "~/lib/session-planning";
 import {
@@ -163,15 +170,18 @@ type PlanningComputation = {
 };
 type Actor = { id: string; tutorId?: string | null };
 type Versioned = { expectedVersion: number; clientKey: string };
-type Proposed = PlanningTime &
-  Versioned & {
-    cohortId: string;
-    scope: "ONE" | "ALL";
-    tuteeId?: string;
-    kind: "RESCHEDULE" | "EXTRA";
-    suggestionId?: string;
-    pausedOnly?: boolean;
-  };
+type Proposed = PlanningTime & {
+  clientKey: string;
+  cohortId?: string;
+  expectedVersion?: number;
+  pairingId?: string;
+  expectedTuteeIds?: string[];
+  scope: "ONE" | "ALL";
+  tuteeId?: string;
+  kind: "RESCHEDULE" | "EXTRA";
+  suggestionId?: string;
+  pausedOnly?: boolean;
+};
 const ids = (value: Prisma.JsonValue): string[] =>
   Array.isArray(value)
     ? value.filter((item): item is string => typeof item === "string")
@@ -520,6 +530,126 @@ async function loadOwnedTutorCohort(
     fail("Only this active tutor can file the formal request.", "FORBIDDEN");
   await requireTutor(tx, actor, cohort.plan.tutorId, cohort.plan.id, readOnly);
   return cohort;
+}
+
+const extraPairingInclude = {
+  group: { select: { primaryPairingId: true } },
+  term: true,
+  tutees: {
+    where: { tutee: { status: { not: "INACTIVE" } } },
+    include: { tutee: { select: { id: true, englishName: true } } },
+    orderBy: { tuteeId: "asc" as const },
+  },
+} satisfies Prisma.PairingInclude;
+
+async function loadOwnedTutorExtraPairing(
+  tx: TransactionDb,
+  actor: Actor,
+  pairingId: string,
+  expectedTuteeIds?: readonly string[],
+  readOnly = false,
+) {
+  await actorAccount(tx, actor, readOnly);
+  const target = await tx.pairing.findUnique({
+    where: { id: pairingId },
+    select: {
+      id: true,
+      tutorId: true,
+      termId: true,
+      term: { select: { active: true } },
+    },
+  });
+  if (!target?.term.active)
+    fail("Only this active tutor can file the formal request.", "FORBIDDEN");
+  const targetSuperseded =
+    typeof tx.pairingExecutionSuccessor?.findMany === "function"
+      ? await supersededPairingIds(tx, [target.id])
+      : [];
+  if (targetSuperseded.includes(target.id))
+    fail("Only this active tutor can file the formal request.", "FORBIDDEN");
+  await requireTutor(tx, actor, target.tutorId, undefined, readOnly);
+  const readActiveTutorPairings = async () => {
+    const raw = await tx.pairing.findMany({
+      where: {
+        tutorId: target.tutorId,
+        termId: target.termId,
+        term: { active: true },
+        tutor: { status: "ACTIVE" },
+      },
+      include: extraPairingInclude,
+      orderBy: { id: "asc" },
+    });
+    const superseded =
+      raw.length && typeof tx.pairingExecutionSuccessor?.findMany === "function"
+        ? new Set(
+            await supersededPairingIds(
+              tx,
+              raw.map((row) => row.id),
+            ),
+          )
+        : new Set<string>();
+    return raw.filter((row) => !superseded.has(row.id));
+  };
+  let rows = await readActiveTutorPairings();
+  if (!readOnly) {
+    const candidateIds = rows.map((row) => row.id);
+    const candidateTuteeIds = [
+      ...new Set(
+        rows.flatMap((row) => row.tutees.map((member) => member.tuteeId)),
+      ),
+    ];
+    await lockPlanningSources(
+      tx,
+      [
+        {
+          tutorId: target.tutorId,
+          tuteeIds: candidateTuteeIds,
+          pairingIds: candidateIds,
+        },
+      ],
+      { skipUserLock: true },
+    );
+    rows = await readActiveTutorPairings();
+  }
+  const entry = pairingEntries(rows).find((item) =>
+    item.pairings.some((row) => row.id === pairingId),
+  );
+  if (!entry)
+    fail("Only this active tutor can file the formal request.", "FORBIDDEN");
+  if (entry.groupStatus === "needsRepair")
+    fail(
+      "This combined group needs repair before scheduling an extra session.",
+      "CONFLICT",
+    );
+  const tuteeById = new Map<string, { id: string; name: string }>();
+  for (const row of entry.pairings) {
+    for (const member of row.tutees) {
+      if (!tuteeById.has(member.tuteeId)) {
+        tuteeById.set(member.tuteeId, {
+          id: member.tuteeId,
+          name: member.tutee.englishName,
+        });
+      }
+    }
+  }
+  const roster = [...tuteeById.keys()].sort();
+  if (!roster.length)
+    fail("Select a current learner in this pairing.", "CONFLICT");
+  if (expectedTuteeIds) {
+    const normalizedExpected = [...new Set(expectedTuteeIds)].sort();
+    if (
+      normalizedExpected.length !== roster.length ||
+      normalizedExpected.some((id, index) => id !== roster[index])
+    ) {
+      fail("The assignment or roster changed. Reload the session.", "CONFLICT");
+    }
+  }
+  return {
+    entry,
+    primary: entry.primary,
+    roster,
+    tutees: roster.map((id) => tuteeById.get(id)!),
+  };
 }
 
 async function loadOwnedSuggestionCohort(
@@ -903,10 +1033,11 @@ async function assignmentSourceMatches(
         orderBy: { id: "asc" },
       });
   if (rows.length !== plan.assignments.length) return false;
-  // Live recurring plans must match their current teaching unit: combining an
-  // individual pairing, splitting a group, or changing group membership retires
-  // future plans for the superseded shape while leaving ended/extra sessions intact.
-  if (!allowEndedTerm && plan.kind === "REGULAR") {
+  // Live recurring plans and pairing-backed extra anchors must match their
+  // current teaching unit: combining an individual pairing, splitting a group,
+  // or changing group membership retires future plans/pending requests for the
+  // superseded shape while leaving ended/agreed extra sessions intact.
+  if (!allowEndedTerm && (plan.kind === "REGULAR" || isExtraSourcePlan(plan))) {
     if (rows.length === 1) {
       if (rows[0]!.groupId !== null) return false;
     } else if (rows.length > 1) {
@@ -975,6 +1106,7 @@ async function ensureWritable(
   version: number,
   now: Date,
   readOnly = false,
+  allowExtraAnchor = false,
 ) {
   if (cohort.version !== version)
     fail("The session changed. Reload before continuing.", "CONFLICT");
@@ -984,9 +1116,13 @@ async function ensureWritable(
   const pausedSource = cohort.plan.participants.some((person) =>
     person.cohortId === cohort.id && person.tutoringPauseSuppressed) &&
     isRegularTutoringPaused(cohort.date, await pauseRanges(tx));
+  const extraAnchorSource =
+    allowExtraAnchor &&
+    isExtraSourcePlan(cohort.plan) &&
+    !cohort.sourceInvalidated;
   if (
     cohort.status === "RECORDED" ||
-    (cohort.status !== "SCHEDULED" && !pausedSource) ||
+    (cohort.status !== "SCHEDULED" && !pausedSource && !extraAnchorSource) ||
     cohort.startsAt <= now
   )
     fail(
@@ -1485,12 +1621,14 @@ async function validateTarget(
     effectiveKind === "EXTRA" ? sharedExtra?.id : plan.id;
   // Only initial publication supplies a snapshot: its new cohort UUID has not
   // been inserted, so it cannot already own participants or a pending request.
-  const sourceRoster = publication
-    ? []
-    : await tx.sessionPlanParticipant.findMany({
-        where: { cohortId: source.id, status: "SCHEDULED" },
-        select: { tuteeId: true },
-      });
+  // Pairing-backed extra previews also pass an empty synthetic source ID.
+  const sourceRoster =
+    publication || !source.id
+      ? []
+      : await tx.sessionPlanParticipant.findMany({
+          where: { cohortId: source.id, status: "SCHEDULED" },
+          select: { tuteeId: true },
+        });
   const mayReleaseSource =
     effectiveKind !== "EXTRA" &&
     // ALL captures its request's original audience. A later continuation can
@@ -1546,7 +1684,10 @@ async function validateTarget(
           },
           include: { tutees: { select: { tuteeId: true } } },
         }));
-  const execution = publication ? null : await tx.sessionPlanExecution.findUnique({ where: { planId: plan.id } });
+  const execution =
+    publication || !plan.id
+      ? null
+      : await tx.sessionPlanExecution.findUnique({ where: { planId: plan.id } });
   const originalPeople = execution ? await tx.sessionPlanParticipant.findMany({ where: { planId: plan.id, tuteeId: { in: participantIds } }, select: { id: true, tuteeId: true } }) : [];
   const peopleExecution = execution ? await tx.sessionParticipantExecution.findMany({ where: { participantId: { in: originalPeople.map((row) => row.id) } } }) : [];
   const actorTutorId = execution?.tutorId ?? plan.tutorId;
@@ -2721,17 +2862,26 @@ async function runSessionPlanningWindow(
   const affected = await tx.sessionPlanAssignment.findMany({
     where: {
       plan: {
-        cohorts: {
-          some: {
-            startsAt: { gt: now },
-            status: { not: "RECORDED" },
-            sessions: { none: {} },
-            OR: [
-              { status: "SCHEDULED" },
-              { participants: { some: { OR: [{ calendarSuppressed: true }, { tutoringPauseSuppressed: true }] } } },
-            ],
+        OR: [
+          {
+            cohorts: {
+              some: {
+                startsAt: { gt: now },
+                status: { not: "RECORDED" },
+                sessions: { none: {} },
+                OR: [
+                  { status: "SCHEDULED" },
+                  { participants: { some: { OR: [{ calendarSuppressed: true }, { tutoringPauseSuppressed: true }] } } },
+                ],
+              },
+            },
           },
-        },
+          {
+            requests: {
+              some: { status: { in: ["PENDING", "SPLIT_REQUESTED"] } },
+            },
+          },
+        ],
       },
     },
     select: { pairingId: true },
@@ -3130,6 +3280,15 @@ async function sourceStatusAllowsRequest(
   ) {
     return false;
   }
+  if (
+    requestKind === "EXTRA" &&
+    isExtraSourcePlan(source.plan) &&
+    !source.sourceInvalidated &&
+    !source.refreshSuppressed &&
+    scopedParticipants.length > 0
+  ) {
+    return true;
+  }
   const sourceCalendar = resolvePlanningTimetableDay(
     source.date,
     await tx.schoolCalendarDay.findMany(),
@@ -3297,8 +3456,29 @@ async function makeOffer(
           requestId,
           now,
         );
+  let effectiveSourceStartsAt = source.startsAt;
+  // Pairing-backed extra proposals use a synthetic anchor cohort whose clock
+  // tracks the latest proposed/countered extra window so counteroffers or split
+  // child offers on a later date are never prematurely cut off by an earlier offer.
+  if (
+    request.kind === "EXTRA" &&
+    isExtraSourcePlan(source.plan) &&
+    window.startsAt.getTime() > source.startsAt.getTime()
+  ) {
+    await tx.sessionPlanCohort.update({
+      where: { id: source.id },
+      data: {
+        date: window.date,
+        startMin: window.startMin,
+        endMin: window.endMin,
+        startsAt: window.startsAt,
+        endsAt: window.endsAt,
+      },
+    });
+    effectiveSourceStartsAt = window.startsAt;
+  }
   const cutoffAt = new Date(
-    Math.min(source.startsAt.getTime(), window.startsAt.getTime()),
+    Math.min(effectiveSourceStartsAt.getTime(), window.startsAt.getTime()),
   );
   if (cutoffAt <= now) {
     fail("This proposal's cutoff has already passed.", "CONFLICT");
@@ -4022,6 +4202,11 @@ async function runSessionPlanningSweep(
                           AND sp."tutoringPauseSuppressed"
                       )
                       OR (
+                        r.kind = 'EXTRA'
+                        AND p."generationKey" LIKE 'extra-source:%'
+                        AND NOT c."sourceInvalidated"
+                      )
+                      OR (
                         NOT c.rescheduled
                         AND p.kind = 'REGULAR'
                         AND (
@@ -4055,6 +4240,11 @@ async function runSessionPlanningSweep(
                         SELECT 1 FROM "SessionPlanParticipant" sp
                         WHERE sp."cohortId" = c.id
                           AND sp."tutoringPauseSuppressed"
+                      )
+                      OR (
+                        r.kind = 'EXTRA'
+                        AND p."generationKey" LIKE 'extra-source:%'
+                        AND NOT c."sourceInvalidated"
                       )
                       OR (
                         NOT c.rescheduled
@@ -4098,6 +4288,11 @@ async function runSessionPlanningSweep(
                         AND sp."tutoringPauseSuppressed"
                     )
                     OR (
+                      r.kind='EXTRA'
+                      AND p."generationKey" LIKE 'extra-source:%'
+                      AND NOT c."sourceInvalidated"
+                    )
+                    OR (
                       NOT c.rescheduled
                       AND p.kind='REGULAR'
                       AND (
@@ -4125,6 +4320,11 @@ async function runSessionPlanningSweep(
                       SELECT 1 FROM "SessionPlanParticipant" sp
                       WHERE sp."cohortId"=c.id
                         AND sp."tutoringPauseSuppressed"
+                    )
+                    OR (
+                      r.kind='EXTRA'
+                      AND p."generationKey" LIKE 'extra-source:%'
+                      AND NOT c."sourceInvalidated"
                     )
                     OR (
                       NOT c.rescheduled
@@ -4176,6 +4376,11 @@ async function runSessionPlanningSweep(
                   AND sp."tutoringPauseSuppressed"
               )
               OR (
+                r.kind='EXTRA'
+                AND p."generationKey" LIKE 'extra-source:%'
+                AND NOT c."sourceInvalidated"
+              )
+              OR (
                 NOT c.rescheduled
                 AND p.kind='REGULAR'
                 AND (
@@ -4205,6 +4410,11 @@ async function runSessionPlanningSweep(
                   AND sp."tutoringPauseSuppressed"
               )
               OR (
+                r.kind='EXTRA'
+                AND p."generationKey" LIKE 'extra-source:%'
+                AND NOT c."sourceInvalidated"
+              )
+              OR (
                 NOT c.rescheduled
                 AND p.kind='REGULAR'
                 AND (
@@ -4232,8 +4442,10 @@ async function runSessionPlanningSweep(
 
 export type SessionLocationPreview = PlanningTime & {
   mode: "propose" | "suggest" | "alternative";
-  cohortId: string;
-  expectedVersion: number;
+  cohortId?: string;
+  expectedVersion?: number;
+  pairingId?: string;
+  expectedTuteeIds?: string[];
   scope: "ONE" | "ALL";
   tuteeId?: string;
   kind: "RESCHEDULE" | "EXTRA";
@@ -4255,123 +4467,197 @@ export async function previewSessionLocation(
     async (tx) => {
       await actorAccount(tx, actor, true);
       const now = new Date();
-      let cohort: Awaited<ReturnType<typeof loadCohort>>;
       let scope = input.scope;
       let kind = input.kind;
       let requestId: string | undefined;
       let people: string[];
-      if (input.mode === "alternative") {
-        if (!input.requestId)
-          return fail("Select the current scheduling request.");
-        // Authorize request ownership before inspecting cohortId so unrelated callers
-        // receive a uniform FORBIDDEN for nonexistent vs foreign request/cohort IDs,
-        // and authorized callers with mismatched cohortId never probe foreign cohorts.
-        const { request, key } = await loadParticipantRequest(
+      let validationPlan: ValidationPlan;
+      let validationSource: Cohort;
+      let preferredRoomId: string | null;
+      if (input.pairingId) {
+        if (input.mode !== "propose" || input.kind !== "EXTRA") {
+          return fail(
+            "Pairing-backed previews apply only to extra session proposals.",
+          );
+        }
+        const ownedPairing = await loadOwnedTutorExtraPairing(
           tx,
           actor,
-          input.requestId,
+          input.pairingId,
+          input.expectedTuteeIds,
           true,
         );
-        if (request.cohortId !== input.cohortId)
-          return fail(
-            "This offer is no longer available for a counteroffer.",
-            "CONFLICT",
-          );
-        const foundCohort = await findCohort(tx, request.cohortId);
-        if (!foundCohort)
-          return fail("This request does not belong to your session.", "FORBIDDEN");
-        cohort = foundCohort;
-        const offer = request.offers.find(
-          (row) => row.id === request.currentOfferId,
-        );
-        const responseOwners = offer
-          ? await executionResponseOwnerIds(
-              tx,
-              offer.responses.map((row) => row.id),
-            )
-          : new Map<string, string>();
-        if (
-          request.status !== "PENDING" ||
-          request.version !== input.requestVersion ||
-          offer?.id !== input.offerId ||
-          !offer ||
-          offer.cutoffAt <= now ||
-          offer.startsAt <= now ||
-          cohort.startsAt <= now ||
-          !offer.responses.some(
-            (row) =>
-              row.actorKey === key &&
-              (responseOwners.get(row.id) ?? row.actorUserId) === actor.id &&
-              row.state === "PENDING",
-          ) ||
-          (request.scope === "ONE" && request.stage >= 3) ||
-          (request.scope === "ALL" && ids(request.rejectionKeys).includes(key))
-        )
-          return fail(
-            "This offer is no longer available for a counteroffer.",
-            "CONFLICT",
-          );
-        people = ids(request.participantIds);
-        scope = request.scope === "ONE" ? "ONE" : "ALL";
-        kind = request.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
-        requestId = request.id;
-      } else if (input.mode === "suggest") {
-        const ownedSuggestion = await loadOwnedSuggestionCohort(
-          tx,
-          actor,
-          input.cohortId,
-          Boolean(input.pausedOnly),
-          true,
-        );
-        cohort = ownedSuggestion.cohort;
-        people = [ownedSuggestion.tuteeId];
-        scope = "ONE";
-        kind = "RESCHEDULE";
-      } else {
-        cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
-        const roster = cohort.plan.participants
-          .filter(
-            (row) =>
-              row.cohortId === cohort.id &&
-              (input.pausedOnly
-                ? row.tutoringPauseSuppressed
-                : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
-          )
-          .map((row) => row.tuteeId)
-          .sort();
-        const requestedSources = input.tuteeId
-          ? await operationalStudentSources(tx, cohort.plan, [input.tuteeId])
-          : [];
         const requestedId =
-          input.tuteeId && roster.includes(input.tuteeId)
+          input.tuteeId && ownedPairing.roster.includes(input.tuteeId)
             ? input.tuteeId
-            : requestedSources.find((id) => roster.includes(id));
+            : undefined;
         people =
-          scope === "ALL" ? roster : requestedId ? [requestedId] : [];
+          scope === "ALL"
+            ? ownedPairing.roster
+            : requestedId
+              ? [requestedId]
+              : [];
         if (!people.length)
-          return fail("Select a current learner in this dated session.");
-        // Multiple EXTRA requests may be queued concurrently; time-overlap holds
-        // are enforced below by validateTarget. Only non-EXTRA requests block duplicates.
-        if (kind !== "EXTRA") {
-          const pending = await tx.sessionPlanningRequest.findMany({
-            where: {
-              planId: cohort.planId,
-              kind: { not: "EXTRA" },
-              status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-            },
-          });
-          if (
-            pending.some((row) =>
-              ids(row.participantIds).some((id) => people.includes(id)),
-            )
-          )
+          return fail("Select a current learner in this pairing.");
+        const timeZone = await getProgramTimeZone(tx);
+        validationPlan = {
+          id: "",
+          tutorId: ownedPairing.primary.tutorId,
+          termId: ownedPairing.primary.termId,
+          originalDate: input.date,
+          timeZone,
+          term: ownedPairing.primary.term,
+          assignments: ownedPairing.entry.pairings.map((row) => ({
+            pairingId: row.id,
+          })),
+        };
+        validationSource = {
+          id: "",
+          planId: "",
+          date: input.date,
+          startMin: input.startMin,
+          endMin: input.startMin + 45,
+          startsAt: now,
+          endsAt: now,
+          roomId: null,
+          online: true,
+          rescheduled: false,
+          sourceInvalidated: false,
+          refreshSuppressed: false,
+          status: "CANCELLED",
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        };
+        preferredRoomId = input.roomId ?? ownedPairing.primary.roomId;
+      } else {
+        if (!input.cohortId || input.expectedVersion === undefined) {
+          return fail("Select a dated session or active pairing.");
+        }
+        let cohort: Awaited<ReturnType<typeof loadCohort>>;
+        if (input.mode === "alternative") {
+          if (!input.requestId)
+            return fail("Select the current scheduling request.");
+          // Authorize request ownership before inspecting cohortId so unrelated callers
+          // receive a uniform FORBIDDEN for nonexistent vs foreign request/cohort IDs,
+          // and authorized callers with mismatched cohortId never probe foreign cohorts.
+          const { request, key } = await loadParticipantRequest(
+            tx,
+            actor,
+            input.requestId,
+            true,
+          );
+          if (request.cohortId !== input.cohortId)
             return fail(
-              "A scheduling request is already open for these learners.",
+              "This offer is no longer available for a counteroffer.",
               "CONFLICT",
             );
+          const foundCohort = await findCohort(tx, request.cohortId);
+          if (!foundCohort)
+            return fail("This request does not belong to your session.", "FORBIDDEN");
+          cohort = foundCohort;
+          const offer = request.offers.find(
+            (row) => row.id === request.currentOfferId,
+          );
+          const responseOwners = offer
+            ? await executionResponseOwnerIds(
+                tx,
+                offer.responses.map((row) => row.id),
+              )
+            : new Map<string, string>();
+          if (
+            request.status !== "PENDING" ||
+            request.version !== input.requestVersion ||
+            offer?.id !== input.offerId ||
+            !offer ||
+            offer.cutoffAt <= now ||
+            offer.startsAt <= now ||
+            cohort.startsAt <= now ||
+            !offer.responses.some(
+              (row) =>
+                row.actorKey === key &&
+                (responseOwners.get(row.id) ?? row.actorUserId) === actor.id &&
+                row.state === "PENDING",
+            ) ||
+            (request.scope === "ONE" && request.stage >= 3) ||
+            (request.scope === "ALL" && ids(request.rejectionKeys).includes(key))
+          )
+            return fail(
+              "This offer is no longer available for a counteroffer.",
+              "CONFLICT",
+            );
+          people = ids(request.participantIds);
+          scope = request.scope === "ONE" ? "ONE" : "ALL";
+          kind = request.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE";
+          requestId = request.id;
+        } else if (input.mode === "suggest") {
+          const ownedSuggestion = await loadOwnedSuggestionCohort(
+            tx,
+            actor,
+            input.cohortId,
+            Boolean(input.pausedOnly),
+            true,
+          );
+          cohort = ownedSuggestion.cohort;
+          people = [ownedSuggestion.tuteeId];
+          scope = "ONE";
+          kind = "RESCHEDULE";
+        } else {
+          cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+          const roster = cohort.plan.participants
+            .filter(
+              (row) =>
+                row.cohortId === cohort.id &&
+                (input.pausedOnly
+                  ? row.tutoringPauseSuppressed
+                  : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
+            )
+            .map((row) => row.tuteeId)
+            .sort();
+          const requestedSources = input.tuteeId
+            ? await operationalStudentSources(tx, cohort.plan, [input.tuteeId])
+            : [];
+          const requestedId =
+            input.tuteeId && roster.includes(input.tuteeId)
+              ? input.tuteeId
+              : requestedSources.find((id) => roster.includes(id));
+          people =
+            scope === "ALL" ? roster : requestedId ? [requestedId] : [];
+          if (!people.length)
+            return fail("Select a current learner in this dated session.");
+          // Multiple EXTRA requests may be queued concurrently; time-overlap holds
+          // are enforced below by validateTarget. Only non-EXTRA requests block duplicates.
+          if (kind !== "EXTRA") {
+            const pending = await tx.sessionPlanningRequest.findMany({
+              where: {
+                planId: cohort.planId,
+                kind: { not: "EXTRA" },
+                status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+              },
+            });
+            if (
+              pending.some((row) =>
+                ids(row.participantIds).some((id) => people.includes(id)),
+              )
+            )
+              return fail(
+                "A scheduling request is already open for these learners.",
+                "CONFLICT",
+              );
+          }
         }
+        await ensureWritable(
+          tx,
+          cohort,
+          input.expectedVersion,
+          now,
+          true,
+          input.mode === "alternative" && kind === "EXTRA",
+        );
+        validationPlan = cohort.plan;
+        validationSource = cohort;
+        preferredRoomId = input.roomId ?? cohort.roomId;
       }
-      await ensureWritable(tx, cohort, input.expectedVersion, now, true);
       const snapshotRef: { current?: ValidationConflictSnapshot } = {};
       const oddTime = isOddSessionTime(input.startMin);
       // Validate time, term, refresh boundary and participant overlaps once in
@@ -4379,10 +4665,10 @@ export async function previewSessionLocation(
       // candidate rooms are scanned in memory in O(1) DB queries.
       await validateTarget(
         tx,
-        cohort.plan,
+        validationPlan,
         { ...input, roomId: null },
         people,
-        cohort,
+        validationSource,
         scope,
         requestId,
         now,
@@ -4407,7 +4693,7 @@ export async function previewSessionLocation(
         select: { id: true, name: true },
       });
       // Retaining a usable source/suggestion room avoids needless location changes.
-      const preferred = input.roomId ?? cohort.roomId;
+      const preferred = preferredRoomId;
       const candidates = [
         ...rooms.filter((room) => room.id === preferred),
         ...rooms.filter((room) => room.id !== preferred),
@@ -4652,7 +4938,23 @@ export async function proposeSession(
         input,
       ]))
     ) {
-      await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+      if (input.pairingId) {
+        if (input.kind !== "EXTRA" || input.suggestionId || input.pausedOnly) {
+          return fail("Pairing-backed proposals apply only to extra sessions.");
+        }
+        await loadOwnedTutorExtraPairing(
+          tx,
+          actor,
+          input.pairingId,
+          input.expectedTuteeIds,
+          true,
+        );
+      } else {
+        if (!input.cohortId || input.expectedVersion === undefined) {
+          return fail("Select a dated session or active pairing.");
+        }
+        await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
+      }
     }
     await lockPlanningEntry(tx, [actor.id], {
       policies: ["tutee-policy", "tutor-policy"],
@@ -4660,6 +4962,125 @@ export async function proposeSession(
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["propose", input], async () => {
       const now = new Date();
+      if (input.pairingId) {
+        if (input.kind !== "EXTRA" || input.suggestionId || input.pausedOnly) {
+          return fail("Pairing-backed proposals apply only to extra sessions.");
+        }
+        const ownedPairing = await loadOwnedTutorExtraPairing(
+          tx,
+          actor,
+          input.pairingId,
+          input.expectedTuteeIds,
+          false,
+        );
+        const requestedId =
+          input.tuteeId && ownedPairing.roster.includes(input.tuteeId)
+            ? input.tuteeId
+            : undefined;
+        const people =
+          input.scope === "ALL"
+            ? ownedPairing.roster
+            : requestedId
+              ? [requestedId]
+              : [];
+        if (!people.length)
+          return fail("Select a current learner in this pairing.");
+        const timeZone = await getProgramTimeZone(tx);
+        let anchorWindow: ReturnType<typeof plannedWindow>;
+        try {
+          anchorWindow = plannedWindow(
+            { date: input.date, startMin: input.startMin, roomId: null, online: true },
+            timeZone,
+          );
+        } catch {
+          return fail("Choose a valid 45-minute time in the program timezone.");
+        }
+        if (anchorWindow.startsAt <= now) {
+          return fail("The proposed lesson must start in the future.");
+        }
+        const requestId = randomUUID();
+        const planId = randomUUID();
+        const cohortId = randomUUID();
+        const rosterHash = fingerprint(
+          ownedPairing.entry.pairings.map((row) => [
+            row.id,
+            row.subject,
+            row.tutees.map((item) => item.tuteeId).sort(),
+          ]),
+        );
+        // Anchor the extra-session negotiation to a non-scheduled extra-source plan
+        // (persisted with kind="EXTRA" to satisfy SessionPlan_kind_check) capturing
+        // the live pairing/group snapshot. Once agreed, finishAgreement materializes
+        // a standard SCHEDULED EXTRA SessionPlan & SessionPlanCohort.
+        await tx.sessionPlan.create({
+          data: {
+            id: planId,
+            generationKey: `${EXTRA_SOURCE_GENERATION_PREFIX}${requestId}`,
+            tutorId: ownedPairing.primary.tutorId,
+            termId: ownedPairing.primary.termId,
+            originalDate: anchorWindow.date,
+            timeZone,
+            kind: "EXTRA",
+            sourceFingerprint: rosterHash,
+            assignments: {
+              create: ownedPairing.entry.pairings.map((row, index) => ({
+                pairingId: row.id,
+                subject: row.subject,
+                tuteeIds: row.tutees.map((item) => item.tuteeId).sort(),
+                primary: index === 0,
+              })),
+            },
+            cohorts: {
+              create: {
+                id: cohortId,
+                date: anchorWindow.date,
+                startMin: anchorWindow.startMin,
+                endMin: anchorWindow.endMin,
+                startsAt: anchorWindow.startsAt,
+                endsAt: anchorWindow.endsAt,
+                roomId: null,
+                online: true,
+                status: "CANCELLED",
+              },
+            },
+            participants: {
+              // Scope EXTRA_SOURCE participant rows strictly to the requested
+              // learners so uninvited peers in a scope="ONE" proposal never gain
+              // plan visibility or receive the anchor cohort in their agenda.
+              create: people.map((tuteeId) => ({
+                tuteeId,
+                cohortId,
+                status: "CANCELLED",
+                calendarSuppressed: false,
+                tutoringPauseSuppressed: false,
+              })),
+            },
+          },
+        });
+        const request = await tx.sessionPlanningRequest.create({
+          data: {
+            id: requestId,
+            planId,
+            cohortId,
+            kind: "EXTRA",
+            scope: input.scope,
+            participantIds: people,
+          },
+        });
+        const current = await makeOffer(
+          tx,
+          request.id,
+          `tutor:${ownedPairing.primary.tutorId}`,
+          input,
+          now,
+        );
+        await finishAgreement(tx, current, now);
+        await audit(tx, request.id, "proposed");
+        return { id: request.id };
+      }
+      if (!input.cohortId || input.expectedVersion === undefined) {
+        return fail("Select a dated session or active pairing.");
+      }
       const cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId);
       await ensureWritable(tx, cohort, input.expectedVersion, now);
       const roster = cohort.plan.participants
@@ -5566,9 +5987,14 @@ function projectAgendaCohort(
   const restorationBlocked = !history && !policyPaused && pauseReasons.length > 0;
   const ordinaryUnavailable = !history && !policyPaused && row.participants.some((person) =>
     person.calendarSuppressed && person.status === "CANCELLED" && (role === "tutor" || owned.includes(person.tuteeId)));
+  const isExtraSource = isExtraSourcePlan(row.plan);
   const activePersonal = roster.filter((person) => role === "tutor" || owned.includes(person.tuteeId));
-  const eligible = activePersonal.length ? activePersonal : paused;
-  const tutoringPaused = paused.length > 0 && !activePersonal.length;
+  const eligible = isExtraSource
+    ? row.participants.filter((person) => role === "tutor" || owned.includes(person.tuteeId))
+    : activePersonal.length
+      ? activePersonal
+      : paused;
+  const tutoringPaused = !isExtraSource && paused.length > 0 && !activePersonal.length;
   const earliestRecordedAt = row.sessions.reduce<Date | null>(
     (earliest, session) => {
       const createdAt = (session as { createdAt?: Date }).createdAt;
@@ -5695,14 +6121,16 @@ function projectAgendaCohort(
       roomId: row.roomId,
       roomName: row.roomId ? (roomNameById.get(row.roomId) ?? null) : null,
       online: row.online,
-      kind: row.plan.kind,
+      kind: isExtraSource ? EXTRA_SOURCE_PLAN_KIND : row.plan.kind,
       rescheduled:
         role === "tutee"
           ? personal.some((person) => person.scheduleOverride)
           : row.rescheduled || roster.some((person) => person.scheduleOverride),
       schoolClosed: !calendarSnapshot.resolve(row.date).isSchoolDay,
-      unavailable: restorationBlocked || (!activePersonal.length && ordinaryUnavailable) || (row.sourceInvalidated && !paused.length),
-      ...(paused.length ? {
+      unavailable: isExtraSource
+        ? row.sourceInvalidated
+        : restorationBlocked || (!activePersonal.length && ordinaryUnavailable) || (row.sourceInvalidated && !paused.length),
+      ...(!isExtraSource && paused.length ? {
         tutoringPaused,
         canArrangeException: !history && !row.refreshSuppressed && !row.sessions.length && row.startsAt > now,
         pausedTutees: paused.map((person) => ({ id: person.tuteeId, name: person.tutee.englishName })),
@@ -5791,7 +6219,15 @@ export async function readSessionAgendaHistory(
     async (tx) => {
       const context = await agendaActorContext(tx, actor, input.role, true);
       const limit = Math.min(50, Math.max(1, input.limit ?? 50));
-      const filters: Prisma.SessionPlanCohortWhereInput[] = [];
+      const filters: Prisma.SessionPlanCohortWhereInput[] = [
+        {
+          plan: {
+            generationKey: {
+              not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+            },
+          },
+        },
+      ];
       if (input.view !== "all") {
         // Include same-day attendance recorded before the planned end time so
         // early submissions move immediately into History instead of vanishing.
@@ -6139,7 +6575,16 @@ export async function readSessionAgenda(
     const [windowRows, backlogRows, sourceRows, futureExtraRows] = await Promise.all([
       tx.sessionPlanCohort.findMany({
         where: {
-          plan: visibility,
+          plan: {
+            AND: [
+              visibility,
+              {
+                generationKey: {
+                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+                },
+              },
+            ],
+          },
           refreshSuppressed: false,
           date: { gte: publication.start, lte: publication.end },
         },
@@ -6149,7 +6594,16 @@ export async function readSessionAgenda(
       }),
       tx.sessionPlanCohort.findMany({
         where: {
-          plan: visibility,
+          plan: {
+            AND: [
+              visibility,
+              {
+                generationKey: {
+                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+                },
+              },
+            ],
+          },
           refreshSuppressed: false,
           endsAt: { lte: now },
           status: "SCHEDULED",
@@ -6253,18 +6707,159 @@ export async function readSessionAgenda(
         .map((mapping) => [mapping.sourcePairingId, mapping.targetPairingId])) : null;
       return row.plan.assignments.map((assignment) => mappings?.get(assignment.pairingId) ?? assignment.pairingId);
     }))] : [];
-    const currentPairings = currentPairingIds.length ? await tx.pairing.findMany({
-      where: { id: { in: currentPairingIds } },
-      select: {
-        id: true,
-        dayOfWeek: true,
-        startMin: true,
-        endMin: true,
-        scheduleConfirmed: true,
-        roomId: true,
-        scheduleEffectiveFrom: true,
-      },
-    }) : [];
+    const canTutorWrite =
+      role === "tutor" &&
+      tutor?.status === "ACTIVE" &&
+      !account.tutorAccessRevoked;
+    const [currentPairings, tutorExtraPairings] = await Promise.all([
+      currentPairingIds.length
+        ? tx.pairing.findMany({
+            where: { id: { in: currentPairingIds } },
+            select: {
+              id: true,
+              dayOfWeek: true,
+              startMin: true,
+              endMin: true,
+              scheduleConfirmed: true,
+              roomId: true,
+              scheduleEffectiveFrom: true,
+            },
+          })
+        : Promise.resolve([]),
+      canTutorWrite &&
+      options.includeRecurringSchedule &&
+      tutor?.id &&
+      typeof tx.pairing?.findMany === "function"
+        ? tx.pairing.findMany({
+            where: {
+              tutorId: tutor.id,
+              term: { active: true },
+              tutor: { status: "ACTIVE" },
+            },
+            include: extraPairingInclude,
+            orderBy: { id: "asc" },
+          })
+        : Promise.resolve([]),
+    ]);
+    const extraPairingSources = (() => {
+      if (!options.includeRecurringSchedule || !canTutorWrite) return undefined;
+      return tutorExtraPairings;
+    })();
+    const activeExtraPairingSources = await (async () => {
+      if (!extraPairingSources) return undefined;
+      if (!extraPairingSources.length) return [];
+      const superseded =
+        typeof tx.pairingExecutionSuccessor?.findMany === "function"
+          ? new Set(
+              await supersededPairingIds(
+                tx,
+                extraPairingSources.map((row) => row.id),
+              ),
+            )
+          : new Set<string>();
+      const liveRows = extraPairingSources.filter(
+        (row) => !superseded.has(row.id),
+      );
+      const today = publication.today;
+      const result: {
+        id: string;
+        primaryPairingId: string;
+        pairingIds: string[];
+        subjects: string[];
+        tutees: { id: string; name: string }[];
+        roomId: string | null;
+        roomName: string | null;
+        recurringSchedule: RecurringSchedule;
+        defaultDate: string;
+        defaultStartMin: number;
+      }[] = [];
+      for (const entry of pairingEntries(liveRows)) {
+        if (entry.groupStatus === "needsRepair") continue;
+        const tuteeById = new Map<string, { id: string; name: string }>();
+        for (const pairing of entry.pairings) {
+          for (const member of pairing.tutees) {
+            if (!tuteeById.has(member.tuteeId)) {
+              tuteeById.set(member.tuteeId, {
+                id: member.tuteeId,
+                name: member.tutee.englishName,
+              });
+            }
+          }
+        }
+        const sortedTuteeIds = [...tuteeById.keys()].sort();
+        if (!sortedTuteeIds.length) continue;
+        const term = entry.primary.term;
+        const refresh = refreshSchedules.get(term.id);
+        const termStartDate = termDateKey(term.startDate);
+        const termEndDate = termDateKey(term.endDate);
+        const refreshExecuteAt =
+          refresh?.state === "SCHEDULED" ? refresh.executeAt : null;
+        let defaultDate = eligibleExtraPairingDefaultDate({
+          today,
+          termStartDate,
+          termEndDate,
+          refreshExecuteAt,
+          now,
+          timeZone,
+        });
+        if (!defaultDate) continue;
+        const defaultStartMin =
+          entry.primary.scheduleConfirmed &&
+          entry.primary.startMin >= 0 &&
+          entry.primary.startMin <= 1395
+            ? entry.primary.startMin
+            : DEFAULT_EXTRA_START_MIN;
+        // If today's default start clock has already passed, prefill tomorrow
+        // when tomorrow still fits within the term and refresh boundary.
+        if (defaultDate === today) {
+          let todaySlotPassed = false;
+          try {
+            todaySlotPassed =
+              plannedWindow(
+                { date: today, startMin: defaultStartMin, online: true },
+                timeZone,
+              ).startsAt <= now;
+          } catch {
+            todaySlotPassed = false;
+          }
+          if (todaySlotPassed) {
+            const tomorrow = addPlanningDays(today, 1);
+            const nextDate = eligibleExtraPairingDefaultDate({
+              today,
+              termStartDate:
+                termStartDate && termStartDate > tomorrow
+                  ? termStartDate
+                  : tomorrow,
+              termEndDate,
+              refreshExecuteAt,
+              now,
+              timeZone,
+            });
+            if (nextDate) defaultDate = nextDate;
+          }
+        }
+        result.push({
+          id: entry.id,
+          primaryPairingId: entry.primary.id,
+          pairingIds: entry.pairings.map((row) => row.id),
+          subjects: [...new Set(entry.pairings.map((row) => row.subject))],
+          tutees: sortedTuteeIds.map((id) => tuteeById.get(id)!),
+          roomId: entry.primary.roomId,
+          roomName: entry.primary.roomId
+            ? (roomNameById.get(entry.primary.roomId) ?? null)
+            : null,
+          recurringSchedule: {
+            dayOfWeek: entry.primary.dayOfWeek,
+            startMin: entry.primary.startMin,
+            endMin: entry.primary.endMin,
+            scheduleConfirmed: entry.primary.scheduleConfirmed,
+          },
+          defaultDate,
+          defaultStartMin,
+        });
+      }
+      return result;
+    })();
     const recurringSchedules = new Map<string, RecurringSchedule>(
       currentPairings.map(({ id, dayOfWeek, startMin, endMin, scheduleConfirmed }) => [
         id,
@@ -6520,9 +7115,19 @@ export async function readSessionAgenda(
         context: true,
       },
     });
+    const referencedRequestCohortIds = new Set(
+      projected.map((request) => request.cohortId),
+    );
+    const visibleCohorts = cohorts.filter(
+      (cohort) =>
+        cohort.kind !== EXTRA_SOURCE_PLAN_KIND ||
+        referencedRequestCohortIds.has(cohort.id),
+    );
     // Optional at the type boundary for older consumers/fixtures, but always
     // returned by this reader. Newest work is bounded without claiming a total.
-    const projectedCohortById = new Map(cohorts.map((cohort) => [cohort.id, cohort]));
+    const projectedCohortById = new Map(
+      visibleCohorts.map((cohort) => [cohort.id, cohort]),
+    );
     const suggestionOwnerByTuteeId = new Map<string, string | null>();
     if (
       suggestions.length > 0 &&
@@ -6597,9 +7202,39 @@ export async function readSessionAgenda(
             day.active !== false && day.date >= publication.start,
         )
       : calendar;
+    const activeTerm =
+      typeof tx.term?.findFirst === "function"
+        ? await tx.term.findFirst({
+            where: { active: true },
+            orderBy: { createdAt: "desc" },
+            select: { id: true, startDate: true, endDate: true },
+          })
+        : null;
+    const activeTermStartDate = termDateKey(activeTerm?.startDate);
+    const activeTermEndDate = termDateKey(activeTerm?.endDate);
+    const activeTermRefresh = activeTerm
+      ? refreshSchedules.get(activeTerm.id)
+      : undefined;
+    const extraSessionWindow = activeTerm
+      ? {
+          ...extraSessionWindowStatus({
+            today: publication.today,
+            termStartDate: activeTermStartDate,
+            termEndDate: activeTermEndDate,
+            refreshExecuteAt:
+              activeTermRefresh?.state === "SCHEDULED"
+                ? activeTermRefresh.executeAt
+                : null,
+            now,
+            timeZone: publication.timeZone,
+          }),
+          endDate: activeTermEndDate,
+        }
+      : undefined;
     return {
       ...backlogPage,
       timeZone: publication.timeZone,
+      ...(extraSessionWindow ? { extraSessionWindow } : {}),
       ...(agendaSettings.tuteeSessionExcuseCutoffDays !==
         DEFAULT_PROGRAM_TIMING_SETTINGS.tuteeSessionExcuseCutoffDays ||
       agendaSettings.tuteeSessionExcuseCutoffTimeEnabled !==
@@ -6617,10 +7252,10 @@ export async function readSessionAgenda(
         : {}),
       windowStart: publication.start,
       windowEnd: publication.end,
-      canTutorWrite:
-        role === "tutor" &&
-        tutor?.status === "ACTIVE" &&
-        !account.tutorAccessRevoked,
+      canTutorWrite,
+      ...(activeExtraPairingSources !== undefined
+        ? { extraPairingSources: activeExtraPairingSources }
+        : {}),
       weeklyPublication: {
         // Deprecated compatibility field; never expose the publisher's global
         // diagnostic count through an individual participant's agenda.
@@ -6645,7 +7280,7 @@ export async function readSessionAgenda(
           active: day.active !== false,
         }),
       ),
-      cohorts,
+      cohorts: visibleCohorts,
       requests: projected,
       suggestions: visibleSuggestions.map((row) => {
         const source = rowById.get(row.cohortId);
@@ -6883,7 +7518,50 @@ export async function syncContinuationPlanMembership(
         if (executedMembers.length > 1) fail("The manual publication's original actor needs review.");
         originalMember = plan.participants.find((row) => executedMembers.some((mapping) => mapping.participantId === row.id)) ?? plan.participants.find((row) => row.tuteeId === rawInput.tuteeId);
       }
-      if (!originalMember) continue;
+      if (!originalMember) {
+        // On a scope="ONE" EXTRA_SOURCE plan, an uninvited co-tutee has no
+        // SessionPlanParticipant row but still appears in assignments; record
+        // their continuation release so assignmentSourceMatches stays current
+        // for the invited learner's open request.
+        const originalPairingForUninvited = execution
+          ? executionAssignments
+              .parse(execution.assignments)
+              .find((row) => row.targetPairingId === rawInput.pairingId)
+              ?.sourcePairingId
+          : null;
+        const targetPairingId =
+          originalPairingForUninvited ?? rawInput.pairingId;
+        if (
+          isExtraSourcePlan(plan) &&
+          plan.assignments.some(
+            (assignment) =>
+              assignment.pairingId === targetPairingId &&
+              ids(assignment.tuteeIds).includes(rawInput.tuteeId),
+          )
+        ) {
+          await tx.sessionPlanContinuationMember.upsert({
+            where: {
+              planId_pairingId_tuteeId: {
+                planId: plan.id,
+                pairingId: targetPairingId,
+                tuteeId: rawInput.tuteeId,
+              },
+            },
+            create: {
+              planId: plan.id,
+              pairingId: targetPairingId,
+              tuteeId: rawInput.tuteeId,
+              assignmentId: rawInput.assignmentId,
+              sourceSurveyId: rawInput.sourceSurveyId,
+              sourceTuteeId: rawInput.legacySourceTuteeId,
+              joinedAt: rawInput.joinedAt,
+              releasedAt: rawInput.releasedAt,
+            },
+            update: { releasedAt: rawInput.releasedAt },
+          });
+        }
+        continue;
+      }
     }
     if (rawInput.sourceSurveyId) {
       const authority = executedMembers.find((row) => row.sourceSurveyIds.includes(rawInput.sourceSurveyId!));
@@ -6898,7 +7576,50 @@ export async function syncContinuationPlanMembership(
         if (executedMembers.some((row) => row.sourceSurveyIds.length) || await tx.pairingTutee.count({ where: { pairingId: rawInput.pairingId, tuteeId: rawInput.tuteeId } })) continue;
         originalMember ??= plan.participants.find((row) => row.tuteeId === rawInput.tuteeId);
       }
-      if (!originalMember) continue;
+      if (!originalMember) {
+        // On a scope="ONE" EXTRA_SOURCE plan, an uninvited co-tutee has no
+        // SessionPlanParticipant row but still appears in assignments; record
+        // their continuation release so assignmentSourceMatches stays current
+        // for the invited learner's open request.
+        const originalPairingForUninvited = execution
+          ? executionAssignments
+              .parse(execution.assignments)
+              .find((row) => row.targetPairingId === rawInput.pairingId)
+              ?.sourcePairingId
+          : null;
+        const targetPairingId =
+          originalPairingForUninvited ?? rawInput.pairingId;
+        if (
+          isExtraSourcePlan(plan) &&
+          plan.assignments.some(
+            (assignment) =>
+              assignment.pairingId === targetPairingId &&
+              ids(assignment.tuteeIds).includes(rawInput.tuteeId),
+          )
+        ) {
+          await tx.sessionPlanContinuationMember.upsert({
+            where: {
+              planId_pairingId_tuteeId: {
+                planId: plan.id,
+                pairingId: targetPairingId,
+                tuteeId: rawInput.tuteeId,
+              },
+            },
+            create: {
+              planId: plan.id,
+              pairingId: targetPairingId,
+              tuteeId: rawInput.tuteeId,
+              assignmentId: rawInput.assignmentId,
+              sourceSurveyId: rawInput.sourceSurveyId,
+              sourceTuteeId: rawInput.legacySourceTuteeId,
+              joinedAt: rawInput.joinedAt,
+              releasedAt: rawInput.releasedAt,
+            },
+            update: { releasedAt: rawInput.releasedAt },
+          });
+        }
+        continue;
+      }
     }
     const originalPairing = execution ? executionAssignments.parse(execution.assignments).find((row) => row.targetPairingId === rawInput.pairingId)?.sourcePairingId : null;
     const input = { ...rawInput, pairingId: originalPairing ?? rawInput.pairingId, tuteeId: originalMember?.tuteeId ?? rawInput.tuteeId };
@@ -7083,6 +7804,18 @@ export async function syncContinuationPlanMembership(
             : member,
         ),
       };
+      const pending = await tx.sessionPlanningRequest.findMany({
+        where: {
+          planId: plan.id,
+          status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+        },
+        include: requestInclude,
+      });
+      const survivingCohortRequest = pending.some(
+        (request) =>
+          request.cohortId === cohort.id &&
+          !ids(request.participantIds).includes(input.tuteeId),
+      );
       if (!stillAssigned) {
         await tx.sessionPlanParticipant.update({
           where: { id: existing.id },
@@ -7096,29 +7829,38 @@ export async function syncContinuationPlanMembership(
         const remaining = await tx.sessionPlanParticipant.count({
           where: { cohortId: cohort.id, status: "SCHEDULED" },
         });
+        const isExtraSource = isExtraSourcePlan(plan);
         const changed = await tx.sessionPlanCohort.update({
           where: { id: cohort.id },
           data: {
             status: remaining ? cohort.status : "CANCELLED",
             version: { increment: 1 },
-            ...(!remaining ? { sourceInvalidated: false } : {}),
+            ...(isExtraSource
+              ? !survivingCohortRequest
+                ? { sourceInvalidated: true }
+                : {}
+              : !remaining
+                ? { sourceInvalidated: false }
+                : {}),
           },
         });
-        await reconcileCohortExcuses(tx, {
-          cohortId: cohort.id,
-          tuteeIds: [input.tuteeId],
-          reason: "Participant released from scheduled session.",
-          now,
-          notifiedRemovalReviewTuteeIds,
-        });
-        await notifyPlanChange(
-          tx,
-          cancellationNoticePlan,
-          changed,
-          "cancelled",
-          cohort.startsAt,
-          [input.tuteeId],
-        );
+        if (!isExtraSource) {
+          await reconcileCohortExcuses(tx, {
+            cohortId: cohort.id,
+            tuteeIds: [input.tuteeId],
+            reason: "Participant released from scheduled session.",
+            now,
+            notifiedRemovalReviewTuteeIds,
+          });
+          await notifyPlanChange(
+            tx,
+            cancellationNoticePlan,
+            changed,
+            "cancelled",
+            cohort.startsAt,
+            [input.tuteeId],
+          );
+        }
       } else if (
         narrowedCohort &&
         existing.status === "SCHEDULED" &&
@@ -7132,13 +7874,6 @@ export async function syncContinuationPlanMembership(
           data: { version: { increment: 1 } },
         });
       }
-      const pending = await tx.sessionPlanningRequest.findMany({
-        where: {
-          planId: plan.id,
-          status: { in: ["PENDING", "SPLIT_REQUESTED"] },
-        },
-        include: requestInclude,
-      });
       for (const request of pending) {
         const requestParticipantIds = ids(request.participantIds);
         if (requestParticipantIds.includes(input.tuteeId)) {
@@ -7343,6 +8078,12 @@ export async function invalidateSessionPlansForPairings(
       },
       include: requestInclude,
     });
+    if (isExtraSourcePlan(plan) && requests.length > 0) {
+      await tx.sessionPlanCohort.updateMany({
+        where: { planId: plan.id, sourceInvalidated: false },
+        data: { sourceInvalidated: true, version: { increment: 1 } },
+      });
+    }
     for (const request of requests)
       await closeRequest(tx, request, "STALE", "stale", now);
     if (plan.kind === "REGULAR" && cohorts.length > 0) {
@@ -8274,4 +9015,95 @@ export async function applyNewSessionSchedule(
       };
     });
   });
+}
+
+/**
+ * Reconcile open scheduling requests after a term's endDate is tightened.
+ * Any PENDING request whose current offer falls after `endDateKey` can no
+ * longer be confirmed (`validateTarget` rejects dates past `Term.endDate`), so
+ * close it as STALE immediately and release any orphaned `extra-source:` anchor
+ * cohort while preserving already-started/recorded sessions.
+ */
+export async function reconcilePendingRequestsAfterTermEnd(
+  tx: TransactionDb,
+  termId: string,
+  endDateKey: string | null,
+  now = new Date(),
+): Promise<{
+  staleRequestsClosed: number;
+  futureScheduledAfterEndDate: number;
+}> {
+  if (!endDateKey) {
+    return { staleRequestsClosed: 0, futureScheduledAfterEndDate: 0 };
+  }
+  const timeZone = await getProgramTimeZone(tx);
+  const today = programDateKey(now, timeZone);
+  const refreshSchedules = await readSessionRefreshSchedules(tx);
+  const termRefresh = refreshSchedules.get(termId);
+  const termEndPassed = !extraSessionWindowStatus({
+    today,
+    termStartDate: null,
+    termEndDate: endDateKey,
+    refreshExecuteAt: null,
+    now,
+    timeZone,
+  }).allowed;
+
+  const openRequests = await tx.sessionPlanningRequest.findMany({
+    where: {
+      status: { in: ["PENDING", "SPLIT_REQUESTED"] },
+      kind: { not: "CANCEL" },
+      plan: { termId },
+    },
+    include: requestInclude,
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  let staleRequestsClosed = 0;
+  for (const request of openRequests) {
+    if (request.status === "SPLIT_REQUESTED") {
+      if (!termEndPassed) continue;
+      await closeRequest(tx, request, "STALE", "stale", now);
+      staleRequestsClosed += 1;
+      continue;
+    }
+    const offer = request.offers.find(
+      (row) => row.id === request.currentOfferId,
+    );
+    if (!offer || offer.date <= endDateKey) continue;
+    const source = await tx.sessionPlanCohort.findUnique({
+      where: { id: request.cohortId },
+      select: { startsAt: true },
+    });
+    const cutoffAt = effectiveOfferCutoffAt(
+      offer.cutoffAt,
+      offer.startsAt,
+      source?.startsAt ?? offer.startsAt,
+    );
+    if (cutoffAt <= now) {
+      await closeRequest(tx, request, "EXPIRED", "deadline_missed", now);
+      continue;
+    }
+    await closeRequest(tx, request, "STALE", "stale", now);
+    staleRequestsClosed += 1;
+  }
+  const futureScheduledAfterEndDate = await tx.sessionPlanCohort.count({
+    where: {
+      status: "SCHEDULED",
+      refreshSuppressed: false,
+      sourceInvalidated: false,
+      startsAt: { gt: now },
+      date: { gt: endDateKey },
+      ...(termRefresh?.state === "SCHEDULED"
+        ? { endsAt: { lte: termRefresh.executeAt } }
+        : {}),
+      participants: { some: { status: "SCHEDULED" } },
+      plan: {
+        termId,
+        NOT: {
+          generationKey: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+        },
+      },
+    },
+  });
+  return { staleRequestsClosed, futureScheduledAfterEndDate };
 }

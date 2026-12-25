@@ -51,6 +51,7 @@ export const reviewTechnicalFields = new Set([
   "expectedCategories",
   "expectedTimeZone",
   "expectedTermId",
+  "expectedEndDate",
   "expectedFingerprint",
   "expectedTarget",
   "expectedPreparation",
@@ -243,6 +244,7 @@ const tableAliases: Record<string, string> = {
   MonthlyHoursSchedule: "monthlyHoursSchedule",
   SchoolHoursSchedule: "schoolHoursSchedule",
   Language: "languages",
+  Term: "term",
 };
 // Only operations that write record fields directly get an automatic field comparison.
 // A decision/action's input must never be mistaken for its resulting database state.
@@ -265,6 +267,7 @@ const comparable = new Set([
   "admin.setUserCanTranslate",
   "program.setTimeZone",
   "program.setTimingSettings",
+  "program.setPeriodEndDate",
   "program.setProfilePolicy",
   "i18n.setLanguageEnabled",
   "admin.setMemberships",

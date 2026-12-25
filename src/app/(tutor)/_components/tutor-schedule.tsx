@@ -534,7 +534,13 @@ export function TutorSchedule({
             )}
           </div>
           {overview.extraSourceUnavailable && (
-            <p className="muted text-sm">{t("noExtraSource")}</p>
+            <p className="muted text-sm">
+              {overview.extraClosedAfterEndDate
+                ? t("noExtraAfterQuarterEnd", {
+                    date: overview.extraClosedAfterEndDate,
+                  })
+                : t("noExtraSource")}
+            </p>
           )}
           <QueryFeedback
             hasData={!interviewsEnabled || !!interviewRows}
@@ -709,7 +715,13 @@ export function TutorSchedule({
           </div>
           <p className="muted text-sm">{t("sessionsHelp")}</p>
           {overview.extraSourceUnavailable && (
-            <p className="muted text-sm">{t("noExtraSource")}</p>
+            <p className="muted text-sm">
+              {overview.extraClosedAfterEndDate
+                ? t("noExtraAfterQuarterEnd", {
+                    date: overview.extraClosedAfterEndDate,
+                  })
+                : t("noExtraSource")}
+            </p>
           )}
           <a
             href={compact ? "#tutor-pairings" : "/dashboard#tutor-pairings"}

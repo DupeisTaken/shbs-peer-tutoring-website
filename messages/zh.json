@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "若辅导伙伴批准此次逾期请假，系统将发放 1 张红牌（每 {threshold} 次请假发放 1 张）。如可改期，请优先协商改期。",
     "excuseAfterMoreWillAwardRed": "本次请假后，再请假 {count} 次将发放 1 张红牌。如可改期，请优先协商改期。",
     "excuseAfterMoreWillAwardRedIfApproved": "若此次逾期请假获批，之后再请假 {count} 次将发放 1 张红牌。如可改期，请优先协商改期。",
-    "excuseAfterMoreWillAwardRedAfterStart": "若此次逾期请假获批，之后再请假 {count} 次将发放 1 张红牌。"
+    "excuseAfterMoreWillAwardRedAfterStart": "若此次逾期请假获批，之后再请假 {count} 次将发放 1 张红牌。",
+    "dateAfterQuarterEnd": "请选择季度结束日期（{date}）及之前的日期。",
+    "extraQuarterEndHelp": "本季度将于 {date} 结束——额外辅导须安排在该日期及之前。"
   },
   "nextRecruitment": {
     "savedForTarget": "已为 {name} 保存开放时间。",
@@ -1431,7 +1433,9 @@
         "people": "账号设置",
         "communication": "部署配置",
         "access": "可选功能"
-      }
+      },
+      "periodEndDate": "结束于 {date}",
+      "periodEndDateUnset": "未设置结束日期"
     },
     "audit": {
       "title": "审计日志",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "批量移除多间教室不可用时段",
         "admin_batchUpdateRoomUnavailabilities": "批量修改多间教室不可用时段",
         "program_setSignupContactOptions": "更改学习伙伴报名联系方式与示例",
-        "program_setTimingSettings": "更改项目截止时间与时间间隔"
+        "program_setTimingSettings": "更改项目截止时间与时间间隔",
+        "program_setPeriodEndDate": "设置或清除当前季度结束日期"
       },
       "decisionRequestHelp": "“批准并执行”会按上方提案生效；“驳回”则不作任何更改。请填写简短说明。",
       "confirmPassword": "确认你的账号密码",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "辅导安排",
     "addExtra": "添加额外辅导",
-    "sessionsHelp": "选择配对及已发布的辅导，以安排一次额外的45分钟辅导。",
+    "sessionsHelp": "选择有效配对或即将进行的辅导，以安排一次额外的45分钟辅导。",
     "openPairings": "查看配对",
-    "noExtraSource": "添加额外辅导需要有效配对，且该配对须有已发布的未来辅导。",
+    "noExtraSource": "需要当前学期的有效配对才能添加额外辅导。",
     "upcoming": "近期事项",
     "upcomingHelp": "最多显示三项：需处理的事项优先，其次是即将开始的活动。尚未记录考勤的辅导和等待决定的面试会继续显示。",
     "nothingUpcoming": "暂无待处理事项。",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "加载更多面试",
     "moreMeetings": "加载更多会议",
     "historyScope": "辅导历史包括已发布的辅导安排。更早的考勤记录仍保留在你的个人历史中。",
-    "chooseExtraHelp": "请选择配对和辅导，额外辅导提议将发送给该次辅导的参与者。",
+    "chooseExtraHelp": "请选择配对或辅导，额外辅导提议将发送给对应参与者。",
     "chooseSession": "选择辅导",
     "action": {
       "vote": "待你投票",
@@ -8703,7 +8708,8 @@
       "completion": "需要完成记录",
       "reviewMeeting": "即将举行的会议"
     },
-    "moreAttendance": "还有更多尚未记录考勤的辅导。记录当前已加载辅导的考勤后，更早的辅导会出现在近期事项中；也可在历史中查看。"
+    "moreAttendance": "还有更多尚未记录考勤的辅导。记录当前已加载辅导的考勤后，更早的辅导会出现在近期事项中；也可在历史中查看。",
+    "noExtraAfterQuarterEnd": "本季度已于 {date} 结束。添加额外辅导仅可在季度结束日期及之前使用。"
   },
   "notificationPreferences": {
     "title": "通知偏好",
@@ -9665,5 +9671,25 @@
         "help": "学习伙伴每累计请假达到此次数自动发放 1 张有效红牌（设为 0 则关闭）。"
       }
     }
+  },
+  "programEndDate": {
+    "title": "季度结束日期",
+    "semesterTitle": "学期结束日期",
+    "help": "独立于季度刷新，明确设置 {period} 的最后一天。添加额外辅导与新的课程安排仅在该日期及之前可用，修改此日期不会触发或取消项目刷新。",
+    "loading": "正在加载季度结束日期…",
+    "dateLabel": "季度最后一天（含当天）",
+    "semesterDateLabel": "学期最后一天（含当天）",
+    "extraCutoffHint": "在该日期及之前（包括季度持续期间的较长假期），均可正常添加额外辅导。",
+    "currentBadge": "结束于 {date}",
+    "unsetBadge": "未设置结束日期",
+    "independentRefreshNote": "已计划于 {refreshAt} 执行项目刷新。刷新计划与此处结束日期相互独立，新安排的课程须同时满足较早的截止界限。",
+    "clear": "清除结束日期",
+    "save": "保存结束日期",
+    "savedDate": "已保存结束日期 {date}。",
+    "savedWithClosedRequests": "已保存结束日期 {date}，并关闭了 {count} 个位于该日期之后的待处理申请。",
+    "clearedDate": "已清除季度结束日期。",
+    "futureScheduledNotice": "仍有 {count} 节已发布的课程安排在 {date} 之后。已有考勤与记录不受影响，且无法在 {date} 之后新增辅导或额外辅导。",
+    "invalidDate": "请选择有效的日历日期。",
+    "beforeStartDate": "结束日期不能早于周期开始日期（{startDate}）。"
   }
 }

@@ -38,6 +38,14 @@ import {
   programTimingSettingsSchema,
 } from "~/lib/program-timing";
 import {
+  isValidDateKey,
+  parseTermDateKey,
+  termDateKey,
+} from "~/lib/period-end-date";
+import { approvalPresentation } from "~/lib/approval-presentation";
+import { approvalReview } from "~/lib/approval-review";
+import { extraSessionWindowStatus } from "~/lib/session-planning";
+import {
   allowedTutorAttendanceStatuses,
   areAllCohortTuteesExcused,
   canSelfExcuseBeforeCutoff,
@@ -177,6 +185,7 @@ import {
 } from "~/lib/session-calendar";
 import {
   addPlanningDays,
+  eligibleExtraPairingDefaultDate,
   isOddSessionTime,
   nextRecurringEffectiveDate,
   NORMAL_TUTORING_END_MIN,
@@ -7290,5 +7299,222 @@ describe("23. ICS SEQUENCE monotonicity, RFC 5545 bounds & tutee-excuse calendar
       ),
       { numRuns: PROP_RUNS.fast },
     );
+  });
+});
+
+// ============================================================================
+// Pairing-backed extra-session default date eligibility during breaks
+// ============================================================================
+describe("Pairing-backed extra-session default date eligibility", () => {
+  it("clamps defaultDate within term bounds and rejects ended terms or refreshes that cannot fit 45 min", () => {
+    const calendarDateArb = fc
+      .integer({ min: 0, max: 3650 })
+      .map((days) => addPlanningDays("2020-01-01", days));
+    const dayOffsetArb = fc.integer({ min: -40, max: 40 });
+    const tzArb = fc.constantFrom(
+      "Asia/Shanghai",
+      "America/New_York",
+      "Europe/London",
+    );
+    fc.assert(
+      fc.property(
+        calendarDateArb,
+        fc.integer({ min: 0, max: 1439 }),
+        fc.option(dayOffsetArb, { nil: null }),
+        fc.option(dayOffsetArb, { nil: null }),
+        fc.option(fc.integer({ min: -120, max: 20_000 }), { nil: null }),
+        tzArb,
+        (today, minuteOfDay, startOffset, endOffset, refreshMinOffset, timeZone) => {
+          const termStartDate =
+            startOffset === null ? null : addPlanningDays(today, startOffset);
+          const termEndDate =
+            endOffset === null ? null : addPlanningDays(today, endOffset);
+          const now = new Date(
+            programDayStart(today, timeZone).getTime() + minuteOfDay * 60_000,
+          );
+          const effectiveToday = programDateKey(now, timeZone);
+          const refreshExecuteAt =
+            refreshMinOffset === null
+              ? null
+              : new Date(now.getTime() + refreshMinOffset * 60_000);
+
+          const result = eligibleExtraPairingDefaultDate({
+            today: effectiveToday,
+            termStartDate,
+            termEndDate,
+            refreshExecuteAt,
+            now,
+            timeZone,
+          });
+
+          const latestStartToday = (() => {
+            try {
+              return plannedWindow(
+                { date: effectiveToday, startMin: 1395, online: true },
+                timeZone,
+              ).startsAt;
+            } catch {
+              return programDayStart(
+                addPlanningDays(effectiveToday, 1),
+                timeZone,
+              );
+            }
+          })();
+          const earliestDate =
+            latestStartToday.getTime() > now.getTime()
+              ? effectiveToday
+              : addPlanningDays(effectiveToday, 1);
+
+          const nextMinuteMs =
+            Math.floor(now.getTime() / 60_000) * 60_000 + 60_000;
+          if (result !== null) {
+            expect(result >= earliestDate).toBe(true);
+            if (termStartDate) expect(result >= termStartDate).toBe(true);
+            if (termEndDate) expect(result <= termEndDate).toBe(true);
+            if (refreshExecuteAt) {
+              expect(result <= programDateKey(refreshExecuteAt, timeZone)).toBe(
+                true,
+              );
+              const earliestStartMs = Math.max(
+                programDayStart(result, timeZone).getTime(),
+                nextMinuteMs,
+              );
+              expect(
+                earliestStartMs + PLANNED_SESSION_MINUTES * 60_000,
+              ).toBeLessThanOrEqual(refreshExecuteAt.getTime());
+            }
+          } else {
+            const endedTerm =
+              termEndDate !== null && earliestDate > termEndDate;
+            const invertedTerm =
+              termStartDate !== null &&
+              termEndDate !== null &&
+              termStartDate > termEndDate;
+            const candidate =
+              termStartDate !== null && termStartDate > earliestDate
+                ? termStartDate
+                : earliestDate;
+            const candidateStartMs = Math.max(
+              programDayStart(candidate, timeZone).getTime(),
+              nextMinuteMs,
+            );
+            const insufficientRefresh =
+              refreshExecuteAt !== null &&
+              (candidate > programDateKey(refreshExecuteAt, timeZone) ||
+                candidateStartMs + PLANNED_SESSION_MINUTES * 60_000 >
+                  refreshExecuteAt.getTime());
+            expect(endedTerm || invertedTerm || insufficientRefresh).toBe(true);
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("termDateKey/parseTermDateKey round-trip UTC dates and extraSessionWindowStatus enforces end-date vs refresh cutoffs across time zones", () => {
+    expect(isValidDateKey("2026-02-30")).toBe(false);
+    expect(isValidDateKey("2024-02-29")).toBe(true);
+    expect(isValidDateKey("2025-02-29")).toBe(false);
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("Asia/Shanghai", "UTC", "America/New_York"),
+        fc.integer({ min: 0, max: 300 }),
+        fc.integer({ min: 0, max: 1439 }),
+        fc.option(fc.integer({ min: -10, max: 30 }), { nil: null }),
+        fc.option(fc.integer({ min: -60, max: 24 * 60 * 5 }), { nil: null }),
+        (timeZone, dayOffset, minuteOfDay, endOffset, refreshMinOffset) => {
+          const today = addPlanningDays("2026-01-01", dayOffset);
+          // Round-trip UTC calendar date regardless of negative-offset timeZone
+          expect(termDateKey(parseTermDateKey(today))).toBe(today);
+
+          const termEndDate =
+            endOffset === null ? null : addPlanningDays(today, endOffset);
+          const now = new Date(
+            programDayStart(today, timeZone).getTime() + minuteOfDay * 60_000,
+          );
+          const effectiveToday = programDateKey(now, timeZone);
+          const refreshExecuteAt =
+            refreshMinOffset === null
+              ? null
+              : new Date(now.getTime() + refreshMinOffset * 60_000);
+
+          const status = extraSessionWindowStatus({
+            today: effectiveToday,
+            termStartDate: null,
+            termEndDate,
+            refreshExecuteAt,
+            now,
+            timeZone,
+          });
+          const expectedDate = eligibleExtraPairingDefaultDate({
+            today: effectiveToday,
+            termStartDate: null,
+            termEndDate,
+            refreshExecuteAt,
+            now,
+            timeZone,
+          });
+
+          expect(status.allowed).toBe(expectedDate !== null);
+          expect(status.defaultDate).toBe(expectedDate);
+          if (status.allowed) {
+            expect(status.closedReason).toBeNull();
+            if (termEndDate) {
+              expect(status.defaultDate! <= termEndDate).toBe(true);
+            }
+          } else {
+            const withoutRefresh = eligibleExtraPairingDefaultDate({
+              today: effectiveToday,
+              termStartDate: null,
+              termEndDate,
+              refreshExecuteAt: null,
+              now,
+              timeZone,
+            });
+            expect(status.closedReason).toBe(
+              withoutRefresh === null ? "term_ended" : "refresh_cutoff",
+            );
+          }
+        },
+      ),
+      { numRuns: PROP_RUNS.standard },
+    );
+  });
+
+  it("approvalReview and approvalPresentation expose periodName and before/after endDate for program.setPeriodEndDate", () => {
+    const targets = {
+      term: {
+        id: "term-q1",
+        name: "26-27 Q1",
+        schoolYear: "26-27",
+        quarter: "Q1",
+        startDate: "2026-09-01",
+        endDate: "2027-01-10",
+        active: true,
+      },
+    };
+    const payload = {
+      expectedTermId: "term-q1",
+      expectedEndDate: "2027-01-10",
+      endDate: "2027-01-24",
+    };
+    const review = approvalReview("program.setPeriodEndDate", payload, targets);
+    expect(review.changes).toEqual([
+      {
+        key: "endDate",
+        requested: "2027-01-24",
+        before: "2027-01-10",
+        hasBefore: true,
+      },
+    ]);
+    const presented = approvalPresentation(
+      "program.setPeriodEndDate",
+      payload,
+      targets,
+    );
+    expect(presented.facts).toEqual([
+      { key: "periodName", value: "26-27 Q1" },
+    ]);
   });
 });
