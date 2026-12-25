@@ -4076,16 +4076,20 @@ async function settleRequest(tx: TransactionDb, request: Request, now: Date) {
     where: { offerId: offer.id, state: "PENDING", deadline: { not: null } },
     data: { deadline: null },
   }) : { count: 0 };
-  if (changed.count || cleared.count)
-    await tx.sessionPlanningRequest.update({
+  let timeoutVersion: number | undefined;
+  if (changed.count || cleared.count) {
+    const updated = await tx.sessionPlanningRequest.update({
       where: { id: request.id },
       data: { version: { increment: 1 } },
     });
+    if (!pausedTarget) timeoutVersion = updated.version;
+  }
   const current = await reloadRequest(tx, request.id);
   await finishAgreement(tx, current, now, true);
   const latest = await reloadRequest(tx, request.id);
   if ((changed.count || cleared.count) && latest.status === "PENDING")
     await notice(tx, latest, pausedTarget ? "proposed" : "response_autoaccepted");
+  return timeoutVersion;
 }
 
 export async function sweepSessionPlanning(
@@ -4455,6 +4459,22 @@ export type SessionLocationPreview = PlanningTime & {
   pausedOnly?: boolean;
 };
 
+// Preview and submission must use the same audience as the tutor's action.
+// A fully paused source has only an exception roster, including for older
+// callers that omit pausedOnly. A mixed source always defaults to scheduled.
+function proposalRoster(cohort: Cohort & { plan: Plan }, pausedOnly = false) {
+  const paused = pausedOnly || cohort.status === "CANCELLED";
+  return cohort.plan.participants
+    .filter(
+      (row) =>
+        row.cohortId === cohort.id &&
+        (paused ? row.tutoringPauseSuppressed : row.status === "SCHEDULED"),
+    )
+    // Keep the captured audience stable for split children and audit writes.
+    .map((row) => row.tuteeId)
+    .sort();
+}
+
 /** Preview reserves nothing. The editor submits this exact room through the
  * existing locked validator; a race must fail, never silently replace consent. */
 export async function previewSessionLocation(
@@ -4604,16 +4624,7 @@ export async function previewSessionLocation(
           kind = "RESCHEDULE";
         } else {
           cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId, true);
-          const roster = cohort.plan.participants
-            .filter(
-              (row) =>
-                row.cohortId === cohort.id &&
-                (input.pausedOnly
-                  ? row.tutoringPauseSuppressed
-                  : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
-            )
-            .map((row) => row.tuteeId)
-            .sort();
+          const roster = proposalRoster(cohort, input.pausedOnly);
           const requestedSources = input.tuteeId
             ? await operationalStudentSources(tx, cohort.plan, [input.tuteeId])
             : [];
@@ -5083,15 +5094,7 @@ export async function proposeSession(
       }
       const cohort = await loadOwnedTutorCohort(tx, actor, input.cohortId);
       await ensureWritable(tx, cohort, input.expectedVersion, now);
-      const roster = cohort.plan.participants
-        .filter(
-          (row) => row.cohortId === cohort.id &&
-            (input.pausedOnly ? row.tutoringPauseSuppressed : row.status === "SCHEDULED" || row.tutoringPauseSuppressed),
-        )
-        // Relation reads have no implicit order. Capture a stable new audience
-        // so later split children and their audit/recovery writes keep its order.
-        .map((row) => row.tuteeId)
-        .sort();
+      const roster = proposalRoster(cohort, input.pausedOnly);
       const requestedSources = input.tuteeId ? await operationalStudentSources(tx, cohort.plan, [input.tuteeId]) : [];
       const requestedId = input.tuteeId && roster.includes(input.tuteeId) ? input.tuteeId : requestedSources.find((id) => roster.includes(id));
       const people =
@@ -5334,20 +5337,30 @@ export async function respondSession(
     await actorAccount(tx, actor);
     return receipt(tx, actor, input.clientKey, ["respond", input], async () => {
       const now = new Date();
-      const initial = await loadParticipantRequest(tx, actor, input.requestId);
-      const { key } = initial;
-      let request = initial.request;
-      await settleRequest(tx, request, now);
-      request = await reloadRequest(tx, request.id);
+      const { key: initialKey, request: beforeSettlement } = await loadParticipantRequest(tx, actor, input.requestId);
+      const conflictMessage = "This offer is no longer current. Reload its outcome.";
+      if (
+        beforeSettlement.status !== "PENDING" ||
+        beforeSettlement.version !== input.expectedVersion ||
+        beforeSettlement.currentOfferId !== input.offerId
+      )
+        return fail(conflictMessage, "CONFLICT");
+
+      // A timeout recorded under this lock can advance the checked version
+      // while the same offer remains open for the responding participant.
+      const timeoutVersion = await settleRequest(tx, beforeSettlement, now);
+      const request = await reloadRequest(tx, beforeSettlement.id);
       if (
         request.status !== "PENDING" ||
-        request.version !== input.expectedVersion ||
+        request.version !== (timeoutVersion ?? input.expectedVersion) ||
         request.currentOfferId !== input.offerId
       )
-        return fail(
-          "This offer is no longer current. Reload its outcome.",
-          "CONFLICT",
-        );
+        return fail(conflictMessage, "CONFLICT");
+      // An account can own multiple response keys. Recheck the pending key
+      // after a timeout, including its execution ownership and policy.
+      const key = timeoutVersion === undefined
+        ? initialKey
+        : await respondingActor(tx, actor, request);
       const offer = request.offers.find((row) => row.id === input.offerId)!;
       const responseOwners = await executionResponseOwnerIds(tx, offer.responses.map((row) => row.id));
       const response = offer.responses.find(

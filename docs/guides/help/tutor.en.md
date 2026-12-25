@@ -221,7 +221,7 @@ Open: `/dashboard#sessions`
 
 1. **Open the session action** In Schedule choose Reschedule Session or Add Extra Session. For a regular lesson paused by a no-tutoring notice, choose Arrange exception to propose an explicitly agreed dated exception for the affected learners. Use Message to coordinate first when useful; chat does not formally accept a schedule change.
 
-2. **Choose scope, time and mode** Keep Include all tutees in this session checked, or uncheck it and choose one person. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.
+2. **Choose scope, time and mode** Keep Include all tutees in this session checked, or uncheck it and choose one person. If some tutees are paused, Reschedule Session includes only those still scheduled. Choose Arrange exception for the paused tutees. Choose In person — room assigned automatically or Online. Editing start/end retains the planned 45-minute duration. If the proposed time is outside typical daytime hours (06:00–22:00), confirm the odd-time checkbox before sending.
 
 3. **Review availability and suggested room** Choose Review Proposal and inspect the suggested room before sending. Review creates no reservation. Physical room assignments on dated proposals are suggested and non-binding: if the suggested room is occupied or no classroom is free at that time, submission and agreement are not blocked—you can still proceed and use another available classroom or space outside of classrooms. Online remains an explicit choice and is never selected silently; tutor or tutee time conflicts still block submission.
 
