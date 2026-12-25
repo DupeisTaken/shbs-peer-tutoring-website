@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import { createSchoolCalendarSnapshot } from "~/lib/school-calendar";
 import { isRegularTutoringPaused } from "~/lib/tutoring-policy";
-import { programDateKey } from "~/lib/program-time";
+import { storedCalendarDateKey } from "~/lib/program-time";
 import { getProgramTimeZone } from "~/server/program/time-zone-reader";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
 import {
@@ -350,9 +350,9 @@ export async function datedUnavailableRooms(
       end > schedule.startMin &&
       (!schedule.effectiveFrom || date >= schedule.effectiveFrom) &&
       (!term.startDate ||
-        date >= (termStart ??= programDateKey(term.startDate, timeZone))) &&
+        date >= (termStart ??= storedCalendarDateKey(term.startDate))) &&
       (!term.endDate ||
-        date <= (termEnd ??= programDateKey(term.endDate, timeZone))) &&
+        date <= (termEnd ??= storedCalendarDateKey(term.endDate))) &&
       (scheduledRefresh?.state !== "SCHEDULED" || !sessionRefreshSuppressed(plannedWindow({ date, startMin: schedule.startMin, online: false }, timeZone), scheduledRefresh, now))
     );
   };

@@ -6,7 +6,13 @@ import { assertIsolatedTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 import { plannedWindow, planningWeeks } from "~/lib/session-planning";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
-import { ensureSessionPlanningWindow, lockSessionPlanning, readSessionAgenda, sweepSessionPlanning } from ".";
+import {
+  ensureSessionPlanningWindow,
+  lockSessionPlanning,
+  materializePreCutoverPlansForPairings,
+  readSessionAgenda,
+  sweepSessionPlanning,
+} from ".";
 import {
   acknowledgeSchedulingPublication,
   readSchedulingMaintenance,
@@ -235,6 +241,75 @@ beforeEach(async () => {
 });
 afterEach(() => vi.useRealTimers());
 afterAll(async () => { await db.$disconnect(); });
+
+describe("publication term dates", () => {
+  it("rechecks previously published ordinary dates even with a current schedule fingerprint", async () => {
+    const slot = await db.sessionPlanCohort.findFirstOrThrow({
+      where: { date: "2026-11-02", status: "SCHEDULED" },
+    });
+    await db.term.update({
+      where: { id: "maintenance-term" },
+      data: { startDate: new Date("2026-11-03T00:00:00Z") },
+    });
+    await ensureSessionPlanningWindow(db, now);
+    expect(await db.sessionPlanCohort.findUniqueOrThrow({ where: { id: slot.id } }))
+      .toMatchObject({ status: "CANCELLED" });
+  });
+
+  it.each([
+    { path: "automatic", timeZone: "America/New_York", bounded: true },
+    { path: "pre-cutover", timeZone: "America/New_York", bounded: true },
+    { path: "automatic", timeZone: "Asia/Shanghai", bounded: true },
+    { path: "automatic", timeZone: "America/New_York", bounded: false },
+  ])("uses calendar date bounds in $timeZone ($path, bounded=$bounded)", async ({ path, timeZone, bounded }) => {
+    const at = new Date("2026-10-26T12:00:00Z");
+    vi.setSystemTime(at);
+    await db.programSettings.update({ where: { id: "program" }, data: { timeZone } });
+    await db.term.update({
+      where: { id: "maintenance-term" },
+      data: {
+        startDate: bounded ? new Date("2026-10-28T00:00:00Z") : null,
+        endDate: bounded ? new Date("2026-10-30T00:00:00Z") : null,
+      },
+    });
+    await db.schoolCalendarDay.createMany({
+      data: ["2026-10-27", "2026-10-28"].map((date) => ({
+        date,
+        isSchoolDay: true,
+        timetableWeekday: 5,
+      })),
+    });
+    const pairingId = "term-boundary-pairing";
+    await db.pairing.create({ data: {
+      id: pairingId, tutorId, termId: "maintenance-term", subject: "Synthetic Science",
+      dayOfWeek: 5, startMin: 960, endMin: 1005, scheduleConfirmed: true, roomMode: "NONE",
+      tutees: { create: { tuteeId } },
+    } });
+
+    if (path === "pre-cutover") {
+      await db.$transaction(async (tx) => {
+        await lockEntity(tx, "program:period");
+        await lockEntity(tx, "planned-room-schedule");
+        await materializePreCutoverPlansForPairings(tx, [pairingId], "2026-11-09", at);
+      });
+    } else {
+      await ensureSessionPlanningWindow(db, at);
+    }
+
+    const cohorts = await db.sessionPlanCohort.findMany({
+      where: { plan: { assignments: { some: { pairingId } } } },
+      select: { date: true, startsAt: true, status: true },
+      orderBy: { date: "asc" },
+    });
+    expect(cohorts.map(({ date, status }) => ({ date, status }))).toEqual(
+      (bounded ? ["2026-10-28", "2026-10-30"] : ["2026-10-27", "2026-10-28", "2026-10-30", "2026-11-06"])
+        .map((date) => ({ date, status: "SCHEDULED" })),
+    );
+    expect(cohorts.find(({ date }) => date === "2026-10-30")?.startsAt).toEqual(
+      new Date(timeZone === "America/New_York" ? "2026-10-30T20:00:00Z" : "2026-10-30T08:00:00Z"),
+    );
+  });
+});
 
 describe("agenda metadata contention", () => {
   it.each(["program:period", "planned-room-schedule", "session-planning"])(
