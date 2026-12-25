@@ -206,7 +206,7 @@ export function WorkspaceSwitcher({
 
       <nav
         aria-label={menuLabel}
-        className="popover-surface absolute left-1/2 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto p-1.5 lg:left-0 lg:mt-4 lg:translate-x-0"
+        className="popover-surface scrollbar-hidden absolute left-1/2 z-30 mt-2 max-h-[calc(100dvh-5rem)] w-[min(15.5rem,calc(100vw-2rem))] -translate-x-1/2 overflow-y-auto p-1.5 lg:left-0 lg:mt-4 lg:translate-x-0"
       >
         <div className="divide-y divide-slate-100">
           {sections.map((section, sectionIndex) => (

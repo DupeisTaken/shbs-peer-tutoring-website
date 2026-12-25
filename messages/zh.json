@@ -9515,6 +9515,10 @@
       "preferredSessions": "期望辅导次数"
     }
   },
+  "formPosition": {
+    "navLabel": "表单分区",
+    "issuesInSection": "{count} 项待完善"
+  },
   "formValidation": {
     "requiredField": "此项为必填。",
     "selectOption": "请选择一个选项。",

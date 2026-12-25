@@ -206,7 +206,7 @@ export function HeaderMenu({
           id={panelId}
           role="dialog"
           aria-label={label}
-          className={`popover-surface absolute z-30 max-w-[calc(100vw-2rem)] min-w-56 overflow-y-auto p-1.5 ${
+          className={`popover-surface scrollbar-hidden absolute z-30 max-w-[calc(100vw-2rem)] min-w-56 overflow-y-auto p-1.5 ${
             compact
               ? "mt-3 max-h-[calc(100dvh-8.75rem)] lg:mt-5 lg:max-h-[calc(100dvh-5.25rem)]"
               : "mt-2 max-h-[calc(100dvh-4.5rem)]"

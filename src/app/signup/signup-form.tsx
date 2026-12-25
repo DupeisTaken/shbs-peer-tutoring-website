@@ -11,6 +11,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { FormPositionBar } from "~/app/_components/ui/form-position-bar";
 import { isValidEmailAddress } from "~/lib/email-validation";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
@@ -1056,7 +1057,7 @@ export function SignupForm({
       <form
         ref={containerRef}
         noValidate
-        className="card space-y-7 p-6 sm:p-8"
+        className="card relative space-y-7 p-6 sm:p-8"
         onInputCapture={() => {
           if (!hasEnteredDraft) setHasEnteredDraft(true);
         }}
@@ -1136,6 +1137,31 @@ export function SignupForm({
         {!isSignedInReady && (
           <SignupProgress current={0} title={t("survey.stepSubmit")} />
         )}
+        <FormPositionBar
+          formRef={containerRef}
+          sections={[
+            {
+              id: "tutee-signup-identity",
+              label: t("signupSections.identityTitle"),
+            },
+            {
+              id: "tutee-signup-subjects",
+              label: t("signupSections.subjectsTitle"),
+            },
+            ...(fields.availability !== "hidden"
+              ? [
+                  {
+                    id: "tutee-signup-availability",
+                    label: t("signupFields.labels.availability"),
+                  },
+                ]
+              : []),
+            {
+              id: "tutee-signup-agreement",
+              label: t("signupSections.agreementTitle"),
+            },
+          ]}
+        />
         {/* Native fieldset prevents mouse, keyboard and assistive-input edits in preview mode. */}
         <fieldset
           disabled={
@@ -1152,7 +1178,10 @@ export function SignupForm({
           className="min-w-0 space-y-7"
           aria-label={t("recruitment.responses")}
         >
-          <FormSection title={t("signupSections.identityTitle")}>
+          <FormSection
+            id="tutee-signup-identity"
+            title={t("signupSections.identityTitle")}
+          >
             {isSignedInReady && (
               <>
                 <SignedInSignupNotice
@@ -1442,7 +1471,10 @@ export function SignupForm({
             )}
           </FormSection>
           <div className="border-t border-slate-200/75 pt-7">
-            <FormSection title={t("signupSections.subjectsTitle")}>
+            <FormSection
+              id="tutee-signup-subjects"
+              title={t("signupSections.subjectsTitle")}
+            >
               {removedSubjectCount > 0 && (
                 <InlineNotice tone="warning" announcement="status">
                   {t("public.signup.help.removedUnavailableSubjects", {
@@ -1543,12 +1575,13 @@ export function SignupForm({
           {fields.availability !== "hidden" && (
             <div className="border-t border-slate-200/75 pt-7">
               <fieldset
+                id="tutee-signup-availability"
                 aria-describedby={
                   attempted && availabilityInvalid
                     ? "signup-availability-error"
                     : undefined
                 }
-                className="min-w-0 space-y-3"
+                className="min-w-0 space-y-3 scroll-mt-24"
               >
                 <legend className="section-title">
                   {t("signupFields.labels.availability")}
@@ -1655,7 +1688,10 @@ export function SignupForm({
 
           {/* Policy agreement (gated on reading the policy) + signature */}
           <div className="border-t border-slate-200/75 pt-7">
-            <FormSection title={t("signupSections.agreementTitle")}>
+            <FormSection
+              id="tutee-signup-agreement"
+              title={t("signupSections.agreementTitle")}
+            >
               <PolicyAgreement
                 key={policy.data?.revision}
                 messageKey="public.signup.agree"

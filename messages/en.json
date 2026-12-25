@@ -9515,6 +9515,10 @@
       "preferredSessions": "Preferred Sessions"
     }
   },
+  "formPosition": {
+    "navLabel": "Form Sections",
+    "issuesInSection": "{count, plural, one {# item needs attention} other {# items need attention}}"
+  },
   "formValidation": {
     "requiredField": "This field is required.",
     "selectOption": "Select an option.",

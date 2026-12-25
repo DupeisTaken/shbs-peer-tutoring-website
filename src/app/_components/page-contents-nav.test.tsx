@@ -317,3 +317,164 @@ it("toggles the mobile disclosure, closes on Escape, and collapses before measur
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
   expect(toggle.textContent).toContain("How It Works");
 });
+
+it("uses RTL-safe logical border classes and high-contrast active styling matching FormPositionBar", () => {
+  render(
+    <div>
+      <header data-sticky-header>Header</header>
+      <PageContentsNav label="Contents" items={sampleItems} />
+      <section id="story">Story</section>
+      <section id="how-it-works">How It Works</section>
+      <section id="get-involved">Get Involved</section>
+    </div>,
+  );
+
+  const nav = screen.getByRole("navigation", { name: "Contents" });
+  const list = within(nav).getByRole("list");
+  expect(list.className).toContain("lg:border-s");
+  expect(list.className).not.toContain("lg:border-l");
+
+  const activeBtn = within(list).getByRole("button", {
+    name: "Story & Philosophy",
+  });
+  expect(activeBtn.className).toContain("lg:-ms-px");
+  expect(activeBtn.className).toContain("lg:border-s-2");
+  expect(activeBtn.className).toContain(
+    "lg:border-[color:var(--action-background)]",
+  );
+  expect(activeBtn.className).toContain("lg:text-slate-900");
+  expect(activeBtn.className).toContain("forced-colors:bg-[Highlight]");
+  expect(activeBtn.className).toContain("forced-colors:text-[HighlightText]");
+  expect(activeBtn.className).toContain("lg:forced-colors:border-[Highlight]");
+  expect(
+    document.querySelector("[data-contents-progress-track]"),
+  ).toBeNull();
+});
+
+it("renders and updates the 2px top-edge hairline only on sticky non-sticky-header pages", () => {
+  const { rerender } = render(
+    <div>
+      <PageContentsNav
+        label="On this page"
+        items={sampleItems}
+        hasStickyHeader={false}
+      />
+      <section id="story">Story</section>
+      <section id="how-it-works">How It Works</section>
+      <section id="get-involved">Get Involved</section>
+    </div>,
+  );
+
+  const nav = screen.getByRole("navigation", { name: "On this page" });
+  const track = document.querySelector<HTMLElement>(
+    "[data-contents-progress-track]",
+  );
+  const bar = document.querySelector<HTMLElement>(
+    "[data-contents-progress-bar]",
+  );
+  expect(track).not.toBeNull();
+  expect(bar).not.toBeNull();
+  // Rendered outside <nav> so z-20 stays in the root stacking context instead of
+  // being trapped inside <nav>'s lg:sticky stacking context.
+  expect(nav.contains(track)).toBe(false);
+  expect(track?.style.opacity).toBe("0");
+  expect(bar?.style.transform).toBe("scaleX(0)");
+
+  // Scrolling halfway down reveals the hairline at 50%.
+  scrollYValue = 1200; // maxScroll = 3200 - 800 = 2400
+  window.dispatchEvent(new Event("scroll"));
+  flushFrames();
+  expect(track?.style.opacity).toBe("1");
+  expect(bar?.style.transform).toBe("scaleX(0.5000)");
+
+  // Resizing the document recalculates the progress ratio cleanly.
+  docScrollHeight = 5600; // maxScroll = 5600 - 800 = 4800 -> 1200 / 4800 = 0.25
+  window.dispatchEvent(new Event("resize"));
+  flushFrames();
+  expect(track?.style.opacity).toBe("1");
+  expect(bar?.style.transform).toBe("scaleX(0.2500)");
+  docScrollHeight = 3200;
+
+  // Clicking a section updates the hairline immediately even while manualLock is active.
+  const lastBtn = screen.getByRole("button", { name: "Get Involved" });
+  fireEvent.click(lastBtn);
+  expect(scrollYValue).toBe(2400);
+  expect(track?.style.opacity).toBe("1");
+  expect(bar?.style.transform).toBe("scaleX(1.0000)");
+
+  // Returning near the top re-hides the hairline.
+  window.dispatchEvent(new Event("wheel"));
+  scrollYValue = 2;
+  window.dispatchEvent(new Event("scroll"));
+  flushFrames();
+  expect(track?.style.opacity).toBe("0");
+  expect(bar?.style.transform).toBe("scaleX(0)");
+
+  // Non-sticky gallery previews omit the viewport-fixed hairline.
+  rerender(
+    <div>
+      <PageContentsNav
+        label="On this page"
+        items={sampleItems}
+        sticky={false}
+        hasStickyHeader={false}
+      />
+      <section id="story">Story</section>
+      <section id="how-it-works">How It Works</section>
+      <section id="get-involved">Get Involved</section>
+    </div>,
+  );
+  expect(
+    document.querySelector("[data-contents-progress-track]"),
+  ).toBeNull();
+});
+
+it("suppresses the top-edge hairline on short pages and when a sticky header is mounted", () => {
+  docScrollHeight = 810; // maxScroll = 10 <= 16
+  scrollYValue = 10;
+  const { rerender } = render(
+    <div>
+      {false}
+      <PageContentsNav
+        label="On this page"
+        items={sampleItems}
+        hasStickyHeader={false}
+      />
+      <section id="story">Story</section>
+    </div>,
+  );
+
+  const track = document.querySelector<HTMLElement>(
+    "[data-contents-progress-track]",
+  );
+  const bar = document.querySelector<HTMLElement>(
+    "[data-contents-progress-bar]",
+  );
+  expect(track?.style.opacity).toBe("0");
+  expect(bar?.style.transform).toBe("scaleX(0)");
+
+  // On a long scrolled page without a sticky header, the hairline becomes visible.
+  docScrollHeight = 3200;
+  scrollYValue = 1200;
+  window.dispatchEvent(new Event("scroll"));
+  flushFrames();
+  expect(track?.style.opacity).toBe("1");
+  expect(bar?.style.transform).toBe("scaleX(0.5000)");
+
+  // Mounting a visible sticky header (without remounting PageContentsNav) suppresses it.
+  rerender(
+    <div>
+      <header data-sticky-header>Header</header>
+      <PageContentsNav
+        label="On this page"
+        items={sampleItems}
+        hasStickyHeader={false}
+      />
+      <section id="story">Story</section>
+    </div>,
+  );
+  window.dispatchEvent(new Event("scroll"));
+  flushFrames();
+  expect(track?.style.opacity).toBe("0");
+  expect(bar?.style.transform).toBe("scaleX(0)");
+});

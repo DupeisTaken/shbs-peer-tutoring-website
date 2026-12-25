@@ -153,8 +153,10 @@ export default async function AdminLayout({
       />
 
       {/* The flex remainder follows the actual header height, including wrapping and zoom.
-          Each desktop pane owns its scroll; no fixed pixel header offset can hide links. */}
-      <div className="admin-workspace mx-auto flex w-full max-w-7xl gap-6 px-4 py-5 sm:py-6 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:px-6">
+          Each desktop pane owns its scroll and vertical padding (`lg:py-6` inside panes,
+          `lg:py-0` on the outer row) so scrolled content tucks seamlessly beneath the
+          sticky header instead of clipping 24px below it. */}
+      <div className="admin-workspace mx-auto flex w-full max-w-7xl gap-6 px-4 py-5 sm:py-6 lg:min-h-0 lg:flex-1 lg:overflow-hidden lg:px-6 lg:py-0">
         <NavSidebar role={session.role} readOnly={readOnly} />
 
         {/* Main content. `data-readonly` exposes the read-only VIEWER role to globals.css, which keeps
@@ -163,7 +165,7 @@ export default async function AdminLayout({
         <main
           id="admin-content"
           tabIndex={0}
-          className="min-w-0 flex-1 focus-visible:outline-2 focus-visible:outline-offset-2 lg:overflow-y-auto lg:overscroll-contain lg:pr-3"
+          className="scrollbar-hidden min-w-0 flex-1 focus-visible:outline-2 focus-visible:-outline-offset-2 lg:overflow-y-auto lg:overscroll-contain lg:py-6"
           data-readonly={readOnly ? "" : undefined}
         >
           {readOnly && (

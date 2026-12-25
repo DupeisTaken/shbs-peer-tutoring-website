@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 
 /** A field group declares the scope of the Save/Cancel row immediately following its fields. */
 export function FormSection({
+  id,
   title,
   description,
   children,
@@ -9,6 +10,7 @@ export function FormSection({
   busy = false,
   disabled = false,
 }: {
+  id?: string;
   title: string;
   description?: string;
   children: ReactNode;
@@ -19,9 +21,10 @@ export function FormSection({
 }) {
   return (
     <fieldset
+      id={id}
       disabled={busy || disabled}
       aria-busy={busy}
-      className="min-w-0 space-y-4"
+      className="min-w-0 space-y-4 scroll-mt-24"
     >
       <legend className={description ? "section-title mb-1.5" : "section-title"}>
         {title}

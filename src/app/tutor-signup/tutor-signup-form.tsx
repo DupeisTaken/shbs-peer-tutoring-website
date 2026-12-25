@@ -9,6 +9,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { FormPositionBar } from "~/app/_components/ui/form-position-bar";
 import { isValidEmailAddress } from "~/lib/email-validation";
 import {
   ConfiguredPersonNameFields as PersonNameFields,
@@ -398,7 +399,7 @@ export function TutorSignupForm() {
       <form
         ref={containerRef}
         noValidate
-        className="card p-6"
+        className="card relative p-6"
         onSubmit={(e) => {
           e.preventDefault();
           if (systemBlocked || !policy.data) return;
@@ -441,6 +442,23 @@ export function TutorSignupForm() {
           });
         }}
       >
+        <FormPositionBar
+          formRef={containerRef}
+          sections={[
+            {
+              id: "tutor-signup-identity",
+              label: t("signupSections.identityTitle"),
+            },
+            {
+              id: "tutor-signup-subjects",
+              label: t("signupSections.subjectsTitle"),
+            },
+            {
+              id: "tutor-signup-agreement",
+              label: t("signupSections.agreementTitle"),
+            },
+          ]}
+        />
         {/* Native fieldset prevents mouse, keyboard and assistive-input edits in preview mode. */}
         <fieldset
           disabled={readOnly || submitting}
@@ -448,7 +466,10 @@ export function TutorSignupForm() {
           className="min-w-0 space-y-6"
           aria-label={t("recruitment.responses")}
         >
-          <FormSection title={t("signupSections.identityTitle")}>
+          <FormSection
+            id="tutor-signup-identity"
+            title={t("signupSections.identityTitle")}
+          >
             {isSignedInReady && (
               <>
                 <SignedInSignupNotice
@@ -559,7 +580,10 @@ export function TutorSignupForm() {
               </div>
             )}
           </FormSection>
-          <FormSection title={t("signupSections.subjectsTitle")}>
+          <FormSection
+            id="tutor-signup-subjects"
+            title={t("signupSections.subjectsTitle")}
+          >
             <div>
               {removedSubjectCount > 0 && (
                 <div className="mb-3">
@@ -930,7 +954,10 @@ export function TutorSignupForm() {
               </div>
             </div>
           </FormSection>
-          <FormSection title={t("signupSections.agreementTitle")}>
+          <FormSection
+            id="tutor-signup-agreement"
+            title={t("signupSections.agreementTitle")}
+          >
             {/* Policy agreement (gated on reading the policy) */}
             <PolicyAgreement
               key={policy.data?.revision}

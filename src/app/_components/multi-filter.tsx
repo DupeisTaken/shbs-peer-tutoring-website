@@ -220,7 +220,7 @@ export function MultiFilter({
 
         <fieldset disabled={disabled} className="min-w-0">
           <legend className="sr-only">{label}</legend>
-          <div className="max-h-[min(18rem,calc(100dvh-14rem))] space-y-0.5 overflow-y-auto overscroll-contain p-1.5">
+          <div className="scrollbar-hidden max-h-[min(18rem,calc(100dvh-14rem))] space-y-0.5 overflow-y-auto overscroll-contain p-1.5">
             {options.map((option) => {
               const checked = selectedValues.includes(option.value);
               return (

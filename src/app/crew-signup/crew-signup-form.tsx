@@ -14,6 +14,7 @@ import {
   FieldError,
   useFormValidation,
 } from "~/app/_components/ui/form-validation";
+import { FormPositionBar } from "~/app/_components/ui/form-position-bar";
 import { isValidEmailAddress } from "~/lib/email-validation";
 import { SectionTabs } from "~/app/_components/ui/section-tabs";
 import {
@@ -439,7 +440,7 @@ function SignedInCrewSignup() {
         <form
           ref={containerRef}
           noValidate
-          className="space-y-4"
+          className="relative space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (busy || statusQuery.isFetching || admitted.current) return;
@@ -471,7 +472,25 @@ function SignedInCrewSignup() {
               });
           }}
         >
-          <FormSection title={shared("signupSections.identityTitle")} busy={busy}>
+          <FormPositionBar
+            formRef={containerRef}
+            marginOffsetClass="me-13"
+            sections={[
+              {
+                id: "crew-signedin-identity",
+                label: shared("signupSections.identityTitle"),
+              },
+              {
+                id: "crew-signedin-application",
+                label: shared("signupSections.applicationTitle"),
+              },
+            ]}
+          />
+          <FormSection
+            id="crew-signedin-identity"
+            title={shared("signupSections.identityTitle")}
+            busy={busy}
+          >
             <SignedInSignupNotice
               name={account.name}
               email={account.email}
@@ -546,6 +565,7 @@ function SignedInCrewSignup() {
             </div>
           </FormSection>
           <FormSection
+            id="crew-signedin-application"
             title={shared("signupSections.applicationTitle")}
             busy={busy}
           >
@@ -799,7 +819,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
             <form
               ref={detailsFormRef}
               noValidate
-              className="space-y-4"
+              className="relative space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
                 void send();
@@ -808,7 +828,24 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
               {mode === "existing" && (
                 <p className="muted">{t("lookupHint")}</p>
               )}
+              {mode === "new" && (
+                <FormPositionBar
+                  formRef={detailsFormRef}
+                  marginOffsetClass="me-13"
+                  sections={[
+                    {
+                      id: "crew-signup-identity",
+                      label: shared("signupSections.identityTitle"),
+                    },
+                    {
+                      id: "crew-signup-application",
+                      label: shared("signupSections.applicationTitle"),
+                    },
+                  ]}
+                />
+              )}
               <FormSection
+                id="crew-signup-identity"
                 title={shared("signupSections.identityTitle")}
                 busy={busy}
               >
@@ -900,6 +937,7 @@ function PublicCrewSignupForm({ signedIn = false }: { signedIn?: boolean }) {
               </FormSection>
               {mode === "new" && (
                 <FormSection
+                  id="crew-signup-application"
                   title={shared("signupSections.applicationTitle")}
                   busy={busy}
                 >

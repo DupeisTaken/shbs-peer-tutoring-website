@@ -9515,6 +9515,10 @@
       "preferredSessions": "希望セッション数"
     }
   },
+  "formPosition": {
+    "navLabel": "フォームのセクション",
+    "issuesInSection": "{count}件の要確認項目"
+  },
   "formValidation": {
     "requiredField": "この項目は必須です。",
     "selectOption": "選択してください。",

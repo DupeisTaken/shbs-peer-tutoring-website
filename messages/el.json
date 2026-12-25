@@ -9515,6 +9515,10 @@
       "preferredSessions": "Προτιμώμενες συνεδρίες"
     }
   },
+  "formPosition": {
+    "navLabel": "Ενότητες φόρμας",
+    "issuesInSection": "{count, plural, one {# πεδίο χρειάζεται έλεγχο} other {# πεδία χρειάζονται έλεγχο}}"
+  },
   "formValidation": {
     "requiredField": "Αυτό το πεδίο είναι υποχρεωτικό.",
     "selectOption": "Επιλέξτε μια επιλογή.",
