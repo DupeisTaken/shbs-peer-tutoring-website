@@ -3034,8 +3034,8 @@ export const participantArticles: HelpArticle[] = [
         "改期改变具体日期安排；加课保留常规课。项目配置的自动接受窗口（默认 24 小时，可在项目设置中调整）仅在邮件传输接受必需通知后开始。短窗口需在较早开始前明确同意；课次开始后才处理的延迟情况需审核，不会追溯改课。",
       ),
       t(
-        "Add Extra Session opens a source picker showing the actual weekly pairing slot; choose Choose session to continue. Eligible paused sources offer Arrange exception there. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.",
-        "添加额外辅导会打开来源选择器，显示实际每周配对时段；点击选择辅导继续。符合条件的暂停来源会在此提供安排例外辅导。完全暂停或取消的约定不再显示于“近期”（可在“全部”或“历史”中检查保留的取消证据）；已记录考勤的课次也会立即移入“历史”，并关闭该课次上未完成的时间安排申请与时间建议。这些控件不会改变私密日历订阅设置。",
+        "Add Extra Session opens a source picker showing your active pairings (including during multi-week school breaks while the quarter continues, when no regular session appears in the two-week window) and any eligible paused occurrences for Arrange exception. When management sets a quarter end date, Add Extra Session is only available on or before that date. Choose Choose session to continue. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.",
+        "添加额外辅导会打开来源选择器，显示你当前学期的有效配对（包括在学期继续的较长假期期间、两周窗口内没有常规课时），以及可供安排例外辅导的暂停来源；若管理团队设置了学期结束日期，则仅可在该日期及之前添加额外辅导；点击选择辅导继续。完全暂停或取消的约定不再显示于“近期”（可在“全部”或“历史”中检查保留的取消证据）；已记录考勤的课次也会立即移入“历史”，并关闭该课次上未完成的时间安排申请与时间建议。这些控件不会改变私密日历订阅设置。",
       ),
     ],
     troubleshooting: [

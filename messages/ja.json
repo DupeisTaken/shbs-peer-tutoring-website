@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "チューターがこの直前申請を承認すると、レッドカードが 1 枚発行されます（公欠 {threshold} 回ごとに 1 枚）。可能であれば日程変更をご相談ください。",
     "excuseAfterMoreWillAwardRed": "今回の公欠後、あと {count} 回の公欠でレッドカードが発行されます。可能であれば日程変更をご相談ください。",
     "excuseAfterMoreWillAwardRedIfApproved": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。可能であれば日程変更をご相談ください。",
-    "excuseAfterMoreWillAwardRedAfterStart": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。"
+    "excuseAfterMoreWillAwardRedAfterStart": "この直前申請が承認されると、その後あと {count} 回の公欠でレッドカードが発行されます。",
+    "dateAfterQuarterEnd": "学期の終了日（{date}）以前の日付を選択してください。",
+    "extraQuarterEndHelp": "学期は {date} に終了します。追加セッションはこの日以前に設定してください。"
   },
   "nextRecruitment": {
     "savedForTarget": "{name} の開始時刻を保存しました。",
@@ -1439,7 +1441,9 @@
         "people": "アカウント設定",
         "communication": "デプロイ設定",
         "access": "オプション機能"
-      }
+      },
+      "periodEndDate": "{date} 終了",
+      "periodEndDateUnset": "終了日未設定"
     },
     "audit": {
       "title": "監査ログ",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "複数教室の利用不可時間帯を一括削除",
         "admin_batchUpdateRoomUnavailabilities": "複数教室の利用不可時間帯を一括編集",
         "program_setSignupContactOptions": "申込みの連絡方法と入力例を変更",
-        "program_setTimingSettings": "プログラムの締切・時間間隔を変更"
+        "program_setTimingSettings": "プログラムの締切・時間間隔を変更",
+        "program_setPeriodEndDate": "現在の学期の終了日を設定または解除"
       },
       "decisionRequestHelp": "「承認して適用」は、元の申請を却下する操作も含め、提案された操作を実行します。「フィードバックを付けて却下」は、この提案を却下し、変更を行いません。どちらの場合も判断の理由を備考に記入してください。",
       "confirmPassword": "アカウントのパスワードを確認",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "授業",
     "addExtra": "追加授業を設定",
-    "sessionsHelp": "ペアリングと公開済みの授業を選び、45分間の追加授業を設定します。",
+    "sessionsHelp": "有効なペアリングまたは今後の授業を選び、45分間の追加授業を設定します。",
     "openPairings": "ペアリングを見る",
-    "noExtraSource": "追加授業を設定するには、今後の公開済み授業がある有効なペアリングが必要です。",
+    "noExtraSource": "追加授業を設定するには、今学期の有効なペアリングが必要です。",
     "upcoming": "今後の予定",
     "upcomingHelp": "項目を3件表示します。対応が必要なものを優先し、その後に開始が近い予定を表示します。出欠が未記録の終了したセッションと、決定待ちの面接は引き続き表示されます。",
     "nothingUpcoming": "未完了の項目はありません。",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "面接をさらに読み込む",
     "moreMeetings": "ミーティングをさらに読み込む",
     "historyScope": "授業履歴には公開済みの授業が含まれます。それ以前の出欠記録は個人の履歴に残ります。",
-    "chooseExtraHelp": "追加授業の提案を送る参加者が含まれるペアリングと授業を選んでください。",
+    "chooseExtraHelp": "追加授業の提案を送る参加者が含まれるペアリングまたは授業を選んでください。",
     "chooseSession": "授業を選ぶ",
     "action": {
       "vote": "あなたの投票待ち",
@@ -8703,7 +8708,8 @@
       "completion": "実施完了の記録が必要",
       "reviewMeeting": "今後のミーティング"
     },
-    "moreAttendance": "未処理の授業がほかにもあります。読み込み済みの授業の出欠を記録すると、より古い授業が今後の予定に表示されます。履歴から閲覧することもできます。"
+    "moreAttendance": "未処理の授業がほかにもあります。読み込み済みの授業の出欠を記録すると、より古い授業が今後の予定に表示されます。履歴から閲覧することもできます。",
+    "noExtraAfterQuarterEnd": "この学期は {date} に終了しました。追加セッションは学期終了日以前のみ利用できます。"
   },
   "notificationPreferences": {
     "title": "通知の設定",
@@ -9665,5 +9671,25 @@
         "help": "公欠が N 回に達するごとに有効なレッドカードを 1 枚自動発行します（0 で無効）。"
       }
     }
+  },
+  "programEndDate": {
+    "title": "学期の終了日",
+    "semesterTitle": "セメスター終了日",
+    "help": "定期リフレッシュとは独立して {period} の最終日を設定します。追加セッションや新規予約はこの日以前のみ利用でき、変更してもリフレッシュは実行・キャンセルされません。",
+    "loading": "終了日を読み込み中…",
+    "dateLabel": "学期の最終日（当日を含む）",
+    "semesterDateLabel": "セメスターの最終日（当日を含む）",
+    "extraCutoffHint": "この日以前であれば、学期途中の長期休暇中でも追加セッションを作成できます。",
+    "currentBadge": "{date} 終了",
+    "unsetBadge": "終了日未設定",
+    "independentRefreshNote": "{refreshAt} にプログラム更新が予約されています。更新予定とこの終了日は独立して機能し、新規セッションには早い方の期限が適用されます。",
+    "clear": "終了日を解除",
+    "save": "終了日を保存",
+    "savedDate": "終了日 {date} を保存しました。",
+    "savedWithClosedRequests": "終了日 {date} を保存し、その後の保留中リクエスト {count} 件を終了しました。",
+    "clearedDate": "終了日を解除しました。",
+    "futureScheduledNotice": "{date} より後に公開済みのセッションが {count} 件残っています。既存の記録は保持され、{date} 以降の新規・追加セッションは作成できません。",
+    "invalidDate": "有効な日付を選択してください。",
+    "beforeStartDate": "終了日は期間の開始日（{startDate}）以降にしてください。"
   }
 }

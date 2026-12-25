@@ -40,6 +40,7 @@ import {
 } from "~/server/session-planning/tutee-excuse";
 
 const MAX_SPLIT_CHILD_OFFERS = 100;
+const MAX_EXPECTED_TUTEES = 100;
 const entityId = z.string().min(1).max(128);
 const versioned = z.object({
   expectedVersion: z.number().int().positive(),
@@ -53,18 +54,61 @@ const timeInput = planningTimeInput.extend({
 export const sessionPlanningRouter = createTRPCRouter({
   previewLocation: protectedProcedure
     .input(
-      planningTimeInput.extend({
-        mode: z.enum(["propose", "suggest", "alternative"]),
-        cohortId: z.string().min(1),
-        expectedVersion: z.number().int().positive(),
-        scope: z.enum(["ONE", "ALL"]),
-        tuteeId: z.string().optional(),
-        kind: z.enum(["RESCHEDULE", "EXTRA"]),
-        pausedOnly: z.boolean().optional(),
-        requestId: z.string().optional(),
-        requestVersion: z.number().int().positive().optional(),
-        offerId: z.string().optional(),
-      }),
+      planningTimeInput
+        .extend({
+          mode: z.enum(["propose", "suggest", "alternative"]),
+          cohortId: entityId.optional(),
+          expectedVersion: z.number().int().positive().optional(),
+          pairingId: entityId.optional(),
+          expectedTuteeIds: z.array(entityId).min(1).max(MAX_EXPECTED_TUTEES).optional(),
+          scope: z.enum(["ONE", "ALL"]),
+          tuteeId: z.string().optional(),
+          kind: z.enum(["RESCHEDULE", "EXTRA"]),
+          pausedOnly: z.boolean().optional(),
+          requestId: z.string().optional(),
+          requestVersion: z.number().int().positive().optional(),
+          offerId: z.string().optional(),
+        })
+        .superRefine((input, ctx) => {
+          if (input.pairingId) {
+            if (input.cohortId !== undefined || input.expectedVersion !== undefined) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Supply either a session cohort or a pairing source, not both.",
+                path: ["pairingId"],
+              });
+            }
+            if (input.mode !== "propose" || input.kind !== "EXTRA") {
+              ctx.addIssue({
+                code: "custom",
+                message: "Pairing-backed previews apply only to extra session proposals.",
+                path: ["pairingId"],
+              });
+            }
+            if (input.pausedOnly || input.requestId || input.requestVersion || input.offerId) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Pairing-backed extra previews cannot include cohort request flags.",
+                path: ["pairingId"],
+              });
+            }
+          } else {
+            if (!input.cohortId || input.expectedVersion === undefined) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Select a dated session or active pairing.",
+                path: ["cohortId"],
+              });
+            }
+            if (input.expectedTuteeIds !== undefined) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Expected roster checks apply only to pairing-backed extra previews.",
+                path: ["expectedTuteeIds"],
+              });
+            }
+          }
+        }),
     )
     .query(({ ctx, input }) =>
       previewSessionLocation(
@@ -176,13 +220,59 @@ export const sessionPlanningRouter = createTRPCRouter({
     ),
   propose: activeTutorProcedure
     .input(
-      timeInput.extend({
-        scope: z.enum(["ONE", "ALL"]),
-        tuteeId: z.string().optional(),
-        kind: z.enum(["RESCHEDULE", "EXTRA"]),
-        suggestionId: z.string().optional(),
-        pausedOnly: z.boolean().optional(),
-      }),
+      planningTimeInput
+        .extend({
+          clientKey: z.string().uuid(),
+          cohortId: entityId.optional(),
+          expectedVersion: z.number().int().positive().optional(),
+          pairingId: entityId.optional(),
+          expectedTuteeIds: z.array(entityId).min(1).max(MAX_EXPECTED_TUTEES).optional(),
+          scope: z.enum(["ONE", "ALL"]),
+          tuteeId: z.string().optional(),
+          kind: z.enum(["RESCHEDULE", "EXTRA"]),
+          suggestionId: z.string().optional(),
+          pausedOnly: z.boolean().optional(),
+        })
+        .superRefine((input, ctx) => {
+          if (input.pairingId) {
+            if (input.cohortId !== undefined || input.expectedVersion !== undefined) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Supply either a session cohort or a pairing source, not both.",
+                path: ["pairingId"],
+              });
+            }
+            if (input.kind !== "EXTRA") {
+              ctx.addIssue({
+                code: "custom",
+                message: "Pairing-backed proposals apply only to extra sessions.",
+                path: ["kind"],
+              });
+            }
+            if (input.suggestionId || input.pausedOnly) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Pairing-backed extra proposals cannot include cohort exception options.",
+                path: ["pairingId"],
+              });
+            }
+          } else {
+            if (!input.cohortId || input.expectedVersion === undefined) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Select a dated session or active pairing.",
+                path: ["cohortId"],
+              });
+            }
+            if (input.expectedTuteeIds !== undefined) {
+              ctx.addIssue({
+                code: "custom",
+                message: "Expected roster checks apply only to pairing-backed extra proposals.",
+                path: ["expectedTuteeIds"],
+              });
+            }
+          }
+        }),
     )
     .mutation(({ ctx, input }) =>
       proposeSession(

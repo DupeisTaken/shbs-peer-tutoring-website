@@ -4550,6 +4550,35 @@ export const ACCOUNT_ERROR_CATALOG: Record<string, AccountErrorEntry> = {
     de: "Diese Entschuldigungsanfrage steht nicht mehr zur Prüfung aus.",
   },
 
+  // program/period-end-date.ts
+  "The quarter end date changed. Reload before saving.": {
+    zh: "季度结束日期已变更，请重新加载后再保存。",
+    es: "La fecha de finalización del trimestre ha cambiado. Recarga antes de guardar.",
+    fr: "La date de fin de trimestre a changé. Rechargez avant d'enregistrer.",
+    ja: "学期の終了日が変更されました。保存する前に再読み込みしてください。",
+    ko: "분기 종료일이 변경되었습니다. 저장하기 전에 새로고침하세요.",
+    el: "Η ημερομηνία λήξης του τριμήνου άλλαξε. Επαναφορτώστε πριν αποθηκεύσετε.",
+    de: "Das Quartalsenddatum wurde geändert. Laden Sie die Seite vor dem Speichern neu.",
+  },
+  "Quarter end date must be on or after the quarter start date.": {
+    zh: "季度结束日期不能早于季度开始日期。",
+    es: "La fecha de finalización del trimestre debe ser igual o posterior a la fecha de inicio.",
+    fr: "La date de fin de trimestre doit être égale ou postérieure à la date de début.",
+    ja: "学期の終了日は開始日以降の日付を指定してください。",
+    ko: "분기 종료일은 분기 시작일과 같거나 그 이후여야 합니다.",
+    el: "Η ημερομηνία λήξης του τριμήνου πρέπει να είναι ίδια ή μεταγενέστερη από την ημερομηνία έναρξης.",
+    de: "Das Quartalsenddatum muss am oder nach dem Quartalsstartdatum liegen.",
+  },
+  "Choose a valid calendar date (YYYY-MM-DD).": {
+    zh: "请选择有效的日历日期（YYYY-MM-DD）。",
+    es: "Elige una fecha de calendario válida (AAAA-MM-DD).",
+    fr: "Choisissez une date calendaire valide (AAAA-MM-JJ).",
+    ja: "有効なカレンダー日付（YYYY-MM-DD）を選択してください。",
+    ko: "유효한 달력 날짜(YYYY-MM-DD)를 선택하세요.",
+    el: "Επιλέξτε μια έγκυρη ημερομηνία ημερολογίου (ΕΕΕΕ-ΜΜ-ΗΗ).",
+    de: "Wählen Sie ein gültiges Kalenderdatum (JJJJ-MM-TT).",
+  },
+
   // program/timing-settings.ts, corrections/attendance.ts, api/routers/tutor.ts (#1365)
   "Time interval settings changed. Reload and try again.": {
     zh: "时间间隔设置已变更，请重新加载后重试。",

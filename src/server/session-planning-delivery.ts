@@ -11,6 +11,7 @@ import { rateLimit } from "~/server/rate-limit";
 import { ownedStudentIds } from "~/server/student-ownership";
 import { findAccountPolicy } from "~/server/policy-acceptance";
 import { portalAccess } from "~/lib/portal-access";
+import { isExtraSourcePlan } from "~/lib/session-planning";
 import { ensureSessionPlanningWindow, lockSessionPlanning, markSessionResponseDelivered, sweepSessionPlanning } from "~/server/session-planning";
 import { SCHEDULING_MAINTENANCE_VERSION } from "./session-planning/maintenance";
 import { isPgListenerConnected } from "./realtime/notify-bus";
@@ -109,7 +110,7 @@ async function actionableState(tx: TransactionDb, row: SessionNotice) {
           sourceInvalidated: true,
           refreshSuppressed: true,
           rescheduled: true,
-          plan: { select: { kind: true } },
+          plan: { select: { kind: true, generationKey: true } },
           participants: {
             where: {
               OR: [{ calendarSuppressed: true }, { tutoringPauseSuppressed: true }],
@@ -133,11 +134,16 @@ async function actionableState(tx: TransactionDb, row: SessionNotice) {
       source.plan?.kind === "REGULAR" &&
       (source.sourceInvalidated ||
         (source.participants ?? []).some((person) => person.calendarSuppressed));
+    const isExtraSourceAnchor =
+      !!source &&
+      response.offer.request.kind === "EXTRA" &&
+      isExtraSourcePlan(source.plan) &&
+      !source.sourceInvalidated;
     const statusAllowed =
       !!source &&
       (source.status === "SCHEDULED" ||
         (response.offer.request.kind !== "CANCEL" &&
-          (hasTutoringPauseSuppressed || hasCalendarSuppressed)));
+          (hasTutoringPauseSuppressed || hasCalendarSuppressed || isExtraSourceAnchor)));
     sourceCurrent =
       statusAllowed &&
       !source.refreshSuppressed &&
@@ -840,6 +846,11 @@ async function probeSessionPlanningWork(now: Date) {
                           AND sp."tutoringPauseSuppressed"
                       )
                       OR (
+                        r.kind = 'EXTRA'
+                        AND p."generationKey" LIKE 'extra-source:%'
+                        AND NOT c."sourceInvalidated"
+                      )
+                      OR (
                         NOT c.rescheduled
                         AND p.kind = 'REGULAR'
                         AND (
@@ -873,6 +884,11 @@ async function probeSessionPlanningWork(now: Date) {
                         SELECT 1 FROM "SessionPlanParticipant" sp
                         WHERE sp."cohortId" = c.id
                           AND sp."tutoringPauseSuppressed"
+                      )
+                      OR (
+                        r.kind = 'EXTRA'
+                        AND p."generationKey" LIKE 'extra-source:%'
+                        AND NOT c."sourceInvalidated"
                       )
                       OR (
                         NOT c.rescheduled

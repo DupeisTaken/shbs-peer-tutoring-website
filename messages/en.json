@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "If your tutor approves this late excuse, you will be issued a red card (1 every {threshold} excused absences). Reschedule if you can.",
     "excuseAfterMoreWillAwardRed": "After this excuse, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
     "excuseAfterMoreWillAwardRedIfApproved": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card. Reschedule if you can.",
-    "excuseAfterMoreWillAwardRedAfterStart": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card."
+    "excuseAfterMoreWillAwardRedAfterStart": "If this late excuse is approved, {count, plural, one {# more excused absence} other {# more excused absences}} will issue a red card.",
+    "dateAfterQuarterEnd": "Choose a date on or before the quarter end date ({date}).",
+    "extraQuarterEndHelp": "Quarter ends {date} — extra sessions must be scheduled on or before this date."
   },
   "nextRecruitment": {
     "savedForTarget": "Opening saved for {name}.",
@@ -1439,7 +1441,9 @@
         "people": "Account Settings",
         "communication": "Deployment Configurations",
         "access": "Optional Features"
-      }
+      },
+      "periodEndDate": "Ends {date}",
+      "periodEndDateUnset": "End date not set"
     },
     "audit": {
       "title": "Audit Log",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "Remove blocked periods from multiple rooms",
         "admin_batchUpdateRoomUnavailabilities": "Update blocked periods for multiple rooms",
         "program_setSignupContactOptions": "Change tutee signup contact methods and samples",
-        "program_setTimingSettings": "Change program deadlines and time intervals"
+        "program_setTimingSettings": "Change program deadlines and time intervals",
+        "program_setPeriodEndDate": "Set or clear the active quarter end date"
       },
       "decisionRequestHelp": "Approve runs the proposed action above. Decline cancels this proposal without changing anything. A short note is required.",
       "confirmPassword": "Confirm your account password",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "Sessions",
     "addExtra": "Add Extra Session",
-    "sessionsHelp": "Choose a pairing and published session to arrange an extra 45-minute session.",
+    "sessionsHelp": "Choose an active pairing or upcoming session to arrange an extra 45-minute session.",
     "openPairings": "View pairings",
-    "noExtraSource": "An active pairing with a future published session is needed to add an extra session.",
+    "noExtraSource": "An active pairing in the current quarter is needed to add an extra session.",
     "upcoming": "Upcoming",
     "upcomingHelp": "Three items: action needed first, then the nearest upcoming events. Ended sessions awaiting attendance and interviews awaiting a decision remain visible.",
     "nothingUpcoming": "No outstanding items.",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "Load more interviews",
     "moreMeetings": "Load more meetings",
     "historyScope": "Session history includes published sessions. Earlier attendance records remain in your personal history.",
-    "chooseExtraHelp": "Choose the pairing and session whose participants should receive the extra-session proposal.",
+    "chooseExtraHelp": "Choose the pairing or session whose participants should receive the extra-session proposal.",
     "chooseSession": "Choose session",
     "action": {
       "vote": "Awaiting your vote",
@@ -8703,7 +8708,8 @@
       "completion": "Completion evidence needed",
       "reviewMeeting": "Upcoming meeting"
     },
-    "moreAttendance": "More unfinished sessions exist. Record the loaded sessions to bring older ones into Upcoming, or browse them in History."
+    "moreAttendance": "More unfinished sessions exist. Record the loaded sessions to bring older ones into Upcoming, or browse them in History.",
+    "noExtraAfterQuarterEnd": "This quarter ended on {date}. Add Extra Session is only available on or before the quarter end date."
   },
   "notificationPreferences": {
     "title": "Notification Preferences",
@@ -9665,5 +9671,25 @@
         "help": "Automatically issue 1 valid red card for every N excused absences (set 0 to disable)."
       }
     }
+  },
+  "programEndDate": {
+    "title": "Quarter End Date",
+    "semesterTitle": "Semester End Date",
+    "help": "Define the final day of {period} independently of quarterly refreshes. Add Extra Session and new session scheduling are only available on or before this date, and changing it never triggers or cancels a refresh.",
+    "loading": "Loading quarter end date…",
+    "dateLabel": "Last day of quarter (inclusive)",
+    "semesterDateLabel": "Last day of semester (inclusive)",
+    "extraCutoffHint": "Sessions and Add Extra Session stay available through this date, including during multi-week school breaks while the quarter continues.",
+    "currentBadge": "Ends {date}",
+    "unsetBadge": "End date not set",
+    "independentRefreshNote": "A program refresh is scheduled for {refreshAt}. That refresh and this end date work independently; new sessions must still fit within whichever cutoff comes earlier.",
+    "clear": "Clear end date",
+    "save": "Save End Date",
+    "savedDate": "Saved end date {date}.",
+    "savedWithClosedRequests": "Saved end date {date} and closed {count} pending request(s) scheduled after that date.",
+    "clearedDate": "Cleared the quarter end date.",
+    "futureScheduledNotice": "{count} previously published session(s) are still scheduled after {date}. Existing attendance and records are preserved; no new sessions or extra sessions can be scheduled after {date}.",
+    "invalidDate": "Choose a valid calendar date.",
+    "beforeStartDate": "End date must be on or after the period start date ({startDate})."
   }
 }

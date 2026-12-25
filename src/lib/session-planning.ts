@@ -13,6 +13,19 @@ export const PLANNED_SESSION_MINUTES = 45;
 export const UNUSUAL_SESSION_DURATION_MAX_MIN = PLANNED_SESSION_MINUTES * 3;
 export const NORMAL_TUTORING_START_MIN = 6 * 60;
 export const NORMAL_TUTORING_END_MIN = 22 * 60;
+export const DEFAULT_EXTRA_START_MIN = 15 * 60;
+/** Projected agenda DTO kind for non-scheduled pairing-backed extra anchors.
+ * Persisted SessionPlan rows use kind="EXTRA" (matching SessionPlan_kind_check)
+ * and are identified by the `extra-source:` generationKey prefix. */
+export const EXTRA_SOURCE_PLAN_KIND = "EXTRA_SOURCE";
+export const EXTRA_SOURCE_GENERATION_PREFIX = "extra-source:";
+export function isExtraSourcePlan(
+  plan: { generationKey?: string | null } | null | undefined,
+): boolean {
+  return Boolean(
+    plan?.generationKey?.startsWith(EXTRA_SOURCE_GENERATION_PREFIX),
+  );
+}
 export const SESSION_REFRESH_BOUNDARY_ERROR = "SESSION_REFRESH_BOUNDARY";
 export const PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR =
   "Every participating tutee must read and accept the current tutee policy before formal scheduling.";
@@ -161,6 +174,117 @@ export function oneNegotiationAction(
 ) {
   if (decision === "ACCEPT") return "AGREE" as const;
   return stage >= 3 ? ("CANCEL" as const) : ("COUNTER" as const);
+}
+
+/**
+ * Determine whether an active-term pairing/group can still schedule a future
+ * 45-minute extra session (for example during a multi-week school holiday break
+ * when no regular occurrences are published in the two-week window) and return
+ * the clamped default YYYY-MM-DD date in the program time zone, or `null` when
+ * the term or its scheduled refresh has already closed.
+ */
+export function eligibleExtraPairingDefaultDate(input: {
+  today: string;
+  termStartDate: string | null;
+  termEndDate: string | null;
+  refreshExecuteAt?: Date | null;
+  now: Date;
+  timeZone: string;
+}): string | null {
+  if (input.termEndDate && input.today > input.termEndDate) return null;
+  if (
+    input.termStartDate &&
+    input.termEndDate &&
+    input.termStartDate > input.termEndDate
+  ) {
+    return null;
+  }
+  const latestStartToday = (() => {
+    try {
+      return plannedWindow(
+        { date: input.today, startMin: 1395, online: true },
+        input.timeZone,
+      ).startsAt;
+    } catch {
+      return programDayStart(addPlanningDays(input.today, 1), input.timeZone);
+    }
+  })();
+  const earliestDate =
+    latestStartToday.getTime() > input.now.getTime()
+      ? input.today
+      : addPlanningDays(input.today, 1);
+  if (input.termEndDate && earliestDate > input.termEndDate) return null;
+  const defaultDate =
+    input.termStartDate && input.termStartDate > earliestDate
+      ? input.termStartDate
+      : earliestDate;
+  if (input.termEndDate && defaultDate > input.termEndDate) return null;
+  if (input.refreshExecuteAt) {
+    const latestEndDate = programDateKey(
+      input.refreshExecuteAt,
+      input.timeZone,
+    );
+    if (defaultDate > latestEndDate) return null;
+    // Planned sessions start on whole minutes strictly after `now` (`startsAt > now`)
+    // and must finish at or before `refreshExecuteAt`.
+    const nextMinuteMs =
+      Math.floor(input.now.getTime() / 60_000) * 60_000 + 60_000;
+    const earliestStartMs = Math.max(
+      programDayStart(defaultDate, input.timeZone).getTime(),
+      nextMinuteMs,
+    );
+    if (
+      earliestStartMs + PLANNED_SESSION_MINUTES * 60_000 >
+      input.refreshExecuteAt.getTime()
+    ) {
+      return null;
+    }
+  }
+  return defaultDate;
+}
+
+export type ExtraSessionClosedReason = "term_ended" | "refresh_cutoff" | null;
+
+/**
+ * Evaluate whether adding an extra session is currently available for a term
+ * given its calendar boundaries (`termStartDate`, `termEndDate`) and any
+ * independent `SCHEDULED` refresh boundary (`refreshExecuteAt`).
+ *
+ * Extra sessions are only available while at least one future 45-minute slot
+ * fits on or before `termEndDate` (inclusive) and at or before `refreshExecuteAt`.
+ */
+export function extraSessionWindowStatus(input: {
+  today: string;
+  termStartDate: string | null;
+  termEndDate: string | null;
+  refreshExecuteAt?: Date | null;
+  now: Date;
+  timeZone: string;
+}): {
+  allowed: boolean;
+  defaultDate: string | null;
+  closedReason: ExtraSessionClosedReason;
+} {
+  const withoutRefresh = eligibleExtraPairingDefaultDate({
+    today: input.today,
+    termStartDate: input.termStartDate,
+    termEndDate: input.termEndDate,
+    refreshExecuteAt: null,
+    now: input.now,
+    timeZone: input.timeZone,
+  });
+  if (!withoutRefresh) {
+    return { allowed: false, defaultDate: null, closedReason: "term_ended" };
+  }
+  const withRefresh = eligibleExtraPairingDefaultDate(input);
+  if (!withRefresh) {
+    return {
+      allowed: false,
+      defaultDate: null,
+      closedReason: "refresh_cutoff",
+    };
+  }
+  return { allowed: true, defaultDate: withRefresh, closedReason: null };
 }
 
 /** Original publication remains immutable; later explicit enrollments are separate evidence,

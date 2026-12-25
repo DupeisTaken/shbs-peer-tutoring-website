@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { Prisma } from "../../generated/prisma";
+import { EXTRA_SOURCE_GENERATION_PREFIX } from "~/lib/session-planning";
 import {
   computeSessionCalendarRevision,
   isParticipantEffectivelyExcused,
@@ -355,6 +356,9 @@ export async function sessionCalendarFeed(
         ? await tx.sessionPlanCohort.findMany({
             where: {
               plan: {
+                generationKey: {
+                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+                },
                 OR: [
                   { tutorId: audience.tutorId },
                   { id: { in: executedPlans.map((row) => row.planId) } },
@@ -394,6 +398,11 @@ export async function sessionCalendarFeed(
       const participants = audience.tuteeIds.length
         ? await tx.sessionPlanParticipant.findMany({
             where: {
+              plan: {
+                generationKey: {
+                  not: { startsWith: EXTRA_SOURCE_GENERATION_PREFIX },
+                },
+              },
               status: { in: ["SCHEDULED", "CANCELLED"] },
               cohort: {
                 is: {

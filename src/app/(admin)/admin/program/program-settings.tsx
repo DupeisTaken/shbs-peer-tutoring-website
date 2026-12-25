@@ -15,6 +15,7 @@ import { ProgramEmailSettings } from "~/app/_components/program-email-settings";
 import { useTranslations } from "next-intl";
 
 import { ProgramTimeZoneSettings } from "~/app/_components/program-time-zone-settings";
+import { ProgramTermEndDateSettings } from "~/app/_components/program-term-end-date-settings";
 import { ProgramTimingSettings } from "~/app/_components/program-timing-settings";
 import { RecruitmentSettings } from "~/app/_components/recruitment-settings";
 import { ProgramPublicQrLinks } from "~/app/_components/program-public-qr-links";
@@ -166,13 +167,28 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
         )
       ) : (
         <section className="card p-5">
-          <p className="muted text-xs">{t("admin.program.currentPeriod")}</p>
-          <p className="mt-1 text-2xl font-semibold text-slate-900">
-            {period.name}
-          </p>
-          <p className="muted mt-1">
-            {t("admin.program.semester", { semester: period.semester })}
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="muted text-xs">{t("admin.program.currentPeriod")}</p>
+              <p className="mt-1 text-2xl font-semibold text-slate-900">
+                {period.name}
+              </p>
+              <p className="muted mt-1">
+                {t("admin.program.semester", { semester: period.semester })}
+              </p>
+            </div>
+            <span
+              className={
+                period.endDate
+                  ? "inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 tabular-nums"
+                  : "inline-flex items-center rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-500"
+              }
+            >
+              {period.endDate
+                ? t("admin.program.periodEndDate", { date: period.endDate })
+                : t("admin.program.periodEndDateUnset")}
+            </span>
+          </div>
         </section>
       )}
       <ProgramWriteAdmissionProvider
@@ -211,6 +227,7 @@ function ProgramSettingsPage({ deliveryQuota }: { deliveryQuota?: ReactNode }) {
             )}
             {canReadSettings && (
               <>
+                <ProgramTermEndDateSettings />
                 <ProgramTimeZoneSettings />
                 <ProgramTimingSettings />
                 <ProgramCalendarSettings />

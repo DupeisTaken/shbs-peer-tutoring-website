@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "Wenn Ihr Tutor diese verspätete Entschuldigung genehmigt, erhalten Sie eine rote Karte (1 je {threshold} entschuldigte Fehlzeiten). Verschieben Sie die Sitzung, wenn möglich.",
     "excuseAfterMoreWillAwardRed": "Nach dieser Entschuldigung {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte. Verschieben Sie die Sitzung, wenn möglich.",
     "excuseAfterMoreWillAwardRedIfApproved": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte. Verschieben Sie die Sitzung, wenn möglich.",
-    "excuseAfterMoreWillAwardRedAfterStart": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte."
+    "excuseAfterMoreWillAwardRedAfterStart": "Wenn diese verspätete Entschuldigung genehmigt wird, {count, plural, one {erteilt # weitere entschuldigte Fehlzeit} other {erteilen # weitere entschuldigte Fehlzeiten}} eine rote Karte.",
+    "dateAfterQuarterEnd": "Wählen Sie ein Datum am oder vor dem Quartalsenddatum ({date}).",
+    "extraQuarterEndHelp": "Das Quartal endet am {date} — zusätzliche Sitzungen müssen an oder vor diesem Datum liegen."
   },
   "nextRecruitment": {
     "savedForTarget": "Öffnung für {name} gespeichert.",
@@ -1439,7 +1441,9 @@
         "people": "Kontoeinstellungen",
         "communication": "Bereitstellungskonfiguration",
         "access": "Optionale Funktionen"
-      }
+      },
+      "periodEndDate": "Endet am {date}",
+      "periodEndDateUnset": "Kein Enddatum festgelegt"
     },
     "audit": {
       "title": "Aktivitätsprotokoll",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "Sperrzeiten aus mehreren Räumen entfernen",
         "admin_batchUpdateRoomUnavailabilities": "Sperrzeiten für mehrere Räume bearbeiten",
         "program_setSignupContactOptions": "Kontaktwege und Beispiele für die Anmeldung ändern",
-        "program_setTimingSettings": "Programmfristen und Zeitintervalle ändern"
+        "program_setTimingSettings": "Programmfristen und Zeitintervalle ändern",
+        "program_setPeriodEndDate": "Enddatum des aktiven Quartals festlegen oder entfernen"
       },
       "decisionRequestHelp": "„Genehmigen und anwenden“ führt die beantragte Aktion aus, auch eine beantragte Ablehnung. „Mit Rückmeldung ablehnen“ lehnt diesen Antrag ohne Änderungen ab. Begründen Sie beide Entscheidungen mit einer Notiz.",
       "confirmPassword": "Passwort Ihres Kontos bestätigen",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "Stunden",
     "addExtra": "Zusätzliche Stunde hinzufügen",
-    "sessionsHelp": "Wählen Sie eine Zuordnung und eine veröffentlichte Stunde, um eine zusätzliche 45-minütige Stunde zu vereinbaren.",
+    "sessionsHelp": "Wählen Sie eine aktive Zuordnung oder eine anstehende Stunde, um eine zusätzliche 45-minütige Stunde zu vereinbaren.",
     "openPairings": "Zuordnungen ansehen",
-    "noExtraSource": "Für eine zusätzliche Stunde ist eine aktive Zuordnung mit einer veröffentlichten zukünftigen Stunde erforderlich.",
+    "noExtraSource": "Für eine zusätzliche Stunde ist eine aktive Zuordnung im aktuellen Quartal erforderlich.",
     "upcoming": "Anstehend",
     "upcomingHelp": "Drei Einträge: zuerst erforderliche Aktionen, danach die zeitlich nächsten Termine. Beendete Sitzungen ohne erfasste Anwesenheit und Interviews mit ausstehender Entscheidung bleiben sichtbar.",
     "nothingUpcoming": "Keine offenen Einträge.",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "Weitere Interviews laden",
     "moreMeetings": "Weitere Besprechungen laden",
     "historyScope": "Der Stundenverlauf enthält veröffentlichte Stunden. Frühere Anwesenheitsaufzeichnungen bleiben in Ihrem persönlichen Verlauf.",
-    "chooseExtraHelp": "Wählen Sie die Zuordnung und die Stunde, deren Teilnehmende den Vorschlag für die zusätzliche Stunde erhalten sollen.",
+    "chooseExtraHelp": "Wählen Sie die Zuordnung oder Stunde, deren Teilnehmende den Vorschlag für die zusätzliche Stunde erhalten sollen.",
     "chooseSession": "Stunde auswählen",
     "action": {
       "vote": "Ihre Stimme ausstehend",
@@ -8703,7 +8708,8 @@
       "completion": "Abschlussnachweis erforderlich",
       "reviewMeeting": "Anstehende Besprechung"
     },
-    "moreAttendance": "Es gibt weitere offene Stunden. Erfassen Sie die Anwesenheit der geladenen Stunden, damit ältere unter Anstehend erscheinen, oder sehen Sie sie sich im Verlauf an."
+    "moreAttendance": "Es gibt weitere offene Stunden. Erfassen Sie die Anwesenheit der geladenen Stunden, damit ältere unter Anstehend erscheinen, oder sehen Sie sie sich im Verlauf an.",
+    "noExtraAfterQuarterEnd": "Dieses Quartal endete am {date}. Zusätzliche Sitzungen können nur bis zum Quartalsenddatum hinzugefügt werden."
   },
   "notificationPreferences": {
     "title": "Benachrichtigungseinstellungen",
@@ -9665,5 +9671,25 @@
         "help": "Stellt automatisch alle N entschuldigten Fehlzeiten 1 gültige Rote Karte aus (0 zum Deaktivieren)."
       }
     }
+  },
+  "programEndDate": {
+    "title": "Quartalsenddatum",
+    "semesterTitle": "Semesterenddatum",
+    "help": "Legen Sie den letzten Tag von {period} unabhängig von Quartalswechseln fest. Zusätzliche Sitzungen und neue Termine sind nur bis zu diesem Datum verfügbar; Änderungen lösen keinen Wechsel aus und brechen keinen ab.",
+    "loading": "Quartalsenddatum wird geladen…",
+    "dateLabel": "Letzter Tag des Quartals (einschließlich)",
+    "semesterDateLabel": "Letzter Tag des Semesters (einschließlich)",
+    "extraCutoffHint": "Sitzungen und zusätzliche Sitzungen bleiben bis zu diesem Datum verfügbar, auch während mehrwöchiger Schulferien im laufenden Quartal.",
+    "currentBadge": "Endet am {date}",
+    "unsetBadge": "Kein Enddatum festgelegt",
+    "independentRefreshNote": "Ein Programmwechsel ist für {refreshAt} geplant. Wechsel und Enddatum arbeiten unabhängig; neue Sitzungen müssen vor der früheren Grenze liegen.",
+    "clear": "Enddatum entfernen",
+    "save": "Enddatum speichern",
+    "savedDate": "Enddatum {date} gespeichert.",
+    "savedWithClosedRequests": "Enddatum {date} gespeichert und {count} offene Anfrage(n) nach diesem Datum geschlossen.",
+    "clearedDate": "Quartalsenddatum entfernt.",
+    "futureScheduledNotice": "{count} bereits veröffentlichte Sitzung(en) liegen noch nach dem {date}. Bestehende Einträge bleiben erhalten; danach können keine neuen oder zusätzlichen Sitzungen geplant werden.",
+    "invalidDate": "Wählen Sie ein gültiges Kalenderdatum.",
+    "beforeStartDate": "Das Enddatum muss am oder nach dem Startdatum ({startDate}) liegen."
   }
 }

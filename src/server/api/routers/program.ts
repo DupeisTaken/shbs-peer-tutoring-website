@@ -83,6 +83,11 @@ import {
   saveNameFieldPolicy,
   allocateNameFallbacks,
 } from "~/server/program/name-fields";
+import { setPeriodEndDateInputSchema } from "~/lib/period-end-date";
+import {
+  getPeriodEndDateSettings,
+  savePeriodEndDate,
+} from "~/server/program/period-end-date";
 import { setProgramTimingSettingsInputSchema } from "~/lib/program-timing";
 import {
   getProgramTimingSettings,
@@ -700,6 +705,14 @@ export const programRouter = createTRPCRouter({
       canApply: ["HEAD", "ADMIN"].includes(ctx.session.role),
     };
   }),
+  periodEndDateSettings: adminProcedure.query(({ ctx }) =>
+    getPeriodEndDateSettings(ctx.db, ctx.session.role),
+  ),
+  setPeriodEndDate: adminOnlyProcedure
+    .input(setPeriodEndDateInputSchema)
+    .mutation(({ ctx, input }) =>
+      savePeriodEndDate(ctx.db, input, ctx.session.user),
+    ),
   timingSettings: adminProcedure.query(async ({ ctx }) => ({
     ...(await getProgramTimingSettings(ctx.db)),
     canEdit: ["HEAD", "ADMIN", "COORDINATOR"].includes(ctx.session.role),

@@ -43,6 +43,7 @@ import { SessionCoordinateMessage } from "./session-coordinate-message";
 import { SessionCalendarSubscription } from "./session-calendar-subscription";
 import { programDateKey } from "~/lib/program-time";
 import {
+  EXTRA_SOURCE_PLAN_KIND,
   isOddSessionTime,
   PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
   SESSION_REFRESH_BOUNDARY_ERROR,
@@ -82,6 +83,7 @@ export type SupplementalScheduleEvent = {
 export type SessionOverview = {
   canAddExtra: boolean;
   extraSourceUnavailable: boolean;
+  extraClosedAfterEndDate?: string | null;
   openExtra: () => void;
   items: (SchedulePreviewItem & {
     title: string;
@@ -92,6 +94,7 @@ export type SessionOverview = {
 
 type PlanningRequest = Agenda["requests"][number];
 type Suggestion = Agenda["suggestions"][number];
+type ExtraPairingSource = NonNullable<Agenda["extraPairingSources"]>[number];
 type Editor = {
   mode: "suggest" | "propose" | "alternative" | "cancel";
   cohort: AgendaCohort;
@@ -99,7 +102,38 @@ type Editor = {
   suggestion?: Suggestion;
   kind?: "RESCHEDULE" | "EXTRA";
   pausedOnly?: boolean;
+  sourcePairingId?: string;
 };
+
+function pairingExtraSourceToCohort(source: ExtraPairingSource): AgendaCohort {
+  return {
+    id: `pairing:${source.primaryPairingId}`,
+    planId: "",
+    version: 1,
+    date: source.defaultDate,
+    startMin: source.defaultStartMin,
+    endMin: source.defaultStartMin + 45,
+    startsAt: new Date(0),
+    endsAt: new Date(0),
+    roomId: source.roomId,
+    roomName: source.roomName,
+    online: false,
+    kind: EXTRA_SOURCE_PLAN_KIND,
+    rescheduled: false,
+    schoolClosed: false,
+    unavailable: false,
+    status: "CANCELLED",
+    subjects: source.subjects,
+    pairingIds: source.pairingIds,
+    primaryPairingId: source.primaryPairingId,
+    recurringSchedule: source.recurringSchedule,
+    tutorId: "",
+    tutorName: "",
+    tutees: source.tutees.map((person) => ({ ...person, excuse: null })),
+    needsAttendance: false,
+    canRecordAttendance: false,
+  };
+}
 
 /** The clock explains a persisted deadline. Only a server read can settle consent. */
 export function SessionResponseDeadline({
@@ -353,7 +387,11 @@ export function SessionAgenda({
         setTab("needsAttendance");
       } else if (hash.startsWith("#session-") && agenda.data) {
         const cohort =
-          agenda.data.cohorts.find((row) => `#session-${row.id}` === hash) ??
+          agenda.data.cohorts.find(
+            (row) =>
+              row.kind !== EXTRA_SOURCE_PLAN_KIND &&
+              `#session-${row.id}` === hash,
+          ) ??
           (!historyDenied
             ? history.data?.pages
                 .flatMap((page) => page.cohorts)
@@ -461,6 +499,26 @@ export function SessionAgenda({
     try {
       const result = await agenda.refetch({ throwOnError: true });
       if (!result.data || !editor) return;
+      if (editor.sourcePairingId) {
+        const latestSource = (result.data.extraPairingSources ?? []).find(
+          (item) =>
+            item.primaryPairingId === editor.sourcePairingId ||
+            item.pairingIds.includes(editor.sourcePairingId!),
+        );
+        if (!latestSource) {
+          setEditor(null);
+          clearError();
+          return;
+        }
+        setEditor({
+          ...editor,
+          cohort: pairingExtraSourceToCohort(latestSource),
+          sourcePairingId: latestSource.primaryPairingId,
+        });
+        setEditorGeneration((value) => value + 1);
+        clearError();
+        return;
+      }
       const cohort = result.data.cohorts.find(
         (item) => item.id === editor.cohort.id,
       );
@@ -480,24 +538,27 @@ export function SessionAgenda({
         clearError();
         return;
       }
-      if (cohort) {
-        setEditor({
-          ...editor,
-          cohort: editor.pausedOnly
-            ? {
-                ...cohort,
-                tutees: (cohort.pausedTutees ?? []).map((p) => ({
-                  ...p,
-                  excuse: null,
-                })),
-              }
-            : cohort,
-          request,
-          suggestion,
-        });
-        setEditorGeneration((value) => value + 1);
+      if ((editor.request && !request) || !cohort) {
+        setEditor(null);
         clearError();
+        return;
       }
+      setEditor({
+        ...editor,
+        cohort: editor.pausedOnly
+          ? {
+              ...cohort,
+              tutees: (cohort.pausedTutees ?? []).map((p) => ({
+                ...p,
+                excuse: null,
+              })),
+            }
+          : cohort,
+        request,
+        suggestion,
+      });
+      setEditorGeneration((value) => value + 1);
+      clearError();
     } catch {
       /* A failed read preserves the captured editor and its version. */
     }
@@ -805,23 +866,74 @@ export function SessionAgenda({
     />
   );
   const safeCohorts = !denied ? (agenda.data?.cohorts ?? []) : [];
-  const normalExtraSources = safeCohorts.filter(
-    (cohort) =>
-      cohort.status === "SCHEDULED" &&
-      cohort.startsAt > now &&
-      !cohort.unavailable &&
-      !!cohort.primaryPairingId &&
-      cohort.tutees.length > 0,
+  const extraSessionWindow = !denied ? agenda.data?.extraSessionWindow : undefined;
+  const termEndDate = extraSessionWindow?.endDate ?? null;
+  const extraWindowAllowed = extraSessionWindow?.allowed ?? true;
+  const extraClosedAfterEndDate =
+    extraSessionWindow?.closedReason === "term_ended"
+      ? extraSessionWindow.endDate
+      : null;
+  const normalExtraSources = extraWindowAllowed
+    ? safeCohorts.filter(
+        (cohort) =>
+          cohort.kind !== EXTRA_SOURCE_PLAN_KIND &&
+          cohort.status === "SCHEDULED" &&
+          cohort.startsAt > now &&
+          (!termEndDate || cohort.date <= termEndDate) &&
+          !cohort.unavailable &&
+          !!cohort.primaryPairingId &&
+          cohort.tutees.length > 0,
+      )
+    : [];
+  // Active pairings/groups without a future scheduled regular session covering
+  // their full active roster (e.g., during a multi-week school holiday break
+  // while the quarter continues, or when a regular occurrence was partially
+  // cancelled) remain selectable for proposing extra sessions.
+  const regularNormalExtraSources = normalExtraSources.filter(
+    (cohort) => cohort.kind === "REGULAR",
   );
-  const extraSources = [
-    ...normalExtraSources.map((cohort) => ({ ...cohort, pausedOnly: false })),
-    ...safeCohorts.filter((cohort) => cohort.canArrangeException).map((cohort) => ({
-      ...cohort,
-      tutees: (cohort.pausedTutees ?? []).map((p) => ({ ...p, excuse: null })),
-      tutoringPaused: true,
-      pausedOnly: true,
-    })),
-  ];
+  const pairingExtraSources = extraWindowAllowed
+    ? (!denied ? (agenda.data?.extraPairingSources ?? []) : []).filter(
+        (source) =>
+          !regularNormalExtraSources.some(
+            (cohort) =>
+              source.pairingIds.every((id) => cohort.pairingIds.includes(id)) &&
+              source.tutees.every((person) =>
+                cohort.tutees.some((member) => member.id === person.id),
+              ),
+          ),
+      )
+    : [];
+  const extraSources = extraWindowAllowed
+    ? [
+        ...normalExtraSources.map((cohort) => ({
+          ...cohort,
+          pausedOnly: false,
+          sourcePairingId: undefined as string | undefined,
+        })),
+        ...pairingExtraSources.map((source) => ({
+          ...pairingExtraSourceToCohort(source),
+          pausedOnly: false,
+          sourcePairingId: source.primaryPairingId,
+        })),
+        ...safeCohorts
+          .filter(
+            (cohort) =>
+              cohort.canArrangeException &&
+              (!termEndDate || cohort.date <= termEndDate),
+          )
+          .map((cohort) => ({
+            ...cohort,
+            tutees: (cohort.pausedTutees ?? []).map((p) => ({
+              ...p,
+              excuse: null,
+            })),
+            tutoringPaused: true,
+            pausedOnly: true,
+            sourcePairingId: undefined as string | undefined,
+          })),
+      ]
+    : [];
   const canAddExtra =
     role === "tutor" &&
     !!agenda.data?.canTutorWrite &&
@@ -887,6 +999,7 @@ export function SessionAgenda({
     canAddExtra,
     extraSourceUnavailable:
       !!agenda.data && !denied && !agenda.error && !extraSources.length,
+    extraClosedAfterEndDate,
     openExtra: () => setExtraPicker(true),
     items: overviewItems,
   });
@@ -995,27 +1108,29 @@ export function SessionAgenda({
   const visible = onViewChange
     ? allCohorts.filter(
         (cohort) =>
-          view === "all" ||
-          (view === "history"
-            ? isCohortInHistoryAgenda(cohort, now)
-            : isCohortInUpcomingAgenda(cohort, now, {
-                start: data.windowStart,
-                end: data.windowEnd,
-              })),
+          cohort.kind !== EXTRA_SOURCE_PLAN_KIND &&
+          (view === "all" ||
+            (view === "history"
+              ? isCohortInHistoryAgenda(cohort, now)
+              : isCohortInUpcomingAgenda(cohort, now, {
+                  start: data.windowStart,
+                  end: data.windowEnd,
+                }))),
       )
     : data.cohorts.filter(
         (cohort) =>
-          (!preview && cohort.id === linkedCohortId) ||
-          // Suppressed sources still support extras and retained history, but do
-          // not represent a confirmed lesson or an attendance duty in this list.
-          (!cohort.tutoringPaused &&
-            (cohort.status === "SCHEDULED" ||
-              (!preview && cohort.status === "RECORDED")) &&
-            (tab === "needsAttendance"
-              ? cohort.needsAttendance
-              : cohort.needsAttendance ||
-                (cohort.date >= data.windowStart &&
-                  cohort.date <= data.windowEnd))),
+          cohort.kind !== EXTRA_SOURCE_PLAN_KIND &&
+          ((!preview && cohort.id === linkedCohortId) ||
+            // Suppressed sources still support extras and retained history, but do
+            // not represent a confirmed lesson or an attendance duty in this list.
+            (!cohort.tutoringPaused &&
+              (cohort.status === "SCHEDULED" ||
+                (!preview && cohort.status === "RECORDED")) &&
+              (tab === "needsAttendance"
+                ? cohort.needsAttendance
+                : cohort.needsAttendance ||
+                  (cohort.date >= data.windowStart &&
+                    cohort.date <= data.windowEnd)))),
       );
   const shown = preview ? visible.slice(0, 3) : visible;
   // Historical rows never grant write authority. An overlapping stable agenda row
@@ -1734,6 +1849,8 @@ export function SessionAgenda({
                                   size="compact"
                                   disabled={
                                     blocked ||
+                                    !extraWindowAllowed ||
+                                    (!!termEndDate && cohort.date > termEndDate) ||
                                     cohort.startsAt <= now ||
                                     cohort.unavailable
                                   }
@@ -2221,7 +2338,11 @@ export function SessionAgenda({
               {agendaRefreshNotice}
               {extraSources.map((cohort) => (
                 <div
-                  key={`${cohort.id}:${cohort.pausedOnly ? "paused" : "scheduled"}`}
+                  key={
+                    cohort.sourcePairingId
+                      ? `pairing:${cohort.sourcePairingId}`
+                      : `${cohort.id}:${cohort.pausedOnly ? "paused" : "scheduled"}`
+                  }
                   className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3"
                 >
                   <div className="min-w-0">
@@ -2244,14 +2365,30 @@ export function SessionAgenda({
                     disabled={!canAddExtra}
                     onClick={() => {
                       setExtraPicker(false);
-                      openEditor({ mode: "propose", cohort, kind: "EXTRA", pausedOnly: cohort.pausedOnly });
+                      openEditor({
+                        mode: "propose",
+                        cohort,
+                        kind: "EXTRA",
+                        pausedOnly: cohort.pausedOnly,
+                        ...(cohort.sourcePairingId
+                          ? { sourcePairingId: cohort.sourcePairingId }
+                          : {}),
+                      });
                     }}
                   >
                     {cohort.tutoringPaused ? t("arrangeException") : u("chooseSession")}
                   </Button>
                 </div>
               ))}
-              {!extraSources.length && <p>{u("noExtraSource")}</p>}
+              {!extraSources.length && (
+                <p>
+                  {extraClosedAfterEndDate
+                    ? u("noExtraAfterQuarterEnd", {
+                        date: extraClosedAfterEndDate,
+                      })
+                    : u("noExtraSource")}
+                </p>
+              )}
             </div>
           </ProfileDialog>
         )}
@@ -2262,6 +2399,7 @@ export function SessionAgenda({
             schoolCalendarDays={data.schoolCalendarDays}
             tutoringPauses={data.tutoringPauses ?? []}
             timeZone={data.timeZone}
+            termEndDate={termEndDate}
             blocked={
               blocked ||
               (editor.mode === "cancel" &&
@@ -2304,6 +2442,21 @@ export function SessionAgenda({
                     clientKey: value.clientKey,
                     scope: value.scope,
                     tuteeId: value.scope === "ONE" ? value.tuteeId : undefined,
+                  });
+                if (editor.sourcePairingId)
+                  return propose.mutateAsync({
+                    pairingId: editor.sourcePairingId,
+                    expectedTuteeIds: editor.cohort.tutees.map(
+                      (person) => person.id,
+                    ),
+                    date: value.date,
+                    startMin: value.startMin,
+                    roomId: value.online ? null : value.roomId,
+                    online: value.online,
+                    clientKey: value.clientKey,
+                    scope: value.scope,
+                    tuteeId: value.scope === "ONE" ? value.tuteeId : undefined,
+                    kind: "EXTRA",
                   });
                 const common = {
                   cohortId: editor.cohort.id,
@@ -3165,6 +3318,7 @@ function SessionPlanningEditor({
   schoolCalendarDays,
   tutoringPauses,
   timeZone,
+  termEndDate,
   blocked,
   working,
   error,
@@ -3180,6 +3334,7 @@ function SessionPlanningEditor({
   schoolCalendarDays: Agenda["schoolCalendarDays"];
   tutoringPauses: NonNullable<Agenda["tutoringPauses"]>;
   timeZone: string;
+  termEndDate?: string | null;
   blocked: boolean;
   working: boolean;
   error: string | null;
@@ -3256,19 +3411,27 @@ function SessionPlanningEditor({
     setPreviewConflict(false);
     try {
       const allocation = await utils.sessionPlanning.previewLocation.fetch(
-        {
-          ...value,
-          mode: editor.mode,
-          cohortId: editor.cohort.id,
-          expectedVersion: editor.cohort.version,
-          kind:
-            editor.kind ??
-            (editor.request?.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE"),
-          requestId: editor.request?.id,
-          requestVersion: editor.request?.version,
-          offerId: editor.request?.currentOffer?.id,
-          ...(editor.pausedOnly ? { pausedOnly: true } : {}),
-        },
+        editor.sourcePairingId
+          ? {
+              ...value,
+              mode: "propose",
+              pairingId: editor.sourcePairingId,
+              expectedTuteeIds: editor.cohort.tutees.map((person) => person.id),
+              kind: "EXTRA",
+            }
+          : {
+              ...value,
+              mode: editor.mode,
+              cohortId: editor.cohort.id,
+              expectedVersion: editor.cohort.version,
+              kind:
+                editor.kind ??
+                (editor.request?.kind === "EXTRA" ? "EXTRA" : "RESCHEDULE"),
+              requestId: editor.request?.id,
+              requestVersion: editor.request?.version,
+              offerId: editor.request?.currentOffer?.id,
+              ...(editor.pausedOnly ? { pausedOnly: true } : {}),
+            },
         { staleTime: 0 },
       );
       if (!mounted.current) return;
@@ -3300,7 +3463,9 @@ function SessionPlanningEditor({
             ? t("refreshBoundary")
             : failure instanceof Error &&
                 (failure.message === CURRENT_POLICY_ACCEPTANCE_REQUIRED_ERROR ||
-                  failure.message === PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR)
+                  failure.message === PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR ||
+                  failure.message ===
+                    "Choose a date within this program period.")
               ? localizeAccountErrorOrFallback(
                   failure.message,
                   locale,
@@ -3328,7 +3493,17 @@ function SessionPlanningEditor({
               ? "addExtra"
               : "reschedule",
   );
-  const valid = !!value.date && (value.scope === "ALL" || !!value.tuteeId);
+  const isExtraFlow =
+    editor.kind === "EXTRA" || editor.request?.kind === "EXTRA";
+  const dateAfterTermEnd =
+    editor.mode !== "cancel" &&
+    !!termEndDate &&
+    !!value.date &&
+    value.date > termEndDate;
+  const valid =
+    !!value.date &&
+    !dateAfterTermEnd &&
+    (value.scope === "ALL" || !!value.tuteeId);
   const validationText = useTranslations("formValidation");
   const {
     formRef: proposalFormRef,
@@ -3341,7 +3516,8 @@ function SessionPlanningEditor({
     editor.cohort.tutees.length > 1 &&
     value.scope === "ONE" &&
     !value.tuteeId;
-  const dateInvalid = editor.mode !== "cancel" && !value.date;
+  const dateInvalid =
+    editor.mode !== "cancel" && (!value.date || dateAfterTermEnd);
   const oddTime = editor.mode !== "cancel" && isOddSessionTime(value.startMin);
   const oddStart = minToHm(value.startMin);
   const oddEnd = minToHm((value.startMin + 45) % 1440);
@@ -3666,8 +3842,13 @@ function SessionPlanningEditor({
               <SessionPlanTimeFields
                 value={value}
                 disabled={working || previewing}
+                maxDate={termEndDate ?? undefined}
                 dateInvalid={proposalAttempted && dateInvalid}
-                dateErrorMessage={validationText("selectDate")}
+                dateErrorMessage={
+                  dateAfterTermEnd && termEndDate
+                    ? t("dateAfterQuarterEnd", { date: termEndDate })
+                    : validationText("selectDate")
+                }
                 onChange={(time) =>
                   setValue({
                     ...value,
@@ -3676,6 +3857,11 @@ function SessionPlanningEditor({
                   })
                 }
               />
+              {termEndDate && isExtraFlow && (
+                <p className="muted text-sm">
+                  {t("extraQuarterEndHelp", { date: termEndDate })}
+                </p>
+              )}
               <label className="block space-y-1">
                 <span className="label">{t("location")}</span>
                 <select
