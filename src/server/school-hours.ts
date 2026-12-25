@@ -1054,6 +1054,12 @@ async function accounting(db: DomainDb) {
       alreadyReported: old?.components ?? null,
       carryHours: old?.carryHours ?? "0",
       needsReview: !old,
+      // A saved opening can still be corrected until this person's first
+      // report. Review conflicting identifiers separately from amounts.
+      canEditOpening:
+        !!live &&
+        !committedBeneficiaryIds.has(id) &&
+        !conflictingSchoolAccountKeys.length,
       sourceCount: live?.sourceCount ?? 0,
     };
   });
@@ -1800,6 +1806,7 @@ async function createReport(
     : !isEmailDeliveryAvailable("PROGRAM")
       ? "TRANSPORT_UNAVAILABLE"
       : null;
+  const queued = blocked ? 0 : config.recipientEmails.length;
   await tx.emailDelivery.createMany({
     data: config.recipientEmails.map((recipient) => ({
       category: schoolHoursCategory,
@@ -1825,6 +1832,7 @@ async function createReport(
       revision: report.revision,
       people: result.rows.length,
       recipientCount: config.recipientEmails.length,
+      queued,
       predecessorId: config.headReportId,
       reason,
     },
@@ -1833,9 +1841,14 @@ async function createReport(
   return {
     reportId: id,
     revision: report.revision,
-    queued: blocked ? 0 : config.recipientEmails.length,
+    queued,
   };
 }
+
+const generationAuditDetails = z.object({
+  queued: z.number().int().nonnegative(),
+});
+
 export async function generateSchoolHours(
   db: DomainDb,
   raw: SchoolHoursGenerateInput,
@@ -1850,13 +1863,34 @@ export async function generateSchoolHours(
       generationHash = digest(input);
     const old = await tx.schoolHoursReport.findUnique({
       where: { generationKey },
+      select: {
+        id: true,
+        revision: true,
+        generationHash: true,
+        intendedRecipients: true,
+      },
     });
     if (old) {
       if (old.generationHash !== generationHash) throw conflict();
+      // The issuance audit commits with the report. Delivery rows can be
+      // requeued or otherwise change state after the original receipt.
+      const issuance = await tx.auditLog.findFirst({
+        where: {
+          entity: "SchoolHoursReport",
+          entityId: old.id,
+          operation: "schoolHours.generate",
+          userId: actorId,
+        },
+        select: { details: true },
+      });
+      const evidence = generationAuditDetails.safeParse(issuance?.details);
       return {
         reportId: old.id,
         revision: old.revision,
-        queued: old.intendedRecipients.length,
+        // Older audit entries omitted this count. Preserve their prior response.
+        queued: evidence.success
+          ? evidence.data.queued
+          : old.intendedRecipients.length,
       };
     }
     if (!(await getFeatures(tx)).SERVICE_HOURS)

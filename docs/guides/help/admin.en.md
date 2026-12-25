@@ -69,9 +69,9 @@ Open: `/admin/service-hours`
 
 1. **Open School reports** In Service Hours, open School reports and the opening-balance review. Inspect all people requiring reconciliation, including identity warnings and excluded archive-source counts.
 
-2. **Confirm the person and account** Review each person's original evidence and school-account reference. Resolve missing or conflicting identities through the existing account/record workflows before reporting.
+2. **Confirm the person and account** Check identity and ownership first. If merged records have different identifiers, choose Resolve account, select the identifier verified by the school, enter a reason and choose Confirm account. Prior reports and carry stay unchanged. Coordinators can inspect the choices.
 
-3. **Record already-posted amounts** Enter the reviewed already-reported opening amount for each person. Confirm zero explicitly where none was previously posted. Save completed people in batches; missing values are never treated as zero.
+3. **Record already-posted amounts** Enter the reviewed already-reported opening amount for each person. Confirm zero explicitly where none was previously posted. Save completed reviews in batches. Use Review opening values to correct a saved balance until that person first appears in a report, even if others have already been reported.
 
 4. **Inspect the individual preview** Review Carry In → Raw Change → Hours → Carry Out and the person's Details. Issue only when required reviews and identity conflicts have been resolved.
 
@@ -101,7 +101,7 @@ Open: `/admin/service-hours`
 
 1. **Choose month and preview** Open School reports, choose the month and inspect each person's posting instructions plus the HTML/plain-text school email preview. A preview sends nothing and has no live report link.
 
-2. **Review and issue once** Read the issuance review, then issue the report. Save and inspect the returned edition rather than repeating generation when a refresh fails.
+2. **Review and issue once** Read the issuance review, then issue the report. If a refresh fails, retry the read. Repeating the same issue request returns its original queued count, even if zero. Check Delivery history for current status.
 
 3. **Inspect exact posting amounts** The highlighted Hours amount is what to enter once. Open Details for school-account references, separate tutoring/Crew values and carry explanations. Do not separately post Carry In, Raw Change or Carry Out.
 
@@ -116,6 +116,8 @@ A saved edition contains exact one-time posting instructions and a clear correct
 New reports post complete 0.1-hour steps and carry the remainder across months without semester reset. For example, 80 minutes posts 1.3 hours and carries two minutes. Negative balances post zero and carry forward; future earnings cover deficits first.
 
 ### Troubleshooting
+
+- **Reporting data changed during preview** Choose Reload current data and preview the month again. Check any unsaved settings before reloading the settings form. If opening evidence changed, review it again before confirming.
 
 - **School already entered an older edition** Use Details to choose the actual last-entered edition and its incremental correction. Issuing or emailing a report does not prove school entered it. Coordinate the entry record before applying another amount.
 

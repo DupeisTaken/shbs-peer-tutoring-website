@@ -34,6 +34,7 @@ const remote = vi.hoisted(() => ({
   csv: vi.fn(),
   save: vi.fn(),
   reviewBaseline: vi.fn(),
+  reconcileAccountMapping: vi.fn(),
   generate: vi.fn(),
   retry: vi.fn(),
   revokeLink: vi.fn(),
@@ -68,6 +69,7 @@ vi.mock("~/trpc/react", async () => {
             [
               "save",
               "reviewBaseline",
+              "reconcileAccountMapping",
               "generate",
               "retry",
               "revokeLink",
@@ -225,6 +227,7 @@ function basis(needsReview = false): Basis {
         current: { ...zero, earned: 6, crew: 1 },
         alreadyReported: needsReview ? null : { ...zero },
         needsReview,
+        canEditOpening: needsReview,
         sourceCount: 2,
         carryHours: "0",
       },
@@ -276,6 +279,7 @@ beforeEach(() => {
   });
   remote.save.mockResolvedValue({ config: { ...config, version: 2 } });
   remote.reviewBaseline.mockResolvedValue({ baselineVersion: 2 });
+  remote.reconcileAccountMapping.mockResolvedValue({ baselineVersion: 2 });
   remote.generate.mockResolvedValue({
     reportId: "new",
     revision: 1,
@@ -1351,6 +1355,11 @@ it("saves only a valid reviewed batch, retaining other drafts and blocking activ
   });
   remote.baselinePreview.mockResolvedValue(opening);
   remote.reviewBaseline.mockImplementation(async () => {
+    remote.settings.mockResolvedValue({
+      ...settings(),
+      config: { ...config, enabled: false, baselineVersion: 2 },
+    });
+    remote.preview.mockResolvedValue({ ...preview(), baselineVersion: 2 });
     remote.baselinePreview.mockResolvedValue({
       ...opening,
       baselineVersion: 2,
@@ -1361,6 +1370,7 @@ it("saves only a valid reviewed batch, retaining other drafts and blocking activ
           schoolAccountKey: "school-alex",
           alreadyReported: { ...zero, earned: 4 },
           needsReview: false,
+          canEditOpening: true,
         },
         opening.participants[1]!,
       ],
@@ -1372,6 +1382,7 @@ it("saves only a valid reviewed batch, retaining other drafts and blocking activ
   expect(
     screen.getByLabelText<HTMLInputElement>(en.schoolHours.enable).disabled,
   ).toBe(true);
+  await loadPreview();
   // Opening review has its own save scope: refreshing it must retain an
   // unfinished recipient editor without submitting or adopting that draft.
   fireEvent.click(
@@ -1509,6 +1520,13 @@ it("saves only a valid reviewed batch, retaining other drafts and blocking activ
       en.schoolHours.personAcknowledgement,
     ).checked,
   ).toBe(false);
+  close(retained);
+  expect(remote.preview).toHaveBeenCalledTimes(2);
+  expect(remote.preview).toHaveBeenLastCalledWith({ month: "2026-10" });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.schoolHours.cancelRecipient }),
+  );
+  await screen.findByRole("table", { name: en.schoolHours.individualAmounts });
   expect(remote.generate).not.toHaveBeenCalled();
   expect(remote.save).not.toHaveBeenCalled();
 });
@@ -1520,6 +1538,7 @@ it("allows a reviewed opening balance to be corrected before the first issue usi
     participants: [
       {
         ...basis().participants[0]!,
+        canEditOpening: true,
         current: { ...zero, earned: 28.041666666666668 },
         alreadyReported: {
           earned: 1.7500000000000002,
@@ -1922,8 +1941,248 @@ it("requires a correction reason and invalidates a preview after baseline/config
   expect(remote.generate).not.toHaveBeenCalled();
 });
 
+it("retains a submitted request for exact replay if its response is lost and the head advances", async () => {
+  remote.generate.mockRejectedValueOnce(new Error("Connection lost"));
+  render(show());
+  await openPanel();
+  await loadPreview();
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.issue }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const submit = () =>
+    fireEvent.click(
+      dialog.getByRole("button", { name: en.schoolHours.confirmIssue }),
+    );
+  submit();
+  await dialog.findByText(en.schoolHours.writeFailed);
+  remote.settings.mockResolvedValue({
+    ...settings(),
+    headReportId: "our-issued-report",
+  });
+  await refreshSettings();
+  submit();
+  await dialog.findByText(en.schoolHours.issued);
+  expect(remote.generate).toHaveBeenCalledTimes(2);
+  expect(remote.generate.mock.calls[1]).toEqual(remote.generate.mock.calls[0]);
+});
+
+it("adopts a background settings change in a single preview reload when pristine", async () => {
+  render(show());
+  await openPanel();
+  await loadPreview();
+  remote.settings.mockResolvedValue({
+    ...settings(),
+    config: { ...config, version: 2 },
+  });
+  await refreshSettings();
+  const section = within(
+    screen.getByRole("region", { name: en.schoolHours.previewTitle }),
+  );
+  await section.findByText(en.schoolHours.previewChanged);
+  fireEvent.click(section.getByRole("button", { name: en.schoolHours.reload }));
+  await waitFor(() =>
+    expect(screen.queryByText(en.schoolHours.stale)).toBeNull(),
+  );
+  remote.preview.mockResolvedValue({ ...preview(), configVersion: 2 });
+  await loadPreview();
+  expect(remote.generate).not.toHaveBeenCalled();
+});
+
+it("withdraws an unsubmitted issue when only the opening query observes a new head", async () => {
+  render(show());
+  await openPanel();
+  await loadPreview();
+  fireEvent.click(screen.getByRole("button", { name: en.schoolHours.issue }));
+  await screen.findByRole("dialog");
+  remote.baselinePreview.mockResolvedValue({
+    ...basis(),
+    headReportId: "newer",
+    contentHash: "d".repeat(64),
+  });
+  await act(async () => {
+    await client.refetchQueries({
+      queryKey: [["schoolHours", "baselinePreview"]],
+    });
+  });
+  await screen.findByText(en.schoolHours.previewChanged);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: en.schoolHours.issue }),
+  ).toBeNull();
+  expect(remote.generate).not.toHaveBeenCalled();
+});
+
+it("adopts a saved mapping even when only the follow-up preview fails", async () => {
+  const opening = basis();
+  opening.participants[0]!.conflictingSchoolAccountKeys = ["S001", "S002"];
+  remote.baselinePreview.mockResolvedValue(opening);
+  render(show());
+  await openPanel();
+  await loadPreview();
+  await openBaseline();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: `${en.schoolHours.resolveMapping}: Alex`,
+    }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "S002" }));
+  const review = within(
+    screen.getByRole("dialog", { name: en.schoolHours.confirmMapping }),
+  );
+  fireEvent.change(review.getByRole("textbox"), {
+    target: { value: "Confirmed by school" },
+  });
+  remote.settings.mockResolvedValue({
+    ...settings(),
+    config: { ...config, baselineVersion: 2 },
+  });
+  const resolved = basis();
+  resolved.participants[0]!.schoolAccountKey = "S002";
+  remote.baselinePreview.mockResolvedValue({
+    ...resolved,
+    baselineVersion: 2,
+    contentHash: "d".repeat(64),
+  });
+  remote.preview.mockRejectedValueOnce(new Error("Temporary preview failure"));
+  fireEvent.click(
+    review.getByRole("button", { name: en.schoolHours.confirmMapping }),
+  );
+  await review.findByText(en.actionReview.applied);
+  await screen.findByText(en.schoolHours.previewFailed);
+  fireEvent.click(review.getByRole("button", { name: en.actionReview.close }));
+  const detail = within(screen.getByRole("dialog"));
+  expect(detail.getByText("S002")).toBeTruthy();
+  fireEvent.click(detail.getByRole("button", { name: en.tablePatterns.close }));
+  remote.preview.mockResolvedValue({ ...preview(), baselineVersion: 2 });
+  fireEvent.click(
+    screen.getByRole("button", { name: en.schoolHours.retryRead }),
+  );
+  await screen.findByRole("table", { name: en.schoolHours.individualAmounts });
+  expect(remote.reconcileAccountMapping).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  "head",
+  "baseline",
+  "configuration",
+  "pristine configuration",
+] as const)(
+  "recovers from a school report preview that arrived with newer %s data",
+  async (change) => {
+    render(show());
+    await openPanel();
+
+    const freshHead = change === "head" ? "another-issued-report" : "saved";
+    const freshBaseline = change === "baseline" ? 2 : 1;
+    const freshConfig = change.endsWith("configuration") ? 2 : 1;
+    remote.settings.mockResolvedValue({
+      ...settings(),
+      config: {
+        ...config,
+        version: freshConfig,
+        baselineVersion: freshBaseline,
+      },
+      headReportId: freshHead,
+      recentReports:
+        change === "head"
+          ? [{ ...summary, id: freshHead, predecessorId: "saved", revision: 2 }]
+          : [summary],
+    } satisfies Settings);
+    remote.baselinePreview.mockResolvedValue({
+      ...basis(),
+      headReportId: freshHead,
+      baselineVersion: freshBaseline,
+    } satisfies Basis);
+    remote.preview.mockResolvedValue({
+      ...preview(),
+      expectedHeadId: freshHead,
+      predecessorId: freshHead,
+      baselineVersion: freshBaseline,
+      configVersion: freshConfig,
+    } satisfies Preview);
+
+    const month = screen.getByLabelText<HTMLInputElement>(
+      en.schoolHours.reportMonth,
+    );
+    fireEvent.change(month, { target: { value: "2026-10" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.schoolHours.preview }),
+    );
+    const previewSection = within(
+      screen.getByRole("region", { name: en.schoolHours.previewTitle }),
+    );
+    await previewSection.findByText(
+      "Reporting data changed. Reload current data, then preview again.",
+    );
+    expect(
+      previewSection.queryByRole("table", {
+        name: en.schoolHours.individualAmounts,
+      }),
+    ).toBeNull();
+    expect(
+      previewSection.queryByRole("button", { name: en.schoolHours.issue }),
+    ).toBeNull();
+    expect(
+      previewSection.queryByRole("button", { name: en.schoolHours.revise }),
+    ).toBeNull();
+
+    if (change === "configuration") {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.schoolHours.addRecipient }),
+      );
+      fireEvent.change(screen.getByLabelText(en.schoolHours.recipientEmail), {
+        target: { value: "draft@example.test" },
+      });
+    }
+
+    remote.settings.mockClear();
+    remote.baselinePreview.mockClear();
+    await act(async () => {
+      fireEvent.click(
+        previewSection.getByRole("button", { name: en.schoolHours.reload }),
+      );
+    });
+    await waitFor(() => {
+      expect(remote.settings).toHaveBeenCalledTimes(1);
+      expect(remote.baselinePreview).toHaveBeenCalledTimes(1);
+      expect(client.isFetching()).toBe(0);
+    });
+    expect(month.value).toBe("2026-10");
+    if (change === "configuration") {
+      await screen.findByText(en.schoolHours.stale);
+      expect(
+        screen.getByLabelText<HTMLInputElement>(en.schoolHours.recipientEmail)
+          .value,
+      ).toBe("draft@example.test");
+      expect(
+        previewSection.getByRole<HTMLButtonElement>("button", {
+          name: en.schoolHours.preview,
+        }).disabled,
+      ).toBe(true);
+    } else {
+      if (change === "head") {
+        await screen.findByRole("link", {
+          name: en.schoolHours.reportLabel
+            .replace("{month}", "2026-10")
+            .replace("{revision}", "2"),
+        });
+      }
+      await loadPreview();
+      // Cached rows can render while a new read still blocks issuance.
+      await waitFor(() =>
+        expect(
+          previewSection.getByRole<HTMLButtonElement>("button", {
+            name: en.schoolHours.issue,
+          }).disabled,
+        ).toBe(false),
+      );
+      expect(remote.preview).toHaveBeenCalledTimes(2);
+    }
+    expect(remote.generate).not.toHaveBeenCalled();
+  },
+);
+
 it.each(["panel", "communication"] as const)(
-  "hides a preview when the committed head changes without any version change (%s)",
+  "recovers when the committed head changes without any version change (%s)",
   async (place) => {
     render(
       show(
@@ -1956,6 +2215,23 @@ it.each(["panel", "communication"] as const)(
         screen.queryByRole("table", { name: en.schoolHours.individualAmounts }),
       ).toBeNull(),
     );
+    await screen.findByText(en.schoolHours.previewChanged);
+    remote.baselinePreview.mockResolvedValue({
+      ...basis(),
+      headReportId: "another-issued-report",
+    });
+    remote.preview.mockResolvedValue({
+      ...preview(),
+      expectedHeadId: "another-issued-report",
+      predecessorId: "another-issued-report",
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: en.schoolHours.reload }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(en.schoolHours.previewChanged)).toBeNull(),
+    );
+    await loadPreview();
     expect(remote.generate).not.toHaveBeenCalled();
   },
 );

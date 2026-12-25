@@ -6,7 +6,10 @@ import { useFormatter, useTranslations } from "next-intl";
 import { getQueryKey } from "@trpc/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type RouterOutputs } from "~/trpc/react";
-import { schoolHoursVisibleRows } from "~/lib/school-hours-visibility";
+import {
+  schoolHoursPreviewChanged,
+  schoolHoursVisibleRows,
+} from "~/lib/school-hours-visibility";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import {
   isProgramTimeZone,
@@ -15,7 +18,11 @@ import {
 } from "~/lib/program-time";
 import { useReadOnly } from "./read-only";
 import { SchoolHoursBaselineEditor } from "./school-hours-baseline";
-import { SchoolHoursPreview, schoolHoursDenied } from "./school-hours-preview";
+import {
+  SchoolHoursPreview,
+  SchoolHoursPreviewReload,
+  schoolHoursDenied,
+} from "./school-hours-preview";
 import { MonthlyHoursCounts } from "./monthly-hours-snapshot";
 import { useActionReview } from "./ui/action-review";
 import { Button } from "./ui/button";
@@ -49,6 +56,13 @@ const draftFrom = (config: Config): Draft => ({
   version: config.version,
 });
 
+// Compare edits to what the operator actually opened, even if a background
+// settings read has already advanced the server version.
+function settingsDraft(config: Config) {
+  const draft = draftFrom(config);
+  return { draft, original: draft };
+}
+
 export function SchoolHoursPanel() {
   const readOnly = useReadOnly();
   return readOnly ? null : <SchoolHoursController />;
@@ -78,7 +92,10 @@ function SchoolHoursController() {
   const [editingRecipient, setEditingRecipient] = useState(false);
   const [open, setOpen] = useState(false);
   const [denied, setDenied] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [form, setForm] = useState<ReturnType<typeof settingsDraft> | null>(
+    null,
+  );
+  const draft = form?.draft;
   const [month, setMonth] = useState("");
   const [initialized, setInitialized] = useState(false);
   const [requested, setRequested] = useState("");
@@ -117,7 +134,7 @@ function SchoolHoursController() {
   if (accessDenied && !denied) {
     setDenied(true);
     setEditingRecipient(false);
-    setDraft(null);
+    setForm(null);
     setRequested("");
     setReason("");
     resetSettingsValidation();
@@ -132,7 +149,7 @@ function SchoolHoursController() {
   }, [hidden, client, revoke]);
   // Keep the adopted version and month stable across background settings reads.
   if (!hidden && settings.data) {
-    if (!draft) setDraft(draftFrom(settings.data.config));
+    if (!draft) setForm(settingsDraft(settings.data.config));
     if (!initialized) {
       const current = programDateKey(
         new Date(),
@@ -165,17 +182,32 @@ function SchoolHoursController() {
   const baselineReviewCount =
     baseline.data?.participants.filter((person) => person.needsReview).length ??
     0;
+  const requestedPreview = requested === month ? preview.data : undefined;
+  const previewChanged =
+    !!data &&
+    !!requestedPreview &&
+    schoolHoursPreviewChanged(requestedPreview, data, baseline.data);
   const snapshot =
-    data &&
-    requested === month &&
-    !dirty &&
-    preview.data?.configVersion === data.config.version &&
-    preview.data.baselineVersion === data.config.baselineVersion &&
-    preview.data.expectedHeadId === data.headReportId
-      ? preview.data
-      : undefined;
+    data && !dirty && !previewChanged ? requestedPreview : undefined;
+  // A background read can invalidate an open confirmation. Once admitted,
+  // the mutation owns its receipt and any read-only recovery.
+  const reviewingIssue = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (
+      reviewingIssue.current &&
+      !review.busy &&
+      reviewingIssue.current !== snapshot?.contentHash
+    ) {
+      reviewingIssue.current = null;
+      revoke();
+    }
+  }, [review.busy, revoke, snapshot?.contentHash]);
   const update = (patch: Partial<Draft>) => {
-    setDraft((previous) => (previous ? { ...previous, ...patch } : previous));
+    setForm((previous) =>
+      previous
+        ? { ...previous, draft: { ...previous.draft, ...patch } }
+        : previous,
+    );
     setRequested("");
     resetIssueValidation();
   };
@@ -185,7 +217,15 @@ function SchoolHoursController() {
       throw new Error("Baseline read failed");
     return result.data;
   }
-  async function refresh(acceptConfig = false) {
+  async function refresh({
+    acceptConfig = false,
+    keepPreview = false,
+    reloadPreview = false,
+  }: {
+    acceptConfig?: boolean;
+    keepPreview?: boolean;
+    reloadPreview?: boolean;
+  } = {}) {
     const started = readGeneration.current;
     const [fresh, basis] = await Promise.all([
       settings.refetch(),
@@ -200,11 +240,26 @@ function SchoolHoursController() {
     )
       throw new Error("School hours refresh failed");
     if (acceptConfig) {
-      setDraft(draftFrom(fresh.data.config));
+      setForm(settingsDraft(fresh.data.config));
       setEditingRecipient(false);
       resetSettingsValidation();
     }
-    setRequested("");
+    // A deliberate preview reload may adopt newer settings only if the form
+    // was pristine and no local edit arrived while the reads were in flight.
+    if (
+      reloadPreview &&
+      !editingRecipient &&
+      form &&
+      JSON.stringify(form.draft) === JSON.stringify(form.original)
+    ) {
+      const next = settingsDraft(fresh.data.config);
+      setForm((current) => (current === form ? next : current));
+    }
+    // The preview has its own Retry. A failure here must not hold a saved
+    // opening review in recovery or replace its freshly loaded balances.
+    if (keepPreview && requested && fresh.data.serviceHoursEnabled)
+      void preview.refetch();
+    else setRequested("");
     resetIssueValidation();
     return basis.data;
   }
@@ -280,7 +335,7 @@ function SchoolHoursController() {
         </ul>
       ),
       commit: () => save.mutateAsync(input),
-      refresh: () => refresh(true),
+      refresh: () => refresh({ acceptConfig: true }),
       renderError: () => t("writeFailed"),
     });
   }
@@ -309,6 +364,7 @@ function SchoolHoursController() {
       requestId: crypto.randomUUID(),
       ...(snapshot.revision > 1 ? { reason: reason.trim() } : {}),
     };
+    reviewingIssue.current = snapshot.contentHash;
     review.open({
       key: `school-issue:${snapshot.month}:${snapshot.contentHash}:${snapshot.revision}`,
       title: t(snapshot.revision > 1 ? "revise" : "issue"),
@@ -325,7 +381,15 @@ function SchoolHoursController() {
           })}
         </p>
       ),
-      commit: () => generate.mutateAsync(input),
+      onCancel: () => {
+        reviewingIssue.current = null;
+      },
+      commit: () => {
+        // A lost response may mean the new head is our own report. Keep the
+        // original request ID available for exact replay once submitted.
+        reviewingIssue.current = null;
+        return generate.mutateAsync(input);
+      },
       refresh: () => refresh(),
       renderError: () => t("writeFailed"),
     });
@@ -408,7 +472,7 @@ function SchoolHoursController() {
                     blocked={blocked}
                     review={review}
                     reload={reloadBaseline}
-                    refresh={() => refresh()}
+                    refresh={() => refresh({ keepPreview: true })}
                   />
                 </DisclosureSection>
               )}
@@ -646,7 +710,7 @@ function SchoolHoursController() {
                       onClick={() =>
                         void settings.refetch().then((result) => {
                           if (result.isSuccess && result.data) {
-                            setDraft(draftFrom(result.data.config));
+                            setForm(settingsDraft(result.data.config));
                             setEditingRecipient(false);
                             resetSettingsValidation();
                           }
@@ -688,6 +752,7 @@ function SchoolHoursController() {
                       !month ||
                       dirty ||
                       blocked ||
+                      previewChanged ||
                       preview.isFetching ||
                       !data.serviceHoursEnabled
                     }
@@ -713,6 +778,16 @@ function SchoolHoursController() {
                     errorTitle={t("previewFailed")}
                     retryLabel={t("retryRead")}
                     onRetry={() => void preview.refetch()}
+                  />
+                )}
+                {previewChanged && !preview.isFetching && !preview.error && (
+                  <SchoolHoursPreviewReload
+                    disabled={
+                      settings.isFetching ||
+                      baseline.isFetching ||
+                      review.blocked("controls")
+                    }
+                    reload={() => refresh({ reloadPreview: true })}
                   />
                 )}
                 {snapshot && (

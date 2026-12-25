@@ -10,6 +10,7 @@ import { db } from "./db";
 import { utcDatabaseUrl } from "./database-url";
 import { schedulingPgOptions } from "./database-options";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { isEmailDeliveryAvailable } from "./email/sender";
 import type { DomainDb } from "./transactions";
 import {
   changeSchoolHoursLink,
@@ -32,7 +33,7 @@ import {
 } from "./school-hours-input";
 
 vi.mock("~/server/email/sender", () => ({
-  isEmailDeliveryAvailable: () => true,
+  isEmailDeliveryAvailable: vi.fn(() => true),
 }));
 assertIsolatedTestDatabase(process.env.DATABASE_URL);
 const prefix = "school-hours-domain-";
@@ -1709,6 +1710,53 @@ it("freezes corrections from every prior same-month edition so a missed revision
   ).toBe(0);
 });
 
+it("keeps a later opening editable until its own first issued report", async () => {
+  await reviewOpening();
+  await enable();
+  await issue();
+  await adjustment("late-D", "D", 3);
+  const late = `tutor:${id("D")}`;
+  const correct = async (extras: number) => {
+    const basis = await schoolHoursBaselinePreview(db);
+    expect(
+      basis.participants.find((row) => row.beneficiaryId === late),
+    ).toMatchObject({ needsReview: extras === 1, canEditOpening: true });
+    expect(
+      basis.participants.find((row) => row.beneficiaryId === `tutor:${id("A")}`)
+        ?.canEditOpening,
+    ).toBe(false);
+    await reviewSchoolHoursBaseline(
+      db,
+      {
+        expectedContentHash: basis.contentHash,
+        expectedBaselineVersion: basis.baselineVersion,
+        reason: "Checked late opening against school ledger",
+        acknowledged: true,
+        participants: [
+          {
+            beneficiaryId: late,
+            schoolAccountKey: "late-D",
+            earned: 0,
+            extras,
+            deductions: 0,
+            crew: 0,
+            reviewed: true,
+          },
+        ],
+      },
+      actorId,
+    );
+  };
+  await correct(1);
+  await correct(2);
+  const { report } = await issue("2013-10");
+  expect(participantRow(report, late).hoursToAdd).toBe(1);
+  const issued = await schoolHoursBaselinePreview(db);
+  expect(
+    issued.participants.find((row) => row.beneficiaryId === late),
+  ).toMatchObject({ canEditOpening: false, alreadyReported: { extras: 3 } });
+});
+
 it("refuses stale opening review and generation, and protects committed balances from baseline overwrite", async () => {
   const stale = await schoolHoursBaselinePreview(db);
   await session("after-opening-preview", 1);
@@ -1780,6 +1828,100 @@ it("refuses stale opening review and generation, and protects committed balances
     ),
   ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 });
+
+it.each([
+  {
+    scenario: "program mail is disabled",
+    emailNotificationsEnabled: false,
+    transportAvailable: true,
+    queued: 0,
+    status: "BLOCKED",
+    lastError: "EMAIL_OFF",
+  },
+  {
+    scenario: "transport is unavailable",
+    emailNotificationsEnabled: true,
+    transportAvailable: false,
+    queued: 0,
+    status: "BLOCKED",
+    lastError: "TRANSPORT_UNAVAILABLE",
+  },
+  {
+    scenario: "delivery is queued",
+    emailNotificationsEnabled: true,
+    transportAvailable: true,
+    queued: 1,
+    status: "PENDING",
+    lastError: null,
+  },
+])(
+  "replays the original generation receipt when $scenario at issuance (#1508)",
+  async ({
+    emailNotificationsEnabled,
+    transportAvailable,
+    queued,
+    status,
+    lastError,
+  }) => {
+    const rollback = new Error("rollback synthetic generation receipt fixture");
+    const transport = vi.mocked(isEmailDeliveryAvailable);
+    transport.mockReturnValue(transportAvailable);
+    try {
+      await db.$transaction(
+        async (tx) => {
+          await reviewOpening(tx);
+          await enable(tx);
+          await tx.programSettings.upsert({
+            where: { id: "program" },
+            create: { id: "program", emailNotificationsEnabled },
+            update: { emailNotificationsEnabled },
+          });
+          const { input, receipt, report } = await issue(month, undefined, tx);
+          expect(receipt).toEqual({ reportId: report.id, revision: 1, queued });
+          expect(report.deliveries).toHaveLength(1);
+          expect(report.deliveries[0]).toMatchObject({ status, lastError });
+          expect(await generateSchoolHours(tx, input, actorId)).toEqual(receipt);
+
+          const deliveryRestored = status === "BLOCKED";
+          transport.mockReturnValue(deliveryRestored);
+          await tx.programSettings.update({
+            where: { id: "program" },
+            data: { emailNotificationsEnabled: deliveryRestored },
+          });
+          if (deliveryRestored) {
+            expect(
+              await retrySchoolHoursReport(tx, report.id, actorId),
+            ).toEqual({ retried: 1 });
+          } else {
+            await tx.emailDelivery.update({
+              where: { id: report.deliveries[0]!.id },
+              data: { status: "SENT", attempts: 1, completedAt: new Date() },
+            });
+          }
+          const updated = await getSchoolHoursReport(tx, report.id);
+          expect(updated.deliveries[0]).toMatchObject({
+            status: deliveryRestored ? "PENDING" : "SENT",
+          });
+          expect(await generateSchoolHours(tx, input, actorId)).toEqual(receipt);
+          expect((await getSchoolHoursReport(tx, report.id)).deliveries).toEqual(
+            updated.deliveries,
+          );
+          expect(
+            await tx.auditLog.count({
+              where: { entityId: report.id, operation: "schoolHours.generate" },
+            }),
+          ).toBe(1);
+          throw rollback;
+        },
+        { timeout: 20000 },
+      );
+    } catch (error) {
+      if (error !== rollback) throw error;
+    } finally {
+      transport.mockReturnValue(true);
+    }
+  },
+);
 
 it("serializes competing manual previews so a second request cannot report the same delta", async () => {
   await reviewOpening();
