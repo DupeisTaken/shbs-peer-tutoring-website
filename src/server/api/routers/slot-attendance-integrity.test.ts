@@ -1267,6 +1267,42 @@ it.each(["clean", "correct", "dismiss"] as const)(
   },
 );
 
+it.each(["PRESENT", "UNEXCUSED_ABSENT"] as const)(
+  "an imported sibling warning checks the whole roster for slot-based credit (primary learner %s)",
+  async (status) => {
+    const other = await db.tutee.create({
+      data: { englishName: "Second learner", status: "ACTIVE" },
+    });
+    const block = { mergeGroupId: "primary", shFactor: 0, shCount: 0 };
+    await db.session.create({
+      data: {
+        ...sessionData("primary", 0, 0, otherSlotId),
+        ...block,
+        tutees: { create: { tuteeId: other.id, status } },
+      },
+    });
+    await db.session.create({
+      data: {
+        ...sessionData("sibling", 0, 0),
+        ...block,
+        tutees: { create: { tuteeId, status: "UNEXCUSED_ABSENT" } },
+        flags: { create: { tutorId, expected: -1, observed: -1 } },
+      },
+    });
+    await db.importedRecordProvenance.create({
+      data: { entity: "Session", recordId: "sibling" },
+    });
+    const before = await snapshot();
+    if (status === "UNEXCUSED_ABSENT") {
+      await expect(editSlot()).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await snapshot()).toEqual(before);
+    } else {
+      await expect(editSlot()).resolves.toMatchObject({ updatedSessions: 0 });
+      expect((await snapshot()).flags).toEqual(before.flags);
+    }
+  },
+);
+
 it.each(["future-only", "imported"] as const)(
   "a %s edit cannot change pending no-show credit behind a preserved warning",
   async (mode) => {

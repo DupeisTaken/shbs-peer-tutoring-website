@@ -1,7 +1,11 @@
 import { managementNotificationRecipients } from "~/server/notifications/create";
 import { TRPCError } from "@trpc/server";
 import type { Prisma } from "../../generated/prisma";
-import { shCount } from "~/lib/service-hours";
+import {
+  sessionFactor,
+  shCount,
+  type TuteeAttendanceStatus,
+} from "~/lib/service-hours";
 import { holdsSubmissionCredit } from "~/lib/attendance-submission";
 import { reconsiderSessionFlag } from "~/server/crew/flags";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
@@ -20,7 +24,12 @@ export async function assertPreservedNoShowCredit(
   const pending = await tx.session.findMany({
     where: {
       timeSlotId: slotId,
-      ...(preservedBlockIds && { id: { in: preservedBlockIds } }),
+      ...(preservedBlockIds && {
+        OR: [
+          { id: { in: preservedBlockIds } },
+          { mergeGroupId: { in: preservedBlockIds } },
+        ],
+      }),
       planningCohortId: null,
       startMin: 0,
       endMin: 0,
@@ -32,26 +41,45 @@ export async function assertPreservedNoShowCredit(
         },
       },
     },
-    select: { id: true },
+    select: { id: true, mergeGroupId: true, tutorStatus: true },
   });
   if (!pending.length) return;
-  const ids = pending.map((row) => row.id);
-  const absence = await tx.sessionTutee.findFirst({
+  // Use the same block roster and factor as dismissal. Imported warnings
+  // can belong to a sibling, and only factor one uses the slot duration.
+  const ids = pending.map((row) => row.mergeGroupId ?? row.id);
+  const attendance = await tx.sessionTutee.findMany({
     where: {
-      status: "UNEXCUSED_ABSENT",
       OR: [
         { sessionId: { in: ids } },
         { session: { mergeGroupId: { in: ids } } },
       ],
     },
-    select: { sessionId: true },
+    select: {
+      sessionId: true,
+      session: { select: { mergeGroupId: true } },
+      tuteeId: true,
+      status: true,
+    },
   });
-  if (absence)
-    throw new TRPCError({
-      code: "CONFLICT",
-      message:
-        "Review pending no-show warnings before changing this slot's service hours.",
-    });
+  const rosters = new Map(
+    ids.map((id) => [id, new Map<string, TuteeAttendanceStatus>()]),
+  );
+  for (const row of attendance) {
+    const id = row.session.mergeGroupId ?? row.sessionId;
+    rosters.get(id)?.set(row.tuteeId, row.status);
+  }
+  for (const flagSession of pending) {
+    const roster = rosters.get(flagSession.mergeGroupId ?? flagSession.id);
+    if (
+      roster &&
+      sessionFactor(flagSession.tutorStatus, [...roster.values()]) === 1
+    )
+      throw new TRPCError({
+        code: "CONFLICT",
+        message:
+          "Review pending no-show warnings before changing this slot's service hours.",
+      });
+  }
 }
 
 /** Called while holding the exclusive attendance barrier, in the same transaction as the
