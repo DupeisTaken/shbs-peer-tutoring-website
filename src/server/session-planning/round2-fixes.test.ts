@@ -933,8 +933,21 @@ describe("#1082 & #1083: syncContinuationPlanMembership pre-cutover swap suppres
         }),
       },
     });
-    return { tx, now, createdParticipants, notices };
+    return { tx, now, cohort, createdParticipants, notices };
   }
+
+  it("does not open a second weekly cohort for a continuation after early attendance", async () => {
+    const f = buildContinuationFixture({
+      calendarDays: [], pauses: [], scheduleEffectiveFrom: null, pairingDayOfWeek: 3,
+    });
+    f.cohort.status = "RECORDED";
+    const beforeStart = new Date(f.cohort.startsAt.getTime() - 60_000);
+    await syncContinuationPlanMembership(f.tx, {
+      assignmentId: "cont-1", pairingId: "pair-1", tuteeId: "tutee-new", joinedAt: beforeStart,
+    }, beforeStart);
+    expect(f.createdParticipants).toEqual([]);
+    expect(f.notices).toEqual([]);
+  });
 
   it("#1083: emits cancelled pause notice with pause range instead of schedule_updated on a tutoring-paused date", async () => {
     const f = buildContinuationFixture({
