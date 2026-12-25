@@ -60,6 +60,9 @@ vi.mock("~/app/_components/program-time-zone-settings", () => ({
 vi.mock("~/app/_components/program-timing-settings", () => ({
   ProgramTimingSettings: fixture.privateChild,
 }));
+vi.mock("~/app/_components/program-term-end-date-settings", () => ({
+  ProgramTermEndDateSettings: fixture.privateChild,
+}));
 vi.mock("~/app/_components/recruitment-settings", () => ({
   RecruitmentSettings: () => null,
 }));

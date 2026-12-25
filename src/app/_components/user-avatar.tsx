@@ -110,7 +110,7 @@ export async function UserAvatar({
         <ChevronDownIcon className="group-open:text-accent-600 hidden h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform duration-150 group-open:rotate-180 lg:block" />
       </summary>
 
-      <div className="popover-surface absolute end-0 z-30 mt-3 max-h-[calc(100dvh-8.75rem)] w-[min(15.5rem,calc(100vw-2rem))] overflow-y-auto p-1.5 lg:mt-4.5 lg:max-h-[calc(100dvh-5.25rem)]">
+      <div className="popover-surface scrollbar-hidden absolute end-0 z-30 mt-3 max-h-[calc(100dvh-8.75rem)] w-[min(15.5rem,calc(100vw-2rem))] overflow-y-auto p-1.5 lg:mt-4.5 lg:max-h-[calc(100dvh-5.25rem)]">
         <div className="border-b border-slate-100 px-2.5 pt-2 pb-2.5">
           <p className="truncate text-sm font-semibold text-slate-900">
             {name}

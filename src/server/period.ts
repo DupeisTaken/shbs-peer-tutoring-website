@@ -20,6 +20,8 @@ export interface ActivePeriod {
   quarter: Quarter;
   semester: Semester;
   name: string;
+  startDate: Date | null;
+  endDate: Date | null;
   signupOpensAt: Date | null;
   signupPreviewUrl: string | null;
   signupEnabled: boolean;
@@ -50,6 +52,8 @@ export async function getActivePeriod(db: TermClient): Promise<ActivePeriod> {
     quarter: term.quarter,
     semester: quarterSemester(term.quarter),
     name: term.name,
+    startDate: term.startDate ?? null,
+    endDate: term.endDate ?? null,
     signupEnabled: term.signupEnabled,
     signupClosesAt: term.signupClosesAt,
     tutorSignupEnabled: term.tutorSignupEnabled,
@@ -76,6 +80,8 @@ export async function getActivePeriodOrNull(
     quarter: term.quarter,
     semester: quarterSemester(term.quarter),
     name: term.name,
+    startDate: term.startDate ?? null,
+    endDate: term.endDate ?? null,
     signupEnabled: term.signupEnabled,
     signupClosesAt: term.signupClosesAt,
     tutorSignupEnabled: term.tutorSignupEnabled,

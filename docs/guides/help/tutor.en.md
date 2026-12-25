@@ -235,7 +235,7 @@ The dated calendar shows the proposal and then its authoritative agreed, expired
 
 Rescheduling changes a dated commitment; extras leave the regular lesson intact. The configured automatic-acceptance window (default 24 hours, configurable in Program Settings) begins only after essential email transport accepts the notice. Short windows require explicit agreement before the earlier start; delayed reconciliation after a session starts requires review rather than a retroactive move.
 
-Add Extra Session opens a source picker showing the actual weekly pairing slot; choose Choose session to continue. Eligible paused sources offer Arrange exception there. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.
+Add Extra Session opens a source picker showing your active pairings (including during multi-week school breaks while the quarter continues, when no regular session appears in the two-week window) and any eligible paused occurrences for Arrange exception. When management sets a quarter end date, Add Extra Session is only available on or before that date. Choose Choose session to continue. Fully paused or cancelled commitments leave Upcoming (use All or History to inspect their retained cancellation evidence), and lessons with recorded attendance move immediately into History and close any open scheduling requests or suggestions on them. These controls do not change your private calendar subscription settings.
 
 ### Troubleshooting
 

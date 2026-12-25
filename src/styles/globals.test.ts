@@ -1027,4 +1027,14 @@ describe("globals.css theme tokens, WCAG contrast, and forced-colors contracts",
     expect(desktopTabProps.get("min-width")).toMatch(/^(0(px)?|calc\(var\(--spacing\)\s*\*\s*0\))$/);
     expect(desktopTabProps.get("padding-bottom")).toBeDefined();
   });
+
+  it("hides classic OS scrollbars on html and .scrollbar-hidden while restoring them in forced-colors", () => {
+    expect(globalsCss).not.toMatch(/scrollbar-gutter\s*:/);
+    expect(globalsCss).toMatch(/html\s*\{[\s\S]*?scrollbar-width:\s*none;/);
+    expect(globalsCss).toMatch(/html::-webkit-scrollbar\s*\{\s*display:\s*none;\s*\}/);
+    expect(globalsCss).toMatch(/@utility\s+scrollbar-hidden\s*\{[\s\S]*?scrollbar-width:\s*none;/);
+    expect(globalsCss).toMatch(
+      /@media\s*\(forced-colors:\s*active\)[\s\S]*?scrollbar-width:\s*auto;/,
+    );
+  });
 });

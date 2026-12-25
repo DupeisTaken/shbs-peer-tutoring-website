@@ -175,8 +175,39 @@
 }
 
 @layer base {
+  html {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  @supports not (scrollbar-width: none) {
+    html::-webkit-scrollbar {
+      display: none;
+    }
+  }
   body {
     @apply bg-slate-50 text-slate-900 antialiased;
+  }
+  @media (forced-colors: active) {
+    html {
+      scrollbar-width: auto;
+    }
+  }
+}
+
+/* Suppress classic OS scrollbars inside panes, sidebars, dialogs, and pickers so
+   scroll tracks never steal width or misalign edges across platforms. Scrolling via
+   wheel, trackpad, touch, and keyboard stays native; orientation moves into integrated
+   navigation hairlines, seam rails, and form position bars. Forced-colors restores OS bars. */
+@utility scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  @supports not (scrollbar-width: none) {
+    &::-webkit-scrollbar {
+      display: none;
+    }
+  }
+  @media (forced-colors: active) {
+    scrollbar-width: auto;
   }
 }
 

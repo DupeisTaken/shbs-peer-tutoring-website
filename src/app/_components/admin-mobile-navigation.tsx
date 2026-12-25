@@ -79,7 +79,7 @@ export function AdminMobileNavigation({
               </button>
             </div>
             <div
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
+              className="scrollbar-hidden min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
               onClick={(event) => {
                 if (event.target instanceof Element && event.target.closest("a"))
                   setOpen(false);

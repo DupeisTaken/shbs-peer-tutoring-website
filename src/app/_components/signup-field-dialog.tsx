@@ -183,7 +183,7 @@ export function FieldDialog({
         if (canReceiveReturnFocus(admin)) return admin;
         return document.getElementById("main-content");
       }}
-      className="card fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto p-5 shadow-xl backdrop:bg-slate-900/50"
+      className="card scrollbar-hidden fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto p-5 shadow-xl backdrop:bg-slate-900/50"
     >
       {(effectiveBusy) => (
         <FieldDialogBody

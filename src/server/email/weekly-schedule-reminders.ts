@@ -52,6 +52,7 @@ import {
 } from "~/server/recovery/delivery-effects";
 import { assignmentRoster } from "~/lib/session-planning";
 import { readCurrentSessionReminderCohort } from "~/server/session-planning";
+import { isExtraSourcePlan } from "~/lib/session-planning";
 import {
   effectiveOfferCutoffAt,
   readSessionRefreshSchedules,
@@ -444,6 +445,7 @@ async function countPendingReschedules(
     where: { OR: requestOr },
     select: {
       id: true,
+      kind: true,
       status: true,
       cohortId: true,
       currentOfferId: true,
@@ -549,7 +551,7 @@ async function countPendingReschedules(
               version: true,
               sourceInvalidated: true,
               refreshSuppressed: true,
-              plan: { select: { termId: true } },
+              plan: { select: { termId: true, generationKey: true } },
             },
           })
         : Promise.resolve([]),
@@ -624,8 +626,11 @@ async function countPendingReschedules(
 
   for (const req of candidateRequests) {
     const cohort = cohortById.get(req.cohortId);
+    const isExtraSourceAnchor =
+      req.kind === "EXTRA" && isExtraSourcePlan(cohort?.plan);
     if (
-      cohort?.status !== "SCHEDULED" ||
+      !cohort ||
+      (cohort.status !== "SCHEDULED" && !isExtraSourceAnchor) ||
       cohort.sourceInvalidated ||
       cohort.refreshSuppressed ||
       cohort.startsAt <= now
@@ -641,10 +646,11 @@ async function countPendingReschedules(
     const currentOffer = req.currentOfferId
       ? req.offers.find((offer) => offer.id === req.currentOfferId)
       : undefined;
-    const touchesWeek =
-      dateInWeek(req.plan.originalDate, weekStartDate, weekEndDate) ||
-      dateInWeek(cohort.date, weekStartDate, weekEndDate) ||
-      dateInWeek(currentOffer?.date, weekStartDate, weekEndDate);
+    const touchesWeek = isExtraSourceAnchor
+      ? dateInWeek(currentOffer?.date ?? cohort.date, weekStartDate, weekEndDate)
+      : dateInWeek(req.plan.originalDate, weekStartDate, weekEndDate) ||
+        dateInWeek(cohort.date, weekStartDate, weekEndDate) ||
+        dateInWeek(currentOffer?.date, weekStartDate, weekEndDate);
     if (!touchesWeek) continue;
 
     if (req.status === "SPLIT_REQUESTED") {

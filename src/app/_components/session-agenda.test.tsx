@@ -15,7 +15,11 @@ import type { RouterOutputs } from "~/trpc/react";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import { attendanceOccurrence } from "~/app/(tutor)/_components/attendance-test-data";
-import { SessionAgenda, SessionResponseDeadline } from "./session-agenda";
+import {
+  SessionAgenda,
+  SessionResponseDeadline,
+  type SessionOverview,
+} from "./session-agenda";
 import {
   PARTICIPANT_TUTEE_POLICY_REQUIRED_ERROR,
   SESSION_REFRESH_BOUNDARY_ERROR,
@@ -4123,4 +4127,357 @@ it("closes a stale Formalize dialog on Reload when a concurrent group split remo
     fireEvent.click(reloadButton);
   });
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("allows adding an extra session from an active pairing during a multi-week winter break when no regular cohorts exist", async () => {
+  state.data!.windowStart = "2026-12-21";
+  state.data!.windowEnd = "2027-01-03";
+  state.data!.cohorts = [];
+  state.data!.schoolCalendarDays = [
+    { date: "2026-12-25", isSchoolDay: false, timetableWeekday: null, active: true },
+    { date: "2026-12-26", isSchoolDay: false, timetableWeekday: null, active: true },
+  ];
+  (state.data as Record<string, unknown>).extraPairingSources = [
+    {
+      id: "pairing-winter-1",
+      primaryPairingId: "pairing-winter-1",
+      pairingIds: ["pairing-winter-1"],
+      subjects: ["AP Calculus"],
+      tutees: [
+        { id: "tutee-a", name: "Alice" },
+        { id: "tutee-b", name: "Bob" },
+      ],
+      roomId: "room-101",
+      roomName: "Room 101",
+      recurringSchedule: {
+        scheduleConfirmed: true,
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 945,
+      },
+      defaultDate: "2026-12-25",
+      defaultStartMin: 900,
+    },
+  ];
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+  const globalExtra = screen.getByRole<HTMLButtonElement>("button", {
+    name: "Global extra",
+  });
+  expect(globalExtra.disabled).toBe(false);
+  fireEvent.click(globalExtra);
+  const picker = screen.getByRole("dialog");
+  expect(within(picker).getByText("AP Calculus")).toBeTruthy();
+  expect(within(picker).getByText("Alice, Bob")).toBeTruthy();
+  expect(within(picker).getByText("Mon 15:00–15:45")).toBeTruthy();
+  fireEvent.click(
+    within(picker).getByRole("button", {
+      name: en.unifiedSchedule.chooseSession,
+    }),
+  );
+  const editorDialog = screen.getByRole("dialog");
+  expect(editorDialog.textContent).toContain(messages.schoolClosedProposal);
+  fireEvent.change(within(editorDialog).getByLabelText(messages.date), {
+    target: { value: "2026-12-26" },
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(editorDialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  expect(state.previewLocation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mode: "propose",
+      pairingId: "pairing-winter-1",
+      expectedTuteeIds: ["tutee-a", "tutee-b"],
+      kind: "EXTRA",
+      date: "2026-12-26",
+      scope: "ALL",
+    }),
+    { staleTime: 0 },
+  );
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.sendProposal,
+      }),
+    );
+  });
+  expect(state.propose).toHaveBeenCalledWith(
+    expect.objectContaining({
+      pairingId: "pairing-winter-1",
+      expectedTuteeIds: ["tutee-a", "tutee-b"],
+      kind: "EXTRA",
+      date: "2026-12-26",
+      scope: "ALL",
+      roomId: "allocated",
+    }),
+  );
+});
+
+it("deduplicates pairing extra sources when a future REGULAR cohort exists, keeps pairing source when only an EXTRA cohort exists, and hides EXTRA_SOURCE anchors from timeline views", () => {
+  const regularCohort = {
+    ...attendanceOccurrence,
+    id: "regular-future",
+    kind: "REGULAR",
+    primaryPairingId: "pairing-regular",
+    pairingIds: ["pairing-regular"],
+    subjects: ["Physics"],
+    date: "2099-01-05",
+    startsAt: new Date("2099-01-05T07:00:00Z"),
+    endsAt: new Date("2099-01-05T07:45:00Z"),
+    needsAttendance: false,
+    canRecordAttendance: false,
+  };
+  const extraOnlyCohort = {
+    ...attendanceOccurrence,
+    id: "extra-future",
+    kind: "EXTRA",
+    primaryPairingId: "pairing-break",
+    pairingIds: ["pairing-break"],
+    subjects: ["Chemistry"],
+    tutees: [{ id: "tutee-a", name: "Alice", excuse: null }],
+    date: "2099-01-06",
+    startsAt: new Date("2099-01-06T07:00:00Z"),
+    endsAt: new Date("2099-01-06T07:45:00Z"),
+    needsAttendance: false,
+    canRecordAttendance: false,
+  };
+  const anchorCohort = {
+    ...attendanceOccurrence,
+    id: "anchor-hidden",
+    kind: "EXTRA_SOURCE",
+    status: "CANCELLED",
+    primaryPairingId: "pairing-break",
+    pairingIds: ["pairing-break"],
+    subjects: ["Hidden Anchor Subject"],
+    date: "2099-01-07",
+    startsAt: new Date("2099-01-07T07:00:00Z"),
+    endsAt: new Date("2099-01-07T07:45:00Z"),
+    needsAttendance: false,
+    canRecordAttendance: false,
+  };
+  state.data!.cohorts = [regularCohort, extraOnlyCohort, anchorCohort];
+  (state.data as Record<string, unknown>).extraPairingSources = [
+    {
+      id: "pairing-regular",
+      primaryPairingId: "pairing-regular",
+      pairingIds: ["pairing-regular"],
+      subjects: ["Physics"],
+      tutees: [{ id: "remaining", name: "Remaining Learner" }],
+      roomId: null,
+      roomName: null,
+      recurringSchedule: {
+        scheduleConfirmed: true,
+        dayOfWeek: 1,
+        startMin: 900,
+        endMin: 945,
+      },
+      defaultDate: "2099-01-05",
+      defaultStartMin: 900,
+    },
+    {
+      id: "pairing-break",
+      primaryPairingId: "pairing-break",
+      pairingIds: ["pairing-break"],
+      subjects: ["Chemistry"],
+      tutees: [
+        { id: "tutee-a", name: "Alice" },
+        { id: "tutee-b", name: "Bob" },
+      ],
+      roomId: null,
+      roomName: null,
+      recurringSchedule: {
+        scheduleConfirmed: true,
+        dayOfWeek: 2,
+        startMin: 900,
+        endMin: 945,
+      },
+      defaultDate: "2099-01-05",
+      defaultStartMin: 900,
+    },
+  ];
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+  // Switch to All view: EXTRA_SOURCE anchor must never render as a session card.
+  fireEvent.click(
+    screen.getByRole("button", { name: en.unifiedSchedule.filter.all }),
+  );
+  expect(screen.queryByText("Hidden Anchor Subject")).toBeNull();
+  // Open extra picker: Physics appears once (from regularCohort), while Chemistry
+  // keeps its full pairing source ("Alice, Bob") alongside extraOnlyCohort.
+  fireEvent.click(screen.getByRole("button", { name: "Global extra" }));
+  const picker = screen.getByRole("dialog");
+  expect(within(picker).getAllByText("Physics")).toHaveLength(1);
+  expect(within(picker).getByText("Alice, Bob")).toBeTruthy();
+});
+
+it("refreshes or closes a pairing-backed extra editor on Reload when the pairing roster changes or disappears", async () => {
+  state.data!.cohorts = [];
+  (state.data as Record<string, unknown>).extraPairingSources = [
+    {
+      id: "pairing-winter-reload",
+      primaryPairingId: "pairing-winter-reload",
+      pairingIds: ["pairing-winter-reload"],
+      subjects: ["Biology"],
+      tutees: [{ id: "tutee-a", name: "Alice" }],
+      roomId: null,
+      roomName: null,
+      recurringSchedule: {
+        scheduleConfirmed: true,
+        dayOfWeek: 3,
+        startMin: 900,
+        endMin: 945,
+      },
+      defaultDate: "2026-12-25",
+      defaultStartMin: 900,
+    },
+  ];
+  state.previewLocation.mockRejectedValueOnce({
+    data: { code: "CONFLICT" },
+    message: "The assignment or roster changed. Reload the session.",
+  });
+  state.refetch.mockImplementationOnce(async () => {
+    (state.data as Record<string, unknown>).extraPairingSources = [];
+    return { data: state.data };
+  });
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Global extra" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: en.unifiedSchedule.chooseSession,
+    }),
+  );
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.review,
+      }),
+    );
+  });
+  const reloadBtn = within(screen.getByRole("dialog")).getByRole("button", {
+    name: messages.reload,
+  });
+  await act(async () => {
+    fireEvent.click(reloadBtn);
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("disables Add Extra Session after the quarter end date even when future cohorts exist", () => {
+  (state.data as Record<string, unknown>).extraSessionWindow = {
+    allowed: false,
+    defaultDate: null,
+    closedReason: "term_ended",
+    endDate: "2026-12-20",
+  };
+  let capturedOverview: SessionOverview | null = null;
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda
+        role="tutor"
+        renderOverview={(overview) => {
+          capturedOverview = overview;
+          return (
+            <div>
+              <button
+                type="button"
+                disabled={!overview.canAddExtra}
+                onClick={overview.openExtra}
+              >
+                Global extra
+              </button>
+              {overview.extraSourceUnavailable &&
+                overview.extraClosedAfterEndDate && (
+                  <p>{`Quarter ended ${overview.extraClosedAfterEndDate}`}</p>
+                )}
+            </div>
+          );
+        }}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", { name: "Global extra" })
+      .disabled,
+  ).toBe(true);
+  expect(capturedOverview).toMatchObject({
+    canAddExtra: false,
+    extraSourceUnavailable: true,
+    extraClosedAfterEndDate: "2026-12-20",
+  });
+  expect(screen.getByText("Quarter ended 2026-12-20")).toBeTruthy();
+});
+
+it("enforces the quarter end date max bound inside the Add Extra Session editor", async () => {
+  state.data!.cohorts = [];
+  (state.data as Record<string, unknown>).extraSessionWindow = {
+    allowed: true,
+    defaultDate: "2026-12-26",
+    closedReason: null,
+    endDate: "2027-01-10",
+  };
+  (state.data as Record<string, unknown>).extraPairingSources = [
+    {
+      id: "pairing-end-cap",
+      primaryPairingId: "pairing-end-cap",
+      pairingIds: ["pairing-end-cap"],
+      subjects: ["Mathematics"],
+      tutees: [{ id: "tutee-a", name: "Alice" }],
+      roomId: null,
+      roomName: null,
+      recurringSchedule: {
+        scheduleConfirmed: true,
+        dayOfWeek: 3,
+        startMin: 900,
+        endMin: 945,
+      },
+      defaultDate: "2026-12-26",
+      defaultStartMin: 900,
+    },
+  ];
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <UnifiedAgenda />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Global extra" }));
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: en.unifiedSchedule.chooseSession,
+    }),
+  );
+  const dialog = screen.getByRole("dialog");
+  const dateInput = within(dialog).getByLabelText<HTMLInputElement>(
+    messages.date,
+  );
+  expect(dateInput.max).toBe("2027-01-10");
+  expect(
+    within(dialog).getByText(
+      "Quarter ends 2027-01-10 — extra sessions must be scheduled on or before this date.",
+    ),
+  ).toBeTruthy();
+
+  fireEvent.change(dateInput, { target: { value: "2027-01-15" } });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  expect(state.previewLocation).not.toHaveBeenCalled();
+  expect(
+    within(dialog).getByText(
+      "Choose a date on or before the quarter end date (2027-01-10).",
+    ),
+  ).toBeTruthy();
 });

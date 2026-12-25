@@ -319,7 +319,7 @@ export function NotificationBell({
         <ul
           tabIndex={0}
           aria-label={t("components.notifications.title")}
-          className="focus-visible:ring-accent-500 max-h-[min(24rem,calc(100dvh-16rem))] overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+          className="scrollbar-hidden focus-visible:ring-accent-500 max-h-[min(24rem,calc(100dvh-16rem))] overflow-y-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
         >
           {!denied && !readFailed && !!list.data && items.length === 0 && (
             <li className="px-3 py-4 text-center text-sm text-slate-600">

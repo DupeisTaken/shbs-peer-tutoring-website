@@ -139,8 +139,33 @@ export function PageContentsNav({
     items.find((item) => item.id === resolvedActiveId) ?? items[0] ?? null;
   const navRef = useRef<HTMLElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const hairlineTrackRef = useRef<HTMLDivElement>(null);
+  const hairlineBarRef = useRef<HTMLDivElement>(null);
   const manualLock = useRef(false);
   const lockedScrollY = useRef<number | null>(null);
+  const showTopHairline = sticky && !hasStickyHeader;
+
+  const syncHairline = useCallback(() => {
+    const track = hairlineTrackRef.current;
+    const bar = hairlineBarRef.current;
+    if (!track || !bar) return;
+    if (getStickyHeaderHeight() > 0) {
+      track.style.opacity = "0";
+      bar.style.transform = "scaleX(0)";
+      return;
+    }
+    const docEl = document.scrollingElement ?? document.documentElement;
+    const scrollTop = Math.max(0, docEl.scrollTop || window.scrollY || 0);
+    const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
+    if (maxScroll <= 16 || scrollTop <= 4) {
+      track.style.opacity = "0";
+      bar.style.transform = "scaleX(0)";
+    } else {
+      const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
+      track.style.opacity = "1";
+      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+  }, []);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -169,6 +194,7 @@ export function PageContentsNav({
 
     const syncActive = () => {
       frame = null;
+      if (showTopHairline) syncHairline();
       if (manualLock.current) {
         if (
           lockedScrollY.current === null ||
@@ -210,11 +236,21 @@ export function PageContentsNav({
       }
     };
 
+    if (showTopHairline) syncHairline();
+
     window.addEventListener("scroll", scheduleSync, { passive: true });
     window.addEventListener("resize", scheduleSync, { passive: true });
     window.addEventListener("wheel", releaseLock, { passive: true });
     window.addEventListener("touchmove", releaseLock, { passive: true });
     window.addEventListener("keydown", onKeyDown);
+
+    const resizeObserver =
+      showTopHairline && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(scheduleSync)
+        : null;
+    if (resizeObserver && document.body) {
+      resizeObserver.observe(document.body);
+    }
 
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
@@ -223,20 +259,25 @@ export function PageContentsNav({
       window.removeEventListener("wheel", releaseLock);
       window.removeEventListener("touchmove", releaseLock);
       window.removeEventListener("keydown", onKeyDown);
+      resizeObserver?.disconnect();
     };
-  }, [items]);
+  }, [items, showTopHairline, syncHairline]);
 
-  const handleSelect = useCallback((id: string) => {
-    manualLock.current = true;
-    // Collapse the mobile drawer before measuring the target section so the
-    // collapsing bar never shifts the final scroll offset upward.
-    flushSync(() => {
-      setMobileOpen(false);
-      setActiveId(id);
-    });
-    scrollToPageSection(id);
-    lockedScrollY.current = typeof window === "undefined" ? 0 : window.scrollY;
-  }, []);
+  const handleSelect = useCallback(
+    (id: string) => {
+      manualLock.current = true;
+      // Collapse the mobile drawer before measuring the target section so the
+      // collapsing bar never shifts the final scroll offset upward.
+      flushSync(() => {
+        setMobileOpen(false);
+        setActiveId(id);
+      });
+      scrollToPageSection(id);
+      lockedScrollY.current = typeof window === "undefined" ? 0 : window.scrollY;
+      if (showTopHairline) syncHairline();
+    },
+    [showTopHairline, syncHairline],
+  );
 
   const stickyClass = sticky
     ? `self-start lg:sticky ${hasStickyHeader ? "lg:top-20" : "lg:top-8"}`
@@ -261,9 +302,9 @@ export function PageContentsNav({
           aria-controls={item.id}
           aria-current={active ? "location" : undefined}
           onClick={() => handleSelect(item.id)}
-          className={`focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center rounded-lg px-3 py-2 text-left text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ml-px lg:min-h-8 lg:rounded-none lg:border-l-2 lg:bg-transparent lg:py-1.5 lg:pr-2 lg:pl-3.5 lg:text-[13.5px] lg:leading-5 ${
+          className={`focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center rounded-lg px-3 py-2 text-start text-sm leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:-ms-px lg:min-h-8 lg:rounded-none lg:border-s-2 lg:bg-transparent lg:py-1.5 lg:ps-3.5 lg:pe-2 lg:text-[13.5px] lg:leading-5 ${
             active
-              ? "bg-accent-50/80 text-accent-800 font-semibold lg:border-accent-600 lg:bg-transparent lg:text-accent-800"
+              ? "bg-accent-50/80 text-accent-800 font-semibold forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] lg:border-[color:var(--action-background)] lg:bg-transparent lg:text-slate-900 lg:forced-colors:border-[Highlight] lg:forced-colors:bg-transparent lg:forced-colors:text-[CanvasText]"
               : "font-medium text-slate-600 hover:bg-slate-50 hover:text-slate-900 lg:border-transparent lg:font-normal lg:hover:border-slate-400 lg:hover:bg-transparent lg:hover:text-slate-900"
           }`}
         >
@@ -275,9 +316,9 @@ export function PageContentsNav({
 
   const listClass = `${
     mobileOpen ? "block" : "hidden"
-  } space-y-0.5 border-t border-slate-100 p-1.5 lg:block lg:space-y-0 lg:border-t-0 lg:border-l lg:border-slate-200 lg:p-0`;
+  } space-y-0.5 border-t border-slate-100 p-1.5 lg:block lg:space-y-0 lg:border-t-0 lg:border-s lg:border-slate-200 lg:p-0`;
 
-  return (
+  const navElement = (
     <nav ref={navRef} aria-label={label} className={navClass}>
       <button
         ref={toggleRef}
@@ -285,7 +326,7 @@ export function PageContentsNav({
         aria-expanded={mobileOpen}
         aria-controls={listId}
         onClick={() => setMobileOpen((open) => !open)}
-        className="focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-left transition-colors hover:bg-slate-50/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden lg:hidden"
+        className="focus-visible:ring-accent-500 flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3.5 py-2 text-start transition-colors hover:bg-slate-50/80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden lg:hidden"
       >
         <span className="flex min-w-0 items-center gap-2">
           <svg
@@ -334,6 +375,30 @@ export function PageContentsNav({
         </ul>
       )}
     </nav>
+  );
+
+  if (!showTopHairline) {
+    return navElement;
+  }
+
+  return (
+    <>
+      <div
+        ref={hairlineTrackRef}
+        aria-hidden="true"
+        data-contents-progress-track=""
+        style={{ opacity: 0 }}
+        className="no-print pointer-events-none fixed inset-x-0 top-0 z-20 h-[2px] overflow-hidden transition-opacity duration-200 ease-out"
+      >
+        <div
+          ref={hairlineBarRef}
+          data-contents-progress-bar=""
+          className="h-full w-full origin-left bg-[color:var(--action-background)] will-change-transform forced-colors:bg-[Highlight] rtl:origin-right"
+          style={{ transform: "scaleX(0)" }}
+        />
+      </div>
+      {navElement}
+    </>
   );
 }
 

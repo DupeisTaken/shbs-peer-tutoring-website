@@ -3850,8 +3850,8 @@ export const managementArticles: HelpArticle[] = [
       [
         t("Inspect the current period", "检查当前学期"),
         t(
-          "Open Program Settings → Recruitment and Refresh and read the current period and displayed timezone. Inspect Tutor and Tutee intake separately, including acceptance, opening, closing and setup prerequisites.",
-          "打开项目设置 → 招募与刷新，阅读当前学期及显示时区。分别检查辅导伙伴和学习伙伴招募，包括接受、开启、结束及设置条件。",
+          "Open Program Settings → Recruitment and Refresh and read the current period, its configured end date, and displayed timezone. Use the Quarter End Date card (separate from Program Refresh) to set or clear the active quarter's inclusive last day without triggering or cancelling a refresh; Add Extra Session and new session scheduling are only available on or before that end date. Inspect Tutor and Tutee intake separately, including acceptance, opening, closing and setup prerequisites.",
+          "打开项目设置 → 招募与刷新，阅读当前学期、已设置的结束日期及显示时区。可在独立于项目刷新的结束日期卡片中设置或清除当前学期的最后一天，该操作不会触发或取消换期；添加额外辅导及新排课仅在结束日期及之前可用。分别检查辅导伙伴和学习伙伴招募，包括接受、开启、结束及设置条件。",
         ),
       ],
       [
@@ -3907,10 +3907,12 @@ export const managementArticles: HelpArticle[] = [
       "src/app/_components/next-recruitment-settings.tsx",
       "src/app/_components/program-public-qr-links.tsx",
       "src/app/_components/program-time-zone-settings.tsx",
+      "src/app/_components/program-term-end-date-settings.tsx",
       "src/app/_components/program-timing-settings.tsx",
     ],
     covers: [
       "current recruitment windows",
+      "quarter end date",
       "acceptance/opening/closing",
       "next-period Tutor/Tutee preparation",
       "explicit clear opening",

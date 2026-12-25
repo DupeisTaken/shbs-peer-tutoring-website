@@ -6,7 +6,7 @@ import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "./
 import { lockUsernameNamespace } from "./auth/username";
 import { verifyPasswordConfirmationAsync } from "./auth/password-confirmation";
 import { lockCatalogue } from "./qualifications";
-import { assignmentRoster } from "~/lib/session-planning";
+import { assignmentRoster, isExtraSourcePlan } from "~/lib/session-planning";
 import { lockSessionPlanning } from "./session-planning";
 import { allocateRoom, allocationData } from "./room-allocation";
 import { assertTutorScheduleCohortAvailable } from "./tutor-scheduling";
@@ -122,7 +122,7 @@ async function plan(db: DomainDb, raw: Selection) {
     db.participantConsolidation.findMany({ where: { OR: [{ kind: "TUTOR", sourceId: { in: input.tutorIds } }, { kind: "TUTEE", sourceId: { in: input.tuteeIds } }] }, orderBy: [{ kind: "asc" }, { sourceId: "asc" }] }),
     db.studentSurvey.findMany({ where: { OR: [{ tuteeId: { in: [...cardSources, ...pairings.flatMap((row) => row.tutees.map((member) => member.tuteeId))] } }, { id: { in: requestExecutions.map((row) => row.surveyId) } }] }, orderBy: { id: "asc" } }),
     db.studentProfileOwnership.findMany({ where: { tuteeId: { in: input.tuteeIds } }, orderBy: { tuteeId: "asc" } }),
-    db.sessionPlan.findMany({ where: { OR: [{ id: { in: executionPlanIds } }, { tutorId: { in: input.tutorIds } }, { participants: { some: { tuteeId: { in: input.tuteeIds } } } }, { assignments: { some: { pairingId: { in: pairings.map((row) => row.id) } } } }], cohorts: { some: { status: "SCHEDULED" } } }, include: { assignments: true, continuationMembers: true, participants: true, cohorts: true, requests: { include: { offers: { include: { responses: true } } } } }, orderBy: { id: "asc" } }),
+    db.sessionPlan.findMany({ where: { AND: [{ OR: [{ id: { in: executionPlanIds } }, { tutorId: { in: input.tutorIds } }, { participants: { some: { tuteeId: { in: input.tuteeIds } } } }, { assignments: { some: { pairingId: { in: pairings.map((row) => row.id) } } } }] }, { OR: [{ cohorts: { some: { status: "SCHEDULED" } } }, { requests: { some: { status: { in: ["PENDING", "SPLIT_REQUESTED"] } } } }] }] }, include: { assignments: true, continuationMembers: true, participants: true, cohorts: true, requests: { include: { offers: { include: { responses: true } } } } }, orderBy: { id: "asc" } }),
     db.tutorStatusRequest.findMany({ where: { tutorId: { in: sourceTutors }, state: "PENDING" }, orderBy: { id: "asc" } }),
     db.tuteeRemovalRequest.findMany({ where: { tuteeId: { in: sourceTutees }, state: "PENDING" }, orderBy: { id: "asc" } }),
     activeTerm && input.tuteeIds.length ? db.studentQuarterBlock.findMany({ where: { intakeTermId: activeTerm.id, OR: [{ legacyTuteeId: { in: input.tuteeIds } }, { email: { in: exactEmails } }, ...blockAccountPredicates] }, orderBy: { id: "asc" } }) : Promise.resolve([]),
@@ -157,14 +157,23 @@ async function plan(db: DomainDb, raw: Selection) {
     const current = qualifications.find((row) => row.tutorId === input.activeTutorId && row.subjectId === qualification.subjectId);
     if (current && current.status !== "APPROVED") blockers.push({ code: "QUALIFICATION_CONFLICT", kind: "QUALIFICATION", id: `${qualification.tutorId}:${qualification.subjectId}`, reason: "An approved source conflicts with the chosen active profile's qualification decision." });
   }
+  const isLivePlanParticipant = (published: (typeof plans)[number], row: (typeof plans)[number]["participants"][number]) =>
+    row.status === "SCHEDULED" ||
+    (isExtraSourcePlan(published) &&
+      published.requests.some(
+        (request) =>
+          (request.status === "PENDING" || request.status === "SPLIT_REQUESTED") &&
+          Array.isArray(request.participantIds) &&
+          request.participantIds.includes(row.tuteeId),
+      ));
   for (const published of plans) {
-    const activeIds = published.participants.filter((row) => row.status === "SCHEDULED").map((row) => { const currentId = participantExecutions.find((mapping) => mapping.participantId === row.id)?.tuteeId ?? row.tuteeId; return sourceTutees.includes(currentId) ? input.activeTuteeId! : currentId; });
+    const activeIds = published.participants.filter((row) => isLivePlanParticipant(published, row)).map((row) => { const currentId = participantExecutions.find((mapping) => mapping.participantId === row.id)?.tuteeId ?? row.tuteeId; return sourceTutees.includes(currentId) ? input.activeTuteeId! : currentId; });
     if (new Set(activeIds).size !== activeIds.length) blockers.push({ code: "DUPLICATE_COMMITMENT", kind: "SESSION_PLAN", id: published.id, reason: "Two separate published commitments would become one learner. Resolve their exact commitments before transfer." });
   }
   const commitments = plans.flatMap((published) => {
     const currentTutorId = planExecutions.find((row) => row.planId === published.id)?.tutorId ?? published.tutorId;
     const actorKey = (kind: "TUTOR" | "TUTEE", sourceId: string) => (kind === "TUTOR" ? input.tutorIds : input.tuteeIds).includes(sourceId) ? `USER:${retained.id}` : `${kind}:${sourceId}`;
-    const people = new Set([actorKey("TUTOR", currentTutorId), ...published.participants.filter((row) => row.status === "SCHEDULED").map((row) => actorKey("TUTEE", participantExecutions.find((mapping) => mapping.participantId === row.id)?.tuteeId ?? row.tuteeId))]);
+    const people = new Set([actorKey("TUTOR", currentTutorId), ...published.participants.filter((row) => isLivePlanParticipant(published, row)).map((row) => actorKey("TUTEE", participantExecutions.find((mapping) => mapping.participantId === row.id)?.tuteeId ?? row.tuteeId))]);
     return [...published.cohorts.filter((row) => row.status === "SCHEDULED").map((row) => ({ id: row.id, planId: published.id, startsAt: row.startsAt, endsAt: row.endsAt, people })), ...published.requests.filter((row) => row.status === "PENDING").flatMap((request) => request.offers.filter((offer) => offer.id === request.currentOfferId).map((offer) => ({ id: offer.id, planId: published.id, startsAt: offer.startsAt, endsAt: offer.endsAt, people })))];
   });
   for (let left = 0; left < commitments.length; left++) for (let right = left + 1; right < commitments.length; right++) {
@@ -367,7 +376,18 @@ export async function transferPersonParticipation(db: DomainDb, actorId: string,
       const assignments = published.assignments.map((row) => { const currentId = previousAssignments.get(row.pairingId) ?? row.pairingId; return { sourcePairingId: row.pairingId, targetPairingId: pairingIds.get(currentId) ?? currentId }; });
       const executorId = tutor(previousPlan?.tutorId ?? published.tutorId);
       await tx.sessionPlanExecution.upsert({ where: { planId: published.id }, create: { planId: published.id, tutorId: executorId, assignments, receiptId: input.operationId }, update: { tutorId: executorId, assignments, revision: { increment: 1 }, receiptId: input.operationId } });
-      for (const participant of published.participants.filter((row) => row.status === "SCHEDULED")) {
+      for (const participant of published.participants.filter(
+        (row) =>
+          row.status === "SCHEDULED" ||
+          (isExtraSourcePlan(published) &&
+            published.requests.some(
+              (request) =>
+                (request.status === "PENDING" ||
+                  request.status === "SPLIT_REQUESTED") &&
+                Array.isArray(request.participantIds) &&
+                request.participantIds.includes(row.tuteeId),
+            )),
+      )) {
         const currentId = current.participantExecutions.find((row) => row.participantId === participant.id)?.tuteeId ?? participant.tuteeId;
         if (input.tuteeIds.includes(currentId)) {
           const originalPairingIds = published.assignments

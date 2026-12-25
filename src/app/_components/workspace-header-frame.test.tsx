@@ -487,3 +487,31 @@ it("cancels a queued focus reveal when a hashchange jumps the viewport away", ()
   flushFocus();
   expect(window.scrollBy).not.toHaveBeenCalled();
 });
+
+it("updates the integrated header scroll progress hairline for #admin-content on desktop", () => {
+  vi.stubGlobal("innerWidth", 1280);
+  const { header, main } = fixture();
+  main.id = "admin-content";
+  Object.defineProperties(main, {
+    scrollHeight: { value: 1500, configurable: true },
+    clientHeight: { value: 500, configurable: true },
+    scrollTop: { value: 500, writable: true, configurable: true },
+  });
+
+  main.dispatchEvent(new Event("scroll"));
+  flushFocus();
+
+  const track = header.querySelector<HTMLElement>("[data-scroll-progress-track]")!;
+  const bar = header.querySelector<HTMLElement>("[data-scroll-progress-bar]")!;
+  expect(header.dataset.scrolled).toBe("true");
+  expect(track.style.opacity).toBe("1");
+  expect(track.dataset.progress).toBe("50");
+  expect(bar.style.transform).toBe("scaleX(0.5000)");
+
+  main.scrollTop = 0;
+  main.dispatchEvent(new Event("scroll"));
+  flushFocus();
+  expect(header.dataset.scrolled).toBeUndefined();
+  expect(track.style.opacity).toBe("0");
+  expect(bar.style.transform).toBe("scaleX(0)");
+});

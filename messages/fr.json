@@ -261,7 +261,9 @@
     "excuseWillAwardRedIfApprovedReschedule": "Si votre tuteur approuve cette justification tardive, vous recevrez un carton rouge (1 toutes les {threshold} absences excusées). Reportez la séance si vous le pouvez.",
     "excuseAfterMoreWillAwardRed": "Après cette absence, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge. Reportez la séance si vous le pouvez.",
     "excuseAfterMoreWillAwardRedIfApproved": "Si cette justification tardive est approuvée, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge. Reportez la séance si vous le pouvez.",
-    "excuseAfterMoreWillAwardRedAfterStart": "Si cette justification tardive est approuvée, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge."
+    "excuseAfterMoreWillAwardRedAfterStart": "Si cette justification tardive est approuvée, {count, plural, one {# autre absence excusée émettra} other {# autres absences excusées émettront}} un carton rouge.",
+    "dateAfterQuarterEnd": "Choisissez une date égale ou antérieure à la fin du trimestre ({date}).",
+    "extraQuarterEndHelp": "Le trimestre se termine le {date} — les séances supplémentaires doivent être planifiées au plus tard à cette date."
   },
   "nextRecruitment": {
     "savedForTarget": "Ouverture enregistrée pour {name}.",
@@ -1439,7 +1441,9 @@
         "people": "Paramètres des comptes",
         "communication": "Configuration du déploiement",
         "access": "Fonctionnalités facultatives"
-      }
+      },
+      "periodEndDate": "Fin le {date}",
+      "periodEndDateUnset": "Date de fin non définie"
     },
     "audit": {
       "title": "Journal d'audit",
@@ -4512,7 +4516,8 @@
         "admin_batchDeleteRoomUnavailabilities": "Supprimer les périodes bloquées de plusieurs salles",
         "admin_batchUpdateRoomUnavailabilities": "Modifier les périodes bloquées pour plusieurs salles",
         "program_setSignupContactOptions": "Modifier les moyens de contact et exemples d'inscription",
-        "program_setTimingSettings": "Modifier les délais et intervalles du programme"
+        "program_setTimingSettings": "Modifier les délais et intervalles du programme",
+        "program_setPeriodEndDate": "Définir ou effacer la date de fin du trimestre actif"
       },
       "decisionRequestHelp": "Approuver et appliquer exécute l’action demandée, y compris un rejet demandé. Rejeter avec un commentaire refuse cette proposition sans rien modifier. Ajoutez une note pour expliquer votre décision.",
       "confirmPassword": "Confirmez le mot de passe de votre compte",
@@ -8674,9 +8679,9 @@
     },
     "sessions": "Séances",
     "addExtra": "Ajouter une séance supplémentaire",
-    "sessionsHelp": "Choisissez un binôme et une séance publiée pour organiser une séance supplémentaire de 45 minutes.",
+    "sessionsHelp": "Choisissez un binôme actif ou une séance à venir pour organiser une séance supplémentaire de 45 minutes.",
     "openPairings": "Voir les binômes",
-    "noExtraSource": "L’ajout d’une séance supplémentaire nécessite un binôme actif avec une future séance publiée.",
+    "noExtraSource": "L’ajout d’une séance supplémentaire nécessite un binôme actif pour le trimestre en cours.",
     "upcoming": "À venir",
     "upcomingHelp": "Trois éléments : d’abord ceux qui nécessitent une action, puis les événements à venir les plus proches. Les séances sans présences enregistrées et les entretiens en attente de décision restent visibles.",
     "nothingUpcoming": "Aucun élément en attente.",
@@ -8694,7 +8699,7 @@
     "moreInterviews": "Charger plus d’entretiens",
     "moreMeetings": "Charger plus de réunions",
     "historyScope": "L’historique des séances comprend les séances publiées. Les anciennes présences restent dans votre historique personnel.",
-    "chooseExtraHelp": "Choisissez le binôme et la séance dont les participants doivent recevoir la proposition de séance supplémentaire.",
+    "chooseExtraHelp": "Choisissez le binôme ou la séance dont les participants doivent recevoir la proposition de séance supplémentaire.",
     "chooseSession": "Choisir une séance",
     "action": {
       "vote": "Votre vote est attendu",
@@ -8703,7 +8708,8 @@
       "completion": "Preuve de réalisation requise",
       "reviewMeeting": "Réunion à venir"
     },
-    "moreAttendance": "D’autres séances restent à traiter. Enregistrez les présences des séances chargées pour faire apparaître les plus anciennes dans À venir, ou consultez-les dans Historique."
+    "moreAttendance": "D’autres séances restent à traiter. Enregistrez les présences des séances chargées pour faire apparaître les plus anciennes dans À venir, ou consultez-les dans Historique.",
+    "noExtraAfterQuarterEnd": "Ce trimestre s'est terminé le {date}. L'ajout d'une séance supplémentaire n'est disponible que jusqu'à la date de fin du trimestre."
   },
   "notificationPreferences": {
     "title": "Préférences de notification",
@@ -9509,6 +9515,10 @@
       "preferredSessions": "Séances souhaitées"
     }
   },
+  "formPosition": {
+    "navLabel": "Sections du formulaire",
+    "issuesInSection": "{count, plural, one {# champ à vérifier} other {# champs à vérifier}}"
+  },
   "formValidation": {
     "requiredField": "Ce champ est obligatoire.",
     "selectOption": "Sélectionnez une option.",
@@ -9665,5 +9675,25 @@
         "help": "Attribue automatiquement 1 carton rouge valide toutes les N absences excusées (0 pour désactiver)."
       }
     }
+  },
+  "programEndDate": {
+    "title": "Date de fin du trimestre",
+    "semesterTitle": "Date de fin du semestre",
+    "help": "Définissez le dernier jour de {period} indépendamment des renouvellements trimestriels. L'ajout de séances supplémentaires et les nouvelles planifications ne sont possibles que jusqu'à cette date ; sa modification ne déclenche ni n'annule aucun renouvellement.",
+    "loading": "Chargement de la date de fin…",
+    "dateLabel": "Dernier jour du trimestre (inclus)",
+    "semesterDateLabel": "Dernier jour du semestre (inclus)",
+    "extraCutoffHint": "Les séances et séances supplémentaires restent disponibles jusqu'à cette date, y compris pendant les longues vacances scolaires en cours de trimestre.",
+    "currentBadge": "Fin le {date}",
+    "unsetBadge": "Date de fin non définie",
+    "independentRefreshNote": "Un renouvellement du programme est prévu le {refreshAt}. Ce renouvellement et cette date de fin sont indépendants ; la limite la plus proche s'applique aux nouvelles séances.",
+    "clear": "Effacer la date de fin",
+    "save": "Enregistrer la date de fin",
+    "savedDate": "Date de fin {date} enregistrée.",
+    "savedWithClosedRequests": "Date de fin {date} enregistrée et {count} demande(s) en attente après cette date clôturée(s).",
+    "clearedDate": "Date de fin du trimestre effacée.",
+    "futureScheduledNotice": "{count} séance(s) déjà publiée(s) restent planifiées après le {date}. Les présences existantes sont conservées ; aucune nouvelle séance ni séance supplémentaire ne peut être planifiée après le {date}.",
+    "invalidDate": "Choisissez une date calendaire valide.",
+    "beforeStartDate": "La date de fin doit être égale ou postérieure à la date de début ({startDate})."
   }
 }

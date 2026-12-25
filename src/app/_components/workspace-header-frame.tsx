@@ -1,8 +1,57 @@
 "use client";
 
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 
 const focusGap = 8;
+const SCROLL_PROGRESS_MIN_OVERFLOW = 2;
+
+function useOptionalPathname(): string | null {
+  try {
+    return usePathname();
+  } catch {
+    return null;
+  }
+}
+
+function resolveActiveScrollOwner(): {
+  scrollTop: number;
+  maxScroll: number;
+} {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return { scrollTop: 0, maxScroll: 0 };
+  }
+  const desktop =
+    typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 64rem)").matches
+      : window.innerWidth >= 1024;
+  if (desktop) {
+    const adminPane = document.getElementById("admin-content");
+    if (adminPane) {
+      const overflowY = getComputedStyle(adminPane).overflowY;
+      // Treat `#admin-content` as the scroll owner whenever its pane scrolling is
+      // active (or in jsdom unit tests where Tailwind classes aren't computed).
+      if (
+        overflowY === "" ||
+        overflowY === "visible" ||
+        /^(auto|scroll)$/.test(overflowY)
+      ) {
+        return {
+          scrollTop: Math.max(0, adminPane.scrollTop),
+          maxScroll: Math.max(
+            0,
+            adminPane.scrollHeight - adminPane.clientHeight,
+          ),
+        };
+      }
+    }
+  }
+  const docEl = document.scrollingElement ?? document.documentElement;
+  return {
+    scrollTop: Math.max(0, docEl.scrollTop || window.scrollY || 0),
+    maxScroll: Math.max(0, docEl.scrollHeight - window.innerHeight),
+  };
+}
 type DocumentInset = {
   value: string;
   priority: string;
@@ -138,6 +187,33 @@ function revealWorkspaceFocus(header: HTMLElement, target: HTMLElement) {
 /** Keep server-rendered header content and its sticky containing block intact. */
 export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
+  const progressTrackRef = useRef<HTMLDivElement>(null);
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const pathname = useOptionalPathname();
+
+  const syncScrollProgress = useRef(() => {
+    const header = ref.current;
+    const track = progressTrackRef.current;
+    const bar = progressBarRef.current;
+    if (!track || !bar) return;
+    const { scrollTop, maxScroll } = resolveActiveScrollOwner();
+    if (
+      maxScroll <= SCROLL_PROGRESS_MIN_OVERFLOW ||
+      scrollTop <= SCROLL_PROGRESS_MIN_OVERFLOW
+    ) {
+      track.style.opacity = "0";
+      bar.style.transform = "scaleX(0)";
+      track.dataset.progress = "0";
+      header?.removeAttribute("data-scrolled");
+      return;
+    }
+    const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
+    track.style.opacity = "1";
+    bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    track.dataset.progress = String(Math.round(ratio * 100));
+    header?.setAttribute("data-scrolled", "true");
+  });
+
   useLayoutEffect(() => {
     const header = ref.current;
     if (!header) return;
@@ -158,6 +234,7 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
       });
     };
     const measure = () => {
+      syncScrollProgress.current();
       // A changed header can cover an already-focused native date host without
       // another focusin from its internal stops. Equal measurements do no work.
       if (inset.measure()) schedule(document.activeElement);
@@ -183,13 +260,98 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
       inset.release();
     };
   }, []);
+
+  useEffect(() => {
+    let scrollFrame: number | null = null;
+    const scheduleSync = () => {
+      if (scrollFrame !== null) return;
+      scrollFrame = requestAnimationFrame(() => {
+        scrollFrame = null;
+        syncScrollProgress.current();
+      });
+    };
+    const onPaneScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.id === "admin-content") {
+        scheduleSync();
+      }
+    };
+
+    syncScrollProgress.current();
+    // Window bubble listener handles document/window scroll; document capture
+    // listener observes non-bubbling `#admin-content` pane scroll.
+    window.addEventListener("scroll", scheduleSync, { passive: true });
+    document.addEventListener("scroll", onPaneScroll, {
+      passive: true,
+      capture: true,
+    });
+    // Also re-sync when `#admin-content` children or document content changes height
+    // (including VIEWER/COORDINATOR banners and post-Suspense route swaps).
+    const observedChildren = new Set<Element>();
+    const contentObserver =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => {
+            syncScrollProgress.current();
+          });
+    const observeAdminChildren = (pane: HTMLElement) => {
+      if (!contentObserver) return;
+      for (const child of Array.from(pane.children)) {
+        if (!observedChildren.has(child)) {
+          observedChildren.add(child);
+          contentObserver.observe(child);
+        }
+      }
+    };
+    let childObserver: MutationObserver | null = null;
+    const adminPane = document.getElementById("admin-content");
+    if (adminPane) {
+      contentObserver?.observe(adminPane);
+      observeAdminChildren(adminPane);
+      if (typeof MutationObserver !== "undefined") {
+        childObserver = new MutationObserver(() => {
+          observeAdminChildren(adminPane);
+          syncScrollProgress.current();
+        });
+        childObserver.observe(adminPane, { childList: true });
+      }
+    } else if (document.body) {
+      contentObserver?.observe(document.body);
+    }
+
+    return () => {
+      window.removeEventListener("scroll", scheduleSync);
+      document.removeEventListener("scroll", onPaneScroll, { capture: true });
+      contentObserver?.disconnect();
+      childObserver?.disconnect();
+      if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
+    };
+  }, [pathname]);
+
   return (
     <header
       ref={ref}
       data-sticky-header
-      className="no-print sticky top-0 z-20 w-full shrink-0 border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xs"
+      className="no-print sticky top-0 z-20 w-full shrink-0 border-t-[2.5px] border-t-[color:var(--action-background)] border-b border-slate-200 bg-white/95 shadow-[0_1px_3px_rgba(15,23,42,0.06)] backdrop-blur-xs transition-shadow duration-200 data-[scrolled=true]:shadow-[0_4px_14px_-4px_rgba(15,23,42,0.1)]"
     >
       {children}
+      {/* Quiet 1.5px architectural slate scroll hairline integrated along the header's
+          bottom border: GPU-composited scaleX, zero layout shift, avoids double-accent clash. */}
+      <div
+        ref={progressTrackRef}
+        aria-hidden="true"
+        data-scroll-progress-track=""
+        data-progress="0"
+        style={{ opacity: 0 }}
+        className="pointer-events-none absolute inset-x-0 -bottom-px h-[1.5px] overflow-hidden transition-opacity duration-200 ease-out"
+      >
+        <div
+          ref={progressBarRef}
+          data-scroll-progress-bar=""
+          className="h-full w-full origin-left bg-slate-400/75 will-change-transform forced-colors:bg-[Highlight] rtl:origin-right"
+          style={{ transform: "scaleX(0)" }}
+        />
+      </div>
     </header>
   );
 }
