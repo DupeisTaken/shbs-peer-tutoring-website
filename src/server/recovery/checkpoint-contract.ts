@@ -12,6 +12,36 @@ export const checkpointAdapterIds = [
   "PROGRAM_REFRESH",
 ] as const;
 export type CheckpointAdapterId = (typeof checkpointAdapterIds)[number];
+
+/** Canonical direct/review role matrix for every checkpoint restore adapter. */
+export const CHECKPOINT_ADAPTER_DIRECT_ROLES: Record<
+  CheckpointAdapterId,
+  readonly ("ADMIN" | "HEAD")[]
+> = {
+  PARTICIPANT_TUTOR: ["ADMIN", "HEAD"],
+  PARTICIPANT_TUTEE: ["ADMIN", "HEAD"],
+  STUDENT_WORKFLOW: ["ADMIN", "HEAD"],
+  STUDENT_QUARTER_WITHDRAWAL: ["ADMIN", "HEAD"],
+  ATTENDANCE: ["ADMIN", "HEAD"],
+  CARD: ["ADMIN", "HEAD"],
+  PROGRAM_REFRESH: ["HEAD"],
+};
+
+/**
+ * Return true when restoring a checkpoint requires HEAD-only authority.
+ * Fails closed to HEAD-only for missing, empty, or unknown adapter strings so
+ * deleted, future, or malformed checkpoints are never downgraded to ADMIN.
+ */
+export function checkpointAdapterRequiresHead(
+  adapter: string | null | undefined,
+): boolean {
+  if (!adapter || !Object.hasOwn(CHECKPOINT_ADAPTER_DIRECT_ROLES, adapter)) {
+    return true;
+  }
+  return !CHECKPOINT_ADAPTER_DIRECT_ROLES[
+    adapter as CheckpointAdapterId
+  ].includes("ADMIN");
+}
 export type CheckpointActor = { id: string; name?: string | null };
 export type CheckpointScopeEntity = { entity: string; recordId: string };
 /** An ordinary correction may repair malformed legacy data even when recovery

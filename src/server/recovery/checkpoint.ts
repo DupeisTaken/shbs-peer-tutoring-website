@@ -51,11 +51,14 @@ import {
   inspectRecoveryDeliveryEffects,
   recoveryDeliveryRootIds,
 } from "./delivery-effects";
+import { findMissingRecoveryJournalCoverage } from "./journal-coverage";
 
 import { lockCheckpointActorAndProfiles } from "./checkpoint-locks";
 export { lockCheckpointActorAndProfiles };
 
-const adapters: Record<CheckpointAdapterId, CheckpointAdapter> = {
+export const CHECKPOINT_ADAPTERS: Readonly<
+  Record<CheckpointAdapterId, CheckpointAdapter>
+> = {
   PARTICIPANT_TUTOR: tutorCheckpointAdapter,
   PARTICIPANT_TUTEE: tuteeCheckpointAdapter,
   STUDENT_WORKFLOW: studentWorkflowCheckpointAdapter,
@@ -64,6 +67,7 @@ const adapters: Record<CheckpointAdapterId, CheckpointAdapter> = {
   CARD: cardCheckpointAdapter,
   PROGRAM_REFRESH: programRefreshCheckpointAdapter,
 };
+const adapters = CHECKPOINT_ADAPTERS;
 const id = z.string().trim().min(1).max(200);
 export const captureCheckpointInput = z
   .object({ adapter: z.enum(checkpointAdapterIds), sourceId: id })
@@ -574,15 +578,7 @@ async function graph(tx: TransactionDb, checkpointId: string) {
     events,
     changes: changes.map((change) => ({ ...change, id: change.id.toString() })),
   };
-  // Translation terminal receipts preserve deny/replay evidence independently
-  // of every checkpoint adapter; only this exact metadata table is exempt.
-  const coverage = await tx.$queryRaw<Array<{ tableName: string }>>`
-    SELECT tablename AS "tableName" FROM pg_tables p WHERE schemaname='public'
-    AND tablename NOT IN ('RecoveryAction','RecoveryCheckpoint','RecoveryEvent','RecoveryTrackedEntity','RecoveryFence','RecoveryChange','RecoveryReceipt','RecoveryDeliveryEffect','RecoveryDeliveryCancellation','RecoveryDeliveryCoverage','RecoveryWorkflowDraft','TranslationIntentReceipt','_prisma_migrations','AuditLog','Notification','EmailDelivery','EmailOutbox','SignupMailAttempt','UsernameNamespaceGuard','SignupQuota','SignupLease','PublicApplicationRateLimit','CaptchaProof','CaptchaGrant','SchedulingMaintenanceState','SchedulingDirtyEvent')
-    AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid=format('%I.%I',p.schemaname,p.tablename)::regclass
-      AND t.tgname='recovery_change_journal' AND t.tgenabled IN ('O','A') AND t.tgtype=29 AND t.tgqual IS NULL AND t.tgattr::text='' AND t.tgnargs=0 AND NOT t.tgisinternal
-      AND t.tgconstraint=0 AND NOT t.tgdeferrable AND NOT t.tginitdeferred
-      AND t.tgfoid=CASE WHEN p.tablename IN ('RetiredHistoryOwnership','HistoryRowOwnership','PersonHistoryCorrectionReceipt','ParticipantConsolidation','PairingExecutionSuccessor','SessionPlanExecution','SessionParticipantExecution','SessionResponseExecution','QualificationTransferGrant','PersonParticipationTransferReceipt','StudentRequestExecutionAssignment') THEN to_regprocedure('recovery_capture_identity_authority()') WHEN p.tablename='PersonPartitionReceipt' THEN to_regprocedure('recovery_capture_person_partition()') WHEN p.tablename IN ('StudentContinuationReceipt','StudentContinuationAssignment','StudentContinuationPairing','SessionPlanContinuationMember') THEN to_regprocedure('recovery_capture_continuation_change()') WHEN p.tablename='ImportedRecordProvenance' THEN to_regprocedure('recovery_capture_imported_provenance()') WHEN p.tablename='ArchiveProvenanceReceipt' THEN to_regprocedure('recovery_capture_archive_provenance_receipt()') ELSE to_regprocedure('recovery_capture_change()') END) ORDER BY tablename`;
+  const coverage = await findMissingRecoveryJournalCoverage(tx);
   const [replication] = await tx.$queryRaw<
     Array<{ mode: string }>
   >`SELECT current_setting('session_replication_role') AS mode`;

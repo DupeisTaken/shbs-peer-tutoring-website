@@ -40,6 +40,7 @@ import { databaseScope } from "./db-scope";
 import { ABOUT_CUSTOM_MODE_KEY, ABOUT_PAGE_SLUG } from "~/lib/about-content";
 import { pageOwnerKey } from "./home/pages";
 import { managementReviewers } from "./notifications/create";
+import { checkpointAdapterRequiresHead } from "./recovery/checkpoint-contract";
 import {
   hasActiveTransactionScope,
   inTransaction,
@@ -215,11 +216,13 @@ export async function proposalAuthority(
             })
             .catch(() => null);
     return classifyApproval(operation, value, {
-      // Missing checkpoints fail closed to Head-only authority so non-admins get
-      // FORBIDDEN (no existence oracle), ADMIN/HEAD reach validation/NOT_FOUND,
-      // and approval.decide never downgrades a deleted PROGRAM_REFRESH checkpoint.
-      checkpointRequiresHead:
-        !checkpoint || checkpoint.adapter === "PROGRAM_REFRESH",
+      // Missing, PROGRAM_REFRESH, or unknown checkpoint adapters fail closed to
+      // Head-only authority so non-admins get FORBIDDEN (no existence oracle),
+      // ADMIN/HEAD reach validation/NOT_FOUND, and approval.decide never
+      // downgrades a deleted or unrecognized checkpoint adapter.
+      checkpointRequiresHead: checkpointAdapterRequiresHead(
+        checkpoint?.adapter,
+      ),
     });
   }
   // A generic reversal cannot sever a live interview's source ledger. Keep this

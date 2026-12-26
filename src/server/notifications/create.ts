@@ -5,6 +5,7 @@ import { db } from "~/server/db";
 import { inTransaction, lockEntity, type DomainDb, type TransactionDb } from "~/server/transactions";
 import type { Prisma } from "../../../generated/prisma";
 import { APPROVAL_OPERATIONS, classifyApproval, humanizeOperation } from "~/lib/approval-policy";
+import { checkpointAdapterRequiresHead } from "~/server/recovery/checkpoint-contract";
 import { approvalNotificationDetail } from "~/lib/approval-notification-detail";
 import superjson from "superjson";
 import type {
@@ -231,9 +232,9 @@ export async function reconcileManagementReviewNotifications(database: DomainDb)
           const adapter = checkpointId
             ? checkpointAdapters.get(checkpointId)
             : undefined;
-          // Fail closed to Head-only review when the checkpoint is missing or PROGRAM_REFRESH.
-          checkpointRequiresHead =
-            adapter === undefined || adapter === "PROGRAM_REFRESH";
+          // Fail closed to Head-only review when the checkpoint is missing,
+          // PROGRAM_REFRESH, or an unrecognized adapter.
+          checkpointRequiresHead = checkpointAdapterRequiresHead(adapter);
         }
         // These are the current-policy contexts that can remove requester eligibility.
         // Other effect contexts alter category only and remain checked by the decision.

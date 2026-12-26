@@ -28,6 +28,7 @@
     "preview": "next build --turbopack && next start",
     "start": "next start",
     "test": "vitest run",
+    "test:e2e": "node --import tsx scripts/e2e/runner.mjs",
     "test:watch": "vitest",
     "test:lint-glob": "node --test scripts/lint-glob.test.mjs scripts/lint-minimatch.test.mjs",
     "test:pr-size": "node --test scripts/pr-size.test.mjs",
