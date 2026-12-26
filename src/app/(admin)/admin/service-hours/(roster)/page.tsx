@@ -17,7 +17,7 @@ import {
 } from "~/lib/service-hours-view";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useLocale, useTranslations } from "next-intl";
@@ -78,17 +78,39 @@ export default function SummaryPage() {
     parse: serviceHoursViewParser,
     enabled: !hidden,
   });
-  const rows = hidden ? [] : (summary.data?.rows ?? []);
-  const selected = selectServiceHoursRows(rows, view, locale);
-  const subtotal = serviceHoursSubtotal(selected);
-  const hiddenInactive =
-    view.status === "active"
-      ? rows.filter((row) => !row.active && hasServiceHoursRecords(row)).length
-      : 0;
-  const sort: Sort = {
-    key: view.sortKey,
-    dir: view.sortDir,
-    toggle: (key) => {
+  const deferredSearch = useDeferredValue(view.search);
+  // Build selection criteria strictly from deferredSearch and non-search/non-panel
+  // primitives so urgent search keystrokes and panel switches skip duplicate roster work.
+  const selectionView = useMemo<ServiceHoursView>(
+    () => ({
+      status: view.status,
+      activity: view.activity,
+      search: deferredSearch,
+      panel: "summary",
+      sortKey: view.sortKey,
+      sortDir: view.sortDir,
+    }),
+    [view.status, view.activity, deferredSearch, view.sortKey, view.sortDir],
+  );
+  const rows = useMemo(
+    () => (hidden ? [] : (summary.data?.rows ?? [])),
+    [hidden, summary.data?.rows],
+  );
+  const selected = useMemo(
+    () => selectServiceHoursRows(rows, selectionView, locale),
+    [rows, selectionView, locale],
+  );
+  const subtotal = useMemo(() => serviceHoursSubtotal(selected), [selected]);
+  const hiddenInactive = useMemo(
+    () =>
+      view.status === "active"
+        ? rows.filter((row) => !row.active && hasServiceHoursRecords(row))
+            .length
+        : 0,
+    [rows, view.status],
+  );
+  const toggleSort = useCallback(
+    (key: string) => {
       if (!HOURS_SORT_KEYS.includes(key as HoursSortKey)) return;
       setView((before) => {
         const next = nextSort(
@@ -102,9 +124,25 @@ export default function SummaryPage() {
         };
       });
     },
-  };
-  const updateView = (patch: Partial<ServiceHoursView>) =>
-    setView((before) => ({ ...before, ...patch }));
+    [setView],
+  );
+  const sort: Sort = useMemo(
+    () => ({
+      key: view.sortKey,
+      dir: view.sortDir,
+      toggle: toggleSort,
+    }),
+    [view.sortKey, view.sortDir, toggleSort],
+  );
+  const updateView = useCallback(
+    (patch: Partial<ServiceHoursView>) =>
+      setView((before) => ({ ...before, ...patch })),
+    [setView],
+  );
+  const handlePanelChange = useCallback(
+    (panel: ServiceHoursView["panel"]) => updateView({ panel }),
+    [updateView],
+  );
   const section = t("admin.summary.title");
   const scope = hidden ? undefined : summary.data?.scope.label;
   useSessionPageScroll({
@@ -311,51 +349,77 @@ export default function SummaryPage() {
                 </Button>
               </div>
             )}
-            <section
-              className="space-y-2 border-t border-slate-200 pt-4"
-              aria-label={t("admin.summary.filteredSubtotal", {
-                count: selected.length,
-              })}
-            >
-              <h2 className="text-sm font-semibold">
-                {t("admin.summary.filteredSubtotal", {
-                  count: selected.length,
-                })}
-              </h2>
-              <HoursTotals totals={subtotal} compact />
-            </section>
-            <SectionTabs
-              label={t("admin.summary.viewLabel")}
-              items={[
-                { value: "summary", label: t("admin.summary.viewSummary") },
-                { value: "breakdown", label: t("admin.summary.viewBreakdown") },
-              ]}
-              value={view.panel}
-              onChange={(panel) => updateView({ panel })}
-            >
-              {selected.length > 0 ? (
-                <ServiceHoursComparison
-                  rows={selected}
-                  panel={view.panel}
-                  sort={sort}
-                />
-              ) : (
-                <StatePanel
-                  kind="empty"
-                  title={t(
-                    rows.length === 0
-                      ? "admin.summary.emptyRoster"
-                      : "admin.summary.noMatches",
-                  )}
-                />
-              )}
-            </SectionTabs>
+            <ServiceHoursRosterSection
+              rowsLength={rows.length}
+              selected={selected}
+              subtotal={subtotal}
+              panel={view.panel}
+              sort={sort}
+              onPanelChange={handlePanelChange}
+            />
           </div>
         </>
       )}
     </div>
   );
 }
+
+const ServiceHoursRosterSection = memo(function ServiceHoursRosterSection({
+  rowsLength,
+  selected,
+  subtotal,
+  panel,
+  sort,
+  onPanelChange,
+}: {
+  rowsLength: number;
+  selected: ReturnType<typeof selectServiceHoursRows>;
+  subtotal: ReturnType<typeof serviceHoursSubtotal>;
+  panel: ServiceHoursView["panel"];
+  sort: Sort;
+  onPanelChange: (panel: ServiceHoursView["panel"]) => void;
+}) {
+  const t = useTranslations();
+  return (
+    <>
+      <section
+        className="space-y-2 border-t border-slate-200 pt-4"
+        aria-label={t("admin.summary.filteredSubtotal", {
+          count: selected.length,
+        })}
+      >
+        <h2 className="text-sm font-semibold">
+          {t("admin.summary.filteredSubtotal", {
+            count: selected.length,
+          })}
+        </h2>
+        <HoursTotals totals={subtotal} compact />
+      </section>
+      <SectionTabs
+        label={t("admin.summary.viewLabel")}
+        items={[
+          { value: "summary", label: t("admin.summary.viewSummary") },
+          { value: "breakdown", label: t("admin.summary.viewBreakdown") },
+        ]}
+        value={panel}
+        onChange={onPanelChange}
+      >
+        {selected.length > 0 ? (
+          <ServiceHoursComparison rows={selected} panel={panel} sort={sort} />
+        ) : (
+          <StatePanel
+            kind="empty"
+            title={t(
+              rowsLength === 0
+                ? "admin.summary.emptyRoster"
+                : "admin.summary.noMatches",
+            )}
+          />
+        )}
+      </SectionTabs>
+    </>
+  );
+});
 
 function HoursTotals({
   totals,

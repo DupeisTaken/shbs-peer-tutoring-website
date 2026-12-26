@@ -497,3 +497,28 @@ it("allows unsplit legacyName users to satisfy another required name field witho
     },
   });
 });
+
+it("suppresses search-only refetches for enumerated presentation params while refreshing on semantic query transitions", async () => {
+  mocks.queryData = incompleteTutorSnapshot({ complete: true, missing: [] });
+  const view = renderGate();
+  await act(async () => undefined);
+  expect(mocks.refetch).not.toHaveBeenCalled();
+
+  mocks.search = "sort=name&page=2&q=alice";
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ProfileCompletionGate />
+    </NextIntlClientProvider>,
+  );
+  await act(async () => undefined);
+  expect(mocks.refetch).not.toHaveBeenCalled();
+
+  mocks.search = "sort=name&page=2&q=alice&panel=people";
+  view.rerender(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <ProfileCompletionGate />
+    </NextIntlClientProvider>,
+  );
+  await act(async () => undefined);
+  expect(mocks.refetch).toHaveBeenCalledTimes(1);
+});

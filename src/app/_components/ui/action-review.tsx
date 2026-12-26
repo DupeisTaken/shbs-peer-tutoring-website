@@ -86,7 +86,7 @@ export function useActionReview(options?: { suppressErrorAlert?: boolean }) {
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [closedRefreshAlert, setClosedRefreshAlert] = useState(false);
-  const open = (next: ReviewedAction) => {
+  const open = useCallback((next: ReviewedAction) => {
     if (
       !pendingGenerations.current.size &&
       !needsRefreshNow.current &&
@@ -100,7 +100,7 @@ export function useActionReview(options?: { suppressErrorAlert?: boolean }) {
       setModalOpen(true);
       setClosedRefreshAlert(false);
     }
-  };
+  }, []);
   /** Explicit authoritative revocation conceals evidence, not an admitted server
    * write. Old generations may finish and block their accepted key, but cannot
    * restore evidence or change the state of a subsequently authorized review. */
@@ -117,13 +117,17 @@ export function useActionReview(options?: { suppressErrorAlert?: boolean }) {
   const activeClosedRefreshAlert = Boolean(action) && closedRefreshAlert;
   const alertActive =
     activeModalOpen || (activeClosedRefreshAlert && !suppressErrorAlert);
+  const blocked = useCallback(
+    (key: string) => busy || needsRefresh || blockedKeys.has(key),
+    [busy, needsRefresh, blockedKeys],
+  );
   return {
     open,
     revoke,
     busy,
     /** True while the review modal is open or its closed inline notice still owns an error alert. */
     alertActive,
-    blocked: (key: string) => busy || needsRefresh || blockedKeys.has(key),
+    blocked,
     dialog: action ? (
       <ActionReview
         key={`${generation}:${action.key}`}

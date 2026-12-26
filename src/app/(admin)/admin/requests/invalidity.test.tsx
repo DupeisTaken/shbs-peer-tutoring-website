@@ -18,6 +18,7 @@ import { ReadOnlyProvider } from "~/app/_components/read-only";
 import { StudentRequestBoard } from "./student-request-board";
 import RequestsPage from "./page";
 import type { RequestEmailOwner } from "./request-email-status";
+import type * as RequestEmailStatusModule from "./request-email-status";
 
 const mocks = vi.hoisted(() => ({
   survey: true,
@@ -67,7 +68,21 @@ const mocks = vi.hoisted(() => ({
   fetchTutees: vi.fn(),
   changeSurvey: vi.fn(),
   changeSignup: vi.fn(),
+  requestEmailStatus: vi.fn(),
 }));
+vi.mock("./request-email-status", async (importOriginal) => {
+  const actual = await importOriginal<typeof RequestEmailStatusModule>();
+  return {
+    ...actual,
+    requestEmailStatus: (
+      email: string | null | undefined,
+      owner?: RequestEmailOwner | null,
+    ) => {
+      mocks.requestEmailStatus(email, owner);
+      return actual.requestEmailStatus(email, owner);
+    },
+  };
+});
 vi.mock("~/app/_components/email-details", () => ({
   EmailDetails: () => null,
 }));
@@ -2599,4 +2614,21 @@ it("clears RequestCard assignSignup errors on cancel, choice switch, and tutor c
       .getByRole("link", { name: en.approvals.viewRequest })
       .getAttribute("href"),
   ).toBe("/admin/approvals?request=legacy-proposal-99");
+});
+
+it("never invokes staff-only masked email comparison when rendering legacy requests for read-only observers", () => {
+  mocks.survey = false;
+  mocks.invalid = false;
+  mocks.legacyEmail = "a***@s***.edu";
+  mocks.legacyOwner = {
+    email: "a***@s***.edu",
+    emailVerifiedAt: new Date("2026-10-01T00:00:00Z"),
+  };
+
+  render(content(true, true));
+  expect(mocks.requestEmailStatus).not.toHaveBeenCalled();
+
+  cleanup();
+  render(content(true, false));
+  expect(mocks.requestEmailStatus).toHaveBeenCalled();
 });

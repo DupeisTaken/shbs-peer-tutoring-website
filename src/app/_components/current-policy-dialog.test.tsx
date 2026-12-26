@@ -39,7 +39,7 @@ const documents = [
   },
 ];
 
-it("retains the independent reader viewport and hides cached policy during refresh and failure", () => {
+it("retains the independent reader viewport and hides cached policy during refresh and failure", async () => {
   const retry = vi.fn();
   const content = (loading: boolean, error: boolean) => (
     <NextIntlClientProvider locale="en" messages={messages}>
@@ -53,7 +53,7 @@ it("retains the independent reader viewport and hides cached policy during refre
     </NextIntlClientProvider>
   );
   const view = render(content(false, false));
-  expect(screen.getByText("Saved policy contents")).toBeTruthy();
+  expect(await screen.findByText("Saved policy contents")).toBeTruthy();
   const viewport = screen.getByRole("region");
   expect(viewport.className).toContain("overflow-y-auto");
   expect(viewport.tabIndex).toBe(0);
@@ -108,7 +108,7 @@ it("keeps a parent editor open when a nested reader is cancelled", () => {
   expect(document.activeElement).toBe(opener);
 });
 
-it("falls back to the first non-empty policy translation when active and English copies are absent", () => {
+it("falls back to the first non-empty policy translation when active and English copies are absent", async () => {
   render(
     <NextIntlClientProvider locale="en" messages={messages}>
       <CurrentPolicyDialog
@@ -136,5 +136,5 @@ it("falls back to the first non-empty policy translation when active and English
   expect(
     screen.getByRole("heading", { name: "现行项目政策" }),
   ).toBeTruthy();
-  expect(screen.getByText("仅发布中文版本的政策内容。")).toBeTruthy();
+  expect(await screen.findByText("仅发布中文版本的政策内容。")).toBeTruthy();
 });

@@ -188,7 +188,7 @@ it("shows an unlinked tutor without inventing membership or acceptance", () => {
   expect(mocks.history).not.toHaveBeenCalled();
 });
 
-it("loads exact acceptance history by linked account even with no email", () => {
+it("loads exact acceptance history by linked account even with no email", async () => {
   mocks.history.mockReturnValue({
     data: {
       current: [
@@ -224,7 +224,9 @@ it("loads exact acceptance history by linked account even with no email", () => 
     userId: "synthetic-user",
     page: 0,
   });
-  expect(screen.getByText("Original consent words")).toBeTruthy();
+  expect(screen.queryByText("Original consent words")).toBeNull();
+  fireEvent.click(screen.getByText("Original policy · 1"));
+  expect(await screen.findByText("Original consent words")).toBeTruthy();
   expect(screen.getByText(en.policyHistory.currentAccepted)).toBeTruthy();
   expect(screen.getAllByText(en.admin.users.roles.TUTOR)).toHaveLength(1);
   expect(screen.queryByText(en.admin.users.roles.STUDENT)).toBeNull();

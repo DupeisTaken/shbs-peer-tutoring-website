@@ -46,7 +46,7 @@ tickets, approval rules, immutable evidence, query access or version ownership.
   control without firing the mutation. Keep disabled states for pending/busy,
   read-only, permission/denial, policy-read failure, explicit confirmation/risk
   acknowledgement gates, and cooldown timers.
-- **Pagination:** Use the shared `Pager` from `student-portal.tsx` for participant
+- **Pagination:** Use the shared `Pager` from `src/app/_components/ui/pager.tsx` for participant
   and message lists. Give separate lists distinct translated labels, preserve each
   list's page/filter state, and use its `more` signal — never invent a total count.
 - **Sortable tables:** Opt into `<SummaryTable sortable>` for information tables so

@@ -3,7 +3,11 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 import { NativeDialog } from "./ui/modal";
-import { ScrollCueContainer } from "./ui/scroll-cue-container";
+import {
+  ScrollCueContainer,
+  useScrollCueMetricsHub,
+  type ScrollCueMetrics,
+} from "./ui/scroll-cue-container";
 
 const OVERFLOW_THRESHOLD_PX = 2;
 const MIN_RESTING_RATIO = 0.08;
@@ -20,44 +24,81 @@ const MAX_UNFINISHED_RATIO = 0.96;
 export function DialogHeaderProgress() {
   const trackRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const metricsHub = useScrollCueMetricsHub();
 
   useEffect(() => {
     const track = trackRef.current;
     const bar = barRef.current;
-    const scroller = track?.closest<HTMLElement>(
+    if (!track || !bar) return;
+
+    let lastOpacity: string | null = null;
+    let lastTransform: string | null = null;
+    let lastOverflow: string | null = null;
+    let lastProgress: string | null = null;
+
+    const applyMetrics = ({
+      scrollTop: rawScrollTop,
+      scrollHeight,
+      clientHeight,
+    }: ScrollCueMetrics) => {
+      const maxScroll = Math.max(0, scrollHeight - clientHeight);
+      const overflowing = clientHeight > 0 && maxScroll > OVERFLOW_THRESHOLD_PX;
+      let nextOpacity = "0";
+      let nextTransform = "scaleX(0)";
+      let nextOverflow = "false";
+      let nextProgress = "0";
+      if (overflowing) {
+        const scrollTop = Math.max(0, rawScrollTop);
+        const atBottom = scrollTop >= maxScroll - OVERFLOW_THRESHOLD_PX;
+        const visibleRatio =
+          scrollHeight > 0 ? (scrollTop + clientHeight) / scrollHeight : 0;
+        const ratio = atBottom
+          ? 1
+          : Math.min(
+              MAX_UNFINISHED_RATIO,
+              Math.max(MIN_RESTING_RATIO, visibleRatio),
+            );
+        nextOpacity = "1";
+        nextTransform = `scaleX(${ratio.toFixed(4)})`;
+        nextOverflow = "true";
+        nextProgress = String(Math.round(ratio * 100));
+      }
+      if (lastOpacity !== nextOpacity) {
+        track.style.opacity = nextOpacity;
+        lastOpacity = nextOpacity;
+      }
+      if (lastTransform !== nextTransform) {
+        bar.style.transform = nextTransform;
+        lastTransform = nextTransform;
+      }
+      if (lastOverflow !== nextOverflow) {
+        track.dataset.overflow = nextOverflow;
+        lastOverflow = nextOverflow;
+      }
+      if (lastProgress !== nextProgress) {
+        track.dataset.progress = nextProgress;
+        lastProgress = nextProgress;
+      }
+    };
+
+    // Inside ScrollCueContainer, reuse its single observer + rAF measurement loop.
+    if (metricsHub) {
+      return metricsHub.subscribe(applyMetrics);
+    }
+
+    // Standalone fallback when rendered directly inside a <dialog> without ScrollCueContainer.
+    const scroller = track.closest<HTMLElement>(
       "[data-scroll-viewport], dialog",
     );
-    if (!track || !bar || !scroller) return;
+    if (!scroller) return;
 
     let frame: number | null = null;
     const sync = () => {
-      const maxScroll = Math.max(
-        0,
-        scroller.scrollHeight - scroller.clientHeight,
-      );
-      if (scroller.clientHeight <= 0 || maxScroll <= OVERFLOW_THRESHOLD_PX) {
-        track.style.opacity = "0";
-        bar.style.transform = "scaleX(0)";
-        track.dataset.overflow = "false";
-        track.dataset.progress = "0";
-        return;
-      }
-      const scrollTop = Math.max(0, scroller.scrollTop);
-      const atBottom = scrollTop >= maxScroll - OVERFLOW_THRESHOLD_PX;
-      const visibleRatio =
-        scroller.scrollHeight > 0
-          ? (scrollTop + scroller.clientHeight) / scroller.scrollHeight
-          : 0;
-      const ratio = atBottom
-        ? 1
-        : Math.min(
-            MAX_UNFINISHED_RATIO,
-            Math.max(MIN_RESTING_RATIO, visibleRatio),
-          );
-      track.style.opacity = "1";
-      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
-      track.dataset.overflow = "true";
-      track.dataset.progress = String(Math.round(ratio * 100));
+      applyMetrics({
+        scrollTop: scroller.scrollTop,
+        scrollHeight: scroller.scrollHeight,
+        clientHeight: scroller.clientHeight,
+      });
     };
     const schedule = () => {
       if (frame !== null) return;
@@ -129,7 +170,7 @@ export function DialogHeaderProgress() {
       dialogOpenObserver?.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [metricsHub]);
 
   return (
     <div

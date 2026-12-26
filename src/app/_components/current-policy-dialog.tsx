@@ -1,9 +1,19 @@
 "use client";
 
 import { useId } from "react";
+import dynamic from "next/dynamic";
 import { useLocale, useTranslations } from "next-intl";
-import { Markdown } from "./markdown";
 import { NativeDialog, useDialogBusy } from "./ui/modal";
+import {
+  DynamicChunkBoundary,
+  DynamicLoadingStatus,
+} from "./ui/dynamic-boundary";
+
+const createMarkdown = () =>
+  dynamic(() => import("./markdown").then((module) => module.Markdown), {
+    loading: (props) => <DynamicLoadingStatus {...props} />,
+  });
+const InitialMarkdown = createMarkdown();
 
 /** Read-only policy viewer: native modality traps focus and keeps the page inert. */
 export function CurrentPolicyDialog({
@@ -77,7 +87,13 @@ export function CurrentPolicyDialog({
               <p role="alert">{t("workflow.policyLoadError")}</p>
             </div>
           ) : (
-            <Markdown>{document.body}</Markdown>
+            <DynamicChunkBoundary
+              initialLoader={InitialMarkdown}
+              createLoader={createMarkdown}
+              render={(LoadedMarkdown) => (
+                <LoadedMarkdown>{document.body}</LoadedMarkdown>
+              )}
+            />
           )}
         </div>
         {/* Refresh is a read-only action and remains reachable beside the reader,

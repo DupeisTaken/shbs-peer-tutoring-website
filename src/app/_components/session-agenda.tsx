@@ -2,17 +2,23 @@
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import dynamic from "next/dynamic";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { api, type RouterOutputs } from "~/trpc/react";
-import { AttendanceForm } from "~/app/(tutor)/_components/attendance-form";
 import { ProfileDialog } from "./profile-dialog";
 import { Button, ChoiceButton } from "./ui/button";
+import {
+  DynamicChunkBoundary,
+  DynamicLoadingStatus,
+} from "./ui/dynamic-boundary";
 import { FieldError, useFormValidation } from "./ui/form-validation";
 import {
   isCohortInHistoryAgenda,
@@ -72,6 +78,16 @@ import { focusVisibleContext } from "./focus-visible-context";
 import { AgendaBadge, AgendaEventCard } from "./agenda-event-card";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
+
+const createAttendanceForm = () =>
+  dynamic(
+    () =>
+      import("~/app/(tutor)/_components/attendance-form").then(
+        (module) => module.AttendanceForm,
+      ),
+    { loading: (props) => <DynamicLoadingStatus {...props} /> },
+  );
+const InitialAttendanceForm = createAttendanceForm();
 
 type Agenda = RouterOutputs["sessionPlanning"]["agenda"];
 export type AgendaCohort = Agenda["cohorts"][number];
@@ -285,11 +301,30 @@ export function SessionAgenda({
   const [attendance, setAttendance] = useState<AgendaCohort | null>(null);
   const [attendanceOpen, setAttendanceOpen] = useState(false);
   const [attendanceSaved, setAttendanceSaved] = useState(false);
+  const [attendanceReady, setAttendanceReady] = useState(false);
+  const [attendanceHost, setAttendanceHost] = useState<HTMLDivElement | null>(
+    null,
+  );
   const [attendanceGeneration, setAttendanceGeneration] = useState(0);
   const [nextAttendance, setNextAttendance] = useState<AgendaCohort | null>(
     null,
   );
   const [attendanceBusy, setAttendanceBusy] = useState(false);
+  const handleAttendanceReady = useCallback(() => {
+    setAttendanceReady(true);
+  }, []);
+  const closeAttendanceDialog = useCallback(() => {
+    if (attendanceBusy) return;
+    setAttendanceOpen(false);
+    if (attendanceSaved || !attendanceReady) {
+      // Completed attendance or a still-loading/failed chunk is not an unfinished
+      // draft; clear it so opening another session does not prompt to discard it
+      // and late chunk resolution cannot open or steal focus.
+      setAttendance(null);
+      setAttendanceSaved(false);
+      setAttendanceReady(false);
+    }
+  }, [attendanceBusy, attendanceReady, attendanceSaved]);
   const [receipt, setReceipt] = useState<
     "saved" | "savedRefreshFailed" | "refreshed" | "refreshedRefreshFailed" | null
   >(null);
@@ -890,13 +925,28 @@ export function SessionAgenda({
   }
   function openAttendance(cohort: AgendaCohort) {
     if (blocked || attendanceBusy || !cohort.canRecordAttendance) return;
-    if (attendance && !attendanceSaved && attendance.id !== cohort.id) {
+    if (
+      attendance &&
+      !attendanceSaved &&
+      attendanceReady &&
+      attendance.id !== cohort.id
+    ) {
       setNextAttendance(cohort);
       return;
     }
-    if (attendance?.id !== cohort.id || attendanceSaved) {
-      setAttendanceSaved(false);
+    if (
+      attendance &&
+      !attendanceSaved &&
+      attendanceReady &&
+      attendance.id === cohort.id
+    ) {
+      // Preserve the captured cohort snapshot when resuming the same unfinished
+      // draft so the dialog title stays consistent with AttendanceForm's snapshot.
+      setAttendanceOpen(true);
+      return;
     }
+    setAttendanceSaved(false);
+    setAttendanceReady(false);
     setAttendance(cohort);
     setAttendanceOpen(true);
   }
@@ -910,6 +960,7 @@ export function SessionAgenda({
       if (latest?.canRecordAttendance) {
         setAttendance(latest);
         setAttendanceSaved(false);
+        setAttendanceReady(false);
         setAttendanceGeneration((value) => value + 1);
       }
     } catch {
@@ -928,7 +979,10 @@ export function SessionAgenda({
       onRetry={() => void agenda.refetch()}
     />
   );
-  const safeCohorts = !denied ? (agenda.data?.cohorts ?? []) : [];
+  const safeCohorts = useMemo(
+    () => (!denied ? (agenda.data?.cohorts ?? []) : []),
+    [denied, agenda.data?.cohorts],
+  );
   const extraSessionWindow = !denied ? agenda.data?.extraSessionWindow : undefined;
   const termEndDate = extraSessionWindow?.endDate ?? null;
   const extraWindowAllowed = extraSessionWindow?.allowed ?? true;
@@ -936,6 +990,68 @@ export function SessionAgenda({
     extraSessionWindow?.closedReason === "term_ended"
       ? extraSessionWindow.endDate
       : null;
+  const pausedExtraSources = useMemo(
+    () =>
+      extraWindowAllowed
+        ? safeCohorts
+            .filter(
+              (cohort) =>
+                cohort.canArrangeException &&
+                (!termEndDate || cohort.date <= termEndDate),
+            )
+            .map((cohort) => ({
+              ...cohort,
+              tutees: (cohort.pausedTutees ?? []).map((p) => ({
+                ...p,
+                excuse: null,
+              })),
+              tutoringPaused: true,
+              pausedOnly: true,
+              sourcePairingId: undefined as string | undefined,
+            }))
+        : [],
+    [extraWindowAllowed, safeCohorts, termEndDate],
+  );
+  const sortedOtherEvents = useMemo(() => {
+    if (role !== "tutor" || preview) return [];
+    return [...supplementalEvents].sort(
+      (a, b) =>
+        a.startsAt.getTime() - b.startsAt.getTime() ||
+        a.id.localeCompare(b.id),
+    );
+  }, [role, preview, supplementalEvents]);
+  const roomsById = useMemo(
+    () => new Map((agenda.data?.rooms ?? []).map((room) => [room.id, room])),
+    [agenda.data?.rooms],
+  );
+  const pastCohorts = useMemo(
+    () =>
+      onViewChange && view !== "upcoming" && !historyDenied
+        ? (history.data?.pages.flatMap((page) => page.cohorts) ?? [])
+        : [],
+    [onViewChange, view, historyDenied, history.data?.pages],
+  );
+  const allCohorts = useMemo(() => {
+    const cohorts = agenda.data?.cohorts ?? [];
+    const pastById = new Map(pastCohorts.map((row) => [row.id, row]));
+    const merged = new Map<string, AgendaCohort>();
+    for (const row of pastCohorts) merged.set(row.id, row);
+    for (const cohort of cohorts) {
+      const captured =
+        cohort.status === "CANCELLED" ? pastById.get(cohort.id) : undefined;
+      merged.set(
+        cohort.id,
+        captured
+          ? {
+              ...cohort,
+              subjects: captured.subjects,
+              tutees: captured.tutees,
+            }
+          : cohort,
+      );
+    }
+    return [...merged.values()];
+  }, [pastCohorts, agenda.data?.cohorts]);
   const normalExtraSources = extraWindowAllowed
     ? safeCohorts.filter(
         (cohort) =>
@@ -979,22 +1095,7 @@ export function SessionAgenda({
           pausedOnly: false,
           sourcePairingId: source.primaryPairingId,
         })),
-        ...safeCohorts
-          .filter(
-            (cohort) =>
-              cohort.canArrangeException &&
-              (!termEndDate || cohort.date <= termEndDate),
-          )
-          .map((cohort) => ({
-            ...cohort,
-            tutees: (cohort.pausedTutees ?? []).map((p) => ({
-              ...p,
-              excuse: null,
-            })),
-            tutoringPaused: true,
-            pausedOnly: true,
-            sourcePairingId: undefined as string | undefined,
-          })),
+        ...pausedExtraSources,
       ]
     : [];
   const canAddExtra =
@@ -1066,7 +1167,7 @@ export function SessionAgenda({
     openExtra: () => setExtraPicker(true),
     items: overviewItems,
   });
-  const otherEvents = role === "tutor" && !preview ? supplementalEvents : [];
+  const otherEvents = sortedOtherEvents;
   const filters = onViewChange && (
     <FilterToolbar label={u("eventFilters")} summary={u("filterHelp")}>
       {(["upcoming", "history", "all"] as const).map((option) => (
@@ -1082,15 +1183,9 @@ export function SessionAgenda({
   );
   const independentEvents = (
     <div className="space-y-3">
-      {[...otherEvents]
-        .sort(
-          (a, b) =>
-            a.startsAt.getTime() - b.startsAt.getTime() ||
-            a.id.localeCompare(b.id),
-        )
-        .map((event) => (
-          <Fragment key={event.id}>{event.content}</Fragment>
-        ))}
+      {sortedOtherEvents.map((event) => (
+        <Fragment key={event.id}>{event.content}</Fragment>
+      ))}
     </div>
   );
   if (denied)
@@ -1135,39 +1230,13 @@ export function SessionAgenda({
     );
   const data = agenda.data;
   const locationKnown = (offer: { online: boolean; roomId: string | null }) =>
-    offer.online || offer.roomId === null || data.rooms.some((room) => room.id === offer.roomId);
+    offer.online || offer.roomId === null || roomsById.has(offer.roomId);
   const locationText = (offer: { online: boolean; roomId: string | null }) =>
     offer.online
       ? t("online")
       : offer.roomId === null
         ? t("noRoom")
-        : data.rooms.find((room) => room.id === offer.roomId)?.name ?? t("locationUnavailable");
-  // Keep inactive cached history pages out of Upcoming so a previously loaded
-  // overdue session cannot stay visible after attendance is recorded.
-  const pastCohorts =
-    onViewChange && view !== "upcoming" && !historyDenied
-      ? (history.data?.pages.flatMap((page) => page.cohorts) ?? [])
-      : [];
-  const allCohorts = [
-    ...new Map(
-      [
-        ...pastCohorts,
-        ...data.cohorts.map((cohort) => {
-          const captured =
-            cohort.status === "CANCELLED"
-              ? pastCohorts.find((row) => row.id === cohort.id)
-              : undefined;
-          return captured
-            ? {
-                ...cohort,
-                subjects: captured.subjects,
-                tutees: captured.tutees,
-              }
-            : cohort;
-        }),
-      ].map((cohort) => [cohort.id, cohort]),
-    ).values(),
-  ];
+        : (roomsById.get(offer.roomId)?.name ?? t("locationUnavailable"));
   const visible = onViewChange
     ? allCohorts.filter(
         (cohort) =>
@@ -3309,25 +3378,39 @@ export function SessionAgenda({
             </div>
           </Modal>
         )}
+        {attendance && attendanceOpen && (
+          <ProfileDialog
+            size="default"
+            title={t("attendanceTitle", {
+              subjects: attendance.subjects.join(" + "),
+            })}
+            pending={attendanceBusy}
+            onClose={closeAttendanceDialog}
+          >
+            <div ref={setAttendanceHost} />
+          </ProfileDialog>
+        )}
         {attendance && (
-          <AttendanceForm
-            key={`${attendanceGeneration}:${attendance.id}`}
-            occurrence={attendance}
-            open={attendanceOpen}
-            readBlocked={blocked}
-            onClose={() => {
-              setAttendanceOpen(false);
-              if (attendanceSaved) {
-                // Completed attendance is no longer an unfinished draft; clear it
-                // so opening another session does not prompt to discard it.
-                setAttendance(null);
-                setAttendanceSaved(false);
-              }
-            }}
-            onSaved={() => setAttendanceSaved(true)}
-            onBusyChange={setAttendanceBusy}
-            onRetry={() => void agenda.refetch()}
-            onReload={() => void reloadAttendance()}
+          <DynamicChunkBoundary
+            initialLoader={InitialAttendanceForm}
+            createLoader={createAttendanceForm}
+            portalTarget={attendanceOpen ? attendanceHost : null}
+            requirePortal
+            render={(LoadedAttendanceForm) => (
+              <LoadedAttendanceForm
+                key={`${attendanceGeneration}:${attendance.id}`}
+                occurrence={attendance}
+                open={attendanceOpen}
+                portalTarget={attendanceOpen ? attendanceHost : null}
+                readBlocked={blocked}
+                onReady={handleAttendanceReady}
+                onClose={closeAttendanceDialog}
+                onSaved={() => setAttendanceSaved(true)}
+                onBusyChange={setAttendanceBusy}
+                onRetry={() => void agenda.refetch()}
+                onReload={() => void reloadAttendance()}
+              />
+            )}
           />
         )}
         {nextAttendance && (
@@ -3348,6 +3431,8 @@ export function SessionAgenda({
                   disabled={attendanceBusy}
                   onClick={() => {
                     setAttendance(nextAttendance);
+                    setAttendanceSaved(false);
+                    setAttendanceReady(false);
                     setNextAttendance(null);
                     setAttendanceOpen(true);
                   }}

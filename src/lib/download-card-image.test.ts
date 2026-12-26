@@ -18,6 +18,7 @@ describe("account card PNG download", () => {
   let rendered: HTMLCanvasElement;
   const context = { fillStyle: "", fillRect: vi.fn(), drawImage: vi.fn() };
   let output: { width: number; height: number } | undefined;
+  let outputCanvasSize: (() => { width: number; height: number }) | undefined;
   let encode: MockInstance<HTMLCanvasElement["toBlob"]>;
   let getContext: MockInstance<HTMLCanvasElement["getContext"]>;
   const createObjectURL = vi.fn(() => "blob:card");
@@ -36,6 +37,7 @@ describe("account card PNG download", () => {
     rendered.width = 768;
     rendered.height = 484;
     output = undefined;
+    outputCanvasSize = undefined;
     toCanvas.mockResolvedValue(rendered);
     getContext = vi
       .spyOn(HTMLCanvasElement.prototype, "getContext")
@@ -44,6 +46,7 @@ describe("account card PNG download", () => {
       .spyOn(HTMLCanvasElement.prototype, "toBlob")
       .mockImplementation(function (this: HTMLCanvasElement, callback, type) {
         output = { width: this.width, height: this.height };
+        outputCanvasSize = () => ({ width: this.width, height: this.height });
         expect(type).toBe("image/png");
         callback(new Blob(["png"], { type: "image/png" }));
       });
@@ -74,6 +77,9 @@ describe("account card PNG download", () => {
     expect(context.fillStyle).toBe("#ffffff");
     expect(context.fillRect).toHaveBeenCalledWith(0, 0, 816, 532);
     expect(context.drawImage).toHaveBeenCalledWith(rendered, 24, 24);
+    expect(rendered.width).toBe(0);
+    expect(rendered.height).toBe(0);
+    expect(outputCanvasSize?.()).toEqual({ width: 0, height: 0 });
     expect(click).toHaveBeenCalledTimes(1);
     expect(document.querySelector("a")).toBeNull();
     expect(revokeObjectURL).not.toHaveBeenCalled();
@@ -119,6 +125,8 @@ describe("account card PNG download", () => {
     });
     await downloadCardImage(card);
     expect(createObjectURL).not.toHaveBeenCalled();
+    expect(rendered.width).toBe(0);
+    expect(rendered.height).toBe(0);
   });
 
   it("reports unavailable canvas contexts without downloading", async () => {
@@ -127,15 +135,21 @@ describe("account card PNG download", () => {
       "Unable to create image canvas",
     );
     expect(createObjectURL).not.toHaveBeenCalled();
+    expect(rendered.width).toBe(0);
+    expect(rendered.height).toBe(0);
   });
 
   it("cancels when the card is dismissed during PNG encoding", async () => {
-    encode.mockImplementation((callback) => {
+    encode.mockImplementation(function (this: HTMLCanvasElement, callback) {
+      outputCanvasSize = () => ({ width: this.width, height: this.height });
       card.remove();
       callback(new Blob(["png"]));
     });
     await downloadCardImage(card);
     expect(createObjectURL).not.toHaveBeenCalled();
+    expect(rendered.width).toBe(0);
+    expect(rendered.height).toBe(0);
+    expect(outputCanvasSize?.()).toEqual({ width: 0, height: 0 });
   });
 
   it("does not render a card that has already been removed", async () => {

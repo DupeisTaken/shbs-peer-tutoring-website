@@ -66,6 +66,10 @@ type ViewportListener = () => void;
 
 let activeStackElement: HTMLDivElement | null = null;
 let promoteViewportCallback: (() => void) | null = null;
+const mountedViewports: Array<{
+  stack: HTMLDivElement;
+  promote: () => void;
+}> = [];
 const viewportListeners = new Set<ViewportListener>();
 
 // Track component-level <StatusToast> entries currently shown in the shared
@@ -96,6 +100,15 @@ function getViewportStackSnapshot(): HTMLDivElement | null {
 
 function getServerViewportStackSnapshot(): HTMLDivElement | null {
   return null;
+}
+
+/** Subscribe to the currently mounted `<NotificationViewport>` stack element. */
+export function useNotificationViewportStack(): HTMLDivElement | null {
+  return useSyncExternalStore(
+    subscribeViewportStack,
+    getViewportStackSnapshot,
+    getServerViewportStackSnapshot,
+  );
 }
 
 /** Subscribe to notifications when a specific component success toast mounts inside the shared viewport. */
@@ -176,8 +189,10 @@ export function NotificationViewport({
     if (supportsPopoverApi(viewport) && !viewport.hasAttribute("popover")) {
       viewport.setAttribute("popover", "manual");
     }
+    const entry = { stack, promote: () => syncTopLayer(true) };
+    mountedViewports.push(entry);
     activeStackElement = stack;
-    promoteViewportCallback = () => syncTopLayer(true);
+    promoteViewportCallback = entry.promote;
     emitViewportChange();
     syncTopLayer(true);
 
@@ -191,9 +206,12 @@ export function NotificationViewport({
 
     return () => {
       observer.disconnect();
+      const entryIndex = mountedViewports.lastIndexOf(entry);
+      if (entryIndex >= 0) mountedViewports.splice(entryIndex, 1);
+      const previous = mountedViewports[mountedViewports.length - 1] ?? null;
       if (activeStackElement === stack) {
-        activeStackElement = null;
-        promoteViewportCallback = null;
+        activeStackElement = previous?.stack ?? null;
+        promoteViewportCallback = previous?.promote ?? null;
         emitViewportChange();
       }
       if (supportsPopoverApi(viewport)) {
@@ -535,11 +553,7 @@ export function StatusToast({
   autoDismissMs?: number;
   onDismiss?: () => void;
 }) {
-  const stack = useSyncExternalStore(
-    subscribeViewportStack,
-    getViewportStackSnapshot,
-    getServerViewportStackSnapshot,
-  );
+  const stack = useNotificationViewportStack();
   const [dismissedSignature, setDismissedSignature] = useState<string | null>(
     null,
   );
