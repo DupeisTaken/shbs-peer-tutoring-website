@@ -37,21 +37,30 @@ import { invalidateWorkloads } from "~/lib/workload-cache";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { isAssignableTutor } from "~/lib/assignment-qualification";
 import { pairingEntries } from "~/lib/pairing-groups";
-import { compare, SortHeader, useSort } from "~/app/_components/sortable";
+import { compare, SortHeader, useSort, type Sort } from "~/app/_components/sortable";
 
 import Link from "next/link";
 import { PairingRoomSummary } from "./room-summary";
 import { RoomAllocationStatus } from "~/app/_components/room-allocation-status";
 import { FilterToolbar, InlineNotice } from "~/app/_components/ui/patterns";
 
-import { useEffect, useRef, useState, type SetStateAction } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 
 import { QualifiedTutorSelect } from "~/app/_components/qualified-tutor-select";
 import { useLocale, useTranslations } from "next-intl";
 
-import { api } from "~/trpc/react";
+import { api, type RouterOutputs } from "~/trpc/react";
 import { formatWeekday, minToHm } from "~/lib/time";
 import { REFERENCE_STALE_TIME } from "~/lib/query";
 import { RoomGrid } from "~/app/_components/room-grid";
@@ -65,7 +74,11 @@ import {
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { ChoiceButton, Button } from "~/app/_components/ui/button";
 import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
-import { matchesPersonSearch } from "~/lib/person-search";
+import {
+  buildPersonSearchTerms,
+  matchesNormalizedSearchTerms,
+  normalizeSearchText,
+} from "~/lib/person-search";
 import { StatePanel } from "~/app/_components/ui/patterns";
 import { QueryFeedback } from "~/app/_components/ui/query-feedback";
 
@@ -105,28 +118,84 @@ const EMPTY: PairingForm = {
 const accessDenied = (error: { data?: { code?: string } | null } | null) =>
   error?.data?.code === "FORBIDDEN" || error?.data?.code === "UNAUTHORIZED";
 
+type PairingRow = RouterOutputs["admin"]["pairings"][number];
+type PairingTuteeRow = RouterOutputs["admin"]["tutees"][number];
+type PairingPlanEntry = ReturnType<typeof pairingEntries<PairingRow>>[number];
+type PairingTableEntry = Omit<PairingPlanEntry, "primary" | "pairings"> & {
+  primary: PairingRow;
+  pairings: PairingRow[];
+  active: boolean;
+  sharedSubject: boolean;
+  sharedRoster: boolean;
+};
+
+function assignmentKey(
+  value: Pick<PairingForm, "tutorId" | "subject" | "timeSlotId" | "tuteeIds">,
+) {
+  return JSON.stringify([
+    value.tutorId,
+    value.subject,
+    value.timeSlotId,
+    [...value.tuteeIds].sort(),
+  ]);
+}
+
+function loadPairingForm(p: PairingRow): PairingForm {
+  const value = {
+    id: p.id,
+    tutorId: p.tutorId,
+    roomId: p.roomId ?? "",
+    roomMode: p.roomMode,
+    originalRoomMode: p.roomMode,
+    expectedRoomVersion: p.roomVersion,
+    releaseRoomToAuto: false,
+    timeSlotId: p.timeSlotId ?? "",
+    subject: p.subject,
+    tuteeIds: p.tutees.map((entry) => entry.tuteeId),
+  };
+  return { ...value, originalAssignment: assignmentKey(value) };
+}
+
+function formatPairingPersonName(
+  person:
+    | {
+        englishName: string;
+        username?: string | null;
+        user?: { username?: string | null } | null;
+        owner?: { username?: string | null } | null;
+      }
+    | undefined,
+  unnamed: string,
+  missingId?: string,
+) {
+  return person
+    ? participantNameLabel(
+        person.englishName,
+        person.owner?.username ?? person.user?.username ?? person.username,
+        unnamed,
+      )
+    : (missingId ?? unnamed);
+}
+
 export default function PairingsPage() {
   const t = useTranslations();
   const a = useTranslations("roomAllocation");
+  const unnamed = t("participantNames.unnamed");
   // Presentation reads already projected handles; selected IDs, raw search and writes remain authoritative.
-  const personName = (
-    person:
-      | {
-          englishName: string;
-          username?: string | null;
-          user?: { username?: string | null } | null;
-          owner?: { username?: string | null } | null;
-        }
-      | undefined,
-    missingId?: string,
-  ) =>
-    person
-      ? participantNameLabel(
-          person.englishName,
-          person.owner?.username ?? person.user?.username ?? person.username,
-          t("participantNames.unnamed"),
-        )
-      : (missingId ?? t("participantNames.unnamed"));
+  const personName = useCallback(
+    (
+      person:
+        | {
+            englishName: string;
+            username?: string | null;
+            user?: { username?: string | null } | null;
+            owner?: { username?: string | null } | null;
+          }
+        | undefined,
+      missingId?: string,
+    ) => formatPairingPersonName(person, unnamed, missingId),
+    [unnamed],
+  );
   const locale = useLocale();
   const sort = useSort();
 
@@ -282,7 +351,6 @@ export default function PairingsPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [createReason, setCreateReason] = useState("");
   const [creationRiskOpen, setCreationRiskOpen] = useState(false);
-  const [tuteeSearch, setTuteeSearch] = useState("");
   const form = editDraft ?? createDraft;
   const setForm = (next: SetStateAction<PairingForm>) => {
     if (editDraft)
@@ -358,7 +426,7 @@ export default function PairingsPage() {
   const [createKey, setCreateKey] = useState(() => crypto.randomUUID());
   // The complete authorized read group settles before unlocking. Recovery never
   // invokes a scheduling mutation or silently adopts a new draft version.
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setWorking(true);
     setRefreshFailed(false);
     try {
@@ -383,7 +451,7 @@ export default function PairingsPage() {
     } finally {
       setWorking(false);
     }
-  };
+  }, [utils]);
   const locked =
     readBlocked ||
     working ||
@@ -392,61 +460,65 @@ export default function PairingsPage() {
     !!pairings.error ||
     !!rooms.error ||
     !!timeSlots.error;
-  const assignmentKey = (
-    value: Pick<PairingForm, "tutorId" | "subject" | "timeSlotId" | "tuteeIds">,
-  ) =>
-    JSON.stringify([
-      value.tutorId,
-      value.subject,
-      value.timeSlotId,
-      [...value.tuteeIds].sort(),
-    ]);
   // Room operations on one explicit member affect its complete reservation unit.
-  const groupSubjects = (p: NonNullable<typeof pairings.data>[number]) =>
-    p.groupId
-      ? (pairings.data ?? [])
-          .filter((member) => member.groupId === p.groupId)
-          .map((member) => member.subject)
-          .join(" + ")
-      : undefined;
+  const groupSubjectsByGroupId = useMemo(() => {
+    const subjectsByGroup = new Map<string, string[]>();
+    for (const member of pairings.data ?? []) {
+      if (!member.groupId) continue;
+      let list = subjectsByGroup.get(member.groupId);
+      if (!list) {
+        list = [];
+        subjectsByGroup.set(member.groupId, list);
+      }
+      list.push(member.subject);
+    }
+    const joined = new Map<string, string>();
+    for (const [groupId, list] of subjectsByGroup) {
+      joined.set(groupId, list.join(" + "));
+    }
+    return joined;
+  }, [pairings.data]);
+  const groupSubjects = useCallback(
+    (p: PairingRow) =>
+      p.groupId ? groupSubjectsByGroupId.get(p.groupId) : undefined,
+    [groupSubjectsByGroupId],
+  );
   // Only persisted membership forms a lesson; matching clocks never imply a group.
-  const pairingsById = new Map((pairings.data ?? []).map((p) => [p.id, p]));
-  const planEntries = pairingEntries(
-    (pairings.data ?? []).map((pairing) => ({
-      ...pairing,
-      // Eligibility uses live coverage; the management summary retains the full
-      // authorized roster, including inactive enrollment evidence.
-      tutees: pairing.tutees.filter(
-        (student) => student.tutee.status !== "INACTIVE",
+  const pairingsById = useMemo(
+    () => new Map((pairings.data ?? []).map((p) => [p.id, p])),
+    [pairings.data],
+  );
+  const planEntries = useMemo(
+    () =>
+      pairingEntries(
+        (pairings.data ?? []).map((pairing) => ({
+          ...pairing,
+          // Eligibility uses live coverage; the management summary retains the full
+          // authorized roster, including inactive enrollment evidence.
+          tutees: pairing.tutees.filter(
+            (student) => student.tutee.status !== "INACTIVE",
+          ),
+        })),
       ),
-    })),
+    [pairings.data],
   );
-  const groupByPairingId = new Map(
-    planEntries
-      .filter((entry) => entry.groupId)
-      .flatMap((entry) => entry.pairings.map((p) => [p.id, entry] as const)),
+  const groupByPairingId = useMemo(() => {
+    const map = new Map<string, PairingPlanEntry>();
+    for (const entry of planEntries) {
+      if (!entry.groupId) continue;
+      for (const p of entry.pairings) map.set(p.id, entry);
+    }
+    return map;
+  }, [planEntries]);
+  const assignableTutors = useMemo(
+    () => (tutors.data ?? []).filter(isAssignableTutor),
+    [tutors.data],
   );
-  const groupOf = (pairingId: string) => groupByPairingId.get(pairingId);
-  const groupReference = (groupId: string) =>
-    t("pairingGroups.reference", { id: groupId });
+  const groupOf = useCallback(
+    (pairingId: string) => groupByPairingId.get(pairingId),
+    [groupByPairingId],
+  );
   const roomOnly = !!form.id && form.originalAssignment === assignmentKey(form);
-  const loadForm = (
-    p: NonNullable<typeof pairings.data>[number],
-  ): PairingForm => {
-    const value = {
-      id: p.id,
-      tutorId: p.tutorId,
-      roomId: p.roomId ?? "",
-      roomMode: p.roomMode,
-      originalRoomMode: p.roomMode,
-      expectedRoomVersion: p.roomVersion,
-      releaseRoomToAuto: false,
-      timeSlotId: p.timeSlotId ?? "",
-      subject: p.subject,
-      tuteeIds: p.tutees.map((entry) => entry.tuteeId),
-    };
-    return { ...value, originalAssignment: assignmentKey(value) };
-  };
   const reloadDraft = async () => {
     if (working || !form.id) return;
     setWorking(true);
@@ -454,7 +526,7 @@ export default function PairingsPage() {
       const result = await pairings.refetch({ throwOnError: true });
       const row = result.data?.find((p) => p.id === form.id);
       if (!row) throw new Error(a("readFailed"));
-      setForm(loadForm(row));
+      setForm(loadPairingForm(row));
       setWriteError(undefined);
       admitted.current = false;
     } catch (error) {
@@ -618,112 +690,226 @@ export default function PairingsPage() {
       setWorking(false);
     }
   };
-  const needsRoomReservations = new Set(
-    (pairings.data ?? [])
-      .filter((p) => p.roomNeedsAssignment)
-      .map((p) => (p.groupId ? "group:" + p.groupId : "pairing:" + p.id)),
-  ).size;
-  // Review the complete eligible list, independent of the visible filter. The
-  // server validates versions and complete group membership before any write.
-  const unassignedRooms = (pairings.data ?? []).filter(
-    (p) =>
-      p.scheduleConfirmed &&
-      !p.room &&
-      !p.roomId &&
-      (p.roomMode === "AUTO" || p.roomMode === "LEGACY"),
-  );
-  // The count and the visible review use the same reservation units. Explicit
-  // groups list their subjects together; independent pairings stay separate.
-  const unassignedReservations = new Map<string, typeof unassignedRooms>();
-  for (const pairing of unassignedRooms) {
-    const key = pairing.groupId
-      ? "group:" + pairing.groupId
-      : "pairing:" + pairing.id;
-    const members = unassignedReservations.get(key) ?? [];
-    members.push(pairing);
-    unassignedReservations.set(key, members);
-  }
+  const { needsRoomReservations, unassignedRooms, unassignedReservations } =
+    useMemo(() => {
+      const needsKeys = new Set<string>();
+      const unassigned: PairingRow[] = [];
+      const reservations = new Map<string, PairingRow[]>();
+      for (const p of pairings.data ?? []) {
+        const key = p.groupId ? "group:" + p.groupId : "pairing:" + p.id;
+        if (p.roomNeedsAssignment) needsKeys.add(key);
+        if (
+          p.scheduleConfirmed &&
+          !p.room &&
+          !p.roomId &&
+          (p.roomMode === "AUTO" || p.roomMode === "LEGACY")
+        ) {
+          unassigned.push(p);
+          let members = reservations.get(key);
+          if (!members) {
+            members = [];
+            reservations.set(key, members);
+          }
+          members.push(p);
+        }
+      }
+      return {
+        needsRoomReservations: needsKeys.size,
+        unassignedRooms: unassigned,
+        unassignedReservations: reservations,
+      };
+    }, [pairings.data]);
   const error = writeError;
   // Filter and sort complete reservation units so a saved group's members stay
   // together, including when only one member needs a room or carries a deep link.
-  const entries = planEntries
-    .map((entry) => {
-      const primary = pairingsById.get(entry.primary.id)!;
-      const members = entry.pairings.map((p) => pairingsById.get(p.id)!);
-      // Enrollment order does not change whether subjects share a roster.
-      const rosterKey = (p: typeof primary) =>
-        JSON.stringify(
-          [...new Set(p.tutees.map((student) => student.tuteeId))].sort(),
-        );
-      const primaryRosterKey = rosterKey(primary);
-      return {
-        ...entry,
-        primary,
-        pairings: members,
-        // An explicit no-physical-room choice resolves the room requirement.
-        active: members.every(
-          (p) => p.scheduleConfirmed && (p.roomMode === "NONE" || !!p.room),
-        ),
-        sharedSubject: members.every((p) => p.subject === primary.subject),
-        sharedRoster: members.every((p) => rosterKey(p) === primaryRosterKey),
-      };
-    })
-    .filter((entry) => {
-      switch (pairingFilter) {
-        case "active":
-          return entry.active;
-        case "pending":
-          return !entry.active;
-        case "needsRoom":
-          return entry.pairings.some((p) => p.roomNeedsAssignment);
+  const entries = useMemo<PairingTableEntry[]>(() => {
+    const rosterKey = (p: PairingRow) =>
+      JSON.stringify(
+        [...new Set(p.tutees.map((student) => student.tuteeId))].sort(),
+      );
+    return planEntries
+      .map((entry) => {
+        const primary = pairingsById.get(entry.primary.id)!;
+        const members = entry.pairings.map((p) => pairingsById.get(p.id)!);
+        // Enrollment order does not change whether subjects share a roster.
+        const primaryRosterKey = rosterKey(primary);
+        return {
+          ...entry,
+          primary,
+          pairings: members,
+          // An explicit no-physical-room choice resolves the room requirement.
+          active: members.every(
+            (p) => p.scheduleConfirmed && (p.roomMode === "NONE" || !!p.room),
+          ),
+          sharedSubject: members.every((p) => p.subject === primary.subject),
+          sharedRoster: members.every((p) => rosterKey(p) === primaryRosterKey),
+        };
+      })
+      .filter((entry) => {
+        switch (pairingFilter) {
+          case "active":
+            return entry.active;
+          case "pending":
+            return !entry.active;
+          case "needsRoom":
+            return entry.pairings.some((p) => p.roomNeedsAssignment);
+          default:
+            return true;
+        }
+      });
+  }, [planEntries, pairingsById, pairingFilter]);
+  const sortedEntries = useMemo(() => {
+    if (sort.dir === "none") return entries;
+    const entrySortValue = (entry: PairingTableEntry): string | number => {
+      const p = entry.primary;
+      switch (sort.key) {
+        case "tutor":
+          return personName(p.tutor);
+        case "subject":
+          return entry.sharedSubject
+            ? p.subject
+            : entry.pairings.map((member) => member.subject).join(" / ");
+        case "when":
+          return pairingScheduleSortValue(p);
+        case "room":
+          return p.scheduleConfirmed ? (p.room?.name ?? "") : "";
+        case "tutees":
+          return (entry.sharedRoster ? [p] : entry.pairings)
+            .flatMap((member) =>
+              member.tutees
+                .map((student) => personName(student.tutee))
+                .sort((a, b) => compare(a, b, locale)),
+            )
+            .join(" / ");
         default:
-          return true;
+          return "";
       }
-    });
-  const entrySortValue = (entry: (typeof entries)[number]): string | number => {
-    const p = entry.primary;
-    switch (sort.key) {
-      case "tutor":
-        return personName(p.tutor);
-      case "subject":
-        return entry.sharedSubject
-          ? p.subject
-          : entry.pairings.map((member) => member.subject).join(" / ");
-      case "when":
-        return pairingScheduleSortValue(p);
-      case "room":
-        return p.scheduleConfirmed ? (p.room?.name ?? "") : "";
-      case "tutees":
-        return (entry.sharedRoster ? [p] : entry.pairings)
-          .flatMap((member) =>
-            member.tutees
-              .map((student) => personName(student.tutee))
-              .sort((a, b) => compare(a, b, locale)),
-          )
-          .join(" / ");
-      default:
-        return "";
+    };
+    const direction = sort.dir === "asc" ? 1 : -1;
+    return entries
+      .map((entry, position) => ({
+        entry,
+        position,
+        value: entrySortValue(entry),
+      }))
+      .sort((a, b) => {
+        const unknown = Number(a.value === "") - Number(b.value === "");
+        return (
+          unknown ||
+          compare(a.value, b.value, locale) * direction ||
+          a.position - b.position
+        );
+      })
+      .map(({ entry }) => entry);
+  }, [entries, sort.dir, sort.key, personName, locale]);
+
+  const roomGridProps = useMemo(() => {
+    if (
+      rooms.data === undefined ||
+      timeSlots.data === undefined ||
+      pairings.data === undefined
+    ) {
+      return null;
     }
-  };
-  const sortedEntries =
-    sort.dir === "none"
-      ? entries
-      : entries
-          .map((entry, position) => ({
-            entry,
-            position,
-            value: entrySortValue(entry),
-          }))
-          .sort((a, b) => {
-            const unknown = Number(a.value === "") - Number(b.value === "");
-            return (
-              unknown ||
-              compare(a.value, b.value, locale) *
-                (sort.dir === "asc" ? 1 : -1) ||
-              a.position - b.position
-            );
-          })
-          .map(({ entry }) => entry);
+    return {
+      viewScope: [...new Set(pairings.data.map((pairing) => pairing.termId))]
+        .sort()
+        .join(","),
+      rooms: rooms.data.map((r) => ({
+        id: r.id,
+        name: r.name,
+        restrictToAllowedSlots: r.restrictToAllowedSlots,
+        allowedSlots: r.allowedSlots,
+      })),
+      slots: timeSlots.data.filter((s) => s.active),
+      pairings: pairings.data,
+      blocks: rooms.data.flatMap((r) => r.unavailabilities),
+    };
+  }, [rooms.data, timeSlots.data, pairings.data]);
+
+  const { open: openReview, blocked: isReviewBlocked } = review;
+  const retryRoomMutateAsync = retryRoom.mutateAsync;
+  const deletePairingMutateAsync = del.mutateAsync;
+  const handleEditPairing = useCallback((p: PairingRow) => {
+    setConfirming(false);
+    setEditDraft(loadPairingForm(p));
+  }, []);
+  const handleTuteeIdsChange = useCallback(
+    (nextIds: string[]) => {
+      setConfirming(false);
+      if (editing) {
+        setEditDraft((current) =>
+          current ? { ...current, tuteeIds: nextIds } : current,
+        );
+      } else {
+        setCreateDraft((current) => ({ ...current, tuteeIds: nextIds }));
+      }
+    },
+    [editing],
+  );
+  const handleRetryRoom = useCallback(
+    (p: PairingRow) => {
+      openReview({
+        key: "room:" + p.id,
+        title: a("retryAllocation"),
+        description: a("retryHelp"),
+        confirmLabel: a("retryAllocation"),
+        confirmVariant: "primary",
+        details: (
+          <p>
+            {personName(p.tutor)} · {p.subject}
+            {groupSubjects(p) && (
+              <span className="mt-2 block">
+                {a("groupScope", {
+                  subjects: groupSubjects(p)!,
+                })}
+              </span>
+            )}
+          </p>
+        ),
+        commit: () =>
+          retryRoomMutateAsync({
+            id: p.id,
+            expectedRoomVersion: p.roomVersion,
+          }),
+        refresh: async () => {
+          if (!(await refresh())) throw new Error(a("readFailed"));
+        },
+        approvalId: queuedApprovalId,
+        repeatAfterRefresh: true,
+      });
+    },
+    [openReview, a, personName, groupSubjects, retryRoomMutateAsync, refresh],
+  );
+  const handleDeletePairing = useCallback(
+    (p: PairingRow) => {
+      openReview({
+        key: p.id,
+        title: t("actionReview.pairingTitle"),
+        description: t("actionReview.pairingHelp"),
+        confirmLabel: t("admin.pairings.delete"),
+        confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+        reason: {
+          label: t("actionReview.reasonLabel"),
+          placeholder: t("actionReview.reasonPlaceholder"),
+          required: true,
+        },
+        details: (
+          <p>
+            {personName(p.tutor)} · {p.subject}
+            <br />
+            {p.tutees.map((entry) => personName(entry.tutee)).join(", ")}
+          </p>
+        ),
+        commit: (reason) => deletePairingMutateAsync({ id: p.id, reason }),
+        refresh: async () => {
+          if (!(await refresh())) throw new Error(a("readFailed"));
+        },
+        approvalId: queuedApprovalId,
+      });
+    },
+    [openReview, t, personName, deletePairingMutateAsync, refresh, a],
+  );
 
   // Creation and row editing share the same fields, validation and confirmation ticket flow.
   const editor = (
@@ -768,7 +954,7 @@ export default function PairingsPage() {
           value={form.tutorId}
           subjectId={selectedSubject?.id ?? ""}
           onChange={(value) => set("tutorId", value)}
-          tutors={(tutors.data ?? []).filter(isAssignableTutor)}
+          tutors={assignableTutors}
           retainedTutor={originalPairing?.tutor}
         />
         <Select
@@ -835,70 +1021,13 @@ export default function PairingsPage() {
           </label>
         </div>
       )}
-      <fieldset className="mt-3">
-        <legend className="label">{t("admin.pairings.tutees")}</legend>
-        <label className="mt-2 block">
-          <span className="label">{t("admin.pairings.searchTutees")}</span>
-          <input
-            type="search"
-            className="input w-full"
-            value={tuteeSearch}
-            onChange={(event) => setTuteeSearch(event.target.value)}
-          />
-        </label>
-        <p className="muted mt-2 text-sm" role="status">
-          {t("admin.pairings.selectedTutees", { count: form.tuteeIds.length })}
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {form.tuteeIds.map((id) => {
-            const person =
-              (tutees.data ?? []).find((row) => row.id === id) ??
-              originalPairing?.tutees.find((row) => row.tuteeId === id)?.tutee;
-            return (
-              <Button
-                key={id}
-                size="compact"
-                aria-label={t("admin.pairings.removeSelected", {
-                  name: personName(person, id),
-                })}
-                onClick={() =>
-                  set(
-                    "tuteeIds",
-                    form.tuteeIds.filter((selected) => selected !== id),
-                  )
-                }
-              >
-                {personName(person, id)} ×
-              </Button>
-            );
-          })}
-        </div>
-        {/* Filtering changes visibility, never selection. Keep long names readable in a bounded list. */}
-        <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-slate-200 p-2">
-          {(tutees.data ?? [])
-            .filter((person) => matchesPersonSearch(person, tuteeSearch))
-            .map((t) => (
-              <label
-                key={t.id}
-                className="flex min-h-11 items-center gap-3 rounded px-2 py-2 text-sm [overflow-wrap:anywhere]"
-              >
-                <input
-                  type="checkbox"
-                  checked={form.tuteeIds.includes(t.id)}
-                  onChange={(e) =>
-                    set(
-                      "tuteeIds",
-                      e.target.checked
-                        ? [...form.tuteeIds, t.id]
-                        : form.tuteeIds.filter((id) => id !== t.id),
-                    )
-                  }
-                />
-                {personName(t)}
-              </label>
-            ))}
-        </div>
-      </fieldset>
+      <PairingTuteePicker
+        tutees={tutees.data ?? EMPTY_TUTEE_ROWS}
+        originalPairing={originalPairing}
+        selectedIds={form.tuteeIds}
+        onChange={handleTuteeIdsChange}
+        personName={personName}
+      />
 
       {!editing && (
         <label className="mt-3 block space-y-1">
@@ -1011,212 +1140,6 @@ export default function PairingsPage() {
     </div>
   );
 
-  const renderPairingActions = (
-    p: NonNullable<typeof pairings.data>[number],
-  ) => (
-    <TableActions>
-      <TableDetails title={`${personName(p.tutor)} · ${p.subject}`}>
-        {groupOf(p.id) &&
-          (() => {
-            const entry = groupOf(p.id)!;
-            const roster = [
-              ...new Map(
-                entry.pairings.flatMap((member) =>
-                  member.tutees.map(
-                    (student) => [student.tuteeId, student] as const,
-                  ),
-                ),
-              ).values(),
-            ];
-            return (
-              <section className="space-y-3 rounded-lg border border-slate-200 p-3">
-                <h3 className="font-semibold break-all">
-                  {groupReference(entry.groupId!)}
-                </h3>
-                <p>
-                  {t(
-                    `pairingGroups.status.${entry.groupStatus ?? "needsRepair"}`,
-                  )}
-                </p>
-                {entry.groupStatus === "needsRepair" && (
-                  <InlineNotice tone="warning">
-                    {t("pairingGroups.needsRepair")}
-                  </InlineNotice>
-                )}
-                <dl className="space-y-2 text-sm">
-                  <div>
-                    <dt className="label">{t("pairingGroups.primary")}</dt>
-                    <dd>{entry.primary.subject}</dd>
-                  </div>
-                  <div>
-                    <dt className="label">{t("pairingGroups.members")}</dt>
-                    <dd>
-                      {[
-                        ...new Set(
-                          entry.pairings.map((member) => member.subject),
-                        ),
-                      ].join(" + ")}
-                    </dd>
-                  </div>
-                </dl>
-                <h4 className="font-medium">
-                  {t("pairingGroups.combinedRoster")}
-                </h4>
-                <ul className="space-y-2 text-sm">
-                  {roster.map((student) => (
-                    <li key={student.tuteeId}>
-                      <p>{personName(student.tutee)}</p>
-                      <p className="muted">
-                        {entry.pairings
-                          .filter((member) =>
-                            member.tutees.some(
-                              (item) => item.tuteeId === student.tuteeId,
-                            ),
-                          )
-                          .map((member) => member.subject)
-                          .filter(
-                            (subject, index, all) =>
-                              all.indexOf(subject) === index,
-                          )
-                          .join(", ")}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            );
-          })()}
-        <dl className="space-y-3">
-          <div>
-            <dt className="label">{t("admin.pairings.colWhen")}</dt>
-            <dd>
-              {pairingScheduleText(p, t("scheduling.awaiting"), locale)}
-              {p.scheduleConfirmed &&
-                p.scheduleEffectiveFrom &&
-                p.scheduleEffectiveFrom >
-                  programDateKey(new Date(), DEFAULT_TIME_ZONE) && (
-                  <span className="mt-0.5 block text-xs text-slate-600">
-                    {t("scheduling.takesEffectOn", {
-                      date: formatCalendarDate(p.scheduleEffectiveFrom, locale),
-                    })}
-                  </span>
-                )}
-            </dd>
-          </div>
-          <div>
-            <dt className="label">{t("admin.pairings.colSlot")}</dt>
-            <dd>{p.timeSlot?.label ?? "—"}</dd>
-          </div>
-          <div>
-            <dt className="label">{t("admin.pairings.colRoom")}</dt>
-            <dd>
-              <RoomAllocationStatus pairing={p} />
-            </dd>
-          </div>
-        </dl>
-        <h3 className="font-semibold">{t("admin.pairings.colTutees")}</h3>
-        <ul className="list-inside list-disc">
-          {p.tutees.map((entry) => (
-            <li key={entry.tuteeId}>{personName(entry.tutee)}</li>
-          ))}
-        </ul>
-      </TableDetails>
-      {!readOnly && (
-        <>
-          <TableAction
-            aria-label={`${t("admin.pairings.edit")}: ${personName(p.tutor)} · ${p.subject}`}
-            disabled={locked}
-            onClick={() => {
-              setConfirming(false);
-              setEditDraft(loadForm(p));
-            }}
-          >
-            {t("admin.pairings.edit")}
-          </TableAction>
-          {p.roomNeedsAssignment && (
-            <TableAction
-              disabled={
-                readBlocked ||
-                working ||
-                refreshFailed ||
-                review.blocked("room:" + p.id)
-              }
-              onClick={() =>
-                review.open({
-                  key: "room:" + p.id,
-                  title: a("retryAllocation"),
-                  description: a("retryHelp"),
-                  confirmLabel: a("retryAllocation"),
-                  confirmVariant: "primary",
-                  details: (
-                    <p>
-                      {personName(p.tutor)} · {p.subject}
-                      {groupSubjects(p) && (
-                        <span className="mt-2 block">
-                          {a("groupScope", {
-                            subjects: groupSubjects(p)!,
-                          })}
-                        </span>
-                      )}
-                    </p>
-                  ),
-                  commit: () =>
-                    retryRoom.mutateAsync({
-                      id: p.id,
-                      expectedRoomVersion: p.roomVersion,
-                    }),
-                  refresh: async () => {
-                    if (!(await refresh())) throw new Error(a("readFailed"));
-                  },
-                  approvalId: queuedApprovalId,
-                  repeatAfterRefresh: true,
-                })
-              }
-            >
-              {a("retryAllocation")}
-            </TableAction>
-          )}
-          <TableAction
-            variant="danger"
-            disabled={
-              readBlocked || review.blocked(p.id) || working || refreshFailed
-            }
-            onClick={() =>
-              review.open({
-                key: p.id,
-                title: t("actionReview.pairingTitle"),
-                description: t("actionReview.pairingHelp"),
-                confirmLabel: t("admin.pairings.delete"),
-                confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
-                reason: {
-                  label: t("actionReview.reasonLabel"),
-                  placeholder: t("actionReview.reasonPlaceholder"),
-                  required: true,
-                },
-                details: (
-                  <p>
-                    {personName(p.tutor)} · {p.subject}
-                    <br />
-                    {p.tutees
-                      .map((entry) => personName(entry.tutee))
-                      .join(", ")}
-                  </p>
-                ),
-                commit: (reason) => del.mutateAsync({ id: p.id, reason }),
-                refresh: async () => {
-                  if (!(await refresh())) throw new Error(a("readFailed"));
-                },
-                approvalId: queuedApprovalId,
-              })
-            }
-          >
-            {t("admin.pairings.delete")}
-          </TableAction>
-        </>
-      )}
-    </TableActions>
-  );
-
   if (denied || authorizationDenied)
     return (
       <div className="space-y-6">
@@ -1284,35 +1207,11 @@ export default function PairingsPage() {
       )}
 
       {/* Slot × room schedule grid */}
-      <section>
-        <h2 className="section-title mb-2">
-          {t("admin.pairings.roomSchedule")}
-        </h2>
-        {rooms.data !== undefined &&
-          timeSlots.data !== undefined &&
-          pairings.data !== undefined && (
-            <RoomGrid
-              catalogReady={hasData}
-              viewEnabled={!denied && !authorizationDenied}
-              viewScope={[
-                ...new Set(
-                  (pairings.data ?? []).map((pairing) => pairing.termId),
-                ),
-              ]
-                .sort()
-                .join(",")}
-              rooms={(rooms.data ?? []).map((r) => ({
-                id: r.id,
-                name: r.name,
-                restrictToAllowedSlots: r.restrictToAllowedSlots,
-                allowedSlots: r.allowedSlots,
-              }))}
-              slots={(timeSlots.data ?? []).filter((s) => s.active)}
-              pairings={pairings.data ?? []}
-              blocks={(rooms.data ?? []).flatMap((r) => r.unavailabilities)}
-            />
-          )}
-      </section>
+      <PairingsRoomSchedule
+        hasData={hasData}
+        viewEnabled={!denied && !authorizationDenied}
+        roomGridProps={roomGridProps}
+      />
 
       {!readOnly && hasData && (editing || createOpen) && (
         <ProfileDialog
@@ -1559,43 +1458,295 @@ export default function PairingsPage() {
       )}
       {/* Pairing-level facts stay in the summary. Allocation intent belongs in
           details; tutor-wide workload advice stays beside assignment decisions. */}
-      <div className="card overflow-hidden">
-        <SummaryTable label={t("admin.pairings.title")}>
-          <thead>
-            <tr>
-              <SortHeader sort={sort} sortKey="tutor">
-                {t("admin.pairings.colTutor")}
-              </SortHeader>
-              <SortHeader sort={sort} sortKey="subject">
-                {t("admin.pairings.colSubject")}
-              </SortHeader>
-              <SortHeader sort={sort} sortKey="when">
-                {t("admin.pairings.colWhen")}
-              </SortHeader>
-              <SortHeader sort={sort} sortKey="room">
-                {t("admin.pairings.colRoom")}
-              </SortHeader>
-              <SortHeader
-                sort={sort}
-                sortKey="tutees"
-                className="whitespace-nowrap"
-              >
-                {t("admin.pairings.colTutees")}
-              </SortHeader>
-              <th scope="col" className="table-actions-heading">
-                {t("tablePatterns.actions")}
-              </th>
-            </tr>
-          </thead>
-          {sortedEntries.map((entry) => (
-            <tbody
-              key={entry.id}
-              data-pairing-group={entry.groupId ?? undefined}
-              className="border-b border-slate-100 last:border-b-0"
+      <PairingsTable
+        sortedEntries={sortedEntries}
+        sort={sort}
+        groupByPairingId={groupByPairingId}
+        readOnly={readOnly}
+        locked={locked}
+        readBlocked={readBlocked}
+        working={working}
+        refreshFailed={refreshFailed}
+        locale={locale}
+        personName={personName}
+        isReviewBlocked={isReviewBlocked}
+        onEdit={handleEditPairing}
+        onRetryRoom={handleRetryRoom}
+        onDelete={handleDeletePairing}
+      />
+      {!readOnly && review.dialog}
+    </div>
+  );
+}
+
+const EMPTY_TUTEE_ROWS: readonly PairingTuteeRow[] = [];
+
+const PairingTuteePicker = memo(function PairingTuteePicker({
+  tutees,
+  originalPairing,
+  selectedIds,
+  onChange,
+  personName,
+}: {
+  tutees: readonly PairingTuteeRow[];
+  originalPairing: PairingRow | undefined;
+  selectedIds: readonly string[];
+  onChange: (nextIds: string[]) => void;
+  personName: (
+    person:
+      | {
+          englishName: string;
+          username?: string | null;
+          user?: { username?: string | null } | null;
+          owner?: { username?: string | null } | null;
+        }
+      | undefined,
+    missingId?: string,
+  ) => string;
+}) {
+  const t = useTranslations();
+  const [tuteeSearch, setTuteeSearch] = useState("");
+  const deferredSearch = useDeferredValue(tuteeSearch);
+  const indexedTutees = useMemo(
+    () =>
+      tutees.map((person) => ({
+        person,
+        terms: buildPersonSearchTerms(person),
+      })),
+    [tutees],
+  );
+  const tuteesById = useMemo(
+    () => new Map(tutees.map((row) => [row.id, row])),
+    [tutees],
+  );
+  const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const visibleTutees = useMemo(() => {
+    const needle = normalizeSearchText(deferredSearch);
+    if (!needle) return tutees;
+    return indexedTutees
+      .filter((entry) => matchesNormalizedSearchTerms(entry.terms, needle))
+      .map((entry) => entry.person);
+  }, [tutees, indexedTutees, deferredSearch]);
+
+  return (
+    <fieldset className="mt-3">
+      <legend className="label">{t("admin.pairings.tutees")}</legend>
+      <label className="mt-2 block">
+        <span className="label">{t("admin.pairings.searchTutees")}</span>
+        <input
+          type="search"
+          className="input w-full"
+          value={tuteeSearch}
+          onChange={(event) => setTuteeSearch(event.target.value)}
+        />
+      </label>
+      <p className="muted mt-2 text-sm" role="status">
+        {t("admin.pairings.selectedTutees", { count: selectedIds.length })}
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {selectedIds.map((id) => {
+          const person =
+            tuteesById.get(id) ??
+            originalPairing?.tutees.find((row) => row.tuteeId === id)?.tutee;
+          return (
+            <Button
+              key={id}
+              size="compact"
+              aria-label={t("admin.pairings.removeSelected", {
+                name: personName(person, id),
+              })}
+              onClick={() =>
+                onChange(selectedIds.filter((selected) => selected !== id))
+              }
             >
-              {/* Keep saved members adjacent, but repeat each member's own facts
-                    so its trailing actions always have a complete row context. */}
-              {entry.pairings.map((p) => (
+              {personName(person, id)} ×
+            </Button>
+          );
+        })}
+      </div>
+      {/* Filtering changes visibility, never selection. Keep long names readable in a bounded list. */}
+      <PairingTuteeChecklist
+        visibleTutees={visibleTutees}
+        selectedIds={selectedIds}
+        selectedIdSet={selectedIdSet}
+        personName={personName}
+        onChange={onChange}
+      />
+    </fieldset>
+  );
+});
+
+const PairingTuteeChecklist = memo(function PairingTuteeChecklist({
+  visibleTutees,
+  selectedIds,
+  selectedIdSet,
+  personName,
+  onChange,
+}: {
+  visibleTutees: readonly PairingTuteeRow[];
+  selectedIds: readonly string[];
+  selectedIdSet: ReadonlySet<string>;
+  personName: (
+    person:
+      | {
+          englishName: string;
+          username?: string | null;
+          user?: { username?: string | null } | null;
+          owner?: { username?: string | null } | null;
+        }
+      | undefined,
+    missingId?: string,
+  ) => string;
+  onChange: (nextIds: string[]) => void;
+}) {
+  return (
+    <div className="mt-2 max-h-72 overflow-y-auto rounded-lg border border-slate-200 p-2">
+      {visibleTutees.map((person) => (
+        <label
+          key={person.id}
+          className="flex min-h-11 items-center gap-3 rounded px-2 py-2 text-sm [overflow-wrap:anywhere]"
+        >
+          <input
+            type="checkbox"
+            checked={selectedIdSet.has(person.id)}
+            onChange={(e) =>
+              onChange(
+                e.target.checked
+                  ? [...selectedIds, person.id]
+                  : selectedIds.filter((id) => id !== person.id),
+              )
+            }
+          />
+          {personName(person)}
+        </label>
+      ))}
+    </div>
+  );
+});
+
+const PairingsRoomSchedule = memo(function PairingsRoomSchedule({
+  hasData,
+  viewEnabled,
+  roomGridProps,
+}: {
+  hasData: boolean;
+  viewEnabled: boolean;
+  roomGridProps: {
+    viewScope: string;
+    rooms: {
+      id: string;
+      name: string;
+      restrictToAllowedSlots: boolean;
+      allowedSlots: RouterOutputs["admin"]["rooms"][number]["allowedSlots"];
+    }[];
+    slots: RouterOutputs["admin"]["timeSlots"];
+    pairings: PairingRow[];
+    blocks: RouterOutputs["admin"]["rooms"][number]["unavailabilities"];
+  } | null;
+}) {
+  const t = useTranslations();
+  return (
+    <section>
+      <h2 className="section-title mb-2">{t("admin.pairings.roomSchedule")}</h2>
+      {roomGridProps && (
+        <RoomGrid
+          catalogReady={hasData}
+          viewEnabled={viewEnabled}
+          viewScope={roomGridProps.viewScope}
+          rooms={roomGridProps.rooms}
+          slots={roomGridProps.slots}
+          pairings={roomGridProps.pairings}
+          blocks={roomGridProps.blocks}
+        />
+      )}
+    </section>
+  );
+});
+
+const PairingsTable = memo(function PairingsTable({
+  sortedEntries,
+  sort,
+  groupByPairingId,
+  readOnly,
+  locked,
+  readBlocked,
+  working,
+  refreshFailed,
+  locale,
+  personName,
+  isReviewBlocked,
+  onEdit,
+  onRetryRoom,
+  onDelete,
+}: {
+  sortedEntries: readonly PairingTableEntry[];
+  sort: Sort;
+  groupByPairingId: ReadonlyMap<string, PairingPlanEntry>;
+  readOnly: boolean;
+  locked: boolean;
+  readBlocked: boolean;
+  working: boolean;
+  refreshFailed: boolean;
+  locale: string;
+  personName: (
+    person:
+      | {
+          englishName: string;
+          username?: string | null;
+          user?: { username?: string | null } | null;
+          owner?: { username?: string | null } | null;
+        }
+      | undefined,
+    missingId?: string,
+  ) => string;
+  isReviewBlocked: (key: string) => boolean;
+  onEdit: (pairing: PairingRow) => void;
+  onRetryRoom: (pairing: PairingRow) => void;
+  onDelete: (pairing: PairingRow) => void;
+}) {
+  const t = useTranslations();
+  const a = useTranslations("roomAllocation");
+  const todayKey = programDateKey(new Date(), DEFAULT_TIME_ZONE);
+  return (
+    <div className="card overflow-hidden">
+      <SummaryTable label={t("admin.pairings.title")}>
+        <thead>
+          <tr>
+            <SortHeader sort={sort} sortKey="tutor">
+              {t("admin.pairings.colTutor")}
+            </SortHeader>
+            <SortHeader sort={sort} sortKey="subject">
+              {t("admin.pairings.colSubject")}
+            </SortHeader>
+            <SortHeader sort={sort} sortKey="when">
+              {t("admin.pairings.colWhen")}
+            </SortHeader>
+            <SortHeader sort={sort} sortKey="room">
+              {t("admin.pairings.colRoom")}
+            </SortHeader>
+            <SortHeader
+              sort={sort}
+              sortKey="tutees"
+              className="whitespace-nowrap"
+            >
+              {t("admin.pairings.colTutees")}
+            </SortHeader>
+            <th scope="col" className="table-actions-heading">
+              {t("tablePatterns.actions")}
+            </th>
+          </tr>
+        </thead>
+        {sortedEntries.map((entry) => (
+          <tbody
+            key={entry.id}
+            data-pairing-group={entry.groupId ?? undefined}
+            className="border-b border-slate-100 last:border-b-0"
+          >
+            {/* Keep saved members adjacent, but repeat each member's own facts
+                  so its trailing actions always have a complete row context. */}
+            {entry.pairings.map((p) => {
+              const groupEntry = groupByPairingId.get(p.id);
+              return (
                 <tr
                   key={p.id}
                   id={p.id}
@@ -1609,8 +1760,7 @@ export default function PairingsPage() {
                     {pairingScheduleText(p, t("scheduling.awaiting"), locale)}
                     {p.scheduleConfirmed &&
                       p.scheduleEffectiveFrom &&
-                      p.scheduleEffectiveFrom >
-                        programDateKey(new Date(), DEFAULT_TIME_ZONE) && (
+                      p.scheduleEffectiveFrom > todayKey && (
                         <span className="mt-0.5 block text-xs text-slate-600">
                           {t("scheduling.takesEffectOn", {
                             date: formatCalendarDate(
@@ -1641,17 +1791,178 @@ export default function PairingsPage() {
                       "—"
                     )}
                   </td>
-                  {renderPairingActions(p)}
+                  <TableActions>
+                    <TableDetails title={`${personName(p.tutor)} · ${p.subject}`}>
+                      {groupEntry &&
+                        (() => {
+                          const roster = [
+                            ...new Map(
+                              groupEntry.pairings.flatMap((member) =>
+                                member.tutees.map(
+                                  (student) =>
+                                    [student.tuteeId, student] as const,
+                                ),
+                              ),
+                            ).values(),
+                          ];
+                          return (
+                            <section className="space-y-3 rounded-lg border border-slate-200 p-3">
+                              <h3 className="font-semibold break-all">
+                                {t("pairingGroups.reference", {
+                                  id: groupEntry.groupId!,
+                                })}
+                              </h3>
+                              <p>
+                                {t(
+                                  `pairingGroups.status.${groupEntry.groupStatus ?? "needsRepair"}`,
+                                )}
+                              </p>
+                              {groupEntry.groupStatus === "needsRepair" && (
+                                <InlineNotice tone="warning">
+                                  {t("pairingGroups.needsRepair")}
+                                </InlineNotice>
+                              )}
+                              <dl className="space-y-2 text-sm">
+                                <div>
+                                  <dt className="label">
+                                    {t("pairingGroups.primary")}
+                                  </dt>
+                                  <dd>{groupEntry.primary.subject}</dd>
+                                </div>
+                                <div>
+                                  <dt className="label">
+                                    {t("pairingGroups.members")}
+                                  </dt>
+                                  <dd>
+                                    {[
+                                      ...new Set(
+                                        groupEntry.pairings.map(
+                                          (member) => member.subject,
+                                        ),
+                                      ),
+                                    ].join(" + ")}
+                                  </dd>
+                                </div>
+                              </dl>
+                              <h4 className="font-medium">
+                                {t("pairingGroups.combinedRoster")}
+                              </h4>
+                              <ul className="space-y-2 text-sm">
+                                {roster.map((student) => (
+                                  <li key={student.tuteeId}>
+                                    <p>{personName(student.tutee)}</p>
+                                    <p className="muted">
+                                      {groupEntry.pairings
+                                        .filter((member) =>
+                                          member.tutees.some(
+                                            (item) =>
+                                              item.tuteeId === student.tuteeId,
+                                          ),
+                                        )
+                                        .map((member) => member.subject)
+                                        .filter(
+                                          (subject, index, all) =>
+                                            all.indexOf(subject) === index,
+                                        )
+                                        .join(", ")}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            </section>
+                          );
+                        })()}
+                      <dl className="space-y-3">
+                        <div>
+                          <dt className="label">{t("admin.pairings.colWhen")}</dt>
+                          <dd>
+                            {pairingScheduleText(
+                              p,
+                              t("scheduling.awaiting"),
+                              locale,
+                            )}
+                            {p.scheduleConfirmed &&
+                              p.scheduleEffectiveFrom &&
+                              p.scheduleEffectiveFrom > todayKey && (
+                                <span className="mt-0.5 block text-xs text-slate-600">
+                                  {t("scheduling.takesEffectOn", {
+                                    date: formatCalendarDate(
+                                      p.scheduleEffectiveFrom,
+                                      locale,
+                                    ),
+                                  })}
+                                </span>
+                              )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="label">{t("admin.pairings.colSlot")}</dt>
+                          <dd>{p.timeSlot?.label ?? "—"}</dd>
+                        </div>
+                        <div>
+                          <dt className="label">{t("admin.pairings.colRoom")}</dt>
+                          <dd>
+                            <RoomAllocationStatus pairing={p} />
+                          </dd>
+                        </div>
+                      </dl>
+                      <h3 className="font-semibold">
+                        {t("admin.pairings.colTutees")}
+                      </h3>
+                      <ul className="list-inside list-disc">
+                        {p.tutees.map((student) => (
+                          <li key={student.tuteeId}>
+                            {personName(student.tutee)}
+                          </li>
+                        ))}
+                      </ul>
+                    </TableDetails>
+                    {!readOnly && (
+                      <>
+                        <TableAction
+                          aria-label={`${t("admin.pairings.edit")}: ${personName(p.tutor)} · ${p.subject}`}
+                          disabled={locked}
+                          onClick={() => onEdit(p)}
+                        >
+                          {t("admin.pairings.edit")}
+                        </TableAction>
+                        {p.roomNeedsAssignment && (
+                          <TableAction
+                            disabled={
+                              readBlocked ||
+                              working ||
+                              refreshFailed ||
+                              isReviewBlocked("room:" + p.id)
+                            }
+                            onClick={() => onRetryRoom(p)}
+                          >
+                            {a("retryAllocation")}
+                          </TableAction>
+                        )}
+                        <TableAction
+                          variant="danger"
+                          disabled={
+                            readBlocked ||
+                            isReviewBlocked(p.id) ||
+                            working ||
+                            refreshFailed
+                          }
+                          onClick={() => onDelete(p)}
+                        >
+                          {t("admin.pairings.delete")}
+                        </TableAction>
+                      </>
+                    )}
+                  </TableActions>
                 </tr>
-              ))}
-            </tbody>
-          ))}
-        </SummaryTable>
-      </div>
-      {!readOnly && review.dialog}
+              );
+            })}
+          </tbody>
+        ))}
+      </SummaryTable>
     </div>
   );
-}
+});
 
 function Select({
   label,

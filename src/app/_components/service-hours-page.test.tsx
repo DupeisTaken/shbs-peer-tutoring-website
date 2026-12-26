@@ -19,6 +19,7 @@ import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 import ServiceHoursPage from "../(admin)/admin/service-hours/(roster)/page";
 import { SessionViewProvider } from "./session-view-state";
+import * as serviceHoursView from "~/lib/service-hours-view";
 import type { ServiceHoursRow } from "~/lib/service-hours-view";
 import { createQueryClient } from "~/trpc/query-client";
 
@@ -438,5 +439,25 @@ it("retains filters and totals through refresh failure, but conceals them and cl
       }).value,
     ).toBe(""),
   );
+  vi.restoreAllMocks();
+});
+
+it("avoids duplicate roster selection on panel switches and computes selection once per settled search edit", () => {
+  const selectSpy = vi.spyOn(serviceHoursView, "selectServiceHoursRows");
+  render(show("en"));
+  const afterInitial = selectSpy.mock.calls.length;
+
+  // Switching between Summary and Breakdown must not re-filter/re-sort rows.
+  fireEvent.click(
+    screen.getByRole("tab", { name: en.admin.summary.viewBreakdown }),
+  );
+  expect(selectSpy.mock.calls.length).toBe(afterInitial);
+
+  // One settled search edit runs selection once (no duplicate urgent+deferred pass).
+  fireEvent.change(
+    screen.getByRole("searchbox", { name: en.admin.summary.searchLabel }),
+    { target: { value: "Same" } },
+  );
+  expect(selectSpy.mock.calls.length).toBe(afterInitial + 1);
   vi.restoreAllMocks();
 });

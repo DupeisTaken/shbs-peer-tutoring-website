@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslations } from "next-intl";
 import { TUTOR_ACCESS_REVOKED_PROMOTION_MESSAGE } from "~/lib/tutor-promotion";
 import { localizedLegacySignupDeclineError } from "~/lib/legacy-signup-decline-error";
@@ -23,7 +24,13 @@ export { NotificationViewport };
 type Result = { kind: "success" | "error"; message?: string; id: number };
 
 /** Only settled mutation results enter this live region; both saved and error popups auto-fade when done (pausing on hover/focus). */
-export function SaveNotifications() {
+export function SaveNotifications({
+  portalTarget = null,
+}: {
+  /** Optional portal container; keeping the owner mounted while changing this
+   * target preserves active error/save state across viewport replacement. */
+  portalTarget?: Element | null;
+} = {}) {
   const t = useTranslations("saveNotifications");
   const academics = useTranslations("academics");
   const applicationIdentity = useTranslations("applicationIdentity");
@@ -175,7 +182,7 @@ export function SaveNotifications() {
     };
   }, []);
 
-  return results.map((result) =>
+  const cards = results.map((result) =>
     result.kind === "error" ? (
       <ToastCard
         key={result.id}
@@ -214,4 +221,5 @@ export function SaveNotifications() {
       </ToastCard>
     ),
   );
+  return portalTarget ? createPortal(cards, portalTarget) : cards;
 }

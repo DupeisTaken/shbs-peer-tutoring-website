@@ -11,7 +11,8 @@ import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
 
-import { canSubmitCardAppeal, Pager } from "./student-portal";
+import { canSubmitCardAppeal } from "./student-portal";
+import { Pager } from "./ui/pager";
 
 afterEach(cleanup);
 

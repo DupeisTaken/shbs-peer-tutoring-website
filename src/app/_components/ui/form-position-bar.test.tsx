@@ -984,3 +984,157 @@ it("tracks #admin-content pane scroll, pane invalid-label clearance, and ResizeO
   expect(paneScrollTo).toHaveBeenCalledWith({ top: 490, behavior: "instant" });
   expect(document.activeElement).toBe(document.getElementById("admin-input"));
 });
+
+it("updates invalid counts when ancestor fieldset/wrapper disabled, hidden, or inert attributes change without resize", async () => {
+  function AncestorHarness({
+    disabled = false,
+    hidden = false,
+    inert = false,
+  }: {
+    disabled?: boolean;
+    hidden?: boolean;
+    inert?: boolean;
+  }) {
+    const formRef = useRef<HTMLFormElement>(null);
+    return (
+      <div hidden={hidden} inert={inert || undefined}>
+        <fieldset disabled={disabled}>
+          <form ref={formRef}>
+            <FormPositionBar
+              formRef={formRef}
+              sections={[
+                { id: "anc-a", label: "Section A" },
+                { id: "anc-b", label: "Section B" },
+              ]}
+            />
+            <section id="anc-a">
+              <input aria-label="Field A" aria-invalid="true" />
+            </section>
+            <section id="anc-b">
+              <input aria-label="Field B" />
+            </section>
+          </form>
+        </fieldset>
+      </div>
+    );
+  }
+
+  const { container, rerender } = render(<AncestorHarness />);
+  const waypointA = () =>
+    container.querySelector('[data-form-waypoint="anc-a"]')!;
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+
+  // Disabling an enclosing fieldset clears invalid count without a resize.
+  rerender(<AncestorHarness disabled />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  flushFrames();
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("0");
+
+  // Re-enabling restores invalid count.
+  rerender(<AncestorHarness disabled={false} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  flushFrames();
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+
+  // Hiding an ancestor wrapper clears invalid count.
+  rerender(<AncestorHarness hidden />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  flushFrames();
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("0");
+
+  // Unhiding restores, then inert clears without resize.
+  rerender(<AncestorHarness hidden={false} />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  flushFrames();
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+
+  rerender(<AncestorHarness inert />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  flushFrames();
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("0");
+
+  // Un-inerting restores count, then toggling `inert` / `hidden` on `document.documentElement`
+  // (`<html>`) updates invalid counts without resize.
+  rerender(<AncestorHarness />);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  flushFrames();
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+
+  try {
+    document.documentElement.setAttribute("inert", "");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    flushFrames();
+    expect(waypointA().getAttribute("data-invalid-count")).toBe("0");
+
+    document.documentElement.removeAttribute("inert");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    flushFrames();
+    expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+
+    document.documentElement.setAttribute("hidden", "");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    flushFrames();
+    expect(waypointA().getAttribute("data-invalid-count")).toBe("0");
+  } finally {
+    document.documentElement.removeAttribute("inert");
+    document.documentElement.removeAttribute("hidden");
+  }
+});
+
+it("updates invalid counts on documentElement inert transitions even when observing document.body", async () => {
+  const { container } = render(
+    <div>
+      <FormPositionBar
+        sections={[
+          { id: "doc-a", label: "Doc A" },
+          { id: "doc-b", label: "Doc B" },
+        ]}
+      />
+      <section id="doc-a">
+        <input aria-label="Doc Field A" aria-invalid="true" />
+      </section>
+      <section id="doc-b">
+        <input aria-label="Doc Field B" />
+      </section>
+    </div>,
+  );
+  const waypointA = () =>
+    container.querySelector('[data-form-waypoint="doc-a"]')!;
+  expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+
+  try {
+    document.documentElement.setAttribute("inert", "");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    flushFrames();
+    expect(waypointA().getAttribute("data-invalid-count")).toBe("0");
+
+    document.documentElement.removeAttribute("inert");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    flushFrames();
+    expect(waypointA().getAttribute("data-invalid-count")).toBe("1");
+  } finally {
+    document.documentElement.removeAttribute("inert");
+  }
+});

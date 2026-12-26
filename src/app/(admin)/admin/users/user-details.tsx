@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useState,
@@ -109,13 +110,15 @@ export function UserDetailsHost({
       opening.onOpenChange?.(false);
     };
   }, [opening, onOpenChange]);
+  const openDetails = useCallback(
+    (next: DetailsOpening) => {
+      if (!readOnly && !accessDenied)
+        setOpening((current) => current ?? next);
+    },
+    [readOnly, accessDenied],
+  );
   return (
-    <DetailsHost.Provider
-      value={(next) => {
-        if (!readOnly && !accessDenied)
-          setOpening((current) => current ?? next);
-      }}
-    >
+    <DetailsHost.Provider value={openDetails}>
       {children}
       {opening && (
         <ProfileDialog

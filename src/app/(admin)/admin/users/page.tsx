@@ -23,7 +23,16 @@ import {
 import { participantNameLabel } from "~/app/_components/participant-name";
 
 import { accountMembership } from "~/lib/account-membership";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 import { useQueryClient } from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
@@ -65,13 +74,15 @@ import {
 } from "~/app/_components/multi-filter";
 import {
   emptyUserFilters,
+  indexUserFilterRow,
   isTutorStatusApplicable,
-  matchesUserFilters,
+  matchesIndexedUserFilters,
   normalizeUserFilters,
   type UserFilters,
 } from "~/lib/user-filters";
-import { api } from "~/trpc/react";
-import { SortHeader, compare } from "~/app/_components/sortable";
+import { normalizeSearchText } from "~/lib/person-search";
+import { api, type RouterOutputs } from "~/trpc/react";
+import { SortHeader, compare, type Sort } from "~/app/_components/sortable";
 import { useDialog } from "~/app/_components/confirm-dialog";
 import {
   SummaryTable,
@@ -168,11 +179,19 @@ export default function UsersPage() {
   const tutorProfiles = api.admin.tutors.useQuery(undefined, {
     enabled: !!editingTutorId,
   });
-  const editingTutor = tutorProfiles.data?.find(
-    (row) => row.id === editingTutorId,
+  const editingTutor = useMemo(
+    () =>
+      editingTutorId
+        ? tutorProfiles.data?.find((row) => row.id === editingTutorId)
+        : undefined,
+    [tutorProfiles.data, editingTutorId],
   );
-  const editingProfile = accounts.data?.rows.find(
-    (row) => row.userId === editingProfileId,
+  const editingProfile = useMemo(
+    () =>
+      editingProfileId
+        ? accounts.data?.rows.find((row) => row.userId === editingProfileId)
+        : undefined,
+    [accounts.data?.rows, editingProfileId],
   );
   // Designed prompt dialog (replaces native window.prompt for the suspension reason).
   const { promptText, dialog } = useDialog();
@@ -243,17 +262,20 @@ export default function UsersPage() {
   const suspendRefreshFailedRef = useRef(false);
   const suspendRefreshInFlight = useRef(false);
   const suspendSubmitting = useRef(false);
-  const refreshUsers = () =>
-    settleRefreshes([
-      () => invalidateAndReport(utils.admin.accounts),
-      () => invalidateAndReport(utils.admin.appeals),
-      ...(utils.admin.navQueueCounts
-        ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
-        : []),
-      ...(utils.admin.activitySummary
-        ? [() => invalidateAndReport(utils.admin.activitySummary)]
-        : []),
-    ]);
+  const refreshUsers = useCallback(
+    () =>
+      settleRefreshes([
+        () => invalidateAndReport(utils.admin.accounts),
+        () => invalidateAndReport(utils.admin.appeals),
+        ...(utils.admin.navQueueCounts
+          ? [() => invalidateAndReport(utils.admin.navQueueCounts)]
+          : []),
+        ...(utils.admin.activitySummary
+          ? [() => invalidateAndReport(utils.admin.activitySummary)]
+          : []),
+      ]),
+    [utils],
+  );
   const refreshSuspended = async () => {
     if (suspendRefreshInFlight.current) return false;
     suspendRefreshInFlight.current = true;
@@ -272,6 +294,16 @@ export default function UsersPage() {
       setSuspendRefreshing(false);
     }
   };
+  const suspendUser = api.admin.suspendUser.useMutation({
+    onSuccess: refreshSuspended,
+    onSettled: () => {
+      suspendSubmitting.current = false;
+    },
+  });
+  const reinstateUser = api.admin.reinstateUser.useMutation();
+  const { mutate: suspendMutate, isPending: suspendIsPending } = suspendUser;
+  const { mutateAsync: reinstateMutateAsync, reset: reinstateReset } =
+    reinstateUser;
   const recoverUsersRefresh = async () => {
     const ok = await refreshSuspended();
     if (ok) {
@@ -283,13 +315,6 @@ export default function UsersPage() {
       }
     }
   };
-  const suspendUser = api.admin.suspendUser.useMutation({
-    onSuccess: refreshSuspended,
-    onSettled: () => {
-      suspendSubmitting.current = false;
-    },
-  });
-  const reinstateUser = api.admin.reinstateUser.useMutation();
   const decideAppeal = api.admin.decideAppeal.useMutation({
     onSuccess: async (result, input) => {
       // One account-wide decision can resolve historical duplicate rows. Retain
@@ -388,7 +413,14 @@ export default function UsersPage() {
       setAppealRefreshing(false);
     }
   };
-  const latestAppeal = appeals.data?.find((row) => row.id === appealReview?.id);
+  const appealReviewId = appealReview?.id ?? null;
+  const latestAppeal = useMemo(
+    () =>
+      appealReviewId
+        ? appeals.data?.find((row) => row.id === appealReviewId)
+        : undefined,
+    [appeals.data, appealReviewId],
+  );
   const hasReviewVersion =
     !!appealReview?.restriction &&
     Number.isSafeInteger(appealReview.restriction.authorityRevision) &&
@@ -420,18 +452,24 @@ export default function UsersPage() {
         emailed: data.emailed,
       }),
   });
-  const openSendSetupReview = (tutorId: string) =>
-    actionReview.open({
-      key: `send-setup:${tutorId}`,
-      title: t("admin.interventions.confirmSendSetupTitle"),
-      description: t("admin.interventions.confirmSendSetup"),
-      confirmLabel: t("admin.tutors.account.sendSetup"),
-      confirmVariant: "primary",
-      tone: "warning",
-      repeatAfterRefresh: true,
-      commit: () => sendSetup.mutateAsync({ tutorId }),
-      refresh: () => invalidateAndReport(utils.admin.accounts),
-    });
+  const { open: openActionReview, blocked: isActionBlocked } = actionReview;
+  const sendSetupMutateAsync = sendSetup.mutateAsync;
+  const assignUsernameMutateAsync = assignUsername.mutateAsync;
+  const openSendSetupReview = useCallback(
+    (tutorId: string) =>
+      openActionReview({
+        key: `send-setup:${tutorId}`,
+        title: t("admin.interventions.confirmSendSetupTitle"),
+        description: t("admin.interventions.confirmSendSetup"),
+        confirmLabel: t("admin.tutors.account.sendSetup"),
+        confirmVariant: "primary",
+        tone: "warning",
+        repeatAfterRefresh: true,
+        commit: () => sendSetupMutateAsync({ tutorId }),
+        refresh: () => invalidateAndReport(utils.admin.accounts),
+      }),
+    [openActionReview, sendSetupMutateAsync, t, utils],
+  );
   const [setupInfo, setSetupInfo] = useState<{
     tutorId: string;
     emailed: boolean;
@@ -454,6 +492,18 @@ export default function UsersPage() {
     "name",
     !directoryDenied,
   );
+  const sortToggleRef = useRef(sort.toggle);
+  useLayoutEffect(() => {
+    sortToggleRef.current = sort.toggle;
+  }, [sort.toggle]);
+  const stableSortToggle = useCallback(
+    (key: string) => sortToggleRef.current(key),
+    [],
+  );
+  const stableSort = useMemo<Sort>(
+    () => ({ key: sort.key, dir: sort.dir, toggle: stableSortToggle }),
+    [sort.key, sort.dir, stableSortToggle],
+  );
 
   // Replace cross-session localStorage without migration. Editors, passwords,
   // appeal reviews and selected targets never enter the flat view allowlist.
@@ -464,7 +514,23 @@ export default function UsersPage() {
     enabled: !directoryDenied,
     restoreReady: accounts.data !== undefined,
   });
-  const filters = useMemo(() => userDirectoryFilters(view), [view]);
+  // Derive stable filter criteria from non-search fields only so typing in
+  // search does not recreate filters and re-run directory filtering on the urgent commit.
+  const filtersKey = JSON.stringify({
+    roleInclude: view.roleInclude,
+    roleExclude: view.roleExclude,
+    statusInclude: view.statusInclude,
+    statusExclude: view.statusExclude,
+    accountInclude: view.accountInclude,
+    accountExclude: view.accountExclude,
+    showPastTutors: view.showPastTutors,
+    showUnverified: view.showUnverified,
+    search: "",
+  });
+  const filters = useMemo(
+    () => userDirectoryFilters(JSON.parse(filtersKey) as UserDirectoryView),
+    [filtersKey],
+  );
   const search = view.search;
   const setSearch = (search: string) =>
     setView((previous) => ({ ...previous, search }));
@@ -487,9 +553,11 @@ export default function UsersPage() {
       ),
     [accounts.data, deletedIds],
   );
-  const scopedRows = directoryRows.filter((row) =>
-    matchesUserFilters(row, filters),
+  const indexedDirectoryRows = useMemo(
+    () => directoryRows.map(indexUserFilterRow),
+    [directoryRows],
   );
+  const deferredSearch = useDeferredValue(search);
   const linkedTutor = linkedTutorId
     ? directoryRows
         .flatMap((row) => row.tutorDestinations)
@@ -566,13 +634,18 @@ export default function UsersPage() {
     hasLinkedTutor,
   ]);
   const rows = useMemo(() => {
-    const data = directoryRows;
+    const needle = normalizeSearchText(deferredSearch);
     // Filtering changes only browsing; the route owns already-open details.
-    const filtered = data.filter((u) => matchesUserFilters(u, filters, search));
+    const filtered: DirectoryAccountRow[] = [];
+    for (const entry of indexedDirectoryRows) {
+      if (matchesIndexedUserFilters(entry, filters, needle)) {
+        filtered.push(entry.row);
+      }
+    }
     if (sort.dir === "none") return filtered;
     const dir = sort.dir === "asc" ? 1 : -1;
     const compareText = (a: string, b: string) => compare(a, b, locale);
-    return [...filtered].sort((a, b) => {
+    return filtered.sort((a, b) => {
       switch (sort.key) {
         case "account":
           return compareText(a.account, b.account) * dir;
@@ -583,7 +656,151 @@ export default function UsersPage() {
           return compareText(a.name, b.name) * dir;
       }
     });
-  }, [locale, directoryRows, sort.key, sort.dir, filters, search]);
+  }, [locale, indexedDirectoryRows, sort.key, sort.dir, filters, deferredSearch]);
+  const hasScopedRows = useMemo(
+    () =>
+      !linkedTutorId &&
+      deferredSearch.trim().length > 0 &&
+      rows.length === 0 &&
+      indexedDirectoryRows.some((entry) =>
+        matchesIndexedUserFilters(entry, filters),
+      ),
+    [linkedTutorId, deferredSearch, rows.length, indexedDirectoryRows, filters],
+  );
+  const handleReinstate = useCallback(
+    (u: DirectoryAccountRow) => {
+      if (suspendRefreshInFlight.current || suspendRefreshFailedRef.current)
+        return;
+      const userId = u.userId;
+      const expectedProfileVersion = u.profileVersion;
+      if (!userId) return;
+      reinstateReset?.();
+      openActionReview({
+        key: `reinstate:${userId}`,
+        title: t("admin.interventions.confirmReinstateUserTitle"),
+        description: t("admin.interventions.confirmReinstateUser"),
+        confirmLabel: isAdminTier
+          ? t("admin.users.reinstate")
+          : t("approvals.requestAdmin"),
+        confirmVariant: "primary",
+        tone: "warning",
+        confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+        reason: {
+          label: t("actionReview.reasonLabel"),
+          placeholder: t("actionReview.reasonPlaceholder"),
+          required: true,
+        },
+        approvalId: queuedApprovalId,
+        repeatAfterRefresh: true,
+        commit: (reason) =>
+          reinstateMutateAsync({
+            userId,
+            reason,
+            ...(typeof expectedProfileVersion === "number"
+              ? { expectedProfileVersion }
+              : {}),
+          }),
+        refresh: refreshUsers,
+      });
+    },
+    [
+      openActionReview,
+      reinstateReset,
+      reinstateMutateAsync,
+      refreshUsers,
+      isAdminTier,
+      t,
+    ],
+  );
+  const handleSuspend = useCallback(
+    async (u: DirectoryAccountRow) => {
+      if (
+        suspendSubmitting.current ||
+        suspendIsPending ||
+        suspendRefreshInFlight.current ||
+        suspendRefreshFailedRef.current
+      )
+        return;
+      // Capture target identity and version before opening the dialog so a
+      // background refetch cannot silently bump expectedProfileVersion.
+      const userId = u.userId;
+      const expectedProfileVersion = u.profileVersion;
+      if (!userId) return;
+      const reason = await promptText({
+        title: t("admin.users.suspendTitle"),
+        reasonLabel: t("admin.users.suspendPrompt"),
+        confirmLabel: t("admin.users.suspend"),
+        cancelLabel: t("common.cancel"),
+        danger: true,
+        required: true,
+        confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
+      });
+      if (
+        reason === null ||
+        suspendSubmitting.current ||
+        suspendRefreshInFlight.current ||
+        suspendRefreshFailedRef.current
+      )
+        return;
+      const trimmed = reason.trim();
+      if (!trimmed) return;
+      suspendSubmitting.current = true;
+      suspendMutate({
+        userId,
+        reason: trimmed,
+        ...(typeof expectedProfileVersion === "number"
+          ? { expectedProfileVersion }
+          : {}),
+      });
+    },
+    [promptText, suspendIsPending, suspendMutate, t],
+  );
+  const handleAssignUsername = useCallback(
+    (u: DirectoryAccountRow) => {
+      const userId = u.userId;
+      if (!userId) return;
+      openActionReview({
+        key: `username:${userId}`,
+        title: t("identityUsername.assignTitle", {
+          name: participantNameLabel(
+            u.name,
+            u.username,
+            t("participantNames.unnamed"),
+          ),
+        }),
+        description: t("identityUsername.assignHelp"),
+        confirmLabel: t("identityUsername.assign"),
+        confirmVariant: "primary",
+        tone: "warning",
+        approvalId: queuedApprovalId,
+        commit: () =>
+          assignUsernameMutateAsync({
+            userIds: [userId],
+          }),
+        refresh: () =>
+          settleRefreshes([
+            () => invalidateAndReport(utils.admin.accounts),
+            () => invalidateAndReport(utils.account.me),
+          ]),
+      });
+    },
+    [openActionReview, assignUsernameMutateAsync, t, utils],
+  );
+  const handleDeleteUser = useCallback(
+    (u: DirectoryAccountRow) => {
+      const userId = u.userId;
+      if (!userId) return;
+      setDeleteTarget({
+        id: userId,
+        name: participantNameLabel(
+          u.name,
+          u.username,
+          t("participantNames.unnamed"),
+        ),
+      });
+    },
+    [t],
+  );
 
   const content = directoryDenied ? (
     <div className="space-y-6">
@@ -824,14 +1041,11 @@ export default function UsersPage() {
                   </Button>
                 </div>
               </div>
-              {!linkedTutorId &&
-                search.trim() &&
-                rows.length === 0 &&
-                scopedRows.length > 0 && (
-                  <p role="status" className="muted">
-                    {t("rosterSearch.noMatches")}
-                  </p>
-                )}
+              {hasScopedRows && (
+                <p role="status" className="muted">
+                  {t("rosterSearch.noMatches")}
+                </p>
+              )}
             </section>
 
             <div className="relative flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
@@ -1501,311 +1715,33 @@ export default function UsersPage() {
       </div>
       {/* Hash navigation hides browsing. The route-owned details portal stays
           available, and source reveal waits for it to release focus. */}
-      <div className="card" hidden={!!linkedTutorId}>
-        <SummaryTable label={t("admin.users.title")}>
-          <thead>
-            <tr>
-              <SortHeader sort={sort} sortKey="name">
-                {t("admin.users.columns.user")}
-              </SortHeader>
-              <SortHeader sort={sort} sortKey="account">
-                {t("usersDirectory.loginSetup")}
-              </SortHeader>
-              <SortHeader sort={sort} sortKey="role">
-                {t("usersDirectory.rolesParticipation")}
-              </SortHeader>
-              <th className="table-actions-heading">
-                {t("tablePatterns.actions")}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((u) => {
-              const key =
-                u.personId ??
-                u.userId ??
-                (u.tutorId ? `tutor-${u.tutorId}` : `tutee-${u.tuteeId}`);
-              return (
-                <tr
-                  key={key}
-                  id={
-                    !linkedTutorId && u.tutorId
-                      ? tutorDirectoryAnchor(u.tutorId)
-                      : undefined
-                  }
-                >
-                  {/* Identity contains names and the handle; all row actions live in the last column. */}
-                  <td>
-                    <div className="leading-tight">
-                      <p className="font-medium text-slate-900">
-                        {nameFor(u.name, u.username)}
-                      </p>
-                      {/* Omit the handle line when unassigned so single-line names stay vertically centered with row badges. */}
-                      {(u.username ?? u.tutor?.username) && (
-                        <p className="muted text-xs">
-                          @{u.username ?? u.tutor?.username}
-                        </p>
-                      )}
-                      {u.identityReviewRequired && (
-                        <p className="mt-1 text-xs text-amber-800">
-                          {t("combineRecords.reviewRequired")}
-                        </p>
-                      )}
-                    </div>
-                  </td>
-
-                  <td className="max-w-56 min-w-32">
-                    <LoginSetup account={u.account} suspended={u.suspended} />
-                  </td>
-                  {/* Measured 68px mobile columns fragmented Chinese role labels.
-                      Keep readable columns inside the existing local scroll region. */}
-                  <td className="max-w-56 min-w-40">
-                    <MembershipBadges membership={accountMembership(u)} />
-                  </td>
-
-                  {/* Contact/profile actions stay available to permitted staff. Only deletion is head-only. */}
-                  <TableActions>
-                    <UserDetails row={u} />
-                    {/* Registered accounts recover access themselves; only unfinished tutor logins are provisioned. */}
-                    {!readOnly &&
-                      u.tutorId &&
-                      (u.account === "setup" ||
-                        (u.account === "none" && isAdminTier)) && (
-                        <TableAction
-                          disabled={
-                            !u.tutorHasEmail ||
-                            sendSetup.isPending ||
-                            actionReview.blocked(`send-setup:${u.tutorId}`)
-                          }
-                          title={
-                            !u.tutorHasEmail
-                              ? t("admin.tutors.account.needEmail")
-                              : undefined
-                          }
-                          onClick={() =>
-                            u.tutorId && openSendSetupReview(u.tutorId)
-                          }
-                        >
-                          {t("admin.tutors.account.sendSetup")}
-                        </TableAction>
-                      )}
-                    {!readOnly &&
-                      u.tutorId &&
-                      u.account === "none" &&
-                      !isAdminTier && (
-                        <span className="muted max-w-56 text-xs">
-                          {t("usersDirectory.setupHeadRequired")}
-                        </span>
-                      )}
-                    {!readOnly &&
-                      !u.tutorId &&
-                      u.role === "VIEWER" &&
-                      u.userId &&
-                      !u.isSelf &&
-                      (u.suspended ? (
-                        <TableAction
-                          disabled={
-                            reinstateUser.isPending ||
-                            suspendRefreshing ||
-                            suspendRefreshFailed ||
-                            actionReview.blocked(`reinstate:${u.userId}`)
-                          }
-                          onClick={() => {
-                            if (
-                              suspendRefreshInFlight.current ||
-                              suspendRefreshFailedRef.current
-                            )
-                              return;
-                            const userId = u.userId;
-                            const expectedProfileVersion = u.profileVersion;
-                            if (!userId) return;
-                            reinstateUser.reset?.();
-                            actionReview.open({
-                              key: `reinstate:${userId}`,
-                              title: t(
-                                "admin.interventions.confirmReinstateUserTitle",
-                              ),
-                              description: t(
-                                "admin.interventions.confirmReinstateUser",
-                              ),
-                              confirmLabel: isAdminTier
-                                ? t("admin.users.reinstate")
-                                : t("approvals.requestAdmin"),
-                              confirmVariant: "primary",
-                              tone: "warning",
-                              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
-                              reason: {
-                                label: t("actionReview.reasonLabel"),
-                                placeholder: t(
-                                  "actionReview.reasonPlaceholder",
-                                ),
-                                required: true,
-                              },
-                              approvalId: queuedApprovalId,
-                              repeatAfterRefresh: true,
-                              commit: (reason) =>
-                                reinstateUser.mutateAsync({
-                                  userId,
-                                  reason,
-                                  ...(typeof expectedProfileVersion === "number"
-                                    ? { expectedProfileVersion }
-                                    : {}),
-                                }),
-                              refresh: refreshUsers,
-                            });
-                          }}
-                        >
-                          {isAdminTier
-                            ? t("admin.users.reinstate")
-                            : t("approvals.requestAdmin")}
-                        </TableAction>
-                      ) : (
-                        <TableAction
-                          variant="danger"
-                          disabled={
-                            suspendUser.isPending ||
-                            suspendRefreshing ||
-                            suspendRefreshFailed
-                          }
-                          onClick={async () => {
-                            if (
-                              suspendSubmitting.current ||
-                              suspendUser.isPending ||
-                              suspendRefreshInFlight.current ||
-                              suspendRefreshFailedRef.current
-                            )
-                              return;
-                            // Capture target identity and version before opening the dialog so a
-                            // background refetch cannot silently bump expectedProfileVersion.
-                            const userId = u.userId;
-                            const expectedProfileVersion = u.profileVersion;
-                            if (!userId) return;
-                            const reason = await promptText({
-                              title: t("admin.users.suspendTitle"),
-                              reasonLabel: t("admin.users.suspendPrompt"),
-                              confirmLabel: t("admin.users.suspend"),
-                              cancelLabel: t("common.cancel"),
-                              danger: true,
-                              required: true,
-                              confirmDelayMs: INTERVENTION_REVIEW_DELAY_MS,
-                            });
-                            if (
-                              reason === null ||
-                              suspendSubmitting.current ||
-                              suspendRefreshInFlight.current ||
-                              suspendRefreshFailedRef.current
-                            )
-                              return;
-                            const trimmed = reason.trim();
-                            if (!trimmed) return;
-                            suspendSubmitting.current = true;
-                            suspendUser.mutate({
-                              userId,
-                              reason: trimmed,
-                              ...(typeof expectedProfileVersion === "number"
-                                ? { expectedProfileVersion }
-                                : {}),
-                            });
-                          }}
-                        >
-                          {t("admin.users.suspend")}
-                        </TableAction>
-                      ))}
-                    {canEditProfiles && u.userId && (
-                      <TableAction
-                        onClick={() => setEditingProfileId(u.userId)}
-                      >
-                        {t("accountProfile.editProfile")}
-                      </TableAction>
-                    )}
-                    {canEditProfiles && !u.userId && u.tutorId && (
-                      <TableAction onClick={() => setEditingTutorId(u.tutorId)}>
-                        {t("accountProfile.editProfile")}
-                      </TableAction>
-                    )}
-                    {canEditProfiles &&
-                      !u.userId &&
-                      !u.tutorId &&
-                      u.tuteeId && (
-                        <TableAction
-                          onClick={() => setEditingTuteeId(u.tuteeId)}
-                        >
-                          {t("accountProfile.editProfile")}
-                        </TableAction>
-                      )}
-                    {isAdminTier &&
-                      u.userId &&
-                      u.role === "STUDENT" &&
-                      u.emailVerifiedAt &&
-                      !u.username && (
-                        <TableAction
-                          disabled={
-                            assignUsername.isPending ||
-                            actionReview.blocked(`username:${u.userId}`)
-                          }
-                          onClick={() => {
-                            const userId = u.userId;
-                            if (!userId) return;
-                            actionReview.open({
-                              key: `username:${userId}`,
-                              title: t("identityUsername.assignTitle", {
-                                name: nameFor(u.name, u.username),
-                              }),
-                              description: t("identityUsername.assignHelp"),
-                              confirmLabel: t("identityUsername.assign"),
-                              confirmVariant: "primary",
-                              tone: "warning",
-                              approvalId: queuedApprovalId,
-                              commit: () =>
-                                assignUsername.mutateAsync({
-                                  userIds: [userId],
-                                }),
-                              refresh: () =>
-                                settleRefreshes([
-                                  () => invalidateAndReport(utils.admin.accounts),
-                                  () => invalidateAndReport(utils.account.me),
-                                ]),
-                            });
-                          }}
-                        >
-                          {t("identityUsername.assign")}
-                        </TableAction>
-                      )}
-                    {isAdminTier &&
-                    u.userId &&
-                    !u.isSelf &&
-                    u.role !== "HEAD" ? (
-                      <TableAction
-                        variant="danger"
-                        disabled={
-                          deletionRecoveryBlocked || deletedIds.has(u.userId)
-                        }
-                        onClick={() => {
-                          const userId = u.userId;
-                          if (!userId) return;
-                          setDeleteTarget({
-                            id: userId,
-                            name: nameFor(u.name, u.username),
-                          });
-                        }}
-                      >
-                        {t("admin.users.delete")}
-                      </TableAction>
-                    ) : null}
-                  </TableActions>
-                </tr>
-              );
-            })}
-            {accounts.data && rows.length === 0 && !linkedTutor && (
-              <tr>
-                <td colSpan={4} className="text-slate-500">
-                  {t("admin.users.empty")}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </SummaryTable>
-      </div>
+      <UsersDirectoryTable
+        hidden={!!linkedTutorId}
+        rows={rows}
+        hasData={Boolean(accounts.data)}
+        hasLinkedTutor={Boolean(linkedTutor)}
+        sort={stableSort}
+        readOnly={readOnly}
+        isAdminTier={isAdminTier}
+        canEditProfiles={canEditProfiles}
+        sendSetupPending={sendSetup.isPending}
+        reinstatePending={reinstateUser.isPending}
+        suspendPending={suspendUser.isPending}
+        suspendRefreshing={suspendRefreshing}
+        suspendRefreshFailed={suspendRefreshFailed}
+        assignUsernamePending={assignUsername.isPending}
+        deletionRecoveryBlocked={deletionRecoveryBlocked}
+        deletedIds={deletedIds}
+        isActionBlocked={isActionBlocked}
+        onSendSetup={openSendSetupReview}
+        onReinstate={handleReinstate}
+        onSuspend={handleSuspend}
+        onEditProfile={setEditingProfileId}
+        onEditTutor={setEditingTutorId}
+        onEditTutee={setEditingTuteeId}
+        onAssignUsername={handleAssignUsername}
+        onDeleteUser={handleDeleteUser}
+      />
       {/* Errors from the dangerous (dialog-gated) actions surface inside the dialog itself. */}
 
       {isAdminTier && !readOnly && (
@@ -1867,6 +1803,248 @@ export default function UsersPage() {
     </UserDetailsHost>
   );
 }
+
+type DirectoryAccountRow = RouterOutputs["admin"]["accounts"]["rows"][number];
+
+const UsersDirectoryTable = memo(function UsersDirectoryTable({
+  hidden,
+  rows,
+  hasData,
+  hasLinkedTutor,
+  sort,
+  readOnly,
+  isAdminTier,
+  canEditProfiles,
+  sendSetupPending,
+  reinstatePending,
+  suspendPending,
+  suspendRefreshing,
+  suspendRefreshFailed,
+  assignUsernamePending,
+  deletionRecoveryBlocked,
+  deletedIds,
+  isActionBlocked,
+  onSendSetup,
+  onReinstate,
+  onSuspend,
+  onEditProfile,
+  onEditTutor,
+  onEditTutee,
+  onAssignUsername,
+  onDeleteUser,
+}: {
+  hidden: boolean;
+  rows: readonly DirectoryAccountRow[];
+  hasData: boolean;
+  hasLinkedTutor: boolean;
+  sort: Sort;
+  readOnly: boolean;
+  isAdminTier: boolean;
+  canEditProfiles: boolean;
+  sendSetupPending: boolean;
+  reinstatePending: boolean;
+  suspendPending: boolean;
+  suspendRefreshing: boolean;
+  suspendRefreshFailed: boolean;
+  assignUsernamePending: boolean;
+  deletionRecoveryBlocked: boolean;
+  deletedIds: ReadonlySet<string>;
+  isActionBlocked: (key: string) => boolean;
+  onSendSetup: (tutorId: string) => void;
+  onReinstate: (row: DirectoryAccountRow) => void;
+  onSuspend: (row: DirectoryAccountRow) => Promise<void>;
+  onEditProfile: (userId: string | null) => void;
+  onEditTutor: (tutorId: string | null) => void;
+  onEditTutee: (tuteeId: string | null) => void;
+  onAssignUsername: (row: DirectoryAccountRow) => void;
+  onDeleteUser: (row: DirectoryAccountRow) => void;
+}) {
+  const t = useTranslations();
+  const unnamed = t("participantNames.unnamed");
+  return (
+    <div className="card" hidden={hidden}>
+      <SummaryTable label={t("admin.users.title")}>
+        <thead>
+          <tr>
+            <SortHeader sort={sort} sortKey="name">
+              {t("admin.users.columns.user")}
+            </SortHeader>
+            <SortHeader sort={sort} sortKey="account">
+              {t("usersDirectory.loginSetup")}
+            </SortHeader>
+            <SortHeader sort={sort} sortKey="role">
+              {t("usersDirectory.rolesParticipation")}
+            </SortHeader>
+            <th className="table-actions-heading">
+              {t("tablePatterns.actions")}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((u) => {
+            const key =
+              u.personId ??
+              u.userId ??
+              (u.tutorId ? `tutor-${u.tutorId}` : `tutee-${u.tuteeId}`);
+            return (
+              <tr
+                key={key}
+                id={
+                  !hidden && u.tutorId
+                    ? tutorDirectoryAnchor(u.tutorId)
+                    : undefined
+                }
+              >
+                {/* Identity contains names and the handle; all row actions live in the last column. */}
+                <td>
+                  <div className="leading-tight">
+                    <p className="font-medium text-slate-900">
+                      {participantNameLabel(u.name, u.username, unnamed)}
+                    </p>
+                    {/* Omit the handle line when unassigned so single-line names stay vertically centered with row badges. */}
+                    {(u.username ?? u.tutor?.username) && (
+                      <p className="muted text-xs">
+                        @{u.username ?? u.tutor?.username}
+                      </p>
+                    )}
+                    {u.identityReviewRequired && (
+                      <p className="mt-1 text-xs text-amber-800">
+                        {t("combineRecords.reviewRequired")}
+                      </p>
+                    )}
+                  </div>
+                </td>
+
+                <td className="max-w-56 min-w-32">
+                  <LoginSetup account={u.account} suspended={u.suspended} />
+                </td>
+                {/* Measured 68px mobile columns fragmented Chinese role labels.
+                    Keep readable columns inside the existing local scroll region. */}
+                <td className="max-w-56 min-w-40">
+                  <MembershipBadges membership={accountMembership(u)} />
+                </td>
+
+                {/* Contact/profile actions stay available to permitted staff. Only deletion is head-only. */}
+                <TableActions>
+                  <UserDetails row={u} />
+                  {/* Registered accounts recover access themselves; only unfinished tutor logins are provisioned. */}
+                  {!readOnly &&
+                    u.tutorId &&
+                    (u.account === "setup" ||
+                      (u.account === "none" && isAdminTier)) && (
+                      <TableAction
+                        disabled={
+                          !u.tutorHasEmail ||
+                          sendSetupPending ||
+                          isActionBlocked(`send-setup:${u.tutorId}`)
+                        }
+                        title={
+                          !u.tutorHasEmail
+                            ? t("admin.tutors.account.needEmail")
+                            : undefined
+                        }
+                        onClick={() => u.tutorId && onSendSetup(u.tutorId)}
+                      >
+                        {t("admin.tutors.account.sendSetup")}
+                      </TableAction>
+                    )}
+                  {!readOnly &&
+                    u.tutorId &&
+                    u.account === "none" &&
+                    !isAdminTier && (
+                      <span className="muted max-w-56 text-xs">
+                        {t("usersDirectory.setupHeadRequired")}
+                      </span>
+                    )}
+                  {!readOnly &&
+                    !u.tutorId &&
+                    u.role === "VIEWER" &&
+                    u.userId &&
+                    !u.isSelf &&
+                    (u.suspended ? (
+                      <TableAction
+                        disabled={
+                          reinstatePending ||
+                          suspendRefreshing ||
+                          suspendRefreshFailed ||
+                          isActionBlocked(`reinstate:${u.userId}`)
+                        }
+                        onClick={() => onReinstate(u)}
+                      >
+                        {isAdminTier
+                          ? t("admin.users.reinstate")
+                          : t("approvals.requestAdmin")}
+                      </TableAction>
+                    ) : (
+                      <TableAction
+                        variant="danger"
+                        disabled={
+                          suspendPending ||
+                          suspendRefreshing ||
+                          suspendRefreshFailed
+                        }
+                        onClick={() => void onSuspend(u)}
+                      >
+                        {t("admin.users.suspend")}
+                      </TableAction>
+                    ))}
+                  {canEditProfiles && u.userId && (
+                    <TableAction onClick={() => onEditProfile(u.userId)}>
+                      {t("accountProfile.editProfile")}
+                    </TableAction>
+                  )}
+                  {canEditProfiles && !u.userId && u.tutorId && (
+                    <TableAction onClick={() => onEditTutor(u.tutorId)}>
+                      {t("accountProfile.editProfile")}
+                    </TableAction>
+                  )}
+                  {canEditProfiles && !u.userId && !u.tutorId && u.tuteeId && (
+                    <TableAction onClick={() => onEditTutee(u.tuteeId)}>
+                      {t("accountProfile.editProfile")}
+                    </TableAction>
+                  )}
+                  {isAdminTier &&
+                    u.userId &&
+                    u.role === "STUDENT" &&
+                    u.emailVerifiedAt &&
+                    !u.username && (
+                      <TableAction
+                        disabled={
+                          assignUsernamePending ||
+                          isActionBlocked(`username:${u.userId}`)
+                        }
+                        onClick={() => onAssignUsername(u)}
+                      >
+                        {t("identityUsername.assign")}
+                      </TableAction>
+                    )}
+                  {isAdminTier && u.userId && !u.isSelf && u.role !== "HEAD" ? (
+                    <TableAction
+                      variant="danger"
+                      disabled={
+                        deletionRecoveryBlocked || deletedIds.has(u.userId)
+                      }
+                      onClick={() => onDeleteUser(u)}
+                    >
+                      {t("admin.users.delete")}
+                    </TableAction>
+                  ) : null}
+                </TableActions>
+              </tr>
+            );
+          })}
+          {hasData && rows.length === 0 && !hasLinkedTutor && (
+            <tr>
+              <td colSpan={4} className="text-slate-500">
+                {t("admin.users.empty")}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </SummaryTable>
+    </div>
+  );
+});
 
 /** Only an opened accountless enrollment editor loads its full roster evidence. */
 function DirectoryTuteeEditor({

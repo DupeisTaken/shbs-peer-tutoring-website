@@ -1,6 +1,11 @@
 import { accountMembership, membershipBadges } from "./account-membership";
 import { isPastTutor } from "./tutor-visibility";
-import { matchesPersonSearch } from "./person-search";
+import {
+  buildPersonSearchTerms,
+  matchesNormalizedSearchTerms,
+  matchesPersonSearch,
+  normalizeSearchText,
+} from "./person-search";
 export type Selection = { include: string[]; exclude: string[] };
 export type UserFilters = {
   role: Selection;
@@ -74,6 +79,54 @@ export type UserFilterRow = UserFilterMember & {
   personSearchTerms?: string[];
 };
 
+export type IndexedUserFilterRow<T extends UserFilterRow = UserFilterRow> = {
+  row: T;
+  /** Each independent directory member keeps its own pre-normalized terms;
+   * sibling members are never merged into a shared haystack. */
+  members: readonly {
+    member: UserFilterMember;
+    terms: readonly string[];
+  }[];
+};
+
+export function indexUserFilterRow<T extends UserFilterRow>(
+  row: T,
+): IndexedUserFilterRow<T> {
+  const members = row.directoryMembers?.length ? row.directoryMembers : [row];
+  const standaloneTerms = !row.directoryMembers?.length
+    ? (row.personSearchTerms ?? [])
+    : [];
+  return {
+    row,
+    members: members.map((member) => ({
+      member,
+      terms: buildPersonSearchTerms(
+        { ...member, legacyName: member.legacyName ?? member.name },
+        [
+          member.name,
+          member.username,
+          member.email,
+          member.tutor?.username,
+          ...(member.searchTerms ?? []),
+          ...standaloneTerms,
+        ],
+      ),
+    })),
+  };
+}
+
+export function matchesIndexedUserFilters(
+  indexed: IndexedUserFilterRow,
+  filters: UserFilters,
+  normalizedSearch = "",
+): boolean {
+  return indexed.members.some(
+    ({ member, terms }) =>
+      matchesMemberFilters(member, filters) &&
+      matchesNormalizedSearchTerms(terms, normalizedSearch),
+  );
+}
+
 /** One member must satisfy every constraint, including search. Mixing one
  * sibling's role with another sibling's account/status would invent a match. */
 export function matchesUserFilters(
@@ -81,24 +134,26 @@ export function matchesUserFilters(
   filters: UserFilters,
   search = "",
 ) {
+  const needle = normalizeSearchText(search);
   const members = row.directoryMembers?.length ? row.directoryMembers : [row];
   return members.some(
     (member) =>
       matchesMemberFilters(member, filters) &&
-      matchesPersonSearch(
-        { ...member, legacyName: member.legacyName ?? member.name },
-        search,
-        [
-          member.name,
-          member.username,
-          member.email,
-          member.tutor?.username,
-          ...(member.searchTerms ?? []),
-          ...(!row.directoryMembers?.length
-            ? (row.personSearchTerms ?? [])
-            : []),
-        ],
-      ),
+      (!needle ||
+        matchesPersonSearch(
+          { ...member, legacyName: member.legacyName ?? member.name },
+          search,
+          [
+            member.name,
+            member.username,
+            member.email,
+            member.tutor?.username,
+            ...(member.searchTerms ?? []),
+            ...(!row.directoryMembers?.length
+              ? (row.personSearchTerms ?? [])
+              : []),
+          ],
+        )),
   );
 }
 

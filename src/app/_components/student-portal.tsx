@@ -761,5 +761,3 @@ function FeedbackForm({
     </details>
   );
 }
-
-export { Pager };

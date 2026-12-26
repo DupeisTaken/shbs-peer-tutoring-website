@@ -424,43 +424,15 @@ export function FormPositionBar({
   useEffect(() => {
     if (sectionCount < 2) return;
     let frame: number | null = null;
+    let pendingInvalidScan = false;
+    let lastHairlineOpacity: string | null = null;
+    let lastHairlineTransform: string | null = null;
 
     const getScrollPosition = (pane: HTMLElement | null) =>
       pane ? pane.scrollTop : window.scrollY;
 
-    const syncAll = () => {
-      frame = null;
-      const nav = navRef.current;
-      const pane = getScrollPane(nav);
-      const headerHeight = pane ? 0 : getStickyHeaderHeight();
-      const nextStickyTop = headerHeight > 0 ? Math.round(headerHeight) + 24 : 32;
-      setStickyTop((prev) => (prev === nextStickyTop ? prev : nextStickyTop));
-
-      // On non-sticky public forms (no WorkspaceHeaderFrame), drive the subtle 2px
-      // top-edge scroll hairline directly via DOM refs (zero React re-renders).
-      const track = hairlineTrackRef.current;
-      const bar = hairlineBarRef.current;
-      if (track && bar) {
-        if (headerHeight > 0 || pane) {
-          // WorkspaceHeaderFrame already provides the 2px scroll hairline.
-          track.style.opacity = "0";
-          bar.style.transform = "scaleX(0)";
-        } else {
-          const docEl = document.scrollingElement ?? document.documentElement;
-          const scrollTop = Math.max(0, docEl.scrollTop || window.scrollY || 0);
-          const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
-          if (maxScroll <= 16 || scrollTop <= 4) {
-            track.style.opacity = "0";
-            bar.style.transform = "scaleX(0)";
-          } else {
-            const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
-            track.style.opacity = "1";
-            bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
-          }
-        }
-      }
-
-      const existing = sectionsRef.current
+    const resolveExistingSections = () =>
+      sectionsRef.current
         .map((section) => ({
           section,
           element: document.getElementById(section.id),
@@ -472,6 +444,12 @@ export function FormPositionBar({
             entry.element !== null,
         );
 
+    const scanInvalidCounts = (
+      existing: readonly {
+        section: FormPositionSection;
+        element: HTMLElement;
+      }[],
+    ) => {
       const nextCounts: Record<string, number> = {};
       for (const { section, element } of existing) {
         const invalids = getTopLevelInvalidTargets(element);
@@ -491,6 +469,49 @@ export function FormPositionBar({
         }
         return nextCounts;
       });
+    };
+
+    const syncScroll = (scanInvalids: boolean) => {
+      frame = null;
+      const shouldScanInvalids = scanInvalids || pendingInvalidScan;
+      pendingInvalidScan = false;
+      const nav = navRef.current;
+      const pane = getScrollPane(nav);
+      const headerHeight = pane ? 0 : getStickyHeaderHeight();
+      const nextStickyTop = headerHeight > 0 ? Math.round(headerHeight) + 24 : 32;
+      setStickyTop((prev) => (prev === nextStickyTop ? prev : nextStickyTop));
+
+      // On non-sticky public forms (no WorkspaceHeaderFrame), drive the subtle 2px
+      // top-edge scroll hairline directly via DOM refs (zero React re-renders).
+      const track = hairlineTrackRef.current;
+      const bar = hairlineBarRef.current;
+      if (track && bar) {
+        let nextOpacity = "0";
+        let nextTransform = "scaleX(0)";
+        if (headerHeight <= 0 && !pane) {
+          const docEl = document.scrollingElement ?? document.documentElement;
+          const scrollTop = Math.max(0, docEl.scrollTop || window.scrollY || 0);
+          const maxScroll = Math.max(0, docEl.scrollHeight - window.innerHeight);
+          if (maxScroll > 16 && scrollTop > 4) {
+            const ratio = Math.min(1, Math.max(0, scrollTop / maxScroll));
+            nextOpacity = "1";
+            nextTransform = `scaleX(${ratio.toFixed(4)})`;
+          }
+        }
+        if (lastHairlineOpacity !== nextOpacity) {
+          track.style.opacity = nextOpacity;
+          lastHairlineOpacity = nextOpacity;
+        }
+        if (lastHairlineTransform !== nextTransform) {
+          bar.style.transform = nextTransform;
+          lastHairlineTransform = nextTransform;
+        }
+      }
+
+      const existing = resolveExistingSections();
+      if (shouldScanInvalids) {
+        scanInvalidCounts(existing);
+      }
 
       if (!existing.length) return;
 
@@ -532,9 +553,15 @@ export function FormPositionBar({
       setActiveId(current);
     };
 
-    const scheduleSync = () => {
+    const scheduleScrollSync = () => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(syncAll);
+      frame = requestAnimationFrame(() => syncScroll(false));
+    };
+
+    const scheduleFullSync = () => {
+      pendingInvalidScan = true;
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => syncScroll(true));
     };
 
     const releaseLock = () => {
@@ -558,20 +585,20 @@ export function FormPositionBar({
       }
     };
 
-    syncAll();
+    syncScroll(true);
 
     const onPaneScroll = (event: Event) => {
       const adminPane = navRef.current?.closest("#admin-content");
       if (adminPane && event.target === adminPane) {
-        scheduleSync();
+        scheduleScrollSync();
       }
     };
-    window.addEventListener("scroll", scheduleSync, { passive: true });
+    window.addEventListener("scroll", scheduleScrollSync, { passive: true });
     document.addEventListener("scroll", onPaneScroll, {
       passive: true,
       capture: true,
     });
-    window.addEventListener("resize", scheduleSync, { passive: true });
+    window.addEventListener("resize", scheduleFullSync, { passive: true });
     window.addEventListener("wheel", releaseLock, { passive: true });
     window.addEventListener("touchmove", releaseLock, { passive: true });
     window.addEventListener("keydown", onKeyDown);
@@ -586,7 +613,7 @@ export function FormPositionBar({
             const externalChange = records.some(
               (record) => !nav?.contains(record.target),
             );
-            if (externalChange) scheduleSync();
+            if (externalChange) scheduleFullSync();
           });
     mutationObserver?.observe(observeRoot, {
       subtree: true,
@@ -600,11 +627,26 @@ export function FormPositionBar({
         "inert",
       ],
     });
+    // Also watch direct ancestors individually (including `document.documentElement`,
+    // never a body-wide subtree observer) so disabling/hiding/inerting an enclosing
+    // `<fieldset>`, wrapper, or `<html>` updates invalid counts.
+    if (mutationObserver) {
+      for (
+        let ancestor = observeRoot.parentElement;
+        ancestor;
+        ancestor = ancestor.parentElement
+      ) {
+        mutationObserver.observe(ancestor, {
+          attributes: true,
+          attributeFilter: ["hidden", "disabled", "inert"],
+        });
+      }
+    }
 
     const resizeObserver =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(scheduleSync);
+        : new ResizeObserver(scheduleFullSync);
     const observed = new Set<Element>();
     const observeResize = (el: Element | null) => {
       if (!resizeObserver || !el || observed.has(el)) return;
@@ -642,7 +684,7 @@ export function FormPositionBar({
       if (typeof MutationObserver !== "undefined") {
         adminChildObserver = new MutationObserver(() => {
           syncAdminChildren();
-          scheduleSync();
+          scheduleFullSync();
         });
         adminChildObserver.observe(adminPane, { childList: true });
       }
@@ -655,9 +697,9 @@ export function FormPositionBar({
 
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", scheduleSync);
+      window.removeEventListener("scroll", scheduleScrollSync);
       document.removeEventListener("scroll", onPaneScroll, { capture: true });
-      window.removeEventListener("resize", scheduleSync);
+      window.removeEventListener("resize", scheduleFullSync);
       window.removeEventListener("wheel", releaseLock);
       window.removeEventListener("touchmove", releaseLock);
       window.removeEventListener("keydown", onKeyDown);

@@ -22,6 +22,7 @@ import { InlineNotice } from "~/app/_components/ui/patterns";
 import { StatusToast } from "~/app/_components/ui/top-toast";
 import { WorkloadPreferenceChoices } from "~/app/_components/workload-preference-choices";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import { hasOnlyPresentationQueryChanges } from "~/lib/gate-query-params";
 import { graduationYear } from "~/lib/period";
 import {
   isProfileCompletionDraftReady,
@@ -161,7 +162,8 @@ export function ProfileCompletionGate({
       !skipGate &&
       !denied &&
       previous.path === path &&
-      previous.search !== search
+      previous.search !== search &&
+      !hasOnlyPresentationQueryChanges(previous.search, search)
     ) {
       void refetch({ cancelRefetch: false });
     }

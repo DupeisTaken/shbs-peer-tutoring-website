@@ -705,38 +705,63 @@ export function useSessionPageScroll({
       typeof saved === "number" && saved >= 0
         ? Math.min(saved, 1_000_000)
         : null;
+    const SCROLL_PERSIST_COOLDOWN_MS = 180;
+    const nowMs = () =>
+      typeof performance !== "undefined" &&
+      typeof performance.now === "function"
+        ? performance.now()
+        : Date.now();
     let restoring = target !== null && !window.location.hash;
-    let frame = 0;
+    let restoreFrame = 0;
+    let persistFrame = 0;
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    let trailingPersistTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastPersistedAt = Number.NEGATIVE_INFINITY;
     let observer: ResizeObserver | undefined;
     let mutations: MutationObserver | undefined;
     let lastPosition: number | null = null;
     const ownsLocation = () => window.location.pathname === pathname;
+    const cancelPendingPersist = () => {
+      cancelAnimationFrame(persistFrame);
+      persistFrame = 0;
+      if (trailingPersistTimer !== undefined) {
+        clearTimeout(trailingPersistTimer);
+        trailingPersistTimer = undefined;
+      }
+    };
     const persist = () => {
+      cancelPendingPersist();
       // Next can reset the destination viewport before passive effect teardown,
       // including before an already queued source-page persistence frame runs.
       if (!ownsLocation() || restoring) return;
-      lastPosition = Math.max(0, owner.scrollTop);
+      const position = Math.max(0, owner.scrollTop);
+      lastPosition = position;
+      lastPersistedAt = nowMs();
       try {
-        writeViewState(
-          window.sessionStorage,
-          key,
-          Math.max(0, owner.scrollTop),
-        );
+        writeViewState(window.sessionStorage, key, position);
       } catch {
         /* Optional storage. */
       }
     };
-    const stop = () => {
+    const stopRestoration = () => {
       restoring = false;
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(restoreFrame);
+      restoreFrame = 0;
       observer?.disconnect();
       mutations?.disconnect();
-      if (timeout) clearTimeout(timeout);
+      if (timeout !== undefined) {
+        clearTimeout(timeout);
+        timeout = undefined;
+      }
+    };
+    const stopAll = () => {
+      stopRestoration();
+      cancelPendingPersist();
     };
     const attempt = () => {
+      restoreFrame = 0;
       if (!ownsLocation()) {
-        stop();
+        stopAll();
         return;
       }
       if (!restoring || target === null) return;
@@ -747,13 +772,13 @@ export function useSessionPageScroll({
       if (Math.abs(owner.scrollTop - desired) > 1) owner.scrollTop = desired;
       if (maximum >= target) lastPosition = Math.max(0, owner.scrollTop);
     };
-    // A user gesture always wins over recovery; never pull the viewport away from them.
+    // A user gesture always wins over recovery without cancelling pending scroll persistence.
     const gesture = () => {
-      stop();
+      if (restoring) stopRestoration();
     };
     const onScroll = () => {
       if (!ownsLocation()) {
-        stop();
+        stopAll();
         return;
       }
       if (restoring && target !== null) {
@@ -765,15 +790,26 @@ export function useSessionPageScroll({
         // Next may scroll after the target first fits. Keep the same bounded
         // recovery window and never persist that framework reset over the target.
         if (Math.abs(owner.scrollTop - desired) > 1) {
-          cancelAnimationFrame(frame);
-          frame = requestAnimationFrame(attempt);
+          cancelAnimationFrame(restoreFrame);
+          restoreFrame = requestAnimationFrame(attempt);
         }
         return;
       }
       // Keep the final measurement even if route teardown precedes the next frame.
       lastPosition = Math.max(0, owner.scrollTop);
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(persist);
+      const elapsed = nowMs() - lastPersistedAt;
+      if (elapsed >= SCROLL_PERSIST_COOLDOWN_MS) {
+        // Leading write on the next frame keeps short scroll bursts immediate.
+        cancelPendingPersist();
+        persistFrame = requestAnimationFrame(persist);
+      } else {
+        // Coalesce sustained high-frequency scroll writes to one bounded trailing persist.
+        trailingPersistTimer ??= setTimeout(() => {
+          trailingPersistTimer = undefined;
+          cancelAnimationFrame(persistFrame);
+          persistFrame = requestAnimationFrame(persist);
+        }, SCROLL_PERSIST_COOLDOWN_MS - elapsed);
+      }
     };
     const eventOwner = pane ?? window;
     eventOwner.addEventListener("scroll", onScroll, { passive: true });
@@ -789,8 +825,8 @@ export function useSessionPageScroll({
     if (restoring) {
       // Next performs its own scroll handling after commit. Retry late resets/content changes,
       // bounded to five seconds; no history.state or global scrollRestoration overrides.
-      frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(attempt);
+      restoreFrame = requestAnimationFrame(() => {
+        restoreFrame = requestAnimationFrame(attempt);
       });
       if (typeof ResizeObserver !== "undefined") {
         observer = new ResizeObserver(attempt);
@@ -807,11 +843,11 @@ export function useSessionPageScroll({
       mutations.observe(owner, { childList: true, subtree: true });
       timeout = setTimeout(() => {
         attempt();
-        stop();
+        stopRestoration();
       }, 5000);
     }
     return () => {
-      cancelAnimationFrame(frame);
+      stopAll();
       if (lastPosition !== null) {
         try {
           writeViewState(window.sessionStorage, key, lastPosition);
@@ -819,7 +855,6 @@ export function useSessionPageScroll({
           /* Optional storage. */
         }
       }
-      stop();
       eventOwner.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", persist);
       window.removeEventListener("hashchange", gesture);
