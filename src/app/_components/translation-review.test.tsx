@@ -144,7 +144,7 @@ vi.mock("~/trpc/react", async () => {
     },
   };
 });
-vi.mock("./student-portal", () => ({
+vi.mock("./ui/pager", () => ({
   Pager: (props: { page: number; more: boolean }) => {
     mocks.pagerProps = props;
     return null;

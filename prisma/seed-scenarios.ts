@@ -7,7 +7,7 @@ import { seedDemoScenarios } from "./demo-scenarios";
 import { assertDemoDatabase } from "./demo-support";
 const connectionString = process.env.DATABASE_URL ?? "";
 assertDemoDatabase(connectionString);
-const db = new PrismaClient({
+const db: PrismaClient = new PrismaClient({
   adapter: new PrismaPg({ connectionString: utcDatabaseUrl(connectionString) }),
 });
 try {

@@ -25,11 +25,8 @@ import {
   extractPendingTwoFactorFromHeader,
   parsePendingTwoFactorCookie,
 } from "./pending-two-factor";
-import { verifyLoginCode } from "./two-factor";
 import { ensureUserUsername, lockUsernameNamespace } from "./username";
 import { ensureNameFallbackForRole } from "~/server/program/name-fields";
-import { resolveTutorLink } from "./tutor-link";
-import { consumeInvitationLogin } from "./account-invitations";
 import { getRequestUser } from "./request-user";
 
 function bootstrapAdminEmails(): string[] {
@@ -117,6 +114,9 @@ const {
               }).ok
             : false;
           if (!globalOk) throw new RateLimitedSignin();
+          const { consumeInvitationLogin } = await import(
+            "./account-invitations"
+          );
           const user = await consumeInvitationLogin(
             invitation.data.invitationId,
             invitation.data.proof,
@@ -169,6 +169,7 @@ const {
             return null;
           const features = await getFeatures(db);
           if (!features.EMAIL_2FA) return null;
+          const { verifyLoginCode } = await import("./two-factor");
           const ok = await verifyLoginCode(
             user.id,
             loginCode.data.code,
@@ -318,6 +319,11 @@ const {
         let shouldEnsureUsername = needsUsernameSync;
 
         if (needsTutorLinkCheck || needsBootstrapCheck) {
+          // Load legacy tutor-link module BEFORE opening the locked mutation
+          // transaction so cold module compilation never runs while holding DB locks.
+          const resolveTutorLink = needsTutorLinkCheck
+            ? (await import("./tutor-link")).resolveTutorLink
+            : undefined;
           // Separate transaction after releasing FOR SHARE so canonical lock order holds:
           // username-namespace -> program:leadership -> account-profile -> User FOR UPDATE.
           const mutated = await db.$transaction(async (tx) => {
@@ -363,6 +369,7 @@ const {
             // issuance so a reviewed transfer cannot leave an obsolete email claim.
             const tutorId =
               needsTutorLinkCheck &&
+              resolveTutorLink &&
               lockedEmail &&
               credentialState.emailVerifiedAt
                 ? await resolveTutorLink(tx, userId, lockedEmail)

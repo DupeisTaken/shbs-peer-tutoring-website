@@ -145,7 +145,9 @@ const createPrismaClient = (connectionString: string | undefined) => {
     });
   }
 
-  const client = new generatedPrisma.PrismaClient({
+  // Explicit `: PrismaClient` prevents TS from structurally diffing the concrete
+  // `{ adapter, log }` generic instantiation against `PrismaClient` / `TransactionDb`.
+  const client: PrismaClient = new generatedPrisma.PrismaClient({
     adapter,
     log:
       env.NODE_ENV === "development" ? ["query", "error", "warn"] : ["error"],

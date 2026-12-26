@@ -49,6 +49,11 @@ export default tseslint.config(
       // so keep them advisory rather than rewrite working components.
       "react-hooks/set-state-in-effect": "warn",
       "react-hooks/immutability": "warn",
+      // Obsolete under `jsx: "react-jsx"` + `tsc --noEmit`; disabling avoids scanning
+      // all 2,300+ files for legacy React-in-scope heuristics.
+      "react/jsx-uses-react": "off",
+      "react/jsx-uses-vars": "off",
+      "react/jsx-no-undef": "off",
     },
   },
   {

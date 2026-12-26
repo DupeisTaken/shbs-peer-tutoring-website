@@ -11,7 +11,7 @@ import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
 import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { viewAccessDenied, viewEnum, viewPage } from "~/lib/session-view-state";
-import { Pager } from "./student-portal";
+import { Pager } from "./ui/pager";
 import {
   useSessionAccessDenied,
   useSessionViewState,

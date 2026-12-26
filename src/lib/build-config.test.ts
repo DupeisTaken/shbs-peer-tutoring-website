@@ -93,3 +93,59 @@ it("externalizes @prisma/client-runtime-utils so Next server chunks share one Sq
   expect(config.serverExternalPackages).toContain("pdfkit");
   expect(config.serverExternalPackages).toContain("@prisma/client-runtime-utils");
 });
+
+it("scopes Next type-checking to tsconfig.build.json and keeps ignoreBuildErrors strictly opt-in", async () => {
+  vi.stubEnv("SHBS_SKIP_TYPECHECK", "");
+  const { default: defaultConfig } = await import("../../next.config.js");
+  expect(defaultConfig.typescript).toEqual({
+    tsconfigPath: "tsconfig.build.json",
+  });
+
+  vi.resetModules();
+  vi.stubEnv("SHBS_SKIP_TYPECHECK", "1");
+  const { default: skippedConfig } = await import("../../next.config.js");
+  expect(skippedConfig.typescript).toEqual({
+    tsconfigPath: "tsconfig.build.json",
+    ignoreBuildErrors: true,
+  });
+});
+
+it("enables Turbopack lazy dynamic imports only in development unless opted out", async () => {
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SHBS_BUILD_CPUS", "");
+  vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "");
+  vi.stubEnv("SHBS_DISABLE_DEV_LAZY_IMPORTS", "");
+  const { default: devConfig } = await import("../../next.config.js");
+  expect(devConfig.experimental).toEqual({
+    turbopackLazyDynamicImports: true,
+    turbopackLazyDynamicImportsSSR: true,
+  });
+
+  vi.resetModules();
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SHBS_DISABLE_DEV_LAZY_IMPORTS", "1");
+  const { default: devOptOutConfig } = await import("../../next.config.js");
+  expect(devOptOutConfig.experimental).toEqual({});
+
+  vi.resetModules();
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("SHBS_DISABLE_DEV_LAZY_IMPORTS", "");
+  const { default: prodConfig } = await import("../../next.config.js");
+  expect(prodConfig.experimental).toEqual({});
+});
+
+it("warns in development without overriding when SHBS_WORKSPACE_ROOT is a filesystem root", async () => {
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    const fsRoot = process.platform === "win32" ? "E:\\" : "/";
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("SHBS_WORKSPACE_ROOT", fsRoot);
+    const { default: config } = await import("../../next.config.js");
+    expect(config.turbopack?.root).toBe(fsRoot);
+    expect(config.outputFileTracingRoot).toBe(fsRoot);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain("filesystem root");
+  } finally {
+    warnSpy.mockRestore();
+  }
+});

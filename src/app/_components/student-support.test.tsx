@@ -214,7 +214,7 @@ vi.mock("./school-calendar", () => ({ SchoolCalendar: () => null }));
 vi.mock("./confirm-dialog", () => ({
   useDialog: () => ({ promptText: vi.fn(), dialog: null }),
 }));
-vi.mock("./student-portal", () => ({
+vi.mock("./ui/pager", () => ({
   Pager: ({
     page,
     setPage,

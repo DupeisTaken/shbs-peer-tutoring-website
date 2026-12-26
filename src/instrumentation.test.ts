@@ -138,6 +138,8 @@ afterEach(() => {
   }
   const shutdownState = globalThis as ShutdownState & {
     shbsRealtimeWired?: boolean;
+    shbsWorkersStarted?: boolean;
+    shbsWorkerHooks?: unknown;
   };
   delete shutdownState.shbsShutdownRegistered;
   delete shutdownState.shbsUnhandledRejectionRegistered;
@@ -145,6 +147,8 @@ afterEach(() => {
   delete shutdownState.shbsShutdownPromise;
   delete shutdownState.shbsResourcesClosed;
   delete shutdownState.shbsRealtimeWired;
+  delete shutdownState.shbsWorkersStarted;
+  delete shutdownState.shbsWorkerHooks;
   setHomeCacheEnabledForTest(false);
   resetShutdownStateForTest();
 
@@ -369,7 +373,9 @@ it("bounds stalled db.$disconnect by the 5s grace timeout and still calls proces
   const exitSpy = vi
     .spyOn(process, "exit")
     .mockImplementation((() => undefined) as never);
-  mocks.dbDisconnect.mockImplementation(() => new Promise<void>(() => undefined));
+  mocks.dbDisconnect.mockImplementation(
+    () => new Promise<void>(() => undefined),
+  );
 
   await register();
   const shutdownPromise = gracefulShutdown("SIGTERM");
@@ -451,7 +457,9 @@ it("bounds stalled HTTP requests and workers concurrently within 10s and logs ti
   mocks.stopNotificationWorker.mockImplementation(
     () => new Promise<void>(() => undefined),
   );
-  mocks.dbDisconnect.mockImplementation(() => new Promise<void>(() => undefined));
+  mocks.dbDisconnect.mockImplementation(
+    () => new Promise<void>(() => undefined),
+  );
   const releaseStalledHttp = trackInFlightRequest();
 
   try {
@@ -735,7 +743,9 @@ it("logs sanitized metadata and fails fast with exit(1) on unhandledRejection", 
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("NODE_ENV", "production");
 
-  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const errorSpy = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
   const exitSpy = vi
     .spyOn(process, "exit")
     .mockImplementation((() => undefined) as never);
@@ -760,4 +770,129 @@ it("logs sanitized metadata and fails fast with exit(1) on unhandledRejection", 
   expect(loggedLine).not.toContain("alice@example.edu");
   expect(exitSpy).toHaveBeenCalledOnce();
   expect(exitSpy).toHaveBeenCalledWith(1);
+});
+
+it("keeps workers enabled in dev by default, honors SHBS_DISABLE_DEV_WORKERS=1 only in dev, and preserves PG LISTEN", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "1");
+
+  await register();
+  for (const start of allStarts()) {
+    expect(start).not.toHaveBeenCalled();
+  }
+  expect(mocks.startPgListener).toHaveBeenCalledOnce();
+
+  // Shutdown with dev workers disabled must not call worker stop handlers.
+  process.emit("SIGTERM", "SIGTERM");
+  await vi.waitFor(() => {
+    expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
+  });
+  for (const stop of allStops()) {
+    expect(stop).not.toHaveBeenCalled();
+  }
+
+  // Re-registering with workers enabled must wire wake callbacks into the
+  // already-registered PG LISTEN / reconnect subscriptions and drain workers on shutdown
+  // even if SHBS_DISABLE_DEV_WORKERS is toggled back on later.
+  vi.clearAllMocks();
+  const state = globalThis as ShutdownState & {
+    shbsShutdownPromise?: Promise<void>;
+    shbsResourcesClosed?: boolean;
+    shbsShuttingDown?: boolean;
+  };
+  delete state.shbsShutdownPromise;
+  delete state.shbsResourcesClosed;
+  delete state.shbsShuttingDown;
+  resetShutdownStateForTest();
+
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "");
+  await register();
+  for (const start of allStarts()) {
+    expect(start).toHaveBeenCalledOnce();
+  }
+
+  for (const h of mocks.channelHandlers.get("shbs_workers") ?? []) {
+    h("session_planning");
+  }
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+
+  mocks.wakeSessionPlanningWorker.mockClear();
+  for (const h of mocks.reconnectHandlers) h();
+  expect(mocks.wakeSessionPlanningWorker).toHaveBeenCalledTimes(1);
+
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "1");
+  process.emit("SIGTERM", "SIGTERM");
+  await vi.waitFor(() => {
+    expect(mocks.dbDisconnect).toHaveBeenCalledOnce();
+  });
+  for (const stop of allStops()) {
+    expect(stop).toHaveBeenCalledOnce();
+  }
+
+  // Production must ignore SHBS_DISABLE_DEV_WORKERS=1.
+  vi.clearAllMocks();
+  delete state.shbsShutdownPromise;
+  delete state.shbsResourcesClosed;
+  delete state.shbsShuttingDown;
+  resetShutdownStateForTest();
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "1");
+  await register();
+  for (const start of allStarts()) {
+    expect(start).toHaveBeenCalledOnce();
+  }
+});
+
+it("automatically drains partially started workers if a later worker throws and skips resources after shutdown", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "");
+
+  // Simulate worker #2 throwing after worker #1 started.
+  mocks.startScheduledRefreshWorker.mockImplementationOnce(() => {
+    throw new Error("boom");
+  });
+  await expect(register()).rejects.toThrow("boom");
+  expect(mocks.startStudentDeadlineWorker).toHaveBeenCalledOnce();
+  expect(mocks.startNotificationWorker).not.toHaveBeenCalled();
+  // Cleanup MUST have already happened automatically without calling gracefulShutdown().
+  expect(mocks.stopStudentDeadlineWorker).toHaveBeenCalledOnce();
+  expect(mocks.stopScheduledRefreshWorker).toHaveBeenCalledOnce();
+  expect(mocks.stopNotificationWorker).not.toHaveBeenCalled();
+  expect(mocks.startPgListener).not.toHaveBeenCalled();
+
+  await gracefulShutdown("SIGTERM");
+
+  // Subsequent register() while shutdown is active must not start workers or PG LISTEN
+  // (both when workers are enabled and when SHBS_DISABLE_DEV_WORKERS=1).
+  vi.clearAllMocks();
+  await register();
+  for (const start of allStarts()) {
+    expect(start).not.toHaveBeenCalled();
+  }
+  expect(mocks.startPgListener).not.toHaveBeenCalled();
+
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "1");
+  await register();
+  for (const start of allStarts()) {
+    expect(start).not.toHaveBeenCalled();
+  }
+  expect(mocks.startPgListener).not.toHaveBeenCalled();
+});
+
+it("does not start workers or PG LISTEN when shutdown begins while register() awaits imports", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("SHBS_DISABLE_DEV_WORKERS", "");
+
+  const regPromise = register();
+  // Trigger shutdown synchronously on the same tick while register() is awaiting its first dynamic import.
+  const shutdownPromise = gracefulShutdown("SIGTERM");
+  await Promise.all([regPromise, shutdownPromise]);
+
+  for (const start of allStarts()) {
+    expect(start).not.toHaveBeenCalled();
+  }
+  expect(mocks.startPgListener).not.toHaveBeenCalled();
 });

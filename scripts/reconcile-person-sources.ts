@@ -12,7 +12,7 @@ if (process.argv.length > 2)
   throw new Error("This command takes no arguments and never repairs data.");
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required.");
-const db = new PrismaClient({
+const db: PrismaClient = new PrismaClient({
   adapter: new PrismaPg({ connectionString: utcDatabaseUrl(connectionString) }),
 });
 try {

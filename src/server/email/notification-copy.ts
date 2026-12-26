@@ -14,12 +14,12 @@ import {
 const translators = {
   en: createTranslator({
     locale: "en",
-    messages: en,
+    messages: { notificationEvents: en.notificationEvents },
     namespace: "notificationEvents",
   }),
   zh: createTranslator({
     locale: "zh",
-    messages: zh,
+    messages: { notificationEvents: zh.notificationEvents },
     namespace: "notificationEvents",
   }),
 };

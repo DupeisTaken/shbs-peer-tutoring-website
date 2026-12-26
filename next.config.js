@@ -2,13 +2,42 @@
  * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially useful
  * for Docker builds.
  */
-import "./src/env.js";
+import path from "node:path";
 import createNextIntlPlugin from "next-intl/plugin";
+
+if (!process.env.SKIP_ENV_VALIDATION) {
+  await import("./src/env.js");
+}
 
 const withNextIntl = createNextIntlPlugin();
 // Sibling worktrees may share a dependency junction. An explicit local root lets
 // Turbopack resolve that junction without copying the full dependency tree.
-const workspaceRoot = process.env.SHBS_WORKSPACE_ROOT ?? import.meta.dirname;
+const configuredWorkspaceRoot = process.env.SHBS_WORKSPACE_ROOT?.trim();
+const workspaceRoot = configuredWorkspaceRoot || import.meta.dirname;
+
+/**
+ * Return true when `candidate` resolves to a filesystem root (e.g. `E:\`, `/`, or
+ * a UNC share root `\\server\share\`), which causes Turbopack dev watchers and
+ * filesystem caches to traverse unrelated sibling repositories.
+ * @param {string} candidate
+ * @returns {boolean}
+ */
+function isFilesystemRoot(candidate) {
+  const resolved = path.resolve(candidate);
+  return path.parse(resolved).root === resolved;
+}
+
+if (
+  process.env.NODE_ENV === "development" &&
+  configuredWorkspaceRoot &&
+  isFilesystemRoot(configuredWorkspaceRoot)
+) {
+  console.warn(
+    `[next.config.js] SHBS_WORKSPACE_ROOT="${configuredWorkspaceRoot}" points to a filesystem root. ` +
+      "Turbopack watches everything under turbopack.root, which severely degrades dev caching and RAM. " +
+      "Keep shared worktree node_modules inside a narrow common worktree parent directory instead.",
+  );
+}
 
 /**
  * Parse an explicit positive integer worker cap (`>= 1`) from `SHBS_BUILD_CPUS`.
@@ -131,12 +160,30 @@ const config = {
     ],
   },
   turbopack: { root: workspaceRoot },
+  // Scope Next's embedded TypeScript pass to application sources (`tsconfig.build.json`)
+  // instead of re-checking 1,000+ test files on every build. CI jobs that already ran
+  // `npm run check` can opt into skipping duplicate typechecking via `SHBS_SKIP_TYPECHECK=1`.
+  typescript: {
+    tsconfigPath: "tsconfig.build.json",
+    ...(process.env.SHBS_SKIP_TYPECHECK === "1"
+      ? { ignoreBuildErrors: true }
+      : {}),
+  },
   // Local or CI validation can bound worker count with a positive integer SHBS_BUILD_CPUS.
   experimental: {
     ...(buildCpus !== undefined ? { cpus: buildCpus } : {}),
     // Read-only cache bypass for a local compiler recovery; leaves existing cache files intact.
     ...(process.env.SHBS_DISABLE_BUILD_CACHE === "1"
       ? { turbopackFileSystemCacheForBuild: false }
+      : {}),
+    // Dev-only lazy dynamic-import compilation cuts cold route compiles ~2x without
+    // changing test or production builds. Opt out via SHBS_DISABLE_DEV_LAZY_IMPORTS=1.
+    ...(process.env.NODE_ENV === "development" &&
+    process.env.SHBS_DISABLE_DEV_LAZY_IMPORTS !== "1"
+      ? {
+          turbopackLazyDynamicImports: true,
+          turbopackLazyDynamicImportsSSR: true,
+        }
       : {}),
   },
 };

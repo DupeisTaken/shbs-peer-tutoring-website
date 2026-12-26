@@ -35,7 +35,7 @@ describe("publication statement preparation", () => {
 
   it("prepares the actual Prisma statement per connection while rereading later transaction writes", async () => {
     assertIsolatedTestDatabase(process.env.DATABASE_URL);
-    const client = new PrismaClient({
+    const client: PrismaClient = new PrismaClient({
       adapter: new PrismaPg(
         {
           connectionString: utcDatabaseUrl(process.env.DATABASE_URL!),

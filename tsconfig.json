@@ -29,10 +29,7 @@
       }
     ],
     "incremental": true,
-    /* Path Aliases. baseUrl is deprecated in TS 6 but still needed here for module + CSS
-       side-effect resolution; opt in to keep it working until TS 7. */
-    "ignoreDeprecations": "6.0",
-    "baseUrl": ".",
+    /* Path Aliases (relative to this config; src/css.d.ts covers CSS side-effect imports). */
     "paths": {
       "~/*": [
         "./src/*"

@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Session } from "next-auth";
 import type { Prisma } from "../../generated/prisma";
 import superjson from "superjson";
-import en from "../../messages/en.json";
 import zh from "../../messages/zh.json";
 import { getMessageFallback, onIntlError } from "~/i18n/fallback";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
@@ -121,7 +120,7 @@ it("the real publisher stores a literal replacement and it renders without forma
   const onError = vi.fn();
   const translate = createTranslator({
     locale: "en",
-    messages: { ...en, common: { ...en.common, save: saved.value } },
+    messages: { common: { save: saved.value } },
     onError,
     getMessageFallback,
   });
@@ -162,8 +161,7 @@ it("a Translator's compatible draft publishes through the real review caller", a
   const translate = createTranslator({
     locale: "en",
     messages: {
-      ...en,
-      sessionPlanning: { ...en.sessionPlanning, respondBy: saved.value },
+      sessionPlanning: { respondBy: saved.value },
     },
     onError,
     getMessageFallback,
@@ -261,8 +259,7 @@ it.each(["{count, plural, other {# 门已审核科目}}", "{count} 门已审核�
     const translate = createTranslator({
       locale: "zh",
       messages: {
-        ...zh,
-        workflows: { ...zh.workflows, qualificationCount: saved.value },
+        workflows: { qualificationCount: saved.value },
       },
       onError,
       getMessageFallback,
@@ -291,10 +288,8 @@ it("publishes compatible rich policy text using only the real caller's callbacks
   const translate = createTranslator({
     locale: "en",
     messages: {
-      ...en,
       public: {
-        ...en.public,
-        signup: { ...en.public.signup, agree: saved.value },
+        signup: { agree: saved.value },
       },
     },
     onError,
@@ -744,10 +739,8 @@ it("the syntax-valid unsafe common.save payload produces the repository error fa
   const reported = vi.fn();
   const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    const unsafeValue = "Save {auditVariable}";
-    const messages: typeof en = {
-      ...en,
-      common: { ...en.common, save: unsafeValue },
+    const messages: { common: { save: string } } = {
+      common: { save: "Save {auditVariable}" },
     };
     const translate = createTranslator({
       locale: "en",

@@ -16,6 +16,11 @@ Run all commands from the repository root:
 - Typed lint can exceed Node's default 4 GiB heap; CI scopes
   `NODE_OPTIONS=--max-old-space-size=8192` to `npm run check` only. Scope the same
   override locally if needed and restore the environment afterward.
+- Fast local feedback helpers (advisory — still run full `npm run check` before
+  handoff): `npm run typecheck:app` checks application sources via
+  `tsconfig.app.json`, `npm run lint:sliced` splits ESLint into disjoint app and
+  test child processes to stay under 8 GiB RAM, and `npm run check:changed`
+  (optional `--fallback-full`) lints and checks formatting on modified files.
 
 | Change | Verify with |
 | --- | --- |

@@ -154,17 +154,28 @@ let cachedFontBuffers: Promise<PdfFontBuffers> | null = null;
 function loadPdfFontBuffers(): Promise<PdfFontBuffers> {
   if (cachedFontBuffers) return cachedFontBuffers;
   const root = process.cwd();
-  const geistSans = (file: string) =>
-    path.join(root, "node_modules/geist/dist/fonts/geist-sans", file);
-  const geistMono = (file: string) =>
-    path.join(root, "node_modules/geist/dist/fonts/geist-mono", file);
+  // Use static literal paths so `@vercel/nft` traces only these 5 Geist TTFs
+  // instead of globbing all 80 font files in `node_modules/geist/dist/fonts`.
   const pending = Promise.all([
     readFile(path.join(root, "public/fonts/help/noto-sans-sc.otf")),
-    readFile(geistSans("Geist-Regular.ttf")),
-    readFile(geistSans("Geist-Medium.ttf")),
-    readFile(geistSans("Geist-SemiBold.ttf")),
-    readFile(geistSans("Geist-Bold.ttf")),
-    readFile(geistMono("GeistMono-Regular.ttf")),
+    readFile(
+      path.join(root, "node_modules/geist/dist/fonts/geist-sans/Geist-Regular.ttf"),
+    ),
+    readFile(
+      path.join(root, "node_modules/geist/dist/fonts/geist-sans/Geist-Medium.ttf"),
+    ),
+    readFile(
+      path.join(root, "node_modules/geist/dist/fonts/geist-sans/Geist-SemiBold.ttf"),
+    ),
+    readFile(
+      path.join(root, "node_modules/geist/dist/fonts/geist-sans/Geist-Bold.ttf"),
+    ),
+    readFile(
+      path.join(
+        root,
+        "node_modules/geist/dist/fonts/geist-mono/GeistMono-Regular.ttf",
+      ),
+    ),
   ]).then(
     ([noto, geist, geistMedium, geistSemiBold, geistBold, geistMonoBuf]) => ({
       noto,

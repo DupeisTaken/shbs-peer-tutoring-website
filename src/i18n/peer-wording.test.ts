@@ -46,7 +46,13 @@ describe("Chinese peer roles", () => {
   it.each([0, 1, 2, 12])(
     "renders Chinese role plurals and names for %i participants",
     (count) => {
-      const t = createTranslator({ locale: "zh", messages: zh });
+      const t = createTranslator({
+        locale: "zh",
+        messages: {
+          admin: { tutorRequests: zh.admin.tutorRequests },
+          landing: { intro: zh.landing.intro },
+        },
+      });
       expect(t("admin.tutorRequests.affected", { count })).toBe(
         `影响 ${count} 名学习伙伴`,
       );
@@ -93,7 +99,7 @@ describe("Chinese peer roles", () => {
     // Verify the actual shared formatter that supplies current UI/email copy.
     const translate = createTranslator({
       locale: "zh",
-      messages: zh,
+      messages: { notificationEvents: zh.notificationEvents },
       namespace: "notificationEvents",
     });
     const copy = formatNotificationEvent(

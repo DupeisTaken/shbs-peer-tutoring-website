@@ -29,6 +29,9 @@ vi.mock("~/server/i18n/languages", () => ({
 }));
 
 import {
+  compiledClientI18nBaseCacheSizeForTest,
+  compiledClientI18nCacheSizeForTest,
+  getCompiledClientI18nBundle,
   prepareAdminClientI18nBundle,
   prepareRootClientI18nBundle,
   resetCompiledClientI18nCacheForTest,
@@ -213,5 +216,32 @@ describe("client i18n bundle override cache coherency (#1260)", () => {
     expect(getCachedMessageOverrides("en")).toEqual([
       { key: "common.save", value: "Recovered" },
     ]);
+  });
+
+  it("bypasses both global compiled bundle caches in development so message HMR stays fresh", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    try {
+      const first = await getCompiledClientI18nBundle("en", "public", {
+        registerForSsr: false,
+      });
+      expect(compiledClientI18nBaseCacheSizeForTest()).toBe(0);
+      expect(compiledClientI18nCacheSizeForTest()).toBe(0);
+
+      vi.stubEnv(
+        "MESSAGES_OVERRIDE",
+        JSON.stringify({ common: { save: "HMR Updated Save" } }),
+      );
+      const second = await getCompiledClientI18nBundle("en", "public", {
+        registerForSsr: false,
+      });
+      expect(second).not.toBe(first);
+      expect(second.hash).not.toBe(first.hash);
+      expect(second.scriptUrl).not.toBe(first.scriptUrl);
+      expect(second.json).toContain("HMR Updated Save");
+      expect(compiledClientI18nBaseCacheSizeForTest()).toBe(0);
+      expect(compiledClientI18nCacheSizeForTest()).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

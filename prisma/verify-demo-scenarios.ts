@@ -14,7 +14,7 @@ assert.ok(
   new URL(connectionString).pathname.endsWith("_test"),
   "Scenario edit probes require a disposable shbs_*_test database.",
 );
-const db = new PrismaClient({
+const db: PrismaClient = new PrismaClient({
   adapter: new PrismaPg({ connectionString: utcDatabaseUrl(connectionString) }),
 });
 async function snapshot() {

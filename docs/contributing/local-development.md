@@ -13,15 +13,27 @@ revision your task owns, and preserve unrelated changes and running previews.
   Windows junction (`Get-Item node_modules | Format-List FullName,LinkType,Target`).
   Never run `npm ci` against a shared junction while another checkout uses it.
   Sibling worktrees sharing a `node_modules` junction must set
-  `SHBS_WORKSPACE_ROOT` to the absolute common parent directory so Turbopack and
-  standalone tracing allow the junction. `node_modules/.cache/` may also hold an
-  embedded PostgreSQL instance — inspect ownership before deleting caches.
+  `SHBS_WORKSPACE_ROOT` to a narrow absolute common parent directory (never a
+  filesystem root such as `E:\` or `/`, which degrades Turbopack dev caching and
+  memory). Run `npm run worktree:doctor` (or `-- --setup`) to verify dependency
+  parity, root containment and Prisma freshness. `node_modules/.cache/` may also
+  hold an embedded PostgreSQL instance — inspect ownership before deleting caches.
 - **Prisma client:** [schema.prisma](../../prisma/schema.prisma) generates into
   this checkout's ignored `generated/prisma` (imported by [db.ts](../../src/server/db.ts)).
-  Inspect both `generated` and `generated/prisma` for links before running
-  `npx prisma generate` (also run by `npm ci` `postinstall`). Keep
-  `npm run db:generate` (`prisma migrate dev`, for authoring migrations) separate
-  from `npm run db:migrate` (`prisma migrate deploy`, for applying migrations).
+  `npm run prisma:generate` (and `postinstall`) runs
+  [prisma-generate-if-needed.mjs](../../scripts/prisma-generate-if-needed.mjs),
+  which skips redundant regeneration via input+output SHA-256 stamps under
+  `.validation/` and refuses linked `generated/` or `.validation/` paths. Pass
+  `--force` to regenerate unconditionally. Keep `npm run db:generate`
+  (`prisma migrate dev`, for authoring migrations) separate from
+  `npm run db:migrate` (`prisma migrate deploy`, for applying migrations).
+- **Local dev & build opt-outs:** `next dev` enables Turbopack lazy
+  dynamic-import compilation by default (opt out with
+  `SHBS_DISABLE_DEV_LAZY_IMPORTS=1`) and keeps background workers enabled by
+  default (for pure UI iteration, opt out with `SHBS_DISABLE_DEV_WORKERS=1`
+  while keeping PG `LISTEN`/SSE alive). `next build` scopes type-checking to
+  `tsconfig.build.json`; only CI stages already gated by `npm run check` should
+  set `SHBS_SKIP_TYPECHECK=1`.
 - **Database isolation:** Verify the resolved host, port and database name without
   exposing secrets. Use separate databases for demo/browser work and destructive
   integration fixtures (`shbs_shipping_test`); never migrate, seed or reset a
@@ -46,7 +58,8 @@ Documentation-only edits need no server, browser or database — run
 ## Updating an existing checkout
 
 After pulling schema changes, verify the target local database, run
-`npm run db:migrate` and `npx prisma generate`, then restart the app. Apply the
+`npm run db:migrate` and `npm run prisma:generate` (pass `-- --force` to
+regenerate unconditionally), then restart the app. Apply the
 migration chain instead of resetting an existing database. See the
 [technical guide](../reference/technical-report.md) for code ownership and
 [program configuration](../guides/program-configuration.md) for settings.

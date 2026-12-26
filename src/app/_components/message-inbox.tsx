@@ -7,7 +7,7 @@ import { MAX_MESSAGE_RECIPIENTS, type MessageGroup } from "~/lib/messaging";
 import { localizeAccountError } from "~/lib/account-error-message";
 import { trpcProcedureKey, trpcQueryKey } from "~/lib/trpc-query-key";
 import { useSafeLocale } from "./use-safe-locale";
-import { Pager } from "./student-portal";
+import { Pager } from "./ui/pager";
 import { Button } from "./ui/button";
 import {
   FieldError,
