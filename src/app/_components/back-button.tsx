@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useTranslations } from "next-intl";
 
 import { ChevronLeftIcon } from "./icons";
+import { useOptionalPathname } from "./use-optional-pathname";
 
 type NavigationTrailState = {
   initialized: boolean;
@@ -72,14 +73,6 @@ export function __resetNavigationHistoryForTests() {
   trailState.index = 0;
   trailState.hadSafeReferrer = false;
   trailState.pendingPop = false;
-}
-
-function useOptionalPathname(): string | null {
-  try {
-    return usePathname();
-  } catch {
-    return null;
-  }
 }
 
 function useOptionalRouter(): ReturnType<typeof useRouter> | null {

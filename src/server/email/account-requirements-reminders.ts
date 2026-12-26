@@ -12,7 +12,7 @@ import {
   normalizeMissingProfileFields,
   parseAccountRequirementsContext,
   type AccountRequirementsContext,
-} from "~/lib/account-requirements-reminder";
+} from "./account-requirements-reminder";
 import { normalizeEmailLocale, type EmailLocale } from "~/lib/email-locale";
 import { nameAccountType } from "~/lib/name-field-policy";
 import { nameDraft, unsplitLegacyName } from "~/lib/person-name";
@@ -32,17 +32,15 @@ import { getNameFieldPolicy } from "~/server/program/name-fields";
 import {
   admitRecoveryGenericDelivery,
   finishRecoveryGenericDelivery,
-  type RecoveryGenericDeliveryGuard,
 } from "~/server/recovery/delivery-effects";
+import type { DomainDb } from "~/server/transactions";
 import {
-  inTransaction,
-  type DomainDb,
-  type TransactionDb,
-} from "~/server/transactions";
-import {
-  isReminderSourceBusy,
-  ReminderSourceBusy,
-} from "./reminder-source-locks";
+  baseReminderIdentityGuard,
+  runBoundedReminderAdmission,
+  type ReminderAdmissionOutcome,
+} from "./reminder-admission";
+import { upsertReminderDeliveries } from "./reminder-outbox";
+import { lockSharedReminderAccountPrefix } from "./reminder-source-locks";
 
 const PAGE_SIZE = 100;
 
@@ -576,67 +574,12 @@ export async function queueAccountRequirementsReminders(
     }
 
     if (pageDeliveries.length > 0) {
-      const createdCount = (
-        await client.emailDelivery.createMany({
-          data: pageDeliveries,
-          skipDuplicates: true,
-        })
-      ).count;
-      queued += createdCount;
-
-      if (createdCount < pageDeliveries.length) {
-        // Refresh only unsent, unleased PENDING snapshots whose missing items changed
-        // within the Monday window; never mutate SENT, SKIPPED, FAILED, or leased rows.
-        let toRefresh = pageDeliveries;
-        if (typeof client.emailDelivery.findMany === "function") {
-          const existingPending = await client.emailDelivery.findMany({
-            where: {
-              reminderKey: {
-                in: pageDeliveries.map((delivery) => delivery.reminderKey),
-              },
-              status: "PENDING",
-              leaseUntil: null,
-              attemptStartedAt: null,
-            },
-            select: { reminderKey: true, context: true },
-          });
-          const staleKeys = new Set<string>();
-          const desiredByKey = new Map(
-            pageDeliveries.map((delivery) => [
-              delivery.reminderKey,
-              delivery.context.fingerprint,
-            ]),
-          );
-          for (const row of existingPending) {
-            if (!row.reminderKey) continue;
-            const parsed = parseAccountRequirementsContext(row.context);
-            if (parsed?.fingerprint !== desiredByKey.get(row.reminderKey)) {
-              staleKeys.add(row.reminderKey);
-            }
-          }
-          toRefresh = staleKeys.size
-            ? pageDeliveries.filter((delivery) =>
-                staleKeys.has(delivery.reminderKey),
-              )
-            : [];
-        }
-        for (const delivery of toRefresh) {
-          await client.emailDelivery.updateMany({
-            where: {
-              reminderKey: delivery.reminderKey,
-              status: "PENDING",
-              leaseUntil: null,
-              attemptStartedAt: null,
-            },
-            data: {
-              recipient: delivery.recipient,
-              context: delivery.context,
-              destination: delivery.destination,
-              availableAt: now,
-            },
-          });
-        }
-      }
+      const { created } = await upsertReminderDeliveries(client, {
+        policy: "accountRequirements",
+        deliveries: pageDeliveries,
+        now,
+      });
+      queued += created;
     }
 
     cursor = users.length === PAGE_SIZE ? users.at(-1)!.id : undefined;
@@ -645,51 +588,7 @@ export async function queueAccountRequirementsReminders(
   return queued;
 }
 
-/**
- * Acquire a shared non-blocking transaction advisory lock on a protocol key.
- * All domain writers acquire exclusive locks on these keys, so a shared try-lock
- * still fails fast (and defers 30s) on any active writer while allowing parallel
- * PROGRAM-lane workers to admit reminders for distinct users concurrently.
- */
-async function trySharedProtocol(tx: TransactionDb, key: string) {
-  const [result] = await tx.$queryRaw<Array<{ locked: boolean }>>`
-    SELECT pg_try_advisory_xact_lock_shared(hashtextextended(${key}, 0)) AS locked`;
-  if (!result?.locked) throw new ReminderSourceBusy();
-}
-
-const accountRequirementsIdentityGuard: RecoveryGenericDeliveryGuard = {
-  async lock(tx) {
-    await tx.$executeRaw`LOCK TABLE "RetiredHistoryOwnership", "HistoryRowOwnership" IN SHARE MODE`;
-  },
-  async withheld(tx, row) {
-    if (!row.userId) return true;
-    const account = await tx.user.findUnique({
-      where: { id: row.userId },
-      select: {
-        mergedIntoId: true,
-        recoveryVoidedAt: true,
-        suspendedAt: true,
-      },
-    });
-    if (
-      !account ||
-      account.mergedIntoId ||
-      account.recoveryVoidedAt ||
-      account.suspendedAt
-    ) {
-      return true;
-    }
-    const decision = await tx.historyRowOwnership.findUnique({
-      where: { entity_recordId: { entity: "EmailDelivery", recordId: row.id } },
-    });
-    return Boolean(decision && decision.readerUserId !== row.userId);
-  },
-};
-
-export type AccountRequirementsAdmissionOutcome = {
-  terminal?: boolean;
-  deferred?: boolean;
-};
+export type AccountRequirementsAdmissionOutcome = ReminderAdmissionOutcome;
 
 export type AdmittedAccountRequirementsDelivery = {
   attemptId: string;
@@ -715,13 +614,16 @@ export async function admitAccountRequirementsDelivery(
   outcome?: AccountRequirementsAdmissionOutcome,
   now = new Date(),
 ): Promise<AdmittedAccountRequirementsDelivery | null> {
-  return inTransaction(database, async (tx) => {
-    await tx.$executeRaw`SAVEPOINT account_requirements_admission_scope`;
-    try {
-      const [previous] = await tx.$queryRaw<Array<{ timeout: string }>>`
-        SELECT current_setting('lock_timeout') AS timeout`;
-      await tx.$executeRaw`SET LOCAL lock_timeout = '250ms'`;
-
+  return runBoundedReminderAdmission(
+    database,
+    {
+      id,
+      leaseUntil,
+      priorAttemptId,
+      savepoint: "account_requirements_admission_scope",
+      outcome,
+    },
+    async (tx) => {
       let prepared = false;
       let admittedEvaluation: EvaluatedAccountRequirements | null = null;
       let admittedMeta: {
@@ -736,9 +638,9 @@ export async function admitAccountRequirementsDelivery(
         leaseUntil,
         priorAttemptId,
         {
-          ...accountRequirementsIdentityGuard,
+          ...baseReminderIdentityGuard,
           async withheld(client, row) {
-            const isWithheld = await accountRequirementsIdentityGuard.withheld(
+            const isWithheld = await baseReminderIdentityGuard.withheld(
               client,
               row,
             );
@@ -764,21 +666,7 @@ export async function admitAccountRequirementsDelivery(
             // -> User -> AccountEmail -> SchoolDeparture -> Tutor -> EmailDelivery.
             // Shared protocol/row locks fail fast against any concurrent writer
             // while allowing parallel PROGRAM-lane deliveries for distinct users.
-            await trySharedProtocol(client, "program:period");
-            await trySharedProtocol(client, "identity:username-namespace");
-            await trySharedProtocol(client, "email-notifications-setting");
-            await client.$queryRaw`SELECT id FROM "ProgramSettings" WHERE id='program' FOR SHARE NOWAIT`;
-            await client.$queryRaw`SELECT key FROM "ProgramFeature" WHERE key = 'CREW' FOR SHARE NOWAIT`;
-            await client.$queryRaw`SELECT id FROM "User" WHERE id=${row.userId} FOR SHARE NOWAIT`;
-            await client.$queryRaw`SELECT email FROM "AccountEmail" WHERE "userId"=${row.userId} ORDER BY email FOR SHARE NOWAIT`;
-            await client.$queryRaw`SELECT "userId" FROM "SchoolDeparture" WHERE "userId"=${row.userId} FOR SHARE NOWAIT`;
-            const account = await client.user.findUnique({
-              where: { id: row.userId },
-              select: { tutorId: true },
-            });
-            if (account?.tutorId) {
-              await client.$queryRaw`SELECT id FROM "Tutor" WHERE id=${account.tutorId} FOR SHARE NOWAIT`;
-            }
+            await lockSharedReminderAccountPrefix(client, row.userId, "CREW");
             prepared = true;
           },
           async eligible(client, row) {
@@ -831,9 +719,6 @@ export async function admitAccountRequirementsDelivery(
         },
       );
 
-      await tx.$queryRaw`SELECT set_config('lock_timeout', ${previous?.timeout ?? "0"}, true)`;
-      await tx.$executeRaw`RELEASE SAVEPOINT account_requirements_admission_scope`;
-
       if (
         !admitted ||
         admitted.independent ||
@@ -855,27 +740,8 @@ export async function admitAccountRequirementsDelivery(
         timeZone: meta.timeZone,
         evaluation,
       };
-    } catch (error) {
-      await tx.$executeRaw`ROLLBACK TO SAVEPOINT account_requirements_admission_scope`;
-      await tx.$executeRaw`RELEASE SAVEPOINT account_requirements_admission_scope`;
-      if (!isReminderSourceBusy(error)) throw error;
-      if (outcome) outcome.deferred = true;
-      await tx.emailDelivery.updateMany({
-        where: {
-          id,
-          status: "PENDING",
-          leaseUntil,
-          attemptId: priorAttemptId,
-          attemptStartedAt: null,
-        },
-        data: {
-          leaseUntil: null,
-          availableAt: new Date(Date.now() + 30_000),
-        },
-      });
-      return null;
-    }
-  });
+    },
+  );
 }
 
 /** Record exact SMTP outcome for an admitted weekly account-requirements reminder. */
@@ -890,6 +756,6 @@ export async function finishAccountRequirementsDelivery(
     id,
     attemptId,
     accepted,
-    accountRequirementsIdentityGuard,
+    baseReminderIdentityGuard,
   );
 }

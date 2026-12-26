@@ -1,5 +1,5 @@
+import { requireInternalOpsAccess } from "~/server/observability/internal-access";
 import { db } from "~/server/db";
-import { checkInternalAccess } from "~/server/internal-access";
 import { renderPrometheusMetrics } from "~/server/observability/metrics";
 import { getQueueBacklogSnapshot } from "~/server/observability/queue-backlog";
 import { isShuttingDown, withInFlightRequest } from "~/server/shutdown";
@@ -18,7 +18,7 @@ function renderMetricsResponse(): Response {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const denied = checkInternalAccess(request, { format: "text" });
+  const denied = requireInternalOpsAccess(request, "text");
   if (denied) return denied;
 
   if (isShuttingDown()) {

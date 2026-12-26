@@ -52,7 +52,7 @@ vi.mock("~/server/home/about", () => ({
 vi.mock("~/server/home/images", () => ({
   authorizeHomeEditor: async () => mocks.authorize,
 }));
-vi.mock("~/lib/branding", () => ({
+vi.mock("~/server/branding", () => ({
   APP_TITLE: "SHBS Peer Tutoring",
   ORG_NAME: "SHBS Peer Tutoring",
   get SUPPORT_EMAIL() {

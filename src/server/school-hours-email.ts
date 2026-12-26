@@ -10,6 +10,7 @@ import {
   schoolHoursPriorEditions,
   type SchoolHoursPriorEdition,
 } from "~/lib/school-hours-corrections";
+import { escapeHtml } from "~/server/email/copy-primitives";
 import { renderEmail } from "~/server/email/template";
 import {
   schoolHoursReportText,
@@ -48,22 +49,7 @@ export type SchoolHoursPublicReport = {
   };
 };
 
-export const escapeSchoolHours = (value: unknown) =>
-  String(value).replace(
-    /[&<>"']/g,
-    (character) =>
-      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
-        character
-      ]!,
-  );
-
-export function schoolHoursHeading(month: string) {
-  const label = new Intl.DateTimeFormat("en", {
-    month: "long",
-    timeZone: "UTC",
-  }).format(new Date(`${month}-01T00:00:00Z`));
-  return `The Program ${label} Report is ready`;
-}
+export const escapeSchoolHours = escapeHtml;
 
 // Long bilingual instructions keep their original line separation for legacy callers.
 function reportLines(

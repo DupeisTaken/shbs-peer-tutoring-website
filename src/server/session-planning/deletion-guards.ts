@@ -248,16 +248,3 @@ export async function assertNoPublishedTuteeDeletion(
           : "Cannot delete a tutee with published dated-session records. Set them inactive and preserve the session history instead.",
     });
 }
-
-export async function assertNoSchedulingNoticeDeletion(
-  database: DomainDb,
-  userId: string,
-) {
-  if (
-    await database.sessionNotice.count({ where: { recipientUserId: userId } })
-  )
-    throw new TRPCError({
-      code: "CONFLICT",
-      message: schedulingNoticeRetentionMessage,
-    });
-}

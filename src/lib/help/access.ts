@@ -1,6 +1,6 @@
 import { portalAccess } from "~/lib/portal-access";
 import { translationAccess } from "~/lib/translation-access";
-import type { HelpAudience } from "./types";
+import { HELP_AUDIENCES, type HelpAudience } from "./types";
 
 export type HelpAccessAccount = {
   role: string;
@@ -30,19 +30,6 @@ export type HelpAccess = {
   /** True only when resolved for a live, verified, non-suspended account matching session revision. */
   authenticated: boolean;
 };
-
-const ALL_AUDIENCES: readonly HelpAudience[] = [
-  "public",
-  "account",
-  "student",
-  "tutor",
-  "crew",
-  "observer",
-  "staff",
-  "admin",
-  "head",
-  "translator",
-];
 
 /** Guidance follows current capabilities, not a stale session role. Memberships
  * stay independent: management does not imply a tutor or crew assignment. Everyone
@@ -101,7 +88,7 @@ export function helpAccess(
   if (translationAccess(account).enter) audiences.push("translator");
 
   const downloadableAudiences = staff
-    ? ALL_AUDIENCES.filter(
+    ? HELP_AUDIENCES.filter(
         (audience) =>
           (audience !== "crew" || crewEnabled) &&
           ((audience !== "admin" && audience !== "head") ||

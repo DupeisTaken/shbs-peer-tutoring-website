@@ -1,5 +1,5 @@
 import { db } from "~/server/db";
-import { checkInternalAccess } from "~/server/internal-access";
+import { requireInternalOpsAccess } from "~/server/observability/internal-access";
 import {
   getDbPoolMetrics,
   getEventLoopLagSnapshot,
@@ -78,7 +78,7 @@ async function buildStatusResponse(shuttingDown: boolean): Promise<Response> {
 }
 
 export async function GET(request: Request): Promise<Response> {
-  const denied = checkInternalAccess(request, { format: "json" });
+  const denied = requireInternalOpsAccess(request, "json");
   if (denied) return denied;
 
   if (isShuttingDown()) {

@@ -24,18 +24,21 @@ vi.mock("~/server/account-profile", () => ({ lockAccountProfile: vi.fn(), update
 vi.mock("./username-namespace", () => ({ lockUsernameNamespace: vi.fn() }));
 vi.mock("./username", () => ({ lockUsernameNamespace: vi.fn(), ensureUserUsername: vi.fn() }));
 
+import { TRPCError } from "@trpc/server";
 import { db } from "~/server/db";
 import { createTRPCRouter } from "~/server/api/trpc";
 import { accountRouter } from "~/server/api/routers/account";
 import { tutorRouter } from "~/server/api/routers/tutor";
 import { adminRouter } from "~/server/api/routers/admin";
-import { assertCallerPassword } from "./reauth";
 import { verifySigninPassword } from "./credentials";
 import { authenticateEmailAction } from "./account-emails";
 import { requestEmailChange } from "./email-change";
 import { deleteAccount } from "~/server/delete-account";
 import type { TransactionDb } from "~/server/transactions";
-import { PASSWORD_CONFIRMATION_WINDOW_MS } from "./password-confirmation";
+import {
+  PASSWORD_CONFIRMATION_WINDOW_MS,
+  verifyPasswordConfirmationAsync,
+} from "./password-confirmation";
 
 const router = createTRPCRouter({ account: accountRouter, tutor: tutorRouter, admin: adminRouter });
 const historyAccessRevision = 7;
@@ -68,7 +71,10 @@ it("shares failures across every authenticated password-check path, including le
     () => api.account.changePassword({ currentPassword: "wrong", newPassword: "NewPassword" }),
     () => api.tutor.requestPasswordChangeCode({ currentPassword: "wrong" }),
     () => api.tutor.changePassword({ currentPassword: "wrong", newPassword: "NewPassword" }),
-    () => assertCallerPassword(id, "wrong"),
+    async () => {
+      if (!(await verifyPasswordConfirmationAsync(id, "wrong", "stored")))
+        throw new TRPCError({ code: "FORBIDDEN", message: "Password is incorrect." });
+    },
     () => authenticateEmailAction(transaction, id, "wrong"),
     () => requestEmailChange(id, "new@example.test", "wrong"),
     () => deleteAccount(transaction, id, { userId: "a", fingerprint: "unused", confirmPassword: "wrong" }),
@@ -176,26 +182,28 @@ it("preserves the stricter email-change budget without consuming a hash on its d
   await expect(requestEmailChange(id, "other@example.test", "wrong"))
     .rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
   expect(mocks.hash).toHaveBeenCalledTimes(5);
-  for (let i = 0; i < 5; i++) await expect(assertCallerPassword(id, "wrong")).rejects.toThrow(/incorrect/);
-  await expect(assertCallerPassword(id, "wrong")).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  for (let i = 0; i < 5; i++)
+    expect(await verifyPasswordConfirmationAsync(id, "wrong", "stored")).toBe(false);
+  await expect(verifyPasswordConfirmationAsync(id, "wrong", "stored")).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
   expect(mocks.hash).toHaveBeenCalledTimes(10);
 });
 
 it("keeps normal sign-in and confirmation budgets independent in both directions", async () => {
   const id = randomUUID();
   const identifier = `${id}@example.test`;
-  for (let i = 0; i < 10; i++) await expect(assertCallerPassword(id, "wrong")).rejects.toThrow(/incorrect/);
+  for (let i = 0; i < 10; i++)
+    expect(await verifyPasswordConfirmationAsync(id, "wrong", "stored")).toBe(false);
   mocks.hash.mockReturnValue(true);
   for (let i = 0; i < 10; i++)
     await expect(verifySigninPassword(identifier, "valid", "school-ip")).resolves.toMatchObject({ ok: true });
   await expect(verifySigninPassword(identifier, "valid", "another-ip"))
     .resolves.toEqual({ ok: false, reason: "rate_limited" });
-  await expect(assertCallerPassword(id, "valid")).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
-  await expect(assertCallerPassword(randomUUID(), "valid")).resolves.toBeUndefined();
+  await expect(verifyPasswordConfirmationAsync(id, "valid", "stored")).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+  await expect(verifyPasswordConfirmationAsync(randomUUID(), "valid", "stored")).resolves.toBe(true);
   // A sign-in bucket alone cannot exhaust a second account's confirmation bucket.
   const secondId = randomUUID();
   for (let i = 0; i < 10; i++) await verifySigninPassword(secondId, "valid", "school-ip");
-  await expect(assertCallerPassword(secondId, "valid")).resolves.toBeUndefined();
+  await expect(verifyPasswordConfirmationAsync(secondId, "valid", "stored")).resolves.toBe(true);
 });
 
 it.each([

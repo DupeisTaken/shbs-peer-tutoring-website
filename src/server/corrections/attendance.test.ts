@@ -66,6 +66,10 @@ vi.mock("~/server/recovery/checkpoint", () => ({
   withAutomaticRecoveryCheckpoint: withAutomaticRecoveryCheckpointMock,
 }));
 
+vi.mock("~/server/recovery/checkpoint-context", () => ({
+  withAutomaticRecoveryCheckpoint: withAutomaticRecoveryCheckpointMock,
+}));
+
 vi.mock("~/server/recovery/delivery-effects", () => ({
   withRecoveryDeliverySource: withRecoveryDeliverySourceMock,
 }));

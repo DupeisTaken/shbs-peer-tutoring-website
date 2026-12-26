@@ -15,9 +15,13 @@ import { invalidateAndReport } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { Button, Switch } from "./ui/button";
 import { FieldError, useFormValidation } from "./ui/form-validation";
-import { FormActions, InlineNotice, StatePanel } from "./ui/patterns";
+import { FormActions, InlineNotice } from "./ui/patterns";
 import { StatusToast } from "./ui/top-toast";
 import { QueuedApprovalNotice } from "./queued-approval-notice";
+import {
+  ProgramSettingsCard,
+  ProgramSettingsSection,
+} from "./program-settings-section";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSessionAccessDenied } from "./session-view-state";
 import { useSafeLocale } from "./use-safe-locale";
@@ -57,9 +61,6 @@ export function ProgramTimingSettings() {
   });
   const queryClient = useContext(QueryClientContext);
   const t = useTranslations("programTiming");
-  const common = useTranslations("uiPatterns");
-  const errorRecovery = useTranslations("errorRecovery");
-  const locale = useSafeLocale();
   const [generation, setGeneration] = useState(0);
   const [saveRefreshFailed, setSaveRefreshFailed] = useState(false);
   const denied = useSessionAccessDenied({
@@ -82,70 +83,33 @@ export function ProgramTimingSettings() {
     });
   }, [denied, queryClient]);
 
-  const queryErrorMessage = settings.error
-    ? localizeAccountErrorOrFallback(
-        settings.error.message,
-        locale,
-        formatClientError(settings.error, (key) =>
-          errorRecovery(key.replace(/^errorRecovery\./, "")),
-        ),
-      )
-    : denied
-      ? errorRecovery("forbidden")
-      : common("loadFailed");
-
-  if (denied || ((settings.error || settings.isSuccess) && !settings.data)) {
-    return (
-      <StatePanel
-        kind={denied ? "denied" : "error"}
-        title={t("title")}
-        action={
-          <Button
-            disabled={settings.isFetching}
-            onClick={() => void settings.refetch()}
-          >
-            {common("retry")}
-          </Button>
-        }
-      >
-        {queryErrorMessage}
-      </StatePanel>
-    );
-  }
-  if (!settings.data) return <StatePanel kind="loading" title={t("loading")} />;
-
   return (
-    <div className="space-y-3">
-      {settings.error && !saveRefreshFailed && (
-        <InlineNotice
-          tone="error"
-          announcement="alert"
-          action={
-            <Button
-              size="compact"
-              disabled={settings.isFetching}
-              onClick={() => void settings.refetch()}
-            >
-              {common("retry")}
-            </Button>
-          }
-        >
-          {queryErrorMessage}
-        </InlineNotice>
+    <ProgramSettingsSection
+      title={t("title")}
+      loadingTitle={t("loading")}
+      data={settings.data}
+      error={settings.error}
+      isSuccess={settings.isSuccess}
+      isFetching={settings.isFetching}
+      denied={denied}
+      suppressInlineError={saveRefreshFailed}
+      onRetry={() => void settings.refetch()}
+    >
+      {(data) => (
+        <TimingSettingsEditor
+          key={generation}
+          initial={data}
+          canEdit={data.canEdit}
+          canApply={data.canApply}
+          readFailed={!!settings.error}
+          onRefreshFailedChange={setSaveRefreshFailed}
+          onReload={async () => {
+            const result = await settings.refetch();
+            if (result.isSuccess) setGeneration((v) => v + 1);
+          }}
+        />
       )}
-      <TimingSettingsEditor
-        key={generation}
-        initial={settings.data}
-        canEdit={settings.data.canEdit}
-        canApply={settings.data.canApply}
-        readFailed={!!settings.error}
-        onRefreshFailedChange={setSaveRefreshFailed}
-        onReload={async () => {
-          const result = await settings.refetch();
-          if (result.isSuccess) setGeneration((v) => v + 1);
-        }}
-      />
-    </div>
+    </ProgramSettingsSection>
   );
 }
 
@@ -208,6 +172,10 @@ function TimingSettingsEditor({
   const [reloading, setReloading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  useEffect(
+    () => () => onRefreshFailedChange(false),
+    [onRefreshFailedChange],
+  );
   const [savedSeq, setSavedSeq] = useState(0);
 
   const admission = useProgramWriteAdmission(
@@ -309,14 +277,11 @@ function TimingSettingsEditor({
   const timeInvalid = attempted && !!cutoffTimeError;
 
   return (
-    <section className="card space-y-4 p-5">
-      <div>
-        <h2 className="section-title">{t("title")}</h2>
-        <p className="muted mt-1 text-sm">{t("help")}</p>
-      </div>
-      {canEdit && !canApply && (
-        <p className="muted text-sm">{approvals("sensitiveHelp")}</p>
-      )}
+    <ProgramSettingsCard
+      title={t("title")}
+      description={t("help")}
+      showSensitiveHelp={canEdit && !canApply}
+    >
       <form
         ref={formRef}
         noValidate
@@ -592,6 +557,6 @@ function TimingSettingsEditor({
           {recovery("refreshFailed", { section: t("title") })}
         </InlineNotice>
       )}
-    </section>
+    </ProgramSettingsCard>
   );
 }

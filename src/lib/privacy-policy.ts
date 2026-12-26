@@ -1,3 +1,5 @@
+import "server-only";
+
 import { isLocale, type Locale } from "~/i18n/config";
 
 /** Repository-owned public notice, separate from versioned participation agreements.

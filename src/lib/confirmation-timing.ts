@@ -1,7 +1,6 @@
 /** Standardized client-side deliberation pauses for last-resort admin interventions.
  * Does not replace server-enforced confirmation tickets where required. */
 export const INTERVENTION_REVIEW_DELAY_MS = 3_000;
-export const HIGH_RISK_REVIEW_DELAY_MS = 5_000;
 
 /** Deliberation time by consequence. Ticket lifetimes and unrelated timers are separate policies. */
 export const confirmationDelayMs = {

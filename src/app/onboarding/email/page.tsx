@@ -4,7 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { pageMetadata } from "~/server/branding-metadata";
 import { auth } from "~/server/auth";
 import { db } from "~/server/db";
-import { APP_TITLE } from "~/lib/branding";
+import { APP_TITLE } from "~/server/branding";
 import { hasReadyCredentials } from "~/lib/account-readiness";
 import { SignOutButton } from "~/app/_components/sign-out-button";
 import { OnboardingForm } from "./onboarding-form";

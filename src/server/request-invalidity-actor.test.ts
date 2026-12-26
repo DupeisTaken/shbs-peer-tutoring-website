@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DomainDb } from "./transactions";
 
-vi.mock("~/server/audit/log", () => ({
+vi.mock("~/server/audit/record", () => ({
   recordAudit: vi.fn(async () => undefined),
 }));
 vi.mock("~/server/email/request-notice", () => ({

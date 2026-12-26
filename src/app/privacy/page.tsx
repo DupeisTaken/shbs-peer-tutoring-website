@@ -3,7 +3,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import { PageContentsNav } from "~/app/_components/page-contents-nav";
 import { PublicHeader } from "~/app/_components/public-header";
 import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
-import { APP_TITLE, ORG_NAME, SUPPORT_EMAIL } from "~/lib/branding";
+import { APP_TITLE, ORG_NAME, SUPPORT_EMAIL } from "~/server/branding";
 import { getPrivacyPolicy, PRIVACY_POLICY_UPDATED } from "~/lib/privacy-policy";
 
 export async function generateMetadata() {

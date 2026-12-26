@@ -14,7 +14,7 @@ import { resetTestDatabase } from "~/test/db-reset";
 import {
   ACCOUNT_REQUIREMENTS_CATEGORY,
   ACCOUNT_REQUIREMENTS_EVENT,
-} from "~/lib/account-requirements-reminder";
+} from "./account-requirements-reminder";
 import { currentPolicy } from "~/server/policy-acceptance";
 import {
   admitAccountRequirementsDelivery,

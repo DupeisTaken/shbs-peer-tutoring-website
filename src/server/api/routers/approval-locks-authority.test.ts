@@ -136,7 +136,18 @@ vi.mock("~/server/approvals", async (importOriginal) => {
   };
 });
 
-vi.mock("../root", () => ({
+import { fingerprint } from "~/server/approvals";
+import {
+  registerAppRouterDispatch,
+  type RegisteredAppRouter,
+} from "~/server/api/dispatch";
+import { createTRPCRouter } from "~/server/api/trpc";
+import { approvalRouter, resolveApprovalProfileLockIds } from "./approval";
+
+const router = createTRPCRouter({ approval: approvalRouter });
+
+registerAppRouterDispatch({
+  appRouter: router as unknown as RegisteredAppRouter,
   createCaller: (ctx: { session: Session }) => ({
     admin: {
       setApplicationStatus: (input: unknown) =>
@@ -155,13 +166,7 @@ vi.mock("../root", () => ({
         state.replayHandlers.resolveReview(input, ctx.session),
     },
   }),
-}));
-
-import { fingerprint } from "~/server/approvals";
-import { createTRPCRouter } from "~/server/api/trpc";
-import { approvalRouter, resolveApprovalProfileLockIds } from "./approval";
-
-const router = createTRPCRouter({ approval: approvalRouter });
+});
 
 function addUser(overrides: Partial<SyntheticUser> & { id: string }) {
   const user: SyntheticUser = {

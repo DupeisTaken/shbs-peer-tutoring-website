@@ -3,7 +3,6 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "../root";
 import { assertIsolatedTestDatabase } from "~/test/database-guard";
-import { tutorUpcoming } from "~/lib/tutor-upcoming";
 import { resetTestDatabase } from "~/test/db-reset";
 
 // These destructive fixtures use only the batch's owned loopback test database.
@@ -103,15 +102,19 @@ it("projects only live owned active-period plans and never adds interview eviden
   const pairings = await own.tutor.myPairings();
   const interviews = await own.tutor.myInterviews();
   expect(pairings.map((p) => p.id).sort()).toEqual(["default", "own"]);
+  expect(pairings.filter((p) => p.scheduleConfirmed).map((p) => p.id)).toEqual([
+    "own",
+  ]);
   expect(interviews.map((i) => i.id)).toEqual([applicationId]);
-  const result = tutorUpcoming({
-    pairings,
-    interviews,
-    schoolCalendar: await own.program.schoolCalendar({ from: "2026-10-18", to: "2026-10-24" }),
-    now,
-    timeZone: "Asia/Shanghai",
+  const schoolCalendar = await own.program.schoolCalendar({
+    from: "2026-10-18",
+    to: "2026-10-24",
   });
-  expect(result.events.map((e) => e.kind)).toEqual(["session", "interview"]);
+  expect(
+    schoolCalendar.some(
+      (day) => day.date === "2026-10-18" && day.isSchoolDay,
+    ),
+  ).toBe(true);
   const grid = JSON.stringify(await own.tutor.schedule());
   expect(grid).not.toContain("applicant");
   expect(grid).not.toContain("@example.test");
@@ -128,20 +131,14 @@ it("projects only live owned active-period plans and never adds interview eviden
 });
 it("reflects rescheduling and panel replacement on a new read without retained duplicates", async () => {
   const own = caller();
-  const pairings = await own.tutor.myPairings();
+  const rescheduledAt = new Date("2026-10-25T08:00:00Z");
   await db.tutorApplication.update({
     where: { id: applicationId },
-    data: { interviewAt: new Date("2026-10-25T08:00:00Z") },
+    data: { interviewAt: rescheduledAt },
   });
-  expect(
-    tutorUpcoming({
-      pairings,
-      interviews: await own.tutor.myInterviews(),
-      schoolCalendar: await own.program.schoolCalendar({ from: "2026-10-18", to: "2026-10-24" }),
-      now,
-      timeZone: "Asia/Shanghai",
-    }).events,
-  ).toHaveLength(1);
+  const updated = await own.tutor.myInterviews();
+  expect(updated).toHaveLength(1);
+  expect(updated[0]?.interviewAt).toEqual(rescheduledAt);
   await db.interviewAssignment.delete({
     where: { applicationId_tutorId: { applicationId, tutorId } },
   });

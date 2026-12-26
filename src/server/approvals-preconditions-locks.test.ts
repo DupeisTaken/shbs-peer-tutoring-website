@@ -177,6 +177,13 @@ vi.mock("~/server/audit/log", async (importOriginal) => {
     recordAudit: vi.fn(async () => undefined),
   };
 });
+vi.mock("~/server/audit/record", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    recordAudit: vi.fn(async () => undefined),
+  };
+});
 vi.mock("~/server/recovery/capture", () => ({
   beginAdmissionRecoveryCapture: vi.fn(async () => null),
   finishAdmissionRecoveryCapture: vi.fn(async () => undefined),
@@ -201,6 +208,10 @@ import { approvalRouter } from "./api/routers/approval";
 import { programRouter } from "./api/routers/program";
 import { studentWorkflowRouter } from "./api/routers/student-workflow";
 import { tutorRouter } from "./api/routers/tutor";
+import {
+  registerAppRouterDispatch,
+  type RegisteredAppRouter,
+} from "./api/dispatch";
 import { createTRPCRouter } from "./api/trpc";
 
 const replayTestRouter = createTRPCRouter({
@@ -210,11 +221,10 @@ const replayTestRouter = createTRPCRouter({
   tutor: tutorRouter,
 });
 
-// Wire approval.ts's dynamic `import("./api/root")` / `import("../root")` to
-// dispatch directly to the REAL studentWorkflow and tutor routers so both
-// parseProposal and replay execute actual schemas and handlers.
-vi.mock("~/server/api/root", () => ({
-  appRouter: replayTestRouter,
+// Wire approval dispatch directly to the REAL studentWorkflow and tutor
+// routers so both parseProposal and replay execute actual schemas and handlers.
+registerAppRouterDispatch({
+  appRouter: replayTestRouter as unknown as RegisteredAppRouter,
   createCaller: (ctx: { session: Session; db: PrismaClient }) => {
     const inner = replayTestRouter.createCaller({
       db: ctx.db,
@@ -264,7 +274,7 @@ vi.mock("~/server/api/root", () => ({
       },
     };
   },
-}));
+});
 
 function recordLock(label: string) {
   state.events.push(label);

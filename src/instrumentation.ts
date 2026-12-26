@@ -363,10 +363,13 @@ export async function register() {
       process.env.NODE_ENV === "development" &&
       process.env.SHBS_DISABLE_DEV_WORKERS === "1";
 
-    // Resolve all required modules concurrently while keeping optional observability
-    // and realtime modules isolated so their failure never blocks server startup.
-    const [workerMods, loggerMod, metricsMod, shutdownMod, realtimeResult] =
+    // Resolve all required modules concurrently (including the root tRPC router
+    // dispatch so non-tRPC routes and background workers can validate approval
+    // payloads) while keeping optional observability and realtime modules
+    // isolated so their failure never blocks server startup.
+    const [, workerMods, loggerMod, metricsMod, shutdownMod, realtimeResult] =
       await Promise.all([
+        import("./server/api/root"),
         disableDevWorkers
           ? Promise.resolve(null)
           : Promise.all([

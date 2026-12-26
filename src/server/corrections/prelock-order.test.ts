@@ -50,6 +50,10 @@ vi.mock("~/server/recovery/checkpoint", () => ({
   withAutomaticRecoveryCheckpoint: withAutomaticRecoveryCheckpointMock,
 }));
 
+vi.mock("~/server/recovery/checkpoint-context", () => ({
+  withAutomaticRecoveryCheckpoint: withAutomaticRecoveryCheckpointMock,
+}));
+
 vi.mock("~/server/notifications/core", () => ({
   notifyUsers: notifyUsersMock,
   managementNotificationRecipients: managementNotificationRecipientsMock,

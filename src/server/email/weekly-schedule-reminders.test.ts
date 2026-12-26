@@ -4,7 +4,7 @@ import {
   WEEKLY_SCHEDULE_EVENT,
   parseWeeklyScheduleContext,
   type WeeklyScheduleContext,
-} from "~/lib/weekly-schedule-reminder";
+} from "./weekly-schedule-reminder";
 
 const mocks = vi.hoisted(() => ({
   getFeatures: vi.fn(),

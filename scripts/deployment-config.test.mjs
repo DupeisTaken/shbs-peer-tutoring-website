@@ -260,6 +260,7 @@ test("CLI packaging guard catches omitted recovery acceptance descendants", () =
     "src/lib/record-transfer-archive.ts",
     "src/server/record-transfer-boundary.ts",
     "src/server/record-transfer-session-lock.ts",
+    "src/server/school-hours/accounting.ts",
     "src/server/school-hours-input.ts",
     "src/server/school-hours-posting.ts",
     "src/lib/email-locale.ts",

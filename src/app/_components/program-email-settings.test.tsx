@@ -680,3 +680,11 @@ it.each([
     expect(badge.className).toContain(enabled ? "badge-green" : "badge-slate");
   },
 );
+
+it("replaces the active Communication overview preview with the individual school report disclosure", () => {
+  render(content());
+  expect(screen.getByText(en.schoolHours.emailPreview)).toBeTruthy();
+  expect(screen.queryByText(en.monthlyHours.emailPreviewsTitle)).toBeNull();
+  expect(mock.mutate).not.toHaveBeenCalled();
+  expect(mock.binding).not.toHaveBeenCalled();
+});

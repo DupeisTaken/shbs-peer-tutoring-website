@@ -7,7 +7,7 @@ import { HistoryClaim } from "./history-claim";
 import { HistoryAccountSetup } from "./history-account-setup";
 import { PublicFormPage } from "~/app/_components/public-form-page";
 import { getSignedInWorkspaceHeader } from "~/app/_components/signed-in-workspace-header";
-import { SUPPORT_EMAIL } from "~/lib/branding";
+import { SUPPORT_EMAIL } from "~/server/branding";
 import { switchHistoryAccount } from "./actions";
 
 export async function generateMetadata(): Promise<Metadata> {

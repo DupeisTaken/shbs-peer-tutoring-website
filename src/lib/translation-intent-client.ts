@@ -1,3 +1,4 @@
+import { isPlainRecord } from "./is-plain-record";
 import type {
   AcceptedTranslationReceipt,
   TranslationIntentMode,
@@ -18,10 +19,6 @@ const ALLOWED_OPERATIONS = new Set<TranslationOperation>([
 // Matches RFC-4122 / Zod v4 `z.uuid()` (8-4-4-4-12 hex with version/variant nibbles).
 const UUID_RE =
   /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function hasExactKeys(
   record: Record<string, unknown>,

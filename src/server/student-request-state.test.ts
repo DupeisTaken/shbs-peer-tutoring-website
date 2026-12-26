@@ -7,9 +7,13 @@ vi.mock("./participant-source-restrictions", () => ({
   requireParticipantSourceParticipation: vi.fn(),
 }));
 
-vi.mock("./participant-execution", () => ({
-  executionParticipantId: vi.fn(async (_tx, _kind, id: string) => id),
-}));
+vi.mock("./participant-execution", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    executionParticipantId: vi.fn(async (_tx, _kind, id: string) => id),
+  };
+});
 
 vi.mock("./student-request-execution", () => ({
   releaseStudentRequestExecution: vi.fn(async () => ({

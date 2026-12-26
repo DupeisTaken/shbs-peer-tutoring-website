@@ -13,7 +13,6 @@ import {
   inTransaction,
   lockEntity,
   type DomainDb,
-  type TransactionDb,
 } from "./transactions";
 import { lockPlannedRoomSchedule } from "./room-bookings";
 import { lockUsernameNamespace } from "./auth/username-namespace";
@@ -489,38 +488,4 @@ export async function savePairingGroups(
     }
     return readPairingGroups(tx, tutorId);
   });
-}
-
-/** Legacy member schedule controls update their complete current group as well. */
-export async function groupMembersForSchedule(
-  tx: TransactionDb,
-  pairing: {
-    id: string;
-    groupId: string | null;
-    tutorId: string;
-    termId: string;
-  },
-) {
-  if (!pairing.groupId) return [{ id: pairing.id, roomId: null }];
-  const members = await tx.pairing.findMany({
-        where: {
-        AND: [{ id: { notIn: await supersededPairingIds(tx) } }],
-          groupId: pairing.groupId,
-          tutorId: pairing.tutorId,
-          termId: pairing.termId,
-        },
-        select: {
-          id: true, roomId: true, subject: true,
-          tutees: {
-            where: { tutee: { status: { not: "INACTIVE" } } },
-            select: { tuteeId: true },
-          },
-        },
-      });
-  if (!pairingGroupEligibility(members).eligible)
-    throw new TRPCError({
-      code: "BAD_REQUEST",
-      message: "This group needs repair. Every student must have every selected subject before scheduling.",
-    });
-  return members;
 }

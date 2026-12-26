@@ -91,6 +91,8 @@ vi.mock("~/server/notifications/create", () => ({
   notifyUsers: mocks.notifyUsers,
   notifyTutors: vi.fn(),
   notifyAdmins: vi.fn(),
+}));
+vi.mock("~/server/notifications/management-reconcile", () => ({
   reconcileManagementReviewNotifications: vi.fn(),
 }));
 vi.mock("~/server/participant-execution", async (importOriginal) => {

@@ -6,7 +6,7 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import PDFDocument from "pdfkit";
 import { beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { layoutHelpCallouts } from "~/app/help/screenshot-annotations";
+import { layoutHelpCallouts } from "~/lib/help/screenshot-annotations";
 import type { HelpHandbookId } from "~/lib/help/catalogue";
 import type * as ScreenshotsModule from "~/lib/help/screenshots";
 import type { HelpScreenshot } from "~/lib/help/screenshots";

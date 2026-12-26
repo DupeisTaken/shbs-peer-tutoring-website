@@ -33,7 +33,7 @@ it.each([undefined, "Campus Peer Support"])(
   async (title) => {
     if (title) vi.stubEnv("APP_TITLE", title);
     const expected = title ?? "SHBS Peer Tutoring";
-    const { BRANDING, APP_TITLE } = await import("~/lib/branding");
+    const { BRANDING, APP_TITLE } = await import("~/server/branding");
     const { brandingMetadata } = await import("./branding-metadata");
     expect(APP_TITLE).toBe(expected);
     expect(BRANDING.APP_TITLE).toBe(expected);
@@ -77,7 +77,7 @@ it("allows a separate server-only sender display name", async () => {
       from: { name: "School Mail Office", address: "sender@example.test" },
     }),
   );
-  const { BRANDING } = await import("~/lib/branding");
+  const { BRANDING } = await import("~/server/branding");
   expect(BRANDING.APP_TITLE).toBe("Campus Help");
   expect(JSON.stringify(BRANDING)).not.toContain("School Mail Office");
 });

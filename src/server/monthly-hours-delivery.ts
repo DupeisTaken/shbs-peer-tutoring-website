@@ -53,35 +53,3 @@ export async function admitMonthlyHoursDelivery(
     return null;
   });
 }
-
-/** Preserve acceptance evidence from an already admitted pre-upgrade send.
- * Stale completions cannot overwrite a newer attempt or a retired receipt;
- * failed old sends become retired evidence and can never schedule a retry. */
-export async function finishMonthlyHoursDelivery(
-  db: DomainDb,
-  id: string,
-  attemptId: string,
-  sent: boolean,
-) {
-  return inTransaction(db, async (tx) => {
-    const observed = await tx.emailDelivery.findUnique({ where: { id } });
-    if (observed?.category !== monthlyHoursCategory) return;
-    await lockEntity(tx, "program:period");
-    await lockUsernameNamespace(tx);
-    await lockEntity(tx, "email-notifications-setting");
-    if (observed.userId) await lockAccountProfile(tx, observed.userId);
-    await lockEntity(tx, monthlyHoursLock);
-    await tx.$queryRaw`SELECT id FROM "EmailDelivery" WHERE id = ${id} FOR UPDATE`;
-    const row = await tx.emailDelivery.findUniqueOrThrow({ where: { id } });
-    if (row.status !== "SENDING" || row.attemptId !== attemptId) return;
-    await tx.emailDelivery.update({
-      where: { id },
-      data: {
-        status: sent ? "SENT" : "SKIPPED",
-        completedAt: new Date(),
-        leaseUntil: null,
-        lastError: sent ? null : "WORKFLOW_REPLACED",
-      },
-    });
-  });
-}

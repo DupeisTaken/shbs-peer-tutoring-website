@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isPlainRecord } from "./is-plain-record";
 
 export const signupFormSchema = z.enum(["tutee", "tutor"]);
 export type SignupFormKind = z.infer<typeof signupFormSchema>;
@@ -52,10 +53,6 @@ export const SIGNUP_FIELDS: Record<SignupFormKind, readonly Field[]> = {
 };
 export type FieldSettings = Record<string, FieldState>;
 export type SignupSettings = Record<SignupFormKind, FieldSettings>;
-
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** Only known fields can be configured; essentials and valid siblings survive invalid or legacy JSON. */
 export function signupSettings(value: unknown): SignupSettings {

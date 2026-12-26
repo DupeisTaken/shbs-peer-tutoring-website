@@ -19,10 +19,7 @@ import { SummaryTable, TableAction, TableActions } from "./ui/summary-table";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { localizeAccountErrorOrFallback } from "~/lib/account-error-message";
 import { formatClientError } from "~/lib/client-error-message";
-import {
-  invalidateAndReport,
-  type InvalidationTarget,
-} from "~/lib/invalidate-refresh";
+import { invalidateIfPresent } from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useProgramWriteAdmission } from "./program-write-admission";
 import { useSafeLocale } from "./use-safe-locale";
@@ -183,21 +180,14 @@ function NamePolicyEditor({
     try {
       // Refresh only name-policy and signup/profile readers so unrelated query
       // errors cannot leave this accepted policy write permanently locked.
-      const targets: (InvalidationTarget | undefined)[] = [
-        utils.program?.nameFieldSettings,
-        utils.program?.nameFieldPolicy,
-        utils.program?.nameFieldsForProfile,
-        utils.tutee?.signupOptions,
-        utils.application?.options,
-        utils.account?.me,
-      ];
-      await settleRefreshes(
-        targets
-          .filter((target): target is InvalidationTarget =>
-            Boolean(target && typeof target.invalidate === "function"),
-          )
-          .map((target) => () => invalidateAndReport(target)),
-      );
+      await settleRefreshes([
+        () => invalidateIfPresent(utils.program?.nameFieldSettings),
+        () => invalidateIfPresent(utils.program?.nameFieldPolicy),
+        () => invalidateIfPresent(utils.program?.nameFieldsForProfile),
+        () => invalidateIfPresent(utils.tutee?.signupOptions),
+        () => invalidateIfPresent(utils.application?.options),
+        () => invalidateIfPresent(utils.account?.me),
+      ]);
       const latest = await utils.program.nameFieldSettings.fetch(undefined, {
         staleTime: 0,
       });

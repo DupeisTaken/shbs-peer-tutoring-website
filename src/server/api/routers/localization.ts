@@ -1,21 +1,14 @@
-import { requireTranslationLocale } from "~/server/translation-destination";
-import { proposeTranslation } from "~/server/translation-drafts";
-import {
-  interfaceMessageBases,
-  validateInterfaceMessage,
-} from "~/server/i18n/interface-message-validation";
+import { interfaceMessageBases } from "~/server/i18n/interface-message-validation";
+import { applyLocalizationStringWrite } from "~/server/i18n/localization-apply";
 import {
   MAX_TRANSLATION_LOCALE_LENGTH,
   translationSetterInputs,
 } from "~/lib/translation-intent";
-import { dispatchTranslationWrite } from "~/server/translation-intents";
 import { z } from "zod";
 
 import { createTRPCRouter, translatorProcedure } from "~/server/api/trpc";
 import { LOCALES } from "~/i18n/config";
-import { deferUntilCommit, translationPublicationScope } from "~/server/db-scope";
 import { listManagedLanguages } from "~/server/i18n/languages";
-import { invalidateMessageOverridesCache } from "~/server/i18n/message-overrides-cache";
 
 const pendingStringDraftPayload = z.object({
   locale: z.string(),
@@ -80,6 +73,14 @@ async function resolveLocale(locale: string): Promise<string> {
   return langs.some((l) => l.code === locale) ? locale : "en";
 }
 
+const localizationLocaleQueryInput = z.object({
+  locale: z.string().max(MAX_TRANSLATION_LOCALE_LENGTH),
+  refLocales: z
+    .array(z.string().max(MAX_TRANSLATION_LOCALE_LENGTH))
+    .max(20)
+    .optional(),
+});
+
 /**
  * In-app UI translation editor. Reads/writes `MessageOverride` rows that the i18n request config
  * deep-merges over the bundled JSON (so edits go live without a redeploy). Gated by
@@ -92,15 +93,7 @@ export const localizationRouter = createTRPCRouter({
    * (English is always shown, so it and the target locale are excluded from the references).
    */
   strings: translatorProcedure
-    .input(
-      z.object({
-        locale: z.string().max(MAX_TRANSLATION_LOCALE_LENGTH),
-        refLocales: z
-          .array(z.string().max(MAX_TRANSLATION_LOCALE_LENGTH))
-          .max(20)
-          .optional(),
-      }),
-    )
+    .input(localizationLocaleQueryInput)
     .query(async ({ ctx, input }) => {
       const locale = await resolveLocale(input.locale);
       const { english: enFlat, local: localeFlat } =
@@ -179,12 +172,7 @@ export const localizationRouter = createTRPCRouter({
    * transfer only tiny dynamic DB overrides + pending drafts on every edit/blur/save.
    */
   baseCatalog: translatorProcedure
-    .input(
-      z.object({
-        locale: z.string(),
-        refLocales: z.array(z.string()).max(20).optional(),
-      }),
-    )
+    .input(localizationLocaleQueryInput)
     .query(async ({ input }) => {
       const locale = await resolveLocale(input.locale);
       const { english: enFlat, local: localeFlat } =
@@ -219,12 +207,7 @@ export const localizationRouter = createTRPCRouter({
    * rows for non-Admin/Head translators) for `locale` and any selected `refLocales`.
    */
   overrides: translatorProcedure
-    .input(
-      z.object({
-        locale: z.string(),
-        refLocales: z.array(z.string()).max(20).optional(),
-      }),
-    )
+    .input(localizationLocaleQueryInput)
     .query(async ({ ctx, input }) => {
       const locale = await resolveLocale(input.locale);
       const { english: enFlat, local: localeFlat } =
@@ -283,59 +266,13 @@ export const localizationRouter = createTRPCRouter({
   /** Set (or, when blank / equal to the bundled value, clear) the override for one key. */
   setString: translatorProcedure
     .input(translationSetterInputs["localization.setString"])
-    .mutation(async ({ ctx, input: parsed }) => {
+    .mutation(({ ctx, input: parsed }) => {
       const { intent, ...input } = parsed;
-      const published: { locale: string | null } = { locale: null };
-      const result = await dispatchTranslationWrite({
+      return applyLocalizationStringWrite({
         db: ctx.db,
         session: ctx.session,
-        operation: "localization.setString",
+        input,
         intent,
-        business: input,
-        work: async (tx, actorSession) => {
-          // Keep locale lookup on the lock-holding connection. A display helper's
-          // error fallback must never redirect a failed custom-language save to English.
-          const locale = await requireTranslationLocale(tx, input.locale);
-          const value = input.value;
-          const { base } = validateInterfaceMessage(locale, input.key, value);
-          const draftId = await proposeTranslation(
-            tx,
-            actorSession,
-            "localization.setString",
-            { ...input, locale },
-          );
-          if (draftId) return { result: { ok: true, cleared: false }, draftId };
-          if (!value.trim() || value === base) {
-            await tx.messageOverride.deleteMany({
-              where: { locale, key: input.key },
-            });
-            published.locale = locale;
-            return { result: { ok: true, cleared: true } };
-          }
-          await tx.messageOverride.upsert({
-            where: { locale_key: { locale, key: input.key } },
-            update: { value, updatedByName: actorSession.user.name },
-            create: {
-              locale,
-              key: input.key,
-              value,
-              updatedByName: actorSession.user.name,
-            },
-          });
-          published.locale = locale;
-          return { result: { ok: true, cleared: false } };
-        },
       });
-      if (published.locale !== null && !translationPublicationScope.getStore()) {
-        const locale = published.locale;
-        if (
-          !deferUntilCommit(async () => {
-            invalidateMessageOverridesCache(locale);
-          })
-        ) {
-          invalidateMessageOverridesCache(locale);
-        }
-      }
-      return result;
     }),
 });

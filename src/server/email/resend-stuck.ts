@@ -3,12 +3,12 @@ import {
   ACCOUNT_REQUIREMENTS_CATEGORY,
   ACCOUNT_REQUIREMENTS_WINDOW_MS,
   isAccountRequirementsReminderDue,
-} from "~/lib/account-requirements-reminder";
+} from "./account-requirements-reminder";
 import {
   WEEKLY_SCHEDULE_CATEGORY,
   WEEKLY_SCHEDULE_WINDOW_MS,
   isWeeklyScheduleReminderDue,
-} from "~/lib/weekly-schedule-reminder";
+} from "./weekly-schedule-reminder";
 import { notifyAfterCommit, recordTxNotifications } from "~/server/db-scope";
 import type { NotifyEntry } from "~/server/realtime/model-channels";
 import {
@@ -20,7 +20,7 @@ import {
 import {
   emailDeliveryPriorityRank,
   minEligibleSchoolCalendarDate,
-} from "./notification-delivery";
+} from "./delivery-priority";
 import { isEmailDeliveryAvailable } from "./sender";
 
 const batchLimit = 100;

@@ -114,12 +114,20 @@ describe("content-sized controls in wrapping forms", () => {
   });
 
   it.each([
-    ["registration-codes", ["8rem", "11rem", "13rem"]],
-    ["meetings", ["12rem", "9rem", "7rem"]],
+    [
+      "registration-codes",
+      "../app/(admin)/admin/registration-codes/page.tsx",
+      ["8rem", "11rem", "13rem"],
+    ],
+    [
+      "meetings",
+      "../app/(admin)/admin/meetings/create-meeting-card.tsx",
+      ["12rem", "9rem", "7rem"],
+    ],
   ] as const)(
     "caps every %s creation control rather than overriding the cap with a fixed minimum",
-    (route, minimums) => {
-      const fields = controls(`../app/(admin)/admin/${route}/page.tsx`);
+    (route, sourcePath, minimums) => {
+      const fields = controls(sourcePath);
       expect(fields).toHaveLength(minimums.length);
       fields.forEach((field, index) => {
         expect(field.classes).toContain(`[--field-min-width:${minimums[index]}]`);

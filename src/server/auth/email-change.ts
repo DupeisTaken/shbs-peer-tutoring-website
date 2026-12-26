@@ -18,14 +18,9 @@ import { hashCode, freshEmailCode } from "./registration";
 import { verifyPasswordConfirmationAsync } from "./password-confirmation";
 import { stepUpErrorMessage, verifySecurityStepUpCode } from "./step-up";
 import { hashesEqual } from "~/server/auth/timing-safe";
-
-/** Map Prisma unique-constraint violations (P2002) to HTTP 409 CONFLICT. */
-function isUniqueConstraintError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { code?: unknown; cause?: unknown };
-  if (record.code === "P2002") return true;
-  return isUniqueConstraintError(record.cause);
-}
+import { isActiveAccountState } from "~/server/auth/active-account";
+import { SECONDARY_EMAIL_BINDING_SETTING_LOCK } from "~/server/lock-keys";
+import { isUniqueConstraintError } from "~/server/pg-errors";
 
 /** Reauthentication plus proof of the destination replaces unsafe email-only identity relinking. */
 export async function requestEmailChange(
@@ -85,9 +80,7 @@ export async function requestEmailChange(
     });
     locale = normalizeEmailLocale(current.emailLocale);
     if (
-      current.mergedIntoId ||
-      current.recoveryVoidedAt ||
-      current.suspendedAt ||
+      !isActiveAccountState(current) ||
       current.passwordHash !== user.passwordHash
     )
       throw new TRPCError({
@@ -212,7 +205,7 @@ export async function confirmEmailChange(
 ): Promise<boolean> {
   return inTransaction(database, async (tx) => {
     await lockUsernameNamespace(tx);
-    await lockEntity(tx, "secondary-email-binding-setting");
+    await lockEntity(tx, SECONDARY_EMAIL_BINDING_SETTING_LOCK);
     await lockAccountProfile(tx, userId);
     await lockEntity(tx, `email-change:${userId}`);
     const row = await tx.emailVerificationCode.findFirst({
@@ -229,8 +222,7 @@ export async function confirmEmailChange(
       return false;
     }
     const before = await tx.user.findUniqueOrThrow({ where: { id: userId } });
-    if (before.mergedIntoId || before.recoveryVoidedAt || before.suspendedAt)
-      return false;
+    if (!isActiveAccountState(before)) return false;
     if (before.mustChangePassword === true || before.emailVerifiedAt === null)
       throw new TRPCError({
         code: "FORBIDDEN",

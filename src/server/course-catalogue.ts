@@ -3,6 +3,7 @@ import { z } from "zod";
 import { courseName } from "~/lib/course-catalogue";
 import { staleConflict } from "~/server/concurrency";
 import { lockCatalogue } from "~/server/qualifications";
+import { isUniqueConstraintError } from "~/server/pg-errors";
 import type { TransactionDb } from "~/server/transactions";
 
 const noNullByte = (value: string) => !value.includes("\u0000");
@@ -105,13 +106,6 @@ export async function assertCourseGroupCas(
     }
   }
   return currentSubjects;
-}
-
-function isUniqueConstraintError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { code?: unknown; cause?: unknown };
-  if (record.code === "P2002") return true;
-  return isUniqueConstraintError(record.cause);
 }
 
 /** Names in legacy pairings are synchronized in the same transaction as the variant. */

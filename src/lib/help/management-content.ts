@@ -2754,7 +2754,7 @@ export const managementArticles: HelpArticle[] = [
     ],
     sources: [
       "src/app/_components/account-profile-editor.tsx",
-      "src/app/_components/admin-account-view.tsx",
+      "src/app/_components/account-settings.tsx",
       "src/server/account-profile.ts",
     ],
     covers: [

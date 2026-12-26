@@ -10,7 +10,7 @@ vi.mock("next-intl/server", () => ({
   getLocale: async () => mocks.locale,
   getTranslations: async () => (key: string) => key,
 }));
-vi.mock("~/lib/branding", () => ({
+vi.mock("~/server/branding", () => ({
   APP_TITLE: "Example tutoring",
   ORG_NAME: "Example school",
   get SUPPORT_EMAIL() {

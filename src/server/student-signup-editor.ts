@@ -21,7 +21,6 @@ export {
   droppedSignupSubjects,
   isSignupTuteeInactive,
   normalizeStudentSignupAnswers,
-  restoreStudentSignupAnswers,
   studentSignupAnswersInput,
   studentSignupEditInput,
 } from "./student-signup-state";

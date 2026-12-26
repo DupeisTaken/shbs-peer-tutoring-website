@@ -6,7 +6,7 @@ import { cookies, headers } from "next/headers";
 import { getLocale, getTimeZone } from "next-intl/server";
 
 import { IntlProvider } from "~/app/_components/intl-provider";
-import { BRANDING } from "~/lib/branding";
+import { BRANDING } from "~/server/branding";
 import { BrandingProvider } from "~/app/_components/branding-provider";
 import { brandingMetadata } from "~/server/branding-metadata";
 import { DEFAULT_THEME, THEME_COOKIE, isTheme } from "~/lib/theme";

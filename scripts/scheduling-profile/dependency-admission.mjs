@@ -18,6 +18,8 @@ export const SCHEDULING_TRIGGER_PATHS = Object.freeze([
   "scripts/run-scheduling-profile-ci.sh",
   "src/server/session-planning/**",
   "src/server/api/routers/session-planning.ts",
+  "src/server/api/routers/admin/scheduling.ts",
+  "src/server/tutors/scheduling.ts",
   "src/server/room-allocation.ts",
   "src/server/ordered-pairing-release.ts",
   "src/server/bulk-room-allocation.ts",

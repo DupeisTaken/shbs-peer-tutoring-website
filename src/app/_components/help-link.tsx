@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { useTranslations } from "next-intl";
 
 import { HelpCircleIcon } from "./icons";
+import { useOptionalPathname } from "./use-optional-pathname";
 
 function useOptionalHelpTitle(override?: string): string {
   let translated: string | undefined;
@@ -16,14 +16,6 @@ function useOptionalHelpTitle(override?: string): string {
     translated = undefined;
   }
   return override ?? translated ?? "Help Center";
-}
-
-function useOptionalPathname(): string | null {
-  try {
-    return usePathname();
-  } catch {
-    return null;
-  }
 }
 
 /**
