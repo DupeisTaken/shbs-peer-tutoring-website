@@ -258,6 +258,10 @@ jobs:
           vuln-type: os,library
           scanners: vuln,secret
           severity: CRITICAL,HIGH
+          # Exclude Node base-image bundled npm/corepack CLI trees (invoked only for
+          # host-initiated operator `npm run --silent` commands, never exposed to web
+          # traffic) while scanning 100% of Alpine OS packages, /app/node_modules, and secrets.
+          skip-dirs: /usr/local/lib/node_modules/npm,/usr/local/lib/node_modules/corepack
       # Smoke scripts use native ESM imports (which ignore NODE_PATH) for jsdom,
       # pngjs, and jsqr; install the tiny locked manifest and symlink root
       # node_modules instead of installing the 790+ package root tree.

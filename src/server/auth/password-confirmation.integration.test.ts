@@ -10,6 +10,8 @@ import { assertCallerPassword } from "./reauth";
 import { authenticateEmailAction } from "./account-emails";
 import { verifySigninPassword } from "./credentials";
 import { PASSWORD_CONFIRMATION_WINDOW_MS } from "./password-confirmation";
+import { hashCode } from "./registration";
+import { securityStepUpScope } from "./step-up";
 
 const prefix = `confirmation239-${randomUUID()}-`;
 const password = "SyntheticConfirmation239!";
@@ -63,8 +65,24 @@ it("cuts off real cross-action hashes, leaves state unchanged, and recovers with
 
   // Expiry uses the original admitted attempts, even after a last-millisecond denial.
   time.mockReturnValue(now + PASSWORD_CONFIRMATION_WINDOW_MS);
-  await expect(caller().account.setTwoFactorEnabled({ enabled: false, currentPassword: password }))
-    .resolves.toEqual({ ok: true, enabled: false });
+  // Seed a valid disable_2fa step-up code bound to sessionVersion 0 so the test measures
+  // password-confirmation window recovery without adding an extra password verification.
+  await db.emailVerificationCode.create({
+    data: {
+      userId,
+      purpose: "PASSWORD_CHANGE",
+      targetEmail: securityStepUpScope("disable_2fa", 0),
+      codeHash: hashCode("123456"),
+      expiresAt: new Date(now + PASSWORD_CONFIRMATION_WINDOW_MS + 60_000),
+    },
+  });
+  await expect(
+    caller().account.setTwoFactorEnabled({
+      enabled: false,
+      currentPassword: password,
+      stepUpCode: "123456",
+    }),
+  ).resolves.toEqual({ ok: true, enabled: false });
   expect(verify).toHaveBeenCalledTimes(11);
   expect((await db.user.findUniqueOrThrow({ where: { id: userId } })).twoFactorEnabled).toBe(false);
   const audit = await db.auditLog.findMany({ where: { userId } });

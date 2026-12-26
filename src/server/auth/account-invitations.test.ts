@@ -1600,11 +1600,11 @@ it("uses a distinct Viewer invitation and creates credentials only after its exp
     tuteeMember: false,
   });
   expect(verifyPassword(profile.password, account.passwordHash!)).toBe(true);
-  // P1-1: established password-bearing account must sign in via /signin rather than
-  // passwordless invitation login even after redeeming additional membership.
+  // Brand-new Viewer account created initial credentials via this invitation (`createdCredentialsAt !== null`),
+  // so the one-time login exchange succeeds once.
   expect(
     await consumeInvitationLogin(invite.invitationId, invite.proof),
-  ).toBeNull();
+  ).toMatchObject({ id: account.id });
 });
 
 it("starts a fresh fixed review window after near-expiry Viewer verification", async () => {

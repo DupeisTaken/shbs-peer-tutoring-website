@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
@@ -77,9 +77,11 @@ it.each([
     for (const [returned, expectedText] of cases) {
       mocks.action.mockResolvedValueOnce(returned);
       fireEvent.submit(submit.closest("form")!);
-      const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toBe(expectedText);
-      expect(alert.className).toContain("text-red-700");
+      await waitFor(() => {
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toBe(expectedText);
+        expect(alert.className).toContain("text-red-700");
+      });
     }
   },
 );

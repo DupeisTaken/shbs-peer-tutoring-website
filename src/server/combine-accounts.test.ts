@@ -207,9 +207,9 @@ it("invalidates an already verified invitation proof and login exchange when the
   expect(await inspectAccountInvitation(db, invitation)).toBeTruthy();
   await combine();
   await expect(inspectAccountInvitation(db, invitation)).rejects.toThrow();
-  await expect(
-    consumeInvitationLogin(invitation.invitationId, invitation.proof),
-  ).rejects.toThrow();
+  expect(
+    await consumeInvitationLogin(invitation.invitationId, invitation.proof),
+  ).toBeNull();
   expect(
     await db.user.findUnique({
       where: { id: duplicateId },

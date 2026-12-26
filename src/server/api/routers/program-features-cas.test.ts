@@ -59,6 +59,7 @@ function createFeatureMockDb(initialRows: FeatureRow[]) {
           username: where.id,
           emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
           mustChangePassword: false,
+          sessionVersion: 0,
           historyAccessRevision: 0,
           tutorId: null,
           tutorAccessRevoked: false,

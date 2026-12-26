@@ -301,9 +301,9 @@ it("rejects the previously verified invitation proof and login exchange after de
   expect(await inspectAccountInvitation(db, invitation)).toBeTruthy();
   await caller().admin.deleteUser(await input());
   await expect(inspectAccountInvitation(db, invitation)).rejects.toThrow();
-  await expect(
-    consumeInvitationLogin(invitation.invitationId, invitation.proof),
-  ).rejects.toThrow();
+  expect(
+    await consumeInvitationLogin(invitation.invitationId, invitation.proof),
+  ).toBeNull();
   expect(await db.user.findUnique({ where: { id: targetId } })).toBeNull();
 });
 

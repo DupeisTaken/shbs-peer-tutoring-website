@@ -212,7 +212,10 @@ it("rechecks role, suspension and assignment revocations after search; history r
   expect(await caller("bob", "STUDENT").messaging.inbox({})).toMatchObject([
     { canReply: false },
   ]);
-  await db.user.update({ where: { id: "alice" }, data: { role: "VIEWER" } });
+  await db.user.update({
+    where: { id: "alice" },
+    data: { role: "VIEWER", tuteeMember: false },
+  });
   expect(await contacts()).toEqual(["admin", "coordinator", "head"]);
   await db.user.update({
     where: { id: "head" },
@@ -757,16 +760,26 @@ it("#1177: enforces optimistic concurrency on messaging.restrict with independen
 });
 
 it("#1177: acquires sorted actor+target User locks in setPermission/restrict and lockUsernameNamespace in non-cohort send", async () => {
-  // Opposing actor/target order concurrently must not deadlock.
+  await db.user.create({
+    data: {
+      id: "admin-peer",
+      name: "Admin Peer",
+      email: "admin-peer@example.test",
+      emailVerifiedAt: new Date(),
+      role: "ADMIN",
+    },
+  });
+  // Opposing actor/target order concurrently must not deadlock (between peer ADMINs,
+  // preserving HEAD target protection).
   await expect(
     Promise.all([
-      caller("head", "HEAD").messaging.restrict({
-        userId: "admin",
+      caller("admin", "ADMIN").messaging.restrict({
+        userId: "admin-peer",
         restricted: true,
         reason: "Concurrent opposing restrict",
       }),
-      caller("admin", "ADMIN").messaging.setPermission({
-        target: { type: "USER", userId: "head" },
+      caller("admin-peer", "ADMIN").messaging.setPermission({
+        target: { type: "USER", userId: "admin" },
         groups: ["ALL_USERS"],
         reason: "Concurrent opposing permission",
       }),

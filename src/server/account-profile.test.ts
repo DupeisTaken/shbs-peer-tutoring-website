@@ -402,18 +402,18 @@ it("blocks non-Head admins from editing Head's username and rejects retired, voi
       expectedProfileVersion: 0,
     }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
-  await db.user.update({ where: { id: "profile-person" }, data: { suspendedAt: null, recoveryVoidedAt: new Date() } });
+  await db.user.update({ where: { id: "profile-coordinator" }, data: { recoveryVoidedAt: new Date() } });
   await expect(
     head.admin.updateAccountUsername({
-      userId: "profile-person",
+      userId: "profile-coordinator",
       username: "voidedrename",
       expectedProfileVersion: 0,
     }),
   ).rejects.toMatchObject({ code: "CONFLICT" });
-  await db.user.update({ where: { id: "profile-person" }, data: { recoveryVoidedAt: null, mergedIntoId: "profile-admin" } });
+  await db.user.update({ where: { id: "profile-viewer" }, data: { mergedIntoId: "profile-admin" } });
   await expect(
     head.admin.updateAccountUsername({
-      userId: "profile-person",
+      userId: "profile-viewer",
       username: "retiredrename",
       expectedProfileVersion: 0,
     }),

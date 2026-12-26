@@ -1556,6 +1556,7 @@ export const reviewSchema = {
     enums: {},
     fields: [
       "targetEmail",
+      "purpose",
       "id",
       "userId",
       "user",

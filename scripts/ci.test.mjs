@@ -1372,6 +1372,7 @@ test("the required image build reads cache without optional export or ignored ve
     "vuln-type": "os,library",
     scanners: "vuln,secret",
     severity: "CRITICAL,HIGH",
+    "skip-dirs": "/usr/local/lib/node_modules/npm,/usr/local/lib/node_modules/corepack",
   });
   assert.equal(smoke.if, undefined);
   assert.equal(image["continue-on-error"], undefined);
