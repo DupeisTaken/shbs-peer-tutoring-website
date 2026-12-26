@@ -4511,3 +4511,382 @@ it("enforces the quarter end date max bound inside the Add Extra Session editor"
     ),
   ).toBeTruthy();
 });
+
+it.each([
+  {
+    label: "fully paused Arrange exception modal",
+    role: "tutor" as const,
+    tutoringPaused: true,
+    tutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+    pausedTutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+    openButton: messages.arrangeException,
+  },
+  {
+    label: "mixed-cohort Arrange exception modal",
+    role: "tutor" as const,
+    tutoringPaused: false,
+    tutees: [{ id: "tutee-scheduled", name: "Scheduled Learner" }],
+    pausedTutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+    openButton: messages.arrangeException,
+  },
+  {
+    label: "paused Suggest a time modal",
+    role: "tutee" as const,
+    tutoringPaused: true,
+    tutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+    pausedTutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+    openButton: messages.suggest,
+  },
+])(
+  "closes $label on Reload when the tutoring pause is removed instead of keeping an empty roster",
+  async ({ role, tutoringPaused, tutees, pausedTutees, openButton }) => {
+    state.data!.windowStart = "2099-01-01";
+    state.data!.windowEnd = "2099-01-14";
+    const baseCohort = {
+      ...state.data!.cohorts[0]!,
+      date: "2099-01-02",
+      startsAt: new Date("2099-01-02T07:00:00Z"),
+      endsAt: new Date("2099-01-02T07:45:00Z"),
+    };
+    state.data!.cohorts = [
+      {
+        ...baseCohort,
+        version: 1,
+        status: tutoringPaused ? "CANCELLED" : "SCHEDULED",
+        tutoringPaused,
+        canArrangeException: true,
+        tutees,
+        pausedTutees,
+      },
+    ];
+    state.previewLocation.mockRejectedValueOnce({
+      data: { code: "CONFLICT" },
+      message: "The session changed. Reload before continuing.",
+    });
+    state.refetch.mockImplementationOnce(async () => {
+      // Admin removed the tutoring pause: cohort remains scheduled, exception flags disappear.
+      state.data!.cohorts = [
+        {
+          ...baseCohort,
+          version: 2,
+          status: "SCHEDULED",
+          tutoringPaused: false,
+          canArrangeException: false,
+          tutees: [
+            { id: "tutee-scheduled", name: "Scheduled Learner" },
+            { id: "tutee-paused", name: "Paused Learner" },
+          ],
+          pausedTutees: [],
+        },
+      ];
+      return { data: state.data };
+    });
+
+    render(
+      <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+        <SessionAgenda role={role} view="all" onViewChange={() => undefined} />
+      </NextIntlClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: openButton }));
+    const dialog = screen.getByRole("dialog");
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: messages.review }),
+      );
+    });
+    const reloadBtn = within(dialog).getByRole("button", {
+      name: messages.reload,
+    });
+    await act(async () => {
+      fireEvent.click(reloadBtn);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  },
+);
+
+it("keeps a mixed-cohort Arrange exception modal open on Reload when paused learners remain eligible", async () => {
+  state.data!.windowStart = "2099-01-01";
+  state.data!.windowEnd = "2099-01-14";
+  const baseCohort = {
+    ...state.data!.cohorts[0]!,
+    date: "2099-01-02",
+    startsAt: new Date("2099-01-02T07:00:00Z"),
+    endsAt: new Date("2099-01-02T07:45:00Z"),
+  };
+  state.data!.cohorts = [
+    {
+      ...baseCohort,
+      version: 1,
+      status: "SCHEDULED",
+      tutoringPaused: false,
+      canArrangeException: true,
+      tutees: [{ id: "tutee-scheduled", name: "Scheduled Learner" }],
+      pausedTutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+    },
+  ];
+  state.previewLocation.mockRejectedValueOnce({
+    data: { code: "CONFLICT" },
+    message: "The session changed. Reload before continuing.",
+  });
+  state.refetch.mockImplementationOnce(async () => {
+    state.data!.cohorts = [
+      {
+        ...baseCohort,
+        version: 2,
+        status: "SCHEDULED",
+        tutoringPaused: false,
+        canArrangeException: true,
+        tutees: [{ id: "tutee-scheduled", name: "Scheduled Learner" }],
+        pausedTutees: [{ id: "tutee-paused", name: "Paused Learner" }],
+      },
+    ];
+    return { data: state.data };
+  });
+
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(
+    screen.getByRole("button", { name: messages.arrangeException }),
+  );
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.review,
+      }),
+    );
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: messages.reload,
+      }),
+    );
+  });
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).getByText("Paused Learner")).toBeTruthy();
+  expect(within(dialog).queryByText("Scheduled Learner")).toBeNull();
+
+  state.previewLocation.mockResolvedValueOnce({
+    roomId: null,
+    roomName: null,
+    online: false,
+    roomUnavailable: true,
+    oddTime: false,
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  expect(state.previewLocation).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      expectedVersion: 2,
+      pausedOnly: true,
+      tuteeId: "tutee-paused",
+    }),
+    { staleTime: 0 },
+  );
+});
+
+it("passes explicit tuteeId through preview and commit when a shared-account tutee suggests a time", async () => {
+  state.data!.windowStart = "2099-01-01";
+  state.data!.windowEnd = "2099-01-14";
+  const baseCohort = {
+    ...state.data!.cohorts[0]!,
+    date: "2099-01-02",
+    startsAt: new Date("2099-01-02T07:00:00Z"),
+    endsAt: new Date("2099-01-02T07:45:00Z"),
+  };
+  state.data!.cohorts = [
+    {
+      ...baseCohort,
+      version: 3,
+      status: "SCHEDULED",
+      tutoringPaused: false,
+      canArrangeException: true,
+      tutees: [
+        { id: "tutee-b", name: "Beta Learner" },
+        { id: "tutee-a", name: "Alpha Learner" },
+      ],
+      pausedTutees: [{ id: "tutee-0", name: "Paused Learner" }],
+    },
+  ];
+  state.previewLocation.mockResolvedValueOnce({
+    roomId: "room-1",
+    roomName: "Room 101",
+    online: false,
+    roomUnavailable: false,
+    oddTime: false,
+  });
+  state.suggest.mockResolvedValueOnce({ id: "sug-1" });
+  state.refetch.mockResolvedValueOnce({ data: state.data });
+
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: messages.suggest }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).queryByLabelText(messages.includeAll)).toBeNull();
+  const learnerSelect = within(dialog).getByLabelText<HTMLSelectElement>(
+    messages.learner,
+  );
+  // Clearing the learner selection blocks preview/submit with validation error.
+  fireEvent.change(learnerSelect, { target: { value: "" } });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  expect(state.previewLocation).not.toHaveBeenCalled();
+
+  fireEvent.change(learnerSelect, { target: { value: "tutee-a" } });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  expect(state.previewLocation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      mode: "suggest",
+      scope: "ONE",
+      tuteeId: "tutee-a",
+      expectedVersion: 3,
+    }),
+    { staleTime: 0 },
+  );
+  expect(within(dialog).getByText(/Alpha Learner/)).toBeTruthy();
+  expect(within(dialog).queryByText(/Beta Learner/)).toBeNull();
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.sendSuggestion }),
+    );
+  });
+  expect(state.suggest).toHaveBeenCalledWith(
+    expect.objectContaining({
+      cohortId: baseCohort.id,
+      expectedVersion: 3,
+      tuteeId: "tutee-a",
+    }),
+  );
+});
+
+it("closes an open alternative modal on Reload when a ONE request advances to stage 3 (non-counterable)", async () => {
+  state.data!.windowStart = "2099-01-01";
+  state.data!.windowEnd = "2099-01-14";
+  const baseCohort = {
+    ...state.data!.cohorts[0]!,
+    date: "2099-01-02",
+    startsAt: new Date("2099-01-02T07:00:00Z"),
+    endsAt: new Date("2099-01-02T07:45:00Z"),
+  };
+  const myResp = {
+    id: "resp-one",
+    actorKey: "tutee:tutee-a",
+    name: "Alpha Learner",
+    state: "PENDING",
+    deadline: new Date("2099-01-01T07:00:00Z"),
+    deliveredAt: new Date("2098-12-31T07:00:00Z"),
+    acceptedBy: null,
+    isMe: true,
+  };
+  const makeRequest = (stage: number, version: number) => ({
+    id: "req-stage",
+    version,
+    planId: baseCohort.planId,
+    cohortId: baseCohort.id,
+    kind: "RESCHEDULE",
+    scope: "ONE",
+    status: "PENDING",
+    stage,
+    participantIds: ["tutee-a"],
+    currentOffer: {
+      id: `offer-${stage}`,
+      date: "2099-01-03",
+      startMin: 900,
+      endMin: 945,
+      roomId: null,
+      online: true,
+      startsAt: new Date("2099-01-03T07:00:00Z"),
+      endsAt: new Date("2099-01-03T07:45:00Z"),
+      cutoffAt: new Date("2099-01-02T07:00:00Z"),
+      responses: [myResp],
+      myResponse: myResp,
+      schoolClosed: false,
+      canReject: true,
+      canRequestSplit: false,
+    },
+  });
+  state.data!.cohorts = [baseCohort];
+  state.data!.requests = [makeRequest(1, 1)];
+  state.previewLocation.mockRejectedValueOnce({
+    data: { code: "CONFLICT" },
+    message: "This offer is no longer available for a counteroffer.",
+  });
+  state.refetch.mockImplementationOnce(async () => {
+    state.data!.requests = [makeRequest(3, 3)];
+    return { data: state.data };
+  });
+
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutee" />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: messages.alternative }));
+  const dialog = screen.getByRole("dialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.reload }),
+    );
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("closes a non-paused propose modal on Reload when tutor write access is revoked or session starts", async () => {
+  state.data!.windowStart = "2099-01-01";
+  state.data!.windowEnd = "2099-01-14";
+  const baseCohort = {
+    ...state.data!.cohorts[0]!,
+    date: "2099-01-02",
+    startsAt: new Date("2099-01-02T07:00:00Z"),
+    endsAt: new Date("2099-01-02T07:45:00Z"),
+  };
+  state.data!.cohorts = [baseCohort];
+  state.previewLocation.mockRejectedValueOnce({
+    data: { code: "CONFLICT" },
+    message: "The session changed. Reload before continuing.",
+  });
+  state.refetch.mockImplementationOnce(async () => {
+    state.data!.canTutorWrite = false;
+    return { data: state.data };
+  });
+
+  render(
+    <NextIntlClientProvider locale="en" timeZone="Asia/Shanghai" messages={en}>
+      <SessionAgenda role="tutor" />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: messages.reschedule }));
+  const dialog = screen.getByRole("dialog");
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.review }),
+    );
+  });
+  await act(async () => {
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: messages.reload }),
+    );
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
