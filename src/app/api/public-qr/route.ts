@@ -23,6 +23,10 @@ const PUBLIC_QR_MAX_PER_IP = 120;
 const PUBLIC_QR_MAX_GLOBAL = 300;
 const MAX_CONCURRENT_PUBLIC_QR_RENDERS = 4;
 let activePublicQrRenders = 0;
+const inFlightPublicQrRenders = new Map<
+  string,
+  Promise<{ png: Uint8Array; etag: string }>
+>();
 
 function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
   if (!ifNoneMatch) return false;
@@ -136,23 +140,37 @@ export async function GET(request: Request) {
       });
     }
 
-    if (activePublicQrRenders >= MAX_CONCURRENT_PUBLIC_QR_RENDERS) {
-      return Response.json(
-        { error: "QR export is busy. Please wait a moment and try again." },
-        { status: 503, headers: { ...headers, "Retry-After": "5" } },
-      );
+    let pending = inFlightPublicQrRenders.get(cacheKey);
+    if (!pending) {
+      if (activePublicQrRenders >= MAX_CONCURRENT_PUBLIC_QR_RENDERS) {
+        return Response.json(
+          { error: "QR export is busy. Please wait a moment and try again." },
+          { status: 503, headers: { ...headers, "Retry-After": "5" } },
+        );
+      }
+
+      activePublicQrRenders++;
+      pending = (async () => {
+        try {
+          const png = toResponseBytes(
+            await renderPublicQrPng({
+              url,
+              destination: selected,
+              locale,
+            }),
+          );
+          const { etag } = setCachedPublicQr(cacheKey, png);
+          return { png, etag };
+        } finally {
+          inFlightPublicQrRenders.delete(cacheKey);
+          activePublicQrRenders--;
+        }
+      })();
+      inFlightPublicQrRenders.set(cacheKey, pending);
     }
 
-    activePublicQrRenders++;
     try {
-      const png = toResponseBytes(
-        await renderPublicQrPng({
-          url,
-          destination: selected,
-          locale,
-        }),
-      );
-      const { etag } = setCachedPublicQr(cacheKey, png);
+      const { png, etag } = await pending;
       const cacheHeaders = {
         "Cache-Control": PUBLIC_QR_CACHE_CONTROL,
         "X-Content-Type-Options": "nosniff",
@@ -174,8 +192,6 @@ export async function GET(request: Request) {
         { error: "QR export is unavailable. Try again or contact the operator." },
         { status: 503, headers },
       );
-    } finally {
-      activePublicQrRenders--;
     }
   }).catch((error: unknown) => {
     if (error instanceof ShutdownAdmissionClosedError) {

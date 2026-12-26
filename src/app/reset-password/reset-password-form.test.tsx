@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
@@ -56,6 +56,18 @@ it.each([
       [{ error: "raw", code: "mismatch" }, messages.auth.reset.errors.mismatch],
       [{ error: "raw", code: "rate-limited" }, messages.auth.reset.errors.rateLimited],
       [
+        { error: "raw", code: "password-too-common" },
+        messages.auth.reset.errors.passwordTooCommon,
+      ],
+      [
+        { error: "raw", code: "password-matches-identity" },
+        messages.auth.reset.errors.passwordMatchesIdentity,
+      ],
+      [
+        { error: "raw", code: "password-policy" },
+        messages.auth.reset.errors.passwordPolicy,
+      ],
+      [
         { error: "raw", code: "password-length" },
         messages.auth.reset.passwordLength
           .replace("{min}", "8")
@@ -65,9 +77,11 @@ it.each([
     for (const [returned, expectedText] of cases) {
       mocks.action.mockResolvedValueOnce(returned);
       fireEvent.submit(submit.closest("form")!);
-      const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toBe(expectedText);
-      expect(alert.className).toContain("text-red-700");
+      await waitFor(() => {
+        const alert = screen.getByRole("alert");
+        expect(alert.textContent).toBe(expectedText);
+        expect(alert.className).toContain("text-red-700");
+      });
     }
   },
 );

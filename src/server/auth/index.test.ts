@@ -7,6 +7,10 @@ import {
   resetRateLimitsForTest,
 } from "~/server/rate-limit";
 import {
+  MANAGEMENT_SESSION_ABSOLUTE_MAX_MS,
+  PARTICIPANT_SESSION_ABSOLUTE_MAX_MS,
+} from "./config";
+import {
   PENDING_2FA_COOKIE,
   serializePendingTwoFactorCookie,
 } from "./pending-two-factor";
@@ -22,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   credentialState: vi.fn(),
   updateUser: vi.fn(),
   countUsers: vi.fn(),
+  createAudit: vi.fn(),
   txQueryRaw: vi.fn(),
   resolveTutorLink: vi.fn(),
   lockEntity: vi.fn(),
@@ -88,6 +93,9 @@ vi.mock("~/server/db", () => ({
           update: mocks.updateUser,
           count: mocks.countUsers,
         },
+        auditLog: {
+          create: mocks.createAudit,
+        },
       }),
   },
 }));
@@ -112,6 +120,7 @@ beforeEach(() => {
   mocks.credentialState.mockReset();
   mocks.updateUser.mockReset();
   mocks.countUsers.mockReset().mockResolvedValue(1);
+  mocks.createAudit.mockReset().mockResolvedValue({ id: "audit-1" });
   mocks.txQueryRaw.mockReset().mockResolvedValue([]);
   mocks.resolveTutorLink.mockReset().mockResolvedValue(null);
   mocks.lockEntity.mockReset();
@@ -136,7 +145,12 @@ it("invalidates a deleted student session instead of leaving a sign-in redirect 
   ).toBeNull();
 });
 it("revokes tutor participation on the next request when management removes the link", async () => {
-  mocks.findUser.mockResolvedValue({ tutorId: null, sessionVersion: 0 });
+  mocks.findUser.mockResolvedValue({
+    role: "STUDENT",
+    tutorId: null,
+    sessionVersion: 0,
+    historyAccessRevision: 0,
+  });
   expect(
     await mocks.jwt!({
       token: {
@@ -144,6 +158,8 @@ it("revokes tutor participation on the next request when management removes the 
         role: "STUDENT",
         tutorId: "old-tutor-link",
         sessionVersion: 0,
+        historyAccessRevision: 0,
+        authTime: Date.now(),
       },
     }),
   ).toMatchObject({ sub: "student", tutorId: null });
@@ -155,6 +171,7 @@ it("revokes tutor session access while retaining historical identity links", asy
     tutorAccessRevoked: true,
     role: "VIEWER",
     sessionVersion: 0,
+    historyAccessRevision: 0,
   });
   expect(
     await mocks.jwt!({
@@ -163,6 +180,8 @@ it("revokes tutor session access while retaining historical identity links", asy
         role: "TUTOR",
         tutorId: "historical-tutor",
         sessionVersion: 0,
+        historyAccessRevision: 0,
+        authTime: Date.now(),
       },
     }),
   ).toMatchObject({ role: "VIEWER", tutorId: null });
@@ -631,10 +650,193 @@ it("increments profileVersion on bootstrap roleBump and excludes retired/voided 
     role: "HEAD",
     profileVersion: { increment: 1 },
   });
+  const auditCall = mocks.createAudit.mock.calls[0]?.[0] as
+    | { data?: Record<string, unknown> }
+    | undefined;
+  expect(auditCall?.data).toMatchObject({
+    userId: "head-1",
+    operation: "auth.bootstrapHead",
+    entity: "User",
+    entityId: "head-1",
+  });
 });
 
-it("prevents account_invitation random-ID floods from exhausting auth-boundary or locking out victim invitationIds", async () => {
-  const victimId = "victim-inv-99";
+it("P1-16 restricts bootstrap strictly to the first configured email when liveHeadCount === 0 and logs structured warnings", async () => {
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  try {
+    mocks.bootstrapEmails = "head@example.test,secondary@example.test";
+
+    // Secondary address is NEVER auto-elevated and emits structured warning.
+    mocks.credentialState.mockResolvedValueOnce({
+      id: "sec-1",
+      name: "Secondary User",
+      email: "secondary@example.test",
+      username: "sec1",
+      role: "VIEWER",
+      emailVerifiedAt: new Date(),
+      suspendedAt: null,
+      tutorId: null,
+      tutorAccessRevoked: false,
+      sessionVersion: 1,
+      historyAccessRevision: 0,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutor: null,
+    });
+    const secToken = await mocks.jwt!({
+      token: { role: "VIEWER", tutorId: null },
+      user: { id: "sec-1", email: "secondary@example.test", sessionVersion: 1 },
+    });
+    expect(secToken).toMatchObject({ sub: "sec-1", role: "VIEWER" });
+    expect(mocks.updateUser).not.toHaveBeenCalled();
+    expect(mocks.createAudit).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("bootstrap_secondary_email_ignored"),
+    );
+
+    // First address is NOT elevated to ADMIN when a live HEAD already exists.
+    warnSpy.mockClear();
+    mocks.countUsers.mockResolvedValueOnce(1);
+    mocks.credentialState.mockResolvedValue({
+      id: "first-1",
+      name: "Former Head",
+      email: "head@example.test",
+      username: "head1",
+      role: "VIEWER",
+      emailVerifiedAt: new Date(),
+      suspendedAt: null,
+      tutorId: null,
+      tutorAccessRevoked: false,
+      sessionVersion: 2,
+      historyAccessRevision: 0,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutor: null,
+    });
+    const firstToken = await mocks.jwt!({
+      token: { role: "VIEWER", tutorId: null },
+      user: { id: "first-1", email: "head@example.test", sessionVersion: 2 },
+    });
+    expect(firstToken).toMatchObject({ sub: "first-1", role: "VIEWER" });
+    expect(mocks.updateUser).not.toHaveBeenCalled();
+    expect(mocks.createAudit).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("bootstrap_skipped_live_head_exists"),
+    );
+  } finally {
+    warnSpy.mockRestore();
+  }
+});
+
+it("P2-2 stamps immutable authTime, enforces 7d management vs 30d participant absolute expiry, and rejects historyAccessRevision mismatch", async () => {
+  const now = Date.now();
+  mocks.credentialState.mockResolvedValue({
+    id: "user-expiry",
+    name: "User",
+    email: "user@example.test",
+    username: "userexp",
+    role: "ADMIN",
+    emailVerifiedAt: new Date(),
+    suspendedAt: null,
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 1,
+    historyAccessRevision: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutor: null,
+  });
+  const issued = await mocks.jwt!({
+    token: { role: "ADMIN", tutorId: null },
+    user: { id: "user-expiry", email: "user@example.test", sessionVersion: 1 },
+  });
+  expect(typeof issued?.authTime).toBe("number");
+
+  // Management role expires after 7 days absolute.
+  mocks.findUser.mockResolvedValue({
+    role: "ADMIN",
+    tutorId: null,
+    tutorAccessRevoked: false,
+    sessionVersion: 1,
+    historyAccessRevision: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
+  expect(
+    await mocks.jwt!({
+      token: {
+        ...issued!,
+        authTime: now - MANAGEMENT_SESSION_ABSOLUTE_MAX_MS - 1,
+      },
+    }),
+  ).toBeNull();
+
+  // Participant role survives past 7 days but expires at 30 days absolute.
+  mocks.findUser.mockResolvedValue({
+    role: "TUTOR",
+    tutorId: "t-1",
+    tutorAccessRevoked: false,
+    sessionVersion: 1,
+    historyAccessRevision: 2,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
+  expect(
+    await mocks.jwt!({
+      token: {
+        ...issued!,
+        role: "TUTOR",
+        authTime: now - MANAGEMENT_SESSION_ABSOLUTE_MAX_MS - 1_000,
+      },
+    }),
+  ).toMatchObject({ sub: "user-expiry", role: "TUTOR" });
+  expect(
+    await mocks.jwt!({
+      token: {
+        ...issued!,
+        role: "TUTOR",
+        authTime: now - PARTICIPANT_SESSION_ABSOLUTE_MAX_MS - 1,
+      },
+    }),
+  ).toBeNull();
+
+  // Missing authTime fails closed.
+  expect(
+    await mocks.jwt!({
+      token: {
+        sub: "user-expiry",
+        role: "TUTOR",
+        tutorId: "t-1",
+        sessionVersion: 1,
+        historyAccessRevision: 2,
+      },
+    }),
+  ).toBeNull();
+
+  // historyAccessRevision mismatch is explicitly rejected rather than silently overwritten.
+  mocks.findUser.mockResolvedValue({
+    role: "TUTOR",
+    tutorId: "t-1",
+    tutorAccessRevoked: false,
+    sessionVersion: 1,
+    historyAccessRevision: 3,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
+  expect(
+    await mocks.jwt!({
+      token: {
+        ...issued!,
+        role: "TUTOR",
+        historyAccessRevision: 2,
+        authTime: now,
+      },
+    }),
+  ).toBeNull();
+});
+
+it("prevents account_invitation random-ID floods from exhausting auth-boundary or locking out victim invitationIds and rejects malformed IDs", async () => {
+  const victimId = "victimInv99";
   const validProof = "a".repeat(64);
   const forgedProof = "f".repeat(64);
 
@@ -650,7 +852,22 @@ it("prevents account_invitation random-ID floods from exhausting auth-boundary o
         : null,
   );
 
-  // 150 bogus random invitationIds from one attacker IP allocate ZERO per-ID entries
+  // Malformed / hyphenated invitationIds are rejected before rate-limiting or DB lookup.
+  for (const badId of ["victim-inv-99", "bad/id", "has space", "a".repeat(129)]) {
+    await expect(
+      mocks.authorize!(
+        {
+          intent: "account_invitation",
+          invitationId: badId,
+          proof: validProof,
+        },
+        new Request("http://localhost/api/auth/callback/credentials"),
+      ),
+    ).resolves.toBeNull();
+  }
+  expect(mocks.consumeInvitationLogin).not.toHaveBeenCalled();
+
+  // 150 bogus random alphanumeric invitationIds from one attacker IP allocate ZERO per-ID entries
   // and ZERO auth-boundary entries.
   mocks.clientIp = "198.51.100.30";
   for (let i = 0; i < 150; i++) {
@@ -658,7 +875,7 @@ it("prevents account_invitation random-ID floods from exhausting auth-boundary o
       mocks.authorize!(
         {
           intent: "account_invitation",
-          invitationId: `random-${i}`,
+          invitationId: `random${i}`,
           proof: forgedProof,
         },
         new Request("http://localhost/api/auth/callback/credentials"),

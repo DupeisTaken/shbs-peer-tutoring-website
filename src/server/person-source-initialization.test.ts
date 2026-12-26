@@ -45,7 +45,12 @@ it("uses explicit retained ownership through a retired account without granting 
   await db.tutor.create({ data: { id: "t", englishName: "Original", status: "ARCHIVED" } });
   await db.tutorProfileOwnership.create({ data: { tutorId: "t", userId: "retired" } });
   const personId = await db.$transaction((tx) => initializePersonSource(tx, { kind: "TUTOR", id: "t" }));
-  expect(await db.user.findUniqueOrThrow({ where: { id: "owner" } })).toMatchObject({
+  expect(
+    await db.user.findUniqueOrThrow({
+      where: { id: "owner" },
+      omit: { passwordHash: false },
+    }),
+  ).toMatchObject({
     personId, tutorId: null, studentId: null, tuteeMember: false, tutorAccessRevoked: true, role: "STUDENT", passwordHash: null,
   });
   expect(await db.tutorProfileOwnership.findUniqueOrThrow({ where: { tutorId: "t" } })).toMatchObject({ userId: "retired", revision: 1 });

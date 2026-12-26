@@ -191,6 +191,8 @@ const USER_AUTH_REVOKE_FIELDS = new Set([
   "crewStatus",
   "canTranslate",
   "sessionVersion",
+  "twoFactorEnabled",
+  "sessionRevokedAt",
   "suspendedAt",
   "mergedIntoId",
   "recoveryVoidedAt",

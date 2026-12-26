@@ -700,6 +700,7 @@ describe("account-invitations lock-free preflight & off-lock SMTP hardening", ()
       sessionVersion: 2,
       attempts: 0,
       verifiedAt,
+      createdCredentialsAt: new Date(),
       completedAt: new Date(),
       completedUserId: "user-1",
       loginUsedAt: null,
@@ -729,6 +730,52 @@ describe("account-invitations lock-free preflight & off-lock SMTP hardening", ()
     expect(result).toMatchObject({ id: "user-1", sessionVersion: 2 });
     expect(mocks.txFn).toHaveBeenCalledTimes(1);
     expect(mocks.lockUsernameNamespace).toHaveBeenCalledTimes(1);
+  });
+
+  it("P1-1 rejects consumeInvitationLogin when createdCredentialsAt is null (established password-bearing account)", async () => {
+    const verifiedAt = new Date("2026-01-01T00:00:00.000Z");
+    const codeHash = hashCode("AB3D7");
+    const establishedRow = {
+      id: "inv-established",
+      kind: "VIEWER",
+      email: "established@example.test",
+      source: {
+        type: "viewer",
+        id: "viewer-1",
+        challenge: hashCode("4321"),
+        verifiedAt: verifiedAt.toISOString(),
+      },
+      sourceKey: "viewer:established",
+      codeHash,
+      displayedCode: true,
+      displayCodeNonce: 0,
+      emailCodeHash: null,
+      emailCodeExpiresAt: null,
+      expiresAt: new Date(Date.now() + 600_000),
+      accountId: "user-existing",
+      sessionVersion: 2,
+      attempts: 0,
+      verifiedAt,
+      createdCredentialsAt: null,
+      completedAt: new Date(),
+      completedUserId: "user-existing",
+      loginUsedAt: null,
+      receipt: null,
+      emailLocale: "en",
+      createdAt: new Date(),
+    };
+    const validProof = registrationCompletionProof(
+      "invitation",
+      `account:${establishedRow.id}`,
+      codeHash,
+      verifiedAt,
+    );
+    mocks.findInvitation.mockResolvedValue(establishedRow);
+
+    await expect(
+      consumeInvitationLogin(establishedRow.id, validProof),
+    ).resolves.toBeNull();
+    expect(mocks.txFn).not.toHaveBeenCalled();
   });
 
   it("#1014 rejects uncompleted attempt-exhausted invitations in inspectAccountInvitation and consumeInvitationLogin (preflight and locked tx) while preserving completed receipts", async () => {
@@ -797,9 +844,18 @@ describe("account-invitations lock-free preflight & off-lock SMTP hardening", ()
     expect(mocks.txFn).toHaveBeenCalledTimes(1);
 
     mocks.txFn.mockClear();
+    // Locked-tx path also rejects if createdCredentialsAt is cleared/revoked or loginUsedAt is set between preflight and lock.
     mocks.findInvitation
-      .mockResolvedValueOnce({ ...exhaustedRow, attempts: 5 })
-      .mockResolvedValueOnce(exhaustedRow);
+      .mockResolvedValueOnce({
+        ...exhaustedRow,
+        completedAt: new Date(),
+        createdCredentialsAt: new Date(),
+      })
+      .mockResolvedValueOnce({
+        ...exhaustedRow,
+        completedAt: new Date(),
+        createdCredentialsAt: null,
+      });
     await expect(
       consumeInvitationLogin(exhaustedRow.id, validProof),
     ).resolves.toBeNull();

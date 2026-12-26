@@ -1,4 +1,5 @@
 import { isEmailCodeFormat } from "~/lib/registration-code";
+import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { continueInEmailedInvitation } from "~/server/auth/legacy-invitation";
 import { optionalPersonNameFields } from "~/lib/person-name";
 import { preferredLatinNameSchema } from "~/lib/username";
@@ -18,7 +19,8 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { createTRPCRouter, publicProcedure } from "~/server/api/trpc";
-import { rateLimit } from "~/server/rate-limit";
+import { peekRateLimit, rateLimit } from "~/server/rate-limit";
+import { withSignupAdmission } from "~/server/signup-admission";
 import { isEmailDeliveryAvailable } from "~/server/email/sender";
 import { trustedClientIp } from "~/server/auth/client-ip";
 import {
@@ -47,7 +49,7 @@ const codeInput = z
   .string()
   .transform(normalizeRegCode)
   .pipe(z.string().regex(/^[0-9A-Z]{5}$/));
-/** New mailbox codes have four digits; outstanding five-character codes stay valid. */
+/** New mailbox codes have six digits; outstanding 4-digit and five-character codes stay valid. */
 const emailCodeInput = z
   .string()
   .max(30)
@@ -72,8 +74,12 @@ function codeError(error: string): never {
   throw new TRPCError({ code: "BAD_REQUEST", message });
 }
 
+const REG_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const REG_MAX_PER_IP = 150;
+const REG_MAX_GLOBAL = 600;
+
 function enforceRateLimit(key: string, max: number): void {
-  const res = rateLimit(key, { max, windowMs: 10 * 60 * 1000 });
+  const res = rateLimit(key, { max, windowMs: REG_RATE_LIMIT_WINDOW_MS });
   if (!res.ok) {
     throw new TRPCError({
       code: "TOO_MANY_REQUESTS",
@@ -82,142 +88,182 @@ function enforceRateLimit(key: string, max: number): void {
   }
 }
 
+function enforcePeekRateLimit(key: string, max: number): void {
+  const res = peekRateLimit(key, { max, windowMs: REG_RATE_LIMIT_WINDOW_MS });
+  if (!res.ok) {
+    throw new TRPCError({
+      code: "TOO_MANY_REQUESTS",
+      message: "Too many attempts. Please wait a few minutes and try again.",
+    });
+  }
+}
+
+/**
+ * Enforce per-IP, existing-code peek, and global limits BEFORE DB lookup so
+ * random/invalid codes never allocate per-code rate-limit buckets. Charge the
+ * per-code bucket only after `resolveUsableCode` confirms the code exists.
+ */
+async function resolveCodeWithRateLimits(
+  headers: Headers,
+  perCodeKey: string,
+  perCodeMax: number,
+  code: string,
+) {
+  const ip = clientIp(headers);
+  enforceRateLimit(`reg:ip:${ip}`, REG_MAX_PER_IP);
+  enforcePeekRateLimit(perCodeKey, perCodeMax);
+  enforceRateLimit("reg:global", REG_MAX_GLOBAL);
+
+  const resolved = await resolveUsableCode(code);
+  if (resolved.ok || resolved.error !== "not-found") {
+    enforceRateLimit(perCodeKey, perCodeMax);
+  }
+  if (!resolved.ok) codeError(resolved.error);
+  return resolved.row;
+}
+
 export const registrationRouter = createTRPCRouter({
   /** Validate a code without exposing pre-verification PII or account kind. */
   check: publicProcedure
     .input(z.object({ code: codeInput }))
     .mutation(async ({ ctx, input }) => {
-      const ip = clientIp(ctx.headers);
-      enforceRateLimit(`reg:ip:${ip}`, 30);
-      enforceRateLimit(`reg:code:${input.code}`, 10);
-
-      const resolved = await resolveUsableCode(input.code);
-      if (!resolved.ok) codeError(resolved.error);
+      const row = await resolveCodeWithRateLimits(
+        ctx.headers,
+        `reg:code:${input.code}`,
+        10,
+        input.code,
+      );
       return {
         ok: true,
-        emailVerified: !!resolved.row.emailVerifiedAt,
+        emailVerified: !!row.emailVerifiedAt,
       };
     }),
 
-  /** Stage email verification and email a four-digit code to the chosen address. */
+  /** Stage email verification and email a six-digit code to the chosen address. */
   sendEmailCode: publicProcedure
     .input(z.object({ code: codeInput, email: z.string().trim().email() }))
-    .mutation(async ({ ctx, input }) => {
-      if (!isEmailDeliveryAvailable("SECURITY")) {
-        throw new TRPCError({
-          code: "BAD_REQUEST",
-          message:
-            "Email verification is temporarily unavailable. Contact the program team.",
-        });
-      }
-      const ip = clientIp(ctx.headers);
-      enforceRateLimit(`reg:ip:${ip}`, 30);
-      enforceRateLimit(`reg:email:${input.code}`, 6);
-
-      const resolved = await resolveUsableCode(input.code);
-      if (!resolved.ok) codeError(resolved.error);
-
-      const topLevel = !databaseScope.getStore() && "$transaction" in ctx.db;
-      let stagedInvitation: StagedAccountInvitation | undefined;
-      let prepared: {
-        codeId: string;
-        stagedHash: string;
-        regPrior: {
-          pendingEmail: string | null;
-          emailCodeHash: string | null;
-          emailCodeExpiresAt: Date | null;
-          emailCodeAttempts: number;
-          emailVerifiedAt: Date | null;
-        };
-        invitation: StagedAccountInvitation;
-      };
-      try {
-        prepared = await inTransaction(ctx.db, async (tx) => {
-          await lockUsernameNamespace(tx);
-          const staged = await setEmailVerification(
-            resolved.row,
-            input.email,
-            tx,
-          );
-          if (!staged.ok) {
-            if (staged.error === "conflict") {
-              throw new TRPCError({
-                code: "CONFLICT",
-                message: "This registration code changed. Please try again.",
-              });
-            }
+    .mutation(async ({ ctx, input }) =>
+      withSignupAdmission(
+        ctx.db,
+        ctx.headers,
+        "mail",
+        input.email,
+        async () => {
+          if (!isEmailDeliveryAvailable("SECURITY")) {
             throw new TRPCError({
               code: "BAD_REQUEST",
-              message: "This code is tied to a different email address.",
+              message:
+                "Email verification is temporarily unavailable. Contact the program team.",
             });
           }
-          const refreshed = await tx.registrationCode.findUniqueOrThrow({
-            where: { id: resolved.row.id },
-          });
-          stagedInvitation = await stageAccountInvitation(
-            tx,
+          const row = await resolveCodeWithRateLimits(
+            ctx.headers,
+            `reg:email:${input.code}`,
+            6,
+            input.code,
+          );
+
+          const topLevel =
+            !databaseScope.getStore() && "$transaction" in ctx.db;
+          let stagedInvitation: StagedAccountInvitation | undefined;
+          let prepared: {
+            codeId: string;
+            stagedHash: string;
+            regPrior: {
+              pendingEmail: string | null;
+              emailCodeHash: string | null;
+              emailCodeExpiresAt: Date | null;
+              emailCodeAttempts: number;
+              emailVerifiedAt: Date | null;
+            };
+            invitation: StagedAccountInvitation;
+          };
+          try {
+            prepared = await inTransaction(ctx.db, async (tx) => {
+              await lockUsernameNamespace(tx);
+              const staged = await setEmailVerification(row, input.email, tx);
+              if (!staged.ok) {
+                if (staged.error === "conflict") {
+                  throw new TRPCError({
+                    code: "CONFLICT",
+                    message:
+                      "This registration code changed. Please try again.",
+                  });
+                }
+                throw new TRPCError({
+                  code: "BAD_REQUEST",
+                  message: "This code is tied to a different email address.",
+                });
+              }
+              const refreshed = await tx.registrationCode.findUniqueOrThrow({
+                where: { id: row.id },
+              });
+              stagedInvitation = await stageAccountInvitation(
+                tx,
+                {
+                  kind: refreshed.kind,
+                  email: input.email,
+                  code: staged.emailCode,
+                  sourceKey: `staff:${refreshed.id}:${refreshed.emailCodeHash}`,
+                  source: {
+                    type: "staff",
+                    id: refreshed.id,
+                    challenge: refreshed.emailCodeHash!,
+                  },
+                },
+                { deferSend: topLevel },
+              );
+              return {
+                codeId: refreshed.id,
+                stagedHash: staged.stagedHash,
+                regPrior: staged.prior,
+                invitation: stagedInvitation,
+              };
+            });
+          } catch (error) {
+            abortStagedAccountInvitation(stagedInvitation, error);
+            throw error;
+          }
+
+          // Deliver outside the transaction so SMTP I/O never holds `lockUsernameNamespace`
+          // or rolls back a delivered code on the 20s tx timeout. Restore RegistrationCode
+          // ONLY when AccountInvitation compensation actually matched and committed so
+          // post-SMTP audit errors or concurrent guesses never create split-brain state.
+          const invitation = await dispatchStagedAccountInvitation(
+            ctx.db,
+            prepared.invitation,
             {
-              kind: refreshed.kind,
-              email: input.email,
-              code: staged.emailCode,
-              sourceKey: `staff:${refreshed.id}:${refreshed.emailCodeHash}`,
-              source: {
-                type: "staff",
-                id: refreshed.id,
-                challenge: refreshed.emailCodeHash!,
+              onSendCompensated: async () => {
+                await ctx.db.registrationCode.updateMany({
+                  where: {
+                    id: prepared.codeId,
+                    usedAt: null,
+                    emailCodeHash: prepared.stagedHash,
+                    emailVerifiedAt: null,
+                    emailCodeAttempts: 0,
+                  },
+                  data: prepared.regPrior,
+                });
               },
             },
-            { deferSend: topLevel },
           );
-          return {
-            codeId: refreshed.id,
-            stagedHash: staged.stagedHash,
-            regPrior: staged.prior,
-            invitation: stagedInvitation,
-          };
-        });
-      } catch (error) {
-        abortStagedAccountInvitation(stagedInvitation, error);
-        throw error;
-      }
-
-      // Deliver outside the transaction so SMTP I/O never holds `lockUsernameNamespace`
-      // or rolls back a delivered code on the 20s tx timeout. Restore RegistrationCode
-      // ONLY when AccountInvitation compensation actually matched and committed so
-      // post-SMTP audit errors or concurrent guesses never create split-brain state.
-      const invitation = await dispatchStagedAccountInvitation(
-        ctx.db,
-        prepared.invitation,
-        {
-          onSendCompensated: async () => {
-            await ctx.db.registrationCode.updateMany({
-              where: {
-                id: prepared.codeId,
-                usedAt: null,
-                emailCodeHash: prepared.stagedHash,
-                emailVerifiedAt: null,
-                emailCodeAttempts: 0,
-              },
-              data: prepared.regPrior,
-            });
-          },
+          return { ok: true, ...invitation };
         },
-      );
-      return { ok: true, ...invitation };
-    }),
+      ),
+    ),
 
   /** Compatibility verifier for outstanding staff invitation mail. */
   verifyEmail: publicProcedure
     .input(z.object({ code: codeInput, emailCode: emailCodeInput }))
     .mutation(async ({ ctx, input }) => {
-      const ip = clientIp(ctx.headers);
-      enforceRateLimit(`reg:ip:${ip}`, 30);
-      enforceRateLimit(`reg:verify:${input.code}`, 10);
+      const row = await resolveCodeWithRateLimits(
+        ctx.headers,
+        `reg:verify:${input.code}`,
+        10,
+        input.code,
+      );
 
-      const resolved = await resolveUsableCode(input.code);
-      if (!resolved.ok) codeError(resolved.error);
-
-      const confirmed = await confirmEmailCode(resolved.row, input.emailCode);
+      const confirmed = await confirmEmailCode(row, input.emailCode);
       if (!confirmed.ok) {
         const message =
           confirmed.error === "expired"
@@ -245,18 +291,16 @@ export const registrationRouter = createTRPCRouter({
         alternativeNames: z.string().trim().max(200).optional(),
         gradeLevel: z.number().int().min(1).max(12).nullable().optional(),
         gradeSchoolYear: z.string().refine(isSchoolYear).nullable().optional(),
-        password: z.string().min(8).max(200),
+        password: z.string().min(8).max(PASSWORD_MAX_LENGTH),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const ip = clientIp(ctx.headers);
-      enforceRateLimit(`reg:ip:${ip}`, 30);
-      enforceRateLimit(`reg:complete:${input.code}`, 10);
-
-      const resolved = await resolveUsableCode(input.code);
-      if (!resolved.ok) codeError(resolved.error);
-
-      const row = resolved.row;
+      const row = await resolveCodeWithRateLimits(
+        ctx.headers,
+        `reg:complete:${input.code}`,
+        10,
+        input.code,
+      );
       if (
         !row.emailVerifiedAt ||
         !row.emailCodeHash ||

@@ -3,7 +3,7 @@ import type { TransactionDb } from "~/server/transactions";
 
 export type NotificationTuteeRecipient = {
   tuteeId: string;
-  user: User;
+  user: Omit<User, "passwordHash">;
 };
 
 /** Resolve lifecycle notice destinations, not permission to participate.

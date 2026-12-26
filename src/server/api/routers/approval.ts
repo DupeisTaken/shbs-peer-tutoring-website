@@ -1885,7 +1885,8 @@ export const approvalRouter = createTRPCRouter({
                         message: "Only Head may apply this management change.",
                       });
                     if (
-                      request.operation === "admin.setUserRole" &&
+                      (request.operation === "admin.setUserRole" ||
+                        request.operation === "admin.setMemberships") &&
                       !input.confirmPassword
                     )
                       throw new TRPCError({

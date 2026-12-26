@@ -133,13 +133,26 @@ describe.each(["development", "production"] as const)(
         client(error).mutation(errorPath ?? path, payload),
       ).rejects.toBe(error);
       expect(output.error).toHaveBeenCalledTimes(1);
-      // Keep tRPC's default payload/formatting, including the original rejection.
-      const detail: unknown = output.error.mock.calls[0]?.at(-1);
-      expect(detail).toMatchObject({
-        input: payload,
-        result: error,
-      });
-      expect(detail).toHaveProperty("elapsedMs", expect.any(Number));
+      if (environment === "development") {
+        // Development keeps tRPC's default verbose payload/formatting.
+        const detail: unknown = output.error.mock.calls[0]?.at(-1);
+        expect(detail).toMatchObject({
+          input: payload,
+          result: error,
+        });
+        expect(detail).toHaveProperty("elapsedMs", expect.any(Number));
+      } else {
+        // Production emits strictly `{ path, type, code }` without `op.input` or raw payloads.
+        expect(output.error).toHaveBeenCalledWith("[trpc]", {
+          path: errorPath ?? path,
+          type: "mutation",
+          code: code ?? "CLIENT_ERROR",
+        });
+        const serialized = JSON.stringify(output.error.mock.calls);
+        expect(serialized).not.toContain("synthetic-legacy-request");
+        expect(serialized).not.toContain("0".repeat(32));
+        expect(serialized).not.toContain("Synthetic server rejection");
+      }
       expect(output.log).toHaveBeenCalledTimes(
         environment === "development" ? 1 : 0,
       );

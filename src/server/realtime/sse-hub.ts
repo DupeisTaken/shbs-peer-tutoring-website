@@ -30,6 +30,11 @@ export const SSE_AUTH_REVOKED_FRAME = sharedEncoder.encode(
   "event: auth-revoked\ndata: 1\n\n",
 );
 
+export type SseAuthRecheckResult = {
+  ok: boolean;
+  isStaff?: boolean;
+};
+
 export type SseClientHandle = {
   userId: string;
   controller: AbortController;
@@ -37,8 +42,14 @@ export type SseClientHandle = {
   close: () => void;
   /** Optional deduplication key for shared periodic session safety rechecks. */
   recheckKey?: string;
-  /** Optional async session recheck; returns false when the stream must be revoked. */
-  recheckAuth?: () => Promise<boolean>;
+  /**
+   * Optional async session recheck; returns `{ ok: false }` when all streams in the
+   * deduplicated group must be revoked, or `{ ok: true, isStaff }` so updated staff
+   * entitlement is propagated to every stream in the group.
+   */
+  recheckAuth?: () => Promise<SseAuthRecheckResult>;
+  /** Optional callback invoked on every stream in the group when `recheckAuth` returns `isStaff`. */
+  onEntitlementChange?: (isStaff: boolean) => void;
 };
 
 export interface SseHubStats {
@@ -114,7 +125,10 @@ async function runSharedAuthRecheck(): Promise<void> {
   try {
     const groups = new Map<
       string,
-      { recheckAuth: () => Promise<boolean>; handles: SseClientHandle[] }
+      {
+        recheckAuth: () => Promise<SseAuthRecheckResult>;
+        handles: SseClientHandle[];
+      }
     >();
     let anonymousSeq = 0;
     for (const handles of getUserMap().values()) {
@@ -141,20 +155,24 @@ async function runSharedAuthRecheck(): Promise<void> {
       while (cursor < queue.length) {
         const entry = queue[cursor++];
         if (!entry) break;
-        let ok = true;
+        let result: SseAuthRecheckResult = { ok: true };
         try {
-          ok = await entry.recheckAuth();
+          result = await entry.recheckAuth();
         } catch {
           // Transient DB error; next tick or client reconnect rechecks.
           continue;
         }
-        if (!ok) {
+        if (!result.ok) {
           for (const handle of entry.handles) {
             try {
               handle.send(SSE_AUTH_REVOKED_FRAME);
             } finally {
               handle.close();
             }
+          }
+        } else if (typeof result.isStaff === "boolean") {
+          for (const handle of entry.handles) {
+            handle.onEntitlementChange?.(result.isStaff);
           }
         }
       }

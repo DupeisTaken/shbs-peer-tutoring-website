@@ -91,7 +91,7 @@ it("short-circuits per-identifier rate limiting when the caller IP is already bl
   expect(mocks.limit).toHaveBeenCalledTimes(1);
   expect(mocks.limit).toHaveBeenCalledWith(
     expect.stringMatching(/^pwreset:ip:/),
-    { max: 5, windowMs: 15 * 60_000 },
+    { max: 40, windowMs: 15 * 60_000 },
   );
   expect(mocks.issue).not.toHaveBeenCalled();
 });

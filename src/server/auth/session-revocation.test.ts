@@ -33,9 +33,10 @@ function assertSessionTestDatabase() {
   assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 }
 const lastCode = () => {
-  const code = / is ([0-9]{4})/.exec(
-    mail.mock.calls.at(-1)?.[0].text ?? "",
-  )?.[1];
+  const message = mail.mock.calls.at(-1)?.[0];
+  const code =
+    message?.presentation?.code ??
+    / is ([0-9]{6})/.exec(message?.text ?? "")?.[1];
   if (!code) throw new Error("Expected an emailed verification code");
   return code;
 };
@@ -80,7 +81,7 @@ it("revokes every old session after recovery and accepts only newly verified cre
 });
 
 it("rejects the current generation of a voided admission and all protected API access", async () => {
-  const user = await db.user.update({ where: { id: userId }, data: { recoveryVoidedAt: new Date() } });
+  const user = await db.user.update({ where: { id: userId }, data: { recoveryVoidedAt: new Date() }, omit: { passwordHash: false } });
   expect(user.passwordHash).toBeNull();
   expect(await isSessionCurrent(db, { sub: userId, sessionVersion: user.sessionVersion })).toBe(false);
   await expect(caller().account.me()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
@@ -96,7 +97,7 @@ it.each(["account", "tutor"] as const)("revokes the requesting session after the
   await api[path].requestPasswordChangeCode({ currentPassword: oldPassword });
   await expect(api[path].changePassword({ currentPassword: oldPassword, newPassword, code: lastCode() })).resolves.toEqual({ ok: true });
   expect(await isSessionCurrent(db, oldSession())).toBe(false);
-  const current = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const current = await db.user.findUniqueOrThrow({ where: { id: userId }, omit: { passwordHash: false } });
   expect(current.sessionVersion).toBe(1);
   expect(verifyPassword(newPassword, current.passwordHash!)).toBe(true);
 });
@@ -104,7 +105,7 @@ it.each(["account", "tutor"] as const)("revokes the requesting session after the
 it("rejects legacy, malformed and deleted-account sessions without revoking unchanged profiles", async () => {
   for (const sessionVersion of [undefined, "0", NaN, 0.5, -1])
     expect(await isSessionCurrent(db, { sub: userId, sessionVersion })).toBe(false);
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, omit: { passwordHash: false } });
   await db.user.update({ where: { id: userId }, data: { name: "Updated", passwordHash: user.passwordHash, sessionVersion: 99 } });
   expect(await isSessionCurrent(db, oldSession())).toBe(true);
   await db.user.delete({ where: { id: userId } });
@@ -119,35 +120,45 @@ it("advances the generation on any password write and prevents restoring an old 
 });
 
 it("does not issue a fresh login grant from password evidence captured before rotation", async () => {
-  await db.user.update({ where: { id: userId }, data: { twoFactorEnabled: true } });
-  await issueLoginCode(userId, 0);
+  const enabled = await db.user.update({
+    where: { id: userId },
+    data: { twoFactorEnabled: true },
+    select: { sessionVersion: true },
+  });
+  expect(enabled.sessionVersion).toBe(1);
+  await issueLoginCode(userId, enabled.sessionVersion);
   const oldCode = lastCode();
   await resetPassword(await resetLink(), newPassword);
-  await expect(issueLoginCode(userId, 0)).rejects.toThrow("Credentials changed");
+  const afterReset = await db.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { sessionVersion: true },
+  });
+  expect(afterReset.sessionVersion).toBe(2);
+  await expect(issueLoginCode(userId, enabled.sessionVersion)).rejects.toThrow("Credentials changed");
   expect(await verifyLoginCode(userId, oldCode)).toBe(false);
   expect(await db.emailVerificationCode.count({ where: { userId, purpose: "LOGIN_2FA", consumedAt: null } })).toBe(0);
-  await issueLoginCode(userId, 1);
+  await issueLoginCode(userId, afterReset.sessionVersion);
   expect(await verifyLoginCode(userId, lastCode())).toBe(true);
 });
 
 it("allows only one concurrent password change authorized by the same current password", async () => {
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, omit: { passwordHash: false } });
   const candidates = [newPassword, "AnotherNewPassword789!"];
   const results = await Promise.allSettled(candidates.map((value) => changeVerifiedPassword(db, userId, user.passwordHash!, value)));
   expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
   const rejected = results.find((result) => result.status === "rejected");
   expect(rejected).toMatchObject({ reason: { code: "CONFLICT" } });
   const winner = results.findIndex((result) => result.status === "fulfilled");
-  const current = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const current = await db.user.findUniqueOrThrow({ where: { id: userId }, omit: { passwordHash: false } });
   expect(current.sessionVersion).toBe(1);
   expect(verifyPassword(candidates[winner]!, current.passwordHash!)).toBe(true);
 });
 
 it("does not overwrite a recovered password when an older verified change resumes", async () => {
-  const user = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await db.user.findUniqueOrThrow({ where: { id: userId }, omit: { passwordHash: false } });
   await resetPassword(await resetLink(), newPassword);
   await expect(changeVerifiedPassword(db, userId, user.passwordHash!, "StalePassword123!")).rejects.toMatchObject({ code: "CONFLICT" });
-  const current = await db.user.findUniqueOrThrow({ where: { id: userId } });
+  const current = await db.user.findUniqueOrThrow({ where: { id: userId }, omit: { passwordHash: false } });
   expect(current.sessionVersion).toBe(1);
   expect(verifyPassword(newPassword, current.passwordHash!)).toBe(true);
 });

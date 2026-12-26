@@ -172,19 +172,109 @@ type PlaywrightPage = {
   screenshot: (opts: Record<string, unknown>) => Promise<Buffer>;
 };
 
+type PlaywrightRouteRequest = {
+  method: () => string;
+  url: () => string;
+  headers: () => Record<string, string>;
+  allHeaders?: () => Promise<Record<string, string>>;
+};
+
+type PlaywrightRoute = {
+  request: () => PlaywrightRouteRequest;
+  continue: (overrides?: { headers?: Record<string, string> }) => Promise<void>;
+  fetch: (overrides?: { headers?: Record<string, string> }) => Promise<unknown>;
+  fulfill: (options: { response: unknown }) => Promise<void>;
+};
+
+type PlaywrightContext = {
+  addCookies: (cookies: Array<Record<string, unknown>>) => Promise<void>;
+  addInitScript: (script: string) => Promise<void>;
+  route?: (
+    url: string,
+    handler: (route: PlaywrightRoute) => Promise<void> | void,
+  ) => Promise<void>;
+  newPage: () => Promise<PlaywrightPage>;
+  close: () => Promise<void>;
+};
+
 type PlaywrightModule = {
   chromium: {
     launch: (opts?: Record<string, unknown>) => Promise<{
-      newContext: (opts?: Record<string, unknown>) => Promise<{
-        addCookies: (cookies: Array<Record<string, unknown>>) => Promise<void>;
-        addInitScript: (script: string) => Promise<void>;
-        newPage: () => Promise<PlaywrightPage>;
-        close: () => Promise<void>;
-      }>;
+      newContext: (opts?: Record<string, unknown>) => Promise<PlaywrightContext>;
       close: () => Promise<void>;
     }>;
   };
 };
+
+/**
+ * Resolve the canonical `AUTH_URL` origin override for local loopback help-capture
+ * runs against a production `next start` server (e.g., `http://127.0.0.1:3027` with
+ * `AUTH_URL=https://demo.shbs-tutoring.example`). Keeps `src/app/api/trpc/[trpc]/route.ts`
+ * strictly fail-closed in production without weakening its Origin check.
+ */
+export function resolveLoopbackTrpcOriginOverride(
+  baseUrl: string,
+  authUrl: string | undefined = process.env.AUTH_URL,
+): string | null {
+  if (!authUrl?.trim()) return null;
+  try {
+    const base = new URL(baseUrl);
+    const auth = new URL(authUrl.trim());
+    const isLoopback =
+      base.hostname === "127.0.0.1" ||
+      base.hostname === "localhost" ||
+      base.hostname === "::1" ||
+      base.hostname === "[::1]";
+    if (!isLoopback) return null;
+    if (auth.origin === base.origin) return null;
+    if (auth.protocol !== "https:" && auth.protocol !== "http:") return null;
+    return auth.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Intercept outgoing loopback `POST /api/trpc/*` requests in Playwright and execute
+ * them via Playwright's Node-side `route.fetch()` with `Origin` rewritten to
+ * `AUTH_URL`, then return the upstream result via `route.fulfill({ response })`.
+ * Using `route.fetch()` bypasses Chromium's forbidden-header restriction on
+ * `Origin` (which can drop or override `route.continue({ headers })`), keeping
+ * production tRPC CSRF/Origin checks strictly enforced while preserving `Cookie`,
+ * `Sec-Fetch-Site`, and `Content-Type`.
+ */
+export async function installLoopbackTrpcOriginRoute(
+  context: Pick<PlaywrightContext, "route">,
+  baseUrl: string,
+  authUrl: string | undefined = process.env.AUTH_URL,
+): Promise<boolean> {
+  const overrideOrigin = resolveLoopbackTrpcOriginOverride(baseUrl, authUrl);
+  if (!overrideOrigin || !context.route) return false;
+  const baseOrigin = new URL(baseUrl).origin;
+  await context.route("**/api/trpc/**", async (route) => {
+    const req = route.request();
+    const reqUrl = req.url();
+    if (
+      req.method().toUpperCase() === "POST" &&
+      reqUrl.startsWith(`${baseOrigin}/api/trpc/`)
+    ) {
+      const rawHeaders = req.allHeaders
+        ? await req.allHeaders()
+        : req.headers();
+      const headers: Record<string, string> = {};
+      for (const [key, value] of Object.entries(rawHeaders)) {
+        if (key.startsWith(":") || key.toLowerCase() === "origin") continue;
+        headers[key] = value;
+      }
+      headers.origin = overrideOrigin;
+      const response = await route.fetch({ headers });
+      await route.fulfill({ response });
+      return;
+    }
+    await route.continue();
+  });
+  return true;
+}
 
 function currentRevision() {
   try {
@@ -1016,6 +1106,7 @@ async function run() {
             path: "/",
           },
         ]);
+        await installLoopbackTrpcOriginRoute(context, baseUrl);
         const page = await context.newPage();
         if (accountKey !== "guest") {
           await signIn(page, baseUrl, DEMO_ACCOUNTS[accountKey]);

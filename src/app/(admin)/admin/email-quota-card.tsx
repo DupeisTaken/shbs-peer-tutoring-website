@@ -1,7 +1,6 @@
 import { getFormatter, getTranslations } from "next-intl/server";
 import { cache, Suspense } from "react";
-import { auth } from "~/server/auth";
-import { db } from "~/server/db";
+import { checkRequestActorEligibility } from "~/server/auth/page-guards";
 import {
   aliyunQuotaEnabled,
   aliyunQuotaResetTime,
@@ -14,26 +13,13 @@ const DAILY_LOW_THRESHOLD = DAILY_FREE_EMAIL_LIMIT / 5;
 const BALANCE_LOW_THRESHOLD = DAILY_FREE_EMAIL_LIMIT;
 type QuotaHeading = "h2" | "h3";
 
-// Share the live role check between the fallback and the card for this request.
+// Share the live role + onboarding check between the fallback and the card for this request.
 export const canViewEmailQuota = cache(async (): Promise<boolean> => {
-  const session = await auth();
-  if (!session?.user) return false;
-  const account = await db.user.findUnique({
-    where: { id: session.user.id },
-    select: {
-      role: true,
-      suspendedAt: true,
-      mergedIntoId: true,
-      recoveryVoidedAt: true,
-    },
+  const result = await checkRequestActorEligibility({
+    allowedRoles: ["HEAD", "ADMIN"],
+    requireOnboardingComplete: true,
   });
-  return Boolean(
-    account &&
-    !account.suspendedAt &&
-    !account.mergedIntoId &&
-    !account.recoveryVoidedAt &&
-    (account.role === "HEAD" || account.role === "ADMIN"),
-  );
+  return result.ok;
 });
 
 export async function renderEmailQuotaCard(

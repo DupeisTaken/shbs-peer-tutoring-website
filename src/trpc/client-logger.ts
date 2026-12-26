@@ -2,6 +2,7 @@ import { loggerLink, TRPCClientError } from "@trpc/client";
 import type { AppRouter } from "~/server/api/root";
 
 export function createClientLoggerLink() {
+  const isDevelopment = process.env.NODE_ENV === "development";
   return loggerLink<AppRouter>({
     enabled: (op) => {
       if (op.direction === "down" && op.result instanceof TRPCClientError) {
@@ -19,9 +20,27 @@ export function createClientLoggerLink() {
           return false;
       }
       return (
-        process.env.NODE_ENV === "development" ||
+        isDevelopment ||
         (op.direction === "down" && op.result instanceof Error)
       );
     },
+    ...(isDevelopment
+      ? {}
+      : {
+          // In production, emit strictly an allowlisted diagnostic tuple without
+          // `op.input` or raw payloads/errors that could expose credentials or PII.
+          logger: (opts) => {
+            if (opts.direction !== "down") return;
+            const code =
+              opts.result instanceof TRPCClientError
+                ? (opts.result.data?.code ?? "CLIENT_ERROR")
+                : "CLIENT_ERROR";
+            console.error("[trpc]", {
+              path: opts.path,
+              type: opts.type,
+              code,
+            });
+          },
+        }),
   });
 }

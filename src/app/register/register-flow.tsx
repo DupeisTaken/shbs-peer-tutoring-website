@@ -49,7 +49,6 @@ export function RegisterFlow({
   const [email, setEmail] = useState("");
   const [checked, setChecked] = useState(false);
   const [displayedId, setDisplayedId] = useState("");
-  const [boundEmail, setBoundEmail] = useState(false);
   const [resolvingProof, setResolvingProof] = useState(false);
   const admitted = useRef(false);
   const mounted = useRef(true);
@@ -65,8 +64,7 @@ export function RegisterFlow({
   const enter = api.accountInvitation.enter.useMutation({
     onSuccess: (data) => {
       if (data.kind === "staff") {
-        setEmail(data.boundEmail ?? "");
-        setBoundEmail(Boolean(data.boundEmail));
+        setEmail("");
         resetValidation();
         setChecked(true);
       } else if (data.proof) {
@@ -195,7 +193,6 @@ export function RegisterFlow({
                       : undefined
                   }
                   value={email}
-                  readOnly={boundEmail}
                   onChange={(event) => setEmail(event.target.value)}
                 />
               </label>
@@ -248,7 +245,6 @@ export function RegisterFlow({
             onClick={() => {
               setChecked(false);
               setDisplayedId("");
-              setBoundEmail(false);
               enter.reset();
               send.reset();
               sendDisplayed.reset();

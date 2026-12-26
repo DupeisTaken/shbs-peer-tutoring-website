@@ -5,9 +5,11 @@ import {
   DEFAULT_TRPC_MAX_BODY_BYTES,
   EXTENDED_AUTH_BODY_PATHS,
   LARGE_TRANSFER_IN_FLIGHT_MAX,
+  MAX_AUTH_IN_FLIGHT_PER_USER,
   MEDIUM_TRPC_MAX_BODY_BYTES,
   RECORD_TRANSFER_BODY_PATHS,
   RECORD_TRANSFER_MAX_BODY_BYTES,
+  TRPC_AUTH_MAX_OPS_PER_USER,
   getIngressStats,
   hasVerifiedSessionCookie,
   ingressMaxBodyBytes,
@@ -48,6 +50,7 @@ async function signedSessionCookie(
   return `${cookieName}=${value}`;
 }
 import {
+  canonicalRateLimitMailbox,
   resetSignupBurstsForTest,
   signupNetwork,
   signupBurst,
@@ -757,10 +760,13 @@ it("does not bypass publicInFlight, authInFlight, or shutdown tracking for GET /
     });
   const pendingAuth: Array<Promise<Response>> = [];
   for (let i = 0; i < 32; i++) {
+    const userCookie = await signedSessionCookie("authjs.session-token", {
+      sub: `staff-user-${Math.floor(i / MAX_AUTH_IN_FLIGHT_PER_USER)}`,
+    });
     pendingAuth.push(
       signupIngress(
         new Request("http://localhost/api/trpc/admin.users", {
-          headers: { cookie: staffCookie },
+          headers: { cookie: userCookie },
         }),
         holdAuth,
       ),
@@ -1189,4 +1195,127 @@ it("bounds concurrent recordTransfer large-body operations to LARGE_TRANSFER_IN_
     async () => new Response("retry-ok"),
   );
   expect(retry.status).toBe(200);
+});
+
+it("counts every non-signup operation in unauthenticated mixed batches against trpc-unauth limits", async () => {
+  vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
+  const handle = vi.fn(async () => new Response("ok"));
+  const headers = { "x-signup-client-ip": "192.0.2.210" };
+  // 1 signup read op + 19 non-signup ops per batch -> 12 batches = 228 non-signup ops
+  const mixedBatch = [
+    "tutee.signupOptions",
+    ...Array<string>(19).fill("admin.users"),
+  ].join(",");
+  for (let i = 0; i < 12; i++) {
+    const res = await signupIngress(
+      new Request(`http://localhost/api/trpc/${mixedBatch}`, { headers }),
+      handle,
+    );
+    expect(res.status).toBe(200);
+  }
+  // Next batch adds 19 more non-signup ops (228 + 19 > 240) -> rejected with 429.
+  handle.mockClear();
+  const blocked = await signupIngress(
+    new Request(`http://localhost/api/trpc/${mixedBatch}`, { headers }),
+    handle,
+  );
+  expect(blocked.status).toBe(429);
+  expect(handle).not.toHaveBeenCalled();
+});
+
+it("caps per-user authenticated concurrency at MAX_AUTH_IN_FLIGHT_PER_USER and enforces per-user op rate limits", async () => {
+  const userACookie = await signedSessionCookie("authjs.session-token", {
+    sub: "user-a",
+  });
+  const userBCookie = await signedSessionCookie("authjs.session-token", {
+    sub: "user-b",
+  });
+  const releases: Array<() => void> = [];
+  const hold = () =>
+    new Promise<Response>((resolve) => {
+      releases.push(() => resolve(new Response("ok")));
+    });
+
+  const pendingA = Array.from({ length: MAX_AUTH_IN_FLIGHT_PER_USER }, () =>
+    signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: { cookie: userACookie },
+      }),
+      hold,
+    ),
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(releases).toHaveLength(MAX_AUTH_IN_FLIGHT_PER_USER),
+    );
+    // User A's 7th concurrent request is throttled...
+    const overflowA = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: { cookie: userACookie },
+      }),
+      async () => new Response("should-not-run"),
+    );
+    expect(overflowA.status).toBe(429);
+    // ...while User B still has full concurrency headroom.
+    const okB = await signupIngress(
+      new Request("http://localhost/api/trpc/admin.users", {
+        headers: { cookie: userBCookie },
+      }),
+      async () => new Response("ok-b"),
+    );
+    expect(okB.status).toBe(200);
+  } finally {
+    for (const release of releases) release();
+    await Promise.all(pendingA);
+  }
+
+  // Per-user op cap counts every op in a batch (600 ops/min).
+  resetRateLimitsForTest();
+  const batch20 = Array(20).fill("admin.users").join(",");
+  const handle = vi.fn(async () => new Response("ok"));
+  for (let i = 0; i < TRPC_AUTH_MAX_OPS_PER_USER / 20; i++) {
+    const res = await signupIngress(
+      new Request(`http://localhost/api/trpc/${batch20}`, {
+        headers: { cookie: userACookie },
+      }),
+      handle,
+    );
+    expect(res.status).toBe(200);
+  }
+  handle.mockClear();
+  const opBlocked = await signupIngress(
+    new Request("http://localhost/api/trpc/admin.users", {
+      headers: { cookie: userACookie },
+    }),
+    handle,
+  );
+  expect(opBlocked.status).toBe(429);
+  expect(handle).not.toHaveBeenCalled();
+
+  // User B remains unaffected by User A's op limit.
+  const okBAfter = await signupIngress(
+    new Request("http://localhost/api/trpc/admin.users", {
+      headers: { cookie: userBCookie },
+    }),
+    handle,
+  );
+  expect(okBAfter.status).toBe(200);
+});
+
+it("canonicalizes Gmail/Googlemail dot-aliases strictly for rate-limit keys while preserving non-Gmail domains", () => {
+  expect(canonicalRateLimitMailbox("Alice.Smith@Gmail.COM")).toBe(
+    "alicesmith@gmail.com",
+  );
+  expect(canonicalRateLimitMailbox("a.l.i.c.e.s.m.i.t.h@googlemail.com")).toBe(
+    "alicesmith@gmail.com",
+  );
+  expect(canonicalRateLimitMailbox("alice.smith@school.edu")).toBe(
+    "alice.smith@school.edu",
+  );
+  expect(canonicalRateLimitMailbox("alice.smith@outlook.com")).toBe(
+    "alice.smith@outlook.com",
+  );
+  expect(canonicalRateLimitMailbox("opaque-token-123")).toBe(
+    "opaque-token-123",
+  );
 });

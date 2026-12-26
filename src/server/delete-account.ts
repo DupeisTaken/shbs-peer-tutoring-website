@@ -265,9 +265,15 @@ export async function deleteAccount(
     for (const id of accountIds) await lockEntity(tx, `account-profile:${id}`);
     // Take fences before row locks, avoiding a row/table upgrade inversion. Counted
     // scalar evidence lacks FK guards; the same fence protects concurrent additions.
-    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionTuteeExcuse", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "AuditLog", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey", "Term" IN SHARE ROW EXCLUSIVE MODE`;
+    // AuditLog locking is delegated to the SECURITY DEFINER helper so a least-privilege
+    // runtime DB role does not need table-level AuditLog UPDATE/DELETE privileges.
+    await tx.$executeRaw`LOCK TABLE "User", "Tutor", "Tutee", "AccountEmail", "StudentProfileOwnership", "TutorProfileOwnership", "AcademicProfile", "AcademicConfirmation", "SchoolDeparture", "SchoolDepartureEvent", "Patrol", "PatrolObservation", "PatrolCreditWindow", "EmailVerificationCode", "PasswordResetToken", "StudentActionConfirmation", "Notification", "EmailDelivery", "SessionNotice", "SessionTuteeExcuse", "SessionCalendarToken", "CrewStatusRequest", "AccountAppeal", "AnnouncementAck", "PolicyAcceptance", "DirectMessage", "ApprovalRequest", "StudentRequestReview", "StudentQuarterBlock", "StudentSurvey", "Term" IN SHARE ROW EXCLUSIVE MODE`;
+    await tx.$executeRaw`SELECT lock_audit_log_for_account_deletion()`;
     for (const id of accountIds) await lockAccountProfile(tx, id);
-    const actor = await tx.user.findUnique({ where: { id: actorId } });
+    const actor = await tx.user.findUnique({
+      where: { id: actorId },
+      omit: { passwordHash: false },
+    });
     if (
       !actor ||
       !["ADMIN", "HEAD"].includes(actor.role) ||

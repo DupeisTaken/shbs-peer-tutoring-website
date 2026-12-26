@@ -166,6 +166,40 @@ test("extractDockerfileBaseImages skips internal stages and findLatestNodeLts ig
       changeType: "major",
     },
   ]);
+
+  // Digest-pinned FROM references and registry host ports must parse cleanly.
+  const digestPinned = `
+    FROM node:22-alpine@sha256:${"a".repeat(64)} AS base
+    FROM base AS deps
+    FROM node@sha256:${"b".repeat(64)} AS bare
+    FROM registry.example.test:5000/org/app:1.2.3@sha256:${"c".repeat(64)} AS custom
+    FROM registry.example.test:5000/org/untagged@sha256:${"d".repeat(64)} AS untagged
+  `;
+  const parsedPinned = extractDockerfileBaseImages(digestPinned);
+  assert.deepEqual(parsedPinned, [
+    { imageRef: "node:22-alpine", repository: "node", tag: "22-alpine" },
+    { imageRef: "node:latest", repository: "node", tag: "latest" },
+    {
+      imageRef: "registry.example.test:5000/org/app:1.2.3",
+      repository: "registry.example.test:5000/org/app",
+      tag: "1.2.3",
+    },
+    {
+      imageRef: "registry.example.test:5000/org/untagged:latest",
+      repository: "registry.example.test:5000/org/untagged",
+      tag: "latest",
+    },
+  ]);
+  assert.deepEqual(evaluateDockerUpdates(parsedPinned, withNextLts), [
+    {
+      image: "node",
+      currentTag: "22-alpine",
+      latestTag: "24-alpine",
+      latestVersion: "v24.3.0",
+      codename: "Krypton",
+      changeType: "major",
+    },
+  ]);
 });
 
 test("extractPinnedActions and comparePinnedActions detect outdated SHA-pinned actions", () => {

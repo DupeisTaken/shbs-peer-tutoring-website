@@ -8,7 +8,7 @@ import { RegisterFlow } from "./register-flow";
 const mocks = vi.hoisted(() => ({
   enter: vi.fn(),
   enterOnSuccess: undefined as
-    | ((data: { kind: "staff"; boundEmail?: string | null }) => void)
+    | ((data: { kind: "staff" }) => void)
     | undefined,
   sendEmailCode: vi.fn(),
   sendVerification: vi.fn(),
@@ -28,17 +28,14 @@ vi.mock("~/trpc/react", () => ({
     accountInvitation: {
       enter: {
         useMutation: (opts?: {
-          onSuccess?: (data: {
-            kind: "staff";
-            boundEmail?: string | null;
-          }) => void;
+          onSuccess?: (data: { kind: "staff" }) => void;
           onSettled?: (data?: unknown) => void;
         }) => {
           mocks.enterOnSuccess = opts?.onSuccess;
           return {
             mutate: (input: unknown) => {
               mocks.enter(input);
-              opts?.onSuccess?.({ kind: "staff", boundEmail: null });
+              opts?.onSuccess?.({ kind: "staff" });
               opts?.onSettled?.({ kind: "staff" });
             },
             isPending: false,
@@ -102,10 +99,13 @@ describe("RegisterFlow validation (#1220)", () => {
     );
     expect(mocks.enter).toHaveBeenCalledWith({ code: "AB2CD" });
 
-    // Step 2: Email must NOT immediately be highlighted invalid from Step 1's attempted state.
+    // Step 2: Email must NOT immediately be highlighted invalid from Step 1's attempted state,
+    // and must remain empty and editable (never prefilled with a leaked boundEmail).
     const emailInput = screen.getByLabelText<HTMLInputElement>(
       new RegExp(`^${en.accountInvitation.email}`),
     );
+    expect(emailInput.value).toBe("");
+    expect(emailInput.readOnly).toBe(false);
     expect(emailInput.getAttribute("aria-invalid")).toBeNull();
     expect(screen.queryByText(en.formValidation.enterValidEmail)).toBeNull();
 

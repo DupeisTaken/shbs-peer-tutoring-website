@@ -49,9 +49,13 @@ vi.mock("~/server/home/news", () => ({
 vi.mock("~/server/home/sections", () => ({
   getLandingSections: async () => [],
 }));
-vi.mock("~/server/home/blocks", () => ({
-  getLandingLayout: async () => mocks.blocks,
-}));
+vi.mock("~/server/home/blocks", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return {
+    ...actual,
+    getLandingLayout: async () => mocks.blocks,
+  };
+});
 vi.mock("~/server/home/pages", () => ({
   getNavPages: async () => mocks.navPages,
 }));

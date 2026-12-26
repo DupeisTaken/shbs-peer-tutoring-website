@@ -144,18 +144,18 @@ export function emailPreviewSamples(
       ...codeEmailCopy({
         locale,
         preview: emailText(locale, {
-          en: "Enter this 4-digit code within 10 minutes to finish signing in.",
-          zh: "请在 10 分钟内输入 4 位验证码以完成登录。",
+          en: "Enter this 6-digit code within 10 minutes to finish signing in.",
+          zh: "请在 10 分钟内输入 6 位验证码以完成登录。",
         }),
         subject: emailText(locale, {
           en: "Sign-In Code",
           zh: "登录验证码",
         }),
-        code: "0012",
+        code: "001234",
         eyebrow: emailText(locale, { en: "SIGN IN", zh: "登录验证" }),
         body: emailText(locale, {
-          en: "Enter this 4-digit code on the website to finish signing in. It expires in 10 minutes.\n\nDidn't just try to sign in? Change your password right away or contact the program team.",
-          zh: "请在网站输入此 4 位验证码以完成登录，10 分钟内有效。\n\n如果刚才不是你在尝试登录，请立即修改密码或联系项目团队。",
+          en: "Enter this 6-digit code on the website to finish signing in. It expires in 10 minutes.\n\nDidn't just try to sign in? Change your password right away or contact the program team.",
+          zh: "请在网站输入此 6 位验证码以完成登录，10 分钟内有效。\n\n如果刚才不是你在尝试登录，请立即修改密码或联系项目团队。",
         }),
       }),
     },
@@ -163,7 +163,7 @@ export function emailPreviewSamples(
       name: "invitation-verification",
       ...invitationVerificationEmailCopy({
         locale,
-        code: "0012",
+        code: "001234",
         purpose: invitationPurpose("TUTOR"),
         deadline,
         url: invitationUrl,

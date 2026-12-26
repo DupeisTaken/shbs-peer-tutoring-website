@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { getLocale, getTranslations } from "next-intl/server";
 
+import { requireTutorPageActor } from "~/server/auth/page-guards";
 import { db } from "~/server/db";
 import { pageMetadata } from "~/server/branding-metadata";
 import { localizedPolicy } from "~/server/policy";
@@ -15,6 +16,7 @@ export async function generateMetadata() {
  * fallback). The same admin-edited document shown in the application agreement modal.
  */
 export default async function HandbookPage() {
+  await requireTutorPageActor();
   const [t, locale] = await Promise.all([getTranslations(), getLocale()]);
   const policy = await localizedPolicy(db, "tutor-policy", locale);
 

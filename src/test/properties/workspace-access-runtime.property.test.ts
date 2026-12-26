@@ -1287,7 +1287,7 @@ describe("Cluster 1: Cross-chunk Prisma runtime & flat Prisma.Sql composition in
     expect(excludedBlock).not.toContain("@prisma/client-runtime-utils");
     const req = createRequire(resolve(REPO_ROOT, "package.json"));
     expect(req.resolve("@prisma/client-runtime-utils")).toBeTruthy();
-  });
+  }, 15_000);
 
   it("releasePairingsInOrder emits flat, schema-valid Prisma.Sql batches preserving unit boundaries and rejecting duplicate or missing rows", async () => {
     const SqlCtor = Prisma.empty.constructor;

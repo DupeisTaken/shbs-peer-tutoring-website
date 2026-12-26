@@ -49,8 +49,13 @@ function fixture(t, options = {}) {
     [
       "DOMAIN='tutoring.invalid'",
       "POSTGRES_DB='fixture'",
+      "POSTGRES_USER='fixture_user'",
+      "POSTGRES_PASSWORD='fixture_strong_password'",
       "BACKUP_DIR='backups'",
-      "OPS_METRICS_TOKEN='secret-token-must-not-leak-to-argv'",
+      ...(options.omitMetricsToken
+        ? []
+        : ["OPS_METRICS_TOKEN='secret-token-must-not-leak-to-argv'"]),
+      ...(options.extraEnvLines ?? []),
       "",
     ].join("\n"),
   );
@@ -144,14 +149,58 @@ exec /usr/bin/mv "$@"
 
   stubs.docker = `#!/bin/bash
 printf 'docker %s\\n' "$*" >> calls.log
-# Secret hygiene: OPS_METRICS_TOKEN must NEVER appear on docker CLI argv.
-if [[ "$*" == *"secret-token-must-not-leak-to-argv"* || "$*" == *"OPS_METRICS_TOKEN="* ]]; then
-  echo "OPS_METRICS_TOKEN leaked on docker CLI argv!" >&2
+# Secret hygiene: OPS_METRICS_TOKEN and POSTGRES_APP_PASSWORD must NEVER appear on docker CLI argv.
+if [[ "$*" == *"secret-token-must-not-leak-to-argv"* || "$*" == *"OPS_METRICS_TOKEN="* || "$*" == *"app-role-secret-password"* ]]; then
+  echo "Secret leaked on docker CLI argv!" >&2
   exit 99
 fi
 if [[ "$1" = pull ]]; then
   [[ "$2" = -- ]] || exit 91
+  if [[ -n "\${STUB_PULL_OUTPUT:-}" ]]; then
+    printf '%b' "$STUB_PULL_OUTPUT"
+  fi
   exit 0
+fi
+if [[ "$1" = network ]]; then
+  sub="$2"
+  case "$sub" in
+    inspect)
+      net="\${@: -1}"
+      existing=" \${STUB_EXISTING_NETWORKS:-shbs_backend shbs_edge} "
+      if [[ "$existing" == *" \${net} "* ]]; then
+        if [[ "$*" == *"--format"* ]]; then
+          proj="\${STUB_COMPOSE_PROJECT:-shbs}"
+          if [[ "$net" == *_backend || "$net" == "backend" ]]; then
+            printf '%s\\n' "\${STUB_BACKEND_NETWORK_META:-true|\${proj}|backend}"
+          elif [[ "$net" == *_edge || "$net" == "edge" ]]; then
+            printf '%s\\n' "\${STUB_EDGE_NETWORK_META:-false|\${proj}|edge}"
+          else
+            printf 'false|%s|%s\\n' "$proj" "$net"
+          fi
+        else
+          printf '[{"Name":"%s"}]\\n' "$net"
+        fi
+        exit 0
+      fi
+      echo "Error: No such network: $net" >&2
+      exit 1
+      ;;
+    create)
+      if [[ "$SCENARIO" = network-create-fail ]]; then
+        echo "Error: failed to create network" >&2
+        exit 1
+      fi
+      exit 0
+      ;;
+    connect)
+      if [[ "$SCENARIO" = network-connect-fail ]]; then
+        echo "Error: failed to connect container" >&2
+        exit 1
+      fi
+      exit 0
+      ;;
+  esac
+  exit 1
 fi
 if [[ "$1" = ps ]]; then
   if [[ "$SCENARIO" = prune-ps-fail ]]; then
@@ -172,6 +221,18 @@ if [[ "$1" = image ]]; then
   shift 2
   case "$sub" in
     inspect)
+      if [[ "$*" == *"RepoDigests"* ]]; then
+        if [[ "$SCENARIO" = missing-digest ]]; then
+          printf '\\n'
+          exit 0
+        fi
+        if [[ -n "\${STUB_REPO_DIGESTS:-}" ]]; then
+          printf '%b' "$STUB_REPO_DIGESTS"
+          exit 0
+        fi
+        printf 'ghcr.io/owner/shbs-peer-tutoring-website@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n'
+        exit 0
+      fi
       if [[ "$SCENARIO" = rollback-missing-image || "$SCENARIO" = image-inspect-fail ]]; then
         exit 1
       fi
@@ -283,6 +344,27 @@ if [[ "$1" = inspect ]]; then
     esac
     exit 0
   fi
+  if [[ "$*" == *"NetworkSettings.Networks"* ]]; then
+    cid="\${@: -1}"
+    proj="\${STUB_COMPOSE_PROJECT-shbs}"
+    if [[ "$cid" == "db-cid-123" ]]; then
+      printf '%s|%s \\n' "$proj" "\${STUB_DB_NETWORKS:-shbs_backend}"
+      exit 0
+    fi
+    if [[ "$cid" == "caddy-cid-123" ]]; then
+      printf '%s|%s \\n' "$proj" "\${STUB_CADDY_NETWORKS:-shbs_edge}"
+      exit 0
+    fi
+    exit 1
+  fi
+  if [[ "$*" == *"RepoDigests"* ]]; then
+    if [[ "$SCENARIO" = missing-digest ]]; then
+      printf '\\n'
+      exit 0
+    fi
+    printf 'ghcr.io/owner/shbs-peer-tutoring-website@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n'
+    exit 0
+  fi
   case "\${STUB_CADDY_MOUNTS:-bluegreen}" in
     bluegreen)
       printf '/etc/caddy/Caddyfile=%s/Caddyfile.bluegreen\\n' "$PWD"
@@ -346,6 +428,13 @@ if [[ "$1" = compose ]]; then
         elif [[ "$slot_arg" = "app-green" ]]; then
           printf '%s' "\${STUB_GREEN_SLOT_CID:-}"
         fi
+        exit 0
+      fi
+      if [[ "$*" == *"-q"* && "$*" == *"db"* ]]; then
+        if [[ "\${STUB_DB_MISSING:-0}" = "1" ]]; then
+          exit 0
+        fi
+        printf 'db-cid-123\\n'
         exit 0
       fi
       if [[ "$*" == *"-q"* ]]; then
@@ -476,6 +565,11 @@ if [[ "$1" = compose ]]; then
         printf 'RAW_PSQL_STDERR_SHOULD_BE_SUPPRESSED\\n' >&2
         exit 0
       fi
+      if [[ "$*" == *"db psql"* ]]; then
+        /usr/bin/cat > role-reconcile.sql
+        printf 'reconcile-role-sql\\n' >> calls.log
+        exit 0
+      fi
       if [[ "$*" == *"caddy reload"* ]]; then
         active="$(/usr/bin/cat .caddy-state/upstream.caddy 2>/dev/null || true)"
         live="$(/usr/bin/cat caddy-live-upstream.txt 2>/dev/null || true)"
@@ -552,6 +646,15 @@ if [[ "$1" = compose ]]; then
   esac
 fi
 exit 93
+`;
+
+  stubs.gh = `#!/bin/bash
+printf 'gh %s\\n' "$*" >> calls.log
+if [[ "$SCENARIO" = attestation-fail ]]; then
+  echo "attestation verification failed" >&2
+  exit 1
+fi
+exit 0
 `;
 
   stubs.curl = `#!/bin/bash
@@ -1322,6 +1425,7 @@ test("derives repository accurately for registry-port and digest image reference
     "normal",
     {
       STUB_BLUE_SLOT_CID: "cid-prev\n",
+      STUB_REPO_DIGESTS: `localhost:5000/owner/shbs-app@sha256:${"a".repeat(64)}\\n`,
       STUB_REPO_IMAGE_IDS: `${oldId}\n`,
       STUB_ALL_CONTAINER_IDS: "cid-current\n",
     },
@@ -1986,4 +2090,420 @@ test("fails closed on --rollback when Caddy live config has no recognized app up
   assert.equal(calls.some((c) => c.includes(" up -d ")), false, "must not run docker compose up");
   assert.equal(calls.some((c) => c.includes("caddy reload")), false, "must not reload Caddy");
   assert.equal(calls.some((c) => c.includes(" stop ")), false, "must not stop any slot");
+});
+
+test("refuses default POSTGRES_PASSWORD=password and invalid VERIFY_URL before touching Docker", (t) => {
+  const fDefaultPw = fixture(t, {
+    extraEnvLines: ["POSTGRES_PASSWORD='password'"],
+  });
+  const pwRes = fDefaultPw.run([immutableShaRef]);
+  assert.notEqual(pwRes.status, 0);
+  assert.match(pwRes.stderr, /Refusing default POSTGRES_PASSWORD=password/);
+  assert.deepEqual(fDefaultPw.calls(), []);
+
+  const fBadUrl = fixture(t);
+  const urlRes = fBadUrl.run([immutableShaRef], "normal", {
+    DEPLOY_VERIFY_URL: "ftp://invalid.example/health",
+  });
+  assert.notEqual(urlRes.status, 0);
+  assert.match(urlRes.stderr, /VERIFY_URL must start with http:\/\/ or https:\/\//);
+  assert.deepEqual(fBadUrl.calls(), []);
+});
+
+test("resolves pulled image @sha256: digest and enforces optional gh attestation verify (P1-20)", (t) => {
+  const fOk = fixture(t, { activeUpstream: "app-blue" });
+  const ok = fOk.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    DEPLOY_VERIFY_ATTESTATION: "1",
+    DEPLOY_GITHUB_REPO: "Owner/shbs-peer-tutoring-website",
+  });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /Resolved pulled image digest: ghcr\.io\/owner\/shbs-peer-tutoring-website@sha256:a{64}/);
+  const ghCall = fOk.calls().find((c) => c.startsWith("gh "));
+  assert.ok(ghCall, "expected gh attestation verify call");
+  assert.match(ghCall, /gh attestation verify oci:\/\/ghcr\.io\/owner\/shbs-peer-tutoring-website@sha256:a{64}/);
+  assert.match(ghCall, /--signer-workflow Owner\/shbs-peer-tutoring-website\/\.github\/workflows\/docker-build\.yml/);
+
+  const fFail = fixture(t, { activeUpstream: "app-blue" });
+  const failed = fFail.run([immutableShaRef, "--skip-storage-check"], "attestation-fail", {
+    DEPLOY_VERIFY_ATTESTATION: "1",
+  });
+  assert.notEqual(failed.status, 0);
+  assert.equal(fFail.calls().some((c) => c.includes("--input-type=module -")), false);
+
+  const fSkip = fixture(t, { activeUpstream: "app-blue" });
+  const skipped = fSkip.run(
+    [immutableShaRef, "--skip-storage-check", "--skip-attestation-verify"],
+    "attestation-fail",
+    { DEPLOY_VERIFY_ATTESTATION: "1" },
+  );
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.equal(fSkip.calls().some((c) => c.startsWith("gh ")), false);
+});
+
+test("reconciles non-superuser POSTGRES_APP_USER role over psql stdin without password on argv (P1-15)", (t) => {
+  const f = fixture(t, {
+    activeUpstream: "app-blue",
+    extraEnvLines: [
+      "POSTGRES_APP_USER='shbs_app'",
+      "POSTGRES_APP_PASSWORD='app-role-secret-password'",
+    ],
+  });
+  const res = f.run([immutableShaRef, "--skip-storage-check"], "pending-migrations");
+  assert.equal(res.status, 0, res.stderr);
+  const reconcileCalls = f.calls().filter((c) => c === "reconcile-role-sql");
+  assert.equal(reconcileCalls.length, 2, "expected role reconciliation before and after migrate deploy");
+  const sql = readFileSync(path.join(f.directory, "role-reconcile.sql"), "utf8");
+  assert.match(sql, /NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT/);
+  assert.match(sql, /REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public\."AuditLog" FROM "shbs_app"/);
+  assert.match(sql, /GRANT UPDATE \(undone, "undoneAt"\) ON TABLE public\."AuditLog" TO "shbs_app"/);
+  assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.lock_audit_log_for_account_deletion\(\) TO "shbs_app"/);
+});
+
+test("bridges legacy default-network db and caddy containers onto Compose backend and edge networks before migrations (C1)", (t) => {
+  const f = fixture(t, {
+    activeUpstream: "app-blue",
+    extraEnvLines: [
+      "POSTGRES_APP_USER='shbs_app'",
+      "POSTGRES_APP_PASSWORD='app-role-secret-password'",
+    ],
+  });
+  const res = f.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_COMPOSE_PROJECT: "shbs",
+    STUB_DB_NETWORKS: "shbs_default",
+    STUB_CADDY_NETWORKS: "shbs_default",
+    STUB_EXISTING_NETWORKS: "shbs_default",
+  });
+  assert.equal(res.status, 0, res.stderr);
+
+  const calls = f.calls();
+  const createBackendIdx = calls.findIndex(
+    (c) =>
+      c ===
+      "docker network create --internal --label com.docker.compose.project=shbs --label com.docker.compose.network=backend shbs_backend",
+  );
+  const connectDbIdx = calls.findIndex(
+    (c) => c === "docker network connect --alias db shbs_backend db-cid-123",
+  );
+  const createEdgeIdx = calls.findIndex(
+    (c) =>
+      c ===
+      "docker network create --label com.docker.compose.project=shbs --label com.docker.compose.network=edge shbs_edge",
+  );
+  const connectCaddyIdx = calls.findIndex(
+    (c) => c === "docker network connect --alias caddy shbs_edge caddy-cid-123",
+  );
+  const reconcileIdx = calls.findIndex((c) => c === "reconcile-role-sql");
+  const migrateStatusIdx = calls.findIndex((c) => c.includes("--input-type=module -"));
+
+  for (const [label, idx] of [
+    ["create backend", createBackendIdx],
+    ["connect db", connectDbIdx],
+    ["create edge", createEdgeIdx],
+    ["connect caddy", connectCaddyIdx],
+    ["reconcile role", reconcileIdx],
+    ["migrate status", migrateStatusIdx],
+  ]) {
+    assert.ok(idx >= 0, `Expected '${label}' in calls:\n${calls.join("\n")}`);
+  }
+  assert.ok(createBackendIdx < connectDbIdx);
+  assert.ok(connectDbIdx < reconcileIdx);
+  assert.ok(createEdgeIdx < connectCaddyIdx);
+  assert.ok(connectCaddyIdx < reconcileIdx);
+  assert.ok(reconcileIdx < migrateStatusIdx);
+  assert.match(
+    res.stdout,
+    /Note: legacy db\/caddy network bridging ran/,
+    "expected post-cutover legacy network cleanup note when bridging ran",
+  );
+
+  // Fails closed before migrations if db is not running or network connect fails.
+  const fNoDb = fixture(t, { activeUpstream: "app-blue" });
+  const noDbRes = fNoDb.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_DB_MISSING: "1",
+  });
+  assert.notEqual(noDbRes.status, 0);
+  assert.match(noDbRes.stderr, /Running 'db' container not found/);
+  assert.equal(fNoDb.calls().some((c) => c.includes("--input-type=module -")), false);
+
+  const fConnectFail = fixture(t, { activeUpstream: "app-blue" });
+  const connectFailRes = fConnectFail.run(
+    [immutableShaRef, "--skip-storage-check"],
+    "network-connect-fail",
+    {
+      STUB_DB_NETWORKS: "shbs_default",
+      STUB_EXISTING_NETWORKS: "shbs_default shbs_backend shbs_edge",
+    },
+  );
+  assert.notEqual(connectFailRes.status, 0);
+  assert.match(connectFailRes.stderr, /Failed to attach 'db'/);
+  assert.equal(fConnectFail.calls().some((c) => c.includes("--input-type=module -")), false);
+});
+
+test("requires exact project-prefixed Compose networks (rejecting bare backend/edge) and validates existing network labels and Internal flag (C1)", (t) => {
+  // Bare 'backend' and 'edge' must NOT satisfy project-prefixed shbs_backend / shbs_edge.
+  const fBare = fixture(t, { activeUpstream: "app-blue" });
+  const bareRes = fBare.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_COMPOSE_PROJECT: "shbs",
+    STUB_DB_NETWORKS: "backend",
+    STUB_CADDY_NETWORKS: "edge",
+    STUB_EXISTING_NETWORKS: "backend edge",
+  });
+  assert.equal(bareRes.status, 0, bareRes.stderr);
+  const bareCalls = fBare.calls();
+  assert.ok(
+    bareCalls.includes(
+      "docker network create --internal --label com.docker.compose.project=shbs --label com.docker.compose.network=backend shbs_backend",
+    ),
+    `must create project-prefixed shbs_backend rather than accepting bare 'backend':\n${bareCalls.join("\n")}`,
+  );
+  assert.ok(
+    bareCalls.includes("docker network connect --alias db shbs_backend db-cid-123"),
+    "must attach db to project-prefixed shbs_backend",
+  );
+  assert.ok(
+    bareCalls.includes(
+      "docker network create --label com.docker.compose.project=shbs --label com.docker.compose.network=edge shbs_edge",
+    ),
+    `must create project-prefixed shbs_edge rather than accepting bare 'edge':\n${bareCalls.join("\n")}`,
+  );
+  assert.ok(
+    bareCalls.includes("docker network connect --alias caddy shbs_edge caddy-cid-123"),
+    "must attach caddy to project-prefixed shbs_edge",
+  );
+
+  // Fails closed when existing shbs_backend is non-internal or has mismatched Compose labels.
+  for (const [label, extraEnv, expectedErr] of [
+    [
+      "non-internal backend network",
+      { STUB_BACKEND_NETWORK_META: "false|shbs|backend" },
+      /Compose network 'shbs_backend' is not marked internal/,
+    ],
+    [
+      "backend network wrong project label",
+      { STUB_BACKEND_NETWORK_META: "true|otherproj|backend" },
+      /com\.docker\.compose\.project='otherproj' does not match expected project 'shbs'/,
+    ],
+    [
+      "backend network wrong network label",
+      { STUB_BACKEND_NETWORK_META: "true|shbs|default" },
+      /com\.docker\.compose\.network='default' does not match expected network 'backend'/,
+    ],
+    [
+      "edge network wrong project label",
+      { STUB_EDGE_NETWORK_META: "false|otherproj|edge" },
+      /com\.docker\.compose\.project='otherproj' does not match expected project 'shbs'/,
+    ],
+    [
+      "edge network missing network label",
+      { STUB_EDGE_NETWORK_META: "false|shbs|<no value>" },
+      /com\.docker\.compose\.network='<missing>' does not match expected network 'edge'/,
+    ],
+    [
+      "container missing com.docker.compose.project label (empty)",
+      { STUB_COMPOSE_PROJECT: "", STUB_DB_NETWORKS: "backend", STUB_EXISTING_NETWORKS: "backend edge" },
+      /missing label com\.docker\.compose\.project; refusing to reconcile ambiguous bare 'backend'/,
+    ],
+    [
+      "container missing com.docker.compose.project label (<no value>)",
+      { STUB_COMPOSE_PROJECT: "<no value>", STUB_DB_NETWORKS: "backend", STUB_EXISTING_NETWORKS: "backend edge" },
+      /missing label com\.docker\.compose\.project; refusing to reconcile ambiguous bare 'backend'/,
+    ],
+  ]) {
+    const fBad = fixture(t, { activeUpstream: "app-blue" });
+    const badRes = fBad.run([immutableShaRef, "--skip-storage-check"], "normal", extraEnv);
+    assert.notEqual(badRes.status, 0, `expected failure for ${label}`);
+    assert.match(badRes.stderr, expectedErr, label);
+    assert.equal(
+      fBad.calls().some((c) => c.includes("--input-type=module -")),
+      false,
+      `${label}: must abort before migrations`,
+    );
+  }
+});
+
+test("rejects incomplete POSTGRES_APP_USER / POSTGRES_APP_PASSWORD pairs before touching Docker or migrations (C2)", (t) => {
+  const fUserOnly = fixture(t, {
+    activeUpstream: "app-blue",
+    extraEnvLines: ["POSTGRES_APP_USER='shbs_app'"],
+  });
+  const userOnlyRes = fUserOnly.run([immutableShaRef, "--skip-storage-check"]);
+  assert.notEqual(userOnlyRes.status, 0);
+  assert.match(userOnlyRes.stderr, /POSTGRES_APP_USER is set without POSTGRES_APP_PASSWORD/);
+  assert.deepEqual(fUserOnly.calls(), []);
+
+  const fPasswordOnly = fixture(t, {
+    activeUpstream: "app-blue",
+    extraEnvLines: ["POSTGRES_APP_PASSWORD='app-role-secret-password'"],
+  });
+  const passwordOnlyRes = fPasswordOnly.run([immutableShaRef, "--skip-storage-check"]);
+  assert.notEqual(passwordOnlyRes.status, 0);
+  assert.match(passwordOnlyRes.stderr, /POSTGRES_APP_PASSWORD is set without POSTGRES_APP_USER/);
+  assert.deepEqual(fPasswordOnly.calls(), []);
+
+  // Compose-valid whitespace around '=' must also be parsed and rejected when incomplete.
+  const fSpacedUserOnly = fixture(t, {
+    activeUpstream: "app-blue",
+    extraEnvLines: ["POSTGRES_APP_USER = shbs_app # inline comment"],
+  });
+  const spacedUserRes = fSpacedUserOnly.run([immutableShaRef, "--skip-storage-check"]);
+  assert.notEqual(spacedUserRes.status, 0);
+  assert.match(spacedUserRes.stderr, /POSTGRES_APP_USER is set without POSTGRES_APP_PASSWORD/);
+  assert.deepEqual(fSpacedUserOnly.calls(), []);
+
+  const fSpacedPasswordOnly = fixture(t, {
+    activeUpstream: "app-blue",
+    extraEnvLines: ["POSTGRES_APP_PASSWORD = app-role-secret-password"],
+  });
+  const spacedPasswordRes = fSpacedPasswordOnly.run([immutableShaRef, "--skip-storage-check"]);
+  assert.notEqual(spacedPasswordRes.status, 0);
+  assert.match(spacedPasswordRes.stderr, /POSTGRES_APP_PASSWORD is set without POSTGRES_APP_USER/);
+  assert.deepEqual(fSpacedPasswordOnly.calls(), []);
+});
+
+test("resolves RepoDigests by matching normalized requested repository and preserves explicit @sha256: refs (C4)", (t) => {
+  const digestA = "a".repeat(64);
+  const digestB = "b".repeat(64);
+  const digestC = "c".repeat(64);
+
+  // 1. Explicit @sha256: reference is preserved directly even if RepoDigests[0] is another repo.
+  const fPinned = fixture(t, { activeUpstream: "app-blue" });
+  const pinnedRef = `ghcr.io/owner/shbs-peer-tutoring-website@sha256:${digestC}`;
+  const pinnedRes = fPinned.run([pinnedRef, "--skip-storage-check"], "normal", {
+    STUB_REPO_DIGESTS: `mirror.example/other/repo@sha256:${digestA}\\n`,
+  });
+  assert.equal(pinnedRes.status, 0, pinnedRes.stderr);
+  assert.match(pinnedRes.stdout, new RegExp(`Resolved pulled image digest: ${pinnedRef}`));
+
+  // 2. Direct `Digest: sha256:...` reported by `docker pull` disambiguates even when RepoDigests has two same-repo digests.
+  const fPullDigest = fixture(t, { activeUpstream: "app-blue" });
+  const pullDigestRes = fPullDigest.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_PULL_OUTPUT: [
+      "sha-1a2b3c4: Pulling from owner/shbs-peer-tutoring-website",
+      `Digest: sha256:${digestB}`,
+      "Status: Image is up to date for ghcr.io/owner/shbs-peer-tutoring-website:sha-1a2b3c4",
+      "",
+    ].join("\\n"),
+    STUB_REPO_DIGESTS: [
+      `ghcr.io/owner/shbs-peer-tutoring-website@sha256:${digestA}`,
+      `ghcr.io/owner/shbs-peer-tutoring-website@sha256:${digestB}`,
+      "",
+    ].join("\\n"),
+  });
+  assert.equal(pullDigestRes.status, 0, pullDigestRes.stderr);
+  assert.match(
+    pullDigestRes.stdout,
+    new RegExp(
+      `Resolved pulled image digest: ghcr\\.io/owner/shbs-peer-tutoring-website@sha256:${digestB}`,
+    ),
+  );
+
+  // 3. Multi-RepoDigests selects matching repository rather than blindly picking RepoDigests[0].
+  const fMulti = fixture(t, { activeUpstream: "app-blue" });
+  const multiRes = fMulti.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_REPO_DIGESTS: [
+      `mirror.example/other/repo@sha256:${digestA}`,
+      `ghcr.io/owner/shbs-peer-tutoring-website@sha256:${digestB}`,
+      "",
+    ].join("\\n"),
+  });
+  assert.equal(multiRes.status, 0, multiRes.stderr);
+  assert.match(
+    multiRes.stdout,
+    new RegExp(
+      `Resolved pulled image digest: ghcr\\.io/owner/shbs-peer-tutoring-website@sha256:${digestB}`,
+    ),
+  );
+
+  // 4. Implicit docker.io/library/ normalization matches official/short Docker Hub refs.
+  const fDockerHub = fixture(t, { activeUpstream: "app-blue" });
+  const hubRes = fDockerHub.run(["shbs-app:sha-1a2b3c4", "--skip-storage-check"], "normal", {
+    STUB_REPO_DIGESTS: [
+      `ghcr.io/unrelated/repo@sha256:${digestA}`,
+      `docker.io/library/shbs-app@sha256:${digestB}`,
+      "",
+    ].join("\\n"),
+  });
+  assert.equal(hubRes.status, 0, hubRes.stderr);
+  assert.match(
+    hubRes.stdout,
+    new RegExp(`Resolved pulled image digest: docker\\.io/library/shbs-app@sha256:${digestB}`),
+  );
+
+  // 5. Fails closed when RepoDigests contains multiple distinct digests for the same normalized repository without pull Digest output.
+  const fAmbiguous = fixture(t, { activeUpstream: "app-blue" });
+  const ambiguousRes = fAmbiguous.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_REPO_DIGESTS: [
+      `ghcr.io/owner/shbs-peer-tutoring-website@sha256:${digestA}`,
+      `ghcr.io/owner/shbs-peer-tutoring-website@sha256:${digestB}`,
+      "",
+    ].join("\\n"),
+  });
+  assert.notEqual(ambiguousRes.status, 0);
+  assert.match(ambiguousRes.stderr, /Ambiguous RepoDigests/);
+  assert.match(ambiguousRes.stderr, /@sha256:/);
+  assert.equal(fAmbiguous.calls().some((c) => c.includes("--input-type=module -")), false);
+
+  // 6. Fails closed when RepoDigests contains only unrelated repositories.
+  const fMismatch = fixture(t, { activeUpstream: "app-blue" });
+  const mismatchRes = fMismatch.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    STUB_REPO_DIGESTS: `mirror.example/wrong/repo@sha256:${digestA}\\n`,
+  });
+  assert.notEqual(mismatchRes.status, 0);
+  assert.match(mismatchRes.stderr, /Failed to resolve immutable @sha256: RepoDigest/);
+  assert.equal(fMismatch.calls().some((c) => c.includes("--input-type=module -")), false);
+});
+
+test("derives OPS_METRICS_TOKEN presence and warning strictly from .env regardless of host shell env (C6)", (t) => {
+  // Missing in .env fails closed by default even when exported in host shell, and warns when explicitly opted out via DEPLOY_ALLOW_BLANK_METRICS_TOKEN=1.
+  const fUnsetInEnv = fixture(t, { activeUpstream: "app-blue", omitMetricsToken: true });
+  const resBlocked = fUnsetInEnv.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    OPS_METRICS_TOKEN: "host-shell-only-token-not-in-dotenv-32chars",
+  });
+  assert.notEqual(resBlocked.status, 0);
+  assert.match(resBlocked.stderr, /OPS_METRICS_TOKEN must be configured in \.env/);
+
+  const resWarn = fUnsetInEnv.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    OPS_METRICS_TOKEN: "host-shell-only-token-not-in-dotenv-32chars",
+    DEPLOY_ALLOW_BLANK_METRICS_TOKEN: "1",
+  });
+  assert.equal(resWarn.status, 0, resWarn.stderr);
+  assert.match(resWarn.stderr, /Warning: OPS_METRICS_TOKEN is unset in \.env/);
+
+  // Present in .env does NOT fail or warn even when host shell exports empty OPS_METRICS_TOKEN.
+  const fSetInEnv = fixture(t, { activeUpstream: "app-blue" });
+  const resNoWarn = fSetInEnv.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    OPS_METRICS_TOKEN: "",
+  });
+  assert.equal(resNoWarn.status, 0, resNoWarn.stderr);
+  assert.doesNotMatch(resNoWarn.stderr, /Warning: OPS_METRICS_TOKEN is unset in \.env/);
+
+  // Empty quoted value with trailing inline comment must be treated as unset, not configured.
+  const fEmptyCommented = fixture(t, {
+    activeUpstream: "app-blue",
+    omitMetricsToken: true,
+    extraEnvLines: ['OPS_METRICS_TOKEN="" # not configured'],
+  });
+  const resEmptyBlocked = fEmptyCommented.run([immutableShaRef, "--skip-storage-check"], "normal");
+  assert.notEqual(resEmptyBlocked.status, 0);
+  assert.match(resEmptyBlocked.stderr, /OPS_METRICS_TOKEN must be configured in \.env/);
+  const resEmptyCommented = fEmptyCommented.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    DEPLOY_ALLOW_BLANK_METRICS_TOKEN: "1",
+  });
+  assert.equal(resEmptyCommented.status, 0, resEmptyCommented.stderr);
+  assert.match(resEmptyCommented.stderr, /Warning: OPS_METRICS_TOKEN is unset in \.env/);
+
+  // Unquoted empty value with spaced '=' and inline comment must also be treated as unset.
+  const fBareCommented = fixture(t, {
+    activeUpstream: "app-blue",
+    omitMetricsToken: true,
+    extraEnvLines: ["OPS_METRICS_TOKEN = # not configured"],
+  });
+  const resBareBlocked = fBareCommented.run([immutableShaRef, "--skip-storage-check"], "normal");
+  assert.notEqual(resBareBlocked.status, 0);
+  assert.match(resBareBlocked.stderr, /OPS_METRICS_TOKEN must be configured in \.env/);
+  const resBareCommented = fBareCommented.run([immutableShaRef, "--skip-storage-check"], "normal", {
+    DEPLOY_ALLOW_BLANK_METRICS_TOKEN: "1",
+  });
+  assert.equal(resBareCommented.status, 0, resBareCommented.stderr);
+  assert.match(resBareCommented.stderr, /Warning: OPS_METRICS_TOKEN is unset in \.env/);
 });

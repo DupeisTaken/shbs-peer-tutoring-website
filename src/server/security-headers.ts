@@ -40,7 +40,7 @@ export const SHARED_ENFORCED_CSP_NON_SCRIPT_DIRECTIVES: readonly string[] = [
   "connect-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
   "frame-src 'self' https://*.aliyuncs.com https://*.alicdn.com",
   "object-src 'none'",
-  "base-uri 'self'",
+  "base-uri 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",
 ];

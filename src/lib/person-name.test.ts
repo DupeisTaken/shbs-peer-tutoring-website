@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 import {
   nameDraft,
+  optionalPersonNameFields,
   personNameEdit,
   personNameSchema,
   unsplitLegacyName,
@@ -68,4 +70,31 @@ it("distinguishes stored legacy identity from active username fallbacks", () => 
   expect(
     unsplitLegacyName({ legacyName: "Mary Ann Smith", firstName: "" }),
   ).toBeNull();
+});
+
+it("rejects NUL bytes across structured and optional person name fields", () => {
+  expect(
+    personNameSchema.safeParse({
+      firstName: "Alex\u0000",
+      lastName: "Smith",
+    }).success,
+  ).toBe(false);
+  expect(
+    personNameSchema.safeParse({
+      firstName: "Alex",
+      lastName: "Smith",
+      alternativeNames: "张\u0000明",
+    }).success,
+  ).toBe(false);
+  const optionalSchema = z.object(optionalPersonNameFields);
+  expect(
+    optionalSchema.safeParse({
+      firstName: "Alex\u0000",
+    }).success,
+  ).toBe(false);
+  expect(
+    optionalSchema.safeParse({
+      preferredName: "Al\u0000ex",
+    }).success,
+  ).toBe(false);
 });

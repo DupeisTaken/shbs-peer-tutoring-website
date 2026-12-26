@@ -1,4 +1,5 @@
 import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
+import { emailOrigin } from "~/server/email/urls";
 import { isHealthProbeRequest } from "~/server/health-probe";
 import { signupIngress } from "~/server/signup-ingress";
 import {
@@ -13,6 +14,105 @@ import { appRouter } from "~/server/api/root";
 import { createTRPCContext } from "~/server/api/trpc";
 import { db } from "~/server/db";
 import { safeErrorMeta } from "~/server/transactions";
+
+const PERIMETER_REJECT_HEADERS = {
+  "Cache-Control": "private, no-store",
+  Vary: "Cookie",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+function rejectPerimeter(
+  req: Request,
+  status: 403 | 415 | 503,
+  message: string,
+): Response {
+  const code =
+    status === 403
+      ? "FORBIDDEN"
+      : status === 415
+        ? "BAD_REQUEST"
+        : "INTERNAL_SERVER_ERROR";
+  const payload = {
+    error: {
+      json: {
+        message,
+        code: status === 403 ? -32003 : -32600,
+        data: { code, httpStatus: status },
+      },
+    },
+  };
+  let isBatch = false;
+  try {
+    isBatch =
+      new URL(req.url).searchParams.get("batch") === "1" &&
+      req.headers.get("trpc-accept") !== "application/jsonl" &&
+      req.headers.get("accept") !== "application/jsonl";
+  } catch {
+    isBatch = false;
+  }
+  return Response.json(isBatch ? [payload] : payload, {
+    status,
+    headers: PERIMETER_REJECT_HEADERS,
+  });
+}
+
+/**
+ * Enforce browser same-origin and JSON media-type perimeter ahead of `signupIngress`:
+ * - POST: reject any present `Sec-Fetch-Site !== "same-origin"` (403); require `Origin`
+ *   matching `emailOrigin()` (or `new URL(req.url).origin` in non-prod when `AUTH_URL`
+ *   is unset) (403); require `Content-Type` media type `application/json` (415).
+ * - GET: reject `Sec-Fetch-Site` of `"cross-site"` or `"same-site"` (403), allowing
+ *   absent `Sec-Fetch-Site` for health probes and server/test callers.
+ */
+function checkTrpcPerimeter(req: Request): Response | null {
+  const method = req.method.toUpperCase();
+  const rawFetchSite = req.headers.get("sec-fetch-site");
+  const fetchSite = rawFetchSite?.trim().toLowerCase() ?? null;
+
+  if (method === "GET" || method === "HEAD") {
+    if (fetchSite === "cross-site" || fetchSite === "same-site") {
+      return rejectPerimeter(req, 403, "Forbidden");
+    }
+    return null;
+  }
+
+  if (method === "POST") {
+    if (rawFetchSite !== null && fetchSite !== "same-origin") {
+      return rejectPerimeter(req, 403, "Forbidden");
+    }
+    const originHeader = req.headers.get("origin")?.trim();
+    if (!originHeader) {
+      return rejectPerimeter(req, 403, "Forbidden");
+    }
+    const isProduction = process.env.NODE_ENV === "production";
+    const hasConfiguredAuthUrl = Boolean(process.env.AUTH_URL?.trim());
+    const allowedOrigins = new Set<string>();
+    try {
+      allowedOrigins.add(emailOrigin());
+    } catch {
+      if (isProduction) {
+        return rejectPerimeter(req, 503, "Service unavailable");
+      }
+    }
+    if (!isProduction && !hasConfiguredAuthUrl) {
+      try {
+        allowedOrigins.add(new URL(req.url).origin);
+      } catch {
+        // Ignore malformed URL; fail closed below.
+      }
+    }
+    if (!allowedOrigins.has(originHeader)) {
+      return rejectPerimeter(req, 403, "Forbidden");
+    }
+    const contentType = req.headers.get("content-type");
+    const mediaType = contentType?.split(";")[0]?.trim().toLowerCase();
+    if (mediaType !== "application/json") {
+      return rejectPerimeter(req, 415, "Unsupported Media Type");
+    }
+  }
+
+  return null;
+}
 
 /**
  * This wraps the `createTRPCContext` helper and provides the required context for the tRPC API when
@@ -103,6 +203,9 @@ function wrapRouterForStreamingDrain<TRouter extends typeof appRouter>(
 }
 
 const handler = (incoming: Request) => {
+  const perimeterError = checkTrpcPerimeter(incoming);
+  if (perimeterError) return Promise.resolve(perimeterError);
+
   const healthProbe = isHealthProbeRequest(incoming);
   const run = () =>
     signupIngress(incoming, (req) =>
@@ -140,7 +243,7 @@ const handler = (incoming: Request) => {
     );
 
   // Readiness probes must bypass the shutdown drain barrier so they return 503 immediately.
-  if (isHealthProbeRequest(incoming)) return run();
+  if (healthProbe) return run();
   return withInFlightRequest(run).catch((error: unknown) => {
     if (error instanceof ShutdownAdmissionClosedError) {
       return Response.json(

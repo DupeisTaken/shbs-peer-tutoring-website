@@ -33,6 +33,7 @@ export async function previewCombine(db: DomainDb, input: Pair) {
     [input.survivorId, input.duplicateId].map((id) =>
       db.user.findUnique({
         where: { id },
+        omit: { passwordHash: false },
         include: {
           academicProfile: true,
           schoolDeparture: true,

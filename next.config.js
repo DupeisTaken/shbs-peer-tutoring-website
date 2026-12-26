@@ -176,6 +176,8 @@ const config = {
   },
   // Local or CI validation can bound worker count with a positive integer SHBS_BUILD_CPUS.
   experimental: {
+    serverActions: { bodySizeLimit: "64kb" },
+    proxyClientMaxBodySize: "32mb",
     ...(buildCpus !== undefined ? { cpus: buildCpus } : {}),
     // Read-only cache bypass for a local compiler recovery; leaves existing cache files intact.
     ...(process.env.SHBS_DISABLE_BUILD_CACHE === "1"

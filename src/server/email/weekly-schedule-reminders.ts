@@ -118,7 +118,10 @@ const accountInclude = {
   student: { select: { id: true, status: true } },
 } satisfies Prisma.UserInclude;
 
-type Account = Prisma.UserGetPayload<{ include: typeof accountInclude }>;
+type Account = Omit<
+  Prisma.UserGetPayload<{ include: typeof accountInclude }>,
+  "passwordHash"
+>;
 
 function accountWhere(locks?: unknown): Prisma.UserWhereInput {
   return {

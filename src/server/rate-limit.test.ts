@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  SIGNIN_IDENTIFIER_MAX_ENTRIES,
   peekRateLimit,
   rateLimit,
   rateLimitEntryCountForTest,
@@ -113,9 +114,68 @@ describe("rateLimit", () => {
     expect(resolveRateLimitNamespace("departure:request:u-1")).toBe(
       "authenticated",
     );
+    expect(resolveRateLimitNamespace("survey:actions:u-1")).toBe(
+      "authenticated",
+    );
+    expect(resolveRateLimitNamespace("session-notice-retry:u-1")).toBe(
+      "authenticated",
+    );
+    expect(resolveRateLimitNamespace("trpc-auth:user:u-1")).toBe(
+      "authenticated",
+    );
+    expect(resolveRateLimitNamespace("signin:user:u-1")).toBe("signin-account");
+    expect(resolveRateLimitNamespace("signin-2fa:user:u-1")).toBe(
+      "signin-account",
+    );
+    expect(resolveRateLimitNamespace("signin-2fa-resend:user:u-1")).toBe(
+      "signin-account",
+    );
+    expect(resolveRateLimitNamespace("signin:id:alice@example.test")).toBe(
+      "signin-identifier",
+    );
+    expect(resolveRateLimitNamespace("signin:ip:192.0.2.1")).toBe(
+      "signin-network",
+    );
+    expect(resolveRateLimitNamespace("signin:lookup:ip:192.0.2.1")).toBe(
+      "signin-network",
+    );
+    expect(resolveRateLimitNamespace("signin-2fa:ip:192.0.2.1")).toBe(
+      "signin-network",
+    );
+    expect(resolveRateLimitNamespace("signin-2fa-resend:ip:192.0.2.1")).toBe(
+      "signin-network",
+    );
     expect(resolveRateLimitNamespace("trpc-unauth:ip:192.0.2.1")).toBe(
       "public-endpoints",
     );
+    expect(resolveRateLimitNamespace("internal-ops:ip:192.0.2.1")).toBe(
+      "public-endpoints",
+    );
+    expect(resolveRateLimitNamespace("captcha-reject:ip:192.0.2.1")).toBe(
+      "registration",
+    );
+  });
+
+  it("isolates signin-account from signin-identifier floods and uses bounded LRU eviction for signin-identifier", () => {
+    // Flood signin-identifier beyond capacity; LRU evicts oldest one-shot keys while keeping size bounded.
+    for (let i = 0; i < SIGNIN_IDENTIFIER_MAX_ENTRIES + 50; i++) {
+      expect(
+        rateLimit(`signin:id:probe-${i}@example.test`, {
+          max: 5,
+          windowMs: 60_000,
+        }).ok,
+      ).toBe(true);
+    }
+    expect(rateLimitEntryCountForTest("signin-identifier")).toBe(
+      SIGNIN_IDENTIFIER_MAX_ENTRIES,
+    );
+    // Real accounts in signin-account and IP buckets in signin-network stay completely unaffected.
+    expect(
+      rateLimit("signin:user:real-user-1", { max: 5, windowMs: 60_000 }).ok,
+    ).toBe(true);
+    expect(
+      rateLimit("signin:ip:198.51.100.1", { max: 5, windowMs: 60_000 }).ok,
+    ).toBe(true);
   });
 
   it("isolates live-poll, i18n, and auth-boundary floods from authenticated and signin namespaces", () => {

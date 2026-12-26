@@ -59,7 +59,7 @@ function latestMessage() {
   return smtp.send.mock.lastCall![0] as SmtpMessage;
 }
 function latestCode() {
-  const code = / is ([0-9]{4})\./.exec(latestMessage().text)?.[1];
+  const code = / is ([0-9]{6})\./.exec(latestMessage().text)?.[1];
   if (!code) throw new Error("Expected a synthetic emailed verification code");
   return code;
 }

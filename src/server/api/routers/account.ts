@@ -18,6 +18,7 @@ import { TRPCError } from "@trpc/server";
 
 import { createTRPCRouter, protectedProcedure } from "~/server/api/trpc";
 import { rateLimit } from "~/server/rate-limit";
+import { maskEmail } from "~/server/auth/mask";
 import { verifyPasswordConfirmationAsync } from "~/server/auth/password-confirmation";
 import {
   changePasswordInput,
@@ -25,8 +26,13 @@ import {
   requestPasswordChangeCodeInput,
   requestSelfPasswordChangeCode,
 } from "~/server/auth/password-change";
+import {
+  issueSecurityStepUpCode,
+  stepUpErrorMessage,
+  verifySecurityStepUpCode,
+} from "~/server/auth/step-up";
 import { lockUsernameNamespace } from "~/server/auth/username-namespace";
-import { inTransaction, lockEntity } from "~/server/transactions";
+import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { getFeatures } from "~/server/program/features";
 import { PASSWORD_MAX_LENGTH } from "~/lib/password-contract";
 import { notifyAdmins } from "~/server/notifications/create";
@@ -670,11 +676,74 @@ export const accountRouter = createTRPCRouter({
         return { ok: true };
       });
     }),
+  requestSecurityStepUpCode: protectedProcedure
+    .input(
+      z.object({
+        operation: z.enum([
+          "disable_2fa",
+          "request_email_change",
+          "request_secondary_email",
+          "manage_secondary_email",
+        ]),
+        currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      if (
+        !rateLimit(`security-step-up:${ctx.session.user.id}`, {
+          max: 6,
+          windowMs: 15 * 60_000,
+          namespace: "authenticated",
+        }).ok
+      ) {
+        throw new TRPCError({
+          code: "TOO_MANY_REQUESTS",
+          message: "Too many attempts. Try again later.",
+        });
+      }
+      const user = await ctx.db.user.findUniqueOrThrow({
+        where: { id: ctx.session.user.id },
+        select: {
+          passwordHash: true,
+          emailVerifiedAt: true,
+          mustChangePassword: true,
+          twoFactorEnabled: true,
+        },
+      });
+      if (user.mustChangePassword === true || user.emailVerifiedAt === null) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message:
+            "Confirm your email address and password before making account changes.",
+        });
+      }
+      if (
+        !(await verifyPasswordConfirmationAsync(
+          ctx.session.user.id,
+          input.currentPassword,
+          user.passwordHash,
+        )) ||
+        !user.passwordHash
+      ) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: "Current password is incorrect.",
+        });
+      }
+      const { email } = await issueSecurityStepUpCode(
+        ctx.session.user.id,
+        input.operation,
+        ctx.db,
+        { expectedPasswordHash: user.passwordHash },
+      );
+      return { sent: true as const, email: maskEmail(email) };
+    }),
   requestSecondaryEmail: protectedProcedure
     .input(
       z.object({
         email: z.string().trim().email().max(254),
         currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+        stepUpCode: z.string().trim().max(30).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -683,6 +752,7 @@ export const accountRouter = createTRPCRouter({
         input.email,
         input.currentPassword,
         ctx.db,
+        input.stepUpCode,
       );
       return { ok: true };
     }),
@@ -714,6 +784,7 @@ export const accountRouter = createTRPCRouter({
         email: z.string().trim().email().max(254),
         currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
         action: z.enum(["primary", "remove"]),
+        stepUpCode: z.string().trim().max(30).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -723,6 +794,7 @@ export const accountRouter = createTRPCRouter({
         input.currentPassword,
         input.action,
         ctx.db,
+        input.stepUpCode,
       );
       return { ok: true };
     }),
@@ -731,6 +803,7 @@ export const accountRouter = createTRPCRouter({
       z.object({
         email: z.string().trim().email().max(254),
         currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+        stepUpCode: z.string().trim().max(30).optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -739,6 +812,7 @@ export const accountRouter = createTRPCRouter({
         input.email,
         input.currentPassword,
         ctx.db,
+        input.stepUpCode,
       );
       return { ok: true };
     }),
@@ -936,24 +1010,27 @@ export const accountRouter = createTRPCRouter({
 
   /**
    * Enable or disable login email 2FA for the caller. Requiring the current password prevents a
-   * stolen session from silently weakening or strengthening authentication. Enabling also checks
-   * both the program flag and real delivery availability; disabling remains possible during an
-   * email outage so an administrator can recover an affected account.
+   * stolen session from silently weakening or strengthening authentication. When EMAIL_2FA is
+   * enabled and 2FA is currently on, disabling requires an existing-factor step-up code sent to
+   * the user's current verified primary email (no silent SMTP-outage downgrade).
    */
   setTwoFactorEnabled: protectedProcedure
     .input(
       z.object({
         enabled: z.boolean(),
         currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+        stepUpCode: z.string().trim().max(30).optional(),
       }),
     )
-    .mutation(async ({ ctx, input }) =>
-      inTransaction(ctx.db, async (tx) => {
+    .mutation(async ({ ctx, input }) => {
+      const result = await inTransaction(ctx.db, async (tx) => {
+        await lockEntity(tx, "program:period");
         await lockAccountProfile(tx, ctx.session.user.id);
         const user = await tx.user.findUniqueOrThrow({
           where: { id: ctx.session.user.id },
           select: {
             passwordHash: true,
+            twoFactorEnabled: true,
             suspendedAt: true,
             mergedIntoId: true,
             recoveryVoidedAt: true,
@@ -991,8 +1068,8 @@ export const accountRouter = createTRPCRouter({
           });
         }
 
+        const { EMAIL_2FA } = await getFeatures(tx);
         if (input.enabled) {
-          const { EMAIL_2FA } = await getFeatures(tx);
           if (!EMAIL_2FA) {
             throw new TRPCError({
               code: "BAD_REQUEST",
@@ -1006,6 +1083,30 @@ export const accountRouter = createTRPCRouter({
               message:
                 "Email delivery is unavailable. Contact the program team.",
             });
+          }
+        } else if (EMAIL_2FA && user.twoFactorEnabled) {
+          if (!isEmailDeliveryAvailable("SECURITY")) {
+            throw new TRPCError({
+              code: "PRECONDITION_FAILED",
+              message:
+                "Email delivery is unavailable. Contact the program team.",
+            });
+          }
+          if (!input.stepUpCode) {
+            throw new TRPCError({
+              code: "BAD_REQUEST",
+              message: "Request a verification code first.",
+            });
+          }
+          const verified = await verifySecurityStepUpCode(
+            ctx.session.user.id,
+            "disable_2fa",
+            input.stepUpCode,
+            tx,
+            { skipLock: true },
+          );
+          if (!verified.ok) {
+            return { ok: false as const, error: verified.error };
           }
         }
 
@@ -1034,9 +1135,83 @@ export const accountRouter = createTRPCRouter({
           }
           throw error;
         }
-        return { ok: true, enabled: input.enabled };
-      }),
-    ),
+        const codes = (
+          tx as Partial<Pick<DomainDb, "emailVerificationCode">>
+        ).emailVerificationCode;
+        if (codes) {
+          await codes.updateMany({
+            where: {
+              userId: ctx.session.user.id,
+              purpose: "LOGIN_2FA",
+              consumedAt: null,
+            },
+            data: { consumedAt: new Date() },
+          });
+        }
+        return { ok: true as const, enabled: input.enabled };
+      });
+      if (!result.ok) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: stepUpErrorMessage(result.error),
+        });
+      }
+      return result;
+    }),
+
+  /**
+   * Self-service "sign out all devices": stamps `sessionRevokedAt` (which triggers the DB-owned
+   * `sessionVersion` increment), revokes outstanding login/step-up codes, and records an AuditLog.
+   */
+  revokeAllSessions: protectedProcedure.mutation(async ({ ctx }) =>
+    inTransaction(ctx.db, async (tx) => {
+      await lockAccountProfile(tx, ctx.session.user.id);
+      const user = await tx.user.findUniqueOrThrow({
+        where: { id: ctx.session.user.id },
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          suspendedAt: true,
+          mergedIntoId: true,
+          recoveryVoidedAt: true,
+        },
+      });
+      if (user.mergedIntoId || user.recoveryVoidedAt) {
+        throw new TRPCError({ code: "UNAUTHORIZED" });
+      }
+      if (user.suspendedAt) {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Suspended accounts cannot manage sessions.",
+        });
+      }
+      const now = new Date();
+      await tx.user.update({
+        where: { id: user.id },
+        data: { sessionRevokedAt: now },
+      });
+      await tx.emailVerificationCode.updateMany({
+        where: {
+          userId: user.id,
+          purpose: { in: ["LOGIN_2FA", "PASSWORD_CHANGE"] },
+          consumedAt: null,
+        },
+        data: { consumedAt: now },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: user.id,
+          userName: user.name ?? user.username ?? null,
+          operation: "account.revokeAllSessions",
+          action: "Revoked all active sessions",
+          entity: "User",
+          entityId: user.id,
+        },
+      });
+      return { ok: true as const, revokedAt: now };
+    }),
+  ),
 
   /**
    * Step 1 of a password change: verify the current password, then email a one-time verification

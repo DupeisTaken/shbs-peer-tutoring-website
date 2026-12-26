@@ -28,6 +28,23 @@ vi.mock("next/navigation", () => ({
 vi.mock("~/server/auth", () => ({
   auth: async () => ({ user: { id: "student" }, role: state.role }),
 }));
+vi.mock("~/server/auth/page-guards", () => ({
+  requireStudentPageAccess: async () => {
+    const effectiveRole =
+      state.liveAccount.role !== "STUDENT" ? state.liveAccount.role : state.role;
+    return {
+      session: { user: { id: "student" }, role: state.role },
+      actor: {
+        id: "student",
+        role: effectiveRole,
+        tutorId: state.liveAccount.tutorId,
+        tutorAccessRevoked: state.liveAccount.tutorAccessRevoked,
+      },
+      access: { departed: state.departed },
+      hasTuteePortalAccess: true,
+    };
+  },
+}));
 vi.mock("~/server/portal-access", () => ({
   accountPortalAccess: async () => ({ departed: state.departed }),
 }));

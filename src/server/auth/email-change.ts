@@ -9,12 +9,14 @@ import { lockUsernameNamespace } from "~/server/auth/username-namespace";
 import { TRPCError } from "@trpc/server";
 import { rateLimit } from "~/server/rate-limit";
 import { db } from "~/server/db";
+import { getFeatures } from "~/server/program/features";
 import { inTransaction, lockEntity, type DomainDb } from "~/server/transactions";
 import { emailSender, isEmailDeliveryAvailable } from "~/server/email/sender";
 import { codeEmailCopy } from "~/server/email/direct-email-copy";
 import { emailText, normalizeEmailLocale } from "~/lib/email-locale";
 import { hashCode, freshEmailCode } from "./registration";
 import { verifyPasswordConfirmationAsync } from "./password-confirmation";
+import { stepUpErrorMessage, verifySecurityStepUpCode } from "./step-up";
 import { hashesEqual } from "~/server/auth/timing-safe";
 
 /** Map Prisma unique-constraint violations (P2002) to HTTP 409 CONFLICT. */
@@ -31,6 +33,7 @@ export async function requestEmailChange(
   email: string,
   password: string,
   database: DomainDb = db,
+  stepUpCode?: string,
 ): Promise<void> {
   if (
     !rateLimit(`email-change:password:${userId}`, {
@@ -42,7 +45,10 @@ export async function requestEmailChange(
       code: "TOO_MANY_REQUESTS",
       message: "Too many attempts. Try again later.",
     });
-  const user = await database.user.findUniqueOrThrow({ where: { id: userId } });
+  const user = await database.user.findUniqueOrThrow({
+    where: { id: userId },
+    omit: { passwordHash: false },
+  });
   if (user.mustChangePassword === true || user.emailVerifiedAt === null)
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -67,12 +73,16 @@ export async function requestEmailChange(
   let code = "";
   let locale = normalizeEmailLocale(user.emailLocale);
   let createdCodeId = "";
-  await inTransaction(database, async (tx) => {
+  const txResult = await inTransaction(database, async (tx) => {
+    await lockEntity(tx, "program:period");
     await lockUsernameNamespace(tx);
     await lockAccountProfile(tx, userId);
     // Password verification before the transaction is only an early rejection. Recheck the
     // locked identity so an in-flight request cannot issue proof after retirement/rotation.
-    const current = await tx.user.findUniqueOrThrow({ where: { id: userId } });
+    const current = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      omit: { passwordHash: false },
+    });
     locale = normalizeEmailLocale(current.emailLocale);
     if (
       current.mergedIntoId ||
@@ -93,6 +103,27 @@ export async function requestEmailChange(
         message:
           "Confirm your email address and password before making account changes.",
       });
+    if (current.twoFactorEnabled) {
+      const { EMAIL_2FA } = await getFeatures(tx);
+      if (EMAIL_2FA) {
+        if (!stepUpCode) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Request a verification code first.",
+          });
+        }
+        const verified = await verifySecurityStepUpCode(
+          userId,
+          "request_email_change",
+          stepUpCode,
+          tx,
+          { skipLock: true },
+        );
+        if (!verified.ok) {
+          return { ok: false as const, error: verified.error };
+        }
+      }
+    }
     await lockEntity(tx, `email-change:${userId}`);
     await available(tx, userId, targetEmail);
     const recent = await tx.emailVerificationCode.findFirst({
@@ -128,7 +159,14 @@ export async function requestEmailChange(
       select: { id: true },
     });
     createdCodeId = created.id;
+    return { ok: true as const };
   });
+  if (!txResult.ok) {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: stepUpErrorMessage(txResult.error),
+    });
+  }
   try {
     await emailSender.send({
       category: "SECURITY",
@@ -136,8 +174,8 @@ export async function requestEmailChange(
       ...codeEmailCopy({
         locale,
         preview: emailText(locale, {
-          en: "Enter this 4-digit code within 10 minutes to update your primary email.",
-          zh: "请在 10 分钟内输入 4 位验证码以更换主邮箱。",
+          en: "Enter this 6-digit code within 10 minutes to update your primary email.",
+          zh: "请在 10 分钟内输入 6 位验证码以更换主邮箱。",
         }),
         subject: emailText(locale, {
           en: "Verify New Primary Email",
@@ -146,8 +184,8 @@ export async function requestEmailChange(
         code,
         eyebrow: emailText(locale, { en: "EMAIL VERIFICATION", zh: "邮箱验证" }),
         body: emailText(locale, {
-          en: "Enter this 4-digit code on the website to make this your new primary email. It expires in 10 minutes.\n\nDidn't request this? Ignore this email—your primary email won't change.",
-          zh: "请在网站输入此 4 位验证码，将此邮箱设为你的新主邮箱，10 分钟内有效。\n\n如果这不是你的操作，忽略此邮件即可，你的主邮箱不会改变。",
+          en: "Enter this 6-digit code on the website to make this your new primary email. It expires in 10 minutes.\n\nDidn't request this? Ignore this email—your primary email won't change.",
+          zh: "请在网站输入此 6 位验证码，将此邮箱设为你的新主邮箱，10 分钟内有效。\n\n如果这不是你的操作，忽略此邮件即可，你的主邮箱不会改变。",
         }),
       }),
     });

@@ -68,9 +68,9 @@ it("supports management-only and management with both kinds of participation wit
 it("queues participant self requests without access and permits Admin to decide", async () => {
   const requested = await caller(person).account.requestMemberships({ ...base, translator: true, crew: true });
   expect((await db.user.findUniqueOrThrow({ where: { id: person } })).canTranslate).toBe(false);
-  await caller(admin).approval.decide({ id: requested.id, approve: true, note: "Reviewed membership" });
+  await caller(admin).approval.decide({ id: requested.id, approve: true, note: "Reviewed membership", confirmPassword: password });
   expect(await db.user.findUniqueOrThrow({ where: { id: person } })).toMatchObject({ canTranslate: true, crewStatus: "ACTIVE" });
-  await expect(caller().approval.decide({ id: requested.id, approve: true, note: "Repeat" })).rejects.toMatchObject({ code: "CONFLICT" });
+  await expect(caller().approval.decide({ id: requested.id, approve: true, note: "Repeat", confirmPassword: password })).rejects.toMatchObject({ code: "CONFLICT" });
 });
 
 it("applies administrator badge changes directly while requiring their own password", async () => {

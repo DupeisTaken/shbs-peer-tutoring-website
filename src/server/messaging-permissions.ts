@@ -38,9 +38,9 @@ export function canSendDirectMessage(input: {
 }
 
 /** Pure active-tutee participation gate for CURRENT_TUTORS / SAME_GROUP.
- * Departed accounts and read-only VIEWERs never qualify; dual-role tutor+tutee
- * accounts must have active tutee membership (`tuteeMember`) and hold an acceptance
- * for the currently published tutee-policy revision. */
+ * Departed accounts, read-only VIEWERs, and accounts without active tutee
+ * membership (`!tuteeMember`) never qualify; dual-role tutor+tutee accounts
+ * additionally require acceptance of the currently published tutee-policy revision. */
 export function canUseActiveTuteeMessaging(input: {
   role: string;
   departed: boolean;
@@ -48,8 +48,10 @@ export function canUseActiveTuteeMessaging(input: {
   tuteeMember: boolean;
   hasCurrentTuteePolicy: boolean;
 }): boolean {
-  if (input.departed || input.role === "VIEWER") return false;
-  return !input.hasTutorLink || (input.tuteeMember && input.hasCurrentTuteePolicy);
+  if (input.departed || input.role === "VIEWER" || !input.tuteeMember) {
+    return false;
+  }
+  return !input.hasTutorLink || input.hasCurrentTuteePolicy;
 }
 
 /** Shared recipient availability filter for live direct & session messaging.

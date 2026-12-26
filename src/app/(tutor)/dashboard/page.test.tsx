@@ -8,6 +8,7 @@ import messages from "../../../../messages/en.json";
 
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
+  requestUser: vi.fn(),
   me: vi.fn(),
   total: vi.fn(),
   rooms: vi.fn(),
@@ -19,7 +20,10 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("~/server/auth", () => ({ auth: mocks.auth }));
 vi.mock("~/server/db", () => ({
-  db: { interviewAssignment: { count: mocks.chairCount } },
+  db: {
+    user: { findUnique: mocks.requestUser },
+    interviewAssignment: { count: mocks.chairCount },
+  },
 }));
 vi.mock("~/server/program/features", () => ({ getFeatures: mocks.features }));
 vi.mock("~/trpc/server", () => ({
@@ -149,6 +153,23 @@ beforeEach(() => {
     tutorId: "tutor",
     role: "ADMIN",
   });
+  mocks.requestUser.mockResolvedValue({
+    id: "tutor-login",
+    name: "Synthetic Tutor",
+    role: "ADMIN",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutorId: "tutor",
+    tutorAccessRevoked: false,
+    tuteeMember: false,
+    crewStatus: null,
+    canTranslate: false,
+    schoolDeparture: null,
+    tutor: { id: "tutor", status: "ACTIVE" },
+  });
   mocks.chairCount.mockResolvedValue(0);
   mocks.me.mockResolvedValue({ status: "ACTIVE" });
   mocks.total.mockResolvedValue({
@@ -165,6 +186,26 @@ afterEach(cleanup);
 it.each(["ACTIVE", "PENDING", "OPTED_OUT", "GRADUATED", "ARCHIVED"])(
   "composes the workspace with %s access and separates the chair tab from Schedule",
   async (status) => {
+    // Management-linked ARCHIVED tutors are redirected to /admin; pure ARCHIVED tutors retain read-only history.
+    if (status === "ARCHIVED") {
+      mocks.requestUser.mockResolvedValueOnce({
+        id: "tutor-login",
+        name: "Synthetic Tutor",
+        role: "TUTOR",
+        emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+        mustChangePassword: false,
+        suspendedAt: null,
+        mergedIntoId: null,
+        recoveryVoidedAt: null,
+        tutorId: "tutor",
+        tutorAccessRevoked: false,
+        tuteeMember: false,
+        crewStatus: null,
+        canTranslate: false,
+        schoolDeparture: null,
+        tutor: { id: "tutor", status: "ARCHIVED" },
+      });
+    }
     mocks.me.mockResolvedValue({ status });
     render(await TutorDashboard());
     expect(mocks.schedule).toHaveBeenCalledWith(
@@ -223,6 +264,23 @@ it("omits the Interviews tab for ordinary tutors without interview assignments a
     tutorId: "tutor",
     role: "TUTOR",
   });
+  mocks.requestUser.mockResolvedValue({
+    id: "tutor-login",
+    name: "Synthetic Tutor",
+    role: "TUTOR",
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    mustChangePassword: false,
+    suspendedAt: null,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    tutorId: "tutor",
+    tutorAccessRevoked: false,
+    tuteeMember: false,
+    crewStatus: null,
+    canTranslate: false,
+    schoolDeparture: null,
+    tutor: { id: "tutor", status: "ACTIVE" },
+  });
   mocks.chairCount.mockResolvedValueOnce(0);
   const first = render(await TutorDashboard());
   expect(mocks.chairCount).toHaveBeenLastCalledWith({
@@ -262,12 +320,46 @@ it("omits the Interviews tab for ordinary tutors without interview assignments a
 });
 
 it.each([
-  [null, "/signin"],
-  [{ user: { id: "manager" } }, "/admin"],
+  [null, null, "/signin"],
+  [
+    { user: { id: "manager" }, role: "ADMIN" },
+    {
+      id: "manager",
+      role: "ADMIN",
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+      mustChangePassword: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: null,
+      tutorAccessRevoked: false,
+      schoolDeparture: null,
+      tutor: null,
+    },
+    "/admin",
+  ],
+  [
+    { user: { id: "archived-admin-tutor" }, role: "ADMIN", tutorId: "tutor" },
+    {
+      id: "archived-admin-tutor",
+      role: "ADMIN",
+      emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+      mustChangePassword: false,
+      suspendedAt: null,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+      tutorId: "tutor",
+      tutorAccessRevoked: false,
+      schoolDeparture: null,
+      tutor: { id: "tutor", status: "ARCHIVED" },
+    },
+    "/admin",
+  ],
 ])(
   "guards the dashboard before participant reads for %j",
-  async (session, destination) => {
+  async (session, actor, destination) => {
     mocks.auth.mockResolvedValue(session);
+    mocks.requestUser.mockResolvedValue(actor);
     await expect(TutorDashboard()).rejects.toThrow(`redirect:${destination}`);
     expect(mocks.me).not.toHaveBeenCalled();
     expect(mocks.rooms).not.toHaveBeenCalled();

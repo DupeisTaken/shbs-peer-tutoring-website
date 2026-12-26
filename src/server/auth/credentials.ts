@@ -10,13 +10,21 @@ export const SIGNIN_WINDOW_MS = 15 * 60_000;
 // A school shares one public IP; keep the tight per-account guard without locking out the class.
 export const SIGNIN_MAX_PER_IP = 1000;
 export const SIGNIN_MAX_PER_IDENTIFIER = 10;
+export const SIGNIN_MAX_GLOBAL = 3_000;
 /** Matches `credentialsSchema` in `src/server/auth/index.ts`. */
 export const SIGNIN_IDENTIFIER_MAX_LENGTH = 320;
 /**
- * Valid syntactically well-formed scrypt hash (16-byte salt, 64-byte key, N=16384/r=8/p=1)
+ * Valid syntactically well-formed scrypt2 hash (16-byte salt, 64-byte key, N=32768/r=8/p=1)
  * used to equalize scrypt work when an identifier resolves to no password-enabled account.
  */
-export const DUMMY_SCRYPT_HASH = ["scrypt", "00".repeat(16), "00".repeat(64)].join("$");
+export const DUMMY_SCRYPT_HASH = [
+  "scrypt2",
+  "32768",
+  "8",
+  "1",
+  "00".repeat(16),
+  "00".repeat(64),
+].join("$");
 
 export type SigninPasswordResult =
   | {
@@ -98,6 +106,10 @@ export async function verifySigninPassword(
     rateLimit(`signin:id:${identifier}`, {
       max: SIGNIN_MAX_PER_IDENTIFIER,
       windowMs: SIGNIN_WINDOW_MS,
+    }).ok &&
+    rateLimit("signin:global", {
+      max: SIGNIN_MAX_GLOBAL,
+      windowMs: SIGNIN_WINDOW_MS,
     }).ok;
   if (!withinLimit) return { ok: false, reason: "rate_limited" };
 
@@ -117,12 +129,19 @@ export async function verifySigninPassword(
   // Suspension removes participation permissions, not proof of identity. A verified login
   // is necessary to reach the restricted suspension/appeal page; API middleware gates access.
   // Always run dummy scrypt work for missing/passwordless/voided accounts to equalize timing.
-  if (!user?.passwordHash || user.recoveryVoidedAt) {
-    await verifyPasswordAsync(password, DUMMY_SCRYPT_HASH);
-    return { ok: false, reason: "invalid" };
+  try {
+    if (!user?.passwordHash || user.recoveryVoidedAt) {
+      await verifyPasswordAsync(password, DUMMY_SCRYPT_HASH);
+      return { ok: false, reason: "invalid" };
+    }
+    if (!(await verifyPasswordAsync(password, user.passwordHash)))
+      return { ok: false, reason: "invalid" };
+  } catch (error) {
+    if (error instanceof Error && error.name === "ScryptOverloadedError") {
+      return { ok: false, reason: "rate_limited" };
+    }
+    throw error;
   }
-  if (!(await verifyPasswordAsync(password, user.passwordHash)))
-    return { ok: false, reason: "invalid" };
 
   return {
     ok: true,

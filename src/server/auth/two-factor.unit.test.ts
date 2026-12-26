@@ -138,4 +138,29 @@ describe("issueLoginCode clamped TTL email copy and deadline (#1014)", () => {
     expect(mocks.txFn).not.toHaveBeenCalled();
     expect(mocks.send).not.toHaveBeenCalled();
   });
+
+  it("P1-3 rejects resend when attempts >= MAX_CODE_ATTEMPTS and emits 6-digit copy", async () => {
+    mocks.findUser.mockResolvedValue({
+      email: "user@example.test",
+      emailLocale: "en",
+      name: "User",
+      twoFactorEnabled: true,
+      sessionVersion: 1,
+      mergedIntoId: null,
+      recoveryVoidedAt: null,
+    });
+    // First verify normal issue uses 6-digit copy and 6-digit code.
+    await issueLoginCode("user-1", 1);
+    const issuedMsg = mocks.send.mock.calls.at(-1)![0];
+    expect(issuedMsg.text).toContain("6-digit");
+    expect(issuedMsg.presentation?.code).toMatch(/^[0-9]{6}$/);
+
+    // Resend with exhausted attempts fails closed with LoginTwoFactorExpiredError.
+    mocks.queryRaw
+      .mockResolvedValueOnce([{ id: "user-1" }])
+      .mockResolvedValueOnce([{ id: "code-prev", attempts: 5 }]);
+    await expect(
+      issueLoginCode("user-1", 1, { expectedCodeRowId: "code-prev" }),
+    ).rejects.toBeInstanceOf(LoginTwoFactorExpiredError);
+  });
 });

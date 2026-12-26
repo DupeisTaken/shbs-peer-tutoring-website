@@ -28,6 +28,17 @@ import {
 } from "~/lib/notification-preference-draft";
 import { NotificationPreferenceFields } from "./notification-preference-fields";
 
+type PendingSecondaryStepUp =
+  | { kind: "add"; email: string; operation: "request_secondary_email" }
+  | { kind: "resend"; email: string; operation: "request_secondary_email" }
+  | {
+      kind: "manage";
+      email: string;
+      action: "primary" | "remove";
+      isPendingAddress?: boolean;
+      operation: "manage_secondary_email";
+    };
+
 /** One shared address manager for account and tutor settings. Passwords remain local to the form.
  * Form actions retain 44px touch targets; compact desktop address actions share 32px rows. */
 export function AccountEmails() {
@@ -51,14 +62,26 @@ export function AccountEmails() {
     markAttempted: markVerifyAttempted,
     resetValidation: resetVerifyValidation,
   } = useFormValidation<HTMLFormElement>();
+  const {
+    containerRef: stepUpFormRef,
+    attempted: stepUpAttempted,
+    markAttempted: markStepUpAttempted,
+    resetValidation: resetStepUpValidation,
+  } = useFormValidation<HTMLFormElement>();
   const router = useRouter();
   const utils = api.useUtils();
   const settings = api.account.emailSettings.useQuery();
-  const denied = useSessionAccessDenied(settings);
+  const me = api.account.me.useQuery();
+  const features = api.program.features.useQuery();
+  const denied = useSessionAccessDenied(settings, me, features);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [selected, setSelected] = useState("");
   const [code, setCode] = useState("");
+  const [pendingStepUp, setPendingStepUp] =
+    useState<PendingSecondaryStepUp | null>(null);
+  const [stepUpSentTo, setStepUpSentTo] = useState<string | null>(null);
+  const [stepUpCode, setStepUpCode] = useState("");
   const [notice, setNotice] = useState("");
   const [committed, setCommitted] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -86,12 +109,25 @@ export function AccountEmails() {
       setRefreshing(false);
     }
   };
+  const requestStepUp = api.account.requestSecurityStepUpCode.useMutation({
+    onSuccess: (result) => {
+      setStepUpSentTo(result.email);
+      setStepUpCode("");
+      resetStepUpValidation();
+    },
+    onSettled: () => {
+      admitted.current = false;
+    },
+  });
   const request = api.account.requestSecondaryEmail.useMutation({
     onSuccess: async (_, input) => {
       setSelected(input.email.trim().toLowerCase());
       setCode("");
       setEmail("");
       setPassword("");
+      setPendingStepUp(null);
+      setStepUpSentTo(null);
+      setStepUpCode("");
       setNotice(t("sent"));
       setCommitted(true);
       await refreshSaved();
@@ -117,6 +153,9 @@ export function AccountEmails() {
       setPassword("");
       setSelected("");
       setCode("");
+      setPendingStepUp(null);
+      setStepUpSentTo(null);
+      setStepUpCode("");
       setNotice(t("saved"));
       setCommitted(true);
       await refreshSaved();
@@ -125,18 +164,30 @@ export function AccountEmails() {
       admitted.current = false;
     },
   });
+  const prereqsReady = Boolean(
+    me.data && features.data && !me.error && !features.error,
+  );
+  const readError = Boolean(settings.error ?? me.error ?? features.error);
+  const hasAllData = Boolean(settings.data && me.data && features.data);
+  const anyFetching =
+    settings.isFetching || me.isFetching || features.isFetching;
   const retry = () => {
     if (committed) void refreshSaved();
-    else void settings.refetch();
+    else
+      void Promise.allSettled([
+        settings.refetch(),
+        me.refetch(),
+        features.refetch(),
+      ]);
   };
   const feedback = (
     <QueryFeedback
-      hasData={!!settings.data}
-      loading={!settings.data && !settings.error}
-      error={!!settings.error && !committed}
-      retrying={settings.isFetching}
+      hasData={hasAllData}
+      loading={!hasAllData && !readError}
+      error={readError && !committed}
+      retrying={anyFetching || refreshing}
       loadingTitle={recovery("loading")}
-      errorTitle={recovery(settings.data ? "refreshFailed" : "loadFailed")}
+      errorTitle={recovery(hasAllData ? "refreshFailed" : "loadFailed")}
       retryLabel={ui("retry")}
       onRetry={retry}
     />
@@ -162,7 +213,7 @@ export function AccountEmails() {
               action={
                 <Button
                   onClick={retry}
-                  disabled={settings.isFetching || refreshing}
+                  disabled={anyFetching || refreshing}
                 >
                   {ui("retry")}
                 </Button>
@@ -175,16 +226,33 @@ export function AccountEmails() {
       </section>
     );
   }
-  const busy =
+  const requiresStepUp = Boolean(
+    me.data?.twoFactorEnabled && features.data?.EMAIL_2FA,
+  );
+  const stepUpActive = Boolean(
+    pendingStepUp && (Boolean(stepUpSentTo) || requestStepUp.isPending),
+  );
+  const submitting =
+    requestStepUp.isPending ||
     request.isPending ||
     confirm.isPending ||
     manage.isPending ||
     committed ||
-    refreshing ||
-    refreshFailed ||
-    !!settings.error;
-  const error = request.error ?? confirm.error ?? manage.error;
+    refreshing;
+  const busy = submitting || refreshFailed || !prereqsReady || readError;
+  const pendingStepUpActionLabel = pendingStepUp
+    ? pendingStepUp.kind === "add"
+      ? t("addLabel")
+      : pendingStepUp.kind === "resend"
+        ? t("resend")
+        : pendingStepUp.action === "primary"
+          ? t("makePrimary")
+          : t(pendingStepUp.isPendingAddress ? "cancel" : "remove")
+    : null;
+  const error =
+    requestStepUp.error ?? request.error ?? confirm.error ?? manage.error;
   const clearErrors = () => {
+    requestStepUp.reset?.();
     request.reset?.();
     confirm.reset?.();
     manage.reset?.();
@@ -192,6 +260,17 @@ export function AccountEmails() {
   const clear = () => {
     clearErrors();
     setNotice("");
+  };
+  const startStepUp = (nextAction: PendingSecondaryStepUp) => {
+    clear();
+    resetStepUpValidation();
+    setPendingStepUp(nextAction);
+    setStepUpSentTo(null);
+    setStepUpCode("");
+    requestStepUp.mutate({
+      operation: nextAction.operation,
+      currentPassword: password,
+    });
   };
   const data = settings.data;
 
@@ -237,6 +316,7 @@ export function AccountEmails() {
                       }
                       autoComplete="current-password"
                       maxLength={PASSWORD_MAX_LENGTH}
+                      disabled={busy || stepUpActive}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       className="input min-h-11 sm:max-w-sm lg:min-h-10"
@@ -284,10 +364,24 @@ export function AccountEmails() {
                         <button
                           type="button"
                           className="btn-secondary min-h-11 text-xs lg:min-h-8"
-                          disabled={busy || !password}
+                          disabled={
+                            busy ||
+                            stepUpActive ||
+                            !password ||
+                            (requiresStepUp && !data.deliveryAvailable)
+                          }
                           onClick={() => {
-                            if (admitted.current || busy || !password) return;
+                            if (admitted.current || busy || stepUpActive || !password) return;
                             admitted.current = true;
+                            if (requiresStepUp) {
+                              startStepUp({
+                                kind: "manage",
+                                email: address.email,
+                                action: "primary",
+                                operation: "manage_secondary_email",
+                              });
+                              return;
+                            }
                             clear();
                             manage.mutate({
                               email: address.email,
@@ -302,8 +396,13 @@ export function AccountEmails() {
                         <button
                           type="button"
                           className="btn-secondary min-h-11 text-xs lg:min-h-8"
-                          disabled={busy || !data.secondaryEmailBindingEnabled}
+                          disabled={
+                            busy ||
+                            stepUpActive ||
+                            !data.secondaryEmailBindingEnabled
+                          }
                           onClick={() => {
+                            if (busy || stepUpActive) return;
                             clear();
                             setSelected(address.email);
                             setCode("");
@@ -315,10 +414,25 @@ export function AccountEmails() {
                       <button
                         type="button"
                         className="btn-danger min-h-11 text-xs lg:min-h-8"
-                        disabled={busy || !password}
+                        disabled={
+                          busy ||
+                          stepUpActive ||
+                          !password ||
+                          (requiresStepUp && !data.deliveryAvailable)
+                        }
                         onClick={() => {
-                          if (admitted.current || busy || !password) return;
+                          if (admitted.current || busy || stepUpActive || !password) return;
                           admitted.current = true;
+                          if (requiresStepUp) {
+                            startStepUp({
+                              kind: "manage",
+                              email: address.email,
+                              action: "remove",
+                              isPendingAddress: !address.verifiedAt,
+                              operation: "manage_secondary_email",
+                            });
+                            return;
+                          }
                           clear();
                           manage.mutate({
                             email: address.email,
@@ -350,6 +464,7 @@ export function AccountEmails() {
                       if (
                         admitted.current ||
                         busy ||
+                        stepUpActive ||
                         !data.deliveryAvailable ||
                         data.emails.length >= 6
                       )
@@ -361,6 +476,14 @@ export function AccountEmails() {
                       admitted.current = true;
                       clear();
                       resetAddValidation();
+                      if (requiresStepUp) {
+                        startStepUp({
+                          kind: "add",
+                          email: email.trim(),
+                          operation: "request_secondary_email",
+                        });
+                        return;
+                      }
                       request.mutate({
                         email: email.trim(),
                         currentPassword: password,
@@ -374,6 +497,7 @@ export function AccountEmails() {
                           type="email"
                           autoComplete="email"
                           spellCheck={false}
+                          disabled={busy || stepUpActive}
                           aria-invalid={showEmailError ? true : undefined}
                           aria-describedby={
                             showEmailError
@@ -391,11 +515,12 @@ export function AccountEmails() {
                         className="btn-primary min-h-11 shrink-0 lg:min-h-10"
                         disabled={
                           busy ||
+                          stepUpActive ||
                           !data.deliveryAvailable ||
                           data.emails.length >= 6
                         }
                       >
-                        {t(busy ? "working" : "add")}
+                        {t(submitting ? "working" : "add")}
                       </button>
                     </div>
                     <FieldError id="associated-email-add-error">
@@ -413,7 +538,126 @@ export function AccountEmails() {
                 );
               })()}
             </div>
-            {selected && data.secondaryEmailBindingEnabled && (
+            {pendingStepUp && stepUpSentTo && (
+              <form
+                ref={stepUpFormRef}
+                noValidate
+                className="border-accent-200 bg-accent-50/50 space-y-3 rounded-lg border p-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (admitted.current || busy) return;
+                  if (!stepUpCode.trim()) {
+                    markStepUpAttempted();
+                    return;
+                  }
+                  admitted.current = true;
+                  clear();
+                  resetStepUpValidation();
+                  if (pendingStepUp.kind === "manage") {
+                    manage.mutate({
+                      email: pendingStepUp.email,
+                      currentPassword: password,
+                      action: pendingStepUp.action,
+                      stepUpCode: stepUpCode.trim(),
+                    });
+                  } else {
+                    request.mutate({
+                      email: pendingStepUp.email,
+                      currentPassword: password,
+                      stepUpCode: stepUpCode.trim(),
+                    });
+                  }
+                }}
+              >
+                <p className="text-sm font-medium break-all">
+                  {t("stepUpSent", { email: stepUpSentTo })}
+                </p>
+                {pendingStepUpActionLabel && (
+                  <p className="text-xs break-all text-slate-700">
+                    <span className="font-semibold">
+                      {pendingStepUpActionLabel}:
+                    </span>{" "}
+                    <span>{pendingStepUp.email}</span>
+                  </p>
+                )}
+                <div>
+                  <CodeInput
+                    purpose="email"
+                    value={stepUpCode}
+                    disabled={busy}
+                    onValueChange={(next) => {
+                      if (busy) return;
+                      setStepUpCode(next);
+                      clearErrors();
+                    }}
+                    aria-invalid={
+                      Boolean(error) ||
+                      (stepUpAttempted && !stepUpCode.trim())
+                    }
+                    aria-describedby={
+                      [
+                        error ? "account-emails-error" : null,
+                        stepUpAttempted && !stepUpCode.trim()
+                          ? "account-emails-stepup-code-error"
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" ") || undefined
+                    }
+                  />
+                  <FieldError id="account-emails-stepup-code-error">
+                    {stepUpAttempted && !stepUpCode.trim()
+                      ? validationText("enterCode")
+                      : null}
+                  </FieldError>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className="btn-primary min-h-11 lg:min-h-10"
+                    disabled={busy}
+                  >
+                    {t("stepUpConfirm")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary min-h-11 lg:min-h-10"
+                    disabled={busy || !password || !data.deliveryAvailable}
+                    onClick={() => {
+                      if (
+                        admitted.current ||
+                        busy ||
+                        !password ||
+                        !data.deliveryAvailable
+                      )
+                        return;
+                      admitted.current = true;
+                      clear();
+                      requestStepUp.mutate({
+                        operation: pendingStepUp.operation,
+                        currentPassword: password,
+                      });
+                    }}
+                  >
+                    {t("resend")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary min-h-11 lg:min-h-10"
+                    disabled={busy}
+                    onClick={() => {
+                      setPendingStepUp(null);
+                      setStepUpSentTo(null);
+                      setStepUpCode("");
+                      resetStepUpValidation();
+                      clearErrors();
+                    }}
+                  >
+                    {ui("cancel")}
+                  </button>
+                </div>
+              </form>
+            )}
+            {selected && data.secondaryEmailBindingEnabled && !stepUpActive && (
               <form
                 ref={verifyFormRef}
                 noValidate
@@ -438,7 +682,11 @@ export function AccountEmails() {
                   <CodeInput
                     purpose="email"
                     value={code}
-                    onValueChange={setCode}
+                    disabled={busy}
+                    onValueChange={(next) => {
+                      if (busy) return;
+                      setCode(next);
+                    }}
                     aria-invalid={
                       Boolean(error) || (verifyAttempted && !code.trim())
                     }
@@ -480,6 +728,14 @@ export function AccountEmails() {
                         return;
                       admitted.current = true;
                       clear();
+                      if (requiresStepUp) {
+                        startStepUp({
+                          kind: "resend",
+                          email: selected,
+                          operation: "request_secondary_email",
+                        });
+                        return;
+                      }
                       request.mutate({
                         email: selected,
                         currentPassword: password,

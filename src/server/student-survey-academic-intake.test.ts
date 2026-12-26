@@ -53,6 +53,7 @@ vi.mock("~/server/program/name-fields", () => ({
 }));
 vi.mock("~/server/auth/password", () => ({
   hashPasswordAsync: vi.fn(async () => "hashed-password"),
+  newPasswordPolicyError: vi.fn(() => null),
 }));
 vi.mock("~/server/academics", () => ({
   applyAcademicIntake: mocks.applyAcademicIntake,

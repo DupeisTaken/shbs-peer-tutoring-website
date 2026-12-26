@@ -155,7 +155,7 @@ Requires configured `AUTH_URL` and security email delivery.
   later group edits never widen an issued invitation's scope).
 - **Alumnus experience:** The recipient opens the emailed link, either signs in
   with a matching verified primary/secondary email or chooses **Create
-  history-only account** (verifying the 4-digit blue email code, then using the
+  history-only account** (verifying the 6-digit blue email code, then using the
   5-character green invitation receipt at `/register-account` — see
   [code presentation](user-guide.md#account-invitations-and-sign-in)), and
   explicitly clicks **Link My History**.

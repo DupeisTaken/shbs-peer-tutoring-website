@@ -140,7 +140,7 @@ it("corrects only B in B-to-A-to-D while preserving original completed evidence 
   expect(await blocked("C")).toBe(1);
   expect(await blocked("D")).toBe(1);
   expect(await evidence()).toEqual(original);
-  expect(await db.user.findUniqueOrThrow({ where: { id: "B" } })).toMatchObject({ mergedIntoId: "A", passwordHash: null, tutorId: null, studentId: null });
+  expect(await db.user.findUniqueOrThrow({ where: { id: "B" }, omit: { passwordHash: false } })).toMatchObject({ mergedIntoId: "A", passwordHash: null, tutorId: null, studentId: null });
   expect(await db.user.findUniqueOrThrow({ where: { id: "C" } })).toMatchObject({ role: "VIEWER", tuteeMember: false, tutorId: null, studentId: null });
 });
 
@@ -212,7 +212,7 @@ it("quarantines every selected private source then reassigns to a fresh verified
   expect(await accountHistoryReaderId(db, "B")).toBe("fresh");
   expect(await notificationIds("fresh")).toContain("nB");
   expect(await db.user.findUniqueOrThrow({ where: { id: "fresh" } })).toMatchObject({ role: "VIEWER", tutorId: null, studentId: null, tuteeMember: false, canTranslate: false, crewStatus: null });
-  expect(await db.user.findUniqueOrThrow({ where: { id: "B" } })).toMatchObject({ mergedIntoId: "A", passwordHash: null });
+  expect(await db.user.findUniqueOrThrow({ where: { id: "B" }, omit: { passwordHash: false } })).toMatchObject({ mergedIntoId: "A", passwordHash: null });
 });
 
 it("retains all unresolved restriction recipients through repeated quarantine review", async () => {
@@ -423,7 +423,7 @@ it("keeps retired credentials immutable after history correction", async () => {
   await correctPersonHistory(db, "admin", await review());
   await expect(db.user.update({ where: { id: "B" }, data: { mergedIntoId: null } })).rejects.toThrow();
   await expect(db.user.update({ where: { id: "B" }, data: { passwordHash } })).rejects.toThrow();
-  expect(await db.user.findUniqueOrThrow({ where: { id: "B" } })).toMatchObject({ mergedIntoId: "A", passwordHash: null, email: "b@example.test", username: "synthetic-b" });
+  expect(await db.user.findUniqueOrThrow({ where: { id: "B" }, omit: { passwordHash: false } })).toMatchObject({ mergedIntoId: "A", passwordHash: null, email: "b@example.test", username: "synthetic-b" });
 });
 
 

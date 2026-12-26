@@ -340,7 +340,10 @@ it("keeps history, feedback and appeals after a new intake profile and verified 
     "changed-shipping@example.test",
     "ShippingStudentPassword42",
   );
-  const code = / is ([0-9]{4})/.exec(send.mock.calls.at(-1)![0].text)![1]!;
+  const lastEmailChange = send.mock.calls.at(-1)![0];
+  const code =
+    lastEmailChange.presentation?.code ??
+    /\b([0-9]{6})\b/.exec(lastEmailChange.text)![1]!;
   expect(await confirmEmailChange(user.id, code)).toBe(true);
   expect(
     (await student.student.me({ page: 0 })).sessions.map((s) => s.session.id),
@@ -434,10 +437,12 @@ it("preserves quarter withdrawal restrictions after a verified account email cha
     "withdrawn-new@example.test",
     "ShippingStudentPassword42",
   );
+  const lastWithdrawEmailChange = send.mock.calls.at(-1)![0];
   expect(
     await confirmEmailChange(
       user.id,
-      / is ([0-9]{4})/.exec(send.mock.calls.at(-1)![0].text)![1]!,
+      lastWithdrawEmailChange.presentation?.code ??
+        /\b([0-9]{6})\b/.exec(lastWithdrawEmailChange.text)![1]!,
     ),
   ).toBe(true);
   await expect(

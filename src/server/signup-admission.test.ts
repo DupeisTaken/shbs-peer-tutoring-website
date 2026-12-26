@@ -223,9 +223,10 @@ it("allows 100 mixed registrations, reads, verification and ordinary retries fro
       await expect(caller().tutee.submitSurvey(submission)).resolves.toEqual(
         signupReceipt,
       );
-      const emailCode = / is ([0-9]{4})/.exec(
-        send.mock.calls.at(-1)![0].text,
-      )![1]!;
+      const lastSignupEmail = send.mock.calls.at(-1)![0];
+      const emailCode =
+        lastSignupEmail.presentation?.code ??
+        /\b([0-9]{6})\b/.exec(lastSignupEmail.text)![1]!;
       const invitation = await caller().accountInvitation.verifySurvey({
         intentId: signupReceipt.intentId,
         email,
@@ -254,7 +255,10 @@ it("allows 100 mixed registrations, reads, verification and ordinary retries fro
         affiliation: "Family",
         email,
       });
-      const code = / is ([0-9]{4})/.exec(send.mock.calls.at(-1)![0].text)![1]!;
+      const lastViewerEmail = send.mock.calls.at(-1)![0];
+      const code =
+        lastViewerEmail.presentation?.code ??
+        /\b([0-9]{6})\b/.exec(lastViewerEmail.text)![1]!;
       if (i % 5 === 0)
         await expect(
           caller().viewer.verify({

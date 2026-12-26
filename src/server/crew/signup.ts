@@ -232,8 +232,8 @@ export async function stageCrewVerification(
       ...codeEmailCopy({
         locale: staged.locale,
         preview: emailText(staged.locale, {
-          en: `Enter this 4-digit code within ${CREW_CODE_TTL_MINUTES} minutes to verify your crew application.`,
-          zh: `请在 ${CREW_CODE_TTL_MINUTES} 分钟内输入 4 位验证码以验证巡查队申请。`,
+          en: `Enter this 6-digit code within ${CREW_CODE_TTL_MINUTES} minutes to verify your crew application.`,
+          zh: `请在 ${CREW_CODE_TTL_MINUTES} 分钟内输入 6 位验证码以验证巡查队申请。`,
         }),
         subject: emailText(staged.locale, {
           en: "Verify Crew Application",
@@ -245,8 +245,8 @@ export async function stageCrewVerification(
           zh: "邮箱验证",
         }),
         body: emailText(staged.locale, {
-          en: `Enter this 4-digit code to submit your crew application for review. It expires in ${CREW_CODE_TTL_MINUTES} minutes.\n\nDidn't apply? Ignore this email.`,
-          zh: `输入此 4 位验证码以提交你的巡查队申请等待审核，${CREW_CODE_TTL_MINUTES} 分钟内有效。\n\n如非本人申请，忽略此邮件即可。`,
+          en: `Enter this 6-digit code to submit your crew application for review. It expires in ${CREW_CODE_TTL_MINUTES} minutes.\n\nDidn't apply? Ignore this email.`,
+          zh: `输入此 6 位验证码以提交你的巡查队申请等待审核，${CREW_CODE_TTL_MINUTES} 分钟内有效。\n\n如非本人申请，忽略此邮件即可。`,
         }),
       }),
     });
@@ -856,7 +856,7 @@ export async function getSignedInCrewStatus(client: DomainDb, userId: string) {
 
 /**
  * Issue a pre-verified Crew invitation receipt for an accepted application belonging to
- * the signed-in verified account, bypassing email entry and 4-digit mailbox challenges.
+ * the signed-in verified account, bypassing email entry and 6-digit mailbox challenges.
  */
 export async function claimSignedInCrewInvitation(
   client: DomainDb,

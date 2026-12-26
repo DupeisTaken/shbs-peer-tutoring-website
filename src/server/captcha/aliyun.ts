@@ -1,4 +1,6 @@
 import "server-only";
+import { createHash } from "node:crypto";
+import type AliyunCaptchaClient from "@alicloud/captcha20230305";
 import { z } from "zod";
 import type { CaptchaProvider } from "./provider";
 
@@ -14,6 +16,32 @@ const configSchema = z
     securityToken: z.string().min(1).max(8192).optional(),
   })
   .refine((value) => value.tutee !== value.viewer);
+
+type AliyunSettings = z.infer<typeof configSchema>;
+
+// Single active SDK client slot memoized by credential fingerprint (replaced on
+// STS/key rotation without maintaining an unbounded credential map).
+let cachedClientEntry: {
+  fingerprint: string;
+  client: AliyunCaptchaClient;
+} | null = null;
+
+function credentialFingerprint(settings: AliyunSettings): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        settings.accessKeyId,
+        settings.accessKeySecret,
+        settings.securityToken ?? "",
+      ]),
+    )
+    .digest("hex");
+}
+
+/** Clear memoized Aliyun SDK client (for isolated unit tests). */
+export function resetAliyunClientCacheForTest(): void {
+  cachedClientEntry = null;
+}
 
 export function aliyunConfiguration() {
   return configSchema.safeParse({
@@ -37,6 +65,7 @@ export function aliyunProvider(): CaptchaProvider | null {
   const parsed = aliyunConfiguration();
   if (!parsed.success) return null;
   const settings = parsed.data;
+  const fingerprint = credentialFingerprint(settings);
   return {
     publicConfig: {
       provider: "aliyun-v2",
@@ -55,24 +84,31 @@ export function aliyunProvider(): CaptchaProvider | null {
           import("@alicloud/openapi-core"),
           import("@darabonba/typescript"),
         ]);
-        // Native Node ESM wraps this CommonJS default; bundlers may already unwrap it.
-        const exported = sdkDefault as unknown as
-          typeof sdkDefault | { default: typeof sdkDefault };
-        const Client =
-          typeof exported === "function" ? exported : exported.default;
-        const client = new Client(
-          new $OpenApiUtil.Config({
-            accessKeyId: settings.accessKeyId,
-            accessKeySecret: settings.accessKeySecret,
-            securityToken: settings.securityToken,
-            type: settings.securityToken ? "sts" : "access_key",
-            regionId: "cn-shanghai",
-            endpoint: "captcha.cn-shanghai.aliyuncs.com",
-            protocol: "HTTPS",
-            connectTimeout: 2000,
-            readTimeout: 3000,
-          }),
-        );
+        let client: AliyunCaptchaClient;
+        if (cachedClientEntry?.fingerprint === fingerprint) {
+          client = cachedClientEntry.client;
+        } else {
+          // Native Node ESM wraps this CommonJS default; bundlers may already unwrap it.
+          const exported = sdkDefault as unknown as
+            | typeof sdkDefault
+            | { default: typeof sdkDefault };
+          const Client =
+            typeof exported === "function" ? exported : exported.default;
+          client = new Client(
+            new $OpenApiUtil.Config({
+              accessKeyId: settings.accessKeyId,
+              accessKeySecret: settings.accessKeySecret,
+              securityToken: settings.securityToken,
+              type: settings.securityToken ? "sts" : "access_key",
+              regionId: "cn-shanghai",
+              endpoint: "captcha.cn-shanghai.aliyuncs.com",
+              protocol: "HTTPS",
+              connectTimeout: 2000,
+              readTimeout: 3000,
+            }),
+          );
+          cachedClientEntry = { fingerprint, client };
+        }
         const response = await client.verifyIntelligentCaptchaWithOptions(
           new VerifyIntelligentCaptchaRequest({
             captchaVerifyParam: proof,

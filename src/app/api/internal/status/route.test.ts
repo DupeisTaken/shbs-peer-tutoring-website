@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as MetricsModule from "~/server/observability/metrics";
 import type * as NotifyBusModule from "~/server/realtime/notify-bus";
+import { resetInternalAccessForTest } from "~/server/internal-access";
 import { resetQueueBacklogCacheForTest } from "~/server/observability/queue-backlog";
+import { resetRateLimitsForTest } from "~/server/rate-limit";
 import {
   getInFlightRequestCount,
   markShuttingDown,
@@ -80,6 +82,8 @@ function baseBacklogRow(overrides: Record<string, number> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetRateLimitsForTest();
+  resetInternalAccessForTest();
   resetQueueBacklogCacheForTest();
   resetShutdownStateForTest();
   resetWorkerMonitorForTest();
@@ -100,6 +104,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetRateLimitsForTest();
+  resetInternalAccessForTest();
   resetQueueBacklogCacheForTest();
   resetShutdownStateForTest();
   resetWorkerMonitorForTest();

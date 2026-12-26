@@ -215,4 +215,48 @@ describe("ThemeSwitcher", () => {
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(nextControl);
   });
+
+  it("appends ; secure to the theme cookie when served over https: and omits it over http:", () => {
+    const cookieWrites: string[] = [];
+    const cookieSpy = vi
+      .spyOn(document, "cookie", "set")
+      .mockImplementation((value: string) => {
+        cookieWrites.push(value);
+      });
+    const originalLocation = window.location;
+    try {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...originalLocation, protocol: "http:" },
+      });
+      renderSwitcher({ embedded: true });
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: en.components.theme.names.rose }),
+        );
+      });
+      expect(cookieWrites.at(-1)).toBe(
+        `${THEME_COOKIE}=rose; path=/; max-age=31536000; samesite=lax`,
+      );
+
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: { ...originalLocation, protocol: "https:" },
+      });
+      act(() => {
+        fireEvent.click(
+          screen.getByRole("button", { name: en.components.theme.names.sky }),
+        );
+      });
+      expect(cookieWrites.at(-1)).toBe(
+        `${THEME_COOKIE}=sky; path=/; max-age=31536000; samesite=lax; secure`,
+      );
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+      cookieSpy.mockRestore();
+    }
+  });
 });

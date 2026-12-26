@@ -36,17 +36,25 @@ it("omits framework identification even when the app is inspected directly", asy
   expect(config.poweredByHeader).toBe(false);
 });
 
+const SECURITY_EXPERIMENTAL_DEFAULTS = {
+  proxyClientMaxBodySize: "32mb",
+  serverActions: {
+    bodySizeLimit: "64kb",
+  },
+};
+
 it("retains normal compiler cache defaults without local overrides", async () => {
   vi.stubEnv("SHBS_BUILD_CPUS", "");
   vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "");
   const { default: config } = await import("../../next.config.js");
-  expect(config.experimental).toEqual({});
+  expect(config.experimental).toEqual(SECURITY_EXPERIMENTAL_DEFAULTS);
 });
 it("allows bounded local builds to bypass stale cache without deleting it", async () => {
   vi.stubEnv("SHBS_BUILD_CPUS", "1");
   vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "1");
   const { default: config } = await import("../../next.config.js");
   expect(config.experimental).toEqual({
+    ...SECURITY_EXPERIMENTAL_DEFAULTS,
     cpus: 1,
     turbopackFileSystemCacheForBuild: false,
   });
@@ -60,7 +68,10 @@ it.each([
   vi.stubEnv("SHBS_BUILD_CPUS", raw);
   vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "");
   const { default: config } = await import("../../next.config.js");
-  expect(config.experimental).toEqual({ cpus: expected });
+  expect(config.experimental).toEqual({
+    ...SECURITY_EXPERIMENTAL_DEFAULTS,
+    cpus: expected,
+  });
 });
 
 it.each(["0", "-1", "1.5", "2abc", "NaN", "01", "Infinity"])(
@@ -69,7 +80,7 @@ it.each(["0", "-1", "1.5", "2abc", "NaN", "01", "Infinity"])(
     vi.stubEnv("SHBS_BUILD_CPUS", raw);
     vi.stubEnv("SHBS_DISABLE_BUILD_CACHE", "");
     const { default: config } = await import("../../next.config.js");
-    expect(config.experimental).toEqual({});
+    expect(config.experimental).toEqual(SECURITY_EXPERIMENTAL_DEFAULTS);
   },
 );
 
@@ -120,6 +131,7 @@ it("enables Turbopack lazy dynamic imports only in development unless opted out"
   vi.stubEnv("SHBS_DISABLE_DEV_LAZY_IMPORTS", "");
   const { default: devConfig } = await import("../../next.config.js");
   expect(devConfig.experimental).toEqual({
+    ...SECURITY_EXPERIMENTAL_DEFAULTS,
     turbopackLazyDynamicImports: true,
     turbopackLazyDynamicImportsSSR: true,
   });
@@ -128,13 +140,13 @@ it("enables Turbopack lazy dynamic imports only in development unless opted out"
   vi.stubEnv("NODE_ENV", "development");
   vi.stubEnv("SHBS_DISABLE_DEV_LAZY_IMPORTS", "1");
   const { default: devOptOutConfig } = await import("../../next.config.js");
-  expect(devOptOutConfig.experimental).toEqual({});
+  expect(devOptOutConfig.experimental).toEqual(SECURITY_EXPERIMENTAL_DEFAULTS);
 
   vi.resetModules();
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("SHBS_DISABLE_DEV_LAZY_IMPORTS", "");
   const { default: prodConfig } = await import("../../next.config.js");
-  expect(prodConfig.experimental).toEqual({});
+  expect(prodConfig.experimental).toEqual(SECURITY_EXPERIMENTAL_DEFAULTS);
 });
 
 it("warns in development without overriding when SHBS_WORKSPACE_ROOT is a filesystem root", async () => {

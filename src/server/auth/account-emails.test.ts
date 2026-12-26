@@ -53,7 +53,7 @@ const caller = (id = userId, role: Session["role"] = "VIEWER") =>
   });
 const secondary = () => `${userId}-secondary@example.test`;
 const lastCode = () =>
-  / is ([0-9]{4})/.exec(mail.send.mock.calls.at(-1)?.[0].text ?? "")![1]!;
+  / is ([0-9]{6})/.exec(mail.send.mock.calls.at(-1)?.[0].text ?? "")![1]!;
 async function verifiedAlias() {
   await requestSecondaryEmail(userId, secondary(), password);
   expect(mail.send).toHaveBeenLastCalledWith(
@@ -863,7 +863,13 @@ it("rechecks secondary recipients and stops retries after five failures", async 
     where: { id: userId },
     data: { emailSecondaryRecipients: true, twoFactorEnabled: true },
   });
-  await manageSecondaryEmail(userId, secondary(), password, "remove");
+  await caller().account.requestSecurityStepUpCode({
+    operation: "manage_secondary_email",
+    currentPassword: password,
+  });
+  const stepUpMessage = mail.send.mock.calls.at(-1)?.[0];
+  const stepUpCode = stepUpMessage?.presentation?.code ?? lastCode();
+  await manageSecondaryEmail(userId, secondary(), password, "remove", db, stepUpCode);
   mail.send.mockClear().mockRejectedValue(new Error("SMTP unavailable"));
   for (let attempt = 0; attempt < 5; attempt++) {
     await db.emailDelivery.updateMany({
@@ -1180,7 +1186,11 @@ it("wakes the notification worker post-commit when confirming or removing a veri
   const secondary = `notify-secondary-${serial}@example.test`;
   const unverified = `notify-unverified-${serial}@example.test`;
   await requestSecondaryEmail(userId, secondary, password);
-  const code = /\b(\d{4})\b/.exec(mail.send.mock.calls.at(-1)?.[0].text ?? "")![1]!;
+  const sentSecondary = mail.send.mock.calls.at(-1)?.[0];
+  const code =
+    sentSecondary?.presentation?.code ??
+    /\b(\d{6})\b/.exec(sentSecondary?.text ?? "")?.[1];
+  if (!code) throw new Error("Expected a secondary-email verification code");
   await requestSecondaryEmail(userId, unverified, password);
 
   const workerWakes: string[] = [];

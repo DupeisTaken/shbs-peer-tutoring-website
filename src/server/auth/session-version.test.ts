@@ -1,8 +1,10 @@
 import { expect, it, vi } from "vitest";
 import {
   changeVerifiedPassword,
+  checkSessionCurrent,
   evaluateScheduleEventsAccess,
   isSessionCurrent,
+  resolveScheduleEventsSession,
 } from "./session-version";
 import { verifyPassword } from "./password";
 
@@ -145,4 +147,110 @@ it("evaluateScheduleEventsAccess enforces live account eligibility while isSessi
       { sub: "user-1", sessionVersion: 4 },
     ),
   ).toBe(true);
+});
+
+it("checkSessionCurrent distinguishes confirmed older sessionVersion from invalid/missing accounts", async () => {
+  const findUnique = vi.fn();
+  const db = { user: { findUnique } } as unknown as Parameters<
+    typeof checkSessionCurrent
+  >[0];
+
+  findUnique.mockResolvedValueOnce({
+    sessionVersion: 5,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
+  expect(await checkSessionCurrent(db, { sub: "u1", sessionVersion: 4 })).toEqual({
+    current: false,
+    reason: "stale_version",
+  });
+
+  findUnique.mockResolvedValueOnce({
+    sessionVersion: 3,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+  });
+  expect(await checkSessionCurrent(db, { sub: "u1", sessionVersion: 4 })).toEqual({
+    current: false,
+    reason: "invalid",
+  });
+
+  findUnique.mockResolvedValueOnce(null);
+  expect(await checkSessionCurrent(db, { sub: "u1", sessionVersion: 4 })).toEqual({
+    current: false,
+    reason: "invalid",
+  });
+});
+
+it("evaluateScheduleEventsAccess & resolveScheduleEventsSession enforce active scheduling entitlement and staff flag", async () => {
+  const baseAccount = {
+    sessionVersion: 4,
+    historyAccessRevision: 1,
+    mergedIntoId: null,
+    recoveryVoidedAt: null,
+    suspendedAt: null,
+    mustChangePassword: false,
+    emailVerifiedAt: new Date("2026-01-01T00:00:00Z"),
+    role: "STUDENT",
+    tutorId: null,
+    tutorAccessRevoked: false,
+    tuteeMember: true,
+    schoolDeparture: null,
+  };
+  const token = { sub: "user-1", sessionVersion: 4, historyAccessRevision: 1 };
+
+  expect(evaluateScheduleEventsAccess(baseAccount, token)).toBe("ok");
+  expect(
+    evaluateScheduleEventsAccess({ ...baseAccount, tuteeMember: false }, token),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      { ...baseAccount, role: "CREW", tuteeMember: false, tutorId: null },
+      token,
+    ),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: true,
+        tuteeMember: false,
+      },
+      token,
+    ),
+  ).toBe("forbidden");
+  expect(
+    evaluateScheduleEventsAccess(
+      {
+        ...baseAccount,
+        role: "TUTOR",
+        tutorId: "tutor-1",
+        tutorAccessRevoked: false,
+        tuteeMember: false,
+      },
+      token,
+    ),
+  ).toBe("ok");
+  expect(
+    evaluateScheduleEventsAccess(
+      { ...baseAccount, role: "ADMIN", tuteeMember: false, tutorId: null },
+      token,
+    ),
+  ).toBe("ok");
+
+  const findUnique = vi.fn().mockResolvedValueOnce({
+    ...baseAccount,
+    role: "COORDINATOR",
+    tuteeMember: false,
+  });
+  expect(
+    await resolveScheduleEventsSession(
+      { user: { findUnique } } as unknown as Parameters<
+        typeof resolveScheduleEventsSession
+      >[0],
+      token,
+    ),
+  ).toEqual({ status: "ok", isStaff: true });
 });

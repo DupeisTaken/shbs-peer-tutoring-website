@@ -389,66 +389,94 @@ it("enforces a global rate limit across distinct IPs without letting invalid par
   expect(Number(blocked.headers.get("Retry-After"))).toBeGreaterThanOrEqual(1);
 });
 
-it("bounds concurrent in-flight renders and always releases slots in finally", async () => {
+it("coalesces identical concurrent renders via singleflight, bounds distinct concurrent renders, and always releases slots in finally", async () => {
   vi.stubEnv("SIGNUP_TRUST_PROXY", "true");
   const resolvers: Array<() => void> = [];
   const rejectors: Array<(err: Error) => void> = [];
-  vi.spyOn(publicQrRenderer, "renderPublicQrPng").mockImplementation(
-    () =>
-      new Promise<Buffer>((resolve, reject) => {
-        resolvers.push(() => resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
-        rejectors.push(reject);
-      }),
-  );
+  const renderSpy = vi
+    .spyOn(publicQrRenderer, "renderPublicQrPng")
+    .mockImplementation(
+      () =>
+        new Promise<Buffer>((resolve, reject) => {
+          resolvers.push(() => resolve(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
+          rejectors.push(reject);
+        }),
+    );
 
-  // Start 4 concurrent renders to saturate MAX_CONCURRENT_PUBLIC_QR_RENDERS.
-  const inflight = [1, 2, 3, 4].map((n) =>
-    GET(request("destination=site", { "x-signup-client-ip": `198.51.100.${n}` })),
+  // 3 concurrent requests for the SAME uncached key coalesce into 1 render call.
+  const coalesced = [1, 2, 3].map((n) =>
+    GET(
+      request("destination=crew&locale=en", {
+        "x-signup-client-ip": `198.51.100.${n}`,
+      }),
+    ),
+  );
+  expect(renderSpy).toHaveBeenCalledTimes(1);
+  resolvers[0]!();
+  const coalescedRes = await Promise.all(coalesced);
+  expect(coalescedRes.map((r) => r.status)).toEqual([200, 200, 200]);
+
+  // Start 4 distinct uncached renders to saturate MAX_CONCURRENT_PUBLIC_QR_RENDERS.
+  const distinctQueries = [
+    "destination=site&locale=en",
+    "destination=site&locale=zh",
+    "destination=tutor&locale=en",
+    "destination=tutor&locale=zh",
+  ];
+  const inflight = distinctQueries.map((query, idx) =>
+    GET(request(query, { "x-signup-client-ip": `198.51.100.${10 + idx}` })),
   );
   let afterPromise: Promise<Response> | undefined;
   try {
-    // 5th concurrent request is rejected with 503 + Retry-After before entering the renderer.
+    expect(renderSpy).toHaveBeenCalledTimes(5);
+    // 5th distinct uncached request is rejected with 503 + Retry-After before entering the renderer.
     const busy = await GET(
-      request("destination=site", { "x-signup-client-ip": "198.51.100.5" }),
+      request("destination=tutee&locale=en", {
+        "x-signup-client-ip": "198.51.100.20",
+      }),
     );
     expect(busy.status).toBe(503);
     expect(busy.headers.get("Retry-After")).toBe("5");
     expect(busy.headers.get("Cache-Control")).toBe("no-store");
 
-    // Resolve 3 and reject 1 to confirm slots are released on both success and failure.
-    resolvers[0]!();
+    // Resolve 3 and reject 1 to confirm slots and singleflight entries clear on both success and failure.
     resolvers[1]!();
     resolvers[2]!();
-    rejectors[3]!(new Error("boom"));
+    resolvers[3]!();
+    rejectors[4]!(new Error("boom"));
     const results = await Promise.all(inflight);
     expect(results.slice(0, 3).map((r) => r.status)).toEqual([200, 200, 200]);
     expect(results[3]?.status).toBe(503);
 
-    // After all slots are released, a new uncached destination renders and succeeds,
-    // while the already-rendered destination is served from cache and supports 304 ETag.
+    // Retrying the failed key renders fresh and succeeds.
     afterPromise = GET(
-      request("destination=tutor", { "x-signup-client-ip": "198.51.100.6" }),
+      request("destination=tutor&locale=zh", {
+        "x-signup-client-ip": "198.51.100.21",
+      }),
     );
-    resolvers[4]!();
+    resolvers[5]!();
     expect((await afterPromise).status).toBe(200);
 
     const cachedRes = await GET(
-      request("destination=site", { "x-signup-client-ip": "198.51.100.7" }),
+      request("destination=site&locale=en", {
+        "x-signup-client-ip": "198.51.100.22",
+      }),
     );
     expect(cachedRes.status).toBe(200);
     const etag = cachedRes.headers.get("ETag")!;
     const notModified = await GET(
-      request("destination=site", {
-        "x-signup-client-ip": "198.51.100.8",
+      request("destination=site&locale=en", {
+        "x-signup-client-ip": "198.51.100.23",
         "if-none-match": etag,
       }),
     );
     expect(notModified.status).toBe(304);
     expect((await notModified.arrayBuffer()).byteLength).toBe(0);
-    expect(resolvers).toHaveLength(5);
+    expect(resolvers).toHaveLength(6);
   } finally {
     resolvers.forEach((resolve) => resolve());
     await Promise.allSettled([
+      ...coalesced,
       ...inflight,
       ...(afterPromise ? [afterPromise] : []),
     ]);

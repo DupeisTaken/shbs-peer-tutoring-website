@@ -28,11 +28,37 @@ function rejectAuthBody(
       status,
       headers: {
         "Cache-Control": "no-store",
+        Vary: "Cookie",
         "X-Content-Type-Options": "nosniff",
         ...extraHeaders,
       },
     },
   );
+}
+
+/**
+ * Clone response headers so Auth.js responses always carry `Cache-Control: private, no-store`
+ * and `Vary: Cookie` while preserving every `Set-Cookie`, status, and `Location` header.
+ */
+function withAuthResponseHeaders(res: Response): Response {
+  const headers = new Headers(res.headers);
+  headers.set("Cache-Control", "private, no-store");
+  const existingVary = headers.get("Vary");
+  if (!existingVary) {
+    headers.set("Vary", "Cookie");
+  } else if (
+    !existingVary
+      .split(",")
+      .map((token) => token.trim().toLowerCase())
+      .includes("cookie")
+  ) {
+    headers.set("Vary", `${existingVary}, Cookie`);
+  }
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  });
 }
 
 /**
@@ -69,10 +95,10 @@ function enforceAuthRouteRateLimit(
 }
 
 export function GET(request: NextRequest) {
-  return withInFlightRequest(() => {
+  return withInFlightRequest(async () => {
     const limited = enforceAuthRouteRateLimit(request, "get");
-    if (limited) return Promise.resolve(limited);
-    return handlers.GET(request);
+    if (limited) return limited;
+    return withAuthResponseHeaders(await handlers.GET(request));
   }).catch((error: unknown) => {
     if (error instanceof ShutdownAdmissionClosedError) {
       return rejectAuthBody(503, "Service shutting down");
@@ -118,7 +144,7 @@ export function POST(request: NextRequest) {
       });
     }
 
-    return handlers.POST(guarded);
+    return withAuthResponseHeaders(await handlers.POST(guarded));
   }).catch((error: unknown) => {
     if (error instanceof ShutdownAdmissionClosedError) {
       return rejectAuthBody(503, "Service shutting down");

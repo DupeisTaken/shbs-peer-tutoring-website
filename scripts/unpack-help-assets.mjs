@@ -251,13 +251,55 @@ async function downloadReleaseViaHttps({
   return { status: "downloaded" };
 }
 
-function extractAndVerifyStaging({ stagingDir, rootDir, tag, exec }) {
+export function verifyArchiveAttestation({
+  archivePath,
+  repo,
+  exec = defaultExec,
+}) {
+  const validatedRepo = validateRepositoryName(repo);
+  exec("gh", [
+    "attestation",
+    "verify",
+    archivePath,
+    "--repo",
+    validatedRepo,
+    "--signer-workflow",
+    `${validatedRepo}/.github/workflows/help-assets.yml`,
+  ]);
+  return true;
+}
+
+function isAttestationVerificationEnabled(env, verifyAttestation) {
+  if (typeof verifyAttestation === "boolean") return verifyAttestation;
+  const raw = env?.HELP_ASSETS_VERIFY_ATTESTATION?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+function extractAndVerifyStaging({
+  stagingDir,
+  rootDir,
+  tag,
+  repo,
+  exec,
+  verifyAttestation = false,
+}) {
   const archivePath = path.join(stagingDir, ARCHIVE_NAME);
   const checksumPath = path.join(stagingDir, CHECKSUM_NAME);
   const sha = verifyArchiveChecksum(
     readFileSync(archivePath),
     readFileSync(checksumPath, "utf8"),
   );
+  let attestationVerified = false;
+  if (verifyAttestation) {
+    try {
+      verifyArchiveAttestation({ archivePath, repo, exec });
+      attestationVerified = true;
+    } catch (error) {
+      throw new Error(
+        `Baked help archive attestation verification failed for ${repo}@${tag}: ${error?.stderr || error?.message || String(error)}`,
+      );
+    }
+  }
   const tarExecOpts = { env: { ...process.env, LC_ALL: "C" } };
   const verboseListing = exec("tar", ["-tvzf", archivePath], tarExecOpts);
   const plainListing = exec("tar", ["-tzf", archivePath], tarExecOpts);
@@ -267,7 +309,12 @@ function extractAndVerifyStaging({ stagingDir, rootDir, tag, exec }) {
   console.log(
     `Unpacked ${count} verified baked help screenshots from release '${tag}' (${sha.slice(0, 12)}).`,
   );
-  return { status: "unpacked", count, sha };
+  return {
+    status: "unpacked",
+    count,
+    sha,
+    ...(attestationVerified ? { attestationVerified: true } : {}),
+  };
 }
 
 export function unpackHelpAssets({
@@ -275,9 +322,14 @@ export function unpackHelpAssets({
   rootDir = process.cwd(),
   exec = defaultExec,
   repo: explicitRepo,
+  verifyAttestation,
 } = {}) {
   const repo = explicitRepo?.trim() || env.GITHUB_REPOSITORY?.trim();
   const tag = env.HELP_ASSETS_RELEASE_TAG?.trim() || DEFAULT_RELEASE_TAG;
+  const requireAttestation = isAttestationVerificationEnabled(
+    env,
+    verifyAttestation,
+  );
   if (!repo) {
     console.log(
       "GITHUB_REPOSITORY is unset; skipping baked help-assets release download.",
@@ -313,7 +365,14 @@ export function unpackHelpAssets({
       "--dir",
       stagingDir,
     ]);
-    return extractAndVerifyStaging({ stagingDir, rootDir, tag, exec });
+    return extractAndVerifyStaging({
+      stagingDir,
+      rootDir,
+      tag,
+      repo,
+      exec,
+      verifyAttestation: requireAttestation,
+    });
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
   }
@@ -327,9 +386,14 @@ export async function unpackHelpAssetsWithFallback({
   exec = defaultExec,
   fetchImpl = globalThis.fetch,
   repo: explicitRepo,
+  verifyAttestation,
 } = {}) {
   const repo = explicitRepo?.trim() || env.GITHUB_REPOSITORY?.trim();
   const tag = env.HELP_ASSETS_RELEASE_TAG?.trim() || DEFAULT_RELEASE_TAG;
+  const requireAttestation = isAttestationVerificationEnabled(
+    env,
+    verifyAttestation,
+  );
   if (!repo) {
     console.log(
       "GITHUB_REPOSITORY is unset; skipping baked help-assets release download.",
@@ -339,7 +403,13 @@ export async function unpackHelpAssetsWithFallback({
   validateRepositoryName(repo);
 
   try {
-    return unpackHelpAssets({ env, rootDir, exec, repo });
+    return unpackHelpAssets({
+      env,
+      rootDir,
+      exec,
+      repo,
+      verifyAttestation: requireAttestation,
+    });
   } catch (error) {
     if (!isGhUnavailableOrUnauthenticated(error)) {
       throw error;
@@ -360,7 +430,14 @@ export async function unpackHelpAssetsWithFallback({
       );
       return { status: "missing-release", count: 0 };
     }
-    return extractAndVerifyStaging({ stagingDir, rootDir, tag, exec });
+    return extractAndVerifyStaging({
+      stagingDir,
+      rootDir,
+      tag,
+      repo,
+      exec,
+      verifyAttestation: requireAttestation,
+    });
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
   }
@@ -378,5 +455,8 @@ if (
       : args.includes("--default-repo")
         ? DEFAULT_REPOSITORY
         : undefined;
-  await unpackHelpAssetsWithFallback({ repo });
+  const verifyAttestation = args.includes("--verify-attestation")
+    ? true
+    : undefined;
+  await unpackHelpAssetsWithFallback({ repo, verifyAttestation });
 }
