@@ -369,7 +369,10 @@ describe("DynamicChunkBoundary & DynamicLoadingStatus", () => {
           }, [onReady]);
           if (!portalTarget) return null;
           return createPortal(
-            <input data-testid={`input-${targetId}`} autoFocus />,
+            <input
+              data-testid={`input-${targetId}`}
+              ref={(el) => el?.focus()}
+            />,
             portalTarget,
           );
         },

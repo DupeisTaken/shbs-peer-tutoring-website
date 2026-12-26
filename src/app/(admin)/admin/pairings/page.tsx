@@ -80,6 +80,7 @@ import { CreationRiskDialog } from "~/app/_components/creation-risk-dialog";
 import {
   buildPersonSearchTerms,
   matchesNormalizedSearchTerms,
+  matchesPersonSearch,
   normalizeSearchText,
 } from "~/lib/person-search";
 import { StatePanel } from "~/app/_components/ui/patterns";
@@ -743,12 +744,16 @@ export default function PairingsPage() {
   // Filter and sort complete reservation units so a saved group's members stay
   // together, including when only one member needs a room or carries a deep link.
   const deferredPairingSearch = useDeferredValue(pairingSearch);
+  // Never defer notification arrival reveals; only defer interactive search typing.
+  const effectivePairingSearch = arrival
+    ? pairingSearch
+    : deferredPairingSearch;
   const entries = useMemo<PairingTableEntry[]>(() => {
     const rosterKey = (p: PairingRow) =>
       JSON.stringify(
         [...new Set(p.tutees.map((student) => student.tuteeId))].sort(),
       );
-    const needle = deferredPairingSearch.trim();
+    const needle = effectivePairingSearch.trim();
     return planEntries
       .map((entry) => {
         const primary = pairingsById.get(entry.primary.id)!;
@@ -793,7 +798,7 @@ export default function PairingsPage() {
             ),
         );
       });
-  }, [planEntries, pairingsById, pairingFilter, deferredPairingSearch]);
+  }, [planEntries, pairingsById, pairingFilter, effectivePairingSearch]);
   const sortedEntries = useMemo(() => {
     if (sort.dir === "none") return entries;
     const entrySortValue = (entry: PairingTableEntry): string | number => {

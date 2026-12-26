@@ -769,7 +769,7 @@ const RequestCard = memo(function RequestCard({
                         <LegacyChoiceAssignment
                           course={p.course}
                           filled={filled}
-                          tutors={activeTutors}
+                          tutors={tutors}
                           value={filled ? (picks[p.course!.name] ?? "") : ""}
                           assignPending={assign.isPending}
                           matchingContext={readOnly ? undefined : matchingContext}

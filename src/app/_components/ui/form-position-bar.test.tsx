@@ -985,7 +985,7 @@ it("tracks #admin-content pane scroll, pane invalid-label clearance, and ResizeO
   expect(document.activeElement).toBe(document.getElementById("admin-input"));
 });
 
-it("renders a compact <xl error summary bar post-attempt without stealing focus and jumps on click", () => {
+it("renders a compact <xl error summary bar post-attempt without stealing focus and jumps on click", async () => {
   const { container, rerender } = render(
     <Harness identityInvalid={false} agreementInvalid={false} />,
   );
@@ -997,7 +997,9 @@ it("renders a compact <xl error summary bar post-attempt without stealing focus 
   expect(document.activeElement).toBe(subjectsInput);
 
   rerender(<Harness identityInvalid agreementInvalid />);
-  fireEvent.scroll(window);
+  await act(async () => {
+    await Promise.resolve();
+  });
   flushFrames();
 
   const summary = container.querySelector<HTMLElement>(

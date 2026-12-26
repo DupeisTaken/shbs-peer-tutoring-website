@@ -532,12 +532,18 @@ export default function UsersPage() {
     [filtersKey],
   );
   const search = view.search;
-  const setSearch = (search: string) =>
-    setView((previous) => ({ ...previous, search }));
-  const updateFilters = (next: UserFilters) =>
-    setView((previous) =>
-      userDirectoryView(normalizeUserFilters(next), previous.search),
-    );
+  const setSearch = useCallback(
+    (nextSearch: string) =>
+      setView((previous) => ({ ...previous, search: nextSearch })),
+    [setView],
+  );
+  const updateFilters = useCallback(
+    (next: UserFilters) =>
+      setView((previous) =>
+        userDirectoryView(normalizeUserFilters(next), previous.search),
+      ),
+    [setView],
+  );
   useSessionPageScroll({
     id: "users-v1",
     scope: JSON.stringify({ ...view, sort: [sort.key, sort.dir] }),
@@ -1717,7 +1723,15 @@ export default function UsersPage() {
         hasLinkedTutor={Boolean(linkedTutor)}
         hasQuery={deferredSearch.trim().length > 0}
         hasClearableFilters={
-          deferredSearch.trim().length > 0 || hasActiveFilters
+          deferredSearch.trim().length > 0 ||
+          filters.role.include.length > 0 ||
+          filters.role.exclude.length > 0 ||
+          filters.status.include.length > 0 ||
+          filters.status.exclude.length > 0 ||
+          filters.account.include.length > 0 ||
+          filters.account.exclude.length > 0 ||
+          filters.showUnverified ||
+          filters.showPastTutors
         }
         sort={stableSort}
         readOnly={readOnly}

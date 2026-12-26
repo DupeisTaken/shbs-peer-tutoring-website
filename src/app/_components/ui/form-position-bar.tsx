@@ -612,7 +612,14 @@ export function FormPositionBar({
       ) {
         mutationObserver.observe(ancestor, {
           attributes: true,
-          attributeFilter: ["hidden", "disabled", "inert"],
+          attributeFilter: [
+            "hidden",
+            "disabled",
+            "inert",
+            "open",
+            "style",
+            "class",
+          ],
         });
       }
     }
