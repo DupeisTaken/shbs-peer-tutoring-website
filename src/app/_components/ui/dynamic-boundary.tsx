@@ -69,21 +69,41 @@ function renderInDynamicTarget(
   return node;
 }
 
-function useSafeTranslation(
+function resolveKey(
+  translator: Translator | null,
   namespace: string,
   key: string,
   fallback: string,
 ): string {
+  if (!translator) return fallback;
   try {
-    if (typeof nextIntl.useTranslations !== "function") return fallback;
-    const t = nextIntl.useTranslations(namespace) as Translator;
-    if (typeof t.has === "function" && !t.has(key)) return fallback;
-    const value = t(key);
+    if (typeof translator.has === "function" && !translator.has(key)) {
+      return fallback;
+    }
+    const value = translator(key);
     return value && value !== key && value !== `${namespace}.${key}`
       ? value
       : fallback;
   } catch {
     return fallback;
+  }
+}
+
+function useSafeCommonTranslations(): Translator | null {
+  try {
+    if (typeof nextIntl.useTranslations !== "function") return null;
+    return nextIntl.useTranslations("common") as Translator;
+  } catch {
+    return null;
+  }
+}
+
+function useSafeUiPatternsTranslations(): Translator | null {
+  try {
+    if (typeof nextIntl.useTranslations !== "function") return null;
+    return nextIntl.useTranslations("uiPatterns") as Translator;
+  } catch {
+    return null;
   }
 }
 
@@ -106,14 +126,17 @@ export function DynamicLoadingStatus({
   className = "muted text-sm",
 }: DynamicLoadingStatusProps = {}) {
   const portalConfig = useContext(DynamicLoadingTargetContext);
-  const loadingLabel = useSafeTranslation("common", "loading", "Loading...");
-  const errorLabel = useSafeTranslation(
+  const common = useSafeCommonTranslations();
+  const uiPatterns = useSafeUiPatternsTranslations();
+  const loadingLabel = resolveKey(common, "common", "loading", "Loading...");
+  const errorLabel = resolveKey(
+    uiPatterns,
     "uiPatterns",
     "loadFailed",
     "Unable to load this section.",
   );
-  const retryLabel = useSafeTranslation("uiPatterns", "retry", "Retry");
-  const closeLabel = useSafeTranslation("common", "close", "Close");
+  const retryLabel = resolveKey(uiPatterns, "uiPatterns", "retry", "Retry");
+  const closeLabel = resolveKey(common, "common", "close", "Close");
   const effectiveOnClose = onClose ?? portalConfig.onClose;
 
   const content = error ? (
@@ -275,13 +298,16 @@ export function DynamicChunkBoundary<TComponent>({
   portalTarget?: Element | null;
   requirePortal?: boolean;
 }) {
-  const errorLabel = useSafeTranslation(
+  const common = useSafeCommonTranslations();
+  const uiPatterns = useSafeUiPatternsTranslations();
+  const errorLabel = resolveKey(
+    uiPatterns,
     "uiPatterns",
     "loadFailed",
     "Unable to load this section.",
   );
-  const retryLabel = useSafeTranslation("uiPatterns", "retry", "Retry");
-  const closeLabel = useSafeTranslation("common", "close", "Close");
+  const retryLabel = resolveKey(uiPatterns, "uiPatterns", "retry", "Retry");
+  const closeLabel = resolveKey(common, "common", "close", "Close");
   const portalConfig = useMemo<DynamicPortalConfig>(
     () => ({ target: portalTarget, requirePortal, onClose }),
     [portalTarget, requirePortal, onClose],
