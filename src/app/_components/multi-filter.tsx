@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { DetailsAutoClose } from "~/app/_components/details-auto-close";
 import { ChevronDownIcon } from "~/app/_components/icons";
+import { ScrollCueContainer } from "~/app/_components/ui/scroll-cue-container";
 import { useClampedPopover } from "~/app/_components/use-clamped-popover";
 import type { Selection } from "~/lib/user-filters";
 
@@ -220,7 +221,12 @@ export function MultiFilter({
 
         <fieldset disabled={disabled} className="min-w-0">
           <legend className="sr-only">{label}</legend>
-          <div className="scrollbar-hidden max-h-[min(18rem,calc(100dvh-14rem))] space-y-0.5 overflow-y-auto overscroll-contain p-1.5">
+          <ScrollCueContainer
+            fadeSize="sm"
+            railEndClassName="end-0.5"
+            syncKey={`${open}:${options.length}`}
+            scrollClassName="max-h-[min(18rem,calc(100dvh-14rem))] space-y-0.5 scroll-pt-6 scroll-pb-7 p-1.5"
+          >
             {options.map((option) => {
               const checked = selectedValues.includes(option.value);
               return (
@@ -286,7 +292,7 @@ export function MultiFilter({
                 </label>
               );
             })}
-          </div>
+          </ScrollCueContainer>
         </fieldset>
 
         {activeCount > 0 && (

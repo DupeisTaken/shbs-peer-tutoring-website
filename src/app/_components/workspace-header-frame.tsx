@@ -143,14 +143,38 @@ function revealWorkspaceFocus(header: HTMLElement, target: HTMLElement) {
   for (const owner of owners) {
     const pane = owner instanceof HTMLElement ? owner : null;
     const paneBox = pane?.getBoundingClientRect();
-    const visibleTop =
-      Math.max(headerBottom, paneBox ? paneBox.top + pane!.clientTop : 0) +
-      focusGap;
-    const visibleBottom =
-      Math.min(
-        window.innerHeight,
-        paneBox ? paneBox.top + pane!.clientTop + pane!.clientHeight : Infinity,
-      ) - focusGap;
+    const paneStyle = pane ? getComputedStyle(pane) : null;
+    const parseScrollPadding = (raw: string | undefined) => {
+      if (!raw) return 0;
+      const trimmed = raw.trim();
+      const value = Number.parseFloat(trimmed);
+      if (!Number.isFinite(value) || value <= 0) return 0;
+      if (trimmed.endsWith("px")) return value;
+      if (trimmed.endsWith("rem")) {
+        const rootFontSize =
+          Number.parseFloat(getComputedStyle(document.documentElement).fontSize) ||
+          16;
+        return value * rootFontSize;
+      }
+      return 0;
+    };
+    const topClearance = Math.max(
+      focusGap,
+      parseScrollPadding(paneStyle?.scrollPaddingTop),
+    );
+    const bottomClearance = Math.max(
+      focusGap,
+      parseScrollPadding(paneStyle?.scrollPaddingBottom),
+    );
+    const paneTop = paneBox ? paneBox.top + pane!.clientTop : 0;
+    const visibleTop = Math.max(
+      headerBottom + focusGap,
+      paneBox ? paneTop + topClearance : 0,
+    );
+    const visibleBottom = Math.min(
+      window.innerHeight - focusGap,
+      paneBox ? paneTop + pane!.clientHeight - bottomClearance : Infinity,
+    );
     // An inner pane entirely behind the header cannot reveal itself; its outer
     // owner must move the pane. Desktop management panes already begin below it.
     if (visibleBottom <= visibleTop) continue;
@@ -291,12 +315,17 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
     const contentObserver =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => {
-            syncScrollProgress.current();
-          });
-    const observeAdminChildren = (pane: HTMLElement) => {
+        : new ResizeObserver(scheduleSync);
+    const syncObservedAdminChildren = (pane: HTMLElement) => {
       if (!contentObserver) return;
-      for (const child of Array.from(pane.children)) {
+      const currentChildren = new Set(Array.from(pane.children));
+      for (const child of Array.from(observedChildren)) {
+        if (!currentChildren.has(child)) {
+          contentObserver.unobserve(child);
+          observedChildren.delete(child);
+        }
+      }
+      for (const child of currentChildren) {
         if (!observedChildren.has(child)) {
           observedChildren.add(child);
           contentObserver.observe(child);
@@ -307,11 +336,11 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
     const adminPane = document.getElementById("admin-content");
     if (adminPane) {
       contentObserver?.observe(adminPane);
-      observeAdminChildren(adminPane);
+      syncObservedAdminChildren(adminPane);
       if (typeof MutationObserver !== "undefined") {
         childObserver = new MutationObserver(() => {
-          observeAdminChildren(adminPane);
-          syncScrollProgress.current();
+          syncObservedAdminChildren(adminPane);
+          scheduleSync();
         });
         childObserver.observe(adminPane, { childList: true });
       }
@@ -323,6 +352,7 @@ export function WorkspaceHeaderFrame({ children }: { children: ReactNode }) {
       window.removeEventListener("scroll", scheduleSync);
       document.removeEventListener("scroll", onPaneScroll, { capture: true });
       contentObserver?.disconnect();
+      observedChildren.clear();
       childObserver?.disconnect();
       if (scrollFrame !== null) cancelAnimationFrame(scrollFrame);
     };

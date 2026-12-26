@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -13,7 +14,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getCachedTailwindCompiler } from "~/test/tailwind-compiler";
 import en from "../../../messages/en.json";
 import zh from "../../../messages/zh.json";
-import { ProfileDialog } from "./profile-dialog";
+import { DialogHeaderProgress, ProfileDialog } from "./profile-dialog";
 import { useDialogPending } from "./ui/modal";
 import { SummaryTable, TableActions, TableDetails } from "./ui/summary-table";
 
@@ -523,4 +524,194 @@ it("keeps focus inside the parent when a completed review leaves its opener disa
   expect(document.activeElement).toBe(
     screen.getByRole("dialog", { name: "Parent editor" }),
   );
+});
+
+it("shows a resting overflow cue in DialogHeaderProgress and ScrollCueContainer when tall, hides when short, and tracks scrolling to 100%", async () => {
+  vi.useFakeTimers();
+  try {
+    let resizeCallbacks: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+        constructor(cb: () => void) {
+          resizeCallbacks.push(cb);
+        }
+      },
+    );
+
+    render(
+      <NextIntlClientProvider locale="en" messages={en}>
+        <ProfileDialog title="Long Profile Editor" onClose={vi.fn()}>
+          <div style={{ height: 1200 }}>Long profile body</div>
+        </ProfileDialog>
+      </NextIntlClientProvider>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const dialog = screen.getByRole("dialog", { name: "Long Profile Editor" });
+    const scroller = dialog.querySelector<HTMLElement>(
+      "[data-scroll-viewport]",
+    )!;
+    const track = dialog.querySelector<HTMLElement>(
+      "[data-dialog-scroll-progress]",
+    )!;
+    const bar = dialog.querySelector<HTMLElement>("[data-dialog-scroll-bar]")!;
+    const bottomFade = dialog.querySelector<HTMLElement>(
+      '[data-scroll-fade="bottom"]',
+    )!;
+    const rail = dialog.querySelector<HTMLElement>("[data-scroll-rail]")!;
+
+    // 1. Short dialog (no overflow): header progress, bottom fade, and rail stay hidden.
+    let scrollHeight = 400;
+    Object.defineProperties(scroller, {
+      scrollHeight: { get: () => scrollHeight, configurable: true },
+      clientHeight: { value: 400, configurable: true },
+      scrollTop: { value: 0, writable: true, configurable: true },
+    });
+    act(() => {
+      resizeCallbacks.forEach((cb) => cb());
+      vi.advanceTimersByTime(20);
+    });
+    expect(track.dataset.overflow).toBe("false");
+    expect(track.style.opacity).toBe("0");
+    expect(bar.style.transform).toBe("scaleX(0)");
+    expect(bottomFade.className).toContain("opacity-0");
+    expect(rail.dataset.overflow).toBe("false");
+
+    // 2. Overflowing dialog at rest (scrollTop = 0): DialogHeaderProgress shows proportional resting cue immediately.
+    scrollHeight = 1200;
+    act(() => {
+      resizeCallbacks.forEach((cb) => cb());
+      vi.advanceTimersByTime(20);
+    });
+    expect(track.dataset.overflow).toBe("true");
+    expect(track.style.opacity).toBe("1");
+    expect(track.dataset.progress).toBe("33");
+    expect(bar.style.transform).toBe("scaleX(0.3333)");
+    expect(bottomFade.className).toContain("opacity-100");
+    expect(rail.dataset.overflow).toBe("true");
+
+    // 3. Mid-scroll advances reading depth smoothly.
+    scroller.scrollTop = 400;
+    fireEvent.scroll(scroller);
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(track.dataset.progress).toBe("67");
+    expect(bar.style.transform).toBe("scaleX(0.6667)");
+    expect(bottomFade.className).toContain("opacity-100");
+
+    // 4. Bottom of dialog reaches 100% and dismisses bottom fade.
+    scroller.scrollTop = 800;
+    fireEvent.scroll(scroller);
+    act(() => {
+      vi.advanceTimersByTime(20);
+    });
+    expect(track.dataset.progress).toBe("100");
+    expect(bar.style.transform).toBe("scaleX(1.0000)");
+    expect(bottomFade.className).toContain("opacity-0");
+
+    // Guard against Tailwind v4 `scale-x-0` (which emits individual `scale: 0%`
+    // and would multiplicatively zero out imperative `bar.style.transform`).
+    expect(bar.className).not.toMatch(/\bscale-x-0\b/);
+    const compiler = await getCachedTailwindCompiler("@tailwind utilities;");
+    const compiledBarCss = compiler.build([...bar.classList]);
+    expect(compiledBarCss).not.toMatch(/\bscale\s*:\s*[^;]*0%/);
+
+    // 5. Contracting back to non-overflowing hides the hairline again.
+    scrollHeight = 400;
+    scroller.scrollTop = 0;
+    act(() => {
+      resizeCallbacks.forEach((cb) => cb());
+      vi.advanceTimersByTime(20);
+    });
+    expect(track.dataset.overflow).toBe("false");
+    expect(track.style.opacity).toBe("0");
+    expect(bar.style.transform).toBe("scaleX(0)");
+    resizeCallbacks = [];
+  } finally {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("works standalone inside a dialog, clamps extreme ratios/0px clientHeight, and cancels pending rAF on open/unmount", async () => {
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 1;
+  vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+    const id = nextFrame++;
+    frames.set(id, cb);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    frames.delete(id);
+  });
+
+  try {
+    const { container, unmount } = render(
+      <dialog>
+        <div className="relative">
+          <DialogHeaderProgress />
+        </div>
+      </dialog>,
+    );
+    const dialog = container.querySelector("dialog")!;
+    const track = container.querySelector<HTMLElement>(
+      "[data-dialog-scroll-progress]",
+    )!;
+    const bar = container.querySelector<HTMLElement>("[data-dialog-scroll-bar]")!;
+
+    let scrollHeight = 10000;
+    let clientHeight = 0;
+    Object.defineProperties(dialog, {
+      scrollHeight: { get: () => scrollHeight, configurable: true },
+      clientHeight: { get: () => clientHeight, configurable: true },
+      scrollTop: { value: 0, writable: true, configurable: true },
+    });
+
+    // 0px clientHeight stays hidden even when scrollHeight > 2.
+    fireEvent(window, new Event("resize"));
+    expect(frames.size).toBe(1);
+    act(() => {
+      for (const cb of [...frames.values()]) cb(0);
+      frames.clear();
+    });
+    expect(track.dataset.overflow).toBe("false");
+    expect(track.style.opacity).toBe("0");
+
+    // Ultra-long dialog clamps resting ratio to MIN_RESTING_RATIO (0.08).
+    clientHeight = 400;
+    fireEvent(window, new Event("resize"));
+    expect(frames.size).toBe(1);
+    // dialogOpenObserver cancels any queued frame and syncs synchronously.
+    await act(async () => {
+      dialog.setAttribute("open", "");
+      await Promise.resolve();
+    });
+    expect(frames.size).toBe(0);
+    expect(track.dataset.overflow).toBe("true");
+    expect(bar.style.transform).toBe("scaleX(0.0800)");
+
+    // Barely-overflowing dialog clamps unfinished ratio to MAX_UNFINISHED_RATIO (0.96).
+    scrollHeight = 406;
+    fireEvent(window, new Event("resize"));
+    act(() => {
+      for (const cb of [...frames.values()]) cb(0);
+      frames.clear();
+    });
+    expect(bar.style.transform).toBe("scaleX(0.9600)");
+
+    // Unmounting cancels any pending rAF cleanly.
+    fireEvent(window, new Event("resize"));
+    expect(frames.size).toBe(1);
+    unmount();
+    expect(frames.size).toBe(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
