@@ -159,8 +159,7 @@ export function SharedBlockedPeriodsCard({
         !readOnly &&
         (() => {
           const bulkTimeInvalid =
-            bulkAttempted &&
-            !isValidTimeRange(bulkDraft.start, bulkDraft.end);
+            bulkAttempted && !isValidTimeRange(bulkDraft.start, bulkDraft.end);
           const bulkTimeErrorId = `${regionId}-bulk-time-error`;
           return (
             <div className="border-t border-slate-200 bg-slate-50 p-4 sm:p-5">
@@ -213,213 +212,238 @@ export function SharedBlockedPeriodsCard({
                   <legend className="sr-only">
                     {bulkDraft.ids ? t("bulkEditTitle") : t("bulkAddTitle")}
                   </legend>
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-slate-800">
-                    {t("bulkAddRoomsLabel")}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
-                      onClick={() =>
-                        setBulkDraft({
-                          ...bulkDraft,
-                          roomIds: rooms.map((room) => room.id),
-                        })
-                      }
-                    >
-                      {t("selectAllRooms")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn-ghost btn-sm ${COMPACT_CLASS}`}
-                      onClick={() =>
-                        setBulkDraft({ ...bulkDraft, roomIds: [] })
-                      }
-                    >
-                      {t("clearRooms")}
-                    </button>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-slate-800">
+                        {t("bulkAddRoomsLabel")}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
+                          onClick={() =>
+                            setBulkDraft({
+                              ...bulkDraft,
+                              roomIds: rooms.map((room) => room.id),
+                            })
+                          }
+                        >
+                          {t("selectAllRooms")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-ghost btn-sm ${COMPACT_CLASS}`}
+                          onClick={() =>
+                            setBulkDraft({ ...bulkDraft, roomIds: [] })
+                          }
+                        >
+                          {t("clearRooms")}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {rooms.map((room) => {
+                        const checked = bulkDraft.roomIds.includes(room.id);
+                        return (
+                          <label
+                            key={room.id}
+                            className={`flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-md border px-3 py-1.5 text-sm lg:min-h-8 ${
+                              checked
+                                ? "border-accent-400 bg-accent-50 text-slate-900"
+                                : "border-slate-200 bg-white text-slate-700"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="shrink-0"
+                              checked={checked}
+                              onChange={(event) => {
+                                const next = event.target.checked
+                                  ? [
+                                      ...new Set([
+                                        ...bulkDraft.roomIds,
+                                        room.id,
+                                      ]),
+                                    ]
+                                  : bulkDraft.roomIds.filter(
+                                      (id) => id !== room.id,
+                                    );
+                                setBulkDraft({ ...bulkDraft, roomIds: next });
+                              }}
+                            />
+                            <span className="min-w-0 [overflow-wrap:anywhere]">
+                              {room.name}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {rooms.map((room) => {
-                    const checked = bulkDraft.roomIds.includes(room.id);
-                    return (
-                      <label
-                        key={room.id}
-                        className={`flex min-h-11 items-center gap-2 rounded-md border px-3 py-1.5 text-sm lg:min-h-8 ${
-                          checked
-                            ? "border-accent-400 bg-accent-50 text-slate-900"
-                            : "border-slate-200 bg-white text-slate-700"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(event) => {
-                            const next = event.target.checked
-                              ? [...new Set([...bulkDraft.roomIds, room.id])]
-                              : bulkDraft.roomIds.filter(
-                                  (id) => id !== room.id,
-                                );
-                            setBulkDraft({ ...bulkDraft, roomIds: next });
-                          }}
-                        />
-                        <span>{room.name}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
 
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium text-slate-800">
-                    {t("bulkAddDaysLabel")}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
-                      onClick={() =>
-                        setBulkDraft({
-                          ...bulkDraft,
-                          daysOfWeek: [1, 2, 3, 4],
-                        })
-                      }
-                    >
-                      {t("weekdaysMonThu")}
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
-                      onClick={() =>
-                        setBulkDraft({
-                          ...bulkDraft,
-                          daysOfWeek: [1, 2, 3, 4, 5],
-                        })
-                      }
-                    >
-                      {t("weekdaysMonFri")}
-                    </button>
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-slate-800">
+                        {t("bulkAddDaysLabel")}
+                      </span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
+                          onClick={() =>
+                            setBulkDraft({
+                              ...bulkDraft,
+                              daysOfWeek: [1, 2, 3, 4],
+                            })
+                          }
+                        >
+                          {t("weekdaysMonThu")}
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn-secondary btn-sm ${COMPACT_CLASS}`}
+                          onClick={() =>
+                            setBulkDraft({
+                              ...bulkDraft,
+                              daysOfWeek: [1, 2, 3, 4, 5],
+                            })
+                          }
+                        >
+                          {t("weekdaysMonFri")}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {WEEKDAYS.map((day) => {
+                        const checked = bulkDraft.daysOfWeek.includes(day);
+                        return (
+                          <label
+                            key={day}
+                            className={`flex min-h-11 items-center gap-2 rounded-md border px-3 py-1.5 text-sm lg:min-h-8 ${
+                              checked
+                                ? "border-accent-400 bg-accent-50 text-slate-900"
+                                : "border-slate-200 bg-white text-slate-700"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="shrink-0"
+                              checked={checked}
+                              onChange={(event) => {
+                                const next = event.target.checked
+                                  ? [...new Set([...bulkDraft.daysOfWeek, day])]
+                                  : bulkDraft.daysOfWeek.filter(
+                                      (d) => d !== day,
+                                    );
+                                setBulkDraft({
+                                  ...bulkDraft,
+                                  daysOfWeek: next,
+                                });
+                              }}
+                            />
+                            <span>{shortDay(day)}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {WEEKDAYS.map((day) => {
-                    const checked = bulkDraft.daysOfWeek.includes(day);
-                    return (
-                      <label
-                        key={day}
-                        className={`flex min-h-11 items-center gap-2 rounded-md border px-3 py-1.5 text-sm lg:min-h-8 ${
-                          checked
-                            ? "border-accent-400 bg-accent-50 text-slate-900"
-                            : "border-slate-200 bg-white text-slate-700"
-                        }`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(event) => {
-                            const next = event.target.checked
-                              ? [...new Set([...bulkDraft.daysOfWeek, day])]
-                              : bulkDraft.daysOfWeek.filter((d) => d !== day);
-                            setBulkDraft({ ...bulkDraft, daysOfWeek: next });
-                          }}
-                        />
-                        <span>{shortDay(day)}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
 
-              <div className="grid min-w-0 gap-3 sm:grid-cols-3">
-                <label className="min-w-0 text-sm font-medium">
-                  {t("start")}
-                  <input
-                    required
-                    type="time"
-                    value={bulkDraft.start}
-                    aria-invalid={bulkTimeInvalid || undefined}
-                    onChange={(event) =>
-                      setBulkDraft({ ...bulkDraft, start: event.target.value })
-                    }
-                    className={`input mt-1 ${CONTROL_CLASS}`}
-                  />
-                </label>
-                <div className="min-w-0">
-                  <label className="block min-w-0 text-sm font-medium">
-                    {t("end")}
-                    <input
-                      required
-                      type="text"
-                      value={bulkDraft.end}
-                      placeholder={timePlaceholder}
-                      aria-invalid={bulkTimeInvalid || undefined}
-                      aria-describedby={
-                        bulkTimeInvalid
-                          ? `${regionId}-bulk-time-help ${bulkTimeErrorId}`
-                          : `${regionId}-bulk-time-help`
-                      }
-                      onChange={(event) =>
-                        setBulkDraft({ ...bulkDraft, end: event.target.value })
-                      }
-                      className={`input mt-1 ${CONTROL_CLASS}`}
-                    />
-                  </label>
-                  <FieldError id={bulkTimeErrorId}>
-                    {bulkTimeInvalid
-                      ? validationText("invalidTimeRange")
-                      : null}
-                  </FieldError>
+                  <div className="grid min-w-0 gap-3 sm:grid-cols-3">
+                    <label className="min-w-0 text-sm font-medium">
+                      {t("start")}
+                      <input
+                        required
+                        type="time"
+                        value={bulkDraft.start}
+                        aria-invalid={bulkTimeInvalid || undefined}
+                        onChange={(event) =>
+                          setBulkDraft({
+                            ...bulkDraft,
+                            start: event.target.value,
+                          })
+                        }
+                        className={`input mt-1 ${CONTROL_CLASS}`}
+                      />
+                    </label>
+                    <div className="min-w-0">
+                      <label className="block min-w-0 text-sm font-medium">
+                        {t("end")}
+                        <input
+                          required
+                          type="text"
+                          value={bulkDraft.end}
+                          placeholder={timePlaceholder}
+                          aria-invalid={bulkTimeInvalid || undefined}
+                          aria-describedby={
+                            bulkTimeInvalid
+                              ? `${regionId}-bulk-time-help ${bulkTimeErrorId}`
+                              : `${regionId}-bulk-time-help`
+                          }
+                          onChange={(event) =>
+                            setBulkDraft({
+                              ...bulkDraft,
+                              end: event.target.value,
+                            })
+                          }
+                          className={`input mt-1 ${CONTROL_CLASS}`}
+                        />
+                      </label>
+                      <FieldError id={bulkTimeErrorId}>
+                        {bulkTimeInvalid
+                          ? validationText("invalidTimeRange")
+                          : null}
+                      </FieldError>
+                    </div>
+                    <label className="min-w-0 text-sm font-medium">
+                      {t("reasonLabel")}
+                      <input
+                        maxLength={200}
+                        value={bulkDraft.reason}
+                        onChange={(event) =>
+                          setBulkDraft({
+                            ...bulkDraft,
+                            reason: event.target.value,
+                          })
+                        }
+                        className={`input mt-1 ${CONTROL_CLASS}`}
+                      />
+                    </label>
+                  </div>
+                  <p
+                    id={`${regionId}-bulk-time-help`}
+                    className="text-sm text-slate-600"
+                  >
+                    {t("timeHelp")}
+                  </p>
+                </fieldset>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="submit"
+                    className={`btn-primary ${CONTROL_CLASS}`}
+                    disabled={busy}
+                  >
+                    {busy
+                      ? t("saving")
+                      : coordinator
+                        ? t("submitRequest")
+                        : t("bulkSavePeriod", {
+                            rooms: bulkDraft.roomIds.length,
+                          })}
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-secondary ${CONTROL_CLASS}`}
+                    disabled={busy}
+                    onClick={() => {
+                      resetBulkValidation();
+                      setBulkDraft(null);
+                      setFeedback(null);
+                    }}
+                  >
+                    {t("cancel")}
+                  </button>
                 </div>
-                <label className="min-w-0 text-sm font-medium">
-                  {t("reasonLabel")}
-                  <input
-                    maxLength={200}
-                    value={bulkDraft.reason}
-                    onChange={(event) =>
-                      setBulkDraft({ ...bulkDraft, reason: event.target.value })
-                    }
-                    className={`input mt-1 ${CONTROL_CLASS}`}
-                  />
-                </label>
-              </div>
-              <p
-                id={`${regionId}-bulk-time-help`}
-                className="text-sm text-slate-600"
-              >
-                {t("timeHelp")}
-              </p>
-            </fieldset>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                className={`btn-primary ${CONTROL_CLASS}`}
-                disabled={busy}
-              >
-                {busy
-                  ? t("saving")
-                  : coordinator
-                    ? t("submitRequest")
-                    : t("bulkSavePeriod", { rooms: bulkDraft.roomIds.length })}
-              </button>
-              <button
-                type="button"
-                className={`btn-secondary ${CONTROL_CLASS}`}
-                disabled={busy}
-                onClick={() => {
-                  resetBulkValidation();
-                  setBulkDraft(null);
-                  setFeedback(null);
-                }}
-              >
-                {t("cancel")}
-              </button>
+              </form>
             </div>
-          </form>
-        </div>
           );
         })()}
 
@@ -449,7 +473,7 @@ export function SharedBlockedPeriodsCard({
                         {schedule}
                       </p>
                       {!rule.allRooms && (
-                        <p className="text-xs text-slate-600">
+                        <p className="text-xs [overflow-wrap:anywhere] text-slate-600">
                           {rule.roomNames.join(", ")}
                         </p>
                       )}
@@ -491,7 +515,9 @@ export function SharedBlockedPeriodsCard({
                         <button
                           type="button"
                           className={`btn-danger btn-sm ${COMPACT_CLASS}`}
-                          disabled={busy || review.blocked(`shared:${rule.key}`)}
+                          disabled={
+                            busy || review.blocked(`shared:${rule.key}`)
+                          }
                           onClick={() =>
                             review.open({
                               key: `shared:${rule.key}`,

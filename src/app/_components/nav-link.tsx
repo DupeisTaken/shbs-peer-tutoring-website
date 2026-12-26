@@ -32,24 +32,26 @@ export function NavLink({
   const showBadge = badgeCount != null && badgeCount > 0;
 
   return (
-    <Link
-      href={href}
-      prefetch={false}
-      aria-current={active ? "page" : undefined}
-      aria-label={
-        showBadge && badgeLabel ? `${label} (${badgeLabel})` : undefined
-      }
-      className={`nav-link ${active ? "nav-link-active" : ""} ${className}`}
-    >
-      <span className="min-w-0 flex-1">{label}</span>
+    <div className="relative flex items-center">
+      <Link
+        href={href}
+        prefetch={false}
+        aria-current={active ? "page" : undefined}
+        aria-label={
+          showBadge && badgeLabel ? `${label} (${badgeLabel})` : undefined
+        }
+        className={`nav-link w-full ${showBadge ? "pe-12" : ""} ${active ? "nav-link-active" : ""} ${className}`}
+      >
+        <span className="min-w-0 flex-1">{label}</span>
+      </Link>
       {showBadge && (
         <span
           aria-hidden="true"
-          className="ml-auto shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-amber-900 tabular-nums"
+          className="pointer-events-none absolute end-3 shrink-0 rounded-full border border-transparent bg-amber-100 px-1.5 py-0.5 text-[11px] leading-none font-semibold text-amber-900 tabular-nums forced-colors:border-[CanvasText] forced-colors:bg-[Canvas] forced-colors:text-[CanvasText]"
         >
           {badgeCount > 99 ? "99+" : badgeCount}
         </span>
       )}
-    </Link>
+    </div>
   );
 }

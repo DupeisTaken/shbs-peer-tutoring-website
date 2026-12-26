@@ -68,7 +68,9 @@ export function RoomCard({
   const [feedback, setFeedback] = useState<Feedback>(null);
 
   const savedRestrict = room.restrictToAllowedSlots ?? false;
-  const savedAllowedIds = (room.allowedSlots ?? []).map((entry) => entry.slotId);
+  const savedAllowedIds = (room.allowedSlots ?? []).map(
+    (entry) => entry.slotId,
+  );
   const currentRestrict = availDraft?.restrictToAllowedSlots ?? savedRestrict;
   const currentAllowedIds = availDraft?.allowedSlotIds ?? savedAllowedIds;
   const availDirty =
@@ -171,8 +173,8 @@ export function RoomCard({
   return (
     <article className="card overflow-hidden p-0" aria-label={room.name}>
       <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
-        <div className="min-w-0 space-y-1">
-          <h2 className="text-lg font-semibold break-words text-slate-900">
+        <div className="max-w-full min-w-0 space-y-1">
+          <h2 className="text-lg font-semibold [overflow-wrap:anywhere] text-slate-900">
             {room.name}
           </h2>
           <p className="text-sm text-slate-600">

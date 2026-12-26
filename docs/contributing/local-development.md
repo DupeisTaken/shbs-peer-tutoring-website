@@ -296,12 +296,26 @@ SHBS_E2E_ADMIN_DATABASE_URL="postgresql://postgres:password@127.0.0.1:5432/postg
 ```
 
 - Playwright stays isolated in `.validation/e2e/playwright` (cloned from
-  `.github/help-playwright/`); never add Playwright to root `package.json`.
+  `.github/help-playwright/`); `axe-core` stays isolated in
+  `.validation/e2e/axe` (cloned from `scripts/e2e/axe/`); never add either to
+  root `package.json`.
 - `scripts/e2e/runner.mjs` refuses non-loopback hosts, query-string overrides,
-  and pre-existing databases, never inherits `.env`'s `DATABASE_URL`, saves
-  failure screenshots under `.validation/e2e/artifacts/`, and drops only the
-  database it created. Run harness safety unit tests with
+  and pre-existing databases, never inherits `.env`'s `DATABASE_URL`, enables
+  `SHBS_LOCK_DAG_ASSERT=1` by default on the owned server (failing the run if
+  any Lock-DAG violation is logged), supports `--filter=<substring>` and
+  `--skip-build`, saves failure screenshots under `.validation/e2e/artifacts/`,
+  and drops only the database it created. Run harness safety unit tests with
   `node --test scripts/e2e/e2e-harness.test.mjs`.
+- The expanded suite covers four modular tracks under `scripts/e2e/specs/` in
+  addition to the core multi-session scenarios (filterable via
+  `npm run test:e2e -- --filter=track1`..`track4`): multi-role auth/visibility
+  boundaries + `SchoolDeparture`/`mergedIntoId` + live SSE
+  (`auth-boundaries.test.mjs`), coordinator approval-replay parity + causal
+  recovery/undo (`approvals-recovery.test.mjs`), attendance/service-hours
+  contention + break-period & retired-slot handling
+  (`attendance-contention.test.mjs`), and worst-case EN/ZH desktop
+  (`1440px`)/mobile (`375px`) layout + WCAG 2.2 AA `axe-core` sweeps
+  (`visual-a11y-sweep.test.mjs`).
 - During Vitest runs, [lock-dag.ts](../../src/server/lock-dag.ts) automatically
   enforces partial-order advisory-lock monotonicity, sorted entity-family keys,
   shared-to-exclusive upgrade rejection, and non-overlapping lock acquisitions

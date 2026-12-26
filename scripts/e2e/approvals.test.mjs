@@ -72,9 +72,10 @@ export async function runApprovalsReplayScenario({
     const disposeExpectedRoomError = carolMon.allowExpectedConsoleError(
       (text) =>
         text.includes("admin.createRoom") &&
-        text.includes(
+        (text.includes(
           "Submitted for management approval. No live changes have been applied.",
-        ),
+        ) ||
+          text.includes("code: PRECONDITION_FAILED")),
       { maxMatches: 1 },
     );
     const [createResp] = await Promise.all([
@@ -167,9 +168,10 @@ export async function runApprovalsReplayScenario({
     await approveBtn.waitFor({ state: "detached", timeout: 10_000 });
 
     // Verify persisted room, terminal APPROVED state, exact reviewer, and review note.
-    const postRooms = await db.query(`SELECT id, name FROM "Room" WHERE name = $1`, [
-      roomName,
-    ]);
+    const postRooms = await db.query(
+      `SELECT id, name FROM "Room" WHERE name = $1`,
+      [roomName],
+    );
     assert.equal(
       postRooms.rowCount,
       1,

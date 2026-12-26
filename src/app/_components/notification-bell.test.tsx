@@ -47,9 +47,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("~/trpc/react", async () => {
   const { useContext } = await import("react");
-  const { QueryClient, QueryClientContext, useQuery } = await import(
-    "@tanstack/react-query"
-  );
+  const { QueryClient, QueryClientContext, useQuery } =
+    await import("@tanstack/react-query");
   const fallbackClient = new QueryClient();
   mocks.clearFallback = () => fallbackClient.clear();
   return {
@@ -147,7 +146,9 @@ vi.mock("~/trpc/react", async () => {
                 refetch: (...args: Parameters<typeof live.refetch>) => {
                   if (!input?.includeMuted && mocks.rejectUnreadRefetchOnce) {
                     mocks.rejectUnreadRefetchOnce = false;
-                    return Promise.reject(new Error("Simulated unread refetch rejection"));
+                    return Promise.reject(
+                      new Error("Simulated unread refetch rejection"),
+                    );
                   }
                   return live.refetch(...args);
                 },
@@ -272,26 +273,56 @@ afterEach(() => {
 });
 it("blocks writes when the total unread read fails and hides cached notices on its access denial", () => {
   mocks.totalError = { message: "Read failed" };
-  const wrap = () => <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai"><NotificationBell /></NextIntlClientProvider>;
+  const wrap = () => (
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>
+  );
   const view = render(wrap());
   openBell(view.container);
-  expect(screen.getByRole<HTMLButtonElement>("button", { name: en.components.notifications.markAllRead }).disabled).toBe(true);
+  expect(
+    screen.getByRole<HTMLButtonElement>("button", {
+      name: en.components.notifications.markAllRead,
+    }).disabled,
+  ).toBe(true);
   mocks.totalError = { message: "Denied", data: { code: "FORBIDDEN" } };
   view.rerender(wrap());
-  expect(screen.queryByText("Fiona Example submitted a tutor application.")).toBeNull();
-  expect(screen.queryByRole("button", { name: en.components.notifications.markAllRead })).toBeNull();
+  expect(
+    screen.queryByText("Fiona Example submitted a tutor application."),
+  ).toBeNull();
+  expect(
+    screen.queryByRole("button", {
+      name: en.components.notifications.markAllRead,
+    }),
+  ).toBeNull();
   expect(mocks.all).not.toHaveBeenCalled();
 });
 it("keeps mark-all available for muted unread notices older than the visible thirty and invalidates every count", async () => {
   mocks.count = 0;
   mocks.totalCount = 1;
-  mocks.list.mockReturnValue({ data: Array.from({ length: 30 }, (_, index) => ({
-    id: `read-${index}`, title: `Read notice ${index}`, event: null, context: null,
-    body: null, link: null, createdAt: new Date(), readAt: new Date(),
-  })) });
-  const { container } = render(<NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai"><NotificationBell /></NextIntlClientProvider>);
-  expect(container.querySelector("summary .bg-red-700")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: en.components.notifications.markAllRead }));
+  mocks.list.mockReturnValue({
+    data: Array.from({ length: 30 }, (_, index) => ({
+      id: `read-${index}`,
+      title: `Read notice ${index}`,
+      event: null,
+      context: null,
+      body: null,
+      link: null,
+      createdAt: new Date(),
+      readAt: new Date(),
+    })),
+  });
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+  expect(container.querySelector(".bg-red-700")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: en.components.notifications.markAllRead,
+    }),
+  );
   expect(mocks.all).toHaveBeenCalledOnce();
   await mocks.allSuccess!();
   expect(mocks.invalidate).toHaveBeenCalledTimes(2);
@@ -489,7 +520,9 @@ it("sets explicit type=button on notification actions and makes the scrollable l
   expect(list.className).toContain("focus-visible:ring-2");
   expect(list.className).toContain("focus-visible:ring-inset");
   expect(list.className).toContain("focus-visible:outline-hidden");
-  expect(list.className).toContain("forced-colors:focus-visible:-outline-offset-2");
+  expect(list.className).toContain(
+    "forced-colors:focus-visible:-outline-offset-2",
+  );
 });
 
 it.each(["list", "unread", "totalUnread"] as const)(
@@ -582,7 +615,9 @@ it.each(["list", "unread", "totalUnread"] as const)(
     await waitFor(() => expect(queryClient.isFetching()).toBe(0));
     expect(mocks.listFetches).toHaveBeenCalledTimes(listFetchesAtDenial);
     expect(mocks.unreadFetches).toHaveBeenCalledTimes(unreadFetchesAtDenial);
-    expect(mocks.totalUnreadFetches).toHaveBeenCalledTimes(totalFetchesAtDenial);
+    expect(mocks.totalUnreadFetches).toHaveBeenCalledTimes(
+      totalFetchesAtDenial,
+    );
     expect(screen.getByText(en.participantRecovery.accessDenied)).toBeTruthy();
 
     // Transport failure on Retry keeps the bound denial latched.
@@ -639,8 +674,11 @@ it("gives the unread count pill WHCM boundary classes and resets sibling mutatio
     </NextIntlClientProvider>,
   );
 
-  const badge = container.querySelector("summary .bg-red-700")!;
+  const badge = container.querySelector(".bg-red-700")!;
   expect(badge).toBeTruthy();
+  expect(badge.getAttribute("aria-hidden")).toBe("true");
+  expect(badge.className).toContain("pointer-events-none");
+  expect(container.querySelector("summary .bg-red-700")).toBeNull();
   expect(badge.className).toContain("border");
   expect(badge.className).toContain("border-transparent");
   expect(badge.className).toContain("forced-colors:border-[CanvasText]");
@@ -648,7 +686,9 @@ it("gives the unread count pill WHCM boundary classes and resets sibling mutatio
   expect(badge.className).toContain("forced-colors:text-[HighlightText]");
 
   fireEvent.click(
-    screen.getByRole("button", { name: en.components.notifications.markAllRead }),
+    screen.getByRole("button", {
+      name: en.components.notifications.markAllRead,
+    }),
   );
   expect(mocks.markReset).toHaveBeenCalledTimes(1);
   expect(mocks.all).toHaveBeenCalledTimes(1);
@@ -729,13 +769,15 @@ it("projects pending read state locally with synchronous shared admission and re
   fireEvent.click(firstBtn);
   expect(mocks.mark).toHaveBeenCalledTimes(1);
   // Authoritative server count badge stays 2 (no QueryCache mutation).
-  expect(container.querySelector("summary .bg-red-700")?.textContent).toBe("2");
+  expect(container.querySelector(".bg-red-700")?.textContent).toBe("2");
   // Focused linkless item became a focusable read div and kept focus instead of falling to body.
   expect(document.activeElement?.tagName).toBe("DIV");
   expect(document.activeElement?.textContent).toContain("Linkless unread");
   // Synchronous admission guard blocks overlapping markAll / markOne while in flight.
   fireEvent.click(
-    screen.getByRole("button", { name: en.components.notifications.markAllRead }),
+    screen.getByRole("button", {
+      name: en.components.notifications.markAllRead,
+    }),
   );
   expect(mocks.all).not.toHaveBeenCalled();
 
@@ -816,7 +858,11 @@ it("blocks same-turn double-clicks on denied Retry and re-evicts notification ca
 
   const { container } = render(
     <QueryClientProvider client={queryClient}>
-      <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NextIntlClientProvider
+        locale="en"
+        messages={en}
+        timeZone="Asia/Shanghai"
+      >
         <NotificationBell />
       </NextIntlClientProvider>
     </QueryClientProvider>,
@@ -897,9 +943,9 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
   mocks.list.mockReturnValue({ data: undefined, error: null });
   const view = render(wrap());
   expect(screen.getByText(en.participantRecovery.loading).tagName).toBe("P");
-  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
-    0,
-  );
+  expect(
+    view.container.querySelectorAll("h1, h2, h3, h4, h5, h6"),
+  ).toHaveLength(0);
   expect(screen.queryAllByRole("heading")).toHaveLength(0);
 
   // 2. Initial read-error state (StatePanel via QueryFeedback).
@@ -910,9 +956,9 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
   });
   view.rerender(wrap());
   expect(screen.getByText(en.participantRecovery.loadFailed).tagName).toBe("P");
-  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
-    0,
-  );
+  expect(
+    view.container.querySelectorAll("h1, h2, h3, h4, h5, h6"),
+  ).toHaveLength(0);
   expect(screen.queryAllByRole("heading")).toHaveLength(0);
 
   // 3. Cached read-error state (InlineNotice via QueryFeedback).
@@ -925,9 +971,9 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
   expect(screen.getByText(en.participantRecovery.refreshFailed).tagName).toBe(
     "P",
   );
-  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
-    0,
-  );
+  expect(
+    view.container.querySelectorAll("h1, h2, h3, h4, h5, h6"),
+  ).toHaveLength(0);
   expect(screen.queryAllByRole("heading")).toHaveLength(0);
 
   // 4. Access-denied state (StatePanel directly).
@@ -941,9 +987,9 @@ it("emits zero heading elements (h1-h6) in loading, read-error, and access-denie
   expect(screen.getByText(en.participantRecovery.accessDenied).tagName).toBe(
     "P",
   );
-  expect(view.container.querySelectorAll("h1, h2, h3, h4, h5, h6")).toHaveLength(
-    0,
-  );
+  expect(
+    view.container.querySelectorAll("h1, h2, h3, h4, h5, h6"),
+  ).toHaveLength(0);
   expect(screen.queryAllByRole("heading")).toHaveLength(0);
 });
 
@@ -959,7 +1005,11 @@ it("disables Link prefetch on settings and notification items and defers list/to
 
   const { container } = render(
     <QueryClientProvider client={queryClient}>
-      <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NextIntlClientProvider
+        locale="en"
+        messages={en}
+        timeZone="Asia/Shanghai"
+      >
         <NotificationBell />
       </NextIntlClientProvider>
     </QueryClientProvider>,
@@ -1072,3 +1122,24 @@ it.each(["list", "totalUnread"] as const)(
     ).toHaveLength(0);
   },
 );
+
+it("keeps decorative 9+ unread badge outside <details> so it stays visible while closed and never triggers label-content-name-mismatch", () => {
+  mocks.count = 12;
+  mocks.totalCount = 12;
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en} timeZone="Asia/Shanghai">
+      <NotificationBell />
+    </NextIntlClientProvider>,
+  );
+
+  const details = container.querySelector("details")!;
+  const summary = container.querySelector("summary")!;
+  expect(summary.getAttribute("aria-label")).toBe("Notifications (12 unread)");
+  expect(summary.textContent?.trim()).toBe("");
+  const badge = container.querySelector(".bg-red-700")!;
+  expect(badge.textContent).toBe("9+");
+  expect(badge.getAttribute("aria-hidden")).toBe("true");
+  expect(badge.className).toContain("pointer-events-none");
+  expect(summary.contains(badge)).toBe(false);
+  expect(details.contains(badge)).toBe(false);
+});

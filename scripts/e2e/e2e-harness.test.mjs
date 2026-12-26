@@ -15,8 +15,19 @@ import {
   runCancellableQuery,
   validateAdminDatabaseUrl,
 } from "./database.mjs";
-import { isAllowedExpectedConsoleError } from "./browser.mjs";
-import { runScenarioIsolated, stopOwnedServer } from "./runner.mjs";
+import {
+  E2E_CANONICAL_AUTH_URL,
+  isAllowedExpectedConsoleError,
+  startLoopbackAuthProxy,
+} from "./browser.mjs";
+import {
+  detectLockDagViolations,
+  parseFilterArg,
+  resolveE2eLockDagEnv,
+  runScenarioIsolated,
+  selectScenarios,
+  stopOwnedServer,
+} from "./runner.mjs";
 
 describe("E2E harness safety invariants", () => {
   it("explicitly neutralizes every outbound SMTP and bootstrap-admin env var to empty string", () => {
@@ -90,7 +101,10 @@ describe("E2E harness safety invariants", () => {
     const generated = generateE2eDatabaseName();
     assert.match(generated, E2E_DB_NAME_PATTERN);
     assert.equal(generateE2eDatabaseName("a13f92b7"), "shbs_e2e_a13f92b7_demo");
-    assert.throws(() => generateE2eDatabaseName("not-hex!"), /Invalid E2E runId/);
+    assert.throws(
+      () => generateE2eDatabaseName("not-hex!"),
+      /Invalid E2E runId/,
+    );
     assert.throws(
       () =>
         buildE2eDatabaseUrl(
@@ -104,7 +118,10 @@ describe("E2E harness safety invariants", () => {
   it("refuses missing, non-loopback, or query-override admin database URLs", () => {
     assert.throws(() => validateAdminDatabaseUrl(""), /required/);
     assert.throws(
-      () => validateAdminDatabaseUrl("postgresql://postgres:pw@db.example.com:5432/postgres"),
+      () =>
+        validateAdminDatabaseUrl(
+          "postgresql://postgres:pw@db.example.com:5432/postgres",
+        ),
       /loopback/,
     );
     assert.throws(
@@ -194,9 +211,13 @@ describe("E2E harness safety invariants", () => {
   });
 
   it("stopOwnedServer confirms real child termination and throws if a process stays alive", async () => {
-    const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], {
-      stdio: "ignore",
-    });
+    const sleeper = spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000);"],
+      {
+        stdio: "ignore",
+      },
+    );
     await stopOwnedServer(sleeper, { graceMs: 500, forceWaitMs: 1_000 });
     assert.ok(
       sleeper.exitCode !== null || sleeper.signalCode !== null,
@@ -282,17 +303,138 @@ describe("E2E harness safety invariants", () => {
       );
       const elapsed = Date.now() - started;
       await new Promise((r) => setTimeout(r, 50));
-      assert.equal(queryReceived, true, "Expected fixture to receive SQL query before abort.");
+      assert.equal(
+        queryReceived,
+        true,
+        "Expected fixture to receive SQL query before abort.",
+      );
       assert.deepEqual(
         uncaught,
         [],
         `Aborting active pg.Client query must not emit uncaughtException: ${uncaught.map(String).join("; ")}`,
       );
-      assert.ok(elapsed < 1_000, `Expected prompt timeout abort (<1000ms), took ${elapsed}ms.`);
+      assert.ok(
+        elapsed < 1_000,
+        `Expected prompt timeout abort (<1000ms), took ${elapsed}ms.`,
+      );
     } finally {
       process.off("uncaughtException", onUncaught);
       for (const s of sockets) s.destroy();
       await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("enables SHBS_LOCK_DAG_ASSERT=1 by default and detects Lock-DAG violation logs", () => {
+    assert.equal(resolveE2eLockDagEnv({}), "1");
+    assert.equal(resolveE2eLockDagEnv({ SHBS_LOCK_DAG_ASSERT: "1" }), "1");
+    assert.equal(resolveE2eLockDagEnv({ SHBS_LOCK_DAG_ASSERT: "0" }), "0");
+
+    const violations = detectLockDagViolations([
+      "ready on http://127.0.0.1:3000",
+      "LockDagViolationError: Canonical lock-DAG inversion: attempted to acquire program:period",
+      "Lock upgrade hazard: requested EXCLUSIVE lock on course-catalogue",
+      "normal info log",
+    ]);
+    assert.equal(violations.length, 2);
+  });
+
+  it("parses --filter arguments and narrows scenario lists predictably", () => {
+    assert.equal(parseFilterArg(["--skip-build"]), null);
+    assert.equal(parseFilterArg(["--filter", "--skip-build"]), null);
+    assert.equal(parseFilterArg(["--filter=track4"]), "track4");
+    assert.equal(parseFilterArg(["--filter", "Track2"]), "Track2");
+
+    const list = [
+      { name: "track1-auth-boundaries-and-sse" },
+      { name: "track2-approvals-parity-and-recovery" },
+      { name: "track4-worst-case-visual-a11y-sweep" },
+    ];
+    assert.deepEqual(
+      selectScenarios(list, "track2").map((s) => s.name),
+      ["track2-approvals-parity-and-recovery"],
+    );
+    assert.equal(selectScenarios(list, null).length, 3);
+  });
+
+  it("pins isolated axe-core dependency with exact version and sha512 lockfile integrity", () => {
+    const axePkg = JSON.parse(
+      fs.readFileSync(path.resolve("scripts/e2e/axe/package.json"), "utf8"),
+    );
+    const axeLock = JSON.parse(
+      fs.readFileSync(
+        path.resolve("scripts/e2e/axe/package-lock.json"),
+        "utf8",
+      ),
+    );
+    assert.match(axePkg.dependencies?.["axe-core"] ?? "", /^\d+\.\d+\.\d+$/);
+    assert.equal(axeLock.lockfileVersion, 3);
+    assert.match(
+      axeLock.packages?.["node_modules/axe-core"]?.integrity ?? "",
+      /^sha512-/,
+    );
+  });
+
+  it("loopback auth proxy rewrites same-origin tRPC Origin and AUTH_URL redirects while passing foreign origins untouched", async () => {
+    const http = await import("node:http");
+    let lastObservedOrigin = null;
+    const upstream = http.createServer((req, res) => {
+      lastObservedOrigin = req.headers.origin ?? null;
+      if (req.url === "/redirect") {
+        res.writeHead(302, {
+          location: `${E2E_CANONICAL_AUTH_URL}/signin?callbackUrl=${encodeURIComponent(`${E2E_CANONICAL_AUTH_URL}/my-account`)}`,
+          "x-action-redirect": `${E2E_CANONICAL_AUTH_URL}/dashboard;replace`,
+        });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ origin: lastObservedOrigin }));
+    });
+    await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const upAddr = upstream.address();
+    const proxy = await startLoopbackAuthProxy({
+      targetUrl: `http://127.0.0.1:${upAddr.port}`,
+      authUrl: E2E_CANONICAL_AUTH_URL,
+    });
+    try {
+      // Same-origin loopback POST /api/trpc/* -> rewritten to AUTH_URL
+      const sameRes = await fetch(`${proxy.baseUrl}/api/trpc/echo`, {
+        method: "POST",
+        headers: {
+          origin: proxy.baseUrl,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      assert.equal((await sameRes.json()).origin, E2E_CANONICAL_AUTH_URL);
+
+      // Foreign Origin -> preserved untouched so CSRF perimeter rejects it
+      const evilRes = await fetch(`${proxy.baseUrl}/api/trpc/echo`, {
+        method: "POST",
+        headers: {
+          origin: "https://evil.example",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      assert.equal((await evilRes.json()).origin, "https://evil.example");
+
+      // AUTH_URL redirects -> rewritten back to loopback proxy origin
+      const redirRes = await fetch(`${proxy.baseUrl}/redirect`, {
+        redirect: "manual",
+      });
+      assert.equal(redirRes.status, 302);
+      assert.equal(
+        redirRes.headers.get("location"),
+        `${proxy.baseUrl}/signin?callbackUrl=${encodeURIComponent(`${proxy.baseUrl}/my-account`)}`,
+      );
+      assert.equal(
+        redirRes.headers.get("x-action-redirect"),
+        `${proxy.baseUrl}/dashboard;replace`,
+      );
+    } finally {
+      await proxy.close();
+      await new Promise((resolve) => upstream.close(resolve));
     }
   });
 });

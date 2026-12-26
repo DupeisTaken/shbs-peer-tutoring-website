@@ -19,8 +19,12 @@ export async function runIdentityAndModalScenario({ browser, baseUrl }) {
     // 1. Authenticate via the real /signin form (verifying real browser cookies + CSRF).
     await pageA.goto(`${baseUrl}/signin`, { waitUntil: "domcontentloaded" });
     await pageA.locator("#signin-identifier").waitFor();
-    await pageA.locator("#signin-identifier").fill(E2E_ACCOUNTS.tutorAlice.identifier);
-    await pageA.locator("#signin-password").fill(E2E_ACCOUNTS.tutorAlice.password);
+    await pageA
+      .locator("#signin-identifier")
+      .fill(E2E_ACCOUNTS.tutorAlice.identifier);
+    await pageA
+      .locator("#signin-password")
+      .fill(E2E_ACCOUNTS.tutorAlice.password);
     await Promise.all([
       pageA.waitForURL((url) => !url.pathname.startsWith("/signin"), {
         timeout: 15_000,
@@ -32,9 +36,7 @@ export async function runIdentityAndModalScenario({ browser, baseUrl }) {
     await pageA.goto(`${baseUrl}/dashboard#tutor-preferences`, {
       waitUntil: "domcontentloaded",
     });
-    const opener = pageA
-      .getByRole("button", { name: /availability/i })
-      .first();
+    const opener = pageA.getByRole("button", { name: /availability/i }).first();
     await opener.waitFor();
     await opener.click();
 
@@ -70,9 +72,15 @@ export async function runIdentityAndModalScenario({ browser, baseUrl }) {
     // Reopen dialog and assert unsaved draft was retained.
     await opener.click();
     await dialog.waitFor();
-    await dialog.locator("button[aria-pressed]").first().waitFor({ timeout: 10_000 });
+    await dialog
+      .locator("button[aria-pressed]")
+      .first()
+      .waitFor({ timeout: 10_000 });
     assert.equal(
-      await dialog.locator("button[aria-pressed]").first().getAttribute("aria-pressed"),
+      await dialog
+        .locator("button[aria-pressed]")
+        .first()
+        .getAttribute("aria-pressed"),
       toggledPressed,
       "Reopening availability dialog must retain unsaved draft.",
     );
@@ -85,12 +93,15 @@ export async function runIdentityAndModalScenario({ browser, baseUrl }) {
     pages.push(pageB);
     const monB = attachPageMonitors(pageB);
 
-    await pageB.goto(`${baseUrl}/my-account`, { waitUntil: "domcontentloaded" });
+    await pageB.goto(`${baseUrl}/my-account`, {
+      waitUntil: "domcontentloaded",
+    });
     // After signing out on Tab B, in-flight/refetched queries on the still-mounted
     // /my-account page are expected to reject with TRPCClientError: UNAUTHORIZED.
     monB.allowExpectedConsoleError(
       (text) =>
         text.includes("TRPCClientError: UNAUTHORIZED") ||
+        text.includes("code: UNAUTHORIZED") ||
         text.includes("status of 401"),
     );
     await pageB.evaluate(async () => {

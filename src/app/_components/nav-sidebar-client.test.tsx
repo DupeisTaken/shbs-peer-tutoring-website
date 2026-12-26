@@ -200,21 +200,26 @@ it("renders accessible pending-count badges only for positive counts and omits z
       formatPendingCount={(count) => `${count} pending`}
     />,
   );
-  // Positive count renders visual pill + accessible label.
+  // Positive count renders visual sibling pill + accessible label without
+  // embedding digits inside <a> (WCAG 2.1 SC 2.5.3 label-content-name-mismatch).
   const signupsLink = screen.getByRole("link", {
     name: "Signup Requests (3 pending)",
   });
-  expect(signupsLink.textContent).toContain("3");
+  expect(signupsLink.textContent).toBe("Signup Requests");
+  expect(signupsLink.parentElement?.textContent).toContain("3");
   // Zero and omitted counts render no badge at all.
-  expect(
-    screen.getByRole("link", { name: "Tutor Applications" }).textContent,
-  ).toBe("Tutor Applications");
-  expect(
-    screen.getByRole("link", { name: "Management Actions" }).textContent,
-  ).toBe("Management Actions");
+  const tutorAppsLink = screen.getByRole("link", {
+    name: "Tutor Applications",
+  });
+  expect(tutorAppsLink.parentElement?.textContent).toBe("Tutor Applications");
+  const managementLink = screen.getByRole("link", {
+    name: "Management Actions",
+  });
+  expect(managementLink.parentElement?.textContent).toBe("Management Actions");
   // Counts > 99 cap visual display at 99+ while exposing the full accessible count.
   const activityLink = screen.getByRole("link", {
     name: "Activity (120 pending)",
   });
-  expect(activityLink.textContent).toContain("99+");
+  expect(activityLink.textContent).toBe("Activity");
+  expect(activityLink.parentElement?.textContent).toContain("99+");
 });

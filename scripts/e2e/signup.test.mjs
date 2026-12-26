@@ -10,7 +10,12 @@ import {
  * validation boundaries, duplicate-choice reset, AP qualification cleanup, and
  * EN/ZH desktop (1440px) + mobile (390px) overflow checks.
  */
-export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) {
+export async function runPublicSignupScenarios({
+  browser,
+  baseUrl,
+  db,
+  runId,
+}) {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
   });
@@ -24,10 +29,7 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
 
     let signupMutationsFired = 0;
     tuteePage.on("request", (req) => {
-      if (
-        req.method() === "POST" &&
-        req.url().includes("tutee.submitSurvey")
-      ) {
+      if (req.method() === "POST" && req.url().includes("tutee.submitSurvey")) {
         signupMutationsFired += 1;
       }
     });
@@ -56,10 +58,13 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
 
     const gradeSelect = identitySection.locator("select").first();
     if ((await gradeSelect.count()) > 0) {
-      const gradeOpts = await gradeSelect.locator("option").evaluateAll((opts) =>
-        opts.map((o) => o.value).filter(Boolean),
+      const gradeOpts = await gradeSelect
+        .locator("option")
+        .evaluateAll((opts) => opts.map((o) => o.value).filter(Boolean));
+      assert.ok(
+        gradeOpts.length > 0,
+        "Expected offered grades on /tutee-signup.",
       );
-      assert.ok(gradeOpts.length > 0, "Expected offered grades on /tutee-signup.");
       await gradeSelect.selectOption(gradeOpts[0]);
     }
 
@@ -112,11 +117,13 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
       await signatureInput.fill("E2E Student");
     }
 
-    const options = await firstSelect.locator("option").evaluateAll((opts) =>
-      opts
-        .map((o) => ({ value: o.value, label: (o.textContent ?? "").trim() }))
-        .filter((o) => o.value),
-    );
+    const options = await firstSelect
+      .locator("option")
+      .evaluateAll((opts) =>
+        opts
+          .map((o) => ({ value: o.value, label: (o.textContent ?? "").trim() }))
+          .filter((o) => o.value),
+      );
     assert.ok(
       options.length >= 2,
       `Expected >=2 public signup subjects, got ${options.length}.`,
@@ -128,7 +135,10 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
 
     const slotLabels = tuteePage.locator("#tutee-signup-availability label");
     const slotCount = await slotLabels.count();
-    assert.ok(slotCount >= 2, `Expected >=2 availability slots, got ${slotCount}.`);
+    assert.ok(
+      slotCount >= 2,
+      `Expected >=2 availability slots, got ${slotCount}.`,
+    );
 
     await slotLabels.nth(0).click();
     assert.equal(
@@ -187,7 +197,8 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
     const disposeExpectedMailUnavailable = tuteeMon.allowExpectedConsoleError(
       (text) =>
         text.includes("tutee.submitSurvey") &&
-        text.includes("Email delivery is unavailable"),
+        (text.includes("Email delivery is unavailable") ||
+          text.includes("code: PRECONDITION_FAILED")),
       { maxMatches: 1 },
     );
     const [submitResp] = await Promise.all([
@@ -262,11 +273,13 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
     );
     await tutorSubjectSelects.first().waitFor();
     const row0Select = tutorSubjectSelects.first();
-    const tutorOptions = await row0Select.locator("option").evaluateAll((opts) =>
-      opts
-        .map((o) => ({ value: o.value, label: (o.textContent ?? "").trim() }))
-        .filter((o) => o.value),
-    );
+    const tutorOptions = await row0Select
+      .locator("option")
+      .evaluateAll((opts) =>
+        opts
+          .map((o) => ({ value: o.value, label: (o.textContent ?? "").trim() }))
+          .filter((o) => o.value),
+      );
     const apOption = tutorOptions.find((o) => /\bAP\b/i.test(o.label));
     const nonApOption = tutorOptions.find((o) => !/\bAP\b/i.test(o.label));
     assert.ok(
@@ -274,12 +287,12 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
       "Expected both AP and non-AP subjects in tutor signup.",
     );
 
-    // Select AP subject on row 0 and locate its card container.
+    // Select AP subject on row 0 and locate its card container (<fieldset> since PR #1541).
     await row0Select.selectOption(apOption.value);
     await tutorPage.locator("#tutor-subject-0").waitFor();
     const row0Card = tutorPage
       .locator("#tutor-subject-0")
-      .locator("xpath=ancestor::div[contains(@class,'rounded')][1]");
+      .locator("xpath=ancestor::fieldset[1]");
 
     // Explicitly exercise `taken` + `grade` and `hasApScore` + `apScore`.
     const takenControl = row0Card.getByLabel(/I've taken this class/i).first();
@@ -359,8 +372,12 @@ export async function runPublicSignupScenarios({ browser, baseUrl, db, runId }) 
     // Re-enabling toggles on the restored AP subject must show blank inputs, never stale "A+" or "5".
     await setBoolControl(restoredTaken);
     await setBoolControl(restoredApToggle);
-    const reopenedGrade = row0Card.getByRole("textbox", { name: /Grade Earned/i });
-    const reopenedApScore = row0Card.getByRole("textbox", { name: /^AP Score/i });
+    const reopenedGrade = row0Card.getByRole("textbox", {
+      name: /Grade Earned/i,
+    });
+    const reopenedApScore = row0Card.getByRole("textbox", {
+      name: /^AP Score/i,
+    });
     await reopenedGrade.waitFor();
     await reopenedApScore.waitFor();
     assert.equal(

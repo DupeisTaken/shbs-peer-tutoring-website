@@ -257,7 +257,10 @@ export function NotificationBell({
     markOne.reset?.();
     markAll.mutate();
   };
-  const triggerMarkOne = (id: string, linklessButton?: HTMLButtonElement | null) => {
+  const triggerMarkOne = (
+    id: string,
+    linklessButton?: HTMLButtonElement | null,
+  ) => {
     if (
       writeBlocked ||
       writeInFlightRef.current ||
@@ -307,248 +310,255 @@ export function NotificationBell({
       : t("components.notifications.title");
 
   return (
-    <details
-      className="group relative"
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <DetailsAutoClose />
-      <summary
-        aria-label={bellLabel}
-        title={bellLabel}
-        className="group/bell focus-visible:ring-focus-ring relative flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:min-w-8 [&::-webkit-details-marker]:hidden"
+    <div className="relative inline-flex">
+      <details
+        className="group relative"
+        onToggle={(event) => setOpen(event.currentTarget.open)}
       >
-        <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100/80 text-slate-700 transition group-hover/bell:border-slate-300 group-hover/bell:bg-slate-200/70 group-hover/bell:text-slate-950 lg:h-8 lg:w-8">
-          <BellIcon className="h-4 w-4" />
-        </span>
-        {count > 0 && (
-          <span
-            aria-hidden="true"
-            className="absolute top-0 end-0 flex h-4 min-w-4 items-center justify-center rounded-full border border-transparent bg-red-700 px-1 text-[10px] font-semibold text-white ring-2 ring-white forced-colors:border-[CanvasText] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText] lg:-top-1 lg:-end-1"
-          >
-            {count > 9 ? "9+" : count}
-          </span>
-        )}
-      </summary>
-
-      <div
-        ref={panelRef}
-        className="popover-surface absolute end-0 z-30 mt-3 hidden w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden group-open:flex lg:mt-5"
-      >
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
-          <span className="text-sm font-semibold text-slate-900">
-            {t("components.notifications.title")}
-          </span>
-          {showMarkAll && (
-            <button
-              ref={markAllRef}
-              type="button"
-              className="link min-h-11 text-xs lg:min-h-8"
-              disabled={markAll.isPending || markOne.isPending || writeBlocked}
-              onClick={triggerMarkAll}
-            >
-              {t("components.notifications.markAllRead")}
-            </button>
-          )}
-        </div>
-        <div className="shrink-0 border-b border-slate-100 px-3">
-          <Link
-            href={resolvedSettingsHref}
-            prefetch={false}
-            className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
-          >
-            {t("notificationPreferences.manage")}
-          </Link>
-        </div>
-        <div className="shrink-0 space-y-2 px-3 py-2 empty:hidden">
-          {denied ? (
-            <StatePanel
-              kind="denied"
-              as="p"
-              title={t("participantRecovery.accessDenied")}
-              action={
-                <Button
-                  onClick={retry}
-                  disabled={
-                    retrying ||
-                    list.isFetching ||
-                    unread.isFetching ||
-                    totalUnread.isFetching
-                  }
-                >
-                  {t("uiPatterns.retry")}
-                </Button>
-              }
-            />
-          ) : deferReadAlertToMutationError ? (
-            <InlineNotice
-              tone="warning"
-              action={
-                <Button
-                  size="compact"
-                  disabled={
-                    retrying ||
-                    list.isFetching ||
-                    unread.isFetching ||
-                    totalUnread.isFetching
-                  }
-                  onClick={retry}
-                >
-                  {t("uiPatterns.retry")}
-                </Button>
-              }
-            >
-              <p className="font-medium">{readErrorTitle}</p>
-            </InlineNotice>
-          ) : (
-            <QueryFeedback
-              hasData={!!list.data}
-              loading={!list.data && !list.error}
-              error={readFailed}
-              retrying={
-                retrying ||
-                list.isFetching ||
-                unread.isFetching ||
-                totalUnread.isFetching
-              }
-              loadingTitle={t("participantRecovery.loading")}
-              errorTitle={readErrorTitle}
-              retryLabel={t("uiPatterns.retry")}
-              headingAs="p"
-              onRetry={retry}
-            />
-          )}
-          {!denied && mutationError && (
-            <StatusToast
-              tone="error"
-              announcement="alert"
-              onDismiss={() => {
-                markOne.reset?.();
-                markAll.reset?.();
-              }}
-            >
-              {formatClientError(mutationError, t)}
-            </StatusToast>
-          )}
-        </div>
-        <ScrollCueContainer
-          as="ul"
-          fadeSize="sm"
-          railEndClassName="end-0.5"
-          className="min-h-0 flex-1"
-          syncKey={`${open}:${items.length}`}
-          viewportProps={{
-            tabIndex: 0,
-            "aria-label": t("components.notifications.title"),
-          }}
-          scrollClassName="focus-visible:ring-focus-ring max-h-[min(24rem,calc(100dvh-16rem))] scroll-pt-6 scroll-pb-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+        <DetailsAutoClose />
+        <summary
+          aria-label={bellLabel}
+          title={bellLabel}
+          className="group/bell relative flex min-h-11 min-w-11 cursor-pointer list-none items-center justify-center rounded-full focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 focus-visible:outline-hidden lg:min-h-8 lg:min-w-8 [&::-webkit-details-marker]:hidden"
         >
-          {!denied && !readFailed && !!list.data && items.length === 0 && (
-            <li className="px-3 py-4 text-center text-sm text-slate-600">
-              {t("components.notifications.empty")}
-            </li>
-          )}
-          {items.map((n) => {
-            const isRead =
-              Boolean(n.readAt) || pendingMarkAll || pendingReadIds.has(n.id);
-            // Preserve recorded change details while localizing the event heading.
-            const copy = formatNotificationInApp(
-              n.event,
-              n.context,
-              locale,
-              eventText,
-              n,
-            );
-            const { title, body } = copy;
-            const inner = (
-              <>
-                <p
-                  className={`flex items-center gap-2 text-sm text-slate-800 ${isRead ? "font-medium" : "font-semibold"}`}
-                >
-                  {!isRead && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="bg-accent-600 h-2 w-2 shrink-0 rounded-full forced-colors:bg-[Highlight]"
-                      />
-                      <span className="sr-only">
-                        {t("components.notifications.unread")}:{" "}
-                      </span>
-                    </>
-                  )}
-                  <span className="min-w-0 break-words">{title}</span>
-                </p>
-                {body && (
-                  <p className="mt-1 text-xs leading-relaxed break-words text-slate-600">
-                    {body}
-                  </p>
-                )}
-                {copy?.time && (
-                  <p className="mt-1 text-xs break-words text-slate-600">
-                    {copy.time}
-                  </p>
-                )}
-                <p className="mt-1 text-xs text-slate-600">
-                  {programFormat.dateTime(new Date(n.createdAt), {
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  })}
-                </p>
-              </>
-            );
-            const cls = `block min-h-11 px-3 py-3 text-start focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
-              isRead ? "bg-white" : "bg-accent-50/40"
-            }`;
-            return (
-              <li key={n.id} className="border-b border-slate-50 last:border-0">
-                {n.link ? (
-                  <Link
-                    href={n.link}
-                    prefetch={false}
-                    scroll={
-                      isNotificationRecordDestination(n.link)
-                        ? false
-                        : undefined
-                    }
-                    onNavigate={(event) =>
-                      navigateNotificationFragment(n.link!, event)
-                    }
-                    className={`${cls} hover:bg-slate-50`}
-                    onClick={() => {
-                      if (!writeBlocked && !isRead) triggerMarkOne(n.id);
-                    }}
-                  >
-                    {inner}
-                  </Link>
-                ) : !isRead ? (
-                  <button
-                    type="button"
-                    className={`w-full ${cls} hover:bg-slate-50`}
+          <span className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-slate-100/80 text-slate-700 transition group-hover/bell:border-slate-300 group-hover/bell:bg-slate-200/70 group-hover/bell:text-slate-950 lg:h-8 lg:w-8">
+            <BellIcon className="h-4 w-4" />
+          </span>
+        </summary>
+
+        <div
+          ref={panelRef}
+          className="popover-surface absolute end-0 z-30 mt-3 hidden w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden group-open:flex lg:mt-5"
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2">
+            <span className="text-sm font-semibold text-slate-900">
+              {t("components.notifications.title")}
+            </span>
+            {showMarkAll && (
+              <button
+                ref={markAllRef}
+                type="button"
+                className="link min-h-11 text-xs lg:min-h-8"
+                disabled={
+                  markAll.isPending || markOne.isPending || writeBlocked
+                }
+                onClick={triggerMarkAll}
+              >
+                {t("components.notifications.markAllRead")}
+              </button>
+            )}
+          </div>
+          <div className="shrink-0 border-b border-slate-100 px-3">
+            <Link
+              href={resolvedSettingsHref}
+              prefetch={false}
+              className="link inline-flex min-h-11 items-center text-xs lg:min-h-8"
+            >
+              {t("notificationPreferences.manage")}
+            </Link>
+          </div>
+          <div className="shrink-0 space-y-2 px-3 py-2 empty:hidden">
+            {denied ? (
+              <StatePanel
+                kind="denied"
+                as="p"
+                title={t("participantRecovery.accessDenied")}
+                action={
+                  <Button
+                    onClick={retry}
                     disabled={
-                      writeBlocked || markOne.isPending || markAll.isPending
-                    }
-                    onClick={(event) =>
-                      triggerMarkOne(n.id, event.currentTarget)
+                      retrying ||
+                      list.isFetching ||
+                      unread.isFetching ||
+                      totalUnread.isFetching
                     }
                   >
-                    {inner}
-                  </button>
-                ) : (
-                  <div
-                    ref={(node) => {
-                      if (node) readItemRefs.current.set(n.id, node);
-                      else readItemRefs.current.delete(n.id);
-                    }}
-                    tabIndex={-1}
-                    className={`${cls} focus:outline-hidden`}
+                    {t("uiPatterns.retry")}
+                  </Button>
+                }
+              />
+            ) : deferReadAlertToMutationError ? (
+              <InlineNotice
+                tone="warning"
+                action={
+                  <Button
+                    size="compact"
+                    disabled={
+                      retrying ||
+                      list.isFetching ||
+                      unread.isFetching ||
+                      totalUnread.isFetching
+                    }
+                    onClick={retry}
                   >
-                    {inner}
-                  </div>
-                )}
+                    {t("uiPatterns.retry")}
+                  </Button>
+                }
+              >
+                <p className="font-medium">{readErrorTitle}</p>
+              </InlineNotice>
+            ) : (
+              <QueryFeedback
+                hasData={!!list.data}
+                loading={!list.data && !list.error}
+                error={readFailed}
+                retrying={
+                  retrying ||
+                  list.isFetching ||
+                  unread.isFetching ||
+                  totalUnread.isFetching
+                }
+                loadingTitle={t("participantRecovery.loading")}
+                errorTitle={readErrorTitle}
+                retryLabel={t("uiPatterns.retry")}
+                headingAs="p"
+                onRetry={retry}
+              />
+            )}
+            {!denied && mutationError && (
+              <StatusToast
+                tone="error"
+                announcement="alert"
+                onDismiss={() => {
+                  markOne.reset?.();
+                  markAll.reset?.();
+                }}
+              >
+                {formatClientError(mutationError, t)}
+              </StatusToast>
+            )}
+          </div>
+          <ScrollCueContainer
+            as="ul"
+            fadeSize="sm"
+            railEndClassName="end-0.5"
+            className="min-h-0 flex-1"
+            syncKey={`${open}:${items.length}`}
+            viewportProps={{
+              tabIndex: 0,
+              "aria-label": t("components.notifications.title"),
+            }}
+            scrollClassName="focus-visible:ring-focus-ring max-h-[min(24rem,calc(100dvh-16rem))] scroll-pt-6 scroll-pb-7 focus-visible:ring-2 focus-visible:ring-inset focus-visible:outline-hidden forced-colors:focus-visible:-outline-offset-2"
+          >
+            {!denied && !readFailed && !!list.data && items.length === 0 && (
+              <li className="px-3 py-4 text-center text-sm text-slate-600">
+                {t("components.notifications.empty")}
               </li>
-            );
-          })}
-        </ScrollCueContainer>
-      </div>
-    </details>
+            )}
+            {items.map((n) => {
+              const isRead =
+                Boolean(n.readAt) || pendingMarkAll || pendingReadIds.has(n.id);
+              // Preserve recorded change details while localizing the event heading.
+              const copy = formatNotificationInApp(
+                n.event,
+                n.context,
+                locale,
+                eventText,
+                n,
+              );
+              const { title, body } = copy;
+              const inner = (
+                <>
+                  <p
+                    className={`flex items-center gap-2 text-sm text-slate-800 ${isRead ? "font-medium" : "font-semibold"}`}
+                  >
+                    {!isRead && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="h-2 w-2 shrink-0 rounded-full bg-accent-600 forced-colors:bg-[Highlight]"
+                        />
+                        <span className="sr-only">
+                          {t("components.notifications.unread")}:{" "}
+                        </span>
+                      </>
+                    )}
+                    <span className="min-w-0 break-words">{title}</span>
+                  </p>
+                  {body && (
+                    <p className="mt-1 text-xs leading-relaxed break-words text-slate-600">
+                      {body}
+                    </p>
+                  )}
+                  {copy?.time && (
+                    <p className="mt-1 text-xs break-words text-slate-600">
+                      {copy.time}
+                    </p>
+                  )}
+                  <p className="mt-1 text-xs text-slate-600">
+                    {programFormat.dateTime(new Date(n.createdAt), {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
+                  </p>
+                </>
+              );
+              const cls = `block min-h-11 px-3 py-3 text-start focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-focus-ring ${
+                isRead ? "bg-white" : "bg-accent-50/40"
+              }`;
+              return (
+                <li
+                  key={n.id}
+                  className="border-b border-slate-50 last:border-0"
+                >
+                  {n.link ? (
+                    <Link
+                      href={n.link}
+                      prefetch={false}
+                      scroll={
+                        isNotificationRecordDestination(n.link)
+                          ? false
+                          : undefined
+                      }
+                      onNavigate={(event) =>
+                        navigateNotificationFragment(n.link!, event)
+                      }
+                      className={`${cls} hover:bg-slate-50`}
+                      onClick={() => {
+                        if (!writeBlocked && !isRead) triggerMarkOne(n.id);
+                      }}
+                    >
+                      {inner}
+                    </Link>
+                  ) : !isRead ? (
+                    <button
+                      type="button"
+                      className={`w-full ${cls} hover:bg-slate-50`}
+                      disabled={
+                        writeBlocked || markOne.isPending || markAll.isPending
+                      }
+                      onClick={(event) =>
+                        triggerMarkOne(n.id, event.currentTarget)
+                      }
+                    >
+                      {inner}
+                    </button>
+                  ) : (
+                    <div
+                      ref={(node) => {
+                        if (node) readItemRefs.current.set(n.id, node);
+                        else readItemRefs.current.delete(n.id);
+                      }}
+                      tabIndex={-1}
+                      className={`${cls} focus:outline-hidden`}
+                    >
+                      {inner}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ScrollCueContainer>
+        </div>
+      </details>
+      {count > 0 && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute end-0 top-0 flex h-4 min-w-4 items-center justify-center rounded-full border border-transparent bg-red-700 px-1 text-[10px] font-semibold text-white ring-2 ring-white lg:-end-1 lg:-top-1 forced-colors:border-[CanvasText] forced-colors:bg-[Highlight] forced-colors:text-[HighlightText]"
+        >
+          {count > 9 ? "9+" : count}
+        </span>
+      )}
+    </div>
   );
 }
