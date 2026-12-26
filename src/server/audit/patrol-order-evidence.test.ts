@@ -4,13 +4,10 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { ApprovalQueued } from "~/server/approvals";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
-assertIsolatedTestDatabase(process.env.DATABASE_URL);
-if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") {
-  throw Error("Use shbs_shipping_test");
-}
+assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 
 let headId: string;
 let coordinatorId: string;

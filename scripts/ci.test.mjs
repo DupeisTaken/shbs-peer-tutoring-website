@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import vm from "node:vm";
@@ -15,6 +16,10 @@ import {
   matchedRecoveryRehearsalFiles,
   needsRecoveryRehearsal,
 } from "./ci-rehearsal-scope.mjs";
+import {
+  classifySourceTestFiles,
+  discoverSourceTestFiles,
+} from "./vitest-projects.ts";
 import { profileMatrix } from "./scheduling-profile/aggregate-partitions.mjs";
 import { groupSlots, profileGroups } from "./scheduling-profile/group-plan.mjs";
 import { renderWorker } from "./scheduling-profile/generate-workflow.mjs";
@@ -83,7 +88,16 @@ test("the stable verify gate rejects failure, cancellation, skips and missing jo
   assert.equal(gate.env.NEEDS_JSON, "${{ toJSON(needs) }}");
   assert.equal(gate.env.EVENT_NAME, "${{ github.event_name }}");
   assert.equal(gate.env.REHEARSE_REQUIRED, "${{ needs.checks.outputs.rehearse }}");
-  const runGate = (results, eventName = "pull_request", rehearseRequired = "false") => {
+  assert.equal(
+    gate.env.STORAGE_COMPARE_REQUIRED,
+    "${{ needs.checks.outputs.storage-compare }}",
+  );
+  const runGate = (
+    results,
+    eventName = "pull_request",
+    rehearseRequired = "false",
+    storageCompareRequired = "false",
+  ) => {
     const failures = [];
     vm.runInNewContext(gate.with.script, {
       process: {
@@ -91,37 +105,64 @@ test("the stable verify gate rejects failure, cancellation, skips and missing jo
           NEEDS_JSON: JSON.stringify(results),
           EVENT_NAME: eventName,
           REHEARSE_REQUIRED: rehearseRequired,
+          STORAGE_COMPARE_REQUIRED: storageCompareRequired,
         },
       },
       core: { setFailed: (message) => failures.push(message) },
     });
     return failures;
   };
-  // Execute the actual gate for every core combination when rehearsal is not required.
+  // Execute the actual gate for every core combination when storage-compare and rehearsal are not required.
   const states = ["success", "failure", "cancelled", "skipped", undefined];
-  const coreJobs = ["checks", "tests", "image", "image-storage"];
+  const coreJobs = ["checks", "tests", "image"];
   for (const checkResult of states)
     for (const testResult of states)
-      for (const imageResult of states)
-        for (const storageResult of states) {
-          const results = Object.fromEntries([
-            ...[checkResult, testResult, imageResult, storageResult].flatMap(
-              (result, index) => (result ? [[coreJobs[index], { result }]] : []),
-            ),
-            ["recovery-rehearsal", { result: "skipped" }],
-          ]);
-          const failures = runGate(results, "pull_request", "false");
-          assert.equal(
-            failures.length,
-            [checkResult, testResult, imageResult, storageResult].filter(
-              (result) => result !== "success",
-            ).length,
-          );
-        }
-  // Verify fail-closed recovery-rehearsal gating across events and scope outputs.
+      for (const imageResult of states) {
+        const results = Object.fromEntries([
+          ...[checkResult, testResult, imageResult].flatMap((result, index) =>
+            result ? [[coreJobs[index], { result }]] : [],
+          ),
+          ["image-storage", { result: "skipped" }],
+          ["recovery-rehearsal", { result: "skipped" }],
+        ]);
+        const failures = runGate(results, "pull_request", "false", "false");
+        assert.equal(
+          failures.length,
+          [checkResult, testResult, imageResult].filter(
+            (result) => result !== "success",
+          ).length,
+        );
+      }
+  // Verify fail-closed image-storage gating across scope outputs.
   const allCoreGreen = Object.fromEntries(
     coreJobs.map((job) => [job, { result: "success" }]),
   );
+  for (const [storageRequired, storageResult, shouldPass] of [
+    ["true", "success", true],
+    ["true", "failure", false],
+    ["true", "cancelled", false],
+    ["true", "skipped", false],
+    ["true", undefined, false],
+    ["false", "skipped", true],
+    ["false", "success", true],
+    ["false", "failure", false],
+    ["false", "cancelled", false],
+    ["", "skipped", false],
+    ["unexpected", "skipped", false],
+  ]) {
+    const results = {
+      ...allCoreGreen,
+      ...(storageResult ? { "image-storage": { result: storageResult } } : {}),
+      "recovery-rehearsal": { result: "skipped" },
+    };
+    const failures = runGate(results, "pull_request", "false", storageRequired);
+    assert.equal(
+      failures.length === 0,
+      shouldPass,
+      JSON.stringify({ storageRequired, storageResult, failures }),
+    );
+  }
+  // Verify fail-closed recovery-rehearsal gating across events and scope outputs.
   for (const [eventName, rehearseRequired, rehearseResult, shouldPass] of [
     ["pull_request", "true", "success", true],
     ["pull_request", "true", "failure", false],
@@ -141,9 +182,10 @@ test("the stable verify gate rejects failure, cancellation, skips and missing jo
   ]) {
     const results = {
       ...allCoreGreen,
+      "image-storage": { result: "skipped" },
       ...(rehearseResult ? { "recovery-rehearsal": { result: rehearseResult } } : {}),
     };
-    const failures = runGate(results, eventName, rehearseRequired);
+    const failures = runGate(results, eventName, rehearseRequired, "false");
     assert.equal(
       failures.length === 0,
       shouldPass,
@@ -154,10 +196,19 @@ test("the stable verify gate rejects failure, cancellation, skips and missing jo
 
 test("recovery rehearsal runs under verify for schema/recovery PRs and stays callable on demand", () => {
   const rehearsalCall = workflow.jobs["recovery-rehearsal"];
-  assert.deepEqual(rehearsalCall.needs, ["checks", "image-storage"]);
-  assert.equal(
+  assert.deepEqual(rehearsalCall.needs, ["checks", "image", "image-storage"]);
+  assert.match(
     rehearsalCall.if,
-    "github.event_name == 'pull_request' && needs.checks.outputs.rehearse == 'true'",
+    /always\(\) && !cancelled\(\)/,
+    "recovery-rehearsal must still run when image-storage is legitimately skipped",
+  );
+  assert.match(
+    rehearsalCall.if,
+    /github\.event_name == 'pull_request' && needs\.checks\.outputs\.rehearse == 'true'/,
+  );
+  assert.match(
+    rehearsalCall.if,
+    /needs\.checks\.outputs\.storage-compare == 'false' && needs\.image-storage\.result == 'skipped'/,
   );
   assert.equal(rehearsalCall.uses, "./.github/workflows/recovery-rehearsal.yml");
   assert.equal(
@@ -231,7 +282,21 @@ test("recovery rehearsal runs under verify for schema/recovery PRs and stays cal
 
 test("packaging comparison follows image verification and runs only for relevant changes", () => {
   const storage = workflow.jobs["image-storage"];
-  assert.equal(storage.needs, "image");
+  assert.deepEqual(storage.needs, ["checks", "image"]);
+  assert.equal(
+    storage.if,
+    "needs.checks.outputs.storage-compare == 'true'",
+  );
+  assert.equal(
+    checks.outputs?.["storage-compare"],
+    "${{ steps.storage-scope.outputs.compare }}",
+  );
+  const checkScope = checks.steps.find((step) => step.id === "storage-scope");
+  assert.equal(checkScope?.run, "node scripts/compare-runtime-images.mjs scope");
+  assert.equal(
+    checkScope?.env?.STORAGE_BASE_REF,
+    "${{ inputs.storage-baseline || github.event.pull_request.base.sha || github.event.before }}",
+  );
   assert.equal(
     storage.env.STORAGE_BASE_REF,
     "${{ inputs.storage-baseline || github.event.pull_request.base.sha || github.event.before }}",
@@ -243,17 +308,24 @@ test("packaging comparison follows image verification and runs only for relevant
   );
   const scope = storage.steps.find((step) => step.id === "scope");
   assert.equal(scope.run, "node scripts/compare-runtime-images.mjs scope");
+  const scopeGuard = storage.steps.find(
+    (step) => step.name === "Verify packaging comparison scope agreement",
+  );
+  assert.ok(scopeGuard, "image-storage must fail closed if local scope disagrees with checks");
+  assert.equal(scopeGuard.env?.LOCAL_COMPARE, "${{ steps.scope.outputs.compare }}");
+  assert.match(scopeGuard.run, /LOCAL_COMPARE.*!=.*"true"/);
   const comparison = storage.steps.find(
     (step) =>
       step.name ===
       "Compare identical runtime files and retained image layouts",
   );
-  assert.equal(comparison.if, "steps.scope.outputs.compare == 'true'");
+  assert.equal(comparison.if, undefined);
   assert.match(comparison.run, /\$RUNNER_TEMP\/runtime-storage-comparison/);
   const graphTools = storage.steps.find((step) => step.name === "Install locked source-graph inspection tools");
-  assert.equal(graphTools.if, "steps.scope.outputs.compare == 'true'");
+  assert.equal(graphTools.if, undefined);
   assert.equal(graphTools.run, "npm ci --ignore-scripts");
-  assert.ok(storage.steps.indexOf(graphTools) > storage.steps.indexOf(scope));
+  assert.ok(storage.steps.indexOf(scopeGuard) > storage.steps.indexOf(scope));
+  assert.ok(storage.steps.indexOf(graphTools) > storage.steps.indexOf(scopeGuard));
   assert.ok(storage.steps.indexOf(graphTools) < storage.steps.indexOf(comparison));
   const evidence = storage.steps.find(
     (step) => step.uses?.startsWith("actions/upload-artifact@"),
@@ -271,7 +343,7 @@ test("inline comparison builds receive masked runtime cache authentication", () 
     (item) =>
       item.name === "Expose cache authentication to the comparison build",
   );
-  assert.equal(step.if, "steps.scope.outputs.compare == 'true'");
+  assert.equal(step.if, undefined);
   assert.match(step.uses, /^actions\/github-script@[a-f0-9]{40}$/);
   const env = {
     ACTIONS_RUNTIME_TOKEN: "synthetic-test-token",
@@ -351,10 +423,22 @@ test("parallel jobs retain checks, isolated databases, bounded workers and failu
   const runStep = tests.steps.find((step) => step.name === "Run test shard");
   assert.equal(runStep.env?.SHARD_INDEX, "${{ matrix.shard }}");
   assert.equal(runStep.env?.SHARD_TOTAL, "${{ strategy.job-total }}");
+  assert.equal(runStep.env?.SHBS_TEST_DB_WORKERS, "2");
+  assert.equal(runStep.env?.SHBS_TEST_DB_POOL_MAX, "8");
+  assert.equal(
+    runStep.env?.DATABASE_POOL_MAX,
+    undefined,
+    "DATABASE_POOL_MAX must be scoped to integration-db rather than leaking into zero-DB unit tests",
+  );
   const run = runStep.run;
   assert.ok(
-    run.includes('--shard="${SHARD_INDEX}/${SHARD_TOTAL}" --maxWorkers=1'),
+    run.includes('--shard="${SHARD_INDEX}/${SHARD_TOTAL}"'),
     "the shard denominator must follow the actual matrix size via env binding",
+  );
+  assert.match(
+    tests.services.postgres.options,
+    /--health-cmd "pg_isready -h 127\.0\.0\.1 -U postgres -d shbs_shipping_test"/,
+    "fast Postgres healthchecks must probe TCP 127.0.0.1 rather than initdb local sockets",
   );
   assert.match(
     run,
@@ -546,10 +630,83 @@ test("shards run after local setup without retries or dropped coverage", () => {
   );
 });
 
-test("Vitest shards cover every discovered test file exactly once without running fixtures", async () => {
+test("Vitest projects and shards cover every independently discovered test file exactly once without running fixtures", async () => {
+  // Independently enumerate src/**/*.test.{ts,tsx} directly via fs without
+  // reusing discoverSourceTestFiles as its own oracle.
+  const independentFiles = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && /\.test\.tsx?$/.test(entry.name)) {
+        independentFiles.push(path.relative(root, full).split(path.sep).join("/"));
+      }
+    }
+  };
+  walk(path.join(root, "src"));
+  independentFiles.sort();
+  assert.ok(independentFiles.length > 0);
+  assert.deepEqual(
+    discoverSourceTestFiles(root),
+    independentFiles,
+    "discoverSourceTestFiles must match independent filesystem enumeration",
+  );
+
+  const classified = classifySourceTestFiles(root);
+  const classifiedAll = Object.values(classified).flat();
+  assert.equal(
+    new Set(classifiedAll).size,
+    classifiedAll.length,
+    "no test file may belong to multiple Vitest projects",
+  );
+  assert.deepEqual(
+    classifiedAll.sort(),
+    independentFiles,
+    "Vitest project classification must cover every src/**/*.test.{ts,tsx} file",
+  );
+  assert.ok(
+    classified["unit-fork"].includes("src/server/database-url.test.ts"),
+    "timezone-mutating database-url.test.ts must remain in the fork pool",
+  );
+  const propertySuitesInDb = classified["integration-db"].filter((rel) =>
+    rel.startsWith("src/test/properties/"),
+  );
+  assert.deepEqual(
+    propertySuitesInDb,
+    [],
+    "zero-DB property suites must stay out of integration-db",
+  );
+
+  // Permit newly added test files (which use fallbackMs), validate every
+  // recorded measurement, and reject stale entries for deleted/renamed files.
+  const timings = JSON.parse(
+    readFileSync(path.join(root, "scripts/ci-shard-timings.json"), "utf8"),
+  );
+  assert.ok(
+    typeof timings.fallbackMs === "number" &&
+      Number.isFinite(timings.fallbackMs) &&
+      timings.fallbackMs > 0,
+    "fallbackMs must be a positive finite number",
+  );
+  const independentSet = new Set(independentFiles);
+  const staleTimings = [];
+  for (const [rel, duration] of Object.entries(timings.durationsMs)) {
+    assert.ok(
+      typeof duration === "number" && Number.isFinite(duration) && duration > 0,
+      `invalid shard duration for ${rel}: ${String(duration)}`,
+    );
+    if (!independentSet.has(rel)) staleTimings.push(rel);
+  }
+  assert.deepEqual(
+    staleTimings,
+    [],
+    `scripts/ci-shard-timings.json contains stale entries: ${staleTimings.join(", ")}`,
+  );
+
   // filesOnly listing does not apply sharding in Vitest 4. Use its resolved
   // sequencer with discovered specifications; never collect/import DB fixtures.
   const { createVitest } = await import("vitest/node");
+  const expectedCacheRoot = path.resolve(root, ".validation", "vite");
   const shards = [];
   let all;
   for (const index of tests.strategy.matrix.shard) {
@@ -557,11 +714,23 @@ test("Vitest shards cover every discovered test file exactly once without runnin
       root,
       watch: false,
       shard: index + "/" + tests.strategy.matrix.shard.length,
-      maxWorkers: 1,
     });
     try {
-      assert.equal(ctx.config.fileParallelism, false);
-      assert.equal(ctx.config.maxWorkers, 1);
+      const projectNames = ctx.projects.map((p) => p.name).sort();
+      assert.deepEqual(projectNames, [
+        "integration-db",
+        "ui-jsdom",
+        "unit-fork",
+        "unit-node",
+      ]);
+      for (const project of ctx.projects) {
+        const resolvedCache = path.resolve(project.vite.config.cacheDir);
+        assert.ok(
+          resolvedCache === expectedCacheRoot ||
+            resolvedCache.startsWith(`${expectedCacheRoot}${path.sep}`),
+          `project ${project.name} cacheDir must stay under .validation/vite (got ${resolvedCache})`,
+        );
+      }
       const specs = await ctx.globTestSpecifications();
       const discovered = specs.map((spec) => spec.moduleId).sort();
       if (all) assert.deepEqual(discovered, all);
@@ -573,7 +742,11 @@ test("Vitest shards cover every discovered test file exactly once without runnin
       await ctx.close();
     }
   }
-  assert.ok(all.length > 0);
+  assert.equal(
+    all.length,
+    independentFiles.length,
+    "Vitest must discover the exact independent test population",
+  );
   for (const shard of shards) assert.ok(shard.length > 0);
   const combined = shards.flat();
   assert.equal(
@@ -582,6 +755,261 @@ test("Vitest shards cover every discovered test file exactly once without runnin
     "no file may appear in multiple shards",
   );
   assert.deepEqual(combined.sort(), all, "no file may be dropped");
+});
+
+test("Vitest projects obey --maxWorkers=1, prevent VITEST_MAX_WORKERS inflation on integration-db, and scope DATABASE_POOL_MAX", async () => {
+  const { createVitest } = await import("vitest/node");
+  const prevDbWorkers = process.env.SHBS_TEST_DB_WORKERS;
+  const prevPoolMax = process.env.SHBS_TEST_DB_POOL_MAX;
+  const prevVitestMax = process.env.VITEST_MAX_WORKERS;
+  try {
+    // 1. CLI --maxWorkers=1 clamps every project, even when SHBS_TEST_DB_WORKERS=2.
+    process.env.SHBS_TEST_DB_WORKERS = "2";
+    process.env.SHBS_TEST_DB_POOL_MAX = "8";
+    delete process.env.VITEST_MAX_WORKERS;
+    const serialCtx = await createVitest("test", {
+      root,
+      watch: false,
+      maxWorkers: 1,
+    });
+    try {
+      for (const project of serialCtx.projects) {
+        assert.equal(
+          project.config.maxWorkers,
+          1,
+          `project ${project.name} must obey root maxWorkers=1`,
+        );
+        if (project.name === "integration-db") {
+          assert.equal(project.config.env?.DATABASE_POOL_MAX, "8");
+        } else {
+          assert.equal(project.config.env?.DATABASE_POOL_MAX, undefined);
+        }
+      }
+    } finally {
+      await serialCtx.close();
+    }
+
+    // 2. --no-file-parallelism clamps every project to maxWorkers=1.
+    const noParallelCtx = await createVitest("test", {
+      root,
+      watch: false,
+      fileParallelism: false,
+    });
+    try {
+      for (const project of noParallelCtx.projects) {
+        assert.equal(
+          project.config.maxWorkers,
+          1,
+          `project ${project.name} must obey fileParallelism=false`,
+        );
+      }
+    } finally {
+      await noParallelCtx.close();
+    }
+
+    // 3. Combined VITEST_MAX_WORKERS + explicit serial CLI overrides must stay at 1.
+    for (const [envVal, cliOpts, label] of [
+      ["3", { maxWorkers: 1 }, "VITEST_MAX_WORKERS=3 + maxWorkers=1"],
+      ["3", { fileParallelism: false }, "VITEST_MAX_WORKERS=3 + fileParallelism=false"],
+      ["invalid", { maxWorkers: 1 }, "VITEST_MAX_WORKERS=invalid + maxWorkers=1"],
+      ["invalid", { fileParallelism: false }, "VITEST_MAX_WORKERS=invalid + fileParallelism=false"],
+    ]) {
+      process.env.SHBS_TEST_DB_WORKERS = "2";
+      process.env.VITEST_MAX_WORKERS = envVal;
+      const combinedCtx = await createVitest("test", {
+        root,
+        watch: false,
+        ...cliOpts,
+      });
+      try {
+        for (const project of combinedCtx.projects) {
+          assert.equal(
+            project.config.maxWorkers,
+            1,
+            `${label} must clamp project ${project.name} to 1`,
+          );
+        }
+      } finally {
+        await combinedCtx.close();
+      }
+    }
+
+    // 4. VITEST_MAX_WORKERS cannot silently inflate integration-db above SHBS_TEST_DB_WORKERS=1.
+    process.env.SHBS_TEST_DB_WORKERS = "1";
+    delete process.env.SHBS_TEST_DB_POOL_MAX;
+    process.env.VITEST_MAX_WORKERS = "3";
+    const envCtx = await createVitest("test", { root, watch: false });
+    try {
+      const dbProject = envCtx.projects.find((p) => p.name === "integration-db");
+      assert.ok(dbProject);
+      assert.equal(dbProject.config.maxWorkers, 1);
+    } finally {
+      await envCtx.close();
+    }
+  } finally {
+    if (prevDbWorkers === undefined) delete process.env.SHBS_TEST_DB_WORKERS;
+    else process.env.SHBS_TEST_DB_WORKERS = prevDbWorkers;
+    if (prevPoolMax === undefined) delete process.env.SHBS_TEST_DB_POOL_MAX;
+    else process.env.SHBS_TEST_DB_POOL_MAX = prevPoolMax;
+    if (prevVitestMax === undefined) delete process.env.VITEST_MAX_WORKERS;
+    else process.env.VITEST_MAX_WORKERS = prevVitestMax;
+  }
+});
+
+test("failed globalSetup rerun fails closed, failed teardown sets non-zero CLI exit code, and drop reaper rejects unowned targets", async () => {
+  // 1. Verify scripts/drop-owned-test-dbs.mjs refuses unowned DB names and non-local URLs.
+  const dropScript = path.join(root, "scripts/drop-owned-test-dbs.mjs");
+  for (const envOverrides of [
+    {
+      SHBS_CLEANUP_ADMIN_URL: "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
+      SHBS_CLEANUP_RUN_ID: "a1b2c3d4",
+      SHBS_CLEANUP_DBS: JSON.stringify(["shbs_shipping_test"]),
+    },
+    {
+      SHBS_CLEANUP_ADMIN_URL: "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
+      SHBS_CLEANUP_RUN_ID: "a1b2c3d4",
+      SHBS_CLEANUP_DBS: JSON.stringify(["shbs_shipping_r99999999_w1_test"]),
+    },
+    {
+      SHBS_CLEANUP_ADMIN_URL: "postgresql://postgres:postgres@db.example.test:5432/postgres",
+      SHBS_CLEANUP_RUN_ID: "a1b2c3d4",
+      SHBS_CLEANUP_DBS: JSON.stringify(["shbs_shipping_ra1b2c3d4_w1_test"]),
+    },
+    {
+      SHBS_CLEANUP_ADMIN_URL: "postgresql://postgres:postgres@127.0.0.1:5432/postgres",
+      SHBS_CLEANUP_RUN_ID: "a1b2c3d4",
+      SHBS_CLEANUP_DBS: JSON.stringify({ not: "an-array" }),
+    },
+  ]) {
+    const res = spawnSync(process.execPath, [dropScript], {
+      env: { ...process.env, ...envOverrides },
+      encoding: "utf8",
+    });
+    assert.notEqual(res.status, 0);
+  }
+  // Verify malformed admin URL fails non-zero without echoing credentials.
+  const badUrlRes = spawnSync(process.execPath, [dropScript], {
+    env: {
+      ...process.env,
+      SHBS_CLEANUP_ADMIN_URL: "postgresql://postgres:super-secret-token@:bad-port/postgres",
+      SHBS_CLEANUP_RUN_ID: "a1b2c3d4",
+      SHBS_CLEANUP_DBS: JSON.stringify(["shbs_shipping_ra1b2c3d4_w1_test"]),
+    },
+    encoding: "utf8",
+  });
+  assert.notEqual(badUrlRes.status, 0);
+  assert.doesNotMatch(`${badUrlRes.stdout}${badUrlRes.stderr}`, /super-secret-token/);
+
+  // 2. Simulate a failed globalSetup followed by a watch rerun on the same Vitest
+  // project: Vitest caches _globalSetups before awaiting setup, so the rerun runs
+  // with missing provided context and setup.ts must fail closed before test code runs.
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "shbs-vitest-guard-"));
+  const vitestBin = path.join(root, "node_modules/vitest/vitest.mjs");
+  const setupFile = path.join(root, "src/test/setup.ts");
+  try {
+    const failingSetupPath = path.join(tempDir, "failing-setup.mjs");
+    writeFileSync(
+      failingSetupPath,
+      'export default async function() { throw new Error("template DB occupied"); }\n',
+    );
+    const sentinelTestPath = path.join(tempDir, "sentinel.test.ts");
+    const markerPath = path.join(tempDir, "ran.marker");
+    writeFileSync(
+      sentinelTestPath,
+      `import { writeFileSync } from "node:fs";\nimport { it, expect } from "vitest";\nit("must never run without pool context", () => { writeFileSync(${JSON.stringify(markerPath)}, "ran"); expect(true).toBe(true); });\n`,
+    );
+    const { createVitest } = await import("vitest/node");
+    const ctx = await createVitest(
+      "test",
+      {
+        root,
+        config: false,
+        watch: false,
+        reporters: [{}],
+        pool: "forks",
+        maxWorkers: 1,
+        globals: true,
+        setupFiles: [setupFile],
+        globalSetup: [failingSetupPath],
+        include: [sentinelTestPath],
+      },
+      { resolve: { tsconfigPaths: true } },
+    );
+    const prevDbUrl = process.env.DATABASE_URL;
+    const prevExitCode = process.exitCode;
+    process.env.DATABASE_URL =
+      "postgresql://postgres:postgres@127.0.0.1:5432/shbs_shipping_test";
+    try {
+      const specs = [ctx.projects[0].createSpecification(sentinelTestPath)];
+      await assert.rejects(
+        () => ctx.initializeGlobalSetup(specs),
+        /template DB occupied/,
+      );
+      // Second run on the same project mimics a watch rerun after failed setup.
+      await ctx.runTestSpecifications(specs, false);
+      assert.equal(
+        existsSync(markerPath),
+        false,
+        "test body must never execute when globalSetup did not provide isolation context",
+      );
+      const files = ctx.state.getFiles();
+      const errorMessages = files
+        .flatMap((file) => file.result?.errors ?? [])
+        .map((err) => String(err.message ?? err));
+      assert.ok(
+        errorMessages.some((msg) =>
+          msg.includes("globalSetup did not provide database isolation context"),
+        ),
+        `expected missing pool context error, got: ${JSON.stringify(errorMessages)}`,
+      );
+    } finally {
+      if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDbUrl;
+      await ctx.close();
+      process.exitCode = prevExitCode;
+    }
+
+    // 3. Verify that a globalSetup teardown setting process.exitCode = 1 causes
+    // Vitest CLI to exit non-zero even when all tests pass.
+    const failingTeardownPath = path.join(tempDir, "failing-teardown.mjs");
+    writeFileSync(
+      failingTeardownPath,
+      'export default async function() { return async () => { process.exitCode = 1; throw new Error("simulated drop failure"); }; }\n',
+    );
+    const passingTestPath = path.join(tempDir, "passing.test.ts");
+    writeFileSync(
+      passingTestPath,
+      'import { it, expect } from "vitest";\nit("passes", () => expect(1).toBe(1));\n',
+    );
+    const teardownConfigPath = path.join(tempDir, "teardown.vitest.config.mjs");
+    writeFileSync(
+      teardownConfigPath,
+      `export default { root: ${JSON.stringify(tempDir)}, test: { globalSetup: [${JSON.stringify(failingTeardownPath)}], include: ["passing.test.ts"], pool: "forks", maxWorkers: 1 } };\n`,
+    );
+    const teardownRun = spawnSync(
+      process.execPath,
+      [vitestBin, "run", "--config", teardownConfigPath],
+      { cwd: root, encoding: "utf8" },
+    );
+    const teardownOutput = `${teardownRun.stdout ?? ""}\n${teardownRun.stderr ?? ""}`;
+    assert.notEqual(
+      teardownRun.status,
+      0,
+      `teardown cleanup failure must produce a non-zero Vitest CLI exit code; output:\n${teardownOutput}`,
+    );
+    assert.match(
+      teardownOutput,
+      /1 passed/,
+      `expected passing test before teardown failure; output:\n${teardownOutput}`,
+    );
+    assert.match(
+      teardownOutput,
+      /simulated drop failure/,
+      `expected teardown error diagnostic in output; output:\n${teardownOutput}`,
+    );
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("sharding assigns shorter measured files around the longest file", async () => {
@@ -654,6 +1082,90 @@ test("unmeasured specs are distributed reproducibly when discovery order changes
 test("the required image build reads cache without optional export or ignored verification failures", () => {
   const repoStep = image.steps.find((step) => step.id === "repo");
   const build = image.steps.find((step) => step.id === "build");
+  assert.equal(
+    image.steps.find((step) => step.uses?.startsWith("docker/login-action@")),
+    undefined,
+    "fork-reachable image job must stay read-only without registry login or expanded token scopes",
+  );
+  assert.match(
+    String(build.with["build-args"] ?? ""),
+    /\bSHBS_SKIP_TYPECHECK=1\b/,
+    "image job (gated on checks) passes SHBS_SKIP_TYPECHECK=1 to avoid duplicate tsc in next build",
+  );
+  const smokeInstall = image.steps.find(
+    (step) => step.name === "Install smoke-test dependencies",
+  );
+  assert.match(
+    String(smokeInstall?.run ?? ""),
+    /npm --prefix \.github\/smoke-deps ci --ignore-scripts/,
+  );
+  assert.match(
+    String(smokeInstall?.run ?? ""),
+    /ln -s \.github\/smoke-deps\/node_modules node_modules/,
+    "smoke dependencies must be linked at root node_modules so native ESM imports resolve without NODE_PATH",
+  );
+  assert.match(
+    String(smokeInstall?.run ?? ""),
+    /node --input-type=module -e 'await import\("jsdom"\); await import\("jsqr"\); await import\("pngjs"\);'/,
+    "image job must preflight native ESM resolution for all smoke dependencies",
+  );
+  assert.ok(
+    checks.steps.some(
+      (step) => step.run === "npm --prefix .github/smoke-deps audit",
+    ),
+    "checks job must audit the separate .github/smoke-deps manifest",
+  );
+  const rootPkg = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  );
+  const smokePkg = JSON.parse(
+    readFileSync(path.join(root, ".github/smoke-deps/package.json"), "utf8"),
+  );
+  assert.equal(
+    existsSync(path.join(root, ".github/smoke-deps/package-lock.json")),
+    true,
+    ".github/smoke-deps/package-lock.json must be committed",
+  );
+  const rootLock = JSON.parse(
+    readFileSync(path.join(root, "package-lock.json"), "utf8"),
+  );
+  const smokeLock = JSON.parse(
+    readFileSync(path.join(root, ".github/smoke-deps/package-lock.json"), "utf8"),
+  );
+  for (const dep of ["jsdom", "jsqr", "pngjs"]) {
+    assert.equal(
+      smokePkg.dependencies?.[dep],
+      rootPkg.devDependencies?.[dep],
+      `.github/smoke-deps ${dep} must match root package.json devDependencies`,
+    );
+    assert.equal(
+      smokeLock.packages?.[`node_modules/${dep}`]?.version,
+      rootLock.packages?.[`node_modules/${dep}`]?.version,
+      `.github/smoke-deps locked ${dep} version must match root package-lock.json`,
+    );
+  }
+  // Verify Node ESM import resolution through a root node_modules symlink from
+  // an isolated directory outside the repository (the workflow preflight runs
+  // the same import check directly against the slim .github/smoke-deps install).
+  const esmTempDir = mkdtempSync(path.join(os.tmpdir(), "shbs-smoke-esm-"));
+  try {
+    symlinkSync(
+      path.join(root, "node_modules"),
+      path.join(esmTempDir, "node_modules"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        'await import("jsdom"); await import("jsqr"); await import("pngjs");',
+      ],
+      { cwd: esmTempDir, stdio: "pipe" },
+    );
+  } finally {
+    rmSync(esmTempDir, { recursive: true, force: true });
+  }
   const trivy = image.steps.find(
     (step) =>
       step.uses ===
@@ -661,6 +1173,11 @@ test("the required image build reads cache without optional export or ignored ve
   );
   const smoke = image.steps.find(
     (step) => step.run === "bash scripts/smoke-image.sh shbs-smoke:local",
+  );
+  assert.equal(
+    smoke?.env?.NODE_PATH,
+    undefined,
+    "smoke step must not rely on NODE_PATH (ignored by Node ESM)",
   );
   assert.ok(repoStep, "image job must normalize repository name to lowercase");
   assert.ok(image.steps.indexOf(repoStep) < image.steps.indexOf(build));
@@ -849,25 +1366,36 @@ test("publishing receives only the smoke-tested artifact and cannot bypass the g
   assert.match(warmCacheStep.run, /:buildcache,mode=max/);
 });
 
-test("checks caches ESLint/TS metadata, lints SQL migrations, and monthly dependency review replaces Dependabot PRs", () => {
-  const cacheStep = checks.steps.find(
+test("checks restores/saves TypeScript incremental metadata safely, lints SQL migrations, and monthly dependency review replaces Dependabot PRs", () => {
+  const restoreStep = checks.steps.find(
     (step) =>
       step.uses ===
-      "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+      "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+  );
+  const saveStep = checks.steps.find(
+    (step) =>
+      step.uses ===
+      "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
   );
   const checkStep = checks.steps.find((step) => step.run === "npm run check");
-  assert.ok(cacheStep && checkStep);
-  assert.ok(checks.steps.indexOf(cacheStep) < checks.steps.indexOf(checkStep));
-  const cachedPaths = String(cacheStep.with?.path ?? "")
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => line.trim());
-  assert.deepEqual(cachedPaths, [".eslintcache", "tsconfig.tsbuildinfo"]);
+  assert.ok(restoreStep && saveStep && checkStep);
+  assert.ok(checks.steps.indexOf(restoreStep) < checks.steps.indexOf(checkStep));
+  assert.ok(checks.steps.indexOf(saveStep) > checks.steps.indexOf(checkStep));
+  assert.equal(restoreStep.with?.path, "tsconfig.tsbuildinfo");
+  assert.equal(saveStep.with?.path, "tsconfig.tsbuildinfo");
   assert.equal(
-    cacheStep.with?.key,
-    "${{ runner.os }}-lint-ts-${{ hashFiles('package-lock.json', 'eslint.config.js', 'tsconfig.json') }}",
+    restoreStep.with?.key,
+    "${{ runner.os }}-tsbuildinfo-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-${{ github.sha }}",
   );
-  assert.equal(cacheStep.with?.["restore-keys"], "${{ runner.os }}-lint-ts-");
+  assert.equal(
+    String(restoreStep.with?.["restore-keys"] ?? "").trim(),
+    "${{ runner.os }}-tsbuildinfo-${{ hashFiles('package-lock.json', 'tsconfig.json') }}-",
+  );
+  assert.equal(
+    saveStep.if,
+    "github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+  );
+  assert.equal(saveStep.with?.key, restoreStep.with?.key);
 
   const migrationStep = checks.steps.find(
     (step) => step.name === "Lint new SQL migrations",

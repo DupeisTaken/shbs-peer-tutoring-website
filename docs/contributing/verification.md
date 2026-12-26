@@ -41,20 +41,25 @@ database per [test setup](local-development.md#5-run-the-tests); never run
 destructive tests or demo seeds against real program data.
 
 The [CI workflow](../../.github/workflows/docker-build.yml) runs `checks`
-(caching `.eslintcache` and `tsconfig.tsbuildinfo`, then running
-`npm run check`, SQL migration safety linting via
+(restoring `tsconfig.tsbuildinfo` on PRs and saving rolling `main` snapshots,
+running `npm run check`, SQL migration safety linting via
 [`scripts/check-migrations.mjs`](../../scripts/check-migrations.mjs) on new
 migrations, `npm run docs:check`, `npm run test:ci`, `npm run test:lint-glob`,
 `npm run test:pr-size`, `npm run test:deployment`,
 `python3 scripts/test_image_storage_metrics.py`,
 `python3 -B scripts/test_help_font.py`,
 `python3 -B scripts/test_export_policy_pdfs.py`,
-`python3 -B scripts/scheduling-profile/test_resume_extract.py`, `npm run test:recovery`, `npm audit`,
-plus recovery rehearsal scope detection), three parallel test shards, `image`
+`python3 -B scripts/scheduling-profile/test_resume_extract.py`, `npm run test:recovery`, `npm audit`, `npm --prefix .github/smoke-deps audit`,
+plus packaging-comparison and recovery-rehearsal scope detection), three
+parallel test shards, `image`
 (unpacking CI-baked Help screenshots via `scripts/unpack-help-assets.mjs`,
-production Docker build, Trivy scan for fixable `HIGH`/`CRITICAL` OS CVEs, and
-image/CLI smoke), `image-storage` (layout comparison on packaging changes),
-`recovery-rehearsal` (isolated dual-PostgreSQL recovery rehearsal via
+production Docker build with
+opt-in `SHBS_SKIP_TYPECHECK=1` since `checks` already verified `next typegen`
+plus full-project type-checking on the same revision, Trivy scan for fixable
+`HIGH`/`CRITICAL` OS CVEs, and image/CLI smoke using the slim locked
+`.github/smoke-deps` manifest), conditional `image-storage` (layout comparison
+only when packaging paths changed), conditional `recovery-rehearsal` (isolated
+dual-PostgreSQL recovery rehearsal via
 [recovery-rehearsal.yml](../../.github/workflows/recovery-rehearsal.yml) on PRs
 touching schema or recovery paths), the required `verify` gate, and `publish`
 on `main` (promoting the verified image artifact, attaching a SLSA build
@@ -108,12 +113,21 @@ main-branch runs, manual campaigns and other repos share the same pool.
   Batch verified changes from subagents into one push. Per-PR concurrency cancels
   superseded revisions; cancel only superseded runs owned by the task.
 - **Core shards and gates:** Three balanced shards (`max-parallel: 3`) each use an
-  isolated `tmpfs`-backed PostgreSQL 16 service and run serially (`--maxWorkers=1`) while
-  `checks` → `image` → `image-storage` → conditional `recovery-rehearsal` run
-  sequentially in a fourth slot (30-minute timeout per core job, 25 minutes for
-  `rehearse`). Required `verify` fails closed on any failed, cancelled, missing,
-  or unexpectedly skipped prerequisite (including `recovery-rehearsal` when
-  schema/recovery paths changed).
+  isolated `tmpfs`-backed PostgreSQL 16 service. Inside each shard, disjoint
+  Vitest projects ([vitest-projects.ts](../../scripts/vitest-projects.ts)) run
+  non-DB suites (`unit-node`, `unit-fork`, `ui-jsdom`) in parallel with a forced
+  non-`*_test` `DATABASE_URL` (`groupOrder: 0`), followed by `integration-db`
+  (`groupOrder: 1`) across bounded run-scoped per-worker database clones
+  (`shbs_shipping_r<runId>_w<N>_test`, `SHBS_TEST_DB_WORKERS=2` and
+  `SHBS_TEST_DB_POOL_MAX=8` in CI; serial single-DB default locally). Note that
+  Vitest snapshots project file classification at config load (restart watch
+  mode after adding or reclassifying test files) and executes projects
+  sequentially when `--maxWorkers=1` or `--no-file-parallelism` is passed. Meanwhile `checks` → `image` → conditional
+  `image-storage` → conditional `recovery-rehearsal` run sequentially in a
+  fourth slot (30-minute timeout per core job, 25 minutes for `rehearse`).
+  Required `verify` fails closed on any failed, cancelled, missing, or
+  unexpectedly skipped prerequisite (including conditional `image-storage` and
+  `recovery-rehearsal`).
 - **CI regression tests:** Run `npm run test:ci` after workflow or shard changes.
   `scripts/ci.test.mjs` also enforces workflow security invariants across every
   file in `.github/workflows/` and `.github/actions/`: explicit read-only
@@ -127,9 +141,10 @@ main-branch runs, manual campaigns and other repos share the same pool.
 ### Shard sizing and dependency/packaging gates
 
 - **Shard sequencer:** [ci-shard-sequencer.ts](../../scripts/ci-shard-sequencer.ts)
-  places the longest files first onto the lightest of 3 shards using measured
+  balances `integration-db` and zero-DB suites independently across 3 shards,
+  placing the longest files first onto the lightest shard using measured
   durations from [ci-shard-timings.json](../../scripts/ci-shard-timings.json)
-  (4 s default for unmeasured files; tie-break by path then shard index). Refresh
+  (5 s default for unmeasured files; tie-break by path then shard index). Refresh
   timings after major fixture or dependency changes and run `npm run test:ci` to
   confirm every test file is assigned to exactly one shard.
 - **Dependency audit & overrides:** Keep `npm audit` enabled and fix advisories by

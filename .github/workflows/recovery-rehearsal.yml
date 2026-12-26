@@ -28,10 +28,11 @@ jobs:
         ports:
           - 127.0.0.1:55431:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d shbs_recovery_source_admin_test"
-          --health-interval 5s
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=2g
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shbs_recovery_source_admin_test"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 20
       staging:
         image: postgres:16-alpine
         env:
@@ -41,10 +42,11 @@ jobs:
         ports:
           - 127.0.0.1:55432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d shbs_recovery_staging_admin_test"
-          --health-interval 5s
+          --tmpfs /var/lib/postgresql/data:rw,noexec,nosuid,size=2g
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d shbs_recovery_staging_admin_test"
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 20
     env:
       DATABASE_URL: postgresql://postgres:synthetic-source-only@127.0.0.1:55431/shbs_recovery_source_admin_test
       SHBS_RECOVERY_TEST_SOURCE_ADMIN_URL: postgresql://postgres:synthetic-source-only@127.0.0.1:55431/shbs_recovery_source_admin_test

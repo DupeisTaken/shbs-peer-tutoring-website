@@ -47,6 +47,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV SKIP_ENV_VALIDATION=1
 # Production build type-checking can exhaust Node's default 4 GiB V8 heap; scope
 # the 6 GiB heap strictly to this RUN command so later stages stay clean.
+# Opt-in build-arg lets CI `image` (already gated on `checks`'s full `next typegen`
+# + typecheck) skip Next's duplicate TypeScript pass while default `0` keeps it active.
+ARG SHBS_SKIP_TYPECHECK=0
 RUN --mount=type=cache,target=/app/.next/cache NODE_OPTIONS=--max-old-space-size=6144 npm run build
 
 # Assemble two disjoint, deduplicated runtime trees before creating final image

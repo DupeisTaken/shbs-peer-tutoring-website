@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { db } from "~/server/db";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import {
   beginAdmissionRecoveryCapture,
   finishAdmissionRecoveryCapture,
@@ -29,9 +29,7 @@ import {
 } from "~/lib/recovery-evidence";
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.term.create({
     data: {

@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
@@ -24,14 +25,7 @@ const caller = () =>
   });
 
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw new Error(
-      "Tutor detail tests require isolated local shbs_shipping_test",
-    );
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.tutor.createMany({
     data: [

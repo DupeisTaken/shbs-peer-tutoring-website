@@ -3,7 +3,7 @@ import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { db } from "~/server/db";
 import { createCaller } from "../root";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { appealDeadline } from "./student";
 import { syncSessionFlag } from "~/server/crew/flags";
 import { resetTestDatabase } from "~/test/db-reset";
@@ -25,9 +25,7 @@ const caller = (role: Session["role"]) =>
   });
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   for (const role of ["ADMIN", "COORDINATOR", "STUDENT", "HEAD"] as const)
     await db.user.create({

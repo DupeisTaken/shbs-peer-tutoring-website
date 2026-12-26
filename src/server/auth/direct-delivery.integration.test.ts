@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import type { Session } from "next-auth";
 import type * as EnvModule from "~/env";
 import type { TransactionDb } from "~/server/transactions";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 
 // Keep production audit middleware, sender and source protocols real. Only the
 // provider is replaced, so these regressions exercise actual SMTP deferral.
@@ -66,9 +66,7 @@ function latestCode() {
 const accepted = () => ({ accepted: [recipient], rejected: [] });
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the isolated shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   smtp.configured = true;
   smtp.production = true;

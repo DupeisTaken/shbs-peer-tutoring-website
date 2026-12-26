@@ -13,7 +13,7 @@ import {
   SCHEDULING_MAINTENANCE_VERSION,
 } from "~/server/session-planning/maintenance";
 import { lockEntity, type TransactionDb } from "~/server/transactions";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { OperatorSql } from "./operator-site";
 import {
   invalidateReconciledSchedulingMaintenance,
@@ -21,11 +21,7 @@ import {
 } from "./operator-maintenance";
 import { resetTestDatabase } from "~/test/db-reset";
 
-assertIsolatedTestDatabase(process.env.DATABASE_URL);
-if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-  throw new Error(
-    "Operator maintenance fixtures require the serial shbs_shipping_test database",
-  );
+assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 
 const now = new Date("2026-10-26T00:00:00Z");
 const window = {

@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 import superjson from "superjson";
 import type { Prisma } from "../../../../generated/prisma";
@@ -112,14 +113,7 @@ async function historical(request: Request, withAuthority = true) {
 }
 
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["127.0.0.1", "localhost"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw new Error(
-      "Capture tests require the dedicated local shipping database",
-    );
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({
     data: [

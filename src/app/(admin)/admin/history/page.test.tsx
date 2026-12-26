@@ -789,13 +789,6 @@ it("keeps submission-warning flags visible in Reports when CREW is disabled and 
 it("defers CSV Blob URL revocation asynchronously and exports consolidated crewStats cleanly", async () => {
   const createObjectURL = vi.fn(() => "blob:crew-report");
   const revokeObjectURL = vi.fn();
-  vi.stubGlobal(
-    "URL",
-    class extends URL {
-      static createObjectURL = createObjectURL;
-      static revokeObjectURL = revokeObjectURL;
-    },
-  );
   const click = vi
     .spyOn(HTMLAnchorElement.prototype, "click")
     .mockImplementation(() => undefined);
@@ -823,6 +816,13 @@ it("defers CSV Blob URL revocation asynchronously and exports consolidated crewS
   });
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    },
+  );
   fireEvent.click(
     within(crewTable.closest("section")!).getByRole("button", {
       name: en.admin.reports.csv,
@@ -849,13 +849,6 @@ it("defers CSV Blob URL revocation asynchronously and exports consolidated crewS
 it("still removes the temporary anchor and schedules Blob URL revocation if anchor click throws", async () => {
   const createObjectURL = vi.fn(() => "blob:failed-click");
   const revokeObjectURL = vi.fn();
-  vi.stubGlobal(
-    "URL",
-    class extends URL {
-      static createObjectURL = createObjectURL;
-      static revokeObjectURL = revokeObjectURL;
-    },
-  );
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {
     throw new Error("download blocked");
   });
@@ -867,6 +860,13 @@ it("still removes the temporary anchor and schedules Blob URL revocation if anch
   });
 
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = createObjectURL;
+      static revokeObjectURL = revokeObjectURL;
+    },
+  );
   const csvButton = within(tutors.closest("section")!).getByRole("button", {
     name: en.admin.reports.csv,
   });

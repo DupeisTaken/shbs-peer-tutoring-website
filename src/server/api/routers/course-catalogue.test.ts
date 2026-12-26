@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "../root";
@@ -40,12 +41,7 @@ const caller = (role: Session["role"] = "HEAD") =>
     },
   });
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw Error("Catalogue tests require the isolated shipping test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({
     data: ["HEAD", "COORDINATOR", "VIEWER", "TUTOR"].map((role) => ({ emailVerifiedAt: new Date(),

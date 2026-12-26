@@ -4,7 +4,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "~/server/api/root";
 import { getDashboardTriage } from "~/server/admin/queue-counts";
 import { db } from "~/server/db";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const ADMIN_ID = "c000000000000000000000927";
@@ -37,10 +37,7 @@ function surveyPayload(email: string, name: string, subjectId: string) {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test") {
-    throw new Error("navQueueCounts tests require serial local shbs_shipping_test");
-  }
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
 
   await db.user.createMany({

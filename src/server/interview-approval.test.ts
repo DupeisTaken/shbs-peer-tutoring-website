@@ -7,7 +7,7 @@ import { currentPolicy } from "~/server/policy-acceptance";
 import { db } from "~/server/db";
 import { databaseScope } from "~/server/db-scope";
 import { ApprovalQueued, fingerprint, queueProposal } from "~/server/approvals";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { interviewHoursId } from "~/server/interview-hours";
 import { lockAccountProfile } from "~/server/account-profile";
 import { promoteApplicantToTutor } from "~/server/tutors/promote";
@@ -43,9 +43,7 @@ async function legacyAcceptance(input: unknown) {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   const staff = [
     ["chair", "ADMIN"],

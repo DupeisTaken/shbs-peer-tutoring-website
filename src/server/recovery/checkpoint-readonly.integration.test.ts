@@ -8,15 +8,13 @@ import { currentPolicy } from "~/server/policy-acceptance";
 import { approveQualification } from "~/server/qualifications";
 import { resolveStudentReview } from "~/server/student-workflow";
 import { readQuarterWithdrawalEvidence } from "~/server/student-quarter-withdrawal";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { applyRecoveryCheckpoint, applyRecoveryCheckpointFromOperator, captureRecoveryCheckpoint, inspectRecoveryCheckpoint } from "./checkpoint";
 import type { CheckpointAdapterId } from "./checkpoint-contract";
 import { quarterWithdrawalRecoveryBlocker, studentQuarterWithdrawalCheckpointAdapter } from "./adapters/student-quarter-withdrawal";
 import { resetTestDatabase } from "~/test/db-reset";
 
-assertIsolatedTestDatabase(process.env.DATABASE_URL);
-if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-  throw new Error("Root-client checkpoint fixtures require the serial shbs_shipping_test database");
+assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 
 const ids = {
   head: "readonly-checkpoint-head", tutor: "readonly-checkpoint-tutor",

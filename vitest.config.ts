@@ -1,5 +1,9 @@
 import { defineConfig } from "vitest/config";
 import { CiShardSequencer } from "./scripts/ci-shard-sequencer";
+import {
+  buildVitestProjects,
+  resolveNonDbTestWorkers,
+} from "./scripts/vitest-projects";
 
 export default defineConfig({
   // Keep runner caches local when sibling worktrees share read-only dependencies.
@@ -8,16 +12,13 @@ export default defineConfig({
     tsconfigPaths: true,
   },
   test: {
-    // Resolve Auth.js's extensionless Next imports through Vite, as Next's bundler does.
-    server: { deps: { inline: ["next-auth"] } },
-    environment: "node",
-    globals: true,
-    setupFiles: ["./src/test/setup.ts"],
-    // UI render tests use TSX; unit and integration tests continue to use plain TS.
-    include: ["src/**/*.test.{ts,tsx}"],
-    // Integration tests touch a real database serially; keep them in one process.
-    fileParallelism: false,
-    // The sequencer changes only --shard assignment and inherits Vitest's sorting.
+    // Root maxWorkers acts as the upper bound for all projects (CLI --maxWorkers=1
+    // clamps both zero-DB and integration-db projects cleanly).
+    maxWorkers: resolveNonDbTestWorkers(),
+    // The sequencer balances DB and non-DB phases independently across --shard runs.
     sequence: { sequencer: CiShardSequencer },
+    // Explicit disjoint projects separate parallel zero-DB suites (unit-node,
+    // unit-fork, ui-jsdom) from isolated PostgreSQL suites (integration-db).
+    projects: buildVitestProjects(import.meta.dirname),
   },
 });

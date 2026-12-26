@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 import type { EmailMessage } from "~/server/email/sender";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 const mail = vi.hoisted(() => vi.fn<(message: EmailMessage) => Promise<void>>());
@@ -30,10 +30,7 @@ const caller = (role: Session["role"] = "VIEWER", tutorId: string | null = null)
   } });
 const oldSession = () => ({ sub: userId, sessionVersion: 0 });
 function assertSessionTestDatabase() {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const url = new URL(process.env.DATABASE_URL!);
-  if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
-    throw new Error("Use the isolated local shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 }
 const lastCode = () => {
   const code = / is ([0-9]{4})/.exec(

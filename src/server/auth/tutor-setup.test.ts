@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 import type { EmailMessage } from "~/server/email/sender";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -35,12 +36,7 @@ const caller = (role: Session["role"]) =>
   });
 beforeEach(async () => {
   resetRateLimitsForTest();
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw Error("Dedicated local test database required");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   mail.available = true;

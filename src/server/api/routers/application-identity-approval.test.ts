@@ -6,7 +6,7 @@ vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "../root";
 import { db } from "~/server/db";
 import { ApprovalQueued, fingerprint, proposalTargets } from "~/server/approvals";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 // Stale Head claims deliberately exercise current database authority before interception.
@@ -30,9 +30,7 @@ async function queued(work: () => Promise<unknown>) {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({ data: ([
     ["head", "HEAD"], ["admin", "ADMIN"], ["other-admin", "ADMIN"],

@@ -491,9 +491,14 @@ describe("admin mutations", () => {
       const barrierRelease = new Promise<void>((resolve) => {
         releaseBarrier = resolve;
       });
+      let blockerPid!: number;
       const blocker = db
         .$transaction(
           async (tx) => {
+            const [backend] = await tx.$queryRaw<
+              { pid: number }[]
+            >`SELECT pg_backend_pid() AS pid`;
+            blockerPid = backend!.pid;
             await lockUsernameNamespace(tx);
             lockedBarrier();
             await barrierRelease;
@@ -539,7 +544,9 @@ describe("admin mutations", () => {
         const deadline = Date.now() + 3_000;
         while (Date.now() < deadline) {
           const rows = await db.$queryRaw<{ waiting: number }[]>`
-            SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`;
+            SELECT count(*)::int AS waiting FROM pg_locks
+            WHERE locktype = 'advisory' AND NOT granted
+              AND ${blockerPid}::int = ANY(pg_blocking_pids(pid))`;
           if ((rows[0]?.waiting ?? 0) >= 2) {
             observed = true;
             break;

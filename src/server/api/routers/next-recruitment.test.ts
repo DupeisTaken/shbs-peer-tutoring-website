@@ -15,7 +15,7 @@ import type { PrepareNextRecruitmentInput } from "~/lib/next-recruitment";
 import * as audit from "~/server/audit/log";
 import { databaseScope } from "~/server/db-scope";
 import { lockEntity } from "~/server/transactions";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 const sourceId = "next-recruitment-source";
@@ -51,10 +51,7 @@ async function queued(work: Promise<unknown>) {
 
 // Every test owns an isolated loopback database. Never reuse the demo or production fixtures.
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const url = new URL(process.env.DATABASE_URL!);
-  if (!["127.0.0.1", "localhost"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
-    throw new Error("Next recruitment integration tests require local shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({ data: (["HEAD", "ADMIN", "COORDINATOR", "VIEWER"] as const).map((role) => ({ emailVerifiedAt: new Date(),
     id: `next-${role}`, role, name: `Synthetic ${role}`, email: `${role}@example.test`,

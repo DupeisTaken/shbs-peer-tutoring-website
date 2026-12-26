@@ -610,8 +610,13 @@ it("audit: a deletion already in flight loses authority after demotion out of ma
   });
   // Hold the transfer's namespace boundary, then admit deletion with its earlier
   // role claim. The locked live check must reject once leadership commits.
+  let transferPid!: number;
   const transferring = db.$transaction(
     async (tx) => {
+      const [backend] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      transferPid = backend!.pid;
       await lockUsernameNamespace(tx);
       await lockEntity(tx, "program:leadership");
       entered();
@@ -639,7 +644,7 @@ it("audit: a deletion already in flight loses authority after demotion out of ma
     for (let attempt = 0; attempt < 100; attempt++) {
       const rows = await db.$queryRaw<
         { waiting: boolean }[]
-      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted) AS waiting`;
+      >`SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND ${transferPid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
       if (rows[0]?.waiting) {
         observed = true;
         break;

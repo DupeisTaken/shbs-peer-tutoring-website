@@ -1,7 +1,7 @@
 import type { Session } from "next-auth";
 import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
-import { assertIsolatedTestDatabase } from "./database-guard";
+import { resetTestDatabase } from "./db-reset";
 
 export const intentAccounts = {
   author: { id: "intent-author", role: "STUDENT" },
@@ -37,17 +37,7 @@ export function intentCaller(
 }
 
 export async function resetTranslationIntentFixture() {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const tables = await db.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables
-    WHERE schemaname='public' AND tablename <> '_prisma_migrations'`;
-  await db.$executeRawUnsafe(
-    "TRUNCATE " +
-      tables
-        .map(({ tablename }) => '"' + tablename.replaceAll('"', '""') + '"')
-        .join(",") +
-      " CASCADE",
-  );
+  await resetTestDatabase(db);
   await db.user.createMany({
     data: Object.entries(intentAccounts).map(([actor, account]) => ({
       ...account,

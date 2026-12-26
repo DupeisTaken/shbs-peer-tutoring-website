@@ -14,11 +14,18 @@ export function assertIsolatedTestDatabase(rawUrl: string | undefined): void {
   if (
     !["postgres:", "postgresql:"].includes(url.protocol) ||
     !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) ||
-    // PostgreSQL drivers can honor query targets ahead of the visible URL host/port.
+    // PostgreSQL drivers can honor query targets and credentials ahead of the visible URL.
     [...url.searchParams.keys()].some((key) =>
-      ["host", "hostaddr", "port", "dbname", "database", "service"].includes(
-        key.toLowerCase(),
-      ),
+      [
+        "host",
+        "hostaddr",
+        "port",
+        "dbname",
+        "database",
+        "service",
+        "user",
+        "password",
+      ].includes(key.toLowerCase()),
     ) ||
     !/^\/[a-zA-Z0-9_-]+_test$/.test(url.pathname)
   ) {

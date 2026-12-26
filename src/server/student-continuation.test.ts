@@ -1294,12 +1294,14 @@ async function waitForAdvisoryLockWaiter(key: string) {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     const [row] = await db.$queryRaw<Array<{ waiters: number }>>`
       SELECT count(*)::int AS waiters
-      FROM pg_locks
-      WHERE locktype = 'advisory'
-        AND objsubid = 1
-        AND NOT granted
-        AND classid::bigint = ((hashtextextended(${key}, 0) >> 32) & x'ffffffff'::bigint)
-        AND objid::bigint = (hashtextextended(${key}, 0) & x'ffffffff'::bigint)
+      FROM pg_locks l
+      JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE l.locktype = 'advisory'
+        AND l.objsubid = 1
+        AND NOT l.granted
+        AND a.datname = current_database()
+        AND l.classid::bigint = ((hashtextextended(${key}, 0) >> 32) & x'ffffffff'::bigint)
+        AND l.objid::bigint = (hashtextextended(${key}, 0) & x'ffffffff'::bigint)
     `;
     if ((row?.waiters ?? 0) > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 10));

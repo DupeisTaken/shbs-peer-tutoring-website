@@ -82,8 +82,11 @@ async function waitForAdvisoryLockWaiters(
   while (Date.now() < deadline) {
     const rows = await db.$queryRaw<{ count: bigint }[]>`
       SELECT COUNT(*)::bigint AS count
-      FROM pg_locks
-      WHERE locktype = 'advisory' AND NOT granted`;
+      FROM pg_locks l
+      JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE l.locktype = 'advisory'
+        AND NOT l.granted
+        AND a.datname = current_database()`;
     if (Number(rows[0]?.count ?? 0) >= minWaiters) return true;
     await new Promise((resolve) => setTimeout(resolve, 15));
   }

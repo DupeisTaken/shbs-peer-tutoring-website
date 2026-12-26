@@ -6,7 +6,7 @@ import { db } from "~/server/db";
 import { createCaller } from "~/server/api/root";
 import { currentPolicy } from "~/server/policy-acceptance";
 import { approvalScope, databaseScope } from "~/server/db-scope";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { codePrefill, completeRegistration, confirmEmailCode, setEmailVerification } from "~/server/auth/registration";
 import { promoteApplicantToTutor } from "./promote";
 import {
@@ -67,9 +67,7 @@ const forgedRegistrationProfile = {
 };
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the serial shbs_shipping_test database");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   for (const role of ["HEAD", "ADMIN", "COORDINATOR", "VIEWER", "TUTOR", "STUDENT", "CREW"] as const)
     await db.user.create({ data: { id: `identity-${role.toLowerCase()}`, role,

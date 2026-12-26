@@ -618,7 +618,12 @@ it("paginates recipients while retaining selections and resets paging for a new 
   fireEvent.change(screen.getByRole("textbox", { name: en.workflows.search }), {
     target: { value: "Alex" },
   });
-  await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(2));
+  await waitFor(() =>
+    expect(
+      document.querySelectorAll('input[type="checkbox"]').length,
+    ).toBe(2),
+  );
+  expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   expect(within(recipients).getByRole("status").textContent).toContain("1");
 });
 

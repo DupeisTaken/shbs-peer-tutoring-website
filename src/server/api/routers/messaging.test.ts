@@ -5,7 +5,7 @@ import { createCaller } from "~/server/api/root";
 import { db } from "~/server/db";
 import * as notifications from "~/server/notifications/create";
 import { lockEntity } from "~/server/transactions";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 
 function caller(id = "head", role: Session["role"] = "HEAD") {
@@ -41,12 +41,7 @@ const contacts = async (id = "alice") =>
     .sort();
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  const url = new URL(process.env.DATABASE_URL!);
-  if (!["/shbs_messaging_test", "/shbs_shipping_test"].includes(url.pathname))
-    throw Error(
-      "Messaging tests require an isolated allowed local test database",
-    );
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL, ["/shbs_messaging_test"]);
   await resetTestDatabase(db);
   (
     globalThis as { rateLimitStore?: Map<string, unknown> }

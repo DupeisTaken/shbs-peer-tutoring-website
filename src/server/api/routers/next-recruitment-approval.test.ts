@@ -8,13 +8,11 @@ import { databaseScope } from "~/server/db-scope";
 import { ApprovalQueued } from "~/server/approvals";
 import { lockEntity } from "~/server/transactions";
 import { lockUsernameNamespace } from "~/server/auth/username";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import * as audit from "~/server/audit/log";
 import { resetTestDatabase } from "~/test/db-reset";
 
-assertIsolatedTestDatabase(process.env.DATABASE_URL);
-if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-  throw new Error("Next recruitment approval tests require local shbs_shipping_test");
+assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
 const sourceId = "next-approval-source";
 const opening = new Date("2030-11-01T00:00:00Z");
 const caller = (role: "HEAD" | "ADMIN" | "COORDINATOR" = "HEAD") => createCaller({

@@ -1,4 +1,5 @@
 import { Client } from "pg";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
@@ -35,16 +36,7 @@ const input = {
 };
 
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    !["/shbs_shipping_test", "/shbs_account_profiles_test"].includes(
-      url.pathname,
-    )
-  )
-    throw new Error(
-      "Profile tests require an explicitly isolated local test database",
-    );
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL, ["/shbs_account_profiles_test"]);
   await resetTestDatabase(db);
   delivery.send.mockReset();
   await db.tutor.create({

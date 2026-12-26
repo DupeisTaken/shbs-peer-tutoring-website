@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 const mail = vi.hoisted(() => ({
@@ -121,12 +122,7 @@ beforeEach(async () => {
   // Invitations require an origin even when delivery is mocked. Never rely on a
   // developer's .env: CI intentionally starts without an application origin.
   vi.stubEnv("AUTH_URL", "https://history.example.test");
-  const url = new URL(process.env.DATABASE_URL!);
-  if (
-    !["localhost", "127.0.0.1"].includes(url.hostname) ||
-    url.pathname !== "/shbs_shipping_test"
-  )
-    throw new Error("Requires isolated shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   mail.send.mockReset().mockResolvedValue(undefined);
   mail.available.mockReturnValue(true);

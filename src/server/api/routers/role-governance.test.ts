@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from "vitest";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import type { Session } from "next-auth";
 vi.mock("~/server/auth", () => ({ auth: async () => null }));
 import { createCaller } from "../root";
@@ -24,9 +25,7 @@ async function queued(work: Promise<unknown>) {
 
 // This suite owns only the explicitly isolated local fixture database. Tests are serial.
 beforeEach(async () => {
-  const url = new URL(process.env.DATABASE_URL!);
-  if (!["localhost", "127.0.0.1"].includes(url.hostname) || url.pathname !== "/shbs_shipping_test")
-    throw new Error("Governance tests require isolated local shbs_shipping_test");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({ data: [
     { emailVerifiedAt: new Date(), id: "governance-head", email: "head@example.test", role: "HEAD", name: "Head" },

@@ -1,5 +1,38 @@
+import pg from "pg";
 import { expect, it } from "vitest";
-import { assertIsolatedTestDatabase } from "./database-guard";
+import {
+  assertIsolatedShippingTestDatabase,
+  assertIsolatedTestDatabase,
+  MISSING_POOL_CONTEXT_ERROR,
+  resolveAssignedWorkerTarget,
+  SHIPPING_TEST_DATABASE_PATHNAME,
+  workerDatabaseName,
+  type TestDbPoolContext,
+} from "./database-guard";
+import {
+  ADMIN_CLIENT_TIMEOUTS,
+  buildSanitizedAdminUrl,
+  createAdminClient,
+} from "./db-pool-setup";
+import { resolveIntegrationDbUrl } from "./setup";
+
+const SAMPLE_RUN_ID = "a1b2c3d4";
+
+function makePooledContext(): Extract<TestDbPoolContext, { mode: "pooled" }> {
+  const w1 = workerDatabaseName(SAMPLE_RUN_ID, 1);
+  const w2 = workerDatabaseName(SAMPLE_RUN_ID, 2);
+  return {
+    mode: "pooled",
+    templatePathname: SHIPPING_TEST_DATABASE_PATHNAME,
+    runId: SAMPLE_RUN_ID,
+    workers: 2,
+    workerNames: { "1": w1, "2": w2 },
+    workerUrls: {
+      "1": `postgresql://postgres:postgres@127.0.0.1:5432/${w1}`,
+      "2": `postgresql://postgres:postgres@127.0.0.1:5432/${w2}`,
+    },
+  };
+}
 
 it.each([
   "postgresql://postgres@127.0.0.1:55439/shbs_shipping_test",
@@ -17,10 +50,14 @@ it.each([
   "dbname",
   "database",
   "service",
+  "user",
+  "password",
   "HOST",
+  "USER",
+  "PASSWORD",
   "%68ost",
 ])(
-  "rejects a query target override even when the visible target is safe: %s",
+  "rejects a query target or credential override even when the visible target is safe: %s",
   (key) => {
     expect(() =>
       assertIsolatedTestDatabase(
@@ -43,5 +80,206 @@ it.each([
 ])("rejects unsafe or ambiguous database URLs: %s", (url) => {
   expect(() => assertIsolatedTestDatabase(url)).toThrow(
     "explicit local PostgreSQL *_test",
+  );
+});
+
+it("serial mode accepts /shbs_shipping_test and explicit allowlists while rejecting arbitrary *_test and unprovisioned clones", () => {
+  const serial: TestDbPoolContext = { mode: "serial" };
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres@127.0.0.1:5432/shbs_shipping_test",
+      [],
+      { context: serial },
+    ),
+  ).not.toThrow();
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres@127.0.0.1:5432/shbs_survey_first_test",
+      ["/shbs_survey_first_test"],
+      { context: serial },
+    ),
+  ).not.toThrow();
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres@127.0.0.1:5432/other_random_test",
+      [],
+      { context: serial },
+    ),
+  ).toThrow("shbs_shipping_test");
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@127.0.0.1:5432/${workerDatabaseName(SAMPLE_RUN_ID, 2)}`,
+      [],
+      { context: serial },
+    ),
+  ).toThrow("unprovisioned worker clone");
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres@127.0.0.1:5432/shbs_guard_sentinel_demo",
+      [],
+      { context: serial },
+    ),
+  ).toThrow("explicit local PostgreSQL *_test");
+});
+
+it("fails closed when integration-db globalSetup context is missing (e.g. watch rerun after failed setup)", () => {
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres:postgres@127.0.0.1:5432/shbs_shipping_test",
+      [],
+      { context: "missing", noDbProject: false },
+    ),
+  ).toThrow(MISSING_POOL_CONTEXT_ERROR);
+
+  expect(() =>
+    resolveIntegrationDbUrl(
+      "missing",
+      "1",
+      "postgresql://postgres:postgres@127.0.0.1:5432/shbs_shipping_test",
+    ),
+  ).toThrow(MISSING_POOL_CONTEXT_ERROR);
+
+  // Serial mode also rejects run-scoped worker clones and worker poolId > 1.
+  expect(() =>
+    resolveIntegrationDbUrl(
+      { mode: "serial" },
+      "1",
+      `postgresql://postgres:postgres@127.0.0.1:5432/${workerDatabaseName(SAMPLE_RUN_ID, 1)}`,
+    ),
+  ).toThrow("run-scoped worker clone");
+  expect(() =>
+    resolveIntegrationDbUrl(
+      { mode: "serial" },
+      "2",
+      "postgresql://postgres:postgres@127.0.0.1:5432/shbs_shipping_test",
+    ),
+  ).toThrow("without provisioned worker clones");
+});
+
+it("pooled mode binds authorization strictly to the provisioned worker target, query params, and pool id", () => {
+  const pool = makePooledContext();
+  const w1 = workerDatabaseName(SAMPLE_RUN_ID, 1);
+  const w2 = workerDatabaseName(SAMPLE_RUN_ID, 2);
+
+  // Exact worker 2 target succeeds; omitted port is rejected because PGPORT can change resolution.
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@127.0.0.1:5432/${w2}`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).not.toThrow();
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@127.0.0.1/${w2}`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+
+  // Base template DB is rejected while pooled assignment is active.
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres:postgres@127.0.0.1:5432/shbs_shipping_test",
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+
+  // Extra allowlist cannot escape an active pooled assignment.
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      "postgresql://postgres:postgres@127.0.0.1:5432/shbs_survey_first_test",
+      ["/shbs_survey_first_test"],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+
+  // Sibling worker clone is rejected.
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@127.0.0.1:5432/${w1}`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+
+  // Changed port, host, credentials, or query params are rejected even with matching pathname.
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@127.0.0.1:55432/${w2}`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@localhost:5432/${w2}`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://other:postgres@127.0.0.1:5432/${w2}`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+  expect(() =>
+    assertIsolatedShippingTestDatabase(
+      `postgresql://postgres:postgres@127.0.0.1:5432/${w2}?statement_timeout=0`,
+      [],
+      { context: pool, poolId: "2" },
+    ),
+  ).toThrow("provisioned database");
+
+  // Missing, malformed, or out-of-range pool IDs fail closed.
+  for (const badId of [undefined, "", "0", "3", "abc"]) {
+    expect(() => resolveAssignedWorkerTarget(pool, badId)).toThrow(
+      "VITEST_POOL_ID",
+    );
+  }
+});
+
+it("sanitizes admin client query overrides so pg.Client keeps bounded timeouts while preserving sslmode", () => {
+  const dirtyUrl =
+    "postgresql://postgres:postgres@127.0.0.1:5432/shbs_shipping_test?sslmode=disable&statement_timeout=0&lock_timeout=0&connect_timeout=999&application_name=evil";
+  const sanitized = buildSanitizedAdminUrl(dirtyUrl);
+  expect(sanitized).toBe(
+    "postgresql://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable",
+  );
+
+  const client = createAdminClient(dirtyUrl, "unit-check");
+  expect(client).toBeInstanceOf(pg.Client);
+  const resolved = client as unknown as {
+    user: string;
+    password: string;
+    database: string;
+    _connectionTimeoutMillis?: number;
+    connectionParameters: {
+      statement_timeout?: number | false;
+      lock_timeout?: number | false;
+      connect_timeout?: number;
+      application_name?: string;
+    };
+  };
+  expect(resolved.user).toBe("postgres");
+  expect(resolved.password).toBe("postgres");
+  expect(resolved.database).toBe("postgres");
+  expect(resolved.connectionParameters.statement_timeout).toBe(
+    ADMIN_CLIENT_TIMEOUTS.statement_timeout,
+  );
+  expect(resolved.connectionParameters.lock_timeout).toBe(
+    ADMIN_CLIENT_TIMEOUTS.lock_timeout,
+  );
+  expect(resolved._connectionTimeoutMillis).toBe(
+    ADMIN_CLIENT_TIMEOUTS.connectionTimeoutMillis,
+  );
+  expect(resolved.connectionParameters.connect_timeout).toBe(
+    ADMIN_CLIENT_TIMEOUTS.connectionTimeoutMillis / 1000,
+  );
+  expect(resolved.connectionParameters.application_name).toBe(
+    "shbs-test-pool-unit-check",
   );
 });

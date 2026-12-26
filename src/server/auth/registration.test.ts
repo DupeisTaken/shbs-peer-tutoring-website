@@ -25,7 +25,7 @@ import {
 } from "~/lib/registration-kind";
 import { setApplicationInvalidity } from "~/server/request-invalidity";
 import { resetRateLimitsForTest } from "~/server/rate-limit";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { resetTestDatabase } from "~/test/db-reset";
 let ip = 0;
 
@@ -62,9 +62,7 @@ const publicCaller = () =>
   });
 beforeEach(async () => {
   resetRateLimitsForTest();
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw Error("Dedicated local test database required");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   await resetTestDatabase(db);
   await db.user.createMany({
     data: ["HEAD", "ADMIN", "COORDINATOR", "VIEWER"].map((role) => ({
@@ -79,9 +77,7 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   try {
-    assertIsolatedTestDatabase(process.env.DATABASE_URL);
-    if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-      throw Error("Dedicated local test database required");
+    assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
     // Retired identity guards intentionally reject deletes; isolated fixture cleanup uses TRUNCATE.
     await db.$executeRawUnsafe('TRUNCATE "User" CASCADE');
   } finally {

@@ -29,7 +29,7 @@ import {
 import { requestEmailChange, confirmEmailChange } from "./email-change";
 import { deliverNotifications } from "~/server/email/notification-delivery";
 import { subscribeNotifyChannel } from "~/server/realtime/notify-bus";
-import { assertIsolatedTestDatabase } from "~/test/database-guard";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import {
   startViewerSignup,
   verifyViewerCode,
@@ -65,9 +65,7 @@ async function verifiedAlias() {
 }
 
 beforeEach(async () => {
-  assertIsolatedTestDatabase(process.env.DATABASE_URL);
-  if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-    throw new Error("Use the isolated local shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   userId = `email54-${++serial}`;
   headId = `${userId}-admin`;
   mail.available = true;
@@ -107,9 +105,7 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   try {
-    assertIsolatedTestDatabase(process.env.DATABASE_URL);
-    if (new URL(process.env.DATABASE_URL!).pathname !== "/shbs_shipping_test")
-      throw new Error("Use the isolated local shbs_shipping_test database.");
+    assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
     await db.$transaction(async (tx) => {
       const fixtureUsers = { id: { startsWith: "email54-" } };
       const fixturePeople = await tx.person.findMany({

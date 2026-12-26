@@ -14,6 +14,7 @@ vi.mock("~/server/email/sender", () => ({
 }));
 
 import { db } from "~/server/db";
+import { assertIsolatedShippingTestDatabase } from "~/test/database-guard";
 import { hashPassword, verifyPassword } from "./password";
 import { verifySigninPassword } from "./credentials";
 import { verifyPasswordConfirmation } from "./password-confirmation";
@@ -40,18 +41,8 @@ function resetForm(token: string, password: string, confirm = password) {
   return form;
 }
 
-const isSafeTestDb = () => {
-  if (!process.env.DATABASE_URL) return false;
-  const url = new URL(process.env.DATABASE_URL);
-  return (
-    ["localhost", "127.0.0.1"].includes(url.hostname) &&
-    url.pathname === "/shbs_shipping_test"
-  );
-};
-
 beforeEach(async () => {
-  if (!isSafeTestDb())
-    throw new Error("Use the isolated local shbs_shipping_test database.");
+  assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
   resetRateLimitsForTest();
   const stamp = Date.now().toString(36);
   userId = `pwlen636-${stamp}-${++serial}`;
@@ -70,7 +61,11 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  if (!isSafeTestDb()) return;
+  try {
+    assertIsolatedShippingTestDatabase(process.env.DATABASE_URL);
+  } catch {
+    return;
+  }
   await db.user.deleteMany({ where: { id: { startsWith: "pwlen636-" } } });
 });
 
