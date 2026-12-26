@@ -1581,9 +1581,12 @@ export function SignupForm({
                     ? "signup-availability-error"
                     : undefined
                 }
-                className="min-w-0 space-y-3 scroll-mt-24"
+                className="min-w-0 space-y-3 scroll-mt-24 focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
               >
-                <legend className="section-title">
+                <legend
+                  tabIndex={-1}
+                  className="section-title focus:outline-hidden focus-visible:rounded-lg focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4"
+                >
                   {t("signupFields.labels.availability")}
                   <FieldRequirement state={fields.availability} />
                 </legend>
@@ -1648,7 +1651,7 @@ export function SignupForm({
                         data-invalid={
                           attempted && availabilityInvalid ? "true" : undefined
                         }
-                        className={`mt-2 space-y-2 ${
+                        className={`mt-2 space-y-2 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-accent-500 focus-visible:ring-offset-4 ${
                           attempted && availabilityInvalid
                             ? "field-group-invalid"
                             : "field-group-surface"
