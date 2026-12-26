@@ -53,7 +53,23 @@ const mocks = vi.hoisted(() => {
     setupRead: vi.fn(),
     setupState: "active",
     changeInvalidity: vi.fn(),
+    assignInterviewers: vi.fn(),
     fetchApplications: vi.fn(),
+    fetchMe: vi.fn(),
+    fetchFeatures: vi.fn(),
+    panelTutors: [] as Array<{
+      id: string;
+      englishName: string;
+      status: string;
+      userId: string | null;
+      username: string | null;
+      user: {
+        role: string;
+        tutorAccessRevoked: boolean;
+        suspendedAt: Date | null;
+      } | null;
+      subjects: Array<{ subjectId: string }>;
+    }>,
     success: undefined as undefined | (() => Promise<void>),
     invalidateApplications: vi.fn<InvalidationTarget["invalidate"]>(),
     invalidateOptions: vi.fn<InvalidationTarget["invalidate"]>(),
@@ -97,6 +113,8 @@ vi.mock("~/trpc/react", () => ({
         },
         tutors: { invalidate: mocks.invalidate },
       },
+      account: { me: { fetch: mocks.fetchMe } },
+      program: { features: { fetch: mocks.fetchFeatures } },
       interviewManagement: { options: { invalidate: mocks.invalidateOptions } },
       tutor: { myInterviews: { invalidate: mocks.invalidateInterviews } },
       tutorDetails: { get: { invalidate: mocks.invalidate } },
@@ -256,8 +274,22 @@ vi.mock("~/trpc/react", () => ({
         }),
       },
       subjectEligibility: { useQuery: () => ({ data: [], isLoading: false }) },
-      tutors: { useQuery: () => ({ data: [] }) },
-      assignInterviewers: { useMutation: () => ({ mutate: vi.fn() }) },
+      tutors: { useQuery: () => ({ data: mocks.panelTutors }) },
+      assignInterviewers: {
+        useMutation: (options?: {
+          onSuccess?: (result: unknown, vars: unknown) => Promise<void> | void;
+          onError?: (error: unknown, vars: unknown) => Promise<void> | void;
+          onSettled?: () => void;
+        }) => ({
+          mutate: (vars: unknown) => {
+            void Promise.resolve(mocks.assignInterviewers(vars))
+              .then((res) => options?.onSuccess?.(res, vars))
+              .catch((err) => options?.onError?.(err, vars))
+              .finally(() => options?.onSettled?.());
+          },
+          reset: vi.fn(),
+        }),
+      },
       setApplicationStatus: {
         useMutation: () => ({ mutateAsync: mocks.setStatus }),
       },
@@ -282,6 +314,15 @@ beforeEach(() => {
   mocks.invalidateOptions.mockResolvedValue(undefined);
   mocks.invalidateInterviews.mockResolvedValue(undefined);
   mocks.changeInvalidity.mockResolvedValue({ ok: true });
+  mocks.assignInterviewers.mockResolvedValue({ ok: true });
+  mocks.fetchMe.mockImplementation(async () => ({
+    role: mocks.role,
+    tutorId: mocks.actorTutorId,
+  }));
+  mocks.fetchFeatures.mockImplementation(async () => ({
+    INTERVIEWS: mocks.enabled,
+  }));
+  mocks.panelTutors = [];
   mocks.fetchApplications.mockImplementation(async () => [
     {
       id: "candidate",
@@ -482,11 +523,21 @@ it.each([false, true])(
       rejectSibling = reject;
     });
     mocks.invalidateOptions.mockImplementationOnce(() => sibling);
-    // The first successful refresh removes the card while its sibling remains in
-    // flight. The page, rather than that filtered card, must still own the write.
-    mocks.invalidateApplications.mockImplementation(async () => {
+    // The primary fetch removes the card while its sibling invalidation remains
+    // in flight. The page, rather than that filtered card, must still own the write.
+    mocks.fetchApplications.mockImplementation(async () => {
       mocks.invalid = !clearing;
       view.rerender(content());
+      return [
+        {
+          id: "candidate",
+          isInvalid: mocks.invalid,
+          invalidReason: mocks.invalid ? "Reviewed application evidence" : null,
+          invalidatedAt: mocks.invalid ? new Date("2026-10-12") : null,
+          invalidatedByName: mocks.invalid ? "Admin" : null,
+          invalidityVersion: clearing ? 2 : 1,
+        },
+      ];
     });
     fireEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", {
@@ -494,8 +545,9 @@ it.each([false, true])(
       }),
     );
     await waitFor(() =>
-      expect(mocks.invalidateApplications).toHaveBeenCalledOnce(),
+      expect(mocks.fetchApplications).toHaveBeenCalledOnce(),
     );
+    expect(mocks.invalidateApplications).not.toHaveBeenCalled();
     expect(mocks.invalidateInterviews).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: /Candidate One/ })).toBeNull();
     expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
@@ -523,7 +575,8 @@ it.each([false, true])(
       expect(screen.getByText(en.requestInvalidity.saved)).toBeTruthy(),
     );
     expect(screen.queryByText(en.requestInvalidity.refreshFailed)).toBeNull();
-    expect(mocks.fetchApplications).toHaveBeenCalledOnce();
+    expect(mocks.invalidateApplications).not.toHaveBeenCalled();
+    expect(mocks.fetchApplications).toHaveBeenCalledTimes(2);
     expect(mocks.changeInvalidity).toHaveBeenCalledExactlyOnceWith({
       id: "candidate",
       invalid: !clearing,
@@ -1203,3 +1256,126 @@ it.each(["INTERVIEW", "RECALLED"] as const)(
     ).toBeNull();
   },
 );
+
+it("panel save uses single primary fetch with all-settled refresh boundary even when actor refresh fails early", async () => {
+  mocks.interview = true;
+  mocks.interviewPanel = ["chair", "second", "third"];
+  mocks.panelTutors = [
+    {
+      id: "chair",
+      englishName: "chair",
+      status: "ACTIVE",
+      userId: "u-chair",
+      username: "chair",
+      user: { role: "HEAD", tutorAccessRevoked: false, suspendedAt: null },
+      subjects: [],
+    },
+    {
+      id: "second",
+      englishName: "second",
+      status: "ACTIVE",
+      userId: "u-second",
+      username: "second",
+      user: { role: "TUTOR", tutorAccessRevoked: false, suspendedAt: null },
+      subjects: [],
+    },
+    {
+      id: "third",
+      englishName: "third",
+      status: "ACTIVE",
+      userId: "u-third",
+      username: "third",
+      user: { role: "TUTOR", tutorAccessRevoked: false, suspendedAt: null },
+      subjects: [],
+    },
+    {
+      id: "fourth",
+      englishName: "fourth",
+      status: "ACTIVE",
+      userId: "u-fourth",
+      username: "fourth",
+      user: { role: "TUTOR", tutorAccessRevoked: false, suspendedAt: null },
+      subjects: [],
+    },
+  ];
+
+  let resolveApps!: (rows: unknown[]) => void;
+  let resolveOptions!: () => void;
+  mocks.fetchApplications.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveApps = resolve;
+      }),
+  );
+  mocks.invalidateOptions.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        resolveOptions = resolve;
+      }),
+  );
+  // Actor read fails immediately while applications fetch and options invalidation remain in flight.
+  mocks.fetchMe.mockRejectedValueOnce(new Error("Actor read failed"));
+
+  show();
+  fireEvent.click(screen.getByRole("button", { name: /Candidate One/ }));
+  const saveButton = screen.getByRole<HTMLButtonElement>("button", {
+    name: en.admin.applications.savePanel,
+  });
+  fireEvent.click(saveButton);
+
+  await waitFor(() => expect(mocks.assignInterviewers).toHaveBeenCalledOnce());
+  await waitFor(() => expect(mocks.fetchApplications).toHaveBeenCalledOnce());
+  expect(mocks.invalidateApplications).not.toHaveBeenCalled();
+  expect(mocks.invalidateOptions).toHaveBeenCalledOnce();
+  expect(mocks.invalidateInterviews).toHaveBeenCalledOnce();
+
+  // Because onSavedRefresh uses settleRefreshes (all-settled), early fetchMe rejection
+  // must NOT release the editor into retry state while fetchApplications/invalidateOptions are held.
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(
+    screen.queryByRole("button", {
+      name: en.admin.applications.panelDraft.retry,
+    }),
+  ).toBeNull();
+
+  // Settle both held reads -> retry-refresh now appears.
+  const freshRows = [
+    {
+      id: "candidate",
+      isInvalid: false,
+      type: "INITIAL",
+      status: "INTERVIEW",
+      updatedAt: new Date("2026-09-02"),
+      requestedTutorId: null,
+      interviewers: mocks.interviewPanel.map((id) => ({
+        isHead: id === "chair",
+        attended: false,
+        tutor: { id, englishName: id },
+      })),
+    },
+  ];
+  await act(async () => {
+    resolveApps(freshRows);
+    resolveOptions();
+  });
+  const retryButton = await screen.findByRole("button", {
+    name: en.admin.applications.panelDraft.retry,
+  });
+
+  // Retry succeeds cleanly with ONE more primary fetch and ZERO primary invalidations.
+  mocks.fetchApplications.mockResolvedValueOnce(freshRows);
+  fireEvent.click(retryButton);
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("button", {
+        name: en.admin.applications.panelDraft.retry,
+      }),
+    ).toBeNull(),
+  );
+  expect(mocks.invalidateApplications).not.toHaveBeenCalled();
+  expect(mocks.fetchApplications).toHaveBeenCalledTimes(2);
+  expect(mocks.assignInterviewers).toHaveBeenCalledOnce();
+});

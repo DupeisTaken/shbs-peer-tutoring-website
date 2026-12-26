@@ -16,15 +16,20 @@ import {
   personNameEdit,
   unsplitLegacyName,
 } from "~/lib/person-name";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
 import { SchoolDeparturePanel } from "./school-departure";
 import { MembershipEditor } from "./membership-editor";
 import { AcademicPanel } from "./academic-profile";
 import { AccountUsernameEditor } from "./account-username-editor";
 import type { AccountMembership } from "~/lib/account-membership";
-import { useRef, useState, type ComponentProps } from "react";
+import { useContext, useRef, useState, type ComponentProps } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useVersionedDraft } from "./use-versioned-snapshot";
 import { useDialogPending } from "./ui/modal";
 import { useTranslations } from "next-intl";
@@ -102,6 +107,7 @@ function AccountProfileForm({
   const nameFields = useNameFieldPresentation();
   const [validationAttempted, setValidationAttempted] = useState(false);
 
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   // Guard the interval before mutation state renders, so one request owns this draft.
   const submitting = useRef(false);
@@ -153,9 +159,20 @@ function AccountProfileForm({
     setReloading(true);
     setReloadError(null);
     try {
+      const accountsQueryKey = resolveTrpcQueryKey(
+        api.admin.accounts,
+        undefined,
+      );
       if (afterSave) {
+        // Settle sibling invalidations (and any distinct `admin.accounts` input variants,
+        // excluding the exact key fetched below to prevent double-fetching) before
+        // adopting the fresh row so failed invalidations never fire a premature fetch.
         await settleRefreshes([
-          () => invalidateAndReport(utils.admin.accounts),
+          () =>
+            invalidateAndReport(
+              utils.admin.accounts,
+              accountsQueryKey ? { excludeKey: accountsQueryKey } : undefined,
+            ),
           () => invalidateAndReport(utils.admin.tutors),
           () => invalidateAndReport(utils.admin.tutees),
           () => invalidateAndReport(utils.tuteeHistory),
@@ -168,14 +185,27 @@ function AccountProfileForm({
             : []),
         ]);
       }
-      const accounts = await utils.admin.accounts.fetch(undefined, {
-        staleTime: 0,
-      });
+      const accounts = await refreshAndRead(
+        utils.admin.accounts,
+        undefined,
+        [],
+        {
+          queryClient,
+          queryKey: accountsQueryKey,
+        },
+      );
       const latest =
         accounts.rows.find((row) => row.userId === profile.userId) ??
-        (await utils.admin.accountProfile.fetch(
+        (await refreshAndRead(
+          utils.admin.accountProfile,
           { userId: profile.userId },
-          { staleTime: 0 },
+          [],
+          {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(api.admin.accountProfile, {
+              userId: profile.userId,
+            }),
+          },
         ));
       if (latest?.profileVersion == null) throw new Error(common("loadFailed"));
       // Adopt only a complete, matching read; failed reads never replace the draft.

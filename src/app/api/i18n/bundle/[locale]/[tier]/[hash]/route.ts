@@ -8,7 +8,12 @@ import {
 import { rateLimit } from "~/server/rate-limit";
 import { withInFlightRequest } from "~/server/shutdown";
 
-const VALID_TIERS = new Set<ClientI18nTier>(["public", "signed-in", "admin"]);
+const VALID_TIERS = new Set<ClientI18nTier>([
+  "public",
+  "signed-in",
+  "admin",
+  "account-review",
+]);
 const LOCALE_PATTERN = /^[a-zA-Z0-9_-]{2,20}$/;
 const HASH_PATTERN = /^[a-f0-9]{16}$/;
 const BUNDLE_WINDOW_MS = 60_000;
@@ -34,8 +39,8 @@ function throttledBundleResponse(retryAfterMs: number): Response {
  * Content-hashed external JavaScript locale bundle endpoint.
  *
  * - Matched hashes return `Cache-Control: public, max-age=31536000, immutable`
- *   (or `private, max-age=31536000, immutable` for `admin`) so repeat SSR page
- *   loads transfer 0 bytes for the 118–227 KB base translation catalog.
+ *   (or `private, max-age=31536000, immutable` for `admin` and `account-review`)
+ *   so repeat SSR page loads transfer 0 bytes for the base translation catalog.
  * - Rolling-deploy hash mismatches still return valid JS keyed to the requested
  *   `bundleId` with `Cache-Control: no-store` so hydration never breaks mid-deploy,
  *   subject to tighter miss rate limits to bound CPU/bandwidth amplification.
@@ -104,7 +109,7 @@ export async function GET(
       ? compiled.scriptBody
       : buildFallbackBundleScript(`${locale}.${typedTier}.${hash}`, compiled);
     const cacheControl = exactMatch
-      ? typedTier === "admin"
+      ? typedTier === "admin" || typedTier === "account-review"
         ? "private, max-age=31536000, immutable"
         : "public, max-age=31536000, immutable"
       : "no-store";

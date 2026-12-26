@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import type { AbstractIntlMessages } from "next-intl";
 
-import { getI18nBundleRegistry } from "./apply-overrides";
+import {
+  getI18nBundleRegistry,
+  resolveI18nBundleMessages,
+} from "./apply-overrides";
 
 /** Bounded retry delays for dynamic client i18n bundle script loads (1 initial + 3 retries = 4 max). */
 export const I18N_BUNDLE_RETRY_DELAYS_MS = [250, 750, 1500] as const;
@@ -218,7 +221,7 @@ export function useI18nBundle(
   retryDelaysMs: readonly number[] = I18N_BUNDLE_RETRY_DELAYS_MS,
 ): I18nBundleState {
   const registryMessages = bundleId
-    ? getI18nBundleRegistry()[bundleId]
+    ? resolveI18nBundleMessages(bundleId)
     : undefined;
 
   const [loadedBundle, setLoadedBundle] = useState<{

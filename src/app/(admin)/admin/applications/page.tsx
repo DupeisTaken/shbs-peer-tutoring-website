@@ -7,7 +7,8 @@ import { Button } from "~/app/_components/ui/button";
 import { QualificationReview } from "~/app/_components/qualification-review";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   useNotificationRecordReveal,
   type NotificationRecordArrival,
@@ -27,7 +28,11 @@ import { viewEnum, viewFields, viewSearch } from "~/lib/session-view-state";
 import { useFormatter, useLocale, useTranslations } from "next-intl";
 
 import { api } from "~/trpc/react";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
@@ -143,6 +148,7 @@ function ApplicationCard({
     t("participantNames.unnamed"),
   );
   const readOnly = useReadOnly();
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const account = api.account.me.useQuery().data;
   const additional = app.type !== "INITIAL";
@@ -514,15 +520,143 @@ function ApplicationCard({
                     repairRequired={additional && app.status === "INTERVIEW"}
                     tutors={tutors}
                     onChanged={() => onChanged(true)}
+                    onSavedRefresh={async () => {
+                      let rows!: Awaited<
+                        ReturnType<typeof utils.admin.tutorApplications.fetch>
+                      >;
+                      let actor!: Awaited<
+                        ReturnType<typeof utils.account.me.fetch>
+                      >;
+                      let currentFeatures!: Awaited<
+                        ReturnType<typeof utils.program.features.fetch>
+                      >;
+                      await settleRefreshes([
+                        async () => {
+                          rows = await refreshAndRead(
+                            utils.admin.tutorApplications,
+                            undefined,
+                            [
+                              () =>
+                                invalidateAndReport(
+                                  utils.interviewManagement.options,
+                                ),
+                              () =>
+                                invalidateAndReport(utils.tutor.myInterviews),
+                            ],
+                            {
+                              queryClient,
+                              queryKey: resolveTrpcQueryKey(
+                                api.admin.tutorApplications,
+                                undefined,
+                              ),
+                            },
+                          );
+                        },
+                        async () => {
+                          actor = await refreshAndRead(
+                            utils.account.me,
+                            undefined,
+                            [],
+                            {
+                              queryClient,
+                              queryKey: resolveTrpcQueryKey(
+                                api.account.me,
+                                undefined,
+                              ),
+                            },
+                          );
+                        },
+                        async () => {
+                          currentFeatures = await refreshAndRead(
+                            utils.program.features,
+                            undefined,
+                            [],
+                            {
+                              queryClient,
+                              queryKey: resolveTrpcQueryKey(
+                                api.program.features,
+                                undefined,
+                              ),
+                            },
+                          );
+                        },
+                      ]);
+                      const fresh = rows.find((row) => row.id === app.id);
+                      if (
+                        !fresh ||
+                        fresh.isInvalid ||
+                        !currentFeatures.INTERVIEWS ||
+                        !["ADMIN", "HEAD", "COORDINATOR"].includes(
+                          actor.role,
+                        ) ||
+                        (fresh.type !== "INITIAL" &&
+                          (!["ADMIN", "HEAD"].includes(actor.role) ||
+                            actor.tutorId === fresh.requestedTutorId ||
+                            !["PENDING", "INTERVIEW"].includes(fresh.status)))
+                      )
+                        throw new Error(t("uiPatterns.loadFailed"));
+                      return {
+                        applicationId: fresh.id,
+                        updatedAt: fresh.updatedAt,
+                        interviewers: fresh.interviewers,
+                        repairRequired:
+                          fresh.type !== "INITIAL" &&
+                          fresh.status === "INTERVIEW",
+                      };
+                    }}
                     onReload={async () => {
-                      const [rows, actor, currentFeatures] = await Promise.all([
-                        utils.admin.tutorApplications.fetch(undefined, {
-                          staleTime: 0,
-                        }),
-                        utils.account.me.fetch(undefined, { staleTime: 0 }),
-                        utils.program.features.fetch(undefined, {
-                          staleTime: 0,
-                        }),
+                      let rows!: Awaited<
+                        ReturnType<typeof utils.admin.tutorApplications.fetch>
+                      >;
+                      let actor!: Awaited<
+                        ReturnType<typeof utils.account.me.fetch>
+                      >;
+                      let currentFeatures!: Awaited<
+                        ReturnType<typeof utils.program.features.fetch>
+                      >;
+                      await settleRefreshes([
+                        async () => {
+                          rows = await refreshAndRead(
+                            utils.admin.tutorApplications,
+                            undefined,
+                            [],
+                            {
+                              queryClient,
+                              queryKey: resolveTrpcQueryKey(
+                                api.admin.tutorApplications,
+                                undefined,
+                              ),
+                            },
+                          );
+                        },
+                        async () => {
+                          actor = await refreshAndRead(
+                            utils.account.me,
+                            undefined,
+                            [],
+                            {
+                              queryClient,
+                              queryKey: resolveTrpcQueryKey(
+                                api.account.me,
+                                undefined,
+                              ),
+                            },
+                          );
+                        },
+                        async () => {
+                          currentFeatures = await refreshAndRead(
+                            utils.program.features,
+                            undefined,
+                            [],
+                            {
+                              queryClient,
+                              queryKey: resolveTrpcQueryKey(
+                                api.program.features,
+                                undefined,
+                              ),
+                            },
+                          );
+                        },
                       ]);
                       const fresh = rows.find((row) => row.id === app.id);
                       // A fresh snapshot is adoptable only while the same actor

@@ -63,6 +63,7 @@ type SseHubState = typeof globalThis & {
   shbsSseAuthRecheckTimer?: ReturnType<typeof setInterval>;
   shbsSseAuthRecheckRunning?: boolean;
   shbsSsePendingModels?: Set<string>;
+  shbsSsePendingOverflow?: boolean;
 };
 
 function getHubState(): SseHubState {
@@ -91,10 +92,12 @@ function broadcastAll(frame: Uint8Array): void {
 function flushCoalescedChanges(): void {
   const s = getHubState();
   s.shbsSseChangeTimer = undefined;
+  const overflow = Boolean(s.shbsSsePendingOverflow);
+  s.shbsSsePendingOverflow = false;
   const models = s.shbsSsePendingModels;
-  if (!models?.size) return;
-  const payload = [...models].slice(0, MAX_PENDING_MODELS).join(",");
-  models.clear();
+  if (!overflow && !models?.size) return;
+  const payload = overflow ? "*" : [...models!].join(",");
+  models?.clear();
   broadcastAll(sharedEncoder.encode(`event: change\ndata: ${payload}\n\n`));
 }
 
@@ -211,8 +214,17 @@ function ensureHubWired(): void {
   subscribeNotifyChannel("shbs_schedule", (model) => {
     if ((s.shbsSseTotalStreams ?? 0) <= 0) return;
     s.shbsSsePendingModels ??= new Set();
-    if (s.shbsSsePendingModels.size < MAX_PENDING_MODELS) {
-      s.shbsSsePendingModels.add(model || "schedule");
+    const normalized = model || "schedule";
+    if (normalized === "*" || s.shbsSsePendingOverflow) {
+      s.shbsSsePendingOverflow = true;
+    } else if (!s.shbsSsePendingModels.has(normalized)) {
+      if (s.shbsSsePendingModels.size < MAX_PENDING_MODELS) {
+        s.shbsSsePendingModels.add(normalized);
+      } else {
+        // More than MAX_PENDING_MODELS distinct models changed in one coalesce window:
+        // emit explicit `*` overflow token instead of silently dropping models 9+.
+        s.shbsSsePendingOverflow = true;
+      }
     }
     if (!s.shbsSseChangeTimer) {
       s.shbsSseChangeTimer = setTimeout(flushCoalescedChanges, CHANGE_COALESCE_MS);
@@ -329,6 +341,7 @@ export function resetSseHubForTest(): void {
   stopSharedTimers();
   s.shbsSseAuthRecheckRunning = false;
   s.shbsSsePendingModels?.clear();
+  s.shbsSsePendingOverflow = false;
   s.shbsSseStreamsByUser?.clear();
   s.shbsSseTotalStreams = 0;
   s.shbsSseGlobalCapRejections = 0;

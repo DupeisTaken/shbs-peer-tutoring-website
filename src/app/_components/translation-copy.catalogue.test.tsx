@@ -55,7 +55,8 @@ vi.mock("~/trpc/react", async () => {
     account: "account.me",
     languages: "i18n.managedLanguages",
     capability: "i18n.canManageLanguages",
-    strings: "localization.strings",
+    baseCatalog: "localization.baseCatalog",
+    strings: "localization.overrides",
     content: "home.content",
     news: "home.news",
     sections: "home.sections",
@@ -84,6 +85,19 @@ vi.mock("~/trpc/react", async () => {
           override: null,
         },
       ];
+    if (name === "baseCatalog")
+      return {
+        locale: "en",
+        refLocales: [],
+        catalogs: { en: {} },
+      };
+    if (name === "strings")
+      return {
+        locale: "en",
+        overrides: {},
+        refLocales: [],
+        refOverrides: {},
+      };
     if (name === "review") return { items: [], hasMore: false };
     return [];
   };
@@ -107,7 +121,7 @@ vi.mock("~/trpc/react", async () => {
           isSuccess: !failed,
         };
       },
-      name === "strings"
+      name === "strings" || name === "baseCatalog"
         ? [
             { locale: "en", refLocales: [] },
             { locale: "zh", refLocales: [] },
@@ -140,7 +154,12 @@ vi.mock("~/trpc/react", async () => {
         deleteLanguage: mutation,
         setLanguageEnabled: mutation,
       },
-      localization: { strings: read("strings"), setString: mutation },
+      localization: {
+        baseCatalog: read("baseCatalog"),
+        overrides: read("strings"),
+        strings: read("strings"),
+        setString: mutation,
+      },
       home: {
         content: read("content"),
         news: read("news"),

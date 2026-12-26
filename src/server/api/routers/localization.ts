@@ -139,6 +139,111 @@ export const localizationRouter = createTRPCRouter({
         }));
     }),
 
+  /**
+   * Static deployment-time base catalogs for the translation editor (immutable until redeploy).
+   * Split from `overrides` so clients cache base catalogs once (`staleTime: Infinity`) and
+   * transfer only tiny dynamic DB overrides + pending drafts on every edit/blur/save.
+   */
+  baseCatalog: translatorProcedure
+    .input(
+      z.object({
+        locale: z.string(),
+        refLocales: z.array(z.string()).max(20).optional(),
+      }),
+    )
+    .query(async ({ input }) => {
+      const locale = await resolveLocale(input.locale);
+      const { english: enFlat, local: localeFlat } =
+        interfaceMessageBases(locale);
+      const refCodes: string[] = [];
+      for (const raw of input.refLocales ?? []) {
+        const rl = await resolveLocale(raw);
+        if (rl !== locale && rl !== "en" && !refCodes.includes(rl)) {
+          refCodes.push(rl);
+        }
+      }
+      const catalogs: Record<string, Readonly<Record<string, string>>> = {
+        en: enFlat,
+      };
+      if (locale !== "en") {
+        catalogs[locale] = localeFlat;
+      }
+      for (const rl of refCodes) {
+        catalogs[rl] = interfaceMessageBases(rl).local;
+      }
+      return {
+        locale,
+        refLocales: refCodes,
+        catalogs,
+      };
+    }),
+
+  /**
+   * Dynamic DB `MessageOverride` rows (plus the caller's own `PENDING` `TranslationDraft`
+   * rows for non-Admin/Head translators) for `locale` and any selected `refLocales`.
+   */
+  overrides: translatorProcedure
+    .input(
+      z.object({
+        locale: z.string(),
+        refLocales: z.array(z.string()).max(20).optional(),
+      }),
+    )
+    .query(async ({ ctx, input }) => {
+      const locale = await resolveLocale(input.locale);
+      const { english: enFlat, local: localeFlat } =
+        interfaceMessageBases(locale);
+      const rows = await ctx.db.messageOverride.findMany({
+        where: { locale },
+        select: { key: true, value: true },
+      });
+      const overrideMap = new Map(rows.map((o) => [o.key, o.value]));
+      if (!["HEAD", "ADMIN"].includes(ctx.session.role)) {
+        const drafts = await ctx.db.translationDraft.findMany({
+          where: {
+            authorId: ctx.session.user.id,
+            state: "PENDING",
+            operation: "localization.setString",
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        });
+        overlayPendingStringDrafts(
+          overrideMap,
+          drafts,
+          locale,
+          enFlat,
+          localeFlat,
+        );
+      }
+
+      const refCodes: string[] = [];
+      for (const raw of input.refLocales ?? []) {
+        const rl = await resolveLocale(raw);
+        if (rl !== locale && rl !== "en" && !refCodes.includes(rl)) {
+          refCodes.push(rl);
+        }
+      }
+      const refOverrides: Record<string, Record<string, string>> = {};
+      await Promise.all(
+        refCodes.map(async (rl) => {
+          const ovr = await ctx.db.messageOverride.findMany({
+            where: { locale: rl },
+            select: { key: true, value: true },
+          });
+          refOverrides[rl] = Object.fromEntries(
+            ovr.map((o) => [o.key, o.value]),
+          );
+        }),
+      );
+
+      return {
+        locale,
+        overrides: Object.fromEntries(overrideMap),
+        refLocales: refCodes,
+        refOverrides,
+      };
+    }),
+
   /** Set (or, when blank / equal to the bundled value, clear) the override for one key. */
   setString: translatorProcedure
     .input(translationSetterInputs["localization.setString"])

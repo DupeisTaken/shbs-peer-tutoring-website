@@ -14,10 +14,15 @@ import {
   personNameEdit,
   unsplitLegacyName,
 } from "~/lib/person-name";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
 
 import { useTranslations } from "next-intl";
+import { QueryClientContext } from "@tanstack/react-query";
 import { api, type RouterOutputs } from "~/trpc/react";
 import { ProfileDialog } from "~/app/_components/profile-dialog";
 import { AcademicPanel } from "./academic-profile";
@@ -30,6 +35,7 @@ import {
   OfferedGradeSelect,
 } from "./profile-policy";
 import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -137,14 +143,23 @@ function TutorProfileForm({
     setValidationAttempted(false);
   };
   /** A committed write is never replayed: recovery reads and replaces only this form. */
+  const queryClient = useContext(QueryClientContext);
   const refreshProfile = async (afterSave = true) => {
     reloadPending.current = true;
     setReloading(true);
     setReloadError(null);
     try {
+      const tutorsQueryKey = resolveTrpcQueryKey(api.admin.tutors, undefined);
       if (afterSave) {
+        // Settle sibling invalidations (and any distinct `admin.tutors` input variants,
+        // excluding the exact key fetched below to prevent double-fetching) before
+        // adopting the fresh row so failed invalidations never fire a premature fetch.
         await settleRefreshes([
-          () => invalidateAndReport(utils.admin.tutors),
+          () =>
+            invalidateAndReport(
+              utils.admin.tutors,
+              tutorsQueryKey ? { excludeKey: tutorsQueryKey } : undefined,
+            ),
           () => invalidateAndReport(utils.admin.tutees),
           () => invalidateAndReport(utils.admin.accounts),
           ...(utils.admin?.accountAcademics
@@ -153,7 +168,10 @@ function TutorProfileForm({
         ]);
       }
       // Account mirrors may advance the fence after the initial roster write.
-      const rows = await utils.admin.tutors.fetch(undefined, { staleTime: 0 });
+      const rows = await refreshAndRead(utils.admin.tutors, undefined, [], {
+        queryClient,
+        queryKey: tutorsQueryKey,
+      });
       const latest = rows.find((item) => item.id === row.id);
       if (!latest) throw new Error(t("uiPatterns.loadFailed"));
       applySnapshot(latest);
@@ -203,10 +221,20 @@ function TutorProfileForm({
     )
       return false;
     if (!formRef.current) return true;
-    const data = new FormData(formRef.current);
+    // Read DOM control values directly rather than `new FormData(form)` because
+    // HTML FormData omits disabled controls while AcademicPanel's dialog busy
+    // state disables the sibling profile fieldset during `onSuccess`.
+    const form = formRef.current;
     const str = (key: string) => {
-      const value = data.get(key);
-      return typeof value === "string" ? value : "";
+      const control = form.elements.namedItem(key);
+      if (
+        control instanceof HTMLInputElement ||
+        control instanceof HTMLTextAreaElement ||
+        control instanceof HTMLSelectElement
+      ) {
+        return control.value;
+      }
+      return "";
     };
     if (!row.user && str("username") !== (row.username ?? "")) return false;
     if (str("status") !== row.status) return false;
@@ -215,7 +243,9 @@ function TutorProfileForm({
   const liveSyncRef = useRef({
     rowId: row.id,
     expectedUpdatedAt,
-    busy,
+    // Track independent profile-save/review activity rather than dialog-wide `busy`,
+    // which stays true while AcademicPanel awaits `onSaved` inside its own `onSuccess`.
+    profileBusy: save.isPending || review.busy,
     needsRefresh,
     hasSaveError: Boolean(save.error),
     isFormClean: isTutorFormClean,
@@ -224,7 +254,7 @@ function TutorProfileForm({
     liveSyncRef.current = {
       rowId: row.id,
       expectedUpdatedAt,
-      busy,
+      profileBusy: save.isPending || review.busy,
       needsRefresh,
       hasSaveError: Boolean(save.error),
       isFormClean: isTutorFormClean,
@@ -233,7 +263,7 @@ function TutorProfileForm({
   const syncAfterAcademicSave = async () => {
     const before = liveSyncRef.current;
     if (
-      before.busy ||
+      before.profileBusy ||
       submitting.current ||
       committed.current ||
       reloadPending.current ||
@@ -241,18 +271,25 @@ function TutorProfileForm({
       before.hasSaveError ||
       !before.isFormClean() ||
       !utils.admin?.tutors?.fetch
-    )
+    ) {
+      // AcademicPanel skipped duplicate tutors invalidation because we own it here;
+      // when adopting into this form is skipped, still await the roster invalidation once.
+      await utils.admin?.tutors?.invalidate?.();
       return;
+    }
     const generationBeforeFetch = editGenerationRef.current;
     try {
-      const rows = await utils.admin.tutors.fetch(undefined, { staleTime: 0 });
+      const rows = await refreshAndRead(utils.admin.tutors, undefined, [], {
+        queryClient,
+        queryKey: resolveTrpcQueryKey(api.admin.tutors, undefined),
+      });
       if (!mountedRef.current) return;
       const after = liveSyncRef.current;
       const latest = rows.find((item) => item.id === after.rowId);
       if (
         !latest ||
         latest.updatedAt.getTime() < after.expectedUpdatedAt.getTime() ||
-        after.busy ||
+        after.profileBusy ||
         after.needsRefresh ||
         after.hasSaveError ||
         submitting.current ||
@@ -588,7 +625,8 @@ function TutorProfileForm({
           <AcademicPanel
             userId={siblingRow.user.id}
             canApply={canApply}
-            onSaved={() => void syncAfterAcademicSave()}
+            skipRosterInvalidation="tutors"
+            onSaved={syncAfterAcademicSave}
           />
         </div>
       )}

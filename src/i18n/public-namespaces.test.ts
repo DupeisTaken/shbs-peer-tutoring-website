@@ -624,6 +624,7 @@ it("includes all EmailPreferences and ApprovalReviewDetails keys in /my-account 
 
     // Unrelated admin-only namespaces must stay excluded from /my-account and /student.
     for (const strippedNamespace of [
+      "accountDeletion",
       "adminNavigation",
       "applicationAccountSetup",
       "applicationIdentity",
@@ -646,12 +647,15 @@ it("includes all EmailPreferences and ApprovalReviewDetails keys in /my-account 
       "programTimeZone",
       "recordInspector",
       "recordTransfer",
+      "recovery",
+      "requestAccount",
       "rosterSearch",
       "saveErrors",
       "saveNotifications",
       "schoolHours",
       "tuteeDetails",
       "tutorDetails",
+      "tutorHistory",
       "userMultiFilters",
       "usersDirectory",
     ]) {

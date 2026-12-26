@@ -6,10 +6,17 @@ export type ClientMessageOverrideRow = {
 };
 
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-export const MAX_SSR_I18N_REGISTRY_ENTRIES = 64;
+/** Bounded LRU cap aligned with 4 active locales * 4 tiers so evicted rare locales
+ * release all parsed catalog subtrees rather than staying pinned on `globalThis`. */
+export const MAX_SSR_I18N_REGISTRY_ENTRIES = 16;
+
+type SsrI18nBundleResolver = (
+  bundleId: string,
+) => AbstractIntlMessages | undefined;
 
 type GlobalI18nRegistry = typeof globalThis & {
   __SHBS_I18N__?: Record<string, AbstractIntlMessages>;
+  __SHBS_I18N_SSR_RESOLVE__?: SsrI18nBundleResolver;
 };
 
 export function getI18nBundleRegistry(): Record<string, AbstractIntlMessages> {
@@ -18,17 +25,58 @@ export function getI18nBundleRegistry(): Record<string, AbstractIntlMessages> {
   return g.__SHBS_I18N__;
 }
 
+/** Register a server-only synchronous fallback resolver used by SSR renders if a
+ * concurrent locale rotation evicts an active request's bundle from `__SHBS_I18N__`. */
+export function setSsrI18nBundleResolver(
+  resolver: SsrI18nBundleResolver | undefined,
+): void {
+  (globalThis as GlobalI18nRegistry).__SHBS_I18N_SSR_RESOLVE__ = resolver;
+}
+
+/** Read an SSR bundle, invoking the server-only fallback resolver on cache miss. */
+export function resolveI18nBundleMessages(
+  bundleId: string,
+): AbstractIntlMessages | undefined {
+  const registry = getI18nBundleRegistry();
+  const cached = registry[bundleId];
+  if (cached) return cached;
+  if (typeof window === "undefined") {
+    return (globalThis as GlobalI18nRegistry).__SHBS_I18N_SSR_RESOLVE__?.(
+      bundleId,
+    );
+  }
+  return undefined;
+}
+
+/** Remove every SSR registry entry matching a predicate (e.g. when a rare locale is evicted). */
+export function evictI18nBundlesWhere(
+  predicate: (bundleId: string) => boolean,
+): void {
+  const registry = getI18nBundleRegistry();
+  for (const key of Object.keys(registry)) {
+    if (predicate(key)) delete registry[key];
+  }
+}
+
+/** Clear `globalThis.__SHBS_I18N__` (for isolated unit/property tests). */
+export function resetI18nBundleRegistryForTest(): void {
+  const registry = getI18nBundleRegistry();
+  for (const key of Object.keys(registry)) delete registry[key];
+}
+
 /**
  * Register a compiled base bundle on `globalThis.__SHBS_I18N__` with a strict
- * FIFO ceiling so SSR hydration registries cannot grow unboundedly across
- * arbitrary locale slugs or rolling hash changes.
+ * LRU ceiling so SSR hydration registries cannot grow unboundedly or keep
+ * evicted rare locale trees pinned in memory.
  */
 export function registerI18nBundle(
   bundleId: string,
   messages: AbstractIntlMessages,
 ): void {
   const registry = getI18nBundleRegistry();
-  if (!Object.hasOwn(registry, bundleId)) {
+  if (Object.hasOwn(registry, bundleId)) {
+    delete registry[bundleId];
+  } else {
     const keys = Object.keys(registry);
     while (keys.length >= MAX_SSR_I18N_REGISTRY_ENTRIES) {
       const oldest = keys.shift();

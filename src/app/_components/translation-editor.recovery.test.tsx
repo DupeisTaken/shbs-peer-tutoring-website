@@ -27,7 +27,10 @@ type ReadMode = "ok" | "error" | "denied" | "null";
 const fixture = vi.hoisted(() => ({
   account: ((): ReadMode => "ok")(),
   languages: ((): ReadMode => "ok")(),
+  baseCatalog: ((): ReadMode => "ok")(),
   strings: ((): ReadMode => "ok")(),
+  legacyStringsInvalidations: vi.fn(),
+  overridesInvalidations: vi.fn(),
   actor: "translation-actor",
   canTranslate: true,
   failAfterWrite: false,
@@ -97,7 +100,8 @@ vi.mock("~/trpc/react", async () => {
     account: "account.me",
     languages: "i18n.managedLanguages",
     capability: "i18n.canManageLanguages",
-    strings: "localization.strings",
+    baseCatalog: "localization.baseCatalog",
+    strings: "localization.overrides",
     content: "home.content",
     news: "home.news",
     sections: "home.sections",
@@ -128,9 +132,11 @@ vi.mock("~/trpc/react", async () => {
           ? fixture.account
           : name === "languages"
             ? fixture.languages
-            : name === "strings"
-              ? fixture.strings
-              : "ok";
+            : name === "baseCatalog"
+              ? fixture.baseCatalog
+              : name === "strings"
+                ? fixture.strings
+                : "ok";
       if (mode === "denied")
         throw Object.assign(new Error(`Synthetic ${name} denied`), {
           data: { code: "FORBIDDEN" },
@@ -155,22 +161,32 @@ vi.mock("~/trpc/react", async () => {
           },
         ];
       if (name === "capability") return true;
+      if (name === "baseCatalog")
+        return {
+          locale: input?.locale ?? "en",
+          refLocales: input?.refLocales ?? [],
+          catalogs: {
+            en: {
+              "common.title": "Private English source",
+              "other.title": "Private other source",
+            },
+            ...(input?.locale === "zh"
+              ? {
+                  zh: {
+                    "common.title": "中文原文",
+                    "other.title": "Private other source",
+                  },
+                }
+              : {}),
+          },
+        };
       if (name === "strings")
-        return [
-          {
-            key: "common.title",
-            en: "Private English source",
-            base:
-              input?.locale === "zh" ? "中文原文" : "Private English source",
-            override: null,
-          },
-          {
-            key: "other.title",
-            en: "Private other source",
-            base: "Private other source",
-            override: null,
-          },
-        ];
+        return {
+          locale: input?.locale ?? "en",
+          overrides: {},
+          refLocales: input?.refLocales ?? [],
+          refOverrides: {},
+        };
       if (name === "content")
         return [
           {
@@ -303,6 +319,8 @@ vi.mock("~/trpc/react", async () => {
         setLanguageEnabled: mutation("setLanguageEnabled"),
       },
       localization: {
+        baseCatalog: read("baseCatalog"),
+        overrides: read("strings"),
         strings: read("strings"),
         setString: mutation("setString"),
       },
@@ -344,15 +362,22 @@ vi.mock("~/trpc/react", async () => {
       useUtils: () => {
         const client = useQueryClient();
         const target = (name: string) => ({
+          cancel: (input?: Scope) =>
+            client.cancelQueries({
+              queryKey: translationFixtureKey(paths[name]!, input),
+              exact: true,
+            }),
           invalidate: (
             _input?: unknown,
             filters?: Filters,
             options?: { throwOnError?: boolean },
-          ) =>
-            client.invalidateQueries(
+          ) => {
+            if (name === "strings") fixture.overridesInvalidations(filters);
+            return client.invalidateQueries(
               { queryKey: translationFixtureFamily(paths[name]!), ...filters },
               options,
-            ),
+            );
+          },
           fetch: (input?: Scope) =>
             client.fetchQuery({ ...queryOptions(name, input), staleTime: 0 }),
         });
@@ -381,7 +406,16 @@ vi.mock("~/trpc/react", async () => {
         return {
           client: { translationIntent: { get: { query: getIntent } } },
           translationIntent: { get: { fetch: getIntent } },
-          localization: { strings: target("strings") },
+          localization: {
+            baseCatalog: target("baseCatalog"),
+            overrides: target("strings"),
+            strings: {
+              invalidate: async () => {
+                fixture.legacyStringsInvalidations();
+              },
+              fetch: async () => [],
+            },
+          },
           translationReview: { list: target("review") },
           i18n: {
             managedLanguages: target("languages"),
@@ -408,6 +442,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   fixture.account = "ok";
   fixture.languages = "ok";
+  fixture.baseCatalog = "ok";
   fixture.strings = "ok";
   fixture.actor = "translation-actor";
   fixture.canTranslate = true;
@@ -457,7 +492,8 @@ const openStrings = async () => {
 const fixturePaths: Record<string, string> = {
   account: "account.me",
   languages: "i18n.managedLanguages",
-  strings: "localization.strings",
+  baseCatalog: "localization.baseCatalog",
+  strings: "localization.overrides",
 };
 const refresh = async (name: string) => {
   await act(async () => {
@@ -1252,7 +1288,7 @@ it("keeps interface text concealed after manual same-key success and an alternat
   show();
   await openStrings();
   const selected = { locale: "en", refLocales: [] };
-  const stringsKey = translationFixtureKey("localization.strings", selected);
+  const stringsKey = translationFixtureKey("localization.overrides", selected);
   const original = client.getQueryData(stringsKey);
   expect(original).toBeDefined();
   expect(
@@ -1274,7 +1310,7 @@ it("keeps interface text concealed after manual same-key success and an alternat
     client.setQueryData(stringsKey, original);
   });
   expect(screen.queryByLabelText("common.title")).toBeNull();
-  const alternateKey = translationFixtureKey("localization.strings", {
+  const alternateKey = translationFixtureKey("localization.overrides", {
     locale: "zh",
     refLocales: ["en"],
   });
@@ -1298,4 +1334,102 @@ it("keeps interface text concealed after manual same-key success and an alternat
   await waitFor(() => expect(field().disabled).toBe(false));
   expect(fixture.reads).toHaveBeenCalledWith("strings", selected);
   expect(fixture.writes).not.toHaveBeenCalled();
+});
+
+it("keeps baseCatalog cached across saves, refreshes overrides once (including after locale switch), handles baseCatalog denial/recovery, and invalidates overrides on review approval", async () => {
+  show();
+  await openStrings();
+  const baseReadsBefore = fixture.reads.mock.calls.filter(
+    ([name]) => name === "baseCatalog",
+  ).length;
+  const overrideReadsBefore = fixture.reads.mock.calls.filter(
+    ([name]) => name === "strings",
+  ).length;
+  expect(baseReadsBefore).toBe(1);
+  expect(overrideReadsBefore).toBe(1);
+
+  // 1. Ordinary blur/save: refreshes dynamic overrides ONCE and leaves static baseCatalog untouched.
+  fireEvent.change(field(), { target: { value: "Edited English" } });
+  fireEvent.blur(field());
+  await screen.findByText("translationEditor.published");
+  await waitFor(() =>
+    expect(
+      fixture.reads.mock.calls.filter(([name]) => name === "strings").length,
+    ).toBe(overrideReadsBefore + 1),
+  );
+  expect(
+    fixture.reads.mock.calls.filter(([name]) => name === "baseCatalog").length,
+  ).toBe(baseReadsBefore);
+
+  // 2. Save settling AFTER user switches locale (en -> zh): fetches captured "en" scope once without re-fetching "en" baseCatalog.
+  let releaseWrite!: () => void;
+  fixture.writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
+  fireEvent.change(field(), { target: { value: "Cross-locale save" } });
+  fireEvent.blur(field());
+  await waitFor(() => expect(fixture.writes).toHaveBeenCalledTimes(2));
+
+  // Switch to zh while "en" write is still in flight.
+  fireEvent.change(
+    screen.getByRole("combobox", { name: "localization.targetLanguage" }),
+    { target: { value: "zh" } },
+  );
+  await waitFor(() =>
+    expect(
+      fixture.reads.mock.calls.some(
+        ([name, input]) => name === "baseCatalog" && input?.locale === "zh",
+      ),
+    ).toBe(true),
+  );
+  const enBaseReadsBeforeSwitchSave = fixture.reads.mock.calls.filter(
+    ([name, input]) => name === "baseCatalog" && input?.locale === "en",
+  ).length;
+  const enOverrideReadsBeforeSwitchSave = fixture.reads.mock.calls.filter(
+    ([name, input]) => name === "strings" && input?.locale === "en",
+  ).length;
+  fixture.writeGate = null;
+  await act(async () => {
+    releaseWrite();
+  });
+  await waitFor(() =>
+    expect(
+      fixture.reads.mock.calls.filter(
+        ([name, input]) => name === "strings" && input?.locale === "en",
+      ).length,
+    ).toBe(enOverrideReadsBeforeSwitchSave + 1),
+  );
+  expect(
+    fixture.reads.mock.calls.filter(
+      ([name, input]) => name === "baseCatalog" && input?.locale === "en",
+    ).length,
+  ).toBe(enBaseReadsBeforeSwitchSave);
+
+  // 3. Independent baseCatalog denial conceals interface strings and recovers on explicit Retry.
+  fixture.baseCatalog = "denied";
+  await refresh("baseCatalog");
+  expect(screen.queryByLabelText("common.title")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("noAccess");
+
+  fixture.baseCatalog = "ok";
+  fireEvent.click(screen.getByRole("button", { name: "common.retry" }));
+  await waitFor(() => expect(screen.getByLabelText("common.title")).toBeTruthy());
+
+  // 4. Approving a draft in TranslationReview invalidates localization.overrides independently
+  // and fetches the submitted review list scope once (no duplicate review.list read).
+  fireEvent.click(screen.getByRole("tab", { name: "review" }));
+  await screen.findByText("Private review text");
+  const reviewReadsBefore = fixture.reads.mock.calls.filter(
+    ([name]) => name === "review",
+  ).length;
+  fixture.overridesInvalidations.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "approve" }));
+  await waitFor(() =>
+    expect(fixture.overridesInvalidations).toHaveBeenCalledTimes(1),
+  );
+  await waitFor(() =>
+    expect(
+      fixture.reads.mock.calls.filter(([name]) => name === "review").length,
+    ).toBe(reviewReadsBefore + 1),
+  );
 });

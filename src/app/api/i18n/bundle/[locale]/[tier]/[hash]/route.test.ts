@@ -118,6 +118,51 @@ describe("GET /api/i18n/bundle/[locale]/[tier]/[hash]", () => {
     expect(adminRes.headers.get("cross-origin-resource-policy")).toBe(
       "same-origin",
     );
+
+    const accountReview = await getCompiledClientI18nBundle(
+      "zh",
+      "account-review",
+    );
+    const reviewRes = await GET(
+      new Request(`http://localhost${accountReview.scriptUrl}`),
+      {
+        params: Promise.resolve({
+          locale: "zh",
+          tier: "account-review",
+          hash: `${accountReview.hash}.js`,
+        }),
+      },
+    );
+    expect(reviewRes.status).toBe(200);
+    expect(reviewRes.headers.get("cache-control")).toBe(
+      "private, max-age=31536000, immutable",
+    );
+    expect(reviewRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(reviewRes.headers.get("cross-origin-resource-policy")).toBe(
+      "same-origin",
+    );
+    const reviewBody = await reviewRes.text();
+    expect(reviewBody).toContain(JSON.stringify(accountReview.bundleId));
+    expect(reviewBody).not.toContain("__SHBS_ACCOUNT_ERRORS__");
+
+    const oldReviewHash = "1111111111111111";
+    const reviewFallback = await GET(
+      new Request(
+        `http://localhost/api/i18n/bundle/zh/account-review/${oldReviewHash}.js`,
+      ),
+      {
+        params: Promise.resolve({
+          locale: "zh",
+          tier: "account-review",
+          hash: `${oldReviewHash}.js`,
+        }),
+      },
+    );
+    expect(reviewFallback.status).toBe(200);
+    expect(reviewFallback.headers.get("cache-control")).toBe("no-store");
+    expect(await reviewFallback.text()).toContain(
+      JSON.stringify(`zh.account-review.${oldReviewHash}`),
+    );
   });
 
   it("rejects unknown locale slugs with 404 without growing the in-memory bundle cache", async () => {

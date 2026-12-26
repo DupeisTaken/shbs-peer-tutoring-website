@@ -13,6 +13,11 @@ import {
   useState,
 } from "react";
 import { useTimeZone, useTranslations } from "next-intl";
+import {
+  QueryClientContext,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { getQueryKey } from "@trpc/react-query";
 import { programDateKey } from "~/lib/program-time";
 
@@ -30,7 +35,12 @@ import { Markdown } from "~/app/_components/markdown";
 import { DisclosureIcon } from "~/app/_components/icons";
 import { useReadOnly } from "~/app/_components/read-only";
 import { useActionReview } from "~/app/_components/ui/action-review";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+  type FetchRefreshTarget,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { formatHomeImageUploadError } from "~/lib/home-image-upload-error";
@@ -91,6 +101,7 @@ type LandingIntent = {
   submit: ReturnType<typeof useTranslationIntent>["submit"];
   blocked: boolean;
   maySynchronize: () => boolean;
+  queryClient?: QueryClient;
 };
 const LandingIntentContext = createContext<LandingIntent | null>(null);
 function useLandingIntent() {
@@ -98,17 +109,21 @@ function useLandingIntent() {
   if (!owner) throw new Error("Landing text writes require their route owner.");
   return owner;
 }
-async function synchronizeLandingText(
+async function synchronizeLandingText<TData, TInput = undefined>(
   owner: LandingIntent,
-  invalidate: () => Promise<void>,
-  read: () => Promise<unknown>,
+  target: FetchRefreshTarget<TInput, TData>,
+  input: TInput,
+  queryKey?: QueryKey,
 ) {
   if (!owner.maySynchronize())
     throw new Error("Landing read authority is unavailable.");
-  await invalidate();
+  const rows = await refreshAndRead(target, input, [], {
+    queryClient: owner.queryClient,
+    queryKey,
+  });
   if (!owner.maySynchronize())
     throw new Error("Landing read authority is unavailable.");
-  if (!Array.isArray(await read()))
+  if (!Array.isArray(rows))
     throw new Error("Landing text could not be refreshed.");
 }
 
@@ -437,9 +452,10 @@ export default function LandingAdminPage({
     },
     [intentBlocked, submitIntent, maySynchronize],
   );
+  const queryClient = useContext(QueryClientContext);
   const intentContextValue = useMemo<LandingIntent>(
-    () => ({ submit, blocked, maySynchronize }),
-    [submit, blocked, maySynchronize],
+    () => ({ submit, blocked, maySynchronize, queryClient }),
+    [submit, blocked, maySynchronize, queryClient],
   );
   const imageList = useMemo(() => images.data ?? [], [images.data]);
   const reviewNow = useRef(review);
@@ -825,12 +841,9 @@ function ContentLocaleEditor({
   const refresh = () =>
     synchronizeLandingText(
       owner,
-      () =>
-        invalidateAndReport({
-          invalidate: (_input, filters, options) =>
-            utils.home.content.invalidate({ locale }, filters, options),
-        }),
-      () => utils.home.content.fetch({ locale }),
+      utils.home.content,
+      { locale },
+      resolveTrpcQueryKey(api.home.content, { locale }),
     );
   const byKey = new Map(
     (content.data ?? []).map((field) => [field.key, field]),
@@ -1524,8 +1537,9 @@ function NewsPostCard({
                 if (synchronize)
                   await synchronizeLandingText(
                     owner,
-                    () => invalidateAndReport(utils.home.news),
-                    () => utils.home.news.fetch(),
+                    utils.home.news,
+                    undefined,
+                    resolveTrpcQueryKey(api.home.news, undefined),
                   );
               },
             },
@@ -2915,8 +2929,9 @@ function SectionCard({
                 if (synchronize)
                   await synchronizeLandingText(
                     owner,
-                    () => invalidateAndReport(utils.home.sections),
-                    () => utils.home.sections.fetch(),
+                    utils.home.sections,
+                    undefined,
+                    resolveTrpcQueryKey(api.home.sections, undefined),
                   );
               },
             },
@@ -5142,8 +5157,9 @@ function PageCard({
               onSaved={() =>
                 synchronizeLandingText(
                   owner,
-                  () => invalidateAndReport(utils.home.pages),
-                  () => utils.home.pages.fetch(),
+                  utils.home.pages,
+                  undefined,
+                  resolveTrpcQueryKey(api.home.pages, undefined),
                 )
               }
             />

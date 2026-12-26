@@ -22,6 +22,13 @@ import {
   type ClientI18nTier,
 } from "~/server/i18n/client-bundle";
 import {
+  MAX_LOADED_MESSAGE_CATALOGS,
+  loadMessageCatalog,
+  loadedMessageCatalogCountForTest,
+  resetLoadedMessageCatalogCacheForTest,
+} from "~/server/i18n/catalog-loader";
+import { LOCALES } from "~/i18n/config";
+import {
   MAX_CACHED_OVERRIDE_LOCALES,
   messageOverridesCacheSizeForTest,
   setCachedMessageOverrides,
@@ -38,6 +45,7 @@ describe("memory bounds and OOM-resilience properties", () => {
     setHomeImageCacheEnabledForTest(false);
     setMessageOverridesCacheEnabledForTest(false);
     resetCompiledClientI18nCacheForTest();
+    resetLoadedMessageCatalogCacheForTest();
     resetRateLimitsForTest();
   });
 
@@ -66,7 +74,12 @@ describe("memory bounds and OOM-resilience properties", () => {
   });
 
   it("keeps compiled client i18n locale cache bounded and fast-rejects invalid locale slugs", async () => {
-    const tiers: ClientI18nTier[] = ["public", "signed-in", "admin"];
+    const tiers: ClientI18nTier[] = [
+      "public",
+      "signed-in",
+      "admin",
+      "account-review",
+    ];
     await fc.assert(
       fc.asyncProperty(
         fc.array(
@@ -74,7 +87,7 @@ describe("memory bounds and OOM-resilience properties", () => {
             locale: fc.stringMatching(/^atk[0-9]{4,10}$/),
             tier: fc.constantFrom(...tiers),
           }),
-          { minLength: 1, maxLength: 30 },
+          { minLength: MAX_COMPILED_LOCALE_CACHE_ENTRIES + 8, maxLength: MAX_COMPILED_LOCALE_CACHE_ENTRIES + 24 },
         ),
         async (requests) => {
           resetCompiledClientI18nCacheForTest();
@@ -90,6 +103,24 @@ describe("memory bounds and OOM-resilience properties", () => {
         },
       ),
       { numRuns: 10 },
+    );
+  });
+
+  it("bounds on-disk message catalog LRU cache to MAX_LOADED_MESSAGE_CATALOGS across arbitrary locale access sequences", async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom(...LOCALES), { minLength: 1, maxLength: 24 }),
+        async (sequence) => {
+          resetLoadedMessageCatalogCacheForTest();
+          for (const locale of sequence) {
+            await loadMessageCatalog(locale);
+            expect(loadedMessageCatalogCountForTest()).toBeLessThanOrEqual(
+              MAX_LOADED_MESSAGE_CATALOGS,
+            );
+          }
+        },
+      ),
+      { numRuns: 15 },
     );
   });
 

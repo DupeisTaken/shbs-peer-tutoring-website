@@ -226,6 +226,50 @@ describe("localization.strings Coordinator & Reset draft overlay (#1033)", () =>
       );
     },
   );
+
+  it("splits static baseCatalog from dynamic overrides (with Coordinator pending draft overlay)", async () => {
+    const { mockDb, findDrafts, session } = mockStringsDb("COORDINATOR", [
+      {
+        payload: {
+          locale: "zh",
+          key: editKey,
+          value: "Coordinator pending draft",
+        },
+      },
+      { payload: { locale: "zh", key: resetKey, value: "" } },
+    ]);
+
+    const caller = localizationRouter.createCaller({
+      db: mockDb,
+      session,
+      headers: new Headers(),
+    });
+
+    const baseEn = await caller.baseCatalog({ locale: "en", refLocales: [] });
+    expect(baseEn.locale).toBe("en");
+    expect(Object.keys(baseEn.catalogs)).toEqual(["en"]);
+    expect(baseEn.catalogs.en?.[editKey]).toBe(enFlat[editKey]);
+
+    const baseZh = await caller.baseCatalog({
+      locale: "zh",
+      refLocales: ["es", "en", "zh"],
+    });
+    expect(baseZh.locale).toBe("zh");
+    expect(baseZh.refLocales).toEqual(["es"]);
+    expect(Object.keys(baseZh.catalogs).sort()).toEqual(["en", "es", "zh"]);
+    expect(baseZh.catalogs.zh?.[resetKey]).toBe(zhFlat[resetKey]);
+
+    const dyn = await caller.overrides({
+      locale: "zh",
+      refLocales: ["es", "en", "zh"],
+    });
+    expect(findDrafts).toHaveBeenCalledTimes(1);
+    expect(dyn.locale).toBe("zh");
+    expect(dyn.refLocales).toEqual(["es"]);
+    expect(dyn.overrides[editKey]).toBe("Coordinator pending draft");
+    expect(dyn.overrides[resetKey]).toBeUndefined();
+    expect(dyn.refOverrides.es).toBeDefined();
+  });
 });
 
 describe("post-commit cache invalidation in translationReview.decide and direct routers (#1033)", () => {

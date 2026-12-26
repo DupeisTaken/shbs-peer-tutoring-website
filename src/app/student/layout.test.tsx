@@ -15,11 +15,17 @@ import AdminLayout from "../(admin)/layout";
 import TutorLayout from "../(tutor)/layout";
 import LocalizationLayout from "../localization/layout";
 import type { ReactNode } from "react";
+import { CSP_NONCE_HEADER } from "~/server/security-headers";
+import { resetCompiledClientI18nCacheForTest } from "~/server/i18n/client-bundle";
+import { setMessageOverridesCacheEnabledForTest } from "~/server/i18n/message-overrides-cache";
 const mocks = vi.hoisted(() => ({
   auth: vi.fn(),
   user: vi.fn(),
   tutor: vi.fn(),
   features: vi.fn(),
+  locale: "en",
+  nonce: "student-layout-nonce",
+  messageOverrides: vi.fn(),
   messages: vi.fn(),
   currentPolicy: vi.fn(),
   acceptance: vi.fn(),
@@ -46,6 +52,9 @@ vi.mock("~/server/db", () => ({
     policyAcceptance: {
       findUnique: mocks.acceptance,
       findFirst: mocks.pastAcceptance,
+    },
+    messageOverride: {
+      findMany: mocks.messageOverrides,
     },
   },
 }));
@@ -102,7 +111,11 @@ vi.mock("next/navigation", () => ({
     throw new Error(`redirect:${path}`);
   },
 }));
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ [CSP_NONCE_HEADER]: mocks.nonce }),
+}));
 vi.mock("next-intl/server", () => ({
+  getLocale: async () => mocks.locale,
   getTranslations: async () => (key: string) => key,
   getMessages: mocks.messages,
 }));
@@ -172,6 +185,11 @@ vi.mock("~/app/_components/message-inbox", () => ({
 }));
 beforeEach(() => {
   vi.clearAllMocks();
+  resetCompiledClientI18nCacheForTest();
+  setMessageOverridesCacheEnabledForTest(false);
+  mocks.locale = "en";
+  mocks.nonce = "student-layout-nonce";
+  mocks.messageOverrides.mockResolvedValue([]);
   mocks.pathname = "/dashboard";
   mocks.search = "";
   mocks.routeVersion = 0;
@@ -924,5 +942,63 @@ it.each([null, { status: "ARCHIVED" }])(
         .getByRole("link", { name: "components.workspaceTitles.management" })
         .getAttribute("href"),
     ).toBe("/admin");
+  },
+);
+
+it.each(["en", "zh"] as const)(
+  "externalizes the %s account-review bundle with CSP nonce and scoped overrides for un-enrolled students and omits it for enrolled students",
+  async (locale) => {
+    mocks.locale = locale;
+    mocks.nonce = `nonce-student-${locale}`;
+    mocks.messageOverrides.mockResolvedValue([
+      { key: "approvals.queued", value: "Queued override" },
+      { key: "notificationLocks.reload", value: "Reload override" },
+      { key: "admin.rooms.addRoom", value: "Admin-only excluded" },
+      { key: "common.save", value: "Root-only excluded" },
+    ]);
+    mocks.user.mockResolvedValue({
+      role: "STUDENT",
+      tutor: null,
+      tuteeMember: false,
+    });
+    mocks.acceptance.mockResolvedValue(null);
+
+    const unenrolled = render(
+      await TuteeLayout({ children: <p>Private tutee content</p> }),
+    );
+    const script = unenrolled.container.querySelector("script");
+    expect(script).toBeTruthy();
+    expect(script?.getAttribute("src")).toMatch(
+      new RegExp(`^/api/i18n/bundle/${locale}/account-review/[0-9a-f]{16}\\.js$`),
+    );
+    expect(script?.getAttribute("nonce")).toBe(`nonce-student-${locale}`);
+    // MergedIntlProvider merges the externalized bundle + scoped overrides (approvals.queued,
+    // notificationLocks.reload) without leaking admin-only or root-only override leaves.
+    const providerMessages = JSON.parse(
+      screen.getByTestId("period-messages").getAttribute("data-messages") ??
+        "{}",
+    ) as {
+      approvals?: { queued?: string };
+      notificationLocks?: { reload?: string };
+      admin?: { rooms?: { addRoom?: string } };
+      common?: { save?: string };
+    };
+    expect(providerMessages.approvals?.queued).toBe("Queued override");
+    expect(providerMessages.notificationLocks?.reload).toBe("Reload override");
+    expect(providerMessages.admin?.rooms?.addRoom).toBeUndefined();
+    expect(providerMessages.common?.save).toBeUndefined();
+    unenrolled.unmount();
+
+    // Enrolled student (hasAccess === true) must NOT load the account-review script.
+    mocks.user.mockResolvedValue({
+      role: "STUDENT",
+      tutor: null,
+      tuteeMember: true,
+    });
+    const enrolled = render(
+      await TuteeLayout({ children: <p>Enrolled tutee content</p> }),
+    );
+    expect(enrolled.container.querySelector("script")).toBeNull();
+    expect(screen.getByText("Enrolled tutee content")).toBeTruthy();
   },
 );

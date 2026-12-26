@@ -1,5 +1,6 @@
 "use client";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { getQueryKey } from "@trpc/react-query";
@@ -9,7 +10,11 @@ import {
   type ClientErrorLike,
 } from "~/lib/client-error-message";
 import { translationAccess } from "~/lib/translation-access";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { useSessionAccessDenied } from "./session-view-state";
 import { viewAccessDenied } from "~/lib/session-view-state";
@@ -148,16 +153,29 @@ export function TranslationComposer({
   const pages = api.home.pages.useQuery(undefined, {
     enabled: !concealed && access.edit && kind === "pages",
   });
+  const queryClient = useContext(QueryClientContext);
   const utils = api.useUtils();
   const refreshDestination = async () => {
     const data =
       kind === "content"
-        ? await utils.home.content.fetch({ locale }, { staleTime: 0 })
+        ? await refreshAndRead(utils.home.content, { locale }, [], {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(api.home.content, { locale }),
+          })
         : kind === "news"
-          ? await utils.home.news.fetch(undefined, { staleTime: 0 })
+          ? await refreshAndRead(utils.home.news, undefined, [], {
+              queryClient,
+              queryKey: resolveTrpcQueryKey(api.home.news, undefined),
+            })
           : kind === "sections"
-            ? await utils.home.sections.fetch(undefined, { staleTime: 0 })
-            : await utils.home.pages.fetch(undefined, { staleTime: 0 });
+            ? await refreshAndRead(utils.home.sections, undefined, [], {
+                queryClient,
+                queryKey: resolveTrpcQueryKey(api.home.sections, undefined),
+              })
+            : await refreshAndRead(utils.home.pages, undefined, [], {
+                queryClient,
+                queryKey: resolveTrpcQueryKey(api.home.pages, undefined),
+              });
     if (data == null) throw new Error(editor("readFailed"));
   };
   const refreshAccepted = async (origin = submitted.current) => {
@@ -170,8 +188,8 @@ export function TranslationComposer({
         !synchronizationAllowed.current
       )
         throw new Error(editor("acceptedRefreshFailed"));
-      // Invalidation cancels existing refetches by default. Finish those reads
-      // before fetching the exact origin, including when it is now inactive.
+      // Wait for active `home` and review invalidations to settle before reading
+      // the captured origin so active reads complete ahead of origin recovery.
       const invalidations = await Promise.allSettled([
         invalidateAndReport(utils.translationReview.list),
         invalidateAndReport(utils.home),

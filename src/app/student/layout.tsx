@@ -11,14 +11,14 @@ import { DepartureBanner } from "~/app/_components/school-departure";
 import { TRPCError } from "@trpc/server";
 import { currentPolicy, findAccountPolicy } from "~/server/policy-acceptance";
 import { WorkspaceHeader } from "~/app/_components/workspace-header";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getMessages, getTranslations } from "next-intl/server";
+import { getLocale, getMessages, getTranslations } from "next-intl/server";
 import { MergedIntlProvider } from "~/i18n/merged-intl-provider";
-import {
-  pickAccountReviewClientMessages,
-  pickClientMessages,
-} from "~/i18n/public-namespaces";
+import { pickClientMessages } from "~/i18n/public-namespaces";
+import { prepareAccountReviewClientI18nBundle } from "~/server/i18n/client-bundle";
+import { CSP_NONCE_HEADER } from "~/server/security-headers";
 import { auth } from "~/server/auth";
 import { getRequestUser } from "~/server/auth/request-user";
 import { db } from "~/server/db";
@@ -36,10 +36,10 @@ export default async function TuteeLayout({
 }) {
   const session = await auth();
   if (!session?.user) redirect("/signin");
-  const [me, t, messages, features] = await Promise.all([
+  const [me, t, locale, features] = await Promise.all([
     getRequestUser(session.user.id),
     getTranslations(),
-    getMessages(),
+    getLocale(),
     getFeatures(db),
   ]);
   if (!me || me.mergedIntoId || me.recoveryVoidedAt) redirect("/signin");
@@ -66,6 +66,20 @@ export default async function TuteeLayout({
   ]);
   const hasAccess =
     access.departed || (me.tuteeMember && (!me.tutor || !!pastAcceptance));
+  const readNonce = async (): Promise<string | undefined> => {
+    try {
+      return (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const [accountReviewBundle, nonce, messages] = await Promise.all([
+    hasAccess
+      ? Promise.resolve(null)
+      : prepareAccountReviewClientI18nBundle(locale),
+    hasAccess ? Promise.resolve(undefined) : readNonce(),
+    features.QUARTER_SYSTEM ? Promise.resolve(null) : getMessages(),
+  ]);
   const nav = resolveWorkspaceNavigation({
     account: me,
     crewEnabled: features.CREW,
@@ -120,16 +134,22 @@ export default async function TuteeLayout({
         {hasAccess ? (
           children
         ) : (
-          <MergedIntlProvider
-            messages={pickAccountReviewClientMessages(messages ?? {})}
-          >
-            <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:py-6 lg:px-6">
-              <DepartureBanner />
-              <Suspense fallback={participationNotice}>
-                <TuteePersonalView fallback={participationNotice} />
-              </Suspense>
-            </div>
-          </MergedIntlProvider>
+          <>
+            {/* eslint-disable-next-line @next/next/no-sync-scripts */}
+            <script src={accountReviewBundle!.scriptUrl} nonce={nonce} />
+            <MergedIntlProvider
+              bundleId={accountReviewBundle!.bundleId}
+              scriptUrl={accountReviewBundle!.scriptUrl}
+              overrides={accountReviewBundle!.overrides}
+            >
+              <div className="mx-auto max-w-6xl space-y-5 px-4 py-5 sm:py-6 lg:px-6">
+                <DepartureBanner />
+                <Suspense fallback={participationNotice}>
+                  <TuteePersonalView fallback={participationNotice} />
+                </Suspense>
+              </div>
+            </MergedIntlProvider>
+          </>
         )}
       </main>
     </div>

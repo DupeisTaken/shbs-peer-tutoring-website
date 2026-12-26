@@ -1,14 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "next-intl";
 import { api } from "~/trpc/react";
 import { getQueryKey } from "@trpc/react-query";
 import { queuedApprovalId } from "~/lib/approval-outcome";
 import { translationAccess } from "~/lib/translation-access";
 import { TRANSLATION_PAGE_MISSING } from "~/lib/translation-review-errors";
-import { invalidateAndReport } from "~/lib/invalidate-refresh";
+import {
+  invalidateAndReport,
+  refreshAndRead,
+  resolveTrpcQueryKey,
+} from "~/lib/invalidate-refresh";
 import { settleRefreshes } from "~/lib/settle-refreshes";
 import { viewAccessDenied, viewEnum, viewPage } from "~/lib/session-view-state";
 import { Pager } from "./ui/pager";
@@ -40,6 +45,7 @@ export function TranslationReview({
   concealed = false,
 }: { concealed?: boolean } = {}) {
   const t = useTranslations("translationEditor");
+  const queryClient = useContext(QueryClientContext);
   const workflow = useTranslations("workflows");
   const format = useFormatter();
   const [accessDenied, setAccessDenied] = useState(false);
@@ -71,7 +77,10 @@ export function TranslationReview({
       ownerActive.current = false;
     };
   }, []);
-  const submittedRead = useRef<(() => Promise<unknown>) | null>(null);
+  const submittedRead = useRef<{
+    excludeKey: ReturnType<typeof getQueryKey>;
+    run: () => Promise<unknown>;
+  } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState<Error | null>(null);
   const review = useActionReview();
@@ -117,9 +126,16 @@ export function TranslationReview({
     try {
       if (!ownerActive.current || !synchronizationAllowed.current)
         throw new Error(t("acceptedRefreshFailed"));
+      const submitted = submittedRead.current;
       const invalidations = await Promise.allSettled([
-        invalidateAndReport(utils.translationReview.list),
+        invalidateAndReport(
+          utils.translationReview.list,
+          submitted ? { excludeKey: submitted.excludeKey } : undefined,
+        ),
         invalidateAndReport(utils.localization.strings),
+        ...(utils.localization?.overrides
+          ? [invalidateAndReport(utils.localization.overrides)]
+          : []),
         invalidateAndReport(utils.home),
         ...(utils.admin?.navQueueCounts
           ? [invalidateAndReport(utils.admin.navQueueCounts)]
@@ -144,7 +160,7 @@ export function TranslationReview({
             if (result.status === "rejected") throw result.reason as unknown;
         },
         async () => {
-          await submittedRead.current?.();
+          await submitted?.run();
         },
         async () => {
           await me.refetch({ throwOnError: true });
@@ -239,12 +255,24 @@ export function TranslationReview({
       return;
     admission.current = true;
     const scope = { page, state: state === "ALL" ? undefined : state };
-    submittedRead.current = async () => {
-      const data = await utils.translationReview.list.fetch(scope, {
-        staleTime: 0,
-      });
-      if (data == null || !Array.isArray(data.items))
-        throw new Error(t("readFailed"));
+    const scopeQueryKey =
+      resolveTrpcQueryKey(api.translationReview.list, scope) ??
+      getQueryKey(api.translationReview.list, scope, "query");
+    submittedRead.current = {
+      excludeKey: scopeQueryKey,
+      run: async () => {
+        const data = await refreshAndRead(
+          utils.translationReview.list,
+          scope,
+          [],
+          {
+            queryClient,
+            queryKey: resolveTrpcQueryKey(api.translationReview.list, scope),
+          },
+        );
+        if (data == null || !Array.isArray(data.items))
+          throw new Error(t("readFailed"));
+      },
     };
     decide.mutate({ id, approve, expectedUpdatedAt });
   };
@@ -298,11 +326,26 @@ export function TranslationReview({
           page: current.page,
           state: current.state === "ALL" ? undefined : current.state,
         };
-        submittedRead.current = async () => {
-          const data = await utils.translationReview.list.fetch(scope, {
-            staleTime: 0,
-          });
-          if (data == null) throw new Error(t("readFailed"));
+        const scopeQueryKey =
+          resolveTrpcQueryKey(api.translationReview.list, scope) ??
+          getQueryKey(api.translationReview.list, scope, "query");
+        submittedRead.current = {
+          excludeKey: scopeQueryKey,
+          run: async () => {
+            const data = await refreshAndRead(
+              utils.translationReview.list,
+              scope,
+              [],
+              {
+                queryClient,
+                queryKey: resolveTrpcQueryKey(
+                  api.translationReview.list,
+                  scope,
+                ),
+              },
+            );
+            if (data == null) throw new Error(t("readFailed"));
+          },
         };
         try {
           const result = await decide.mutateAsync({

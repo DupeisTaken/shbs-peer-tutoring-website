@@ -21,6 +21,15 @@ const state = vi.hoisted(() => ({
   queries: undefined as StaticTranslationQueryFixture | undefined,
   write: vi.fn(),
   refresh: vi.fn<() => Promise<void>>(),
+  fetchOverrides: vi.fn<
+    (input: { locale: string; refLocales: string[] }) => Promise<{
+      locale: string;
+      overrides: Record<string, string>;
+      refLocales: string[];
+      refOverrides: Record<string, Record<string, string>>;
+    }>
+  >(),
+  baseCatalogReads: vi.fn(),
   fail: undefined as undefined | (() => void),
   accept: undefined as undefined | (() => Promise<void>),
   languages: ["en", "zh"],
@@ -62,26 +71,46 @@ vi.mock("~/trpc/react", async () => {
         })),
       },
       localization: {
-        strings: queries.read(
-          "localization.strings",
+        baseCatalog: queries.read(
+          "localization.baseCatalog",
+          (input) => {
+            const loc = (input as { locale: string }).locale;
+            state.baseCatalogReads(input);
+            return {
+              data: {
+                locale: loc,
+                refLocales: [],
+                catalogs: {
+                  en: {
+                    "common.title": "Original title",
+                    "other.subtitle": "Other text",
+                  },
+                  ...(loc === "zh"
+                    ? {
+                        zh: {
+                          "common.title": "原标题",
+                          "other.subtitle": "Other text",
+                        },
+                      }
+                    : {}),
+                },
+              },
+            };
+          },
+          [
+            { locale: "en", refLocales: [] },
+            { locale: "zh", refLocales: [] },
+          ],
+        ),
+        overrides: queries.read(
+          "localization.overrides",
           (input) => ({
-            data: [
-              {
-                key: "common.title",
-                en: "Original title",
-                base:
-                  (input as { locale: string }).locale === "en"
-                    ? "Original title"
-                    : "原标题",
-                override: null,
-              },
-              {
-                key: "other.subtitle",
-                en: "Other text",
-                base: "Other text",
-                override: null,
-              },
-            ],
+            data: {
+              locale: (input as { locale: string }).locale,
+              overrides: {},
+              refLocales: [],
+              refOverrides: {},
+            },
           }),
           [
             { locale: "en", refLocales: [] },
@@ -163,7 +192,10 @@ vi.mock("~/trpc/react", async () => {
           },
         },
         localization: {
-          strings: { invalidate: state.refresh, fetch: async () => [] },
+          overrides: {
+            invalidate: state.refresh,
+            fetch: state.fetchOverrides,
+          },
         },
         translationReview: { list: { invalidate: state.refresh } },
       }),
@@ -193,6 +225,13 @@ beforeEach(() => {
   state.languages = ["en", "zh"];
   state.write.mockReset();
   state.refresh.mockReset().mockResolvedValue(undefined);
+  state.fetchOverrides.mockReset().mockImplementation(async (input) => ({
+    locale: input.locale,
+    overrides: {},
+    refLocales: input.refLocales ?? [],
+    refOverrides: {},
+  }));
+  state.baseCatalogReads.mockReset();
   state.fail = undefined;
   state.accept = undefined;
   sessionStorage.clear();
@@ -353,4 +392,6 @@ it("recovers an accepted translation through reads without submitting it twice",
   expect(field().disabled).toBe(false);
   fireEvent.blur(field());
   expect(state.write).toHaveBeenCalledOnce();
+  // Each refresh fetches dynamic overrides once (never re-fetching static baseCatalog).
+  expect(state.fetchOverrides).toHaveBeenCalledTimes(2);
 });

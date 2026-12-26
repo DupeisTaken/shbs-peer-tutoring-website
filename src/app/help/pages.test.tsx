@@ -153,6 +153,9 @@ it("filters forbidden articles before serializing catalogue props or audience sh
   expect(serialized).toContain("Public starting guide");
   expect(serialized).not.toContain("Head authority training");
   expect(serialized).not.toContain("Body available to tutor");
+  expect(serialized).not.toContain("Body available to public");
+  expect(serialized).not.toContain("A recovery direction");
+  expect(serialized).not.toContain("searchText");
   expect(serialized).not.toContain("synthetic.ts");
   expect(serialized).not.toContain("访客");
   render(page);

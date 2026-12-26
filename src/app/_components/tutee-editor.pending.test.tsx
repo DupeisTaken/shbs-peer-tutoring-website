@@ -1078,7 +1078,16 @@ it.each(([
       fireEvent.submit(ui.profileForm);
     } else {
       expect(screen.queryByText(en.accountProfile.sectionRefreshFailed)).toBeNull();
-      expect(mock.fetchTutees).toHaveBeenCalledOnce();
+      const academicSyncedCleanProfile =
+        section === "academic" && order === "profile-first" && !siblingFails;
+      expect(mock.fetchTutees).toHaveBeenCalledTimes(
+        academicSyncedCleanProfile ? 2 : 1,
+      );
+      if (academicSyncedCleanProfile) {
+        // Profile save ran invalidateTuteeViews once (with excludeTuteesKey);
+        // the subsequent academic sync adopted via fetchTutees without a second invalidation.
+        expect(mock.refreshTutees).toHaveBeenCalledTimes(1);
+      }
     }
     await flushMutationJobs();
     expect(mock.save).toHaveBeenCalledOnce();
@@ -1360,4 +1369,94 @@ it("shows inline aria-invalid FieldError on invalid email instead of silent dead
   expect(mock.save).not.toHaveBeenCalled();
   expect(emailInput.getAttribute("aria-invalid")).toBe("true");
   expect(screen.getByText(en.formValidation.enterValidEmail)).toBeTruthy();
+});
+
+it("awaits owned tutee roster refresh during delayed academic save and adopts updated fence for clean profiles", async () => {
+  const linkedRow = {
+    ...row,
+    id: "linked-tutee",
+    historical: false,
+    user: {
+      id: "linked",
+      email: "linked@example.test",
+    },
+  } as typeof row;
+  const close = renderEditor(linkedRow, true, true);
+  const academicWrite = deferred();
+  const rosterRead = deferred();
+  mock.academicSave.mockReturnValueOnce(academicWrite.promise);
+  mock.fetchTutees.mockReturnValueOnce(rosterRead.promise);
+
+  // Open academic editor while keeping the profile form completely clean.
+  fireEvent.click(screen.getByRole("button", { name: en.academics.edit }));
+  const academicSaveButton = screen.getByRole("button", {
+    name: en.academics.confirm,
+  });
+  const academicForm = academicSaveButton.closest("form")!;
+  const gradeSelect = within(academicForm).getByRole("combobox", {
+    name: en.academics.grade,
+  });
+  const reasonInput = within(academicForm).getByLabelText(
+    new RegExp(`^${en.academics.reason}`),
+  );
+  fireEvent.change(reasonInput, {
+    target: { value: "Grade promotion verified" },
+  });
+  fireEvent.change(gradeSelect, { target: { value: "10" } });
+  fireEvent.submit(academicForm);
+  await waitFor(() => expect(mock.academicSave).toHaveBeenCalledOnce());
+
+  // Complete academic write; AcademicPanel must keep dialog busy until owned fetchTutees settles.
+  await act(async () => academicWrite.resolve({}));
+  await waitFor(() => expect(mock.fetchTutees).toHaveBeenCalledOnce());
+  expect(mock.refreshTutees).not.toHaveBeenCalled();
+  expect(client.isMutating()).toBe(1);
+  expectDismissalBlocked(close);
+
+  const updatedFence = new Date("2026-10-30T12:00:00Z");
+  await act(async () =>
+    rosterRead.resolve([
+      {
+        ...linkedRow,
+        gradeLevel: 10,
+        updatedAt: updatedFence,
+      },
+    ]),
+  );
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(mock.refreshTutees).not.toHaveBeenCalled();
+
+  // Submitting the profile form next proves the clean form adopted the new fence!
+  const profileSave = screen.getByRole("button", {
+    name: en.profileCorrection.save,
+  });
+  fireEvent.submit(profileSave.closest("form")!);
+  await screen.findByText(en.accountProfile.sectionSaved);
+  expect(mock.save).toHaveBeenCalledWith(
+    expect.objectContaining({ expectedUpdatedAt: updatedFence }),
+  );
+});
+
+it("awaits fallback tutee roster invalidation and preserves dirty profile drafts during delayed academic save", async () => {
+  const ui = mountLinked(true);
+  const academicWrite = deferred();
+  const rosterInvalidate = deferred();
+  mock.academicSave.mockReturnValueOnce(academicWrite.promise);
+  mock.refreshTutees.mockReturnValueOnce(rosterInvalidate.promise);
+
+  // ui.notes already has an unsaved dirty draft from mountLinked(true).
+  fireEvent.submit(ui.academicForm);
+  await waitFor(() => expect(mock.academicSave).toHaveBeenCalledOnce());
+
+  await act(async () => academicWrite.resolve({}));
+  await waitFor(() => expect(mock.refreshTutees).toHaveBeenCalledOnce());
+  expect(mock.fetchTutees).not.toHaveBeenCalled();
+  expect(client.isMutating()).toBe(1);
+  expectDismissalBlocked(ui.close);
+  expect(ui.notes.value).toBe("Linked profile draft");
+
+  await act(async () => rosterInvalidate.resolve());
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(mock.fetchTutees).not.toHaveBeenCalled();
+  expect(ui.notes.value).toBe("Linked profile draft");
 });
